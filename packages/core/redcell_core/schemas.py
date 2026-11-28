@@ -81,6 +81,7 @@ class Session(Camel):
     provider: str | None = None
     model: str | None = None
     noise_profile: str = "balanced"
+    interception_mode: str = "autonomous"
     findings_count: int = 0
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
@@ -95,6 +96,7 @@ class UpdateSessionInput(Camel):
     brief: str | None = None
     status: str | None = None
     noise_profile: str | None = None
+    interception_mode: str | None = None
 
 
 class CreateSessionInput(Camel):
@@ -110,6 +112,7 @@ class CreateSessionInput(Camel):
     proxy_id: str | None = None
     provider: str | None = None
     model: str | None = None
+    interception_mode: str = "autonomous"
     noise_profile: str = "balanced"
     servers: list[AttachServerInput] = []
 
@@ -574,3 +577,39 @@ class CoverageStats(Camel):
     tested_hosts: int = 0
     coverage_pct: float = 0.0
     total_hits: int = 0
+
+
+class InterceptionRule(Camel):
+    id: str
+    session_id: str
+    pattern: str
+    pattern_type: str = "literal"
+    tool_filter: str | None = None
+    action: str = "pause"
+    created_at: str
+
+
+class InterceptionEvent(Camel):
+    id: str
+    run_id: str
+    session_id: str
+    agent_id: str | None = None
+    tool_name: str
+    arguments: dict = {}
+    rule_id: str | None = None
+    status: str = "pending"
+    decided_by: str | None = None
+    decided_at: str | None = None
+    created_at: str
+
+
+class CreateInterceptionRuleInput(Camel):
+    pattern: str
+    pattern_type: str = "literal"
+    tool_filter: str | None = None
+    action: str = "pause"
+
+
+class DecideInterceptionEventInput(Camel):
+    status: str
+    decided_by: str = "human"

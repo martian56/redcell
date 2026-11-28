@@ -629,3 +629,57 @@ export function useDeleteSession() {
     onSuccess: () => qc.invalidateQueries({ queryKey: ['sessions'] }),
   });
 }
+
+export function useInterceptionRules(sessionId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['interception-rules', sessionId],
+    queryFn: () => api.interceptions.listRules(sessionId as string),
+    enabled: !!sessionId,
+  });
+}
+
+export function useCreateInterceptionRule() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, input }: { sessionId: string; input: Parameters<typeof api.interceptions.createRule>[1] }) =>
+      api.interceptions.createRule(sessionId, input),
+    onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-rules', sessionId] }),
+  });
+}
+
+export function useDeleteInterceptionRule() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, ruleId }: { sessionId: string; ruleId: string }) =>
+      api.interceptions.deleteRule(sessionId, ruleId),
+    onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-rules', sessionId] }),
+  });
+}
+
+export function useInterceptionEvents(sessionId: string | null, status?: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['interception-events', sessionId, status],
+    queryFn: () => api.interceptions.listEvents(sessionId as string, status ? { status } : undefined),
+    enabled: !!sessionId,
+    refetchInterval: 2500,
+  });
+}
+
+export function useDecideInterceptionEvent() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, eventId, input }: {
+      sessionId: string;
+      eventId: string;
+      input: Parameters<typeof api.interceptions.decideEvent>[2];
+    }) => api.interceptions.decideEvent(sessionId, eventId, input),
+    onSuccess: (_r, { sessionId }) => {
+      void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
+    },
+  });
+}

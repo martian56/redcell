@@ -5,6 +5,8 @@ import type {
   ChatMessage,
   EventMsg,
   Host,
+  InterceptionEvent,
+  InterceptionRule,
   LootItem,
   Notification,
   Proxy,
@@ -152,6 +154,7 @@ export function createMockClient(): ApiClient {
             ...(input.serverId ? [{ serverId: input.serverId, role: 'execution' as const }] : []),
             ...(input.servers ?? []),
           ],
+          interceptionMode: input.interceptionMode ?? 'autonomous',
           findingsCount: 0,
           severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
         };
@@ -843,6 +846,50 @@ export function createMockClient(): ApiClient {
         },
         subscribe() {
           return () => {};
+        },
+      };
+    })(),
+    interceptions: (() => {
+      const rules: InterceptionRule[] = [];
+      const events: InterceptionEvent[] = [];
+      return {
+        async listRules() {
+          await delay(80);
+          return structuredClone(rules);
+        },
+        async createRule(_sessionId: string, input: { pattern: string; patternType?: string; toolFilter?: string; action?: string }) {
+          await delay(100);
+          const rule: InterceptionRule = {
+            id: `ir-${Math.random().toString(36).slice(2, 10)}`,
+            sessionId: _sessionId,
+            pattern: input.pattern,
+            patternType: (input.patternType ?? 'literal') as InterceptionRule['patternType'],
+            toolFilter: input.toolFilter,
+            action: (input.action ?? 'pause') as InterceptionRule['action'],
+            createdAt: new Date().toISOString(),
+          };
+          rules.push(rule);
+          return structuredClone(rule);
+        },
+        async deleteRule(_sessionId: string, ruleId: string) {
+          await delay(80);
+          const idx = rules.findIndex((r) => r.id === ruleId);
+          if (idx >= 0) rules.splice(idx, 1);
+        },
+        async listEvents(_sessionId: string, params?: Record<string, unknown>) {
+          await delay(80);
+          let filtered = events;
+          if (params?.status) filtered = filtered.filter((e) => e.status === params.status);
+          return structuredClone(filtered);
+        },
+        async decideEvent(_sessionId: string, eventId: string, input: { status: string; decidedBy?: string }) {
+          await delay(100);
+          const ev = events.find((e) => e.id === eventId);
+          if (!ev) throw new Error('event not found');
+          ev.status = input.status as InterceptionEvent['status'];
+          ev.decidedBy = (input.decidedBy ?? 'human') as InterceptionEvent['decidedBy'];
+          ev.decidedAt = new Date().toISOString();
+          return structuredClone(ev);
         },
       };
     })(),

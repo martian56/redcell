@@ -119,6 +119,7 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
         "scope": body.scope, "targets": body.targets, "roe": body.roe, "brief": body.brief,
         "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id,
         "provider": body.provider, "model": body.model,
+        "interception_mode": body.interception_mode,
     })
     if body.server_id:
         await session_servers_repo.attach(s, row.id, body.server_id, "execution")

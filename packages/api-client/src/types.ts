@@ -68,6 +68,7 @@ export interface Session {
   provider?: string;
   model?: string;
   noiseProfile: NoiseProfile;
+  interceptionMode: InterceptionMode;
   findingsCount: number;
   severityCounts: Record<Severity, number>;
   /** Servers attached to this session by role. */
@@ -202,6 +203,48 @@ export interface ProxyEntry {
   status: number;
   length: string;
   ts: ISODate;
+}
+
+export type InterceptionMode = 'autonomous' | 'supervised' | 'rules';
+export type InterceptionPatternType = 'literal' | 'regex' | 'prefix';
+export type InterceptionAction = 'pause' | 'allow' | 'deny';
+export type InterceptionEventStatus = 'pending' | 'approved' | 'denied' | 'timeout';
+export type InterceptionDecider = 'human' | 'rule' | 'system' | 'timeout';
+
+export interface InterceptionRule {
+  id: ID;
+  sessionId: ID;
+  pattern: string;
+  patternType: InterceptionPatternType;
+  toolFilter?: string;
+  action: InterceptionAction;
+  createdAt: ISODate;
+}
+
+export interface InterceptionEvent {
+  id: ID;
+  runId: ID;
+  sessionId: ID;
+  agentId?: string;
+  toolName: string;
+  arguments: Record<string, unknown>;
+  ruleId?: string;
+  status: InterceptionEventStatus;
+  decidedBy?: InterceptionDecider;
+  decidedAt?: ISODate;
+  createdAt: ISODate;
+}
+
+export interface CreateInterceptionRuleInput {
+  pattern: string;
+  patternType?: InterceptionPatternType;
+  toolFilter?: string;
+  action?: InterceptionAction;
+}
+
+export interface DecideInterceptionEventInput {
+  status: 'approved' | 'denied';
+  decidedBy?: InterceptionDecider;
 }
 
 export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error';

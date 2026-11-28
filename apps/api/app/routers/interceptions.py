@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from redcell_core.bus import bus, interception_channel
+from redcell_core.repositories import interceptions as interceptions_repo
+from redcell_core.repositories import sessions as sessions_repo
+from redcell_core.schemas import (
+    CreateInterceptionRuleInput,
+    DecideInterceptionEventInput,
+    InterceptionEvent,
+    InterceptionRule,
+)
+from redcell_core.security import current_user
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..deps import db
+
+router = APIRouter(tags=["interceptions"], dependencies=[Depends(current_user)])
+
+
+async def _get_session(s: AsyncSession, sid: str):
+    row = await sessions_repo.get(s, sid)
+    if row is None:
+        raise HTTPException(404, "session not found")
+    return row
+
+
+@router.get("/sessions/{sid}/interception-rules", response_model=list[InterceptionRule])
+async def list_rules(sid: str, s: AsyncSession = Depends(db)) -> list[InterceptionRule]:
+    await _get_session(s, sid)
+    rows = await interceptions_repo.list_rules(s, sid)
+    return [InterceptionRule.model_validate(r) for r in rows]
+
+
+@router.post("/sessions/{sid}/interception-rules", response_model=InterceptionRule)
+async def create_rule(
+    sid: str, body: CreateInterceptionRuleInput, s: AsyncSession = Depends(db)
+) -> InterceptionRule:
+    await _get_session(s, sid)
+    row = await interceptions_repo.create_rule(s, {
+        "session_id": sid,
+        "pattern": body.pattern,
+        "pattern_type": body.pattern_type,
+        "tool_filter": body.tool_filter,
+        "action": body.action,
+    })
+    return InterceptionRule.model_validate(row)
+
+
+@router.delete("/sessions/{sid}/interception-rules/{rule_id}", status_code=204)
+async def delete_rule(sid: str, rule_id: str, s: AsyncSession = Depends(db)) -> None:
+    await _get_session(s, sid)
+    if not await interceptions_repo.delete_rule(s, rule_id):
+        raise HTTPException(404, "rule not found")
+
+
+@router.get("/sessions/{sid}/interception-events", response_model=list[InterceptionEvent])
+async def list_events(
+    sid: str,
+    s: AsyncSession = Depends(db),
+    status: str | None = Query(None),
+    limit: int | None = Query(None, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> list[InterceptionEvent]:
+    await _get_session(s, sid)
+    rows = await interceptions_repo.list_events(s, sid, status=status, limit=limit, offset=offset)
+    return [InterceptionEvent.model_validate(e) for e in rows]
+
+
+@router.post("/sessions/{sid}/interception-events/{event_id}/decide", response_model=InterceptionEvent)
+async def decide_event(
+    sid: str, event_id: str, body: DecideInterceptionEventInput, s: AsyncSession = Depends(db)
+) -> InterceptionEvent:
+    await _get_session(s, sid)
+    if body.status not in ("approved", "denied"):
+        raise HTTPException(422, "status must be 'approved' or 'denied'")
+    row = await interceptions_repo.decide_event(s, event_id, body.status, body.decided_by)
+    if row is None:
+        raise HTTPException(404, "event not found")
+    schema = InterceptionEvent.model_validate(row)
+    await s.commit()
+    await bus.publish_json(interception_channel(event_id), {"status": body.status})
+    return schema

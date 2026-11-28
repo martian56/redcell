@@ -45,6 +45,10 @@ def browser_channel(session_id: str) -> str:
     return f"browser:{session_id}"
 
 
+def interception_channel(event_id: str) -> str:
+    return f"interception:{event_id}"
+
+
 class _MemoryBackend:
     def __init__(self) -> None:
         self._subs: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
