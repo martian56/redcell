@@ -1,0 +1,217 @@
+# Changelog
+
+All notable changes to REDCELL are documented here. This file is compiled from
+GitHub releases.
+
+## [0.12.19] - 2026-11-12
+
+- Maintenance release (container image refresh)
+
+## [0.12.18] - 2026-11-12
+
+- Maintenance release (container image refresh)
+
+## [0.12.17] - 2026-10-06
+
+- Fix web healthcheck failing on IPv6-first hosts (#239)
+
+## [0.12.16] - 2026-10-06
+
+- Swap object storage from MinIO to SeaweedFS (#237)
+
+## [0.12.15] - 2026-09-18
+
+- Security hardening: SSH host-key pinning, proxy headers, scope enforcement, health/docs endpoints (#235)
+
+## [0.12.14] - 2026-09-16
+
+- Custom tooltips replacing native title attributes (#233)
+
+## [0.12.13] - 2026-09-16
+
+- Robust redroid boot detection and stale mobile image refresh (#231)
+
+## [0.12.12] - 2026-09-16
+
+- Actively auto-update the PWA so the UI stays current after deploys (#229)
+
+## [0.12.11] - 2026-09-16
+
+- Device panel always present for mobile sessions (#227)
+
+## [0.12.10] - 2026-09-16
+
+- Live Device panel and agent control in local-first dynamic mobile (#225)
+
+## [0.12.9] - 2026-09-16
+
+- Deploy hardening: healthchecks, restart policy, real `/health` and version endpoint (#215)
+- Kind-aware console workspace with per-kind panels (#216)
+- Files panel: list, download, upload, delete session files (#217)
+- OSINT intel entities and Intel panel (#218)
+- Kind-aware reports, `report_failed` notification, live notify push (#219)
+- Chaining: share engagement state with executors, reuse credentials (#220)
+- Panel filters and session edit/archive/delete (#221)
+- Extract structured toolset handlers from runner.py (#222)
+- Match filter control heights in Findings/Loot panels (#223)
+
+## [0.12.1] - 2026-09-16
+
+- Use custom dropdowns on the New Session page (#212)
+- Local-first dynamic mobile: run the device on the deployment host (#213)
+
+## [0.12.0] - 2026-09-16
+
+- Redroid device-host backend for dynamic mobile (#207)
+- Agent ADB and Frida tools for dynamic mobile (#208)
+- Wire the mobile kind to an optional device host (#209)
+- Live Android screen panel for dynamic mobile (#210)
+
+## [0.11.0] - 2026-09-16
+
+- Host capability probe for environment self-awareness (#204)
+- Multiple servers per session with execution, mobile, and pivot roles (#205)
+
+## [0.10.0] - 2026-09-16
+
+- Run commands on a caught reverse shell (real post-exploitation) (#200)
+- Enforce scope on run_command and msf (#201)
+- No silent simulated-output fallback on backend failure (#202)
+
+## [0.9.0] - 2026-09-16
+
+- Split runner.py into focused run/ modules (#175)
+- Add the redcell-mobile execution image (#180)
+- Make mobile a working static-analysis kind (backend) (#181)
+- Mobile session upload flow and Settings image field (#182)
+
+## [0.8.0] - 2026-09-16
+
+- Deepen agent tradecraft: analysis, manual testing, vulnerability chaining (#173)
+
+## [0.7.0] - 2026-09-16
+
+- Add a mobile session kind (#171)
+
+## [0.6.0] - 2026-09-16
+
+- Add an OSINT session kind (#169)
+
+## [0.5.0] - 2026-09-16
+
+- Declarative session-kind registry (#166)
+- Add a general session kind as the full-capability fallback (#167)
+
+## [0.4.10] - 2026-09-16
+
+- Click-to-copy full loot values (#158)
+
+## [0.4.9] - 2026-09-11
+
+- Pull MinIO from quay.io instead of the removed Docker Hub image (#156)
+- Add deepseek-v4.1-flash to the model catalog (#155)
+
+## [0.4.8] - 2026-09-11
+
+- Default the Kali execution image to GHCR (#153)
+
+## [0.4.7] - 2026-09-09
+
+- Catch reverse shells on a bounded, reachable callback range (#145)
+- Store an ngrok auth token as a global encrypted secret (#147)
+- Catch reverse shells over ngrok TCP tunnels (#148)
+- Dashboard recommended actions (AI key and ngrok setup) (#151)
+
+## [0.4.6] - 2026-09-07
+
+- Installable PWA with REDCELL icon set (#137)
+
+## [0.4.5] - 2026-09-07
+
+- Pull-to-refresh on mobile (#133)
+
+## [0.4.4] - 2026-09-07
+
+- Postgres checkpointer, remove SQLite (#130)
+
+## [0.4.3] - 2026-09-07
+
+- Reconstruct run context from Postgres on continue (#127)
+
+## [0.4.2] - 2026-09-07
+
+- Fix bottom nav clearance and console header layout on mobile (#124)
+
+## [0.4.1] - 2026-09-05
+
+- Enrich the sidebar account menu (#119)
+- In-app notifications with per-category settings (#121)
+
+## [0.4.0] - 2026-09-05
+
+- Full mobile-responsive UI: responsive foundation, bottom tab bar, overflow drawer, app shell, all pages adapted for mobile (#104-#115)
+
+## [0.3.8] - 2026-09-04
+
+- Portal the combobox popover so it is not clipped by cards (#87)
+
+## [0.3.7] - 2026-09-04
+
+- Searchable combobox for Provider and Model in Settings (#84)
+
+## [0.3.6] - 2026-09-04
+
+- Remove the placeholder workspace switcher (#80)
+- Show version and update indicator in the sidebar (#81)
+- Update progress panel (#82)
+
+## [0.3.5] - 2026-09-04
+
+- Keep the workspace switcher dropdown inside the sidebar (#74)
+
+## [0.3.4] - 2026-09-04
+
+- Scope the in-app updater to the app services (#72)
+
+## [0.3.3] - 2026-09-04
+
+- Make the deploy work in any case: direct, domain, or behind a proxy (#62)
+- Compute real session cost from OpenRouter cost or price table (#68)
+- Search real entities in the command palette (#69)
+- In-app Update button when a new version is available (#70)
+
+## [0.3.2] - 2026-09-04
+
+- Draft every session field in the planner (#60)
+
+## [0.3.1] - 2026-09-04
+
+- Reverse proxy for single-origin self-hosting (#58)
+
+## [0.3.0] - 2026-09-04
+
+- No usable default secrets outside dev (#43)
+- Retries and request timeout on LLM calls (#46)
+- Enforce session scope in code at the tool boundary (#47)
+- Rate-limit login and draft chat endpoints (#48)
+- Structured logging (#49)
+- Parallel executors: keep planning while executors run (#53)
+- Advance the engagement phase as the run progresses (#54)
+- Harden name-based-vhost and network engagements (#55)
+- Rebuild the operator UI (#56)
+
+## [0.2.0] - 2026-08-18
+
+- Zero-setup docker compose up with no required .env (#27)
+- Live-run chat answers and persistent terminal scrollback (#29)
+- Operator context to the orchestrator and cancellable execution (#30)
+
+## [0.1.0] - 2026-08-15
+
+- Initial release
+- Ruff and ESLint linting (#13)
+- Agent browser with live view and interactive takeover (#16)
+- Structured agent tool integrations: nmap, nuclei, web discovery, metasploit (#17)
+- Operator triage: verify, dismiss, and dedupe findings (#19)
+- Network pivoting through a caught reverse shell (#20)
+- App Dockerfiles, GHCR release workflow, and root docker-compose (#26)

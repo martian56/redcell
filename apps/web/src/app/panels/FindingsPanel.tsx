@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import type { Finding, FindingStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useFindings, useMergeFindings, useSetFindingStatus } from '@/features/hooks';
+import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus } from '@/features/hooks';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 
@@ -57,7 +57,9 @@ export function FindingsPanel() {
   const { data, isLoading } = useFindings(engId);
   const setStatus = useSetFindingStatus();
   const merge = useMergeFindings();
-  const busy = setStatus.isPending || merge.isPending;
+  const retest = useRetestFinding();
+  const retestAll = useRetestAllFindings();
+  const busy = setStatus.isPending || merge.isPending || retest.isPending || retestAll.isPending;
 
   const [q, setQ] = useState('');
   const [sev, setSev] = useState('');
@@ -118,6 +120,16 @@ export function FindingsPanel() {
             ]}
           />
         </div>
+        {engId && (
+          <Button
+            variant="subtle"
+            className="h-7 flex-none whitespace-nowrap px-2 text-[11px]"
+            disabled={busy}
+            onClick={() => retestAll.mutate(engId)}
+          >
+            Retest All
+          </Button>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-collapse text-xs">
@@ -128,6 +140,7 @@ export function FindingsPanel() {
             <th className={th}>Title</th>
             <th className={th}>Location</th>
             <th className={th}>Status</th>
+            <th className={th}>Retest</th>
             <th className={th} />
           </tr>
         </thead>
@@ -164,8 +177,38 @@ export function FindingsPanel() {
                     </span>
                   )}
                 </td>
+                <td className="px-3 py-2 whitespace-nowrap">
+                  {f.retestStatus === 'reproducible' && (
+                    <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-400">
+                      Reproducible
+                    </span>
+                  )}
+                  {f.retestStatus === 'fixed' && (
+                    <span className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-400">
+                      Fixed
+                    </span>
+                  )}
+                  {f.retestStatus === 'inconclusive' && (
+                    <span className="rounded bg-yellow-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-yellow-400">
+                      Inconclusive
+                    </span>
+                  )}
+                </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap">
                   <div className="flex justify-end gap-1">
+                    {!dismissed && engId && (
+                      <Button
+                        variant="subtle"
+                        className="h-6 px-2 text-[11px]"
+                        disabled={busy}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          retest.mutate({ sessionId: engId, findingId: f.id });
+                        }}
+                      >
+                        Retest
+                      </Button>
+                    )}
                     {dupIds && dupIds.length > 0 && (
                       <Button
                         variant="subtle"

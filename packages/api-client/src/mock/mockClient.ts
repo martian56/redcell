@@ -342,6 +342,23 @@ export function createMockClient(): ApiClient {
         }
         return structuredClone(primary);
       },
+      async retest(_sessionId, findingId) {
+        await delay(500);
+        const finding = db.findings.find((f) => f.id === findingId);
+        if (!finding) throw new Error(`finding ${findingId} not found`);
+        finding.retestStatus = 'reproducible';
+        finding.retestAt = new Date().toISOString();
+        finding.retestEvidence = 'Simulated retest: vulnerability still present.';
+        return structuredClone(finding);
+      },
+      async retestAll(sessionId) {
+        await delay(500);
+        let queued = 0;
+        for (const f of db.findings) {
+          if (f.sessionId === sessionId && f.status !== 'dismissed') queued++;
+        }
+        return { queued };
+      },
     },
 
     shells: {

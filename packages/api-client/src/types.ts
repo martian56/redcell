@@ -156,6 +156,8 @@ export interface AgentGraph {
   edges: AgentEdge[];
 }
 
+export type RetestStatus = 'reproducible' | 'fixed' | 'inconclusive';
+
 export interface Finding {
   id: ID;
   sessionId: ID;
@@ -170,6 +172,9 @@ export interface Finding {
   evidenceResponse?: string;
   remediation?: string;
   verificationMethod?: string;
+  retestStatus?: RetestStatus | null;
+  retestAt?: ISODate | null;
+  retestEvidence?: string | null;
   createdAt: ISODate;
 }
 

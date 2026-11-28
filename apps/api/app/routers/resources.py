@@ -53,6 +53,7 @@ from redcell_core.schemas import (
     MergeFindingsInput,
     OpenShellInput,
     ProxyEntry,
+    RetestInput,
     Run,
     Session,
     SessionServer,
@@ -345,6 +346,29 @@ async def merge_findings(fid: str, body: MergeFindingsInput,
     if row is None:
         raise HTTPException(404, "finding not found")
     return Finding.model_validate(row)
+
+
+@router.post("/sessions/{sid}/findings/{fid}/retest", response_model=Finding)
+async def retest_finding(sid: str, fid: str, s: AsyncSession = Depends(db)) -> Finding:
+    await _get_session(s, sid)
+    row = await findings_repo.get(s, fid)
+    if row is None or row.session_id != sid:
+        raise HTTPException(404, "finding not found")
+    await s.commit()
+    await queue.enqueue("retest_finding", fid)
+    return Finding.model_validate(row)
+
+
+@router.post("/sessions/{sid}/findings/retest-all")
+async def retest_all_findings(sid: str, s: AsyncSession = Depends(db)) -> dict[str, int]:
+    await _get_session(s, sid)
+    rows = await findings_repo.list_for_session(s, sid)
+    queued = 0
+    for f in rows:
+        if f.status != "dismissed":
+            await queue.enqueue("retest_finding", f.id)
+            queued += 1
+    return {"queued": queued}
 
 
 # ---- shells ----

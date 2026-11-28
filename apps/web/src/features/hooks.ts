@@ -227,6 +227,25 @@ export function useMergeFindings() {
   });
 }
 
+export function useRetestFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, findingId }: { sessionId: string; findingId: string }) =>
+      api.findings.retest(sessionId, findingId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+  });
+}
+
+export function useRetestAllFindings() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => api.findings.retestAll(sessionId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+  });
+}
+
 export function useCreateRun() {
   const api = useApi();
   const qc = useQueryClient();

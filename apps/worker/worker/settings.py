@@ -8,7 +8,7 @@ from redcell_core.logs import configure as configure_logging
 from redcell_core.queue import redis_settings
 from redcell_core.storage import storage
 
-from .tasks import generate_report, operate_shell, resume_running, run_engagement
+from .tasks import generate_report, operate_shell, retest_finding, resume_running, run_engagement
 
 
 async def on_startup(ctx) -> None:
@@ -23,7 +23,7 @@ async def on_shutdown(ctx) -> None:
 
 
 class WorkerSettings:
-    functions = [run_engagement, resume_running, operate_shell, generate_report]
+    functions = [run_engagement, resume_running, operate_shell, generate_report, retest_finding]
     on_startup = on_startup
     on_shutdown = on_shutdown
     redis_settings = redis_settings()
