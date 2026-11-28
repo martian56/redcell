@@ -15,13 +15,13 @@ function formatBytes(n: number): string {
 }
 
 function locPath(loc: string): string {
-  try { return new URL(loc.split(/\s/)[0]!).pathname.toLowerCase(); } catch { return loc.toLowerCase().split(/\s/)[0]!; }
+  try { const u = new URL(loc.split(/\s/)[0]!); return (u.host + u.pathname).toLowerCase(); } catch { return loc.toLowerCase().split(/\s/)[0]!; }
 }
 
 function titleSimilar(a: string, b: string): boolean {
   const na = a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const nb = b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  if (na === nb) return true;
+  if (na && na === nb) return true;
   const wa = new Set(na.split(' ').filter((w) => w.length > 2));
   const wb = new Set(nb.split(' ').filter((w) => w.length > 2));
   const shared = [...wa].filter((w) => wb.has(w)).length;

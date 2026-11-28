@@ -38,31 +38,11 @@ async def create(s: AsyncSession, data: dict) -> Finding:
     return row
 
 
-def _loc_path(loc: str) -> str:
-    from urllib.parse import urlparse
-    try:
-        return urlparse(loc.split()[0]).path.lower().rstrip("/") or "/"
-    except Exception:
-        return loc.lower().split()[0] if loc else ""
-
 async def exists(s: AsyncSession, session_id: str, title: str, location: str) -> bool:
-    q = select(Finding.id, Finding.title, Finding.location).where(
-        Finding.session_id == session_id,
-    )
-    rows = (await s.execute(q)).all()
-    tl = title.lower()
-    lp = _loc_path(location)
-    for _, rt, rl in rows:
-        if rt.lower() == tl and _loc_path(rl or "") == lp:
-            return True
-        if lp and _loc_path(rl or "") == lp:
-            import re
-            tw = {w for w in re.sub(r"[^a-z0-9]+", " ", tl).split() if len(w) > 2}
-            rw = {w for w in re.sub(r"[^a-z0-9]+", " ", rt.lower()).split() if len(w) > 2}
-            shared = len(tw & rw)
-            if tw and rw and shared >= 2 and shared / min(len(tw), len(rw)) >= 0.5:
-                return True
-    return False
+    q = select(Finding.id).where(
+        Finding.session_id == session_id, Finding.title == title, Finding.location == location
+    ).limit(1)
+    return (await s.scalar(q)) is not None
 
 
 async def set_status(s: AsyncSession, fid: str, status: str) -> Finding | None:
