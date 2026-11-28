@@ -97,7 +97,7 @@ function AgentDetail({ agent, recent }: { agent: Agent; recent: EventMsg[] }) {
       </div>
       <div>
         <Label>Current action</Label>
-        <Code>{agent.action || '—'}</Code>
+        <Code>{agent.action || '-'}</Code>
       </div>
       <div>
         <Label>Recent activity</Label>

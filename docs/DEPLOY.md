@@ -14,15 +14,15 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 
 ## What gets deployed
 
-- **postgres** — application database (named volume `redcell_pg`).
-- **redis** — job queue and pub/sub for live updates.
-- **seaweedfs** — S3-compatible object storage (named volume `redcell_seaweed`).
-- **init-secrets** — generates the secret key, JWT secret, and first admin password on first run.
-- **migrate** — applies database migrations and seeds the provider catalog, then exits.
-- **api** — the FastAPI backend.
-- **worker** — the arq worker that runs engagements and generates reports.
-- **web** — the built React console served by nginx.
-- **caddy** — the reverse proxy and TLS terminator (named volumes `caddy_data`, `caddy_config`).
+- **postgres** - application database (named volume `redcell_pg`).
+- **redis** - job queue and pub/sub for live updates.
+- **seaweedfs** - S3-compatible object storage (named volume `redcell_seaweed`).
+- **init-secrets** - generates the secret key, JWT secret, and first admin password on first run.
+- **migrate** - applies database migrations and seeds the provider catalog, then exits.
+- **api** - the FastAPI backend.
+- **worker** - the arq worker that runs engagements and generates reports.
+- **web** - the built React console served by nginx.
+- **caddy** - the reverse proxy and TLS terminator (named volumes `caddy_data`, `caddy_config`).
 
 ## Prerequisites
 
@@ -132,18 +132,18 @@ The direct path is opt-in on purpose: the default stack publishes only 80 and 44
 
 ## Dynamic mobile device host
 
-A mobile session can run the app *live* (install it, drive it, instrument it with Frida) instead of only reviewing it statically. This needs an Android device, which REDCELL provides with [redroid](https://github.com/remote-android/redroid-doc) (Android in a container). redroid needs a **Linux host with the `binder` kernel module** — it cannot run on macOS or Windows.
+A mobile session can run the app *live* (install it, drive it, instrument it with Frida) instead of only reviewing it statically. This needs an Android device, which REDCELL provides with [redroid](https://github.com/remote-android/redroid-doc) (Android in a container). redroid needs a **Linux host with the `binder` kernel module** - it cannot run on macOS or Windows.
 
 **REDCELL knows where it is running.** Settings → Execution shows a "This deployment can" panel; the *Dynamic mobile (Android)* row says whether this host can run apps live. There are two ways to get a device:
 
-**A. On the deployment host itself (no extra server).** If REDCELL is deployed on a Linux host with the `binder` module, a mobile session runs the app live right there — nothing to attach. Load binder on the host and confirm it:
+**A. On the deployment host itself (no extra server).** If REDCELL is deployed on a Linux host with the `binder` module, a mobile session runs the app live right there - nothing to attach. Load binder on the host and confirm it:
 
 ```bash
 sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
 ls /dev/binder    # should exist
 ```
 
-To make it persist across reboots, add `binder_linux` to `/etc/modules-load.d/` and the `devices=` option to `/etc/modprobe.d/`. That is all — create a mobile session and it uses the local device automatically.
+To make it persist across reboots, add `binder_linux` to `/etc/modules-load.d/` and the `devices=` option to `/etc/modprobe.d/`. That is all - create a mobile session and it uses the local device automatically.
 
 **B. On a separate Linux host (optional).** If REDCELL runs where redroid can't (Windows/macOS/Docker Desktop), or you want to offload the device to another box, stand up a Linux host (binder loaded as above, Docker installed, reachable over SSH), add it under **Servers**, and on a **mobile** session attach it as an **Additional host** with the role **Mobile device**.
 
@@ -153,7 +153,7 @@ Notes:
 
 - No KVM is required; redroid boots on a plain VPS as long as the binder module is present.
 - The default image is `redroid/redroid:13.0.0_64only-latest` (x86_64) at 720×1280; both are configurable in Settings (`redroidImage`, `redroidScreen`). On an ARM host, use an ARM/`arm64` redroid tag; on x86 hosts wanting to run ARM-only apps, use a redroid image with `libndk`/`libhoudini` ARM translation.
-- **iOS dynamic analysis is not supported** — it needs a jailbroken device or Corellium, which is out of scope. iOS sessions stay static (IPA review).
+- **iOS dynamic analysis is not supported** - it needs a jailbroken device or Corellium, which is out of scope. iOS sessions stay static (IPA review).
 
 ## Cookies and HTTPS
 
@@ -256,5 +256,5 @@ REDCELL runs offensive tooling. Only point it at systems you are authorized to t
 
 ## More
 
-- [Architecture](ARCHITECTURE.md) — how the components fit together.
-- [Hardening](HARDENING.md) — secrets, scope, and data retention.
+- [Architecture](ARCHITECTURE.md) - how the components fit together.
+- [Hardening](HARDENING.md) - secrets, scope, and data retention.

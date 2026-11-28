@@ -123,7 +123,7 @@ export function ProxiesPage() {
                     </td>
                     <td data-label="Status">{proxyBadge(p.status)}</td>
                     <td className="mono meta" data-label="Latency">
-                      {p.latencyMs ? `${p.latencyMs} ms` : '—'}
+                      {p.latencyMs ? `${p.latencyMs} ms` : '-'}
                     </td>
                     <td className="tright" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="btn sm ghost" disabled={test.isPending} onClick={() => void runTest(p.id)}>

@@ -105,7 +105,7 @@ export function ServerDetailPage() {
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Fact label="Latency" value={server.latencyMs != null ? `${server.latencyMs} ms` : '—'} />
+            <Fact label="Latency" value={server.latencyMs != null ? `${server.latencyMs} ms` : '-'} />
             <Fact label="Last check" value={server.lastCheck ? new Date(server.lastCheck).toLocaleString() : 'never'} />
             <Fact label="Running sessions" value={String(server.runningSessions)} />
             <Fact label="Auth" value="stored (encrypted)" />
@@ -131,11 +131,11 @@ export function ServerDetailPage() {
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Fact label="Host" value={server.host} />
             <Fact label="Username" value={server.username ?? 'root'} />
-            <Fact label="Region" value={server.region || '—'} />
-            <Fact label="IP" value={server.ip || '—'} />
-            <Fact label="OS" value={server.os || '—'} />
-            <Fact label="CPU" value={server.cpu != null ? `${server.cpu} cores` : '—'} />
-            <Fact label="RAM" value={server.ramGb != null ? `${server.ramGb} GB` : '—'} />
+            <Fact label="Region" value={server.region || '-'} />
+            <Fact label="IP" value={server.ip || '-'} />
+            <Fact label="OS" value={server.os || '-'} />
+            <Fact label="CPU" value={server.cpu != null ? `${server.cpu} cores` : '-'} />
+            <Fact label="RAM" value={server.ramGb != null ? `${server.ramGb} GB` : '-'} />
             <Fact label="Added" value={new Date(server.createdAt).toLocaleDateString()} />
           </div>
         </div>

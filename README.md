@@ -126,9 +126,9 @@ cd redcell
 
 The script installs Docker if it is missing, then asks how REDCELL will be reached:
 
-1. **This server directly, no domain** — plain HTTP on the server IP. Good for a quick trial or a private network.
-2. **A domain pointed straight at this server** — Caddy provisions a Let's Encrypt certificate automatically (point an A or AAAA record at the server first) and serves `https://your-domain`.
-3. **A domain behind Cloudflare, Coolify, or another proxy or CDN** — the proxy provides the public HTTPS certificate and forwards to this server. The origin serves both plain HTTP (:80) and a self-signed HTTPS (:443), so it works with a proxy that connects over HTTP or one that accepts the origin's certificate (for Cloudflare, SSL mode Full; Full (strict) needs a Cloudflare Origin Certificate).
+1. **This server directly, no domain** - plain HTTP on the server IP. Good for a quick trial or a private network.
+2. **A domain pointed straight at this server** - Caddy provisions a Let's Encrypt certificate automatically (point an A or AAAA record at the server first) and serves `https://your-domain`.
+3. **A domain behind Cloudflare, Coolify, or another proxy or CDN** - the proxy provides the public HTTPS certificate and forwards to this server. The origin serves both plain HTTP (:80) and a self-signed HTTPS (:443), so it works with a proxy that connects over HTTP or one that accepts the origin's certificate (for Cloudflare, SSL mode Full; Full (strict) needs a Cloudflare Origin Certificate).
 
 It writes your answers to `.env`, pulls the images, and starts the stack. Read the generated admin password with `docker compose logs init-secrets`, then sign in as `admin` and change it. To change how it is reached later, just re-run `./deploy.sh` and pick a different option.
 
@@ -163,14 +163,14 @@ deploy.sh                    interactive self-host deploy
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md) — the components, how a run flows, cross-process coordination.
-- [Hardening & threat model](docs/HARDENING.md) — deploy safely, secrets, scope, and data retention. Read this before running REDCELL anywhere but your own machine.
-- [Pre-authentication surface](docs/PRE-AUTH-SURFACE.md) — what an unauthenticated client can observe, and how to keep that minimal.
-- [Cost & token accounting](docs/COST.md) — how run spend is measured, the price table, and OpenRouter real cost.
-- [Command palette & shortcuts](docs/SHORTCUTS.md) — Cmd/Ctrl+K to search sessions, servers, and proxies, and keyboard navigation.
-- [Updating](docs/UPDATING.md) — the in-app Update button and updating from the shell.
-- [Console shell](docs/APP-SHELL.md) — the sidebar, menus, and dropdown positioning rules.
-- [Form controls](docs/FORMS.md) — the searchable combobox and when to use it over a native select.
+- [Architecture](docs/ARCHITECTURE.md) - the components, how a run flows, cross-process coordination.
+- [Hardening & threat model](docs/HARDENING.md) - deploy safely, secrets, scope, and data retention. Read this before running REDCELL anywhere but your own machine.
+- [Pre-authentication surface](docs/PRE-AUTH-SURFACE.md) - what an unauthenticated client can observe, and how to keep that minimal.
+- [Cost & token accounting](docs/COST.md) - how run spend is measured, the price table, and OpenRouter real cost.
+- [Command palette & shortcuts](docs/SHORTCUTS.md) - Cmd/Ctrl+K to search sessions, servers, and proxies, and keyboard navigation.
+- [Updating](docs/UPDATING.md) - the in-app Update button and updating from the shell.
+- [Console shell](docs/APP-SHELL.md) - the sidebar, menus, and dropdown positioning rules.
+- [Form controls](docs/FORMS.md) - the searchable combobox and when to use it over a native select.
 
 ## Contributing
 

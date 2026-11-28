@@ -92,7 +92,7 @@ export function LootPanel() {
                     {l.value}
                   </button>
                 ) : (
-                  <span className="font-mono text-faint">—</span>
+                  <span className="font-mono text-faint">-</span>
                 )}
               </td>
               <td className="px-3 py-2 font-mono text-[11px] text-muted">{l.source}</td>
