@@ -22,22 +22,27 @@ router = APIRouter(tags=["memory"], prefix="/memory", dependencies=[Depends(curr
 @router.get("/engagements", response_model=list[EngagementMemory])
 async def list_engagements(
     session_id: str | None = Query(None),
+    category: str | None = Query(None),
+    q: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
     async with session_scope() as s:
-        rows = await memory_repo.list_memories(s, session_id=session_id, limit=limit, offset=offset)
+        rows = await memory_repo.list_memories(
+            s, session_id=session_id, category=category, q=q, limit=limit, offset=offset
+        )
     return [EngagementMemory.model_validate(r) for r in rows]
 
 
 @router.get("/knowledge", response_model=list[KnowledgeEntry])
 async def list_knowledge(
     category: str | None = Query(None),
+    q: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
     async with session_scope() as s:
-        rows = await memory_repo.list_knowledge(s, limit=limit, offset=offset, category=category)
+        rows = await memory_repo.list_knowledge(s, limit=limit, offset=offset, category=category, q=q)
     return [KnowledgeEntry.model_validate(r) for r in rows]
 
 
