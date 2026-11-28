@@ -48,6 +48,12 @@ export const NAV_ICONS = {
       <path d="M14 3v5h5" />
     </svg>
   ),
+  knowledge: (
+    <svg viewBox="0 0 24 24">
+      <path d="M12 2a7 7 0 0 1 4 12.75V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.25A7 7 0 0 1 12 2z" />
+      <path d="M9 21h6M10 17v4M14 17v4" />
+    </svg>
+  ),
   more: (
     <svg viewBox="0 0 24 24">
       <circle cx="5" cy="12" r="1.6" />
@@ -62,6 +68,7 @@ export const PRIMARY_NAV: NavItem[] = [
   { to: '/sessions', label: 'Sessions', icon: NAV_ICONS.sessions, end: true },
   { to: '/findings', label: 'Findings', icon: NAV_ICONS.findings },
   { to: '/reports', label: 'Reports', icon: NAV_ICONS.reports },
+  { to: '/knowledge', label: 'Knowledge', icon: NAV_ICONS.knowledge },
 ];
 
 export const SECONDARY_NAV: NavItem[] = [

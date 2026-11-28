@@ -35,6 +35,7 @@ const TITLES: Record<string, [string, string]> = {
   '/servers': ['Servers', '· execution hosts'],
   '/proxies': ['Proxies', '· egress'],
   '/settings': ['Settings', ''],
+  '/knowledge': ['Knowledge', '· engagement memory'],
   '/notifications': ['Notifications', '· activity'],
 };
 

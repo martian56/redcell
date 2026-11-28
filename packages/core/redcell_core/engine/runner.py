@@ -19,6 +19,7 @@ from ..logs import get_logger
 from ..repositories import agents as agents_repo
 from ..repositories import coverage as coverage_repo
 from ..repositories import chat as chat_repo
+from ..repositories import events as events_repo
 from ..repositories import interceptions as interceptions_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
@@ -26,6 +27,7 @@ from ..repositories import hosts as hosts_repo
 from ..repositories import ids
 from ..repositories import intel as intel_repo
 from ..repositories import loot as loot_repo
+from ..repositories import memory as memory_repo
 from ..repositories import notifications as notifications_repo
 from ..repositories import provider_credentials as creds_repo
 from ..repositories import proxies as proxies_repo
@@ -156,6 +158,10 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         body=f"{session.name} run finished." if session else "A run finished.",
                         link=f"sessions/{self.session_id}",
                     )
+                try:
+                    await self._capture_engagement_memory()
+                except Exception:
+                    pass
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -288,6 +294,79 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                                           "role": "root", "status": "running", "action": "planning", "calls": 0})
         return agent.id
 
+    # ---- engagement memory ----
+    async def _capture_engagement_memory(self) -> None:
+        async with session_scope() as s:
+            findings = await findings_repo.list_for_session(s, self.session_id)
+            hosts = await hosts_repo.list_for_session(s, self.session_id)
+            loot = await loot_repo.list_for_session(s, self.session_id)
+            events = await events_repo.list_for_run(s, self.run_id, limit=100)
+
+        summary_parts = [f"Objective: {self.run_name}"]
+        summary_parts.append(f"Kind: {self.kind}")
+        summary_parts.append(f"Scope: {', '.join(self.scope)}")
+        if findings:
+            summary_parts.append(
+                f"Findings ({len(findings)}): "
+                + "; ".join(f"{f.title} ({f.severity})" for f in findings[:10])
+            )
+        if hosts:
+            techs: set[str] = set()
+            for h in hosts:
+                for t in h.tech or []:
+                    techs.add(str(t))
+            if techs:
+                summary_parts.append(f"Tech stack: {', '.join(list(techs)[:15])}")
+
+        tool_events = [e for e in events if e.type == "tool"]
+        if tool_events:
+            summary_parts.append(f"Tools used: {len(tool_events)} executions")
+
+        summary = "\n".join(summary_parts)
+
+        from .embeddings import embed_text
+
+        embedding = None
+        if self.llm:
+            embedding = await embed_text(summary, self.llm.cfg)
+
+        async with session_scope() as s:
+            await memory_repo.create_memory(s, {
+                "session_id": self.session_id,
+                "run_id": self.run_id,
+                "summary": summary,
+                "category": self.kind,
+                "tags": [f.severity for f in findings] if findings else [],
+                "embedding": embedding,
+            })
+
+    async def _retrieve_relevant_memories(self) -> str:
+        from .embeddings import embed_text
+
+        if not self.llm:
+            return ""
+
+        context = f"{self.run_name} {self.kind} {' '.join(self.scope)}"
+        embedding = await embed_text(context, self.llm.cfg)
+        if not embedding:
+            return ""
+
+        async with session_scope() as s:
+            memories = await memory_repo.search_similar(s, embedding, limit=3)
+            knowledge = await memory_repo.search_knowledge(s, embedding, limit=3)
+
+        if not memories and not knowledge:
+            return ""
+
+        parts = ["Relevant learnings from past engagements:"]
+        for m in memories:
+            parts.append(f"- {m.summary[:300]}")
+        if knowledge:
+            parts.append("Known techniques and patterns:")
+            for k in knowledge:
+                parts.append(f"- {k.content[:200]}")
+        return "\n".join(parts)
+
     # ---- LangGraph plan/act loop ----
     async def _prior_progress(self) -> str | None:
         async with session_scope() as s:
@@ -358,6 +437,12 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 "content": ("Progress already made in this engagement. Build on it and do not "
                             "repeat completed work:\n" + prior),
             })
+        try:
+            memory_context = await self._retrieve_relevant_memories()
+        except Exception:
+            memory_context = ""
+        if memory_context:
+            messages.append({"role": "system", "content": memory_context})
         messages.append({"role": "user", "content": "Begin the engagement."})
         init: _State = {"messages": messages, "steps": 0, "done": False}
         if not saver:

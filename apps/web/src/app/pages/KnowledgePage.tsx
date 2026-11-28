@@ -1,0 +1,419 @@
+import { useMemo, useState } from 'react';
+import type { EngagementMemory, KnowledgeEntry } from '@redcell/api-client';
+import {
+  useCreateKnowledge,
+  useDeleteKnowledge,
+  useEngagementMemories,
+  useKnowledge,
+  useMemorySearch,
+  useUpdateKnowledge,
+} from '@/features/hooks';
+import { timeAgo } from '@/lib/format';
+import { toast } from '@/components/ui/toast';
+import { Dialog } from '@/components/ui/Dialog';
+import { onActivate } from './shared';
+
+type Tab = 'engagements' | 'knowledge';
+
+const CATEGORIES = ['technique', 'vulnerability', 'configuration', 'credential', 'general'];
+
+function ConfidenceBar({ value }: { value: number }) {
+  const pct = Math.round(value * 100);
+  return (
+    <span className="flex items-center gap-1.5" style={{ fontSize: 11 }}>
+      <span
+        style={{
+          width: 48,
+          height: 4,
+          borderRadius: 2,
+          background: 'var(--border2)',
+          display: 'inline-block',
+          position: 'relative',
+          overflow: 'hidden',
+        }}
+      >
+        <span
+          style={{
+            position: 'absolute',
+            left: 0,
+            top: 0,
+            bottom: 0,
+            width: `${pct}%`,
+            background: pct >= 80 ? 'var(--ok)' : pct >= 50 ? 'var(--warn)' : 'var(--crit)',
+            borderRadius: 2,
+          }}
+        />
+      </span>
+      <span className="mono" style={{ color: 'var(--tx-3)' }}>{pct}%</span>
+    </span>
+  );
+}
+
+function KnowledgeDialog({
+  open,
+  onClose,
+  initial,
+  onSave,
+  saving,
+}: {
+  open: boolean;
+  onClose: () => void;
+  initial?: KnowledgeEntry;
+  onSave: (data: { content: string; category: string; tags: string[]; confidence: number }) => void;
+  saving: boolean;
+}) {
+  const [content, setContent] = useState(initial?.content ?? '');
+  const [category, setCategory] = useState(initial?.category ?? 'technique');
+  const [tags, setTags] = useState(initial?.tags?.join(', ') ?? '');
+  const [confidence, setConfidence] = useState(String(initial?.confidence ?? 1.0));
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={initial ? 'Edit knowledge entry' : 'Add knowledge entry'}
+      width={520}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button
+            type="button"
+            className="btn pri"
+            disabled={saving || !content.trim()}
+            onClick={() =>
+              onSave({
+                content: content.trim(),
+                category,
+                tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
+                confidence: Math.min(1, Math.max(0, parseFloat(confidence) || 1.0)),
+              })
+            }
+          >
+            {initial ? 'Update' : 'Add'}
+          </button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          Content
+          <textarea
+            className="field"
+            rows={4}
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
+            placeholder="Describe the technique, pattern, or finding..."
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          Category
+          <div className="flex gap-1.5 flex-wrap">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c}
+                type="button"
+                className={`chip${c === category ? ' active' : ''}`}
+                onClick={() => setCategory(c)}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          Tags (comma-separated)
+          <input
+            className="field"
+            value={tags}
+            onChange={(e) => setTags(e.target.value)}
+            placeholder="e.g. sqli, auth-bypass"
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          Confidence (0.0 to 1.0)
+          <input
+            className="field"
+            type="number"
+            step="0.1"
+            min="0"
+            max="1"
+            value={confidence}
+            onChange={(e) => setConfidence(e.target.value)}
+          />
+        </label>
+      </div>
+    </Dialog>
+  );
+}
+
+export function KnowledgePage() {
+  const [tab, setTab] = useState<Tab>('engagements');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
+  const [adding, setAdding] = useState(false);
+
+  const { data: engagements, isLoading: loadingEng } = useEngagementMemories();
+  const { data: knowledge, isLoading: loadingKnow } = useKnowledge();
+  const createKnowledge = useCreateKnowledge();
+  const updateKnowledge = useUpdateKnowledge();
+  const deleteKnowledge = useDeleteKnowledge();
+  const searchMutation = useMemorySearch();
+
+  const searchResults = searchMutation.data;
+  const isSearching = searchMutation.isPending;
+  const hasSearched = !!searchQuery && searchMutation.isSuccess;
+
+  const doSearch = () => {
+    if (searchQuery.trim()) {
+      searchMutation.mutate(searchQuery.trim());
+    }
+  };
+
+  const engList = useMemo(() => engagements ?? [], [engagements]);
+  const knowList = useMemo(() => knowledge ?? [], [knowledge]);
+
+  const handleCreate = async (data: { content: string; category: string; tags: string[]; confidence: number }) => {
+    try {
+      await createKnowledge.mutateAsync(data);
+      toast('Knowledge entry created', 'success');
+      setAdding(false);
+    } catch {
+      toast('Failed to create entry', 'error');
+    }
+  };
+
+  const handleUpdate = async (data: { content: string; category: string; tags: string[]; confidence: number }) => {
+    if (!editing) return;
+    try {
+      await updateKnowledge.mutateAsync({ id: editing.id, input: data });
+      toast('Knowledge entry updated', 'success');
+      setEditing(null);
+    } catch {
+      toast('Failed to update entry', 'error');
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteKnowledge.mutateAsync(id);
+      toast('Knowledge entry deleted', 'success');
+    } catch {
+      toast('Failed to delete entry', 'error');
+    }
+  };
+
+  return (
+    <div className="wrap">
+      <div className="filters">
+        <div className="flex gap-2">
+          <button
+            type="button"
+            className={`chip${tab === 'engagements' ? ' active' : ''}`}
+            onClick={() => setTab('engagements')}
+          >
+            Engagement History
+          </button>
+          <button
+            type="button"
+            className={`chip${tab === 'knowledge' ? ' active' : ''}`}
+            onClick={() => setTab('knowledge')}
+          >
+            Knowledge Base
+          </button>
+        </div>
+        <div className="grow" />
+        <div className="flex gap-2 items-center">
+          <input
+            className="field"
+            style={{ width: 240 }}
+            placeholder="Semantic search..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') doSearch(); }}
+          />
+          <button type="button" className="btn sm" disabled={isSearching || !searchQuery.trim()} onClick={doSearch}>
+            Search
+          </button>
+        </div>
+        {tab === 'knowledge' && (
+          <button type="button" className="btn pri sm" onClick={() => setAdding(true)}>
+            <svg viewBox="0 0 24 24" style={{ width: 14, height: 14 }}>
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            Add entry
+          </button>
+        )}
+      </div>
+
+      {hasSearched && searchResults && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div className="card-h" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>Search results for "{searchQuery}"</span>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => { setSearchQuery(''); searchMutation.reset(); }}
+            >
+              Clear
+            </button>
+          </div>
+          <div className="card-b" style={{ padding: 0 }}>
+            {searchResults.length === 0 ? (
+              <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
+                No results found. Try a different query.
+              </div>
+            ) : (
+              searchResults.map((item, i) => {
+                const isMemory = 'summary' in item;
+                return (
+                  <div key={`sr-${i}`} className="fitem" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+                    <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px', marginRight: 8 }}>
+                      {isMemory ? 'engagement' : 'knowledge'}
+                    </span>
+                    <span className="ftt">
+                      {isMemory ? (item as EngagementMemory).summary.slice(0, 200) : (item as KnowledgeEntry).content.slice(0, 200)}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'engagements' && (
+        <div className="card">
+          <div className="card-b" style={{ padding: 0 }}>
+            {loadingEng ? (
+              <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
+            ) : engList.length === 0 ? (
+              <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
+                No engagement memories yet. Memories are captured automatically when runs complete.
+              </div>
+            ) : (
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Summary</th>
+                    <th style={{ width: 100 }}>Category</th>
+                    <th style={{ width: 100 }}>Tags</th>
+                    <th style={{ width: 90 }}>Date</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {engList.map((m) => (
+                    <tr key={m.id} className="row">
+                      <td>
+                        <span style={{ display: 'block', maxWidth: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {m.summary.split('\n')[0]}
+                        </span>
+                        {m.summary.split('\n').length > 1 && (
+                          <span style={{ fontSize: 11, color: 'var(--tx-4)' }}>
+                            +{m.summary.split('\n').length - 1} more lines
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{m.category}</span>
+                      </td>
+                      <td>
+                        <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+                          {m.tags.slice(0, 3).join(', ')}
+                          {m.tags.length > 3 && ` +${m.tags.length - 3}`}
+                        </span>
+                      </td>
+                      <td className="meta">{timeAgo(m.createdAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'knowledge' && (
+        <div className="card">
+          <div className="card-b" style={{ padding: 0 }}>
+            {loadingKnow ? (
+              <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
+            ) : knowList.length === 0 ? (
+              <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
+                No knowledge entries yet. Add techniques, patterns, and findings for the AI to reference.
+              </div>
+            ) : (
+              <table className="tbl">
+                <thead>
+                  <tr>
+                    <th>Content</th>
+                    <th style={{ width: 100 }}>Category</th>
+                    <th style={{ width: 80 }}>Confidence</th>
+                    <th style={{ width: 100 }}>Tags</th>
+                    <th style={{ width: 90 }}>Updated</th>
+                    <th style={{ width: 80 }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {knowList.map((k) => (
+                    <tr key={k.id} className="row">
+                      <td>
+                        <span style={{ display: 'block', maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {k.content}
+                        </span>
+                      </td>
+                      <td>
+                        <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{k.category}</span>
+                      </td>
+                      <td><ConfidenceBar value={k.confidence} /></td>
+                      <td>
+                        <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+                          {k.tags.slice(0, 3).join(', ')}
+                        </span>
+                      </td>
+                      <td className="meta">{timeAgo(k.updatedAt)}</td>
+                      <td>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="font-mono text-[11px] text-faint hover:text-text"
+                            onClick={() => setEditing(k)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
+                            onClick={() => handleDelete(k.id)}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
+
+      <KnowledgeDialog
+        open={adding}
+        onClose={() => setAdding(false)}
+        onSave={handleCreate}
+        saving={createKnowledge.isPending}
+      />
+
+      {editing && (
+        <KnowledgeDialog
+          open
+          onClose={() => setEditing(null)}
+          initial={editing}
+          onSave={handleUpdate}
+          saving={updateKnowledge.isPending}
+        />
+      )}
+    </div>
+  );
+}

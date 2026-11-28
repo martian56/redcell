@@ -656,3 +656,45 @@ class CreateInterceptionRuleInput(Camel):
 class DecideInterceptionEventInput(Camel):
     status: str
     decided_by: str = "human"
+
+
+# ---- engagement memory / knowledge ----
+class EngagementMemory(Camel):
+    id: str
+    session_id: str
+    run_id: str
+    summary: str
+    category: str = "general"
+    tags: list[str] = []
+    created_at: str
+
+
+class KnowledgeEntry(Camel):
+    id: str
+    content: str
+    category: str = "technique"
+    tags: list[str] = []
+    source_sessions: list[str] = []
+    confidence: float = 1.0
+    created_at: str
+    updated_at: str
+
+
+class CreateKnowledgeInput(Camel):
+    content: str
+    category: str = "technique"
+    tags: list[str] = []
+    confidence: float = 1.0
+
+
+class UpdateKnowledgeInput(Camel):
+    content: str | None = None
+    category: str | None = None
+    tags: list[str] | None = None
+    confidence: float | None = None
+
+
+class MemorySearchInput(Camel):
+    query: str
+    limit: int = 5
+    category: str | None = None

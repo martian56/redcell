@@ -19,6 +19,7 @@ dependencies = [
     "httpx>=0.27",
     "socksio>=1.0",
     "reportlab>=4.2",
+    "pgvector>=0.3",
 ]
 
 [dependency-groups]

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useCoverageStats, useElapsed, useRun, useRunControls, useSession } from '@/features/hooks';
+import { useCoverageStats, useElapsed, useEngagementMemories, useRun, useRunControls, useSession } from '@/features/hooks';
 import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { fmtElapsed, fmtTokens } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
@@ -27,6 +27,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const addPanelAsTile = useWorkspace((s) => s.addPanelAsTile);
   const reset = useWorkspace((s) => s.reset);
   const [newRun, setNewRun] = useState(false);
+  const { data: memories } = useEngagementMemories(sessionId ?? undefined);
 
   const deviceAvailable = session?.kind === 'mobile';
   const kindPanels = (session && KIND_PANELS[session.kind]) || null;
@@ -70,6 +71,18 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         <span className={`pill ${pillCls}`}>
           <span className="d" />
           {pillTxt}
+        </span>
+      )}
+      {memories && memories.length > 0 && (
+        <span
+          className="pill"
+          style={{ background: 'var(--accent-bg)', color: 'var(--accent)', fontSize: 10 }}
+          data-tip={`${memories.length} past engagement${memories.length === 1 ? '' : 's'} in memory`}
+        >
+          <svg viewBox="0 0 24 24" style={{ width: 12, height: 12 }}>
+            <path d="M12 2a7 7 0 0 1 4 12.75V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.25A7 7 0 0 1 12 2z" />
+          </svg>
+          Memory
         </span>
       )}
       <div className="grow" />

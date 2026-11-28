@@ -13,6 +13,7 @@ import { ProxiesPage } from '@/app/pages/ProxiesPage';
 import { ProxyDetailPage } from '@/app/pages/ProxyDetailPage';
 import { SettingsPage } from '@/app/pages/SettingsPage';
 import { NotificationsPage } from '@/app/pages/NotificationsPage';
+import { KnowledgePage } from '@/app/pages/KnowledgePage';
 import { Toaster } from '@/components/ui/toast';
 import { LiveNotifier } from '@/app/LiveNotifier';
 import { TooltipLayer } from '@/components/ui/Tooltip';
@@ -35,6 +36,7 @@ export function App() {
             <Route path="/proxies" element={<ProxiesPage />} />
             <Route path="/proxies/:id" element={<ProxyDetailPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/knowledge" element={<KnowledgePage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/overview" replace />} />
