@@ -219,18 +219,16 @@ class LocalDockerBackend(ExecutionBackend):
     async def read_file(self, path: str) -> bytes | None:
         if not await self.file_exists(path):
             return None
-        fd, tmp = tempfile.mkstemp(prefix="rc-read-")
-        os.close(fd)
         try:
-            await self._docker("cp", f"{self.name}:{path}", tmp, check=True)
-            return await asyncio.to_thread(_read_bytes, tmp)
+            proc = await asyncio.create_subprocess_exec(
+                "docker", "exec", self.name, "sh", "-c", f"cat -- {_shq(path)}",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await proc.communicate()
+            if proc.returncode != 0:
+                return None
+            return out
         except Exception:
             return None
-        finally:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
 
     async def _kill_job(self, tag: str) -> None:
         script = _kill_script(tag, bool(self._setsid))

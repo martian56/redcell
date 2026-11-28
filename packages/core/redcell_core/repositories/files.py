@@ -26,8 +26,10 @@ async def list_for_session(s: AsyncSession, sid: str, *, kind: str | None = None
     return list((await s.scalars(stmt.order_by(File.created_at.desc()))).all())
 
 
-async def list_for_finding(s: AsyncSession, finding_id: str) -> list[File]:
-    stmt = select(File).where(File.finding_id == finding_id).order_by(File.created_at.desc())
+async def list_for_finding(s: AsyncSession, session_id: str, finding_id: str) -> list[File]:
+    stmt = select(File).where(
+        File.session_id == session_id, File.finding_id == finding_id,
+    ).order_by(File.created_at.desc())
     return list((await s.scalars(stmt)).all())
 
 

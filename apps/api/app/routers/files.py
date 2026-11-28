@@ -44,7 +44,7 @@ async def list_files(sid: str, kind: str | None = Query(None),
 
 @router.get("/sessions/{sid}/findings/{fid}/files", response_model=list[FileMeta])
 async def list_finding_files(sid: str, fid: str, s: AsyncSession = Depends(db)) -> list[FileMeta]:
-    return [FileMeta.model_validate(f) for f in await files_repo.list_for_finding(s, fid)]
+    return [FileMeta.model_validate(f) for f in await files_repo.list_for_finding(s, sid, fid)]
 
 
 @router.get("/files/{fid}")

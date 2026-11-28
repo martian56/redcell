@@ -1066,6 +1066,10 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         except Exception as exc:
             return {"saved": False, "error": f"storage error: {exc}"}
         async with session_scope() as s:
+            if finding_id is not None:
+                finding = await findings_repo.get(s, finding_id)
+                if finding is None or finding.session_id != self.session_id:
+                    finding_id = None
             existing = await files_repo.find_artifact(s, self.session_id, name)
             if existing is not None:
                 await files_repo.update(s, existing.id, {
