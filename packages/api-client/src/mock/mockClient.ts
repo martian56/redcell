@@ -698,9 +698,13 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(db.chat.filter((m) => m.runId === runId));
       },
-      async send(runId, text) {
+      async send(runId, text, opts) {
         await delay(120);
-        const msg: ChatMessage = { id: nid('msg'), runId, role: 'operator', text, ts: now() };
+        const msg: ChatMessage = {
+          id: nid('msg'), runId, role: 'operator', text, ts: now(),
+          ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+          ...(opts?.priority ? { priority: true } : {}),
+        };
         db.chat.push(msg);
         setTimeout(() => {
           const reply: ChatMessage = {

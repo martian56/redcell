@@ -19,9 +19,12 @@ async def list_for_run(s: AsyncSession, run_id: str, *, role: str | None = None,
 
 
 async def create(s: AsyncSession, run_id: str, role: str, text: str,
-                 options: list[str] | None = None) -> ChatMessage:
+                 options: list[str] | None = None,
+                 attachments: list[dict] | None = None,
+                 priority: bool = False) -> ChatMessage:
     row = ChatMessage(id=ids.new_id("msg"), run_id=run_id, role=role, text=text,
-                      options=options, ts=ids.now_iso())
+                      options=options, attachments=attachments, priority=priority,
+                      ts=ids.now_iso())
     s.add(row)
     await s.flush()
     return row

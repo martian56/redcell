@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import json
+
 import redis.asyncio as redis
 
 from .config import settings
@@ -21,21 +23,32 @@ def _awaiting_key(run_id: str) -> str:
     return f"awaiting:{run_id}"
 
 
-async def push_steer(run_id: str, text: str) -> None:
+async def push_steer(run_id: str, text: str, *,
+                     attachments: list[dict] | None = None,
+                     priority: bool = False) -> None:
     try:
-        await _r.rpush(_steer_key(run_id), text)
+        payload = json.dumps({"text": text, "attachments": attachments or [],
+                              "priority": priority})
+        await _r.rpush(_steer_key(run_id), payload)
     except Exception:
         pass
 
 
-async def drain_steer(run_id: str) -> list[str]:
-    out: list[str] = []
+async def drain_steer(run_id: str) -> list[dict]:
+    out: list[dict] = []
     try:
         while True:
             v = await _r.lpop(_steer_key(run_id))
             if v is None:
                 break
-            out.append(v)
+            try:
+                parsed = json.loads(v)
+                if isinstance(parsed, dict):
+                    out.append(parsed)
+                else:
+                    out.append({"text": str(v), "attachments": [], "priority": False})
+            except (json.JSONDecodeError, TypeError):
+                out.append({"text": str(v), "attachments": [], "priority": False})
     except Exception:
         pass
     return out

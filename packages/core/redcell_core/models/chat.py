@@ -12,4 +12,6 @@ class ChatMessage(Base):
     role: Mapped[str] = mapped_column(String)
     text: Mapped[str] = mapped_column(Text, default="")
     options: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    attachments: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    priority: Mapped[bool] = mapped_column(default=False)
     ts: Mapped[str] = mapped_column(String)

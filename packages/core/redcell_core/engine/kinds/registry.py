@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from .base import Kind
 from .code import code_executor, code_orchestrator
-from .general import general_orchestrator
+from .general import general_executor, general_orchestrator
 from .mobile import mobile_executor, mobile_orchestrator
 from .network import network_executor, network_orchestrator
 from .osint import osint_executor, osint_orchestrator
@@ -14,7 +14,7 @@ KINDS: dict[str, Kind] = {
         id="general",
         label="General",
         orchestrator_system=general_orchestrator,
-        executor_system=network_executor,
+        executor_system=general_executor,
     ),
     "network": Kind(
         id="network",

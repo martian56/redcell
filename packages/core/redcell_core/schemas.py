@@ -301,17 +301,28 @@ class EventMsg(Camel):
     text: str
 
 
+class ChatAttachment(Camel):
+    file_id: str
+    filename: str
+    content_type: str = "application/octet-stream"
+    size: int = 0
+
+
 class ChatMessage(Camel):
     id: str
     run_id: str
     role: str
     text: str
     options: list[str] | None = None
+    attachments: list[ChatAttachment] | None = None
+    priority: bool = False
     ts: str
 
 
 class ChatSendInput(Camel):
-    text: str
+    text: str = ""
+    attachments: list[ChatAttachment] | None = None
+    priority: bool = False
 
 
 class BrowserControlInput(Camel):

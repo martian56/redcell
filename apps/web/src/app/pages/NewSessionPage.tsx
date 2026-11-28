@@ -67,12 +67,20 @@ export function NewSessionPage() {
   const [messages, setMessages] = useState<Msg[]>([
     mkMsg(
       'assistant',
-      "Tell me what you want to test and I'll help scope it: a URL, a domain, a wildcard like *.example.com, or an IP range. Switch to Code scan to review a repo. I'll draft the session on the right as we go.",
+      "Tell me what you're working on and I'll help scope it. You can target a URL, domain, IP range, or CTF machine for pentesting, provide a repo for code review, describe a bug bounty program, set up threat intel gathering, or anything else security-related. I'll draft the session on the right as we go.",
     ),
   ]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+
+  const objectiveTemplates = [
+    { label: 'Pentest web app', value: 'Penetration test a web application at ' },
+    { label: 'Solve CTF challenge', value: 'Solve a CTF challenge. The target machine is at ' },
+    { label: 'Research vulnerability', value: 'Research and analyze a vulnerability in ' },
+    { label: 'Bug bounty', value: 'Bug bounty hunting on the program at ' },
+    { label: 'OSINT investigation', value: 'Conduct an OSINT investigation on ' },
+  ];
 
   useEffect(() => {
     const el = scroller.current;
@@ -188,13 +196,27 @@ export function NewSessionPage() {
             ))}
             {busy ? <Thinking /> : null}
           </div>
+          {messages.length <= 1 && !busy ? (
+            <div className="flex flex-wrap gap-1.5 px-4 pb-2">
+              {objectiveTemplates.map((t) => (
+                <button
+                  type="button"
+                  key={t.label}
+                  className="rounded-[var(--radius)] border border-border2 bg-panel px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-elev hover:text-text"
+                  onClick={() => setInput(t.value)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <div className="composer">
             <input
               className="input"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void send()}
-              placeholder="Describe the target…"
+              placeholder="Describe the target..."
             />
             <button type="button" className="csend" aria-label="Send" onClick={send} disabled={!input.trim() || busy}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">

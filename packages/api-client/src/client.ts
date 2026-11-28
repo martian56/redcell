@@ -4,6 +4,7 @@ import type {
   Agent,
   AgentGraph,
   AvailableModel,
+  ChatAttachment,
   ChatMessage,
   CoverageHostEntry,
   CoverageStats,
@@ -243,7 +244,7 @@ export interface ApiClient {
   };
   chat: {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
-    send(runId: string, text: string): Promise<ChatMessage>;
+    send(runId: string, text: string, opts?: { attachments?: ChatAttachment[]; priority?: boolean }): Promise<ChatMessage>;
     subscribe(runId: string, cb: (m: ChatMessage) => void): Unsubscribe;
   };
   events: {

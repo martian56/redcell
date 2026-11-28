@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import type { ChatMessage, EvidenceEntry, FindingStatus, Run, Settings } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, EvidenceEntry, FindingStatus, Run, Settings } from '@redcell/api-client';
 
 export function useSessions() {
   const api = useApi();
@@ -559,9 +559,9 @@ export function useChat(runId: string | null) {
     };
   }, [api, runId]);
 
-  const send = async (text: string) => {
-    if (!runId || !text.trim()) return;
-    const msg = await api.chat.send(runId, text.trim());
+  const send = async (text: string, opts?: { attachments?: ChatAttachment[]; priority?: boolean }) => {
+    if (!runId || (!text.trim() && !opts?.attachments?.length)) return;
+    const msg = await api.chat.send(runId, text.trim(), opts);
     setMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
   };
 

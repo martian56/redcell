@@ -176,7 +176,11 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     chat: {
       history: (runId, params) => req(`/runs/${runId}/chat${qs(params)}`),
-      send: (runId, text) => req(`/runs/${runId}/chat`, json({ text })),
+      send: (runId, text, opts) => req(`/runs/${runId}/chat`, json({
+        text,
+        ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
+        ...(opts?.priority ? { priority: true } : {}),
+      })),
       subscribe: (runId, cb) => subscribe('chat', runId, (m) => cb(m as never)),
     },
     events: {
