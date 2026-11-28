@@ -1,13 +1,26 @@
 import type { ReactNode } from 'react';
 import { useUI } from '@/store/ui';
-import { useAgentGraph, useFindings, useRunEvents } from '@/features/hooks';
+import { useAgentGraph, useFindings, useRunEvents, useSession } from '@/features/hooks';
 import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
 import type { Agent, EventMsg, Finding } from '@redcell/api-client';
+
+const NOISE_LABELS: Record<string, string> = {
+  quiet: 'Quiet',
+  balanced: 'Balanced',
+  aggressive: 'Aggressive',
+};
+
+const NOISE_TONES: Record<string, 'live' | undefined> = {
+  quiet: undefined,
+  balanced: undefined,
+  aggressive: 'live',
+};
 
 export function ContextPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const runId = useUI((s) => s.activeRunId);
   const selection = useUI((s) => s.selection);
+  const { data: session } = useSession(engId);
   const { data: findings } = useFindings(engId);
   const { data: graph } = useAgentGraph(runId);
   const events = useRunEvents(runId);
@@ -25,8 +38,20 @@ export function ContextPanel() {
     findings?.find((f) => f.severity === 'critical') ||
     findings?.[0];
 
-  if (!finding) return <Empty>Select a finding or an agent.</Empty>;
-  return <FindingDetail finding={finding} />;
+  if (!finding) {
+    return session?.noiseProfile ? (
+      <div className="flex flex-col gap-3.5 p-3.5">
+        <div>
+          <Label>Noise profile</Label>
+          <Pill tone={NOISE_TONES[session.noiseProfile]}>{NOISE_LABELS[session.noiseProfile] ?? session.noiseProfile}</Pill>
+        </div>
+        <Empty>Select a finding or an agent.</Empty>
+      </div>
+    ) : (
+      <Empty>Select a finding or an agent.</Empty>
+    );
+  }
+  return <FindingDetail finding={finding} noiseProfile={session?.noiseProfile} />;
 }
 
 function Label({ children }: { children: ReactNode }) {
@@ -45,9 +70,15 @@ function Code({ children }: { children: ReactNode }) {
   );
 }
 
-function FindingDetail({ finding }: { finding: Finding }) {
+function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfile?: string }) {
   return (
     <div className="flex flex-col gap-3.5 p-3.5">
+      {noiseProfile ? (
+        <div>
+          <Label>Noise profile</Label>
+          <Pill tone={NOISE_TONES[noiseProfile]}>{NOISE_LABELS[noiseProfile] ?? noiseProfile}</Pill>
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <SeverityTag sev={finding.severity} cvss={finding.cvss} />
         {finding.status === 'verified' ? <Pill tone="live">✓ verified</Pill> : <Pill>{finding.status}</Pill>}
