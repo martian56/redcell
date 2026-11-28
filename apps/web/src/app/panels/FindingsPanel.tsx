@@ -215,6 +215,19 @@ export function FindingsPanel() {
                     active && 'bg-panel2',
                     dismissed && 'opacity-50',
                   )}
+                >
+                <td className="px-3 py-2 font-mono text-[11px] text-faint">{f.id}</td>
+                <td className="px-3 py-2"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
+                <td className={cn('px-3 py-2 text-text', dismissed && 'line-through')}>{f.title}</td>
+                <td className="px-3 py-2 font-mono text-faint">{f.location}</td>
+                <td className="px-3 py-2 whitespace-nowrap">
+                  {f.status === 'verified' ? (
+                    <span className="font-mono text-[11px] font-bold text-live">verified</span>
+                  ) : dismissed ? (
+                    <span className="font-mono text-[11px] text-faint">dismissed</span>
+                  ) : (
+                    <span className="font-mono text-[11px] text-faint">{f.status}</span>
+                  )}
                   {isDup.has(f.id) && (
                     <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint">
                       dup
@@ -294,7 +307,7 @@ export function FindingsPanel() {
               </tr>
               {active && engId && (
                 <tr>
-                  <td colSpan={6} className="border-b border-border bg-panel2 px-4 py-3">
+                  <td colSpan={7} className="border-b border-border bg-panel2 px-4 py-3">
                     <EvidenceSection sessionId={engId} findingId={f.id} />
                   </td>
                 </tr>
