@@ -17,6 +17,7 @@ from ...repositories import ids
 from ...repositories import intel as intel_repo
 from ...repositories import loot as loot_repo
 from ...repositories import notifications as notifications_repo
+from ...repositories import proxy_entries as proxy_repo
 from ...repositories import provider_credentials as creds_repo
 from ...repositories import reports as reports_repo
 from ...repositories import sessions as sessions_repo
@@ -58,6 +59,9 @@ async def generate_report(report_id: str) -> None:
                 return
             session = await sessions_repo.get(s, report.session_id)
             findings = select_report_findings(await findings_repo.list_for_session(s, report.session_id))
+            evidence_map = {}
+            for f in findings:
+                evidence_map[f.id] = await proxy_repo.for_finding(s, f.id)
             hosts = await hosts_repo.list_for_session(s, report.session_id)
             loot = await loot_repo.list_for_session(s, report.session_id)
             intel_entities, _ = await intel_repo.list_for_session(s, report.session_id)
@@ -93,7 +97,7 @@ async def generate_report(report_id: str) -> None:
                     "contact": brand.contact, "logo_data_url": brand.logo_data_url,
                     "report_id": report_ref, "generated_at": generated_at, "session": session,
                     "findings": findings, "hosts": hosts, "loot": loot, "narrative": narrative,
-                    "kind": kind, "intel": intel_entities,
+                    "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":

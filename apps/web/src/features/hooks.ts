@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import type { ChatMessage, FindingStatus, Run, Settings } from '@redcell/api-client';
+import type { ChatMessage, EvidenceEntry, FindingStatus, Run, Settings } from '@redcell/api-client';
 
 export function useSessions() {
   const api = useApi();
@@ -164,6 +164,28 @@ export function useProxy(sessionId: string | null) {
     queryFn: () => api.proxy.history(sessionId as string),
     enabled: !!sessionId,
     refetchInterval: LIVE,
+  });
+}
+
+export function useEvidence(sessionId: string | null, findingId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['evidence', sessionId, findingId],
+    queryFn: () => api.proxy.evidence(sessionId as string, findingId as string),
+    enabled: !!sessionId && !!findingId,
+  });
+}
+
+export function useBindEvidence(sessionId: string | null) {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ findingId, entryIds }: { findingId: string; entryIds: string[] }) =>
+      api.proxy.bindEvidence(sessionId as string, findingId, entryIds),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['evidence'] });
+      qc.invalidateQueries({ queryKey: ['proxy'] });
+    },
   });
 }
 

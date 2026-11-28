@@ -29,6 +29,7 @@ from ..repositories import loot as loot_repo
 from ..repositories import notifications as notifications_repo
 from ..repositories import provider_credentials as creds_repo
 from ..repositories import proxies as proxies_repo
+from ..repositories import proxy_entries as proxy_repo
 from ..repositories import runs as runs_repo
 from ..repositories import servers as servers_repo
 from ..repositories import session_servers as session_servers_repo
@@ -761,6 +762,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                                      "content": res.output[:4000]})
                     if res.exit_code == 0:
                         await self._record_coverage_for_command(cmd)
+                    await self._capture_traffic("run_command", cargs, {"output": res.output})
                     if self._was_interrupted(res):
                         interrupted = True
                         break
@@ -785,6 +787,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                                      "content": json.dumps(res)[:2000]})
                     if cname == "browser_open" and res.get("ok"):
                         await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
+                    if cname == "browser_open":
+                        await self._capture_traffic("browser_open", cargs, res)
                 elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run"):
                     calls += 1
                     label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
@@ -805,6 +809,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         target = cargs.get("target") or cargs.get("url") or ""
                         if target:
                             await self._record_coverage_for_url(cname, target)
+                    await self._capture_traffic(cname, cargs, res)
                 elif cname == "shell_exec":
                     calls += 1
                     async with session_scope() as s:
@@ -1072,6 +1077,22 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
             })
             fid, sev = finding.id, finding.severity
+            if loc:
+                from urllib.parse import urlparse
+                try:
+                    host = urlparse(loc).hostname or loc
+                except Exception:
+                    host = loc
+                recent = await proxy_repo.recent_for_host(s, self.session_id, host, limit=10)
+                if recent:
+                    await proxy_repo.bind_to_finding(s, [r.id for r in recent], fid)
+                    evidence_req = recent[0].request_body or recent[0].url
+                    evidence_resp = recent[0].response_body
+                    if evidence_req:
+                        finding.evidence_request = evidence_req
+                    if evidence_resp:
+                        finding.evidence_response = evidence_resp
+                    await s.flush()
             if str(sev).lower() in ("critical", "high"):
                 await notifications_repo.notify(
                     s,
@@ -1084,6 +1105,46 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
         return {"id": fid, "recorded": True}
+
+    async def _capture_traffic(self, tool_name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
+        url = ""
+        method = "GET"
+        req_body = None
+        resp_body = None
+        status_code = 0
+        content_type = None
+
+        if tool_name == "run_command":
+            cmd = args.get("command", "")
+            output = result.get("output", "") if isinstance(result, dict) else str(result)
+            if not any(kw in cmd.lower() for kw in ("curl", "wget", "http")):
+                return
+            url = cmd
+            resp_body = output[:4000] if output else None
+            method = "GET"
+        elif tool_name == "browser_open":
+            url = args.get("url", "")
+            resp_body = str(result.get("title", ""))[:2000] if isinstance(result, dict) else None
+        elif tool_name in ("nmap_scan", "nuclei_scan", "web_discover"):
+            url = args.get("target") or args.get("url") or ""
+            method = tool_name.upper()
+            resp_body = json.dumps(result)[:4000] if isinstance(result, dict) else None
+        else:
+            return
+
+        if not url:
+            return
+
+        try:
+            async with session_scope() as s:
+                await proxy_repo.create_full(s, self.session_id, {
+                    "method": method, "url": url, "status": status_code,
+                    "length": str(len(resp_body or "")),
+                    "request_body": req_body, "response_body": resp_body,
+                    "content_type": content_type, "response_status": status_code,
+                })
+        except Exception:
+            pass
 
     async def _record_loot(self, args: dict[str, Any]) -> dict[str, Any]:
         label = args.get("label", "loot")

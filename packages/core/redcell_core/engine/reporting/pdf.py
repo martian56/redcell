@@ -247,7 +247,7 @@ def _findings_index(st, findings) -> Table:
     return t
 
 
-def _finding_detail(st, f, narrative) -> list:
+def _finding_detail(st, f, narrative, evidence_entries=None) -> list:
     nf = (narrative.get("findings") or {}).get(f.id, {})
     meta = [
         [_p("Severity", st["label"]), _Bar(f.severity, SEV.get(f.severity, MUTED), width=24 * mm),
@@ -279,6 +279,27 @@ def _finding_detail(st, f, narrative) -> list:
                                 ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
         block.append(et)
         block.append(Spacer(1, 3))
+    if evidence_entries:
+        for pe in evidence_entries[:5]:
+            block.append(_p(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
+            parts = []
+            if pe.request_headers:
+                parts.append(f"Request Headers:\n{pe.request_headers[:600]}")
+            if pe.request_body:
+                parts.append(f"Request Body:\n{pe.request_body[:600]}")
+            if pe.response_headers:
+                parts.append(f"Response Headers:\n{pe.response_headers[:600]}")
+            if pe.response_body:
+                parts.append(f"Response Body:\n{pe.response_body[:600]}")
+            if parts:
+                traffic = "\n\n".join(parts)
+                tt = Table([[_p(traffic[:2000], st["mono"])]], colWidths=[None])
+                tt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PANEL),
+                                        ("BOX", (0, 0), (-1, -1), 0.4, RULE),
+                                        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                                        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
+                block.append(tt)
+                block.append(Spacer(1, 3))
     block.append(_p("Remediation", st["label"]))
     block.append(_p(nf.get("remediation") or f.remediation or "-", st["body"]))
     block.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceBefore=8, spaceAfter=8))
@@ -335,8 +356,9 @@ def build_pdf(ctx: dict) -> bytes:
     story.append(PageBreak())
 
     story.append(_p("Detailed Findings", st["h1"]))
+    evidence_map = ctx.get("evidence_map") or {}
     for f in findings:
-        story += _finding_detail(st, f, narrative)
+        story += _finding_detail(st, f, narrative, evidence_entries=evidence_map.get(f.id))
 
     hosts = ctx.get("hosts") or []
     if hosts:

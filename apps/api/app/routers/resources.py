@@ -35,6 +35,7 @@ from redcell_core.schemas import (
     AgentEdge,
     AgentGraph,
     AttachServerInput,
+    BindEvidenceInput,
     BrowserControlInput,
     ChatMessage,
     ChatSendInput,
@@ -42,6 +43,7 @@ from redcell_core.schemas import (
     CoverageStats,
     CreateRunInput,
     CreateSessionInput,
+    EvidenceEntry,
     EventMsg,
     Finding,
     Host,
@@ -438,6 +440,40 @@ async def proxy_history(sid: str, s: AsyncSession = Depends(db), p: ListParams =
     await _get_session(s, sid)
     rows = await proxy_repo.list_for_session(s, sid, method=method, q=p.q, limit=p.limit, offset=p.offset)
     return [ProxyEntry.model_validate(p_) for p_ in rows]
+
+
+@router.get("/sessions/{sid}/findings/{fid}/evidence", response_model=list[EvidenceEntry])
+async def finding_evidence(sid: str, fid: str, s: AsyncSession = Depends(db)) -> list[EvidenceEntry]:
+    await _get_session(s, sid)
+    row = await findings_repo.get(s, fid)
+    if row is None:
+        raise HTTPException(404, "finding not found")
+    entries = await proxy_repo.for_finding(s, fid)
+    return [EvidenceEntry(
+        id=e.id, method=e.method, url=e.url, status=e.status,
+        content_type=e.content_type, request_headers=e.request_headers,
+        request_body=e.request_body, response_headers=e.response_headers,
+        response_body=e.response_body, finding_id=e.finding_id,
+        finding_title=row.title, ts=e.ts,
+    ) for e in entries]
+
+
+@router.post("/sessions/{sid}/findings/{fid}/evidence/bind", response_model=list[EvidenceEntry])
+async def bind_evidence(sid: str, fid: str, body: BindEvidenceInput,
+                        s: AsyncSession = Depends(db)) -> list[EvidenceEntry]:
+    await _get_session(s, sid)
+    row = await findings_repo.get(s, fid)
+    if row is None:
+        raise HTTPException(404, "finding not found")
+    await proxy_repo.bind_to_finding(s, body.entry_ids, fid)
+    entries = await proxy_repo.for_finding(s, fid)
+    return [EvidenceEntry(
+        id=e.id, method=e.method, url=e.url, status=e.status,
+        content_type=e.content_type, request_headers=e.request_headers,
+        request_body=e.request_body, response_headers=e.response_headers,
+        response_body=e.response_body, finding_id=e.finding_id,
+        finding_title=row.title, ts=e.ts,
+    ) for e in entries]
 
 
 @router.get("/sessions/{sid}/hosts", response_model=list[Host])
