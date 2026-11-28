@@ -19,7 +19,12 @@ TRADECRAFT = (
     "unusual sinks). Verify a finding before you trust it. Then CHAIN: use what you learn to "
     "reach the next step (a leaked key opens an API, an SSRF reaches an internal host, a "
     "low-severity info leak enables a real exploit) and build an attack path toward the "
-    "objective. Prefer depth on a promising lead over breadth of shallow scans."
+    "objective. Prefer depth on a promising lead over breadth of shallow scans.\n"
+    "The execution container's disk is ephemeral and is destroyed when the run ends. Persist "
+    "anything you must not lose with save_file (an exfiltrated dump, a working PoC or exploit "
+    "script, a credential file, important tool output), optionally binding it to a finding as "
+    "evidence. Saved files are auto-restored into /root/artifacts/ on later runs; use load_file "
+    "to pull one back if it is not already on disk."
 )
 
 

@@ -116,6 +116,7 @@ export interface FileMeta {
   size: number;
   visibility: string;
   source: string;
+  findingId?: ID;
   createdAt: ISODate;
 }
 

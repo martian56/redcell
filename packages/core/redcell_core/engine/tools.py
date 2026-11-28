@@ -82,6 +82,50 @@ ORCHESTRATOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "save_file",
+            "description": (
+                "Persist a file from the execution container to durable storage so it survives the "
+                "container being torn down (the container's disk is ephemeral; only saved files outlast "
+                "the run). Use for anything crucial you want to keep: exfiltrated data, a working PoC or "
+                "exploit script, a credential dump, a large tool output, or evidence for a finding. Saved "
+                "files are session-scoped, auto-restored into /root/artifacts/ at the start of future "
+                "runs, and shown in the operator's Files panel. Optionally bind the file to a finding so "
+                "it travels with that finding as evidence."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute path of the file inside the container, e.g. /root/loot/dump.sql or /tmp/poc.py."},
+                    "label": {"type": "string", "description": "Optional short description of what the file is."},
+                    "findingId": {"type": "string", "description": "Optional finding id (e.g. RC-001) to attach this file to as evidence."},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "load_file",
+            "description": (
+                "Restore a previously saved file back into the execution container. Checks the container "
+                "disk first: if the file is already present at the destination it is left as-is and not "
+                "re-downloaded. Otherwise it is fetched from durable storage and written to the "
+                "destination. Use when you need an artifact saved earlier (this run or a previous run in "
+                "this session) and it is not on disk. Auto-restored artifacts already live in "
+                "/root/artifacts/."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Filename of the saved artifact to restore (as shown when it was saved / in the Files panel)."},
+                    "dest": {"type": "string", "description": "Absolute destination path in the container. Defaults to /root/artifacts/<name>."},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "record_host",
             "description": "Record a discovered host/service in the attack surface (subdomains, IPs, endpoints, open ports, detected tech).",
             "parameters": {
@@ -428,5 +472,6 @@ EXECUTOR_TOOLS = [
     },
 ]
 
-_EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_entity")
+_EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_entity",
+                    "save_file", "load_file")
 EXECUTOR_TOOLS += [t for t in ORCHESTRATOR_TOOLS if t["function"]["name"] in _EXECUTOR_RECORD]
