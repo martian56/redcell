@@ -33,7 +33,7 @@ export function TerminalsPanel() {
   }, [shells, active, setActive]);
 
   useEffect(() => {
-    if (!shells || shells.length === 0) return;
+    if (!shells) return;
     reapTerminals(shells.map((s) => s.id));
   }, [shells]);
 
