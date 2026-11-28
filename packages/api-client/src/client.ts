@@ -5,6 +5,8 @@ import type {
   AgentGraph,
   AvailableModel,
   ChatMessage,
+  CoverageHostEntry,
+  CoverageStats,
   CreateReportInput,
   DraftChatInput,
   DraftChatOutput,
@@ -184,6 +186,10 @@ export interface ApiClient {
   };
   loot: {
     list(sessionId: string, params?: ListQuery): Promise<LootItem[]>;
+  };
+  coverage: {
+    stats(sessionId: string): Promise<CoverageStats>;
+    hosts(sessionId: string): Promise<CoverageHostEntry[]>;
   };
   reports: {
     list(sessionId: string, params?: ListQuery): Promise<Report[]>;

@@ -31,6 +31,14 @@ async def known_ips(s: AsyncSession, session_id: str, ips: list[str]) -> set[str
     return set((await s.scalars(stmt)).all())
 
 
+async def find_by_hostname(s: AsyncSession, session_id: str, hostname: str) -> Host | None:
+    stmt = select(Host).where(
+        Host.session_id == session_id,
+        (Host.host == hostname) | (Host.ip == hostname),
+    ).limit(1)
+    return (await s.scalars(stmt)).first()
+
+
 async def create(s: AsyncSession, data: dict) -> Host:
     row = Host(id=data.get("id") or ids.new_id("h"), **{k: v for k, v in data.items() if k != "id"})
     s.add(row)

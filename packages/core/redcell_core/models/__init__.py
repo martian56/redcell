@@ -7,6 +7,7 @@ class Base(DeclarativeBase):
 
 from .agent import Agent, AgentEdge  # noqa: E402
 from .chat import ChatMessage  # noqa: E402
+from .coverage import CoverageEntry  # noqa: E402
 from .event import Event  # noqa: E402
 from .file import File  # noqa: E402
 from .finding import Finding  # noqa: E402
@@ -32,6 +33,7 @@ from .user import User  # noqa: E402
 __all__ = [
     "Base", "User", "Provider", "AppSettings", "Session", "Run", "Agent",
     "AgentEdge", "Finding", "Shell", "Listener", "ProxyEntry", "Host", "Loot",
-    "ChatMessage", "Event", "Server", "Proxy", "File", "Report", "ProviderCredential",
-    "Notification", "Secret", "SessionServer", "IntelEntity", "IntelRelation",
+    "ChatMessage", "CoverageEntry", "Event", "Server", "Proxy", "File", "Report",
+    "ProviderCredential", "Notification", "Secret", "SessionServer", "IntelEntity",
+    "IntelRelation",
 ]

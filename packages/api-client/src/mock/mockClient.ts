@@ -413,6 +413,17 @@ export function createMockClient(): ApiClient {
       },
     },
 
+    coverage: {
+      async stats() {
+        await delay();
+        return { totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 };
+      },
+      async hosts() {
+        await delay();
+        return [];
+      },
+    },
+
     reports: {
       async list(sessionId) {
         await delay();

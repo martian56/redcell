@@ -14,6 +14,7 @@ import { BrowserPanel } from './BrowserPanel';
 import { DevicePanel } from './DevicePanel';
 import { FilesPanel } from './FilesPanel';
 import { IntelPanel } from './IntelPanel';
+import { CoveragePanel } from './CoveragePanel';
 
 export function PanelView({ id }: { id: PanelId }) {
   switch (id) {
@@ -47,6 +48,8 @@ export function PanelView({ id }: { id: PanelId }) {
       return <FilesPanel />;
     case 'intel':
       return <IntelPanel />;
+    case 'coverage':
+      return <CoveragePanel />;
     default:
       return null;
   }

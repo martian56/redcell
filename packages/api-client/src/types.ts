@@ -500,3 +500,20 @@ export interface Capabilities {
   host: HostInfo;
   features: Record<string, FeatureAvailability>;
 }
+
+export interface CoverageStats {
+  totalHosts: number;
+  testedHosts: number;
+  coveragePct: number;
+  totalHits: number;
+}
+
+export interface CoverageHostEntry {
+  hostId: ID;
+  host: string;
+  ip?: string;
+  tools: string[];
+  hits: number;
+  lastTested?: ISODate;
+  tested: boolean;
+}

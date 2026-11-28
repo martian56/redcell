@@ -17,6 +17,7 @@ from redcell_core.bus import (
 from redcell_core.db import session_scope
 from redcell_core.logs import get_logger
 from redcell_core.repositories import agents as agents_repo
+from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import findings as findings_repo
@@ -37,6 +38,8 @@ from redcell_core.schemas import (
     BrowserControlInput,
     ChatMessage,
     ChatSendInput,
+    CoverageHostEntry,
+    CoverageStats,
     CreateRunInput,
     CreateSessionInput,
     EventMsg,
@@ -436,6 +439,21 @@ async def intel(sid: str, s: AsyncSession = Depends(db)) -> IntelGraph:
         entities=[IntelEntity.model_validate(e) for e in entities],
         relations=[IntelRelation(from_id=r.from_id, to_id=r.to_id, label=r.label) for r in relations],
     )
+
+
+# ---- coverage ----
+@router.get("/sessions/{sid}/coverage", response_model=CoverageStats)
+async def coverage_stats(sid: str, s: AsyncSession = Depends(db)) -> CoverageStats:
+    await _get_session(s, sid)
+    data = await coverage_repo.stats(s, sid)
+    return CoverageStats(**data)
+
+
+@router.get("/sessions/{sid}/coverage/hosts", response_model=list[CoverageHostEntry])
+async def coverage_hosts(sid: str, s: AsyncSession = Depends(db)) -> list[CoverageHostEntry]:
+    await _get_session(s, sid)
+    rows = await coverage_repo.by_host(s, sid)
+    return [CoverageHostEntry(**r) for r in rows]
 
 
 # ---- chat + events ----

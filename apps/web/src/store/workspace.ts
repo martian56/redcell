@@ -17,7 +17,8 @@ export type PanelId =
   | 'browser'
   | 'device'
   | 'files'
-  | 'intel';
+  | 'intel'
+  | 'coverage';
 
 export const PANEL_LABELS: Record<PanelId, string> = {
   agents: 'Agents',
@@ -35,6 +36,7 @@ export const PANEL_LABELS: Record<PanelId, string> = {
   device: 'Device',
   files: 'Files',
   intel: 'Intel',
+  coverage: 'Coverage',
 };
 
 export const SWAPPABLE: PanelId[] = [
@@ -53,6 +55,7 @@ export const SWAPPABLE: PanelId[] = [
   'device',
   'files',
   'intel',
+  'coverage',
 ];
 
 export type TileId = string;
@@ -68,7 +71,7 @@ export const KIND_LAYOUTS: Record<string, KindLayoutSpec> = {
   network: [
     [['agents'], ['feed']],
     [['findings', 'context'], ['terminals', 'browser']],
-    [['chat'], ['surface', 'loot', 'listeners', 'proxy']],
+    [['chat'], ['surface', 'coverage', 'loot', 'listeners', 'proxy']],
   ],
   code: [
     [['agents'], ['feed']],

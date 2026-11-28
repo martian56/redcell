@@ -17,6 +17,7 @@ from ..config import settings
 from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import agents as agents_repo
+from ..repositories import coverage as coverage_repo
 from ..repositories import chat as chat_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
@@ -751,6 +752,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         self._governor_check_backoff(h, res.output or "")
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": res.output[:4000]})
+                    if res.exit_code == 0:
+                        await self._record_coverage_for_command(cmd)
                     if self._was_interrupted(res):
                         interrupted = True
                         break
@@ -773,6 +776,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     res = await self._dispatch_browser(cname, cargs)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": json.dumps(res)[:2000]})
+                    if cname == "browser_open" and res.get("ok"):
+                        await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
                 elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run"):
                     calls += 1
                     label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
@@ -789,6 +794,10 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         self._governor_check_backoff(tool_target, res_text)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": res_text})
+                    if not res.get("error"):
+                        target = cargs.get("target") or cargs.get("url") or ""
+                        if target:
+                            await self._record_coverage_for_url(cname, target)
                 elif cname == "shell_exec":
                     calls += 1
                     async with session_scope() as s:
@@ -940,6 +949,26 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)
         return run is None or run.status == "stopped"
+
+    # ---- coverage tracking ----
+    async def _record_coverage(self, tool: str, hostname: str) -> None:
+        if not hostname:
+            return
+        try:
+            async with session_scope() as s:
+                host = await hosts_repo.find_by_hostname(s, self.session_id, hostname)
+                if host is not None:
+                    await coverage_repo.record_hit(s, self.session_id, host.id, tool)
+        except Exception:
+            pass
+
+    async def _record_coverage_for_command(self, command: str) -> None:
+        for hostname in scope.hosts_in_command(command):
+            await self._record_coverage("run_command", hostname)
+
+    async def _record_coverage_for_url(self, tool: str, url: str) -> None:
+        hostname = scope.target_host(url)
+        await self._record_coverage(tool, hostname)
 
     # ---- finding + bus helpers ----
     async def _record_finding(self, args: dict[str, Any]) -> dict[str, Any]:
