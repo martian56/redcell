@@ -224,7 +224,7 @@ export function KnowledgePage() {
         <div className="grow" />
         <div className="flex gap-2 items-center">
           <input
-            className="field"
+            className="input"
             style={{ width: 240 }}
             placeholder="Semantic search..."
             value={searchQuery}
