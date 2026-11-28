@@ -391,8 +391,21 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         directives = await steer.drain_steer(self.run_id)
         messages_in = state["messages"]
         for d in directives:
-            messages_in = messages_in + [{"role": "user", "content": f"[Operator steer] {d}"}]
-            await self._event("orchestrator", "steer", f"operator: {d[:80]}")
+            text = d.get("text", "") if isinstance(d, dict) else str(d)
+            is_priority = d.get("priority", False) if isinstance(d, dict) else False
+            att_list = d.get("attachments", []) if isinstance(d, dict) else []
+            prefix = "[URGENT Operator steer]" if is_priority else "[Operator steer]"
+            parts = [f"{prefix} {text}"]
+            for att in att_list:
+                fname = att.get("filename", "file")
+                fsize = att.get("size", 0)
+                human_size = f"{fsize / 1024:.1f}KB" if fsize < 1024 * 1024 else f"{fsize / (1024 * 1024):.1f}MB"
+                parts.append(f"[Operator attached: {fname} ({human_size})]")
+                content_snippet = att.get("text_content")
+                if content_snippet:
+                    parts.append(f"File contents of {fname}:\n{content_snippet[:2000]}")
+            messages_in = messages_in + [{"role": "user", "content": "\n".join(parts)}]
+            await self._event("orchestrator", "steer", f"operator: {text[:80]}")
         for rep in self._drain_reports():
             summary = json.dumps(rep["report"])[:1500]
             messages_in = messages_in + [{"role": "user", "content": f"[Executor {rep['agent']} finished] {summary}"}]

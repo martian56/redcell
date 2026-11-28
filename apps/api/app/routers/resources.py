@@ -20,6 +20,7 @@ from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import events as events_repo
+from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
@@ -538,21 +539,59 @@ async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = De
 @router.post("/runs/{rid}/chat", response_model=ChatMessage)
 async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)) -> ChatMessage:
     await _get_run(s, rid)
-    msg = await chat_repo.create(s, rid, "operator", body.text)
+    att_dicts = [a.model_dump() for a in body.attachments] if body.attachments else None
+    msg = await chat_repo.create(s, rid, "operator", body.text,
+                                 attachments=att_dicts, priority=body.priority)
     schema = ChatMessage.model_validate(msg)
     await s.commit()
-    # publish on the chat channel; consumed as the answer if a question is pending
-    await bus.publish_json(chat_channel(rid), {"id": msg.id, "runId": rid, "role": "operator",
-                                               "text": body.text, "options": None, "ts": msg.ts})
+    await bus.publish_json(chat_channel(rid), {
+        "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
+        "options": None, "attachments": att_dicts, "priority": body.priority, "ts": msg.ts,
+    })
 
     if await steer.is_awaiting(rid):
-        # orchestrator asked a question; this message is the answer
         return schema
-    asyncio.create_task(_answer_chat(rid, body.text))
+    asyncio.create_task(_answer_chat(rid, body.text, attachments=att_dicts,
+                                      priority=body.priority))
     return schema
 
 
-async def _answer_chat(rid: str, text: str) -> None:
+_TEXT_TYPES = frozenset({
+    "text/plain", "text/csv", "text/html", "text/xml", "text/markdown",
+    "application/json", "application/xml", "application/javascript",
+    "application/x-python", "application/x-sh", "application/x-yaml",
+})
+
+
+def _is_text_content(ct: str) -> bool:
+    return ct in _TEXT_TYPES or ct.startswith("text/")
+
+
+async def _enrich_attachments(attachments: list[dict] | None) -> list[dict]:
+    if not attachments:
+        return []
+    from redcell_core.storage import storage
+    enriched = []
+    for att in attachments:
+        att = dict(att)
+        if _is_text_content(att.get("content_type", att.get("contentType", ""))):
+            file_id = att.get("file_id", att.get("fileId", ""))
+            if file_id:
+                try:
+                    async with session_scope() as s:
+                        row = await files_repo.get(s, file_id)
+                    if row:
+                        data = await storage.get_bytes(row.bucket, row.object_key)
+                        att["text_content"] = data.decode("utf-8", errors="replace")[:2000]
+                except Exception:
+                    pass
+        enriched.append(att)
+    return enriched
+
+
+async def _answer_chat(rid: str, text: str, *,
+                       attachments: list[dict] | None = None,
+                       priority: bool = False) -> None:
     from redcell_core.engine.assistant import answer_run
     try:
         result = await answer_run(rid, text)
@@ -560,11 +599,12 @@ async def _answer_chat(rid: str, text: str) -> None:
         async with session_scope() as s:
             m = await chat_repo.create(s, rid, "assistant", reply)
             payload = {"id": m.id, "runId": rid, "role": "assistant", "text": reply,
-                       "options": None, "ts": m.ts}
+                       "options": None, "attachments": None, "priority": False, "ts": m.ts}
         await bus.publish_json(chat_channel(rid), payload)
-        # operator asked for action; hand the instruction to the orchestrator
         if result.get("kind") == "continue":
-            await steer.push_steer(rid, result.get("instruction") or text)
+            enriched = await _enrich_attachments(attachments)
+            await steer.push_steer(rid, result.get("instruction") or text,
+                                   attachments=enriched or None, priority=priority)
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
             if transitioned:

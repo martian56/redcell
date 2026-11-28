@@ -292,6 +292,13 @@ export interface ListQuery {
   [key: string]: string | number | boolean | undefined;
 }
 
+export interface ChatAttachment {
+  fileId: string;
+  filename: string;
+  contentType: string;
+  size: number;
+}
+
 export interface ChatMessage {
   id: ID;
   runId: ID;
@@ -299,6 +306,8 @@ export interface ChatMessage {
   text: string;
   /** On an assistant message, marks a question with quick replies. */
   options?: string[];
+  attachments?: ChatAttachment[] | null;
+  priority?: boolean;
   ts: ISODate;
 }
 
