@@ -17,8 +17,8 @@ from ...repositories import ids
 from ...repositories import intel as intel_repo
 from ...repositories import loot as loot_repo
 from ...repositories import notifications as notifications_repo
-from ...repositories import proxy_entries as proxy_repo
 from ...repositories import provider_credentials as creds_repo
+from ...repositories import proxy_entries as proxy_repo
 from ...repositories import reports as reports_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo

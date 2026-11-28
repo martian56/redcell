@@ -1,7 +1,7 @@
-from sqlalchemy import Float, Integer, String, Text
+from pgvector.sqlalchemy import Vector
+from sqlalchemy import Float, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
-from pgvector.sqlalchemy import Vector
 
 from . import Base
 

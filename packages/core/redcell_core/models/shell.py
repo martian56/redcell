@@ -1,7 +1,9 @@
-from sqlalchemy import Boolean, String
+from sqlalchemy import Boolean, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
+
+MAX_BUFFER = 64 * 1024
 
 
 class Shell(Base):
@@ -15,3 +17,4 @@ class Shell(Base):
     remote_addr: Mapped[str | None] = mapped_column(String, nullable=True)
     pty: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[str] = mapped_column(String)
+    buffer: Mapped[str] = mapped_column(Text, default="")

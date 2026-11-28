@@ -509,6 +509,7 @@ class FileMeta(Camel):
     size: int = 0
     visibility: str = "private"
     source: str = ""
+    finding_id: str | None = None
     created_at: str
 
 

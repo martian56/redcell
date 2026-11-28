@@ -36,6 +36,11 @@ def _write_bytes(fd: int, data: bytes) -> None:
         f.write(data)
 
 
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def _kill_script(tag: str, setsid: bool) -> str:
     f = f"/tmp/rc-{tag}.pg"
     if setsid:
@@ -59,6 +64,14 @@ class ExecutionBackend:
     async def stage_file(self, path: str, data: bytes) -> None:
         """Place a file inside the execution environment. No-op by default."""
         return None
+
+    async def read_file(self, path: str) -> bytes | None:
+        """Read a file out of the execution environment. None if missing/unavailable."""
+        return None
+
+    async def file_exists(self, path: str) -> bool:
+        """True when `path` is a regular file in the execution environment."""
+        return False
 
     async def close(self) -> None:
         return None
@@ -200,6 +213,23 @@ class LocalDockerBackend(ExecutionBackend):
             except OSError:
                 pass
 
+    async def file_exists(self, path: str) -> bool:
+        return await self._check(f"test -f {_shq(path)}")
+
+    async def read_file(self, path: str) -> bytes | None:
+        if not await self.file_exists(path):
+            return None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                "docker", "exec", self.name, "sh", "-c", f"cat -- {_shq(path)}",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+            out, _ = await proc.communicate()
+            if proc.returncode != 0:
+                return None
+            return out
+        except Exception:
+            return None
+
     async def _kill_job(self, tag: str) -> None:
         script = _kill_script(tag, bool(self._setsid))
         try:
@@ -294,6 +324,24 @@ class SSHBackend(ExecutionBackend):
         result = await proc.wait()
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed ({result.exit_status})")
+
+    async def file_exists(self, path: str) -> bool:
+        if self._conn is None:
+            await self.start()
+        assert self._conn is not None
+        result = await self._conn.run(f"test -f {_shq(path)}", check=False)
+        return result.exit_status == 0
+
+    async def read_file(self, path: str) -> bytes | None:
+        if self._conn is None:
+            await self.start()
+        assert self._conn is not None
+        proc = await self._conn.create_process(f"cat {_shq(path)}", encoding=None)
+        data = await proc.stdout.read()
+        result = await proc.wait()
+        if result.exit_status not in (0, None):
+            return None
+        return data
 
     async def close(self) -> None:
         if self._conn is not None:
@@ -468,6 +516,20 @@ class RemoteDockerBackend(ExecutionBackend):
         result = await proc.wait()
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed on remote ({result.exit_status})")
+
+    async def file_exists(self, path: str) -> bool:
+        code, _ = await self._sh(f"docker exec {self.name} test -f {_shq(path)}")
+        return code == 0
+
+    async def read_file(self, path: str) -> bytes | None:
+        conn = await self.connection()
+        full = f"docker exec {self.name} cat {_shq(path)}"
+        proc = await conn.create_process(full, encoding=None)
+        data = await proc.stdout.read()
+        result = await proc.wait()
+        if result.exit_status not in (0, None):
+            return None
+        return data
 
     async def close(self) -> None:
         # Leave the container running on the remote (caught shells / artifacts

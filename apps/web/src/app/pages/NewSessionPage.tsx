@@ -73,6 +73,14 @@ export function NewSessionPage() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [input]);
 
   const objectiveTemplates = [
     { label: 'Pentest web app', value: 'Penetration test a web application at ' },
@@ -211,12 +219,15 @@ export function NewSessionPage() {
             </div>
           ) : null}
           <div className="composer">
-            <input
+            <textarea
+              ref={inputRef}
               className="input"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void send()}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
+              rows={1}
               placeholder="Describe the target..."
+              style={{ resize: 'none' }}
             />
             <button type="button" className="csend" aria-label="Send" onClick={send} disabled={!input.trim() || busy}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">

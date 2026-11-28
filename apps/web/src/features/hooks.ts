@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import type { ChatAttachment, ChatMessage, CreateKnowledgeInput, EvidenceEntry, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, CreateKnowledgeInput, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 
 export function useSessions() {
   const api = useApi();
@@ -619,6 +619,15 @@ export function useFiles(sessionId: string | null) {
     queryKey: ['files', sessionId],
     queryFn: () => api.files.list(sessionId as string),
     enabled: !!sessionId,
+  });
+}
+
+export function useFindingFiles(sessionId: string | null, findingId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['findingFiles', sessionId, findingId],
+    queryFn: () => api.files.forFinding(sessionId as string, findingId as string),
+    enabled: !!sessionId && !!findingId,
   });
 }
 

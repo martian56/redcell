@@ -70,6 +70,9 @@ async def _prepare_test_database() -> None:
     from redcell_core.models import Base
 
     async with engine.begin() as conn:
+        # engagement_memories/knowledge_entries use pgvector columns, so the
+        # extension must exist before create_all (migrations do this too).
+        await conn.exec_driver_sql("CREATE EXTENSION IF NOT EXISTS vector")
         await conn.run_sync(Base.metadata.drop_all)
         await conn.run_sync(Base.metadata.create_all)
     await engine.dispose()

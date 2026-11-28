@@ -2,9 +2,31 @@ import { Fragment, useMemo, useState } from 'react';
 import type { Finding, FindingStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence } from '@/features/hooks';
+import { useApi } from '@/lib/api';
+import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
+
+function formatBytes(n: number): string {
+  if (!n) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
+  return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+function locPath(loc: string): string {
+  try { const u = new URL(loc.split(/\s/)[0]!); return (u.host + u.pathname).toLowerCase(); } catch { return loc.toLowerCase().split(/\s/)[0]!; }
+}
+
+function titleSimilar(a: string, b: string): boolean {
+  const na = a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const nb = b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (na && na === nb) return true;
+  const wa = new Set(na.split(' ').filter((w) => w.length > 2));
+  const wb = new Set(nb.split(' ').filter((w) => w.length > 2));
+  const shared = [...wa].filter((w) => wb.has(w)).length;
+  return shared >= 2 && shared / Math.min(wa.size, wb.size) >= 0.5;
+}
 
 function duplicateGroups(findings: Finding[]) {
   const active = findings.filter((f) => f.status !== 'dismissed');
@@ -24,11 +46,11 @@ function duplicateGroups(findings: Finding[]) {
     for (let j = i + 1; j < active.length; j++) {
       const a = active[i]!;
       const b = active[j]!;
-      const sameLoc = !!a.location && a.location.toLowerCase() === b.location.toLowerCase();
+      const sameLoc = !!a.location && !!b.location && locPath(a.location) === locPath(b.location);
       if (!sameLoc) continue;
-      const sameTitle = a.title.toLowerCase() === b.title.toLowerCase();
+      const similar = titleSimilar(a.title, b.title);
       const sameCwe = !!a.cwe && a.cwe === b.cwe;
-      if (sameTitle || sameCwe) union(a.id, b.id);
+      if (similar || sameCwe) union(a.id, b.id);
     }
   }
   const byRoot = new Map<string, Finding[]>();
@@ -45,6 +67,34 @@ function duplicateGroups(findings: Finding[]) {
     rest.forEach((r) => isDup.add(r.id));
   }
   return { dupsOf, isDup };
+}
+
+function FindingFilesSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
+  const api = useApi();
+  const { data, isLoading } = useFindingFiles(sessionId, findingId);
+
+  if (isLoading) return null;
+  if (!data || data.length === 0) return null;
+
+  return (
+    <div className="mb-3">
+      <div className="mb-2 font-mono text-[9.5px] font-bold uppercase tracking-wider text-accent">
+        Files ({data.length})
+      </div>
+      {data.map((f) => (
+        <a
+          key={f.id}
+          href={api.files.downloadUrl(f.id)}
+          className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-elev"
+          data-tip={f.filename}
+        >
+          <span className="min-w-0 flex-1 truncate font-mono text-text">{f.filename}</span>
+          <span className="font-mono text-[10px] uppercase text-faint">{f.source}</span>
+          <span className="font-mono text-[10px] text-faint">{formatBytes(f.size)}</span>
+        </a>
+      ))}
+    </div>
+  );
 }
 
 function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
@@ -209,7 +259,7 @@ export function FindingsPanel() {
             return (
               <Fragment key={f.id}>
                 <tr
-                  onClick={() => select({ type: 'finding', id: f.id })}
+                  onClick={() => select(active ? null : { type: 'finding', id: f.id })}
                   className={cn(
                     'cursor-pointer border-b border-border hover:bg-panel2',
                     active && 'bg-panel2',
@@ -307,8 +357,26 @@ export function FindingsPanel() {
               </tr>
               {active && engId && (
                 <tr>
-                  <td colSpan={7} className="border-b border-border bg-panel2 px-4 py-3">
-                    <EvidenceSection sessionId={engId} findingId={f.id} />
+                  <td colSpan={7} className="border-b border-border bg-panel2 p-0">
+                    <div className="max-w-full overflow-hidden px-4 py-3">
+                      <div className="mb-2 flex items-center justify-between">
+                        <span className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint">
+                          {f.id}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            select(null);
+                          }}
+                          className="rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint hover:bg-elev hover:text-text"
+                        >
+                          Collapse ✕
+                        </button>
+                      </div>
+                      <FindingFilesSection sessionId={engId} findingId={f.id} />
+                      <EvidenceSection sessionId={engId} findingId={f.id} />
+                    </div>
                   </td>
                 </tr>
               )}

@@ -35,8 +35,12 @@ export const useToasts = create<ToastState>((set) => ({
   push: (msg, tone = 'default') => useToasts.getState().pushRich({ title: msg, tone }),
   pushRich: ({ title, body, tone = 'default', durationMs, onClick }) => {
     const id = seq++;
-    set((s) => ({ toasts: [...s.toasts, { id, title, body, tone, onClick }] }));
-    const ttl = durationMs ?? (tone === 'critical' ? 0 : tone === 'error' || tone === 'warning' ? 6000 : 4000);
+    set((s) => {
+      let next = [...s.toasts, { id, title, body, tone, onClick }];
+      if (next.length > 5) next = next.slice(-5);
+      return { toasts: next };
+    });
+    const ttl = durationMs ?? (tone === 'critical' ? 10000 : tone === 'error' || tone === 'warning' ? 6000 : 4000);
     if (ttl > 0) setTimeout(() => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })), ttl);
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
@@ -54,20 +58,20 @@ if (typeof window !== 'undefined' && import.meta.env.DEV) {
 
 const TONE_ACCENT: Record<Tone, string> = {
   default: 'var(--color-border2)',
-  info: 'var(--color-blue, #5ab0ff)',
+  info: 'var(--color-info)',
   success: 'var(--color-live)',
-  warning: 'var(--color-warn, #ffcf4a)',
-  error: 'var(--color-accent)',
-  critical: 'var(--color-accent)',
+  warning: 'var(--color-med)',
+  error: 'var(--crit)',
+  critical: 'var(--crit)',
 };
 
 const TONE_TEXT: Record<Tone, string> = {
   default: 'text-text',
-  info: 'text-text',
+  info: 'text-faint',
   success: 'text-live',
-  warning: 'text-[var(--color-warn,#ffcf4a)]',
-  error: 'text-accent',
-  critical: 'text-accent',
+  warning: 'text-med',
+  error: 'text-crit',
+  critical: 'text-crit',
 };
 
 export function Toaster() {

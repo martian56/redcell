@@ -62,21 +62,29 @@ async def search_knowledge(
 
 
 async def list_memories(
-    s: AsyncSession, session_id: str | None = None, limit: int = 50, offset: int = 0
+    s: AsyncSession, session_id: str | None = None, limit: int = 50, offset: int = 0,
+    category: str | None = None, q: str | None = None
 ) -> list[EngagementMemory]:
+    from ._query import search
     stmt = select(EngagementMemory)
     if session_id:
         stmt = stmt.where(EngagementMemory.session_id == session_id)
+    if category:
+        stmt = stmt.where(EngagementMemory.category == category)
+    stmt = search(stmt, q, [EngagementMemory.summary])
     stmt = stmt.order_by(EngagementMemory.created_at.desc()).offset(offset).limit(limit)
     return list((await s.scalars(stmt)).all())
 
 
 async def list_knowledge(
-    s: AsyncSession, limit: int = 50, offset: int = 0, category: str | None = None
+    s: AsyncSession, limit: int = 50, offset: int = 0, category: str | None = None,
+    q: str | None = None
 ) -> list[KnowledgeEntry]:
+    from ._query import search
     stmt = select(KnowledgeEntry)
     if category:
         stmt = stmt.where(KnowledgeEntry.category == category)
+    stmt = search(stmt, q, [KnowledgeEntry.content])
     stmt = stmt.order_by(KnowledgeEntry.created_at.desc()).offset(offset).limit(limit)
     return list((await s.scalars(stmt)).all())
 

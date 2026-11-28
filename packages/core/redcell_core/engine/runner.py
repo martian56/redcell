@@ -17,15 +17,15 @@ from ..config import settings
 from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import agents as agents_repo
-from ..repositories import coverage as coverage_repo
 from ..repositories import chat as chat_repo
+from ..repositories import coverage as coverage_repo
 from ..repositories import events as events_repo
-from ..repositories import interceptions as interceptions_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
 from ..repositories import hosts as hosts_repo
 from ..repositories import ids
 from ..repositories import intel as intel_repo
+from ..repositories import interceptions as interceptions_repo
 from ..repositories import loot as loot_repo
 from ..repositories import memory as memory_repo
 from ..repositories import notifications as notifications_repo
@@ -44,6 +44,7 @@ from . import mobile as mobkit
 from . import pivot, scope
 from .browser import BrowserManager
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
+from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .llm import LlmClient
 from .run import ReverseShellMixin
@@ -52,7 +53,6 @@ from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss
 from .run.support import safe_source as _safe_source
 from .run.support import summarize_progress
-from .governor import NoiseGovernor
 from .run.toolset import ToolsetMixin
 from .tools import EXECUTOR_TOOLS, ORCHESTRATOR_TOOLS
 
@@ -138,6 +138,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             self._listener_tasks.append(asyncio.create_task(self._watch_control()))
             if self._assessment_meta:
                 await self._stage_assessment_files()
+            await self._stage_artifacts()
             if self._kindspec.mounts_source:
                 await self._prepare_source()
             elif self._kindspec.seeds_hosts:
@@ -299,7 +300,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         async with session_scope() as s:
             findings = await findings_repo.list_for_session(s, self.session_id)
             hosts = await hosts_repo.list_for_session(s, self.session_id)
-            loot = await loot_repo.list_for_session(s, self.session_id)
             events = await events_repo.list_for_run(s, self.run_id, limit=100)
 
         summary_parts = [f"Objective: {self.run_name}"]
@@ -533,6 +533,10 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             return await self._record_host(args)
         if name == "record_entity":
             return await self._record_entity(args)
+        if name == "save_file":
+            return await self._save_file(args)
+        if name == "load_file":
+            return await self._load_file(args)
         if name == "start_listener":
             return await self._start_listener(int(args.get("port", 4444)),
                                               str(args.get("method", "auto")))
@@ -928,10 +932,13 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     res = await self._mobile(cargs)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": json.dumps(res)[:4000]})
-                elif cname in ("record_finding", "record_loot", "record_host", "record_entity"):
+                elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
+                               "save_file", "load_file"):
                     res = await self._dispatch(cname, cargs)
                     if cname == "record_finding" and cargs.get("title"):
                         findings_here.append(cargs["title"])
+                    if cname in ("save_file", "load_file"):
+                        await self._event(agent_name, "tool", f"[{cname}] {cargs.get('path') or cargs.get('name', '')}")
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": json.dumps(res)[:800]})
             if stop or interrupted:
@@ -1011,6 +1018,101 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 continue
             self.assessment_files.append(name)
             await self._event("orchestrator", "steer", f"staged assessment file: {name}")
+
+    _ARTIFACT_DIR = "/root/artifacts"
+    _ARTIFACT_MAX_BYTES = 50 * 1024 * 1024
+
+    async def _stage_artifacts(self) -> None:
+        """Restore the session's saved artifacts into the fresh container so an agent
+        finds prior work at /root/artifacts/ without having to ask for it."""
+        async with session_scope() as s:
+            rows = await files_repo.list_for_session(s, self.session_id, kind="artifact")
+            meta = [(f.bucket, f.object_key, f.filename) for f in rows]
+        staged = 0
+        for bucket, key, name in meta:
+            if not safe_filename(name):
+                continue
+            try:
+                data = await storage.get_bytes(bucket, key)
+                await self.backend.stage_file(f"{self._ARTIFACT_DIR}/{name}", data)
+                staged += 1
+            except Exception as exc:
+                await self._event("orchestrator", "steer", f"could not restore artifact {name}: {exc}")
+        if staged:
+            await self._event("orchestrator", "steer",
+                              f"restored {staged} saved artifact(s) into {self._ARTIFACT_DIR}/")
+
+    async def _save_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        path = str(args.get("path", "")).strip()
+        if not path:
+            return {"saved": False, "error": "path required"}
+        name = path.rsplit("/", 1)[-1]
+        if not safe_filename(name):
+            return {"saved": False, "error": f"unsafe filename: {name}"}
+        try:
+            data = await self.backend.read_file(path)
+        except Exception as exc:
+            return {"saved": False, "error": f"could not read {path}: {exc}"}
+        if data is None:
+            return {"saved": False, "error": f"file not found in container: {path}"}
+        if len(data) > self._ARTIFACT_MAX_BYTES:
+            return {"saved": False, "error": f"file too large ({len(data)} bytes, max {self._ARTIFACT_MAX_BYTES})"}
+        import mimetypes
+        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        key = f"artifacts/{self.session_id}/{name}"
+        finding_id = str(args.get("findingId") or args.get("finding_id") or "").strip() or None
+        try:
+            await storage.put(settings.bucket_uploads, key, data, ctype)
+        except Exception as exc:
+            return {"saved": False, "error": f"storage error: {exc}"}
+        async with session_scope() as s:
+            if finding_id is not None:
+                finding = await findings_repo.get(s, finding_id)
+                if finding is None or finding.session_id != self.session_id:
+                    finding_id = None
+            existing = await files_repo.find_artifact(s, self.session_id, name)
+            if existing is not None:
+                await files_repo.update(s, existing.id, {
+                    "object_key": key, "content_type": ctype, "size": len(data), "source": "agent",
+                    "finding_id": finding_id or existing.finding_id,
+                })
+                fid = existing.id
+            else:
+                row = await files_repo.create(s, {
+                    "session_id": self.session_id, "bucket": settings.bucket_uploads,
+                    "object_key": key, "filename": name, "kind": "artifact",
+                    "content_type": ctype, "size": len(data), "source": "agent",
+                    "finding_id": finding_id,
+                })
+                fid = row.id
+        bound = f" (bound to {finding_id})" if finding_id else ""
+        await self._event("orchestrator", "net", f"saved file {name} ({len(data)} bytes){bound}")
+        return {"saved": True, "id": fid, "name": name, "size": len(data), "findingId": finding_id}
+
+    async def _load_file(self, args: dict[str, Any]) -> dict[str, Any]:
+        name = str(args.get("name", "")).strip()
+        if not name:
+            return {"loaded": False, "error": "name required"}
+        if not safe_filename(name):
+            return {"loaded": False, "error": f"unsafe filename: {name}"}
+        dest = str(args.get("dest", "")).strip() or f"{self._ARTIFACT_DIR}/{name}"
+        try:
+            if await self.backend.file_exists(dest):
+                return {"loaded": True, "path": dest, "skipped": True, "reason": "already on disk"}
+        except Exception:
+            pass
+        async with session_scope() as s:
+            row = await files_repo.find_artifact(s, self.session_id, name)
+            meta = (row.bucket, row.object_key) if row else None
+        if meta is None:
+            return {"loaded": False, "error": f"no saved artifact named {name} in this session"}
+        try:
+            data = await storage.get_bytes(*meta)
+            await self.backend.stage_file(dest, data)
+        except Exception as exc:
+            return {"loaded": False, "error": f"could not restore {name}: {exc}"}
+        await self._event("orchestrator", "net", f"restored file {name} -> {dest}")
+        return {"loaded": True, "path": dest, "size": len(data)}
 
     _INTERRUPT_MARK = "[interrupted by operator]"
 

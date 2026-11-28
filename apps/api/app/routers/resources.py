@@ -17,8 +17,8 @@ from redcell_core.bus import (
 from redcell_core.db import session_scope
 from redcell_core.logs import get_logger
 from redcell_core.repositories import agents as agents_repo
-from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
@@ -44,8 +44,8 @@ from redcell_core.schemas import (
     CoverageStats,
     CreateRunInput,
     CreateSessionInput,
-    EvidenceEntry,
     EventMsg,
+    EvidenceEntry,
     Finding,
     Host,
     IntelEntity,
@@ -56,7 +56,6 @@ from redcell_core.schemas import (
     MergeFindingsInput,
     OpenShellInput,
     ProxyEntry,
-    RetestInput,
     Run,
     Session,
     SessionServer,
@@ -381,7 +380,14 @@ async def list_shells(sid: str, s: AsyncSession = Depends(db), p: ListParams = D
     await _get_session(s, sid)
     rows = await shells_repo.list_for_session(s, sid, kind=kind, status=status,
                                               q=p.q, limit=p.limit, offset=p.offset)
-    return [Shell.model_validate(sh) for sh in rows]
+    out: list[Shell] = []
+    for sh in rows:
+        schema = Shell.model_validate(sh)
+        buf = await bus.get_shell_buffer(sh.id)
+        if buf:
+            schema.buffer = buf
+        out.append(schema)
+    return out
 
 
 @router.post("/sessions/{sid}/shells", response_model=Shell)
@@ -415,6 +421,7 @@ async def write_shell(shell_id: str, body: ShellWriteInput, s: AsyncSession = De
 async def close_shell(shell_id: str, s: AsyncSession = Depends(db)) -> None:
     if not await shells_repo.delete(s, shell_id):
         raise HTTPException(404, "shell not found")
+    await bus.clear_shell_buffer(shell_id)
 
 
 # ---- listeners ----

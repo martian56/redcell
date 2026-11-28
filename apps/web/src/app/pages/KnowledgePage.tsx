@@ -11,7 +11,6 @@ import {
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
-import { onActivate } from './shared';
 
 type Tab = 'engagements' | 'knowledge';
 
@@ -224,7 +223,7 @@ export function KnowledgePage() {
         <div className="grow" />
         <div className="flex gap-2 items-center">
           <input
-            className="field"
+            className="input"
             style={{ width: 240 }}
             placeholder="Semantic search..."
             value={searchQuery}

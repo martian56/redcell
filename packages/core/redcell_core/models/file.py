@@ -16,4 +16,5 @@ class File(Base):
     size: Mapped[int] = mapped_column(BigInteger, default=0)
     visibility: Mapped[str] = mapped_column(String, default="private")
     source: Mapped[str] = mapped_column(String, default="")
+    finding_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
     created_at: Mapped[str] = mapped_column(String)

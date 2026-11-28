@@ -26,6 +26,32 @@ async def list_for_session(s: AsyncSession, sid: str, *, kind: str | None = None
     return list((await s.scalars(stmt.order_by(File.created_at.desc()))).all())
 
 
+async def list_for_finding(s: AsyncSession, session_id: str, finding_id: str) -> list[File]:
+    stmt = select(File).where(
+        File.session_id == session_id, File.finding_id == finding_id,
+    ).order_by(File.created_at.desc())
+    return list((await s.scalars(stmt)).all())
+
+
+async def find_artifact(s: AsyncSession, sid: str, filename: str) -> File | None:
+    """Return a session's saved artifact by filename, if any (artifacts are unique
+    per (session, filename) so saving the same name overwrites)."""
+    stmt = select(File).where(
+        File.session_id == sid, File.kind == "artifact", File.filename == filename,
+    )
+    return (await s.scalars(stmt)).first()
+
+
+async def update(s: AsyncSession, fid: str, data: dict) -> File | None:
+    row = await s.get(File, fid)
+    if row is None:
+        return None
+    for k, v in data.items():
+        setattr(row, k, v)
+    await s.flush()
+    return row
+
+
 async def delete(s: AsyncSession, fid: str) -> bool:
     row = await s.get(File, fid)
     if not row:

@@ -28,6 +28,17 @@ async def get_checkpointer():
     if _saver is not None:
         return _saver
 
+    # psycopg's async driver refuses to run on Windows' ProactorEventLoop, but the
+    # worker needs that loop for asyncio subprocesses (docker exec), and the two are
+    # mutually exclusive in one loop. Detect it up front and fail fast with a clear
+    # reason instead of letting the pool hang for its full 30s connect timeout on
+    # every run. Crash-resume still works on Linux, whose default loop supports both.
+    if type(asyncio.get_running_loop()).__name__ == "ProactorEventLoop":
+        raise RuntimeError(
+            "psycopg async needs a selector event loop; this Windows worker runs on "
+            "ProactorEventLoop for docker subprocess support (crash-resume is Linux-only)"
+        )
+
     async with _lock:
         if _saver is not None:
             return _saver

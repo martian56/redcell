@@ -49,11 +49,39 @@ def interception_channel(event_id: str) -> str:
     return f"interception:{event_id}"
 
 
+SHELL_BUFFER_MAX = 64 * 1024
+
+_SHELL_APPEND_TRIM = """
+redis.call('APPEND', KEYS[1], ARGV[1])
+local len = redis.call('STRLEN', KEYS[1])
+local max = tonumber(ARGV[2])
+if len > max then
+  local buf = redis.call('GETRANGE', KEYS[1], len - max, -1)
+  local i = 1
+  while i <= #buf do
+    local b = string.byte(buf, i)
+    if b < 128 or b >= 192 then break end
+    i = i + 1
+  end
+  if i > 1 then buf = string.sub(buf, i) end
+  redis.call('SET', KEYS[1], buf)
+end
+"""
+
+
 class _MemoryBackend:
     def __init__(self) -> None:
         self._subs: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
+        self._shellbufs: dict[str, str] = {}
 
     async def publish(self, channel: str, message: str) -> None:
+        if channel.startswith("shell:") and not channel.startswith("shellin:"):
+            sid = channel[6:]
+            buf = self._shellbufs.get(sid, "") + message
+            encoded = buf.encode("utf-8")
+            if len(encoded) > SHELL_BUFFER_MAX:
+                buf = encoded[-SHELL_BUFFER_MAX:].decode("utf-8", "ignore")
+            self._shellbufs[sid] = buf
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
@@ -99,6 +127,9 @@ class Bus:
 
     async def publish(self, channel: str, message: str) -> None:
         if self._redis is not None:
+            if channel.startswith("shell:") and not channel.startswith("shellin:"):
+                key = f"shellbuf:{channel[6:]}"
+                await self._redis.eval(_SHELL_APPEND_TRIM, 1, key, message, SHELL_BUFFER_MAX)
             await self._redis.publish(channel, message)
         elif self._memory is not None:
             await self._memory.publish(channel, message)
@@ -107,6 +138,19 @@ class Bus:
 
     async def publish_json(self, channel: str, obj: Any) -> None:
         await self.publish(channel, json.dumps(obj))
+
+    async def get_shell_buffer(self, shell_id: str) -> str:
+        if self._redis is not None:
+            return (await self._redis.get(f"shellbuf:{shell_id}")) or ""
+        elif self._memory is not None:
+            return self._memory._shellbufs.get(shell_id, "")
+        return ""
+
+    async def clear_shell_buffer(self, shell_id: str) -> None:
+        if self._redis is not None:
+            await self._redis.delete(f"shellbuf:{shell_id}")
+        elif self._memory is not None:
+            self._memory._shellbufs.pop(shell_id, None)
 
     async def subscribe(self, channel: str) -> AsyncIterator[str]:
         if self._redis is not None:

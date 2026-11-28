@@ -11,7 +11,7 @@ services:
       retries: 5
 
   postgres:
-    image: postgres:16-alpine
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: redcell
       POSTGRES_PASSWORD: redcell

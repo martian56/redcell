@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from redcell_core.config import settings
 from redcell_core.repositories import files as files_repo
@@ -37,8 +37,14 @@ async def upload(sid: str, file: UploadFile, kind: str = Form("upload"),
 
 
 @router.get("/sessions/{sid}/files", response_model=list[FileMeta])
-async def list_files(sid: str, s: AsyncSession = Depends(db)) -> list[FileMeta]:
-    return [FileMeta.model_validate(f) for f in await files_repo.list_for_session(s, sid)]
+async def list_files(sid: str, kind: str | None = Query(None),
+                     s: AsyncSession = Depends(db)) -> list[FileMeta]:
+    return [FileMeta.model_validate(f) for f in await files_repo.list_for_session(s, sid, kind=kind)]
+
+
+@router.get("/sessions/{sid}/findings/{fid}/files", response_model=list[FileMeta])
+async def list_finding_files(sid: str, fid: str, s: AsyncSession = Depends(db)) -> list[FileMeta]:
+    return [FileMeta.model_validate(f) for f in await files_repo.list_for_finding(s, sid, fid)]
 
 
 @router.get("/files/{fid}")

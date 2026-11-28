@@ -40,11 +40,19 @@ export function ChatPanel() {
   const [dragOver, setDragOver] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages.length, pending]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [text]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -264,14 +272,16 @@ export function ChatPanel() {
             <path d="M14 8.5l-5.5 5.5a3.5 3.5 0 0 1-5-5l6-6a2.5 2.5 0 0 1 3.5 3.5l-5.5 5.5a1 1 0 0 1-1.5-1.5L11 5.5" />
           </svg>
         </button>
-        <input
+        <textarea
+          ref={inputRef}
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void submit();
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
           }}
+          rows={1}
           placeholder="Tell the orchestrator what to do..."
-          className="h-9 flex-1 rounded-[var(--radius)] border border-border2 bg-bg px-3 text-[13px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent"
+          className="min-h-9 max-h-[120px] flex-1 resize-none rounded-[var(--radius)] border border-border2 bg-bg px-3 py-2 text-[13px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent"
         />
         <button
           type="button"
