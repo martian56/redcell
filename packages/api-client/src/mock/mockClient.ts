@@ -147,6 +147,7 @@ export function createMockClient(): ApiClient {
           proxyId: input.proxyId,
           provider: input.provider,
           model: input.model,
+          noiseProfile: input.noiseProfile ?? 'balanced',
           servers: [
             ...(input.serverId ? [{ serverId: input.serverId, role: 'execution' as const }] : []),
             ...(input.servers ?? []),

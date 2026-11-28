@@ -47,6 +47,7 @@ from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss
 from .run.support import safe_source as _safe_source
 from .run.support import summarize_progress
+from .governor import NoiseGovernor
 from .run.toolset import ToolsetMixin
 from .tools import EXECUTOR_TOOLS, ORCHESTRATOR_TOOLS
 
@@ -59,6 +60,20 @@ _IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$")
 
 def _is_ip(value: str) -> bool:
     return bool(_IP_RE.match(value))
+
+
+_RATE_LIMIT_RE = re.compile(r"\b(429|503)\b")
+
+
+def _extract_host(target: str) -> str | None:
+    import urllib.parse
+    if not target:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(target if "://" in target else f"http://{target}")
+        return parsed.hostname or target.split("/")[0].split(":")[0]
+    except Exception:
+        return target.split("/")[0].split(":")[0] or None
 
 
 class _State(TypedDict, total=False):
@@ -96,6 +111,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         self._executor_tasks: set[asyncio.Task] = set()
         self._executor_reports: list[dict[str, Any]] = []
         self._stop_requested = False
+        self.governor: NoiseGovernor = NoiseGovernor("balanced")
 
     async def run(self) -> None:
         await self._load()
@@ -225,6 +241,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 if proxy is not None:
                     secret = await proxies_repo.get_secret(s, session.proxy_id)
                     proxy_url = _proxy_url_with_creds(proxy, secret)
+            self.governor = NoiseGovernor(session.noise_profile or "balanced")
             self.orch_id = await self._ensure_orchestrator(s)
         # A code scan against a local folder mounts it read-only at /src.
         if self._kindspec.mounts_source and self.source and not _is_source_url(self.source):
@@ -721,12 +738,17 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": blk["error"]})
                         continue
+                    cmd_hosts = scope.hosts_in_command(cmd)
+                    for h in cmd_hosts[:1]:
+                        await self._governor_acquire(h, source=agent_name)
                     calls += 1
                     async with session_scope() as s:
                         await agents_repo.update(s, agent_id, action=cmd[:80], calls=calls)
                     await self._event(agent_name, "tool", f"$ {cmd}")
                     res = await self._exec(cmd, on_output=lambda line: self._shell_out(shell_id, line))
                     outputs.append(f"$ {cmd}\n{res.output}")
+                    for h in cmd_hosts[:1]:
+                        self._governor_check_backoff(h, res.output or "")
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": res.output[:4000]})
                     if self._was_interrupted(res):
@@ -743,6 +765,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 elif cname.startswith("browser_"):
                     calls += 1
                     label = (cargs.get("url") or cargs.get("selector") or "").strip()
+                    if cname == "browser_open" and cargs.get("url"):
+                        await self._governor_acquire(cargs["url"], source=agent_name)
                     async with session_scope() as s:
                         await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
                     await self._event(agent_name, "tool", f"[browser] {cname} {label}".strip())
@@ -753,12 +777,18 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     calls += 1
                     label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
                                 or cargs.get("module") or "")[:60]
+                    tool_target = cargs.get("target") or cargs.get("url") or ""
+                    if tool_target and cname in ("nmap_scan", "nuclei_scan", "web_discover"):
+                        await self._governor_acquire(tool_target, source=agent_name)
                     async with session_scope() as s:
                         await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
                     await self._event(agent_name, "tool", f"[{cname}] {label}".strip())
                     res = await self._dispatch_toolset(cname, cargs)
+                    res_text = json.dumps(res)[:4000]
+                    if tool_target:
+                        self._governor_check_backoff(tool_target, res_text)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": json.dumps(res)[:4000]})
+                                     "content": res_text})
                 elif cname == "shell_exec":
                     calls += 1
                     async with session_scope() as s:
@@ -880,6 +910,20 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
     @classmethod
     def _was_interrupted(cls, res) -> bool:
         return getattr(res, "exit_code", 0) == 130 and getattr(res, "output", "").startswith(cls._INTERRUPT_MARK)
+
+    async def _governor_acquire(self, target: str, source: str = "orchestrator") -> None:
+        host = _extract_host(target)
+        if not host:
+            return
+        waited = await self.governor.acquire(host)
+        if waited > 0:
+            await self._event(source, "steer",
+                              f"governor: pacing request to {host} (delay: {waited:.1f}s)")
+
+    def _governor_check_backoff(self, target: str, output: str) -> None:
+        host = _extract_host(target)
+        if host and _RATE_LIMIT_RE.search(output[:2000]):
+            self.governor.backoff(host)
 
     async def _gate(self) -> None:
         while True:

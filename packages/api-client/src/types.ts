@@ -41,6 +41,7 @@ export interface NotificationFeed {
 }
 
 export type SessionKind = 'network' | 'code' | 'general' | 'osint' | 'mobile';
+export type NoiseProfile = 'quiet' | 'balanced' | 'aggressive';
 
 /** A red-team project. */
 export interface Session {
@@ -66,6 +67,7 @@ export interface Session {
   /** Default LLM provider/model for runs in this session. */
   provider?: string;
   model?: string;
+  noiseProfile: NoiseProfile;
   findingsCount: number;
   severityCounts: Record<Severity, number>;
   /** Servers attached to this session by role. */

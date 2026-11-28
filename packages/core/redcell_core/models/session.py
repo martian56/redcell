@@ -27,4 +27,5 @@ class Session(Base):
     # Default model/provider for runs created in this session.
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
+    noise_profile: Mapped[str] = mapped_column(String, default="balanced")
     created_at: Mapped[str] = mapped_column(String)

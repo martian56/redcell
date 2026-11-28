@@ -12,7 +12,7 @@ import { Markdown } from '@/components/ui/Markdown';
 import { Thinking } from '@/components/ui/Thinking';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
-import type { SessionKind } from '@redcell/api-client';
+import type { NoiseProfile, SessionKind } from '@redcell/api-client';
 
 type Msg = { id: string; role: 'operator' | 'assistant'; text: string };
 type Draft = {
@@ -28,6 +28,7 @@ type Draft = {
   proxyId: string;
   provider: string;
   model: string;
+  noiseProfile: NoiseProfile;
   extraServers: { serverId: string; role: 'mobile' | 'pivot' }[];
 };
 
@@ -57,6 +58,7 @@ export function NewSessionPage() {
     proxyId: '',
     provider: '',
     model: '',
+    noiseProfile: 'balanced',
     extraServers: [],
   });
   const [files, setFiles] = useState<File[]>([]);
@@ -148,6 +150,7 @@ export function NewSessionPage() {
       proxyId: draft.proxyId || undefined,
       provider: draft.provider || undefined,
       model: draft.model || undefined,
+      noiseProfile: draft.noiseProfile,
       servers: draft.extraServers.length ? draft.extraServers : undefined,
     });
     for (const f of files) {
@@ -347,6 +350,28 @@ export function NewSessionPage() {
                 options={modelOptions.map((o) => ({ value: o.id, label: o.label }))}
               />
             </label>
+
+            <div className="field">
+              <span className="label">Noise profile</span>
+              <div className="seg">
+                <button type="button" className={draft.noiseProfile === 'quiet' ? 'on' : ''} onClick={() => patch({ noiseProfile: 'quiet' })}>
+                  Quiet
+                </button>
+                <button type="button" className={draft.noiseProfile === 'balanced' ? 'on' : ''} onClick={() => patch({ noiseProfile: 'balanced' })}>
+                  Balanced
+                </button>
+                <button type="button" className={draft.noiseProfile === 'aggressive' ? 'on' : ''} onClick={() => patch({ noiseProfile: 'aggressive' })}>
+                  Aggressive
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-faint">
+                {draft.noiseProfile === 'quiet'
+                  ? 'Slow, stealthy pacing. Best for avoiding detection on monitored targets.'
+                  : draft.noiseProfile === 'aggressive'
+                    ? 'Fast, high-throughput scanning. Only for lab/CTF environments.'
+                    : 'Moderate pacing with burst allowance. Suitable for most engagements.'}
+              </p>
+            </div>
 
             <label className="field">
               <span className="label">Rules of engagement</span>

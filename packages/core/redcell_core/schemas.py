@@ -80,6 +80,7 @@ class Session(Camel):
     proxy_id: str | None = None
     provider: str | None = None
     model: str | None = None
+    noise_profile: str = "balanced"
     findings_count: int = 0
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
@@ -93,6 +94,7 @@ class UpdateSessionInput(Camel):
     roe: str | None = None
     brief: str | None = None
     status: str | None = None
+    noise_profile: str | None = None
 
 
 class CreateSessionInput(Camel):
@@ -108,6 +110,7 @@ class CreateSessionInput(Camel):
     proxy_id: str | None = None
     provider: str | None = None
     model: str | None = None
+    noise_profile: str = "balanced"
     servers: list[AttachServerInput] = []
 
 

@@ -34,6 +34,7 @@ import type {
   Session,
   SessionKind,
   SessionServer,
+  NoiseProfile,
   SetProviderKeyInput,
   SetupStatus,
   UpdateProxyInput,
@@ -61,6 +62,7 @@ export interface CreateSessionInput {
   proxyId?: ID;
   provider?: string;
   model?: string;
+  noiseProfile?: NoiseProfile;
   servers?: AttachServerInput[];
 }
 
@@ -77,6 +79,7 @@ export interface UpdateSessionInput {
   roe?: string;
   brief?: string;
   status?: 'active' | 'archived';
+  noiseProfile?: NoiseProfile;
 }
 
 export interface CreateRunInput {
