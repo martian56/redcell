@@ -120,6 +120,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     proxy: {
       history: (sessionId, params) => req(`/sessions/${sessionId}/proxy${qs(params)}`),
+      evidence: (sessionId, findingId) => req(`/sessions/${sessionId}/findings/${findingId}/evidence`),
+      bindEvidence: (sessionId, findingId, entryIds) =>
+        req(`/sessions/${sessionId}/findings/${findingId}/evidence/bind`, json({ entryIds })),
     },
     attackSurface: {
       hosts: (sessionId, params) => req(`/sessions/${sessionId}/hosts${qs(params)}`),

@@ -238,6 +238,31 @@ class ProxyEntry(Camel):
     status: int
     length: str
     ts: str
+    request_headers: str | None = None
+    request_body: str | None = None
+    response_headers: str | None = None
+    response_body: str | None = None
+    content_type: str | None = None
+    finding_id: str | None = None
+
+
+class EvidenceEntry(Camel):
+    id: str
+    method: str
+    url: str
+    status: int
+    content_type: str | None = None
+    request_headers: str | None = None
+    request_body: str | None = None
+    response_headers: str | None = None
+    response_body: str | None = None
+    finding_id: str | None = None
+    finding_title: str | None = None
+    ts: str
+
+
+class BindEvidenceInput(Camel):
+    entry_ids: list[str] = []
 
 
 class HostPort(Camel):

@@ -31,6 +31,7 @@ import type {
   Proxy,
   ProviderCatalogEntry,
   ProviderKeyStatus,
+  EvidenceEntry,
   ProxyEntry,
   ProxyTestResult,
   Report,
@@ -188,6 +189,8 @@ export interface ApiClient {
   };
   proxy: {
     history(sessionId: string, params?: ListQuery): Promise<ProxyEntry[]>;
+    evidence(sessionId: string, findingId: string): Promise<EvidenceEntry[]>;
+    bindEvidence(sessionId: string, findingId: string, entryIds: string[]): Promise<EvidenceEntry[]>;
   };
   attackSurface: {
     hosts(sessionId: string, params?: ListQuery): Promise<Host[]>;

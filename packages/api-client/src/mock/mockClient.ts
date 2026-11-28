@@ -417,6 +417,14 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(db.proxy);
       },
+      async evidence() {
+        await delay();
+        return [];
+      },
+      async bindEvidence() {
+        await delay();
+        return [];
+      },
     },
 
     attackSurface: {

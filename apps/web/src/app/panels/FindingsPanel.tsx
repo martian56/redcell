@@ -1,14 +1,11 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { Finding, FindingStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus } from '@/features/hooks';
+import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence } from '@/features/hooks';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 
-// Group active findings that likely describe the same issue: same location and
-// either the same title or the same CWE. The first in each group (most recent)
-// is the canonical record; the rest are duplicates the operator can merge in.
 function duplicateGroups(findings: Finding[]) {
   const active = findings.filter((f) => f.status !== 'dismissed');
   const parent = new Map<string, string>(active.map((f) => [f.id, f.id]));
@@ -48,6 +45,66 @@ function duplicateGroups(findings: Finding[]) {
     rest.forEach((r) => isDup.add(r.id));
   }
   return { dupsOf, isDup };
+}
+
+function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
+  const { data, isLoading } = useEvidence(sessionId, findingId);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  if (isLoading) return <div className="py-2 text-xs text-faint">Loading evidence...</div>;
+  if (!data || data.length === 0) return <div className="py-2 text-xs text-faint">No bound evidence.</div>;
+
+  return (
+    <div>
+      <div className="mb-2 font-mono text-[9.5px] font-bold uppercase tracking-wider text-accent">
+        Evidence ({data.length})
+      </div>
+      {data.map((e) => (
+        <div key={e.id} className="mb-1">
+          <button
+            type="button"
+            onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-elev"
+          >
+            <span className="font-mono text-muted">{e.method}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-faint">{e.url}</span>
+            <span className="font-mono text-faint">{e.status || ''}</span>
+          </button>
+          {expandedId === e.id && (
+            <div className="ml-2 mt-1 grid grid-cols-2 gap-3 rounded border border-border bg-bg p-2">
+              {e.requestHeaders && (
+                <div>
+                  <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Req Headers</div>
+                  <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.requestHeaders}</pre>
+                </div>
+              )}
+              {e.requestBody && (
+                <div>
+                  <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Req Body</div>
+                  <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.requestBody}</pre>
+                </div>
+              )}
+              {e.responseHeaders && (
+                <div>
+                  <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Resp Headers</div>
+                  <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.responseHeaders}</pre>
+                </div>
+              )}
+              {e.responseBody && (
+                <div>
+                  <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Resp Body</div>
+                  <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.responseBody}</pre>
+                </div>
+              )}
+              {!e.requestHeaders && !e.requestBody && !e.responseHeaders && !e.responseBody && (
+                <div className="col-span-2 text-xs text-faint">No detailed traffic data.</div>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function FindingsPanel() {
@@ -93,7 +150,7 @@ export function FindingsPanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Filter findings…"
+          placeholder="Filter findings..."
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
         />
         <div className="w-28 flex-none">
@@ -150,30 +207,22 @@ export function FindingsPanel() {
             const dupIds = dupsOf.get(f.id);
             const dismissed = f.status === 'dismissed';
             return (
-              <tr
-                key={f.id}
-                onClick={() => select({ type: 'finding', id: f.id })}
-                className={cn(
-                  'cursor-pointer border-b border-border hover:bg-panel2',
-                  active && 'bg-panel2',
-                  dismissed && 'opacity-50',
-                )}
-              >
-                <td className="px-3 py-2 font-mono text-[11px] text-faint">{f.id}</td>
-                <td className="px-3 py-2"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
-                <td className={cn('px-3 py-2 text-text', dismissed && 'line-through')}>{f.title}</td>
-                <td className="px-3 py-2 font-mono text-faint">{f.location}</td>
-                <td className="px-3 py-2 whitespace-nowrap">
-                  {f.status === 'verified' ? (
-                    <span className="font-mono text-[11px] font-bold text-live">✓ verified</span>
-                  ) : dismissed ? (
-                    <span className="font-mono text-[11px] text-faint">dismissed</span>
-                  ) : (
-                    <span className="font-mono text-[11px] text-faint">{f.status}</span>
+              <Fragment key={f.id}>
+                <tr
+                  onClick={() => select({ type: 'finding', id: f.id })}
+                  className={cn(
+                    'cursor-pointer border-b border-border hover:bg-panel2',
+                    active && 'bg-panel2',
+                    dismissed && 'opacity-50',
                   )}
                   {isDup.has(f.id) && (
                     <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint">
                       dup
+                    </span>
+                  )}
+                  {f.evidenceRequest && (
+                    <span className="ml-2 rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink">
+                      evidence
                     </span>
                   )}
                 </td>
@@ -243,6 +292,14 @@ export function FindingsPanel() {
                   </div>
                 </td>
               </tr>
+              {active && engId && (
+                <tr>
+                  <td colSpan={6} className="border-b border-border bg-panel2 px-4 py-3">
+                    <EvidenceSection sessionId={engId} findingId={f.id} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             );
           })}
         </tbody>

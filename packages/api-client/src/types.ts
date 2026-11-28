@@ -208,6 +208,27 @@ export interface ProxyEntry {
   status: number;
   length: string;
   ts: ISODate;
+  requestHeaders?: string;
+  requestBody?: string;
+  responseHeaders?: string;
+  responseBody?: string;
+  contentType?: string;
+  findingId?: ID;
+}
+
+export interface EvidenceEntry {
+  id: ID;
+  method: string;
+  url: string;
+  status: number;
+  contentType?: string;
+  requestHeaders?: string;
+  requestBody?: string;
+  responseHeaders?: string;
+  responseBody?: string;
+  findingId?: ID;
+  findingTitle?: string;
+  ts: ISODate;
 }
 
 export type InterceptionMode = 'autonomous' | 'supervised' | 'rules';

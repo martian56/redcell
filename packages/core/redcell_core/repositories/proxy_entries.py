@@ -30,3 +30,35 @@ async def add_capped(s: AsyncSession, sid: str, data: dict, cap: int = 200) -> P
         ProxyEntry.__table__.delete().where(
             ProxyEntry.session_id == sid, ProxyEntry.id.notin_(keep)))
     return row
+
+
+async def create_full(s: AsyncSession, sid: str, data: dict) -> ProxyEntry:
+    row = ProxyEntry(id=ids.new_id("px"), session_id=sid, ts=data.get("ts") or ids.now_iso(),
+                     **{k: v for k, v in data.items() if k not in ("ts",)})
+    s.add(row)
+    await s.flush()
+    return row
+
+
+async def bind_to_finding(s: AsyncSession, entry_ids: list[str], finding_id: str) -> int:
+    count = 0
+    for eid in entry_ids:
+        row = await s.get(ProxyEntry, eid)
+        if row is not None:
+            row.finding_id = finding_id
+            count += 1
+    await s.flush()
+    return count
+
+
+async def for_finding(s: AsyncSession, finding_id: str) -> list[ProxyEntry]:
+    stmt = select(ProxyEntry).where(ProxyEntry.finding_id == finding_id).order_by(ProxyEntry.ts.desc())
+    return list((await s.scalars(stmt)).all())
+
+
+async def recent_for_host(s: AsyncSession, session_id: str, host: str, *, limit: int = 20) -> list[ProxyEntry]:
+    stmt = (select(ProxyEntry)
+            .where(ProxyEntry.session_id == session_id, ProxyEntry.url.ilike(f"%{host}%"))
+            .order_by(ProxyEntry.ts.desc())
+            .limit(limit))
+    return list((await s.scalars(stmt)).all())
