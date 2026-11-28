@@ -548,3 +548,29 @@ class DraftChatInput(Camel):
 class DraftChatOutput(Camel):
     reply: str
     proposal: SessionProposal | None = None
+
+
+class CoverageEntry(Camel):
+    id: str
+    session_id: str
+    host_id: str
+    tool: str
+    hits: int = 1
+    last_tested: str
+
+
+class CoverageHostEntry(Camel):
+    host_id: str
+    host: str
+    ip: str | None = None
+    tools: list[str] = []
+    hits: int = 0
+    last_tested: str | None = None
+    tested: bool = False
+
+
+class CoverageStats(Camel):
+    total_hosts: int = 0
+    tested_hosts: int = 0
+    coverage_pct: float = 0.0
+    total_hits: int = 0

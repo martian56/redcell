@@ -187,6 +187,26 @@ export function useLoot(sessionId: string | null) {
   });
 }
 
+export function useCoverageStats(sessionId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['coverage-stats', sessionId],
+    queryFn: () => api.coverage.stats(sessionId as string),
+    enabled: !!sessionId,
+    refetchInterval: LIVE,
+  });
+}
+
+export function useCoverageHosts(sessionId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['coverage-hosts', sessionId],
+    queryFn: () => api.coverage.hosts(sessionId as string),
+    enabled: !!sessionId,
+    refetchInterval: LIVE,
+  });
+}
+
 export function useSetFindingStatus() {
   const api = useApi();
   const qc = useQueryClient();

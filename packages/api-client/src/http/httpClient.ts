@@ -125,6 +125,10 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     loot: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/loot${qs(params)}`),
     },
+    coverage: {
+      stats: (sessionId) => req(`/sessions/${sessionId}/coverage`),
+      hosts: (sessionId) => req(`/sessions/${sessionId}/coverage/hosts`),
+    },
     reports: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/reports${qs(params)}`),
       get: (id) => req(`/reports/${id}`),
