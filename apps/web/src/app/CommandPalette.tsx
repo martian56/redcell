@@ -96,6 +96,7 @@ const PAGES: Item[] = [
   { id: 'p-reports', group: 'Pages', label: 'Reports', to: '/reports', icon: 'reports' },
   { id: 'p-servers', group: 'Pages', label: 'Servers', to: '/servers', icon: 'servers' },
   { id: 'p-proxies', group: 'Pages', label: 'Proxies', to: '/proxies', icon: 'proxies' },
+  { id: 'p-knowledge', group: 'Pages', label: 'Knowledge', to: '/knowledge', icon: 'findings', keywords: 'memory engagement' },
   { id: 'p-settings', group: 'Pages', label: 'Settings', to: '/settings', icon: 'settings' },
 ];
 

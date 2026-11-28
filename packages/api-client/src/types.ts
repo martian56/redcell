@@ -595,3 +595,44 @@ export interface CoverageHostEntry {
   lastTested?: ISODate;
   tested: boolean;
 }
+
+export interface EngagementMemory {
+  id: ID;
+  sessionId: ID;
+  runId: ID;
+  summary: string;
+  category: string;
+  tags: string[];
+  createdAt: ISODate;
+}
+
+export interface KnowledgeEntry {
+  id: ID;
+  content: string;
+  category: string;
+  tags: string[];
+  sourceSessions: string[];
+  confidence: number;
+  createdAt: ISODate;
+  updatedAt: ISODate;
+}
+
+export interface CreateKnowledgeInput {
+  content: string;
+  category?: string;
+  tags?: string[];
+  confidence?: number;
+}
+
+export interface UpdateKnowledgeInput {
+  content?: string;
+  category?: string;
+  tags?: string[];
+  confidence?: number;
+}
+
+export interface MemorySearchInput {
+  query: string;
+  limit?: number;
+  category?: string;
+}

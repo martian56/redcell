@@ -9,10 +9,12 @@ import type {
   CoverageHostEntry,
   CoverageStats,
   CreateInterceptionRuleInput,
+  CreateKnowledgeInput,
   CreateReportInput,
   DecideInterceptionEventInput,
   DraftChatInput,
   DraftChatOutput,
+  EngagementMemory,
   EventMsg,
   FileMeta,
   Finding,
@@ -23,9 +25,11 @@ import type {
   InterceptionRule,
   IntelGraph,
   ID,
+  KnowledgeEntry,
   Listener,
   ListQuery,
   LootItem,
+  MemorySearchInput,
   NgrokStatus,
   Notification,
   NotificationFeed,
@@ -46,6 +50,7 @@ import type {
   NoiseProfile,
   SetProviderKeyInput,
   SetupStatus,
+  UpdateKnowledgeInput,
   UpdateProxyInput,
   UpdateServerInput,
   Settings,
@@ -279,5 +284,13 @@ export interface ApiClient {
     deleteRule(sessionId: string, ruleId: string): Promise<void>;
     listEvents(sessionId: string, params?: ListQuery): Promise<InterceptionEvent[]>;
     decideEvent(sessionId: string, eventId: string, input: DecideInterceptionEventInput): Promise<InterceptionEvent>;
+  };
+  memory: {
+    engagements(params?: ListQuery): Promise<EngagementMemory[]>;
+    knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
+    updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
+    deleteKnowledge(id: string): Promise<void>;
+    search(input: MemorySearchInput): Promise<Array<EngagementMemory | KnowledgeEntry>>;
   };
 }

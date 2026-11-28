@@ -230,5 +230,13 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       decideEvent: (sessionId, eventId, input) =>
         req(`/sessions/${sessionId}/interception-events/${eventId}/decide`, json(input)),
     },
+    memory: {
+      engagements: (params) => req(`/memory/engagements${qs(params)}`),
+      knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      createKnowledge: (input) => req('/memory/knowledge', json(input)),
+      updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
+      deleteKnowledge: (id) => req(`/memory/knowledge/${id}`, { method: 'DELETE' }),
+      search: (input) => req('/memory/search', json(input)),
+    },
   };
 }

@@ -922,6 +922,20 @@ export function createMockClient(): ApiClient {
         },
       };
     })(),
+    memory: {
+      engagements: async () => { await delay(); return []; },
+      knowledge: async () => { await delay(); return []; },
+      createKnowledge: async (input) => {
+        await delay();
+        return { id: 'ke-mock', content: input.content, category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      },
+      updateKnowledge: async (_id, input) => {
+        await delay();
+        return { id: _id, content: input.content ?? '', category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      },
+      deleteKnowledge: async () => { await delay(); },
+      search: async () => { await delay(); return []; },
+    },
   };
 }
 

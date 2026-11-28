@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import type { ChatAttachment, ChatMessage, EvidenceEntry, FindingStatus, Run, Settings } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, CreateKnowledgeInput, EvidenceEntry, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 
 export function useSessions() {
   const api = useApi();
@@ -722,5 +722,56 @@ export function useDecideInterceptionEvent() {
     onSuccess: (_r, { sessionId }) => {
       void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
     },
+  });
+}
+
+export function useEngagementMemories(sessionId?: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'engagements', sessionId],
+    queryFn: () => api.memory.engagements(sessionId ? { sessionId } : undefined),
+  });
+}
+
+export function useKnowledge(category?: string) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'knowledge', category],
+    queryFn: () => api.memory.knowledge(category ? { category } : undefined),
+  });
+}
+
+export function useCreateKnowledge() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateKnowledgeInput) => api.memory.createKnowledge(input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] }),
+  });
+}
+
+export function useUpdateKnowledge() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateKnowledgeInput }) =>
+      api.memory.updateKnowledge(id, input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] }),
+  });
+}
+
+export function useDeleteKnowledge() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.memory.deleteKnowledge(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] }),
+  });
+}
+
+export function useMemorySearch() {
+  const api = useApi();
+  return useMutation({
+    mutationFn: (query: string) => api.memory.search({ query }),
   });
 }
