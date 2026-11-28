@@ -50,10 +50,10 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
         <div className="sevbar">{sevBar(s.severityCounts)}</div>
       </td>
       <td className="meta mono" data-label="Targets">
-        {s.targets.length || '—'}
+        {s.targets.length || '-'}
       </td>
       <td data-label="Model">
-        <span className="model">{s.model ?? '—'}</span>
+        <span className="model">{s.model ?? '-'}</span>
       </td>
       <td className="tright meta" data-label="Last active">
         {timeAgo(s.createdAt)}

@@ -132,7 +132,7 @@ export function ReportsPage() {
         <div className="doc">
           <h4>{session ? `${session.client} / ${session.name}` : 'Assessment report'}</h4>
           <div className="by">
-            Prepared by REDCELL · {session ? `${session.findingsCount} findings` : '—'}
+            Prepared by REDCELL · {session ? `${session.findingsCount} findings` : '-'}
           </div>
           <h5>Executive summary</h5>
           {session && session.findingsCount > 0

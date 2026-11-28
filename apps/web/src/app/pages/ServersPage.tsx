@@ -130,7 +130,7 @@ export function ServersPage() {
                         <span className="nn">{s.name}</span>
                       </div>
                       <div className="meta" style={{ marginTop: 1 }}>
-                        {s.region ?? '—'}
+                        {s.region ?? '-'}
                       </div>
                     </td>
                     <td className="mono meta" data-label="Host">
@@ -141,7 +141,7 @@ export function ServersPage() {
                       {s.runningSessions}
                     </td>
                     <td className="mono meta" data-label="Latency">
-                      {s.latencyMs != null ? `${s.latencyMs} ms` : '—'}
+                      {s.latencyMs != null ? `${s.latencyMs} ms` : '-'}
                     </td>
                     <td className="tright" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="btn sm ghost" disabled={test.isPending} onClick={() => void runTest(s.id)}>

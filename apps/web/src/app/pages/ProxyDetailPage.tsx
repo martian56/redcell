@@ -110,8 +110,8 @@ export function ProxyDetailPage() {
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Fact label="Latency" value={proxy.latencyMs != null ? `${proxy.latencyMs} ms` : '—'} />
-            <Fact label="Egress IP" value={proxy.egressIp || '—'} />
+            <Fact label="Latency" value={proxy.latencyMs != null ? `${proxy.latencyMs} ms` : '-'} />
+            <Fact label="Egress IP" value={proxy.egressIp || '-'} />
             <Fact label="Last check" value={proxy.lastCheck ? new Date(proxy.lastCheck).toLocaleString() : 'never'} />
             <Fact label="Auth" value={proxy.auth === 'credentials' ? 'credentials (encrypted)' : 'open'} />
           </div>
@@ -145,7 +145,7 @@ export function ProxyDetailPage() {
               <Fact label="Label" value={proxy.label} />
               <Fact label="Kind" value={proxy.kind} />
               <Fact label="URL" value={proxy.url} />
-              <Fact label="Username" value={proxy.username || '—'} />
+              <Fact label="Username" value={proxy.username || '-'} />
             </div>
           ) : (
             <div className="grid gap-3.5">

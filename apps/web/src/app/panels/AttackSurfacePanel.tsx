@@ -28,7 +28,7 @@ export function AttackSurfacePanel() {
           {data.map((h) => (
             <tr key={h.id} className="border-b border-border align-top hover:bg-panel2">
               <td className="px-3 py-2 font-mono text-text">{h.host}</td>
-              <td className="px-3 py-2 font-mono text-faint">{h.ip ?? '—'}</td>
+              <td className="px-3 py-2 font-mono text-faint">{h.ip ?? '-'}</td>
               <td className="px-3 py-2 font-mono text-muted">{h.ports.map((p) => p.port).join(', ')}</td>
               <td className="px-3 py-2">
                 <div className="flex flex-wrap gap-1">

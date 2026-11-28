@@ -24,7 +24,7 @@ address each.
   to start on the built-in placeholder secrets and fails fast until real ones are
   provided.
 - **Provide real secrets.** `REDCELL_JWT_SECRET`, `REDCELL_SECRET_KEY` (a Fernet
-  key), and `REDCELL_ADMIN_PASSWORD` — via env vars or `*_FILE` paths. The shipped
+  key), and `REDCELL_ADMIN_PASSWORD` - via env vars or `*_FILE` paths. The shipped
   `docker compose up` generates unique ones into a volume on first run and prints
   the admin password once; change it after logging in. Never reuse the dev values.
 - **Serve over HTTPS and keep secure cookies on.** The default compose sets
@@ -32,11 +32,11 @@ address each.
   only for local http. Behind a TLS reverse proxy, keep it on.
 - **Lock down the network.** The API binds `127.0.0.1` by default. Do not publish
   it, the worker, Postgres, Redis, or SeaweedFS to untrusted networks. The Kali
-  container runs with host networking so it can reach targets and catch shells —
+  container runs with host networking so it can reach targets and catch shells;
   run REDCELL on a host you control and segment it from anything you care about.
 - **Scope every engagement.** Set the session scope; the engine enforces it in code
   at the tool boundary (out-of-scope targets are refused, and an obviously
-  destructive `run_command` is blocked). An empty scope is unrestricted by design —
+  destructive `run_command` is blocked). An empty scope is unrestricted by design:
   only leave it empty on a lab you own.
 - **Rotate provider keys** you add in Settings if the host is ever compromised;
   they are encrypted at rest with `REDCELL_SECRET_KEY`, so that key is as sensitive
@@ -46,7 +46,7 @@ address each.
 
 - **Loot and credentials** the agent captures are stored in Postgres (the `loot`
   table) and SeaweedFS (the `loot` bucket), encrypted where marked sensitive. There is
-  no automatic expiry today — treat the database and buckets as holding live secrets
+  no automatic expiry today - treat the database and buckets as holding live secrets
   for the duration you keep them, and purge a session's data when the engagement
   ends if you do not need the record.
 - **Reports** (PDF/JSON/SARIF) live in the `reports` bucket; delete them when no

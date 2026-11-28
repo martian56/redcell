@@ -49,7 +49,7 @@ export function SessionCard({ s, onClick }: { s: Session; onClick: () => void })
         </Pill>
       </div>
       <div className="truncate font-mono text-[11px] text-muted">
-        {s.targets[0] ?? s.scope[0] ?? '—'}
+        {s.targets[0] ?? s.scope[0] ?? '-'}
       </div>
       <div className="flex items-center gap-3">
         <span className="font-mono text-[11px] text-faint">{s.findingsCount} findings</span>
