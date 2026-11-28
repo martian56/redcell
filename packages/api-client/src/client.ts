@@ -172,8 +172,9 @@ export interface ApiClient {
     get(id: string): Promise<Finding>;
     verify(id: string): Promise<Finding>;
     setStatus(id: string, status: FindingStatus): Promise<Finding>;
-    /** Fold duplicates into a primary finding: the duplicates are dismissed. */
     merge(primaryId: string, duplicateIds: string[]): Promise<Finding>;
+    retest(sessionId: string, findingId: string): Promise<Finding>;
+    retestAll(sessionId: string): Promise<{ queued: number }>;
   };
   shells: {
     list(sessionId: string, params?: ListQuery): Promise<Shell[]>;

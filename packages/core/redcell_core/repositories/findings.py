@@ -61,6 +61,21 @@ async def verify(s: AsyncSession, fid: str) -> Finding | None:
     return await set_status(s, fid, "verified")
 
 
+VALID_RETEST_STATUSES = ("reproducible", "fixed", "inconclusive")
+
+
+async def set_retest(s: AsyncSession, fid: str, status: str, evidence: str) -> Finding | None:
+    if status not in VALID_RETEST_STATUSES:
+        raise ValueError(f"invalid retest status: {status}")
+    row = await s.get(Finding, fid)
+    if row:
+        row.retest_status = status
+        row.retest_evidence = evidence
+        row.retest_at = ids.now_iso()
+        await s.flush()
+    return row
+
+
 async def merge(s: AsyncSession, primary_id: str, duplicate_ids: list[str]) -> Finding | None:
     """Fold duplicates into a primary finding by dismissing them. The primary is
     kept as the canonical record. Only duplicates in the primary's session are

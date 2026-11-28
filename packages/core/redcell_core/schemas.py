@@ -176,6 +176,9 @@ class Finding(Camel):
     evidence_response: str | None = None
     remediation: str | None = None
     verification_method: str | None = None
+    retest_status: str | None = None
+    retest_at: str | None = None
+    retest_evidence: str | None = None
     created_at: str
 
 
@@ -185,6 +188,10 @@ class SetFindingStatusInput(Camel):
 
 class MergeFindingsInput(Camel):
     duplicate_ids: list[str] = []
+
+
+class RetestInput(Camel):
+    finding_id: str
 
 
 # ---- shells ----

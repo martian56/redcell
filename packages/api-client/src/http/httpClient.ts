@@ -105,6 +105,8 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       verify: (id) => req(`/findings/${id}/verify`, { method: 'POST' }),
       setStatus: (id, status) => req(`/findings/${id}/status`, json({ status })),
       merge: (primaryId, duplicateIds) => req(`/findings/${primaryId}/merge`, json({ duplicateIds })),
+      retest: (sessionId, findingId) => req(`/sessions/${sessionId}/findings/${findingId}/retest`, { method: 'POST' }),
+      retestAll: (sessionId) => req(`/sessions/${sessionId}/findings/retest-all`, { method: 'POST' }),
     },
     shells: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/shells${qs(params)}`),

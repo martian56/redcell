@@ -104,6 +104,34 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
           <p className="text-xs text-muted">{finding.remediation}</p>
         </div>
       ) : null}
+      {finding.retestStatus ? (
+        <div>
+          <Label>Retest result</Label>
+          <div className="mb-1.5 flex items-center gap-2">
+            {finding.retestStatus === 'reproducible' && (
+              <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-400">
+                Reproducible
+              </span>
+            )}
+            {finding.retestStatus === 'fixed' && (
+              <span className="rounded bg-blue-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-400">
+                Fixed
+              </span>
+            )}
+            {finding.retestStatus === 'inconclusive' && (
+              <span className="rounded bg-yellow-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-yellow-400">
+                Inconclusive
+              </span>
+            )}
+            {finding.retestAt && (
+              <span className="font-mono text-[10px] text-faint">
+                {new Date(finding.retestAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+          {finding.retestEvidence && <Code>{finding.retestEvidence}</Code>}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-2 pt-1">
         <Button variant="primary">Add to report</Button>
         <Button>Open in proxy</Button>

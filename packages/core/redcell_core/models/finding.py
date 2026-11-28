@@ -19,4 +19,7 @@ class Finding(Base):
     evidence_response: Mapped[str | None] = mapped_column(Text, nullable=True)
     remediation: Mapped[str | None] = mapped_column(Text, nullable=True)
     verification_method: Mapped[str | None] = mapped_column(String, nullable=True)
+    retest_status: Mapped[str | None] = mapped_column(String, nullable=True)
+    retest_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    retest_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[str] = mapped_column(String)
