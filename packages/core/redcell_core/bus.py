@@ -49,11 +49,21 @@ def interception_channel(event_id: str) -> str:
     return f"interception:{event_id}"
 
 
+SHELL_BUFFER_MAX = 64 * 1024
+
+
 class _MemoryBackend:
     def __init__(self) -> None:
         self._subs: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
+        self._shellbufs: dict[str, str] = {}
 
     async def publish(self, channel: str, message: str) -> None:
+        if channel.startswith("shell:") and not channel.startswith("shellin:"):
+            sid = channel[6:]
+            buf = self._shellbufs.get(sid, "") + message
+            if len(buf) > SHELL_BUFFER_MAX:
+                buf = buf[-SHELL_BUFFER_MAX:]
+            self._shellbufs[sid] = buf
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
@@ -99,6 +109,12 @@ class Bus:
 
     async def publish(self, channel: str, message: str) -> None:
         if self._redis is not None:
+            if channel.startswith("shell:") and not channel.startswith("shellin:"):
+                key = f"shellbuf:{channel[6:]}"
+                await self._redis.append(key, message)
+                if await self._redis.strlen(key) > SHELL_BUFFER_MAX:
+                    buf = await self._redis.getrange(key, -SHELL_BUFFER_MAX, -1)
+                    await self._redis.set(key, buf)
             await self._redis.publish(channel, message)
         elif self._memory is not None:
             await self._memory.publish(channel, message)
@@ -107,6 +123,19 @@ class Bus:
 
     async def publish_json(self, channel: str, obj: Any) -> None:
         await self.publish(channel, json.dumps(obj))
+
+    async def get_shell_buffer(self, shell_id: str) -> str:
+        if self._redis is not None:
+            return (await self._redis.get(f"shellbuf:{shell_id}")) or ""
+        elif self._memory is not None:
+            return self._memory._shellbufs.get(shell_id, "")
+        return ""
+
+    async def clear_shell_buffer(self, shell_id: str) -> None:
+        if self._redis is not None:
+            await self._redis.delete(f"shellbuf:{shell_id}")
+        elif self._memory is not None:
+            self._memory._shellbufs.pop(shell_id, None)
 
     async def subscribe(self, channel: str) -> AsyncIterator[str]:
         if self._redis is not None:

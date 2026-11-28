@@ -1,13 +1,13 @@
 import { useEffect, useRef } from 'react';
 import { acquireTerminal } from '@/lib/terminals';
 
-export function Terminal({ shellId, prompt = 'operator@kali' }: { shellId: string; prompt?: string }) {
+export function Terminal({ shellId, prompt = 'operator@kali', buffer }: { shellId: string; prompt?: string; buffer?: string }) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const host = ref.current;
     if (!host) return;
-    const { el, fit } = acquireTerminal(shellId, prompt);
+    const { el, fit } = acquireTerminal(shellId, prompt, buffer);
     host.appendChild(el);
 
     const refit = () => {

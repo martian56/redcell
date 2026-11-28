@@ -33,7 +33,7 @@ export function TerminalsPanel() {
   }, [shells, active, setActive]);
 
   useEffect(() => {
-    if (!shells) return;
+    if (!shells || shells.length === 0) return;
     reapTerminals(shells.map((s) => s.id));
   }, [shells]);
 
@@ -102,6 +102,7 @@ export function TerminalsPanel() {
             key={current.id}
             shellId={current.id}
             prompt={current.kind === 'reverse' ? 'root@target' : 'operator@kali'}
+            buffer={current.buffer}
           />
         ) : (
           <Empty>No shells open. Start one with New, or the agent opens them during a run.</Empty>

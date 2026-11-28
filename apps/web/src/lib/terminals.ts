@@ -36,7 +36,7 @@ const THEME = {
   brightWhite: '#ffffff',
 };
 
-export function acquireTerminal(shellId: string, prompt: string): TerminalEntry {
+export function acquireTerminal(shellId: string, prompt: string, buffer?: string): TerminalEntry {
   const existing = registry.get(shellId);
   if (existing) return existing;
 
@@ -55,7 +55,11 @@ export function acquireTerminal(shellId: string, prompt: string): TerminalEntry 
   term.loadAddon(fit);
   term.open(el);
 
-  if (apiMode === 'mock') term.write(`\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
+  if (buffer) {
+    term.write(buffer);
+  } else if (apiMode === 'mock') {
+    term.write(`\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
+  }
 
   const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
 
