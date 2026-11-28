@@ -6,6 +6,20 @@ import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, 
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 
+function locPath(loc: string): string {
+  try { return new URL(loc.split(/\s/)[0]!).pathname.toLowerCase(); } catch { return loc.toLowerCase().split(/\s/)[0]!; }
+}
+
+function titleSimilar(a: string, b: string): boolean {
+  const na = a.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const nb = b.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (na === nb) return true;
+  const wa = new Set(na.split(' ').filter((w) => w.length > 2));
+  const wb = new Set(nb.split(' ').filter((w) => w.length > 2));
+  const shared = [...wa].filter((w) => wb.has(w)).length;
+  return shared >= 2 && shared / Math.min(wa.size, wb.size) >= 0.5;
+}
+
 function duplicateGroups(findings: Finding[]) {
   const active = findings.filter((f) => f.status !== 'dismissed');
   const parent = new Map<string, string>(active.map((f) => [f.id, f.id]));
@@ -24,11 +38,11 @@ function duplicateGroups(findings: Finding[]) {
     for (let j = i + 1; j < active.length; j++) {
       const a = active[i]!;
       const b = active[j]!;
-      const sameLoc = !!a.location && a.location.toLowerCase() === b.location.toLowerCase();
+      const sameLoc = !!a.location && !!b.location && locPath(a.location) === locPath(b.location);
       if (!sameLoc) continue;
-      const sameTitle = a.title.toLowerCase() === b.title.toLowerCase();
+      const similar = titleSimilar(a.title, b.title);
       const sameCwe = !!a.cwe && a.cwe === b.cwe;
-      if (sameTitle || sameCwe) union(a.id, b.id);
+      if (similar || sameCwe) union(a.id, b.id);
     }
   }
   const byRoot = new Map<string, Finding[]>();
