@@ -15,6 +15,7 @@ import { DevicePanel } from './DevicePanel';
 import { FilesPanel } from './FilesPanel';
 import { IntelPanel } from './IntelPanel';
 import { CoveragePanel } from './CoveragePanel';
+import { InterceptionPanel } from './InterceptionPanel';
 
 export function PanelView({ id }: { id: PanelId }) {
   switch (id) {
@@ -50,6 +51,8 @@ export function PanelView({ id }: { id: PanelId }) {
       return <IntelPanel />;
     case 'coverage':
       return <CoveragePanel />;
+    case 'interceptions':
+      return <InterceptionPanel />;
     default:
       return null;
   }

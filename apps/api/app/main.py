@@ -13,7 +13,7 @@ from redcell_core.logs import configure as configure_logging
 from redcell_core.storage import storage
 from sqlalchemy import text
 
-from .routers import ai, auth, files, infra, notifications, reports, resources, system, ws
+from .routers import ai, auth, files, infra, interceptions, notifications, reports, resources, system, ws
 from .routers import settings as settings_router
 
 
@@ -62,7 +62,7 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix
     for r in (auth.router, resources.router, settings_router.router, infra.router,
               files.router, reports.router, ai.router, system.router,
-              notifications.router, ws.router):
+              notifications.router, interceptions.router, ws.router):
         app.include_router(r, prefix=prefix)
 
     @app.get("/health")

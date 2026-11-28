@@ -1,0 +1,315 @@
+import { useState } from 'react';
+import { useUI } from '@/store/ui';
+import {
+  useInterceptionRules,
+  useInterceptionEvents,
+  useCreateInterceptionRule,
+  useDeleteInterceptionRule,
+  useDecideInterceptionEvent,
+} from '@/features/hooks';
+import { timeAgo } from '@/lib/format';
+import { cn } from '@/lib/cn';
+import { Button, Empty, Spinner } from '@/components/ui/primitives';
+import { Select } from '@/components/ui/Dropdown';
+import type { InterceptionAction, InterceptionPatternType } from '@redcell/api-client';
+
+type Tab = 'pending' | 'rules' | 'history';
+
+const th =
+  'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
+
+const STATUS_TONE: Record<string, string> = {
+  pending: 'var(--color-accent)',
+  approved: 'var(--color-live)',
+  denied: 'var(--color-crit)',
+  timeout: 'var(--color-faint)',
+};
+
+const ACTION_TONE: Record<string, string> = {
+  pause: 'var(--color-accent)',
+  allow: 'var(--color-live)',
+  deny: 'var(--color-crit)',
+};
+
+function PendingTab({ sessionId }: { sessionId: string }) {
+  const { data, isLoading } = useInterceptionEvents(sessionId, 'pending');
+  const decide = useDecideInterceptionEvent();
+
+  if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
+  if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
+
+  return (
+    <table className="w-full border-collapse text-xs">
+      <thead>
+        <tr>
+          <th className={th}>Tool</th>
+          <th className={th}>Arguments</th>
+          <th className={th}>Rule</th>
+          <th className={th}>When</th>
+          <th className={th}>Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {data.map((ev) => (
+          <tr key={ev.id} className="border-b border-border hover:bg-panel2">
+            <td className="px-3 py-2 font-mono text-text">{ev.toolName}</td>
+            <td className="max-w-[200px] truncate px-3 py-2 font-mono text-[11px] text-muted">
+              {JSON.stringify(ev.arguments).slice(0, 120)}
+            </td>
+            <td className="px-3 py-2 font-mono text-[11px] text-faint">
+              {ev.ruleId ? ev.ruleId.slice(0, 12) : 'supervised'}
+            </td>
+            <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(ev.createdAt)}</td>
+            <td className="px-3 py-2">
+              <span className="flex items-center gap-1.5">
+                <Button
+                  variant="primary"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={() => decide.mutate({
+                    sessionId,
+                    eventId: ev.id,
+                    input: { status: 'approved', decidedBy: 'human' },
+                  })}
+                >
+                  Approve
+                </Button>
+                <Button
+                  variant="danger"
+                  className="h-6 px-2 text-[10px]"
+                  onClick={() => decide.mutate({
+                    sessionId,
+                    eventId: ev.id,
+                    input: { status: 'denied', decidedBy: 'human' },
+                  })}
+                >
+                  Deny
+                </Button>
+              </span>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function RulesTab({ sessionId }: { sessionId: string }) {
+  const { data, isLoading } = useInterceptionRules(sessionId);
+  const createRule = useCreateInterceptionRule();
+  const deleteRule = useDeleteInterceptionRule();
+
+  const [pattern, setPattern] = useState('');
+  const [patternType, setPatternType] = useState<InterceptionPatternType>('literal');
+  const [toolFilter, setToolFilter] = useState('');
+  const [action, setAction] = useState<InterceptionAction>('pause');
+
+  const handleAdd = () => {
+    if (!pattern.trim()) return;
+    createRule.mutate({
+      sessionId,
+      input: {
+        pattern: pattern.trim(),
+        patternType,
+        toolFilter: toolFilter.trim() || undefined,
+        action,
+      },
+    });
+    setPattern('');
+    setToolFilter('');
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-none flex-wrap items-end gap-2 border-b border-border bg-bg2 px-3 py-2">
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[9px] uppercase text-faint">Pattern</span>
+          <input
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value)}
+            placeholder="e.g. nmap, rm -rf, *.sql"
+            className="h-7 w-40 rounded-[var(--radius)] border border-border bg-panel px-2 font-mono text-xs text-text placeholder:text-faint"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[9px] uppercase text-faint">Type</span>
+          <div className="w-24">
+            <Select
+              value={patternType}
+              onChange={(v) => setPatternType(v as InterceptionPatternType)}
+              className="!h-7 !py-0 !text-[11px]"
+              options={[
+                { value: 'literal', label: 'Literal' },
+                { value: 'regex', label: 'Regex' },
+                { value: 'prefix', label: 'Prefix' },
+              ]}
+            />
+          </div>
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[9px] uppercase text-faint">Tool</span>
+          <input
+            value={toolFilter}
+            onChange={(e) => setToolFilter(e.target.value)}
+            placeholder="any"
+            className="h-7 w-28 rounded-[var(--radius)] border border-border bg-panel px-2 font-mono text-xs text-text placeholder:text-faint"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <span className="font-mono text-[9px] uppercase text-faint">Action</span>
+          <div className="w-24">
+            <Select
+              value={action}
+              onChange={(v) => setAction(v as InterceptionAction)}
+              className="!h-7 !py-0 !text-[11px]"
+              options={[
+                { value: 'pause', label: 'Pause' },
+                { value: 'allow', label: 'Allow' },
+                { value: 'deny', label: 'Deny' },
+              ]}
+            />
+          </div>
+        </div>
+        <Button variant="primary" className="h-7 px-3 text-[11px]" onClick={handleAdd}>
+          + Add rule
+        </Button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {isLoading ? (
+          <div className="grid h-full place-items-center"><Spinner /></div>
+        ) : !data || data.length === 0 ? (
+          <Empty>No interception rules configured.</Empty>
+        ) : (
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr>
+                <th className={th}>Pattern</th>
+                <th className={th}>Type</th>
+                <th className={th}>Tool</th>
+                <th className={th}>Action</th>
+                <th className={th}>Created</th>
+                <th className={th} />
+              </tr>
+            </thead>
+            <tbody>
+              {data.map((rule) => (
+                <tr key={rule.id} className="border-b border-border hover:bg-panel2">
+                  <td className="px-3 py-2 font-mono text-text">{rule.pattern}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{rule.patternType}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{rule.toolFilter || '*'}</td>
+                  <td className="px-3 py-2">
+                    <span
+                      className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+                      style={{
+                        color: ACTION_TONE[rule.action],
+                        backgroundColor: `color-mix(in srgb, ${ACTION_TONE[rule.action]} 16%, transparent)`,
+                      }}
+                    >
+                      {rule.action}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(rule.createdAt)}</td>
+                  <td className="px-3 py-2">
+                    <Button
+                      variant="ghost"
+                      className="h-6 px-2 text-[10px] text-faint hover:text-crit"
+                      onClick={() => deleteRule.mutate({ sessionId, ruleId: rule.id })}
+                    >
+                      Delete
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function HistoryTab({ sessionId }: { sessionId: string }) {
+  const { data, isLoading } = useInterceptionEvents(sessionId);
+
+  if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
+
+  const resolved = (data || []).filter((e) => e.status !== 'pending');
+  if (resolved.length === 0) return <Empty>No past interception decisions.</Empty>;
+
+  return (
+    <table className="w-full border-collapse text-xs">
+      <thead>
+        <tr>
+          <th className={th}>Tool</th>
+          <th className={th}>Status</th>
+          <th className={th}>Decided by</th>
+          <th className={th}>When</th>
+        </tr>
+      </thead>
+      <tbody>
+        {resolved.map((ev) => (
+          <tr key={ev.id} className="border-b border-border hover:bg-panel2">
+            <td className="px-3 py-2 font-mono text-text">{ev.toolName}</td>
+            <td className="px-3 py-2">
+              <span
+                className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
+                style={{
+                  color: STATUS_TONE[ev.status] || 'var(--color-faint)',
+                  backgroundColor: `color-mix(in srgb, ${STATUS_TONE[ev.status] || 'var(--color-faint)'} 16%, transparent)`,
+                }}
+              >
+                {ev.status}
+              </span>
+            </td>
+            <td className="px-3 py-2 font-mono text-[11px] text-muted">{ev.decidedBy || '-'}</td>
+            <td className="px-3 py-2 font-mono text-[11px] text-faint">
+              {ev.decidedAt ? timeAgo(ev.decidedAt) : '-'}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function InterceptionPanel() {
+  const sessionId = useUI((s) => s.activeSessionId);
+  const [tab, setTab] = useState<Tab>('pending');
+
+  if (!sessionId) return <Empty>Select a session.</Empty>;
+
+  const tabs: { key: Tab; label: string }[] = [
+    { key: 'pending', label: 'Pending' },
+    { key: 'rules', label: 'Rules' },
+    { key: 'history', label: 'History' },
+  ];
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex flex-none items-center gap-1 border-b border-border bg-bg2 px-3 py-1.5">
+        <span className="mr-2 font-mono text-[10px] uppercase tracking-wider text-faint">
+          Interception
+        </span>
+        {tabs.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => setTab(t.key)}
+            className={cn(
+              'rounded-[var(--radius)] px-2.5 py-1 font-mono text-[11px] transition-colors',
+              tab === t.key
+                ? 'bg-elev text-text'
+                : 'text-muted hover:bg-elev/50 hover:text-text',
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
+        {tab === 'pending' && <PendingTab sessionId={sessionId} />}
+        {tab === 'rules' && <RulesTab sessionId={sessionId} />}
+        {tab === 'history' && <HistoryTab sessionId={sessionId} />}
+      </div>
+    </div>
+  );
+}

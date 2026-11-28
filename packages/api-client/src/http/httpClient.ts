@@ -211,5 +211,15 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         return () => ws.close();
       },
     },
+    interceptions: {
+      listRules: (sessionId) => req(`/sessions/${sessionId}/interception-rules`),
+      createRule: (sessionId, input) => req(`/sessions/${sessionId}/interception-rules`, json(input)),
+      deleteRule: (sessionId, ruleId) =>
+        req(`/sessions/${sessionId}/interception-rules/${ruleId}`, { method: 'DELETE' }),
+      listEvents: (sessionId, params) =>
+        req(`/sessions/${sessionId}/interception-events${qs(params)}`),
+      decideEvent: (sessionId, eventId, input) =>
+        req(`/sessions/${sessionId}/interception-events/${eventId}/decide`, json(input)),
+    },
   };
 }

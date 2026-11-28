@@ -13,6 +13,7 @@ from .file import File  # noqa: E402
 from .finding import Finding  # noqa: E402
 from .host import Host  # noqa: E402
 from .intel import IntelEntity, IntelRelation  # noqa: E402
+from .interception import InterceptionEvent, InterceptionRule  # noqa: E402
 from .listener import Listener  # noqa: E402
 from .loot import Loot  # noqa: E402
 from .notification import Notification  # noqa: E402
@@ -35,5 +36,5 @@ __all__ = [
     "AgentEdge", "Finding", "Shell", "Listener", "ProxyEntry", "Host", "Loot",
     "ChatMessage", "CoverageEntry", "Event", "Server", "Proxy", "File", "Report",
     "ProviderCredential", "Notification", "Secret", "SessionServer", "IntelEntity",
-    "IntelRelation",
+    "IntelRelation", "InterceptionRule", "InterceptionEvent",
 ]

@@ -11,7 +11,7 @@ import re
 from typing import Any, TypedDict
 
 from .. import steer
-from ..bus import Bus, browser_channel, chat_channel, control_channel, shell_channel
+from ..bus import Bus, browser_channel, chat_channel, control_channel, interception_channel, shell_channel
 from ..capabilities import host_capabilities
 from ..config import settings
 from ..db import session_scope
@@ -19,6 +19,7 @@ from ..logs import get_logger
 from ..repositories import agents as agents_repo
 from ..repositories import coverage as coverage_repo
 from ..repositories import chat as chat_repo
+from ..repositories import interceptions as interceptions_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
 from ..repositories import hosts as hosts_repo
@@ -113,6 +114,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         self._executor_reports: list[dict[str, Any]] = []
         self._stop_requested = False
         self.governor: NoiseGovernor = NoiseGovernor("balanced")
+        self._interception_mode = "autonomous"
+        self._interception_timeout = 300.0
 
     async def run(self) -> None:
         await self._load()
@@ -202,6 +205,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             self.source = session.source
             self.brief = session.brief
             self.instruction = run.instruction
+            self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
             self.assessment_files = []
             self._assessment_meta = [(f.bucket, f.object_key, f.filename) for f in afiles]
@@ -413,6 +417,9 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         return {**state, "messages": messages, "done": done}
 
     async def _dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        blocked = await self._intercept_tool(name, args, agent_id=self.orch_id)
+        if blocked is not None:
+            return blocked
         if name == "delegate":
             return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""))
         if name == "set_phase":
@@ -933,6 +940,85 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         host = _extract_host(target)
         if host and _RATE_LIMIT_RE.search(output[:2000]):
             self.governor.backoff(host)
+
+    async def _intercept_tool(self, tool_name: str, arguments: dict[str, Any],
+                              agent_id: str | None = None) -> dict[str, Any] | None:
+        import re as _re
+        if self._interception_mode == "autonomous":
+            return None
+        async with session_scope() as s:
+            session = await sessions_repo.get(s, self.session_id)
+            mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
+        self._interception_mode = mode
+        if mode == "autonomous":
+            return None
+        matched_rule = None
+        if mode == "rules":
+            async with session_scope() as s:
+                rules = await interceptions_repo.list_rules(s, self.session_id)
+            for rule in rules:
+                if rule.tool_filter and rule.tool_filter != tool_name:
+                    continue
+                target = json.dumps(arguments)
+                if rule.pattern_type == "literal" and rule.pattern in target:
+                    matched_rule = rule
+                    break
+                if rule.pattern_type == "prefix" and target.startswith(rule.pattern):
+                    matched_rule = rule
+                    break
+                if rule.pattern_type == "regex":
+                    try:
+                        if _re.search(rule.pattern, target):
+                            matched_rule = rule
+                            break
+                    except _re.error:
+                        continue
+            if matched_rule is None:
+                return None
+            if matched_rule.action == "allow":
+                return None
+            if matched_rule.action == "deny":
+                return {"error": f"tool call '{tool_name}' denied by interception rule"}
+        async with session_scope() as s:
+            event = await interceptions_repo.create_event(s, {
+                "run_id": self.run_id,
+                "session_id": self.session_id,
+                "agent_id": agent_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+                "rule_id": matched_rule.id if matched_rule else None,
+                "status": "pending",
+            })
+            event_id = event.id
+        await self._event("orchestrator", "steer",
+                          f"awaiting operator approval for {tool_name}")
+        from .. import events as events_bus
+        await events_bus.emit(self.bus, self.run_id, "interception", "pending",
+                              json.dumps({"eventId": event_id, "toolName": tool_name}))
+        try:
+            decision = await asyncio.wait_for(
+                self._await_interception_decision(event_id),
+                timeout=self._interception_timeout,
+            )
+        except TimeoutError:
+            async with session_scope() as s:
+                await interceptions_repo.decide_event(s, event_id, "approved", "timeout")
+            await self._event("orchestrator", "steer",
+                              f"interception timeout for {tool_name}; auto-approving")
+            return None
+        if decision == "denied":
+            return {"error": f"tool call '{tool_name}' denied by operator"}
+        return None
+
+    async def _await_interception_decision(self, event_id: str) -> str:
+        async for payload in self.bus.subscribe(interception_channel(event_id)):
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if data.get("status") in ("approved", "denied"):
+                return data["status"]
+        return "approved"
 
     async def _gate(self) -> None:
         while True:

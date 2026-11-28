@@ -1,0 +1,81 @@
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..models.interception import InterceptionEvent, InterceptionRule
+from . import ids
+
+
+async def list_rules(s: AsyncSession, session_id: str) -> list[InterceptionRule]:
+    stmt = select(InterceptionRule).where(
+        InterceptionRule.session_id == session_id
+    ).order_by(InterceptionRule.created_at.desc())
+    return list((await s.scalars(stmt)).all())
+
+
+async def create_rule(s: AsyncSession, data: dict) -> InterceptionRule:
+    row = InterceptionRule(
+        id=data.get("id") or ids.new_id("ir"),
+        created_at=data.get("created_at") or ids.now_iso(),
+        **{k: v for k, v in data.items() if k not in ("id", "created_at")},
+    )
+    s.add(row)
+    await s.flush()
+    return row
+
+
+async def delete_rule(s: AsyncSession, rule_id: str) -> bool:
+    row = await s.get(InterceptionRule, rule_id)
+    if not row:
+        return False
+    await s.delete(row)
+    await s.flush()
+    return True
+
+
+async def create_event(s: AsyncSession, data: dict) -> InterceptionEvent:
+    row = InterceptionEvent(
+        id=data.get("id") or ids.new_id("ie"),
+        created_at=data.get("created_at") or ids.now_iso(),
+        **{k: v for k, v in data.items() if k not in ("id", "created_at")},
+    )
+    s.add(row)
+    await s.flush()
+    return row
+
+
+async def list_events(
+    s: AsyncSession,
+    session_id: str,
+    *,
+    status: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[InterceptionEvent]:
+    stmt = select(InterceptionEvent).where(InterceptionEvent.session_id == session_id)
+    if status:
+        stmt = stmt.where(InterceptionEvent.status == status)
+    stmt = stmt.order_by(InterceptionEvent.created_at.desc())
+    if offset:
+        stmt = stmt.offset(offset)
+    if limit:
+        stmt = stmt.limit(limit)
+    return list((await s.scalars(stmt)).all())
+
+
+async def get_event(s: AsyncSession, event_id: str) -> InterceptionEvent | None:
+    return await s.get(InterceptionEvent, event_id)
+
+
+async def decide_event(
+    s: AsyncSession, event_id: str, status: str, decided_by: str
+) -> InterceptionEvent | None:
+    row = await s.get(InterceptionEvent, event_id)
+    if not row:
+        return None
+    row.status = status
+    row.decided_by = decided_by
+    row.decided_at = ids.now_iso()
+    await s.flush()
+    return row

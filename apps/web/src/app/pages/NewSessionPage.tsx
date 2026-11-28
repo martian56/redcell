@@ -12,7 +12,7 @@ import { Markdown } from '@/components/ui/Markdown';
 import { Thinking } from '@/components/ui/Thinking';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
-import type { NoiseProfile, SessionKind } from '@redcell/api-client';
+import type { InterceptionMode, NoiseProfile, SessionKind } from '@redcell/api-client';
 
 type Msg = { id: string; role: 'operator' | 'assistant'; text: string };
 type Draft = {
@@ -29,6 +29,7 @@ type Draft = {
   provider: string;
   model: string;
   noiseProfile: NoiseProfile;
+  interceptionMode: InterceptionMode;
   extraServers: { serverId: string; role: 'mobile' | 'pivot' }[];
 };
 
@@ -59,6 +60,7 @@ export function NewSessionPage() {
     provider: '',
     model: '',
     noiseProfile: 'balanced',
+    interceptionMode: 'autonomous',
     extraServers: [],
   });
   const [files, setFiles] = useState<File[]>([]);
@@ -151,6 +153,7 @@ export function NewSessionPage() {
       provider: draft.provider || undefined,
       model: draft.model || undefined,
       noiseProfile: draft.noiseProfile,
+      interceptionMode: draft.interceptionMode,
       servers: draft.extraServers.length ? draft.extraServers : undefined,
     });
     for (const f of files) {
@@ -371,6 +374,21 @@ export function NewSessionPage() {
                     ? 'Fast, high-throughput scanning. Only for lab/CTF environments.'
                     : 'Moderate pacing with burst allowance. Suitable for most engagements.'}
               </p>
+            </div>
+
+            <div className="field">
+              <span className="label">Interception mode</span>
+              <div className="seg">
+                <button type="button" className={draft.interceptionMode === 'autonomous' ? 'on' : ''} onClick={() => patch({ interceptionMode: 'autonomous' })}>
+                  Autonomous
+                </button>
+                <button type="button" className={draft.interceptionMode === 'supervised' ? 'on' : ''} onClick={() => patch({ interceptionMode: 'supervised' })}>
+                  Supervised
+                </button>
+                <button type="button" className={draft.interceptionMode === 'rules' ? 'on' : ''} onClick={() => patch({ interceptionMode: 'rules' })}>
+                  Rules
+                </button>
+              </div>
             </div>
 
             <label className="field">

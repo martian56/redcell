@@ -7,7 +7,9 @@ import type {
   ChatMessage,
   CoverageHostEntry,
   CoverageStats,
+  CreateInterceptionRuleInput,
   CreateReportInput,
+  DecideInterceptionEventInput,
   DraftChatInput,
   DraftChatOutput,
   EventMsg,
@@ -15,6 +17,9 @@ import type {
   Finding,
   FindingStatus,
   Host,
+  InterceptionEvent,
+  InterceptionMode,
+  InterceptionRule,
   IntelGraph,
   ID,
   Listener,
@@ -65,6 +70,7 @@ export interface CreateSessionInput {
   provider?: string;
   model?: string;
   noiseProfile?: NoiseProfile;
+  interceptionMode?: InterceptionMode;
   servers?: AttachServerInput[];
 }
 
@@ -82,6 +88,7 @@ export interface UpdateSessionInput {
   brief?: string;
   status?: 'active' | 'archived';
   noiseProfile?: NoiseProfile;
+  interceptionMode?: InterceptionMode;
 }
 
 export interface CreateRunInput {
@@ -260,5 +267,12 @@ export interface ApiClient {
     markRead(id: string): Promise<NotificationFeed>;
     markAllRead(): Promise<NotificationFeed>;
     subscribe(cb: (n: Notification) => void): Unsubscribe;
+  };
+  interceptions: {
+    listRules(sessionId: string): Promise<InterceptionRule[]>;
+    createRule(sessionId: string, input: CreateInterceptionRuleInput): Promise<InterceptionRule>;
+    deleteRule(sessionId: string, ruleId: string): Promise<void>;
+    listEvents(sessionId: string, params?: ListQuery): Promise<InterceptionEvent[]>;
+    decideEvent(sessionId: string, eventId: string, input: DecideInterceptionEventInput): Promise<InterceptionEvent>;
   };
 }
