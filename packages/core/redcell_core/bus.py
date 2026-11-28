@@ -51,6 +51,23 @@ def interception_channel(event_id: str) -> str:
 
 SHELL_BUFFER_MAX = 64 * 1024
 
+_SHELL_APPEND_TRIM = """
+redis.call('APPEND', KEYS[1], ARGV[1])
+local len = redis.call('STRLEN', KEYS[1])
+local max = tonumber(ARGV[2])
+if len > max then
+  local buf = redis.call('GETRANGE', KEYS[1], len - max, -1)
+  local i = 1
+  while i <= #buf do
+    local b = string.byte(buf, i)
+    if b < 128 or b >= 192 then break end
+    i = i + 1
+  end
+  if i > 1 then buf = string.sub(buf, i) end
+  redis.call('SET', KEYS[1], buf)
+end
+"""
+
 
 class _MemoryBackend:
     def __init__(self) -> None:
@@ -61,8 +78,9 @@ class _MemoryBackend:
         if channel.startswith("shell:") and not channel.startswith("shellin:"):
             sid = channel[6:]
             buf = self._shellbufs.get(sid, "") + message
-            if len(buf) > SHELL_BUFFER_MAX:
-                buf = buf[-SHELL_BUFFER_MAX:]
+            encoded = buf.encode("utf-8")
+            if len(encoded) > SHELL_BUFFER_MAX:
+                buf = encoded[-SHELL_BUFFER_MAX:].decode("utf-8", "ignore")
             self._shellbufs[sid] = buf
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
@@ -111,10 +129,7 @@ class Bus:
         if self._redis is not None:
             if channel.startswith("shell:") and not channel.startswith("shellin:"):
                 key = f"shellbuf:{channel[6:]}"
-                await self._redis.append(key, message)
-                if await self._redis.strlen(key) > SHELL_BUFFER_MAX:
-                    buf = await self._redis.getrange(key, -SHELL_BUFFER_MAX, -1)
-                    await self._redis.set(key, buf)
+                await self._redis.eval(_SHELL_APPEND_TRIM, 1, key, message, SHELL_BUFFER_MAX)
             await self._redis.publish(channel, message)
         elif self._memory is not None:
             await self._memory.publish(channel, message)
