@@ -204,6 +204,12 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(db.files.filter((f) => f.sessionId === sessionId));
       },
+      async forFinding(sessionId, findingId) {
+        await delay();
+        return structuredClone(
+          db.files.filter((f) => f.sessionId === sessionId && f.findingId === findingId),
+        );
+      },
       async upload(sessionId, file, kind) {
         await delay(150);
         const meta = {

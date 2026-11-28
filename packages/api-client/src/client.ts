@@ -155,6 +155,7 @@ export interface ApiClient {
   };
   files: {
     list(sessionId: string): Promise<FileMeta[]>;
+    forFinding(sessionId: string, findingId: string): Promise<FileMeta[]>;
     upload(sessionId: string, file: File, kind?: string): Promise<FileMeta>;
     remove(fileId: string): Promise<void>;
     downloadUrl(fileId: string): string;

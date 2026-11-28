@@ -622,6 +622,15 @@ export function useFiles(sessionId: string | null) {
   });
 }
 
+export function useFindingFiles(sessionId: string | null, findingId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['findingFiles', sessionId, findingId],
+    queryFn: () => api.files.forFinding(sessionId as string, findingId as string),
+    enabled: !!sessionId && !!findingId,
+  });
+}
+
 export function useUploadFile(sessionId: string) {
   const api = useApi();
   const qc = useQueryClient();

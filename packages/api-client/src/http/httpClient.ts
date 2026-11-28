@@ -69,6 +69,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     files: {
       list: (sessionId) => req(`/sessions/${sessionId}/files`),
+      forFinding: (sessionId, findingId) => req(`/sessions/${sessionId}/findings/${findingId}/files`),
       upload: async (sessionId, file, kind) => {
         const fd = new FormData();
         fd.append('file', file);
