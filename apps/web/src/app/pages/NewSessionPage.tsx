@@ -211,12 +211,18 @@ export function NewSessionPage() {
             </div>
           ) : null}
           <div className="composer">
-            <input
+            <textarea
               className="input"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && void send()}
+              onChange={(e) => {
+                setInput(e.target.value);
+                e.target.style.height = 'auto';
+                e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
+              }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
+              rows={1}
               placeholder="Describe the target..."
+              style={{ resize: 'none' }}
             />
             <button type="button" className="csend" aria-label="Send" onClick={send} disabled={!input.trim() || busy}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">

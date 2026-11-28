@@ -264,14 +264,19 @@ export function ChatPanel() {
             <path d="M14 8.5l-5.5 5.5a3.5 3.5 0 0 1-5-5l6-6a2.5 2.5 0 0 1 3.5 3.5l-5.5 5.5a1 1 0 0 1-1.5-1.5L11 5.5" />
           </svg>
         </button>
-        <input
+        <textarea
           value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void submit();
+          onChange={(e) => {
+            setText(e.target.value);
+            e.target.style.height = 'auto';
+            e.target.style.height = `${Math.min(e.target.scrollHeight, 120)}px`;
           }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
+          }}
+          rows={1}
           placeholder="Tell the orchestrator what to do..."
-          className="h-9 flex-1 rounded-[var(--radius)] border border-border2 bg-bg px-3 text-[13px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent"
+          className="min-h-9 max-h-[120px] flex-1 resize-none rounded-[var(--radius)] border border-border2 bg-bg px-3 py-2 text-[13px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent"
         />
         <button
           type="button"
