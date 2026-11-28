@@ -17,15 +17,15 @@ from ..config import settings
 from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import agents as agents_repo
-from ..repositories import coverage as coverage_repo
 from ..repositories import chat as chat_repo
+from ..repositories import coverage as coverage_repo
 from ..repositories import events as events_repo
-from ..repositories import interceptions as interceptions_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
 from ..repositories import hosts as hosts_repo
 from ..repositories import ids
 from ..repositories import intel as intel_repo
+from ..repositories import interceptions as interceptions_repo
 from ..repositories import loot as loot_repo
 from ..repositories import memory as memory_repo
 from ..repositories import notifications as notifications_repo
@@ -44,6 +44,7 @@ from . import mobile as mobkit
 from . import pivot, scope
 from .browser import BrowserManager
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
+from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .llm import LlmClient
 from .run import ReverseShellMixin
@@ -52,7 +53,6 @@ from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss
 from .run.support import safe_source as _safe_source
 from .run.support import summarize_progress
-from .governor import NoiseGovernor
 from .run.toolset import ToolsetMixin
 from .tools import EXECUTOR_TOOLS, ORCHESTRATOR_TOOLS
 
@@ -300,7 +300,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         async with session_scope() as s:
             findings = await findings_repo.list_for_session(s, self.session_id)
             hosts = await hosts_repo.list_for_session(s, self.session_id)
-            loot = await loot_repo.list_for_session(s, self.session_id)
             events = await events_repo.list_for_run(s, self.run_id, limit=100)
 
         summary_parts = [f"Objective: {self.run_name}"]

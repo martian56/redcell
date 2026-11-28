@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import type { ChatAttachment, ChatMessage, CreateKnowledgeInput, EvidenceEntry, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, CreateKnowledgeInput, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 
 export function useSessions() {
   const api = useApi();

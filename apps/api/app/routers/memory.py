@@ -14,8 +14,6 @@ from redcell_core.schemas import (
 )
 from redcell_core.security import current_user
 
-from ..deps import db
-
 router = APIRouter(tags=["memory"], prefix="/memory", dependencies=[Depends(current_user)])
 
 

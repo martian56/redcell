@@ -11,7 +11,6 @@ import {
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
-import { onActivate } from './shared';
 
 type Tab = 'engagements' | 'knowledge';
 

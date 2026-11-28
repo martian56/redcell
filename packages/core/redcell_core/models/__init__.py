@@ -16,6 +16,7 @@ from .intel import IntelEntity, IntelRelation  # noqa: E402
 from .interception import InterceptionEvent, InterceptionRule  # noqa: E402
 from .listener import Listener  # noqa: E402
 from .loot import Loot  # noqa: E402
+from .memory import EngagementMemory, KnowledgeEntry  # noqa: E402
 from .notification import Notification  # noqa: E402
 from .provider import Provider  # noqa: E402
 from .provider_credential import ProviderCredential  # noqa: E402
@@ -30,7 +31,6 @@ from .session_server import SessionServer  # noqa: E402
 from .settings import AppSettings  # noqa: E402
 from .shell import Shell  # noqa: E402
 from .user import User  # noqa: E402
-from .memory import EngagementMemory, KnowledgeEntry  # noqa: E402
 
 __all__ = [
     "Base", "User", "Provider", "AppSettings", "Session", "Run", "Agent",
