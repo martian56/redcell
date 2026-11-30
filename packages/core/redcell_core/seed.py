@@ -5,6 +5,8 @@ Initech demo data. `unseed` wipes Postgres app data and empties the buckets."""
 from __future__ import annotations
 
 import datetime as dt
+import json
+from pathlib import Path
 
 from sqlalchemy import delete
 
@@ -38,6 +40,10 @@ from .repositories import users as users_repo
 from .security import hash_password
 from .storage import storage
 
+_OPENROUTER_MODELS = json.loads(
+    (Path(__file__).parent / "data" / "openrouter_models.json").read_text(encoding="utf-8")
+)
+
 PROVIDERS = [
     {"id": "openai", "label": "OpenAI", "models": ["gpt-5.6", "gpt-5.5", "gpt-5.4-mini", "gpt-5.4", "o4-mini"], "needs_key": True},
     {"id": "anthropic", "label": "Anthropic", "models": ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"], "needs_key": True},
@@ -54,20 +60,7 @@ PROVIDERS = [
     {"id": "cohere", "label": "Cohere", "models": ["command-r2", "command-r2-plus"], "needs_key": True},
     {"id": "perplexity", "label": "Perplexity", "models": ["sonar-pro", "sonar-reasoning"], "needs_key": True},
     {"id": "deepinfra", "label": "DeepInfra", "models": ["meta-llama/Llama-4-70b", "Qwen/Qwen3-72b"], "needs_key": True},
-    {"id": "openrouter", "label": "OpenRouter", "models": [
-        "anthropic/claude-opus-5", "anthropic/claude-sonnet-5", "anthropic/claude-haiku-4-5",
-        "openai/gpt-5.6", "openai/gpt-5.5", "openai/o4-mini",
-        "google/gemini-3.1-pro", "google/gemini-3.6-flash",
-        "x-ai/grok-5", "x-ai/grok-code-2",
-        "deepseek/deepseek-v4-pro", "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-r2",
-        "moonshotai/kimi-k3", "moonshotai/kimi-k2.7-code",
-        "z-ai/glm-5.3", "z-ai/glm-5.2", "z-ai/glm-4.6",
-        "qwen/qwen3.8-max", "qwen/qwen3-coder",
-        "mistralai/mistral-large-3", "mistralai/codestral-2",
-        "meta-llama/llama-4-70b", "meta-llama/llama-4-8b",
-        "nvidia/nemotron-4-340b", "cohere/command-r2", "perplexity/sonar-pro",
-        "microsoft/phi-5", "amazon/nova-pro",
-    ], "needs_key": True},
+    {"id": "openrouter", "label": "OpenRouter", "models": _OPENROUTER_MODELS, "needs_key": True},
     {"id": "ollama", "label": "Ollama (local)", "models": ["qwen3", "llama3.3", "deepseek-r1", "phi4", "glm-4"], "needs_key": False},
     {"id": "custom", "label": "Custom (OpenAI-compatible)", "models": [], "needs_key": True},
 ]

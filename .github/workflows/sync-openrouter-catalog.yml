@@ -1,0 +1,51 @@
+name: sync-openrouter-catalog
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Refresh catalog
+        id: sync
+        shell: bash
+        run: |
+          python scripts/sync_openrouter_catalog.py | tee sync.log
+          {
+            echo "summary<<EOF"
+            cat sync.log
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open PR on change
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: chore/openrouter-catalog-sync
+          base: main
+          commit-message: 'chore(catalog): sync OpenRouter models'
+          title: 'chore(catalog): sync OpenRouter models'
+          body: |
+            Automated refresh of the OpenRouter model catalog from the live API.
+
+            ```
+            ${{ steps.sync.outputs.summary }}
+            ```
+          add-paths: packages/core/redcell_core/data/openrouter_models.json
+          delete-branch: true
