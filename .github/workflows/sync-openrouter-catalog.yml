@@ -25,6 +25,7 @@ jobs:
 
       - name: Refresh catalog
         id: sync
+        shell: bash
         run: |
           python scripts/sync_openrouter_catalog.py | tee sync.log
           {
