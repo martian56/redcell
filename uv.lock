@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 
 [manifest]
@@ -2317,7 +2317,7 @@ wheels = [
 
 [[package]]
 name = "redcell-api"
-version = "0.13.1"
+version = "0.13.2"
 source = { virtual = "apps/api" }
 dependencies = [
     { name = "fastapi" },
@@ -2401,7 +2401,7 @@ live = [
 
 [[package]]
 name = "redcell-worker"
-version = "0.13.1"
+version = "0.13.2"
 source = { virtual = "apps/worker" }
 dependencies = [
     { name = "arq" },
