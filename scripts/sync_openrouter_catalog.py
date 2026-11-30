@@ -84,7 +84,7 @@ def keep(model: dict, cutoff: dt.datetime) -> bool:
     created = model.get("created")
     if not created:
         return False
-    return dt.datetime.fromtimestamp(created, dt.timezone.utc) >= cutoff
+    return dt.datetime.fromtimestamp(created, dt.UTC) >= cutoff
 
 
 def serialize(models: list[str]) -> str:
@@ -98,7 +98,7 @@ def main() -> int:
         print(f"fetch failed: {exc}", file=sys.stderr)
         return 1
 
-    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=RECENT_DAYS)
+    cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=RECENT_DAYS)
     kept = sorted({m["id"] for m in live if keep(m, cutoff)})
     if not kept:
         print("no tracked models in the OpenRouter response, refusing to clear the catalog", file=sys.stderr)
