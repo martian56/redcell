@@ -1,0 +1,122 @@
+"""Refresh the OpenRouter model catalog from the live OpenRouter API.
+
+Fetches the public model list and keeps the current, tool-capable chat models
+from the vendors REDCELL tracks, so a new frontier model (for example
+meta/muse-wonder) shows up without being named here, while batch endpoints,
+media models, and stale snapshots stay out. Standard library only, so CI runs
+it with a bare `python` and no dependency install. Exits 0 whether or not the
+catalog changed; a non-zero exit means the fetch or parse failed.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+CATALOG = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core" / "data" / "openrouter_models.json"
+
+MODELS_URL = "https://openrouter.ai/api/v1/models"
+
+# Vendors whose models belong in the catalog. OpenRouter lists hundreds of
+# models; keeping the ones under these prefixes is what makes a new frontier
+# model show up without naming it here.
+VENDOR_PREFIXES = (
+    "anthropic/",
+    "openai/",
+    "google/",
+    "x-ai/",
+    "deepseek/",
+    "moonshotai/",
+    "z-ai/",
+    "qwen/",
+    "mistralai/",
+    "meta-llama/",
+    "meta/",
+    "nvidia/",
+    "cohere/",
+    "perplexity/",
+    "microsoft/",
+    "amazon/",
+)
+
+# A worker drives tools, so the catalog only lists models that advertise tool
+# calling and return text. Media and speech variants are excluded by name
+# because an agent cannot drive them.
+MEDIA_MARKERS = ("-image", "-audio", "-tts", "nano-banana", "lyria", "voxtral", "pixtral", "-vl", "-vision")
+
+# Pinned date snapshots (…-2512, …-0902, …-2026-04-20) duplicate the rolling
+# alias, so only the alias is kept.
+DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2})$")
+
+# Only models released within this window, so retired generations drop off.
+RECENT_DAYS = 180
+
+
+def fetch_models() -> list[dict]:
+    req = urllib.request.Request(MODELS_URL, headers={"User-Agent": "redcell-catalog-sync"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    data = payload.get("data")
+    if not isinstance(data, list) or not data:
+        raise ValueError("OpenRouter returned no model data")
+    return [m for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
+
+
+def keep(model: dict, cutoff: dt.datetime) -> bool:
+    mid = model["id"]
+    if not mid.startswith(VENDOR_PREFIXES):
+        return False
+    if mid.endswith(":free") or ":batch" in mid:
+        return False
+    if any(marker in mid for marker in MEDIA_MARKERS):
+        return False
+    if DATE_SNAPSHOT.search(mid):
+        return False
+    if "tools" not in (model.get("supported_parameters") or []):
+        return False
+    if "text" not in ((model.get("architecture") or {}).get("output_modalities") or []):
+        return False
+    created = model.get("created")
+    if not created:
+        return False
+    return dt.datetime.fromtimestamp(created, dt.timezone.utc) >= cutoff
+
+
+def serialize(models: list[str]) -> str:
+    return json.dumps(sorted(set(models)), indent=2, ensure_ascii=False) + "\n"
+
+
+def main() -> int:
+    try:
+        live = fetch_models()
+    except (urllib.error.URLError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        print(f"fetch failed: {exc}", file=sys.stderr)
+        return 1
+
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=RECENT_DAYS)
+    kept = sorted({m["id"] for m in live if keep(m, cutoff)})
+    if not kept:
+        print("no tracked models in the OpenRouter response, refusing to clear the catalog", file=sys.stderr)
+        return 1
+
+    old = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else []
+    added = [m for m in kept if m not in old]
+    removed = [m for m in old if m not in kept]
+
+    CATALOG.write_text(serialize(kept), encoding="utf-8")
+
+    print(f"catalog: {len(kept)} models ({len(added)} added, {len(removed)} removed)")
+    for m in added:
+        print(f"  + {m}")
+    for m in removed:
+        print(f"  - {m}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
