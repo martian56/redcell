@@ -1,4 +1,5 @@
 [
+  "amazon/ergo-1.0",
   "anthropic/claude-fable-5",
   "anthropic/claude-fable-5.1",
   "anthropic/claude-fable-5.2",
@@ -66,5 +67,6 @@
   "z-ai/glm-5.3-flash",
   "z-ai/glm-5.3-flashx",
   "z-ai/glm-5.3-flashx-legal",
-  "z-ai/glm-5.3-prime"
+  "z-ai/glm-5.3-prime",
+  "z-ai/glm-5.4"
 ]
