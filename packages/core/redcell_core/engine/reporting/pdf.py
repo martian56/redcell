@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 from io import BytesIO
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -74,7 +75,7 @@ def _styles():
 
 
 def _p(text, style):
-    return Paragraph(humanize(str(text or "")).replace("\n", "<br/>"), style)
+    return Paragraph(escape(humanize(str(text or ""))).replace("\n", "<br/>"), style)
 
 
 class _Bar(Flowable):

@@ -153,3 +153,18 @@ def test_build_pdf_with_no_findings_still_renders():
     data = build_pdf(_base_ctx([], _narrative(with_findings=False)))
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+def test_build_pdf_escapes_html_in_evidence():
+    html = ('Response Body:\nHTTP/1.1 200 OK\n'
+            '<html><body><h1>Index of /images</h1>'
+            '<img src="/icons/blank.gif" alt="[ICO]">'
+            '<a href="?C=N;O=D">Name</a></body></html> a & b < c')
+    finding = SimpleNamespace(
+        id="finding-1", title="Directory listing enabled", severity="low", cvss=2.0,
+        location="/images/", cwe=None, status="verified",
+        evidence_request="GET /images/ HTTP/1.1", evidence_response=html,
+        remediation="Disable autoindex.")
+    data = build_pdf(_base_ctx([finding], _narrative(with_findings=False)))
+    assert data[:5] == b"%PDF-"
+    assert len(data) > 1000
