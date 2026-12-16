@@ -12,10 +12,18 @@ from . import ids
 VALID_STATUSES = ("candidate", "verified", "dismissed", "inconclusive")
 
 
-async def list_for_session(s: AsyncSession, sid: str, *, severity: str | None = None,
-                           status: str | None = None, q: str | None = None,
-                           limit: int | None = None, offset: int = 0) -> list[Finding]:
+async def list_for_session(
+    s: AsyncSession,
+    sid: str,
+    *,
+    severity: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list[Finding]:
     from ._query import paginate, search
+
     stmt = select(Finding).where(Finding.session_id == sid)
     if severity:
         stmt = stmt.where(Finding.severity == severity)
@@ -31,17 +39,33 @@ async def get(s: AsyncSession, fid: str) -> Finding | None:
 
 
 async def create(s: AsyncSession, data: dict) -> Finding:
-    row = Finding(id=data.get("id") or ids.new_id("RC"), created_at=data.get("created_at") or ids.now_iso(),
-                  **{k: v for k, v in data.items() if k not in ("id", "created_at")})
+    from ..cwe import normalize_cwe_id
+
+    # Normalize CWE citation if present
+    processed_data = {}
+    for k, v in data.items():
+        if k not in ("id", "created_at"):
+            if k == "cwe" and v is not None:
+                normalized = normalize_cwe_id(v)
+                # Store normalized form if parseable, raw value otherwise
+                processed_data[k] = normalized if normalized else v
+            else:
+                processed_data[k] = v
+
+    row = Finding(
+        id=data.get("id") or ids.new_id("RC"), created_at=data.get("created_at") or ids.now_iso(), **processed_data
+    )
     s.add(row)
     await s.flush()
     return row
 
 
 async def exists(s: AsyncSession, session_id: str, title: str, location: str) -> bool:
-    q = select(Finding.id).where(
-        Finding.session_id == session_id, Finding.title == title, Finding.location == location
-    ).limit(1)
+    q = (
+        select(Finding.id)
+        .where(Finding.session_id == session_id, Finding.title == title, Finding.location == location)
+        .limit(1)
+    )
     return (await s.scalar(q)) is not None
 
 
@@ -92,3 +116,28 @@ async def merge(s: AsyncSession, primary_id: str, duplicate_ids: list[str]) -> F
             dup.status = "dismissed"
     await s.flush()
     return primary
+
+
+async def list_invalid_cwe(s: AsyncSession, session_id: str) -> list[Finding]:
+    """Return findings from a session whose CWE citation is invalid.
+
+    A citation that parses but is unknown or deprecated is considered invalid.
+    A finding with no citation at all is NOT invalid.
+
+    Args:
+        s: The database session.
+        session_id: The session to search.
+
+    Returns:
+        List of findings with invalid CWE citations.
+    """
+    from ..cwe import validate_cwe
+
+    findings = await list_for_session(s, session_id)
+    invalid = []
+    for f in findings:
+        if f.cwe:
+            verdict = validate_cwe(f.cwe)
+            if verdict.valid is False:
+                invalid.append(f)
+    return invalid
