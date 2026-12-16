@@ -11,6 +11,7 @@ loose form ("cwe-89", "CWE-CWE-89", "89"). These tests pin the agreed policy:
 - A finding with an invalid citation is never dropped; the raw text is kept so
   the report can surface it.
 """
+
 from redcell_core.cwe import CweVerdict, normalize_cwe_id, validate_cwe
 
 

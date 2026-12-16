@@ -9,10 +9,6 @@ import json
 import re
 from dataclasses import dataclass
 from importlib.resources import files
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    pass
 
 
 @dataclass(frozen=True)
@@ -26,21 +22,24 @@ class CweVerdict:
     reason: str | None
 
 
-def normalize_cwe_id(raw: str | None) -> str | None:
+def normalize_cwe_id(raw: object) -> str | None:
     """Normalize a CWE citation to canonical 'CWE-<n>' form.
 
     Args:
-        raw: The raw CWE citation text. Accepts case-insensitive forms,
-             surrounding whitespace, the repeated "CWE-CWE-89" prefix the
-             nuclei scanner emits, and a bare number ("89").
+        raw: The raw CWE citation. Usually text and accepted case-insensitively
+             with surrounding whitespace, the repeated "CWE-CWE-89" prefix the
+             nuclei scanner emits, and a bare number ("89"); non-string values
+             are coerced with str() so a model emitting 89 still normalizes.
 
     Returns:
         Canonical "CWE-<n>" or None if the text cannot be parsed.
     """
     if raw is None:
         return None
-
-    text = raw.strip()
+    try:
+        text = str(raw).strip()
+    except Exception:
+        return None
     if not text:
         return None
 
@@ -77,7 +76,7 @@ def load_catalog() -> dict[str, dict]:
     return _catalog
 
 
-def validate_cwe(raw: str | None) -> CweVerdict:
+def validate_cwe(raw: object) -> CweVerdict:
     """Validate a CWE citation against the official catalog.
 
     Args:
@@ -93,7 +92,7 @@ def validate_cwe(raw: str | None) -> CweVerdict:
         - status: The weakness status (Draft, Incomplete, Deprecated, Stable)
         - reason: Explanation if invalid or absent
     """
-    if raw is None or not str(raw).strip():
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
         return CweVerdict(valid=None, normalized=None, name=None, status=None, reason="No CWE citation provided")
 
     normalized = normalize_cwe_id(raw)
