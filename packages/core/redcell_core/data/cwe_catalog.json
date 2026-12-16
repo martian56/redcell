@@ -1,0 +1,3942 @@
+{
+  "CWE-1004": {
+    "name": "Sensitive Cookie Without 'HttpOnly' Flag",
+    "status": "Incomplete"
+  },
+  "CWE-1007": {
+    "name": "Insufficient Visual Distinction of Homoglyphs Presented to User",
+    "status": "Incomplete"
+  },
+  "CWE-102": {
+    "name": "Struts: Duplicate Validation Forms",
+    "status": "Incomplete"
+  },
+  "CWE-1021": {
+    "name": "Improper Restriction of Rendered UI Layers or Frames",
+    "status": "Incomplete"
+  },
+  "CWE-1022": {
+    "name": "Use of Web Link to Untrusted Target with window.opener Access",
+    "status": "Incomplete"
+  },
+  "CWE-1023": {
+    "name": "Incomplete Comparison with Missing Factors",
+    "status": "Incomplete"
+  },
+  "CWE-1024": {
+    "name": "Comparison of Incompatible Types",
+    "status": "Incomplete"
+  },
+  "CWE-1025": {
+    "name": "Comparison Using Wrong Factors",
+    "status": "Incomplete"
+  },
+  "CWE-103": {
+    "name": "Struts: Incomplete validate() Method Definition",
+    "status": "Draft"
+  },
+  "CWE-1037": {
+    "name": "Processor Optimization Removal or Modification of Security-critical Code",
+    "status": "Incomplete"
+  },
+  "CWE-1038": {
+    "name": "Insecure Automated Optimizations",
+    "status": "Draft"
+  },
+  "CWE-1039": {
+    "name": "Inadequate Detection or Handling of Adversarial Input Perturbations in Automated Recognition Mechanism",
+    "status": "Incomplete"
+  },
+  "CWE-104": {
+    "name": "Struts: Form Bean Does Not Extend Validation Class",
+    "status": "Draft"
+  },
+  "CWE-1041": {
+    "name": "Use of Redundant Code",
+    "status": "Incomplete"
+  },
+  "CWE-1042": {
+    "name": "Static Member Data Element outside of a Singleton Class Element",
+    "status": "Incomplete"
+  },
+  "CWE-1043": {
+    "name": "Data Element Aggregating an Excessively Large Number of Non-Primitive Elements",
+    "status": "Incomplete"
+  },
+  "CWE-1044": {
+    "name": "Architecture with Number of Horizontal Layers Outside of Expected Range",
+    "status": "Incomplete"
+  },
+  "CWE-1045": {
+    "name": "Parent Class with a Virtual Destructor and a Child Class without a Virtual Destructor",
+    "status": "Incomplete"
+  },
+  "CWE-1046": {
+    "name": "Creation of Immutable Text Using String Concatenation",
+    "status": "Incomplete"
+  },
+  "CWE-1047": {
+    "name": "Modules with Circular Dependencies",
+    "status": "Incomplete"
+  },
+  "CWE-1048": {
+    "name": "Invokable Control Element with Large Number of Outward Calls",
+    "status": "Incomplete"
+  },
+  "CWE-1049": {
+    "name": "Excessive Data Query Operations in a Large Data Table",
+    "status": "Incomplete"
+  },
+  "CWE-105": {
+    "name": "Struts: Form Field Without Validator",
+    "status": "Draft"
+  },
+  "CWE-1050": {
+    "name": "Excessive Platform Resource Consumption within a Loop",
+    "status": "Incomplete"
+  },
+  "CWE-1051": {
+    "name": "Initialization with Hard-Coded Network Resource Configuration Data",
+    "status": "Incomplete"
+  },
+  "CWE-1052": {
+    "name": "Excessive Use of Hard-Coded Literals in Initialization",
+    "status": "Incomplete"
+  },
+  "CWE-1053": {
+    "name": "Missing Documentation for Design",
+    "status": "Incomplete"
+  },
+  "CWE-1054": {
+    "name": "Invocation of a Control Element at an Unnecessarily Deep Horizontal Layer",
+    "status": "Incomplete"
+  },
+  "CWE-1055": {
+    "name": "Multiple Inheritance from Concrete Classes",
+    "status": "Incomplete"
+  },
+  "CWE-1056": {
+    "name": "Invokable Control Element with Variadic Parameters",
+    "status": "Incomplete"
+  },
+  "CWE-1057": {
+    "name": "Data Access Operations Outside of Expected Data Manager Component",
+    "status": "Incomplete"
+  },
+  "CWE-1058": {
+    "name": "Invokable Control Element in Multi-Thread Context with non-Final Static Storable or Member Element",
+    "status": "Incomplete"
+  },
+  "CWE-1059": {
+    "name": "Insufficient Technical Documentation",
+    "status": "Incomplete"
+  },
+  "CWE-106": {
+    "name": "Struts: Plug-in Framework not in Use",
+    "status": "Draft"
+  },
+  "CWE-1060": {
+    "name": "Excessive Number of Inefficient Server-Side Data Accesses",
+    "status": "Incomplete"
+  },
+  "CWE-1061": {
+    "name": "Insufficient Encapsulation",
+    "status": "Incomplete"
+  },
+  "CWE-1062": {
+    "name": "Parent Class with References to Child Class",
+    "status": "Incomplete"
+  },
+  "CWE-1063": {
+    "name": "Creation of Class Instance within a Static Code Block",
+    "status": "Incomplete"
+  },
+  "CWE-1064": {
+    "name": "Invokable Control Element with Signature Containing an Excessive Number of Parameters",
+    "status": "Incomplete"
+  },
+  "CWE-1065": {
+    "name": "Runtime Resource Management Control Element in a Component Built to Run on Application Servers",
+    "status": "Incomplete"
+  },
+  "CWE-1066": {
+    "name": "Missing Serialization Control Element",
+    "status": "Incomplete"
+  },
+  "CWE-1067": {
+    "name": "Excessive Execution of Sequential Searches of Data Resource",
+    "status": "Incomplete"
+  },
+  "CWE-1068": {
+    "name": "Inconsistency Between Implementation and Documented Design",
+    "status": "Incomplete"
+  },
+  "CWE-1069": {
+    "name": "Empty Exception Block",
+    "status": "Incomplete"
+  },
+  "CWE-107": {
+    "name": "Struts: Unused Validation Form",
+    "status": "Draft"
+  },
+  "CWE-1070": {
+    "name": "Serializable Data Element Containing non-Serializable Item Elements",
+    "status": "Incomplete"
+  },
+  "CWE-1071": {
+    "name": "Empty Code Block",
+    "status": "Incomplete"
+  },
+  "CWE-1072": {
+    "name": "Data Resource Access without Use of Connection Pooling",
+    "status": "Incomplete"
+  },
+  "CWE-1073": {
+    "name": "Non-SQL Invokable Control Element with Excessive Number of Data Resource Accesses",
+    "status": "Incomplete"
+  },
+  "CWE-1074": {
+    "name": "Class with Excessively Deep Inheritance",
+    "status": "Incomplete"
+  },
+  "CWE-1075": {
+    "name": "Unconditional Control Flow Transfer outside of Switch Block",
+    "status": "Incomplete"
+  },
+  "CWE-1076": {
+    "name": "Insufficient Adherence to Expected Conventions",
+    "status": "Incomplete"
+  },
+  "CWE-1077": {
+    "name": "Floating Point Comparison with Incorrect Operator",
+    "status": "Incomplete"
+  },
+  "CWE-1078": {
+    "name": "Inappropriate Source Code Style or Formatting",
+    "status": "Incomplete"
+  },
+  "CWE-1079": {
+    "name": "Parent Class without Virtual Destructor Method",
+    "status": "Incomplete"
+  },
+  "CWE-108": {
+    "name": "Struts: Unvalidated Action Form",
+    "status": "Incomplete"
+  },
+  "CWE-1080": {
+    "name": "Source Code File with Excessive Number of Lines of Code",
+    "status": "Incomplete"
+  },
+  "CWE-1082": {
+    "name": "Class Instance Self Destruction Control Element",
+    "status": "Incomplete"
+  },
+  "CWE-1083": {
+    "name": "Data Access from Outside Expected Data Manager Component",
+    "status": "Incomplete"
+  },
+  "CWE-1084": {
+    "name": "Invokable Control Element with Excessive File or Data Access Operations",
+    "status": "Incomplete"
+  },
+  "CWE-1085": {
+    "name": "Invokable Control Element with Excessive Volume of Commented-out Code",
+    "status": "Incomplete"
+  },
+  "CWE-1086": {
+    "name": "Class with Excessive Number of Child Classes",
+    "status": "Incomplete"
+  },
+  "CWE-1087": {
+    "name": "Class with Virtual Method without a Virtual Destructor",
+    "status": "Incomplete"
+  },
+  "CWE-1088": {
+    "name": "Synchronous Access of Remote Resource without Timeout",
+    "status": "Incomplete"
+  },
+  "CWE-1089": {
+    "name": "Large Data Table with Excessive Number of Indices",
+    "status": "Incomplete"
+  },
+  "CWE-109": {
+    "name": "Struts: Validator Turned Off",
+    "status": "Draft"
+  },
+  "CWE-1090": {
+    "name": "Method Containing Access of a Member Element from Another Class",
+    "status": "Incomplete"
+  },
+  "CWE-1091": {
+    "name": "Use of Object without Invoking Destructor Method",
+    "status": "Incomplete"
+  },
+  "CWE-1092": {
+    "name": "Use of Same Invokable Control Element in Multiple Architectural Layers",
+    "status": "Incomplete"
+  },
+  "CWE-1093": {
+    "name": "Excessively Complex Data Representation",
+    "status": "Incomplete"
+  },
+  "CWE-1094": {
+    "name": "Excessive Index Range Scan for a Data Resource",
+    "status": "Incomplete"
+  },
+  "CWE-1095": {
+    "name": "Loop Condition Value Update within the Loop",
+    "status": "Incomplete"
+  },
+  "CWE-1096": {
+    "name": "Singleton Class Instance Creation without Proper Locking or Synchronization",
+    "status": "Incomplete"
+  },
+  "CWE-1097": {
+    "name": "Persistent Storable Data Element without Associated Comparison Control Element",
+    "status": "Incomplete"
+  },
+  "CWE-1098": {
+    "name": "Data Element containing Pointer Item without Proper Copy Control Element",
+    "status": "Incomplete"
+  },
+  "CWE-1099": {
+    "name": "Inconsistent Naming Conventions for Identifiers",
+    "status": "Incomplete"
+  },
+  "CWE-11": {
+    "name": "ASP.NET Misconfiguration: Creating Debug Binary",
+    "status": "Draft"
+  },
+  "CWE-110": {
+    "name": "Struts: Validator Without Form Field",
+    "status": "Draft"
+  },
+  "CWE-1100": {
+    "name": "Insufficient Isolation of System-Dependent Functions",
+    "status": "Incomplete"
+  },
+  "CWE-1101": {
+    "name": "Reliance on Runtime Component in Generated Code",
+    "status": "Incomplete"
+  },
+  "CWE-1102": {
+    "name": "Reliance on Machine-Dependent Data Representation",
+    "status": "Incomplete"
+  },
+  "CWE-1103": {
+    "name": "Use of Platform-Dependent Third Party Components",
+    "status": "Incomplete"
+  },
+  "CWE-1104": {
+    "name": "Use of Unmaintained Third Party Components",
+    "status": "Incomplete"
+  },
+  "CWE-1105": {
+    "name": "Insufficient Encapsulation of Machine-Dependent Functionality",
+    "status": "Incomplete"
+  },
+  "CWE-1106": {
+    "name": "Insufficient Use of Symbolic Constants",
+    "status": "Incomplete"
+  },
+  "CWE-1107": {
+    "name": "Insufficient Isolation of Symbolic Constant Definitions",
+    "status": "Incomplete"
+  },
+  "CWE-1108": {
+    "name": "Excessive Reliance on Global Variables",
+    "status": "Incomplete"
+  },
+  "CWE-1109": {
+    "name": "Use of Same Variable for Multiple Purposes",
+    "status": "Incomplete"
+  },
+  "CWE-111": {
+    "name": "Direct Use of Unsafe JNI",
+    "status": "Draft"
+  },
+  "CWE-1110": {
+    "name": "Incomplete Design Documentation",
+    "status": "Incomplete"
+  },
+  "CWE-1111": {
+    "name": "Incomplete I/O Documentation",
+    "status": "Incomplete"
+  },
+  "CWE-1112": {
+    "name": "Incomplete Documentation of Program Execution",
+    "status": "Incomplete"
+  },
+  "CWE-1113": {
+    "name": "Inappropriate Comment Style",
+    "status": "Incomplete"
+  },
+  "CWE-1114": {
+    "name": "Inappropriate Whitespace Style",
+    "status": "Incomplete"
+  },
+  "CWE-1115": {
+    "name": "Source Code Element without Standard Prologue",
+    "status": "Incomplete"
+  },
+  "CWE-1116": {
+    "name": "Inaccurate Source Code Comments",
+    "status": "Incomplete"
+  },
+  "CWE-1117": {
+    "name": "Callable with Insufficient Behavioral Summary",
+    "status": "Incomplete"
+  },
+  "CWE-1118": {
+    "name": "Insufficient Documentation of Error Handling Techniques",
+    "status": "Incomplete"
+  },
+  "CWE-1119": {
+    "name": "Excessive Use of Unconditional Branching",
+    "status": "Incomplete"
+  },
+  "CWE-112": {
+    "name": "Missing XML Validation",
+    "status": "Draft"
+  },
+  "CWE-1120": {
+    "name": "Excessive Code Complexity",
+    "status": "Incomplete"
+  },
+  "CWE-1121": {
+    "name": "Excessive McCabe Cyclomatic Complexity",
+    "status": "Incomplete"
+  },
+  "CWE-1122": {
+    "name": "Excessive Halstead Complexity",
+    "status": "Incomplete"
+  },
+  "CWE-1123": {
+    "name": "Excessive Use of Self-Modifying Code",
+    "status": "Incomplete"
+  },
+  "CWE-1124": {
+    "name": "Excessively Deep Nesting",
+    "status": "Incomplete"
+  },
+  "CWE-1125": {
+    "name": "Excessive Attack Surface",
+    "status": "Incomplete"
+  },
+  "CWE-1126": {
+    "name": "Declaration of Variable with Unnecessarily Wide Scope",
+    "status": "Incomplete"
+  },
+  "CWE-1127": {
+    "name": "Compilation with Insufficient Warnings or Errors",
+    "status": "Incomplete"
+  },
+  "CWE-113": {
+    "name": "Improper Neutralization of CRLF Sequences in HTTP Headers",
+    "status": "Incomplete"
+  },
+  "CWE-114": {
+    "name": "Process Control",
+    "status": "Incomplete"
+  },
+  "CWE-115": {
+    "name": "Misinterpretation of Input",
+    "status": "Incomplete"
+  },
+  "CWE-116": {
+    "name": "Improper Encoding or Escaping of Output",
+    "status": "Draft"
+  },
+  "CWE-1164": {
+    "name": "Irrelevant Code",
+    "status": "Incomplete"
+  },
+  "CWE-117": {
+    "name": "Improper Output Neutralization for Logs",
+    "status": "Draft"
+  },
+  "CWE-1173": {
+    "name": "Improper Use of Validation Framework",
+    "status": "Draft"
+  },
+  "CWE-1174": {
+    "name": "ASP.NET Misconfiguration: Improper Model Validation",
+    "status": "Draft"
+  },
+  "CWE-1176": {
+    "name": "Inefficient CPU Computation",
+    "status": "Incomplete"
+  },
+  "CWE-1177": {
+    "name": "Use of Prohibited Code",
+    "status": "Incomplete"
+  },
+  "CWE-118": {
+    "name": "Incorrect Access of Indexable Resource",
+    "status": "Incomplete"
+  },
+  "CWE-1187": {
+    "name": "DEPRECATED: Use of Uninitialized Resource",
+    "status": "Deprecated"
+  },
+  "CWE-1188": {
+    "name": "Initialization of a Resource with an Insecure Default",
+    "status": "Incomplete"
+  },
+  "CWE-1189": {
+    "name": "Improper Isolation of Shared Resources on System-on-a-Chip (SoC)",
+    "status": "Stable"
+  },
+  "CWE-119": {
+    "name": "Improper Restriction of Operations within the Bounds of a Memory Buffer",
+    "status": "Stable"
+  },
+  "CWE-1190": {
+    "name": "DMA Device Enabled Too Early in Boot Phase",
+    "status": "Draft"
+  },
+  "CWE-1191": {
+    "name": "On-Chip Debug and Test Interface With Improper Access Control",
+    "status": "Stable"
+  },
+  "CWE-1192": {
+    "name": "Improper Identifier for IP Block used in System-On-Chip (SOC)",
+    "status": "Draft"
+  },
+  "CWE-1193": {
+    "name": "Power-On of Untrusted Execution Core Before Enabling Fabric Access Control",
+    "status": "Draft"
+  },
+  "CWE-12": {
+    "name": "ASP.NET Misconfiguration: Missing Custom Error Page",
+    "status": "Draft"
+  },
+  "CWE-120": {
+    "name": "Buffer Copy without Checking Size of Input",
+    "status": "Incomplete"
+  },
+  "CWE-1204": {
+    "name": "Generation of Weak Initialization Vector (IV)",
+    "status": "Incomplete"
+  },
+  "CWE-1209": {
+    "name": "Failure to Disable Reserved Bits",
+    "status": "Incomplete"
+  },
+  "CWE-121": {
+    "name": "Stack-based Buffer Overflow",
+    "status": "Draft"
+  },
+  "CWE-122": {
+    "name": "Heap-based Buffer Overflow",
+    "status": "Draft"
+  },
+  "CWE-1220": {
+    "name": "Insufficient Granularity of Access Control",
+    "status": "Incomplete"
+  },
+  "CWE-1221": {
+    "name": "Incorrect Register Defaults or Module Parameters",
+    "status": "Incomplete"
+  },
+  "CWE-1222": {
+    "name": "Insufficient Granularity of Address Regions Protected by Register Locks",
+    "status": "Incomplete"
+  },
+  "CWE-1223": {
+    "name": "Race Condition for Write-Once Attributes",
+    "status": "Incomplete"
+  },
+  "CWE-1224": {
+    "name": "Improper Restriction of Write-Once Bit Fields",
+    "status": "Incomplete"
+  },
+  "CWE-1229": {
+    "name": "Creation of Emergent Resource",
+    "status": "Incomplete"
+  },
+  "CWE-123": {
+    "name": "Write-what-where Condition",
+    "status": "Draft"
+  },
+  "CWE-1230": {
+    "name": "Exposure of Sensitive Information Through Metadata",
+    "status": "Incomplete"
+  },
+  "CWE-1231": {
+    "name": "Improper Prevention of Lock Bit Modification",
+    "status": "Stable"
+  },
+  "CWE-1232": {
+    "name": "Improper Lock Behavior After Power State Transition",
+    "status": "Incomplete"
+  },
+  "CWE-1233": {
+    "name": "Security-Sensitive Hardware Controls with Missing Lock Bit Protection",
+    "status": "Stable"
+  },
+  "CWE-1234": {
+    "name": "Hardware Internal or Debug Modes Allow Override of Locks",
+    "status": "Incomplete"
+  },
+  "CWE-1235": {
+    "name": "Incorrect Use of Autoboxing and Unboxing for Performance Critical Operations",
+    "status": "Incomplete"
+  },
+  "CWE-1236": {
+    "name": "Improper Neutralization of Formula Elements in a CSV File",
+    "status": "Incomplete"
+  },
+  "CWE-1239": {
+    "name": "Improper Zeroization of Hardware Register",
+    "status": "Draft"
+  },
+  "CWE-124": {
+    "name": "Buffer Underwrite",
+    "status": "Incomplete"
+  },
+  "CWE-1240": {
+    "name": "Use of a Cryptographic Primitive with a Risky Implementation",
+    "status": "Draft"
+  },
+  "CWE-1241": {
+    "name": "Use of Predictable Algorithm in Random Number Generator",
+    "status": "Draft"
+  },
+  "CWE-1242": {
+    "name": "Inclusion of Undocumented Features or Chicken Bits",
+    "status": "Incomplete"
+  },
+  "CWE-1243": {
+    "name": "Sensitive Non-Volatile Information Not Protected During Debug",
+    "status": "Incomplete"
+  },
+  "CWE-1244": {
+    "name": "Internal Asset Exposed to Unsafe Debug Access Level or State",
+    "status": "Stable"
+  },
+  "CWE-1245": {
+    "name": "Improper Finite State Machines (FSMs) in Hardware Logic",
+    "status": "Incomplete"
+  },
+  "CWE-1246": {
+    "name": "Improper Write Handling in Limited-write Non-Volatile Memories",
+    "status": "Incomplete"
+  },
+  "CWE-1247": {
+    "name": "Improper Protection Against Voltage and Clock Glitches",
+    "status": "Stable"
+  },
+  "CWE-1248": {
+    "name": "Semiconductor Defects in Hardware Logic with Security-Sensitive Implications",
+    "status": "Incomplete"
+  },
+  "CWE-1249": {
+    "name": "Application-Level Admin Tool with Inconsistent View of Underlying Operating System",
+    "status": "Incomplete"
+  },
+  "CWE-125": {
+    "name": "Out-of-bounds Read",
+    "status": "Draft"
+  },
+  "CWE-1250": {
+    "name": "Improper Preservation of Consistency Between Independent Representations of Shared State",
+    "status": "Incomplete"
+  },
+  "CWE-1251": {
+    "name": "Mirrored Regions with Different Values",
+    "status": "Incomplete"
+  },
+  "CWE-1252": {
+    "name": "CPU Hardware Not Configured to Support Exclusivity of Write and Execute Operations",
+    "status": "Incomplete"
+  },
+  "CWE-1253": {
+    "name": "Incorrect Selection of Fuse Values",
+    "status": "Draft"
+  },
+  "CWE-1254": {
+    "name": "Incorrect Comparison Logic Granularity",
+    "status": "Draft"
+  },
+  "CWE-1255": {
+    "name": "Comparison Logic is Vulnerable to Power Side-Channel Attacks",
+    "status": "Draft"
+  },
+  "CWE-1256": {
+    "name": "Improper Restriction of Software Interfaces to Hardware Features",
+    "status": "Stable"
+  },
+  "CWE-1257": {
+    "name": "Improper Access Control Applied to Mirrored or Aliased Memory Regions",
+    "status": "Incomplete"
+  },
+  "CWE-1258": {
+    "name": "Exposure of Sensitive System Information Due to Uncleared Debug Information",
+    "status": "Draft"
+  },
+  "CWE-1259": {
+    "name": "Improper Restriction of Security Token Assignment",
+    "status": "Incomplete"
+  },
+  "CWE-126": {
+    "name": "Buffer Over-read",
+    "status": "Draft"
+  },
+  "CWE-1260": {
+    "name": "Improper Handling of Overlap Between Protected Memory Ranges",
+    "status": "Stable"
+  },
+  "CWE-1261": {
+    "name": "Improper Handling of Single Event Upsets",
+    "status": "Draft"
+  },
+  "CWE-1262": {
+    "name": "Improper Access Control for Register Interface",
+    "status": "Stable"
+  },
+  "CWE-1263": {
+    "name": "Improper Physical Access Control",
+    "status": "Incomplete"
+  },
+  "CWE-1264": {
+    "name": "Hardware Logic with Insecure De-Synchronization between Control and Data Channels",
+    "status": "Incomplete"
+  },
+  "CWE-1265": {
+    "name": "Unintended Reentrant Invocation of Non-reentrant Code Via Nested Calls",
+    "status": "Draft"
+  },
+  "CWE-1266": {
+    "name": "Improper Scrubbing of Sensitive Data from Decommissioned Device",
+    "status": "Incomplete"
+  },
+  "CWE-1267": {
+    "name": "Policy Uses Obsolete Encoding",
+    "status": "Draft"
+  },
+  "CWE-1268": {
+    "name": "Policy Privileges are not Assigned Consistently Between Control and Data Agents",
+    "status": "Draft"
+  },
+  "CWE-1269": {
+    "name": "Product Released in Non-Release Configuration",
+    "status": "Incomplete"
+  },
+  "CWE-127": {
+    "name": "Buffer Under-read",
+    "status": "Draft"
+  },
+  "CWE-1270": {
+    "name": "Generation of Incorrect Security Tokens",
+    "status": "Incomplete"
+  },
+  "CWE-1271": {
+    "name": "Uninitialized Value on Reset for Registers Holding Security Settings",
+    "status": "Incomplete"
+  },
+  "CWE-1272": {
+    "name": "Sensitive Information Uncleared Before Debug/Power State Transition",
+    "status": "Stable"
+  },
+  "CWE-1273": {
+    "name": "Device Unlock Credential Sharing",
+    "status": "Incomplete"
+  },
+  "CWE-1274": {
+    "name": "Improper Access Control for Volatile Memory Containing Boot Code",
+    "status": "Stable"
+  },
+  "CWE-1275": {
+    "name": "Sensitive Cookie with Improper SameSite Attribute",
+    "status": "Incomplete"
+  },
+  "CWE-1276": {
+    "name": "Hardware Child Block Incorrectly Connected to Parent System",
+    "status": "Incomplete"
+  },
+  "CWE-1277": {
+    "name": "Firmware Not Updateable",
+    "status": "Draft"
+  },
+  "CWE-1278": {
+    "name": "Missing Protection Against Hardware Reverse Engineering Using Integrated Circuit (IC) Imaging Techniques",
+    "status": "Incomplete"
+  },
+  "CWE-1279": {
+    "name": "Cryptographic Operations are Run Before Supporting Units are Ready",
+    "status": "Incomplete"
+  },
+  "CWE-128": {
+    "name": "Wrap-around Error",
+    "status": "Incomplete"
+  },
+  "CWE-1280": {
+    "name": "Access Control Check Implemented After Asset is Accessed",
+    "status": "Incomplete"
+  },
+  "CWE-1281": {
+    "name": "Sequence of Processor Instructions Leads to Unexpected Behavior",
+    "status": "Incomplete"
+  },
+  "CWE-1282": {
+    "name": "Assumed-Immutable Data is Stored in Writable Memory",
+    "status": "Incomplete"
+  },
+  "CWE-1283": {
+    "name": "Mutable Attestation or Measurement Reporting Data",
+    "status": "Incomplete"
+  },
+  "CWE-1284": {
+    "name": "Improper Validation of Specified Quantity in Input",
+    "status": "Incomplete"
+  },
+  "CWE-1285": {
+    "name": "Improper Validation of Specified Index, Position, or Offset in Input",
+    "status": "Incomplete"
+  },
+  "CWE-1286": {
+    "name": "Improper Validation of Syntactic Correctness of Input",
+    "status": "Incomplete"
+  },
+  "CWE-1287": {
+    "name": "Improper Validation of Specified Type of Input",
+    "status": "Incomplete"
+  },
+  "CWE-1288": {
+    "name": "Improper Validation of Consistency within Input",
+    "status": "Incomplete"
+  },
+  "CWE-1289": {
+    "name": "Improper Validation of Unsafe Equivalence in Input",
+    "status": "Incomplete"
+  },
+  "CWE-129": {
+    "name": "Improper Validation of Array Index",
+    "status": "Draft"
+  },
+  "CWE-1290": {
+    "name": "Incorrect Decoding of Security Identifiers",
+    "status": "Incomplete"
+  },
+  "CWE-1291": {
+    "name": "Public Key Re-Use for Signing both Debug and Production Code",
+    "status": "Draft"
+  },
+  "CWE-1292": {
+    "name": "Incorrect Conversion of Security Identifiers",
+    "status": "Draft"
+  },
+  "CWE-1293": {
+    "name": "Missing Source Correlation of Multiple Independent Data",
+    "status": "Draft"
+  },
+  "CWE-1294": {
+    "name": "Insecure Security Identifier Mechanism",
+    "status": "Incomplete"
+  },
+  "CWE-1295": {
+    "name": "Debug Messages Revealing Unnecessary Information",
+    "status": "Incomplete"
+  },
+  "CWE-1296": {
+    "name": "Incorrect Chaining or Granularity of Debug Components",
+    "status": "Incomplete"
+  },
+  "CWE-1297": {
+    "name": "Unprotected Confidential Information on Device is Accessible by OSAT Vendors",
+    "status": "Incomplete"
+  },
+  "CWE-1298": {
+    "name": "Hardware Logic Contains Race Conditions",
+    "status": "Draft"
+  },
+  "CWE-1299": {
+    "name": "Missing Protection Mechanism for Alternate Hardware Interface",
+    "status": "Draft"
+  },
+  "CWE-13": {
+    "name": "ASP.NET Misconfiguration: Password in Configuration File",
+    "status": "Draft"
+  },
+  "CWE-130": {
+    "name": "Improper Handling of Length Parameter Inconsistency",
+    "status": "Incomplete"
+  },
+  "CWE-1300": {
+    "name": "Improper Protection of Physical Side Channels",
+    "status": "Stable"
+  },
+  "CWE-1301": {
+    "name": "Insufficient or Incomplete Data Removal within Hardware Component",
+    "status": "Incomplete"
+  },
+  "CWE-1302": {
+    "name": "Missing Source Identifier in Entity Transactions on a System-On-Chip (SOC)",
+    "status": "Incomplete"
+  },
+  "CWE-1303": {
+    "name": "Non-Transparent Sharing of Microarchitectural Resources",
+    "status": "Draft"
+  },
+  "CWE-1304": {
+    "name": "Improperly Preserved Integrity of Hardware Configuration State During a Power Save/Restore Operation",
+    "status": "Draft"
+  },
+  "CWE-131": {
+    "name": "Incorrect Calculation of Buffer Size",
+    "status": "Draft"
+  },
+  "CWE-1310": {
+    "name": "Missing Ability to Patch ROM Code",
+    "status": "Draft"
+  },
+  "CWE-1311": {
+    "name": "Improper Translation of Security Attributes by Fabric Bridge",
+    "status": "Draft"
+  },
+  "CWE-1312": {
+    "name": "Missing Protection for Mirrored Regions in On-Chip Fabric Firewall",
+    "status": "Draft"
+  },
+  "CWE-1313": {
+    "name": "Hardware Allows Activation of Test or Debug Logic at Runtime",
+    "status": "Draft"
+  },
+  "CWE-1314": {
+    "name": "Missing Write Protection for Parametric Data Values",
+    "status": "Draft"
+  },
+  "CWE-1315": {
+    "name": "Improper Setting of Bus Controlling Capability in Fabric End-point",
+    "status": "Incomplete"
+  },
+  "CWE-1316": {
+    "name": "Fabric-Address Map Allows Programming of Unwarranted Overlaps of Protected and Unprotected Ranges",
+    "status": "Draft"
+  },
+  "CWE-1317": {
+    "name": "Improper Access Control in Fabric Bridge",
+    "status": "Draft"
+  },
+  "CWE-1318": {
+    "name": "Missing Support for Security Features in On-chip Fabrics or Buses",
+    "status": "Incomplete"
+  },
+  "CWE-1319": {
+    "name": "Improper Protection against Electromagnetic Fault Injection (EM-FI)",
+    "status": "Incomplete"
+  },
+  "CWE-132": {
+    "name": "DEPRECATED: Miscalculated Null Termination",
+    "status": "Deprecated"
+  },
+  "CWE-1320": {
+    "name": "Improper Protection for Outbound Error Messages and Alert Signals",
+    "status": "Draft"
+  },
+  "CWE-1321": {
+    "name": "Improperly Controlled Modification of Object Prototype Attributes",
+    "status": "Incomplete"
+  },
+  "CWE-1322": {
+    "name": "Use of Blocking Code in Single-threaded, Non-blocking Context",
+    "status": "Incomplete"
+  },
+  "CWE-1323": {
+    "name": "Improper Management of Sensitive Trace Data",
+    "status": "Draft"
+  },
+  "CWE-1324": {
+    "name": "DEPRECATED: Sensitive Information Accessible by Physical Probing of JTAG Interface",
+    "status": "Deprecated"
+  },
+  "CWE-1325": {
+    "name": "Improperly Controlled Sequential Memory Allocation",
+    "status": "Incomplete"
+  },
+  "CWE-1326": {
+    "name": "Missing Immutable Root of Trust in Hardware",
+    "status": "Draft"
+  },
+  "CWE-1327": {
+    "name": "Binding to an Unrestricted IP Address",
+    "status": "Incomplete"
+  },
+  "CWE-1328": {
+    "name": "Security Version Number Mutable to Older Versions",
+    "status": "Draft"
+  },
+  "CWE-1329": {
+    "name": "Reliance on Component That is Not Updateable",
+    "status": "Incomplete"
+  },
+  "CWE-1330": {
+    "name": "Remanent Data Readable after Memory Erase",
+    "status": "Draft"
+  },
+  "CWE-1331": {
+    "name": "Improper Isolation of Shared Resources in Network On Chip (NoC)",
+    "status": "Stable"
+  },
+  "CWE-1332": {
+    "name": "Improper Handling of Faults that Lead to Instruction Skips",
+    "status": "Stable"
+  },
+  "CWE-1333": {
+    "name": "Inefficient Regular Expression Complexity",
+    "status": "Draft"
+  },
+  "CWE-1334": {
+    "name": "Unauthorized Error Injection Can Degrade Hardware Redundancy",
+    "status": "Draft"
+  },
+  "CWE-1335": {
+    "name": "Incorrect Bitwise Shift of Integer",
+    "status": "Draft"
+  },
+  "CWE-1336": {
+    "name": "Improper Neutralization of Special Elements Used in a Template Engine",
+    "status": "Incomplete"
+  },
+  "CWE-1338": {
+    "name": "Improper Protections Against Hardware Overheating",
+    "status": "Draft"
+  },
+  "CWE-1339": {
+    "name": "Insufficient Precision or Accuracy of a Real Number",
+    "status": "Draft"
+  },
+  "CWE-134": {
+    "name": "Use of Externally-Controlled Format String",
+    "status": "Draft"
+  },
+  "CWE-1341": {
+    "name": "Multiple Releases of Same Resource or Handle",
+    "status": "Incomplete"
+  },
+  "CWE-1342": {
+    "name": "Information Exposure through Microarchitectural State after Transient Execution",
+    "status": "Incomplete"
+  },
+  "CWE-135": {
+    "name": "Incorrect Calculation of Multi-Byte String Length",
+    "status": "Draft"
+  },
+  "CWE-1351": {
+    "name": "Improper Handling of Hardware Behavior in Exceptionally Cold Environments",
+    "status": "Incomplete"
+  },
+  "CWE-1357": {
+    "name": "Reliance on Insufficiently Trustworthy Component",
+    "status": "Incomplete"
+  },
+  "CWE-138": {
+    "name": "Improper Neutralization of Special Elements",
+    "status": "Draft"
+  },
+  "CWE-1384": {
+    "name": "Improper Handling of Physical or Environmental Conditions",
+    "status": "Incomplete"
+  },
+  "CWE-1385": {
+    "name": "Missing Origin Validation in WebSockets",
+    "status": "Incomplete"
+  },
+  "CWE-1386": {
+    "name": "Insecure Operation on Windows Junction / Mount Point",
+    "status": "Incomplete"
+  },
+  "CWE-1389": {
+    "name": "Incorrect Parsing of Numbers with Different Radices",
+    "status": "Incomplete"
+  },
+  "CWE-1390": {
+    "name": "Weak Authentication",
+    "status": "Incomplete"
+  },
+  "CWE-1391": {
+    "name": "Use of Weak Credentials",
+    "status": "Incomplete"
+  },
+  "CWE-1392": {
+    "name": "Use of Default Credentials",
+    "status": "Incomplete"
+  },
+  "CWE-1393": {
+    "name": "Use of Default Password",
+    "status": "Incomplete"
+  },
+  "CWE-1394": {
+    "name": "Use of Default Cryptographic Key",
+    "status": "Incomplete"
+  },
+  "CWE-1395": {
+    "name": "Dependency on Vulnerable Third-Party Component",
+    "status": "Incomplete"
+  },
+  "CWE-14": {
+    "name": "Compiler Removal of Code to Clear Buffers",
+    "status": "Draft"
+  },
+  "CWE-140": {
+    "name": "Improper Neutralization of Delimiters",
+    "status": "Draft"
+  },
+  "CWE-141": {
+    "name": "Improper Neutralization of Parameter/Argument Delimiters",
+    "status": "Draft"
+  },
+  "CWE-1419": {
+    "name": "Incorrect Initialization of Resource",
+    "status": "Incomplete"
+  },
+  "CWE-142": {
+    "name": "Improper Neutralization of Value Delimiters",
+    "status": "Draft"
+  },
+  "CWE-1420": {
+    "name": "Exposure of Sensitive Information during Transient Execution",
+    "status": "Incomplete"
+  },
+  "CWE-1421": {
+    "name": "Exposure of Sensitive Information in Shared Microarchitectural Structures during Transient Execution",
+    "status": "Incomplete"
+  },
+  "CWE-1422": {
+    "name": "Exposure of Sensitive Information caused by Incorrect Data Forwarding during Transient Execution",
+    "status": "Incomplete"
+  },
+  "CWE-1423": {
+    "name": "Exposure of Sensitive Information caused by Shared Microarchitectural Predictor State that Influences Transient Execution",
+    "status": "Incomplete"
+  },
+  "CWE-1426": {
+    "name": "Improper Validation of Generative AI Output",
+    "status": "Incomplete"
+  },
+  "CWE-1427": {
+    "name": "Improper Neutralization of Input Used for LLM Prompting",
+    "status": "Incomplete"
+  },
+  "CWE-1428": {
+    "name": "Reliance on HTTP instead of HTTPS",
+    "status": "Incomplete"
+  },
+  "CWE-1429": {
+    "name": "Missing Security-Relevant Feedback for Unexecuted Operations in Hardware Interface",
+    "status": "Incomplete"
+  },
+  "CWE-143": {
+    "name": "Improper Neutralization of Record Delimiters",
+    "status": "Draft"
+  },
+  "CWE-1431": {
+    "name": "Driving Intermediate Cryptographic State/Results to Hardware Module Outputs",
+    "status": "Incomplete"
+  },
+  "CWE-1434": {
+    "name": "Insecure Setting of Generative AI/ML Model Inference Parameters",
+    "status": "Draft"
+  },
+  "CWE-144": {
+    "name": "Improper Neutralization of Line Delimiters",
+    "status": "Draft"
+  },
+  "CWE-145": {
+    "name": "Improper Neutralization of Section Delimiters",
+    "status": "Incomplete"
+  },
+  "CWE-146": {
+    "name": "Improper Neutralization of Expression/Command Delimiters",
+    "status": "Incomplete"
+  },
+  "CWE-1461": {
+    "name": "Hardware Simulation / Synthesis Mismatch",
+    "status": "Incomplete"
+  },
+  "CWE-1462": {
+    "name": "Improper Session Management",
+    "status": "Incomplete"
+  },
+  "CWE-1463": {
+    "name": "Insufficient Session Timeout Value",
+    "status": "Incomplete"
+  },
+  "CWE-1464": {
+    "name": "Improper Session Invalidation",
+    "status": "Incomplete"
+  },
+  "CWE-1465": {
+    "name": "Improper Session Invalidation after User Logout",
+    "status": "Incomplete"
+  },
+  "CWE-1466": {
+    "name": "Improper Session Invalidation after Authentication Credential Change",
+    "status": "Incomplete"
+  },
+  "CWE-1467": {
+    "name": "Use of Singular Authentication Artifact for Multiple User Sessions",
+    "status": "Incomplete"
+  },
+  "CWE-1469": {
+    "name": "Improper Check for Credential Expiration",
+    "status": "Incomplete"
+  },
+  "CWE-147": {
+    "name": "Improper Neutralization of Input Terminators",
+    "status": "Draft"
+  },
+  "CWE-1470": {
+    "name": "Improper External Identity Verification",
+    "status": "Incomplete"
+  },
+  "CWE-1471": {
+    "name": "Insufficiently Controlled Parser Differential",
+    "status": "Incomplete"
+  },
+  "CWE-1472": {
+    "name": "Generation of Credential with Long Expiration",
+    "status": "Incomplete"
+  },
+  "CWE-1473": {
+    "name": "Improper Expiration of Cached Data",
+    "status": "Incomplete"
+  },
+  "CWE-1474": {
+    "name": "Non-Equivalent Data Transformation",
+    "status": "Incomplete"
+  },
+  "CWE-1475": {
+    "name": "Incomplete Data/State Propagation",
+    "status": "Incomplete"
+  },
+  "CWE-1476": {
+    "name": "Improper Request Propagation before Data Reception in Write Transactions in a Bus Architecture",
+    "status": "Incomplete"
+  },
+  "CWE-1478": {
+    "name": "Persistence of Data with Incorrect Type",
+    "status": "Incomplete"
+  },
+  "CWE-148": {
+    "name": "Improper Neutralization of Input Leaders",
+    "status": "Draft"
+  },
+  "CWE-149": {
+    "name": "Improper Neutralization of Quoting Syntax",
+    "status": "Draft"
+  },
+  "CWE-15": {
+    "name": "External Control of System or Configuration Setting",
+    "status": "Incomplete"
+  },
+  "CWE-150": {
+    "name": "Improper Neutralization of Escape, Meta, or Control Sequences",
+    "status": "Incomplete"
+  },
+  "CWE-151": {
+    "name": "Improper Neutralization of Comment Delimiters",
+    "status": "Draft"
+  },
+  "CWE-152": {
+    "name": "Improper Neutralization of Macro Symbols",
+    "status": "Draft"
+  },
+  "CWE-153": {
+    "name": "Improper Neutralization of Substitution Characters",
+    "status": "Draft"
+  },
+  "CWE-154": {
+    "name": "Improper Neutralization of Variable Name Delimiters",
+    "status": "Incomplete"
+  },
+  "CWE-155": {
+    "name": "Improper Neutralization of Wildcards or Matching Symbols",
+    "status": "Draft"
+  },
+  "CWE-156": {
+    "name": "Improper Neutralization of Whitespace",
+    "status": "Draft"
+  },
+  "CWE-157": {
+    "name": "Failure to Sanitize Paired Delimiters",
+    "status": "Draft"
+  },
+  "CWE-158": {
+    "name": "Improper Neutralization of Null Byte or NUL Character",
+    "status": "Incomplete"
+  },
+  "CWE-159": {
+    "name": "Improper Handling of Invalid Use of Special Elements",
+    "status": "Draft"
+  },
+  "CWE-160": {
+    "name": "Improper Neutralization of Leading Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-161": {
+    "name": "Improper Neutralization of Multiple Leading Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-162": {
+    "name": "Improper Neutralization of Trailing Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-163": {
+    "name": "Improper Neutralization of Multiple Trailing Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-164": {
+    "name": "Improper Neutralization of Internal Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-165": {
+    "name": "Improper Neutralization of Multiple Internal Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-166": {
+    "name": "Improper Handling of Missing Special Element",
+    "status": "Draft"
+  },
+  "CWE-167": {
+    "name": "Improper Handling of Additional Special Element",
+    "status": "Draft"
+  },
+  "CWE-168": {
+    "name": "Improper Handling of Inconsistent Special Elements",
+    "status": "Draft"
+  },
+  "CWE-170": {
+    "name": "Improper Null Termination",
+    "status": "Incomplete"
+  },
+  "CWE-172": {
+    "name": "Improper Encoding or Decoding of Data",
+    "status": "Draft"
+  },
+  "CWE-173": {
+    "name": "Improper Handling of Alternate Encoding",
+    "status": "Draft"
+  },
+  "CWE-174": {
+    "name": "Double Decoding of the Same Data",
+    "status": "Draft"
+  },
+  "CWE-175": {
+    "name": "Improper Handling of Mixed Encoding",
+    "status": "Draft"
+  },
+  "CWE-176": {
+    "name": "Improper Handling of Unicode Encoding",
+    "status": "Draft"
+  },
+  "CWE-177": {
+    "name": "Improper Handling of URL Encoding (Hex Encoding)",
+    "status": "Draft"
+  },
+  "CWE-178": {
+    "name": "Improper Handling of Case Sensitivity",
+    "status": "Incomplete"
+  },
+  "CWE-179": {
+    "name": "Incorrect Behavior Order: Early Validation",
+    "status": "Incomplete"
+  },
+  "CWE-180": {
+    "name": "Incorrect Behavior Order: Validate Before Canonicalize",
+    "status": "Draft"
+  },
+  "CWE-181": {
+    "name": "Incorrect Behavior Order: Validate Before Filter",
+    "status": "Draft"
+  },
+  "CWE-182": {
+    "name": "Collapse of Data into Unsafe Value",
+    "status": "Draft"
+  },
+  "CWE-183": {
+    "name": "Permissive List of Allowed Inputs",
+    "status": "Draft"
+  },
+  "CWE-184": {
+    "name": "Incomplete List of Disallowed Inputs",
+    "status": "Draft"
+  },
+  "CWE-185": {
+    "name": "Incorrect Regular Expression",
+    "status": "Draft"
+  },
+  "CWE-186": {
+    "name": "Overly Restrictive Regular Expression",
+    "status": "Draft"
+  },
+  "CWE-187": {
+    "name": "Partial String Comparison",
+    "status": "Incomplete"
+  },
+  "CWE-188": {
+    "name": "Reliance on Data/Memory Layout",
+    "status": "Draft"
+  },
+  "CWE-190": {
+    "name": "Integer Overflow or Wraparound",
+    "status": "Stable"
+  },
+  "CWE-191": {
+    "name": "Integer Underflow (Wrap or Wraparound)",
+    "status": "Draft"
+  },
+  "CWE-192": {
+    "name": "Integer Coercion Error",
+    "status": "Incomplete"
+  },
+  "CWE-193": {
+    "name": "Off-by-one Error",
+    "status": "Draft"
+  },
+  "CWE-194": {
+    "name": "Unexpected Sign Extension",
+    "status": "Incomplete"
+  },
+  "CWE-195": {
+    "name": "Signed to Unsigned Conversion Error",
+    "status": "Draft"
+  },
+  "CWE-196": {
+    "name": "Unsigned to Signed Conversion Error",
+    "status": "Draft"
+  },
+  "CWE-197": {
+    "name": "Numeric Truncation Error",
+    "status": "Incomplete"
+  },
+  "CWE-198": {
+    "name": "Use of Incorrect Byte Ordering",
+    "status": "Draft"
+  },
+  "CWE-20": {
+    "name": "Improper Input Validation",
+    "status": "Stable"
+  },
+  "CWE-200": {
+    "name": "Exposure of Sensitive Information to an Unauthorized Actor",
+    "status": "Draft"
+  },
+  "CWE-201": {
+    "name": "Insertion of Sensitive Information Into Sent Data",
+    "status": "Draft"
+  },
+  "CWE-202": {
+    "name": "Exposure of Sensitive Information Through Data Queries",
+    "status": "Draft"
+  },
+  "CWE-203": {
+    "name": "Observable Discrepancy",
+    "status": "Incomplete"
+  },
+  "CWE-204": {
+    "name": "Observable Response Discrepancy",
+    "status": "Incomplete"
+  },
+  "CWE-205": {
+    "name": "Observable Behavioral Discrepancy",
+    "status": "Incomplete"
+  },
+  "CWE-206": {
+    "name": "Observable Internal Behavioral Discrepancy",
+    "status": "Incomplete"
+  },
+  "CWE-207": {
+    "name": "Observable Behavioral Discrepancy With Equivalent Products",
+    "status": "Draft"
+  },
+  "CWE-208": {
+    "name": "Observable Timing Discrepancy",
+    "status": "Incomplete"
+  },
+  "CWE-209": {
+    "name": "Generation of Error Message Containing Sensitive Information",
+    "status": "Draft"
+  },
+  "CWE-210": {
+    "name": "Self-generated Error Message Containing Sensitive Information",
+    "status": "Draft"
+  },
+  "CWE-211": {
+    "name": "Externally-Generated Error Message Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-212": {
+    "name": "Improper Removal of Sensitive Information Before Storage or Transfer",
+    "status": "Incomplete"
+  },
+  "CWE-213": {
+    "name": "Exposure of Sensitive Information Due to Incompatible Policies",
+    "status": "Draft"
+  },
+  "CWE-214": {
+    "name": "Invocation of Process Using Visible Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-215": {
+    "name": "Insertion of Sensitive Information Into Debugging Code",
+    "status": "Draft"
+  },
+  "CWE-216": {
+    "name": "DEPRECATED: Containment Errors (Container Errors)",
+    "status": "Deprecated"
+  },
+  "CWE-217": {
+    "name": "DEPRECATED: Failure to Protect Stored Data from Modification",
+    "status": "Deprecated"
+  },
+  "CWE-218": {
+    "name": "DEPRECATED: Failure to provide confidentiality for stored data",
+    "status": "Deprecated"
+  },
+  "CWE-219": {
+    "name": "Storage of File with Sensitive Data Under Web Root",
+    "status": "Draft"
+  },
+  "CWE-22": {
+    "name": "Improper Limitation of a Pathname to a Restricted Directory",
+    "status": "Stable"
+  },
+  "CWE-220": {
+    "name": "Storage of File With Sensitive Data Under FTP Root",
+    "status": "Draft"
+  },
+  "CWE-221": {
+    "name": "Information Loss or Omission",
+    "status": "Incomplete"
+  },
+  "CWE-222": {
+    "name": "Truncation of Security-relevant Information",
+    "status": "Draft"
+  },
+  "CWE-223": {
+    "name": "Omission of Security-relevant Information",
+    "status": "Draft"
+  },
+  "CWE-224": {
+    "name": "Obscured Security-relevant Information by Alternate Name",
+    "status": "Incomplete"
+  },
+  "CWE-225": {
+    "name": "DEPRECATED: General Information Management Problems",
+    "status": "Deprecated"
+  },
+  "CWE-226": {
+    "name": "Sensitive Information in Resource Not Removed Before Reuse",
+    "status": "Draft"
+  },
+  "CWE-228": {
+    "name": "Improper Handling of Syntactically Invalid Structure",
+    "status": "Incomplete"
+  },
+  "CWE-229": {
+    "name": "Improper Handling of Values",
+    "status": "Incomplete"
+  },
+  "CWE-23": {
+    "name": "Relative Path Traversal",
+    "status": "Draft"
+  },
+  "CWE-230": {
+    "name": "Improper Handling of Missing Values",
+    "status": "Draft"
+  },
+  "CWE-231": {
+    "name": "Improper Handling of Extra Values",
+    "status": "Draft"
+  },
+  "CWE-232": {
+    "name": "Improper Handling of Undefined Values",
+    "status": "Draft"
+  },
+  "CWE-233": {
+    "name": "Improper Handling of Parameters",
+    "status": "Incomplete"
+  },
+  "CWE-234": {
+    "name": "Failure to Handle Missing Parameter",
+    "status": "Incomplete"
+  },
+  "CWE-235": {
+    "name": "Improper Handling of Extra Parameters",
+    "status": "Draft"
+  },
+  "CWE-236": {
+    "name": "Improper Handling of Undefined Parameters",
+    "status": "Draft"
+  },
+  "CWE-237": {
+    "name": "Improper Handling of Structural Elements",
+    "status": "Incomplete"
+  },
+  "CWE-238": {
+    "name": "Improper Handling of Incomplete Structural Elements",
+    "status": "Draft"
+  },
+  "CWE-239": {
+    "name": "Failure to Handle Incomplete Element",
+    "status": "Draft"
+  },
+  "CWE-24": {
+    "name": "Path Traversal: '../filedir'",
+    "status": "Incomplete"
+  },
+  "CWE-240": {
+    "name": "Improper Handling of Inconsistent Structural Elements",
+    "status": "Draft"
+  },
+  "CWE-241": {
+    "name": "Improper Handling of Unexpected Data Type",
+    "status": "Draft"
+  },
+  "CWE-242": {
+    "name": "Use of Inherently Dangerous Function",
+    "status": "Draft"
+  },
+  "CWE-243": {
+    "name": "Creation of chroot Jail Without Changing Working Directory",
+    "status": "Draft"
+  },
+  "CWE-244": {
+    "name": "Improper Clearing of Heap Memory Before Release",
+    "status": "Draft"
+  },
+  "CWE-245": {
+    "name": "J2EE Bad Practices: Direct Management of Connections",
+    "status": "Draft"
+  },
+  "CWE-246": {
+    "name": "J2EE Bad Practices: Direct Use of Sockets",
+    "status": "Draft"
+  },
+  "CWE-247": {
+    "name": "DEPRECATED: Reliance on DNS Lookups in a Security Decision",
+    "status": "Deprecated"
+  },
+  "CWE-248": {
+    "name": "Uncaught Exception",
+    "status": "Draft"
+  },
+  "CWE-249": {
+    "name": "DEPRECATED: Often Misused: Path Manipulation",
+    "status": "Deprecated"
+  },
+  "CWE-25": {
+    "name": "Path Traversal: '/../filedir'",
+    "status": "Incomplete"
+  },
+  "CWE-250": {
+    "name": "Execution with Unnecessary Privileges",
+    "status": "Draft"
+  },
+  "CWE-252": {
+    "name": "Unchecked Return Value",
+    "status": "Draft"
+  },
+  "CWE-253": {
+    "name": "Incorrect Check of Function Return Value",
+    "status": "Incomplete"
+  },
+  "CWE-256": {
+    "name": "Plaintext Storage of a Password",
+    "status": "Incomplete"
+  },
+  "CWE-257": {
+    "name": "Storing Passwords in a Recoverable Format",
+    "status": "Incomplete"
+  },
+  "CWE-258": {
+    "name": "Empty Password in Configuration File",
+    "status": "Incomplete"
+  },
+  "CWE-259": {
+    "name": "Use of Hard-coded Password",
+    "status": "Draft"
+  },
+  "CWE-26": {
+    "name": "Path Traversal: '/dir/../filename'",
+    "status": "Draft"
+  },
+  "CWE-260": {
+    "name": "Password in Configuration File",
+    "status": "Incomplete"
+  },
+  "CWE-261": {
+    "name": "Weak Encoding for Password",
+    "status": "Incomplete"
+  },
+  "CWE-262": {
+    "name": "Not Using Password Aging",
+    "status": "Draft"
+  },
+  "CWE-263": {
+    "name": "Password Aging with Long Expiration",
+    "status": "Draft"
+  },
+  "CWE-266": {
+    "name": "Incorrect Privilege Assignment",
+    "status": "Draft"
+  },
+  "CWE-267": {
+    "name": "Privilege Defined With Unsafe Actions",
+    "status": "Incomplete"
+  },
+  "CWE-268": {
+    "name": "Privilege Chaining",
+    "status": "Draft"
+  },
+  "CWE-269": {
+    "name": "Improper Privilege Management",
+    "status": "Draft"
+  },
+  "CWE-27": {
+    "name": "Path Traversal: 'dir/../../filename'",
+    "status": "Draft"
+  },
+  "CWE-270": {
+    "name": "Privilege Context Switching Error",
+    "status": "Draft"
+  },
+  "CWE-271": {
+    "name": "Privilege Dropping / Lowering Errors",
+    "status": "Incomplete"
+  },
+  "CWE-272": {
+    "name": "Least Privilege Violation",
+    "status": "Incomplete"
+  },
+  "CWE-273": {
+    "name": "Improper Check for Dropped Privileges",
+    "status": "Incomplete"
+  },
+  "CWE-274": {
+    "name": "Improper Handling of Insufficient Privileges",
+    "status": "Draft"
+  },
+  "CWE-276": {
+    "name": "Incorrect Default Permissions",
+    "status": "Draft"
+  },
+  "CWE-277": {
+    "name": "Insecure Inherited Permissions",
+    "status": "Draft"
+  },
+  "CWE-278": {
+    "name": "Insecure Preserved Inherited Permissions",
+    "status": "Incomplete"
+  },
+  "CWE-279": {
+    "name": "Incorrect Execution-Assigned Permissions",
+    "status": "Draft"
+  },
+  "CWE-28": {
+    "name": "Path Traversal: '..\\filedir'",
+    "status": "Incomplete"
+  },
+  "CWE-280": {
+    "name": "Improper Handling of Insufficient Permissions or Privileges",
+    "status": "Draft"
+  },
+  "CWE-281": {
+    "name": "Improper Preservation of Permissions",
+    "status": "Draft"
+  },
+  "CWE-282": {
+    "name": "Improper Ownership Management",
+    "status": "Draft"
+  },
+  "CWE-283": {
+    "name": "Unverified Ownership",
+    "status": "Draft"
+  },
+  "CWE-284": {
+    "name": "Improper Access Control",
+    "status": "Incomplete"
+  },
+  "CWE-285": {
+    "name": "Improper Authorization",
+    "status": "Draft"
+  },
+  "CWE-286": {
+    "name": "Incorrect User Management",
+    "status": "Incomplete"
+  },
+  "CWE-287": {
+    "name": "Improper Authentication",
+    "status": "Draft"
+  },
+  "CWE-288": {
+    "name": "Authentication Bypass Using an Alternate Path or Channel",
+    "status": "Incomplete"
+  },
+  "CWE-289": {
+    "name": "Authentication Bypass by Alternate Name",
+    "status": "Incomplete"
+  },
+  "CWE-29": {
+    "name": "Path Traversal: '\\..\\filename'",
+    "status": "Incomplete"
+  },
+  "CWE-290": {
+    "name": "Authentication Bypass by Spoofing",
+    "status": "Incomplete"
+  },
+  "CWE-291": {
+    "name": "Reliance on IP Address for Authentication",
+    "status": "Incomplete"
+  },
+  "CWE-292": {
+    "name": "DEPRECATED: Trusting Self-reported DNS Name",
+    "status": "Deprecated"
+  },
+  "CWE-293": {
+    "name": "Using Referer Field for Authentication",
+    "status": "Draft"
+  },
+  "CWE-294": {
+    "name": "Authentication Bypass by Capture-replay",
+    "status": "Incomplete"
+  },
+  "CWE-295": {
+    "name": "Improper Certificate Validation",
+    "status": "Draft"
+  },
+  "CWE-296": {
+    "name": "Improper Following of a Certificate's Chain of Trust",
+    "status": "Draft"
+  },
+  "CWE-297": {
+    "name": "Improper Validation of Certificate with Host Mismatch",
+    "status": "Incomplete"
+  },
+  "CWE-298": {
+    "name": "Improper Validation of Certificate Expiration",
+    "status": "Draft"
+  },
+  "CWE-299": {
+    "name": "Improper Check for Certificate Revocation",
+    "status": "Draft"
+  },
+  "CWE-30": {
+    "name": "Path Traversal: '\\dir\\..\\filename'",
+    "status": "Draft"
+  },
+  "CWE-300": {
+    "name": "Channel Accessible by Non-Endpoint",
+    "status": "Draft"
+  },
+  "CWE-301": {
+    "name": "Reflection Attack in an Authentication Protocol",
+    "status": "Draft"
+  },
+  "CWE-302": {
+    "name": "Authentication Bypass by Assumed-Immutable Data",
+    "status": "Incomplete"
+  },
+  "CWE-303": {
+    "name": "Incorrect Implementation of Authentication Algorithm",
+    "status": "Draft"
+  },
+  "CWE-304": {
+    "name": "Missing Critical Step in Authentication",
+    "status": "Draft"
+  },
+  "CWE-305": {
+    "name": "Authentication Bypass by Primary Weakness",
+    "status": "Draft"
+  },
+  "CWE-306": {
+    "name": "Missing Authentication for Critical Functionality",
+    "status": "Draft"
+  },
+  "CWE-307": {
+    "name": "Improper Restriction of Excessive Authentication Attempts",
+    "status": "Draft"
+  },
+  "CWE-308": {
+    "name": "Use of Single-factor Authentication",
+    "status": "Draft"
+  },
+  "CWE-309": {
+    "name": "Use of Password System for Primary Authentication",
+    "status": "Draft"
+  },
+  "CWE-31": {
+    "name": "Path Traversal: 'dir\\..\\..\\filename'",
+    "status": "Draft"
+  },
+  "CWE-311": {
+    "name": "Missing Encryption of Sensitive Data",
+    "status": "Draft"
+  },
+  "CWE-312": {
+    "name": "Cleartext Storage of Sensitive Information",
+    "status": "Draft"
+  },
+  "CWE-313": {
+    "name": "Cleartext Storage in a File or on Disk",
+    "status": "Draft"
+  },
+  "CWE-314": {
+    "name": "Cleartext Storage in the Registry",
+    "status": "Draft"
+  },
+  "CWE-315": {
+    "name": "Cleartext Storage of Sensitive Information in a Cookie",
+    "status": "Draft"
+  },
+  "CWE-316": {
+    "name": "Cleartext Storage of Sensitive Information in Memory",
+    "status": "Draft"
+  },
+  "CWE-317": {
+    "name": "Cleartext Storage of Sensitive Information in GUI",
+    "status": "Draft"
+  },
+  "CWE-318": {
+    "name": "Cleartext Storage of Sensitive Information in Executable",
+    "status": "Draft"
+  },
+  "CWE-319": {
+    "name": "Cleartext Transmission of Sensitive Information",
+    "status": "Draft"
+  },
+  "CWE-32": {
+    "name": "Path Traversal: '...' (Triple Dot)",
+    "status": "Incomplete"
+  },
+  "CWE-321": {
+    "name": "Use of Hard-coded Cryptographic Key",
+    "status": "Draft"
+  },
+  "CWE-322": {
+    "name": "Key Exchange without Entity Authentication",
+    "status": "Draft"
+  },
+  "CWE-323": {
+    "name": "Reusing a Nonce, Key Pair in Encryption",
+    "status": "Incomplete"
+  },
+  "CWE-324": {
+    "name": "Use of a Key Past its Expiration Date",
+    "status": "Draft"
+  },
+  "CWE-325": {
+    "name": "Missing Cryptographic Step",
+    "status": "Draft"
+  },
+  "CWE-326": {
+    "name": "Inadequate Encryption Strength",
+    "status": "Draft"
+  },
+  "CWE-327": {
+    "name": "Use of a Broken or Risky Cryptographic Algorithm",
+    "status": "Draft"
+  },
+  "CWE-328": {
+    "name": "Use of Weak Hash",
+    "status": "Draft"
+  },
+  "CWE-329": {
+    "name": "Generation of Predictable IV with CBC Mode",
+    "status": "Draft"
+  },
+  "CWE-33": {
+    "name": "Path Traversal: '....' (Multiple Dot)",
+    "status": "Incomplete"
+  },
+  "CWE-330": {
+    "name": "Use of Insufficiently Random Values",
+    "status": "Stable"
+  },
+  "CWE-331": {
+    "name": "Insufficient Entropy",
+    "status": "Draft"
+  },
+  "CWE-332": {
+    "name": "Insufficient Entropy in PRNG",
+    "status": "Draft"
+  },
+  "CWE-333": {
+    "name": "Improper Handling of Insufficient Entropy in TRNG",
+    "status": "Draft"
+  },
+  "CWE-334": {
+    "name": "Small Space of Random Values",
+    "status": "Draft"
+  },
+  "CWE-335": {
+    "name": "Incorrect Usage of Seeds in Pseudo-Random Number Generator (PRNG)",
+    "status": "Draft"
+  },
+  "CWE-336": {
+    "name": "Same Seed in Pseudo-Random Number Generator (PRNG)",
+    "status": "Draft"
+  },
+  "CWE-337": {
+    "name": "Predictable Seed in Pseudo-Random Number Generator (PRNG)",
+    "status": "Draft"
+  },
+  "CWE-338": {
+    "name": "Use of Cryptographically Weak Pseudo-Random Number Generator (PRNG)",
+    "status": "Draft"
+  },
+  "CWE-339": {
+    "name": "Small Seed Space in PRNG",
+    "status": "Draft"
+  },
+  "CWE-34": {
+    "name": "Path Traversal: '....//'",
+    "status": "Incomplete"
+  },
+  "CWE-340": {
+    "name": "Generation of Predictable Numbers or Identifiers",
+    "status": "Incomplete"
+  },
+  "CWE-341": {
+    "name": "Predictable from Observable State",
+    "status": "Draft"
+  },
+  "CWE-342": {
+    "name": "Predictable Exact Value from Previous Values",
+    "status": "Draft"
+  },
+  "CWE-343": {
+    "name": "Predictable Value Range from Previous Values",
+    "status": "Draft"
+  },
+  "CWE-344": {
+    "name": "Use of Invariant Value in Dynamically Changing Context",
+    "status": "Draft"
+  },
+  "CWE-345": {
+    "name": "Insufficient Verification of Data Authenticity",
+    "status": "Draft"
+  },
+  "CWE-346": {
+    "name": "Origin Validation Error",
+    "status": "Draft"
+  },
+  "CWE-347": {
+    "name": "Improper Verification of Cryptographic Signature",
+    "status": "Draft"
+  },
+  "CWE-348": {
+    "name": "Use of Less Trusted Source",
+    "status": "Draft"
+  },
+  "CWE-349": {
+    "name": "Acceptance of Extraneous Untrusted Data With Trusted Data",
+    "status": "Draft"
+  },
+  "CWE-35": {
+    "name": "Path Traversal: '.../...//'",
+    "status": "Incomplete"
+  },
+  "CWE-350": {
+    "name": "Reliance on Reverse DNS Resolution for a Security-Critical Action",
+    "status": "Draft"
+  },
+  "CWE-351": {
+    "name": "Insufficient Type Distinction",
+    "status": "Draft"
+  },
+  "CWE-352": {
+    "name": "Cross-Site Request Forgery",
+    "status": "Stable"
+  },
+  "CWE-353": {
+    "name": "Missing Support for Integrity Check",
+    "status": "Draft"
+  },
+  "CWE-354": {
+    "name": "Improper Validation of Integrity Check Value",
+    "status": "Draft"
+  },
+  "CWE-356": {
+    "name": "Missing User Interaction for Potentially Unsafe Action",
+    "status": "Incomplete"
+  },
+  "CWE-357": {
+    "name": "Insufficient UI Warning of Dangerous Operations",
+    "status": "Draft"
+  },
+  "CWE-358": {
+    "name": "Improperly Implemented Security Check for Standard",
+    "status": "Draft"
+  },
+  "CWE-359": {
+    "name": "Exposure of Private Personal Information to an Unauthorized Actor",
+    "status": "Incomplete"
+  },
+  "CWE-36": {
+    "name": "Absolute Path Traversal",
+    "status": "Draft"
+  },
+  "CWE-360": {
+    "name": "Trust of System Event Data",
+    "status": "Incomplete"
+  },
+  "CWE-362": {
+    "name": "Concurrent Execution using Shared Resource with Improper Synchronization",
+    "status": "Draft"
+  },
+  "CWE-363": {
+    "name": "Race Condition Enabling Link Following",
+    "status": "Draft"
+  },
+  "CWE-364": {
+    "name": "Signal Handler Race Condition",
+    "status": "Incomplete"
+  },
+  "CWE-365": {
+    "name": "DEPRECATED: Race Condition in Switch",
+    "status": "Deprecated"
+  },
+  "CWE-366": {
+    "name": "Race Condition within a Thread",
+    "status": "Draft"
+  },
+  "CWE-367": {
+    "name": "Time-of-check Time-of-use (TOCTOU) Race Condition",
+    "status": "Incomplete"
+  },
+  "CWE-368": {
+    "name": "Context Switching Race Condition",
+    "status": "Draft"
+  },
+  "CWE-369": {
+    "name": "Divide By Zero",
+    "status": "Draft"
+  },
+  "CWE-37": {
+    "name": "Path Traversal: '/absolute/pathname/here'",
+    "status": "Draft"
+  },
+  "CWE-370": {
+    "name": "Missing Check for Certificate Revocation after Initial Check",
+    "status": "Draft"
+  },
+  "CWE-372": {
+    "name": "Incomplete Internal State Distinction",
+    "status": "Draft"
+  },
+  "CWE-373": {
+    "name": "DEPRECATED: State Synchronization Error",
+    "status": "Deprecated"
+  },
+  "CWE-374": {
+    "name": "Passing Mutable Objects to an Untrusted Method",
+    "status": "Draft"
+  },
+  "CWE-375": {
+    "name": "Returning a Mutable Object to an Untrusted Caller",
+    "status": "Draft"
+  },
+  "CWE-377": {
+    "name": "DEPRECATED: Insecure Temporary File",
+    "status": "Deprecated"
+  },
+  "CWE-378": {
+    "name": "Creation of Temporary File With Insecure Permissions",
+    "status": "Draft"
+  },
+  "CWE-379": {
+    "name": "Creation of Temporary File in Directory with Insecure Permissions",
+    "status": "Incomplete"
+  },
+  "CWE-38": {
+    "name": "Path Traversal: '\\absolute\\pathname\\here'",
+    "status": "Draft"
+  },
+  "CWE-382": {
+    "name": "J2EE Bad Practices: Use of System.exit()",
+    "status": "Draft"
+  },
+  "CWE-383": {
+    "name": "J2EE Bad Practices: Direct Use of Threads",
+    "status": "Draft"
+  },
+  "CWE-384": {
+    "name": "Session Fixation",
+    "status": "Incomplete"
+  },
+  "CWE-385": {
+    "name": "Covert Timing Channel",
+    "status": "Incomplete"
+  },
+  "CWE-386": {
+    "name": "Symbolic Name not Mapping to Correct Object",
+    "status": "Draft"
+  },
+  "CWE-39": {
+    "name": "Path Traversal: 'C:dirname'",
+    "status": "Draft"
+  },
+  "CWE-390": {
+    "name": "Detection of Error Condition Without Action",
+    "status": "Draft"
+  },
+  "CWE-391": {
+    "name": "DEPRECATED: Unchecked Error Condition",
+    "status": "Deprecated"
+  },
+  "CWE-392": {
+    "name": "Missing Report of Error Condition",
+    "status": "Draft"
+  },
+  "CWE-393": {
+    "name": "Return of Wrong Status Code",
+    "status": "Draft"
+  },
+  "CWE-394": {
+    "name": "Unexpected Status Code or Return Value",
+    "status": "Draft"
+  },
+  "CWE-395": {
+    "name": "Use of NullPointerException Catch to Detect NULL Pointer Dereference",
+    "status": "Draft"
+  },
+  "CWE-396": {
+    "name": "Declaration of Catch for Generic Exception",
+    "status": "Draft"
+  },
+  "CWE-397": {
+    "name": "Declaration of Throws for Generic Exception",
+    "status": "Draft"
+  },
+  "CWE-40": {
+    "name": "Path Traversal: '\\\\UNC\\share\\name\\' (Windows UNC Share)",
+    "status": "Draft"
+  },
+  "CWE-400": {
+    "name": "Uncontrolled Resource Consumption",
+    "status": "Draft"
+  },
+  "CWE-401": {
+    "name": "Missing Release of Memory after Effective Lifetime",
+    "status": "Draft"
+  },
+  "CWE-402": {
+    "name": "Transmission of Private Resources into a New Sphere",
+    "status": "Draft"
+  },
+  "CWE-403": {
+    "name": "Exposure of File Descriptor to Unintended Control Sphere",
+    "status": "Draft"
+  },
+  "CWE-404": {
+    "name": "Improper Resource Shutdown or Release",
+    "status": "Draft"
+  },
+  "CWE-405": {
+    "name": "Asymmetric Resource Consumption (Amplification)",
+    "status": "Incomplete"
+  },
+  "CWE-406": {
+    "name": "Insufficient Control of Network Message Volume (Network Amplification)",
+    "status": "Incomplete"
+  },
+  "CWE-407": {
+    "name": "Inefficient Algorithmic Complexity",
+    "status": "Incomplete"
+  },
+  "CWE-408": {
+    "name": "Incorrect Behavior Order: Early Amplification",
+    "status": "Draft"
+  },
+  "CWE-409": {
+    "name": "Improper Handling of Highly Compressed Data (Data Amplification)",
+    "status": "Incomplete"
+  },
+  "CWE-41": {
+    "name": "Improper Resolution of Path Equivalence",
+    "status": "Incomplete"
+  },
+  "CWE-410": {
+    "name": "Insufficient Resource Pool",
+    "status": "Incomplete"
+  },
+  "CWE-412": {
+    "name": "Unrestricted Externally Accessible Lock",
+    "status": "Incomplete"
+  },
+  "CWE-413": {
+    "name": "Improper Resource Locking",
+    "status": "Draft"
+  },
+  "CWE-414": {
+    "name": "Missing Lock Check",
+    "status": "Draft"
+  },
+  "CWE-415": {
+    "name": "Double Free",
+    "status": "Draft"
+  },
+  "CWE-416": {
+    "name": "Use After Free",
+    "status": "Stable"
+  },
+  "CWE-419": {
+    "name": "Unprotected Primary Channel",
+    "status": "Draft"
+  },
+  "CWE-42": {
+    "name": "Path Equivalence: 'filename.' (Trailing Dot)",
+    "status": "Incomplete"
+  },
+  "CWE-420": {
+    "name": "Unprotected Alternate Channel",
+    "status": "Draft"
+  },
+  "CWE-421": {
+    "name": "Race Condition During Access to Alternate Channel",
+    "status": "Draft"
+  },
+  "CWE-422": {
+    "name": "Unprotected Windows Messaging Channel",
+    "status": "Draft"
+  },
+  "CWE-423": {
+    "name": "DEPRECATED: Proxied Trusted Channel",
+    "status": "Deprecated"
+  },
+  "CWE-424": {
+    "name": "Improper Protection of Alternate Path",
+    "status": "Draft"
+  },
+  "CWE-425": {
+    "name": "Direct Request",
+    "status": "Incomplete"
+  },
+  "CWE-426": {
+    "name": "Untrusted Search Path",
+    "status": "Stable"
+  },
+  "CWE-427": {
+    "name": "Uncontrolled Search Path Element",
+    "status": "Draft"
+  },
+  "CWE-428": {
+    "name": "Unquoted Search Path or Element",
+    "status": "Draft"
+  },
+  "CWE-43": {
+    "name": "Path Equivalence: 'filename....' (Multiple Trailing Dot)",
+    "status": "Incomplete"
+  },
+  "CWE-430": {
+    "name": "Deployment of Wrong Handler",
+    "status": "Incomplete"
+  },
+  "CWE-431": {
+    "name": "Missing Handler",
+    "status": "Draft"
+  },
+  "CWE-432": {
+    "name": "Dangerous Signal Handler not Disabled During Sensitive Operations",
+    "status": "Draft"
+  },
+  "CWE-433": {
+    "name": "Unparsed Raw Web Content Delivery",
+    "status": "Incomplete"
+  },
+  "CWE-434": {
+    "name": "Unrestricted Upload of File with Dangerous Type",
+    "status": "Draft"
+  },
+  "CWE-435": {
+    "name": "Improper Interaction Between Multiple Correctly-Behaving Entities",
+    "status": "Draft"
+  },
+  "CWE-436": {
+    "name": "Interpretation Conflict",
+    "status": "Incomplete"
+  },
+  "CWE-437": {
+    "name": "Incomplete Model of Endpoint Features",
+    "status": "Incomplete"
+  },
+  "CWE-439": {
+    "name": "Behavioral Change in New Version or Environment",
+    "status": "Draft"
+  },
+  "CWE-44": {
+    "name": "Path Equivalence: 'file.name' (Internal Dot)",
+    "status": "Incomplete"
+  },
+  "CWE-440": {
+    "name": "Expected Behavior Violation",
+    "status": "Draft"
+  },
+  "CWE-441": {
+    "name": "Unintended Proxy or Intermediary",
+    "status": "Draft"
+  },
+  "CWE-443": {
+    "name": "DEPRECATED: HTTP response splitting",
+    "status": "Deprecated"
+  },
+  "CWE-444": {
+    "name": "Inconsistent Interpretation of HTTP Requests",
+    "status": "Incomplete"
+  },
+  "CWE-446": {
+    "name": "UI Discrepancy for Security Feature",
+    "status": "Incomplete"
+  },
+  "CWE-447": {
+    "name": "Unimplemented or Unsupported Feature in UI",
+    "status": "Draft"
+  },
+  "CWE-448": {
+    "name": "Obsolete Feature in UI",
+    "status": "Draft"
+  },
+  "CWE-449": {
+    "name": "The UI Performs the Wrong Action",
+    "status": "Incomplete"
+  },
+  "CWE-45": {
+    "name": "Path Equivalence: 'file...name' (Multiple Internal Dot)",
+    "status": "Incomplete"
+  },
+  "CWE-450": {
+    "name": "Multiple Interpretations of UI Input",
+    "status": "Draft"
+  },
+  "CWE-451": {
+    "name": "User Interface (UI) Misrepresentation of Critical Information",
+    "status": "Draft"
+  },
+  "CWE-453": {
+    "name": "Insecure Default Variable Initialization",
+    "status": "Draft"
+  },
+  "CWE-454": {
+    "name": "External Initialization of Trusted Variables or Data Stores",
+    "status": "Draft"
+  },
+  "CWE-455": {
+    "name": "Non-exit on Failed Initialization",
+    "status": "Draft"
+  },
+  "CWE-456": {
+    "name": "Missing Initialization of a Variable",
+    "status": "Draft"
+  },
+  "CWE-457": {
+    "name": "Use of Uninitialized Variable",
+    "status": "Draft"
+  },
+  "CWE-458": {
+    "name": "DEPRECATED: Incorrect Initialization",
+    "status": "Deprecated"
+  },
+  "CWE-459": {
+    "name": "Incomplete Cleanup",
+    "status": "Draft"
+  },
+  "CWE-46": {
+    "name": "Path Equivalence: 'filename ' (Trailing Space)",
+    "status": "Incomplete"
+  },
+  "CWE-460": {
+    "name": "Improper Cleanup on Thrown Exception",
+    "status": "Draft"
+  },
+  "CWE-462": {
+    "name": "Duplicate Key in Associative List (Alist)",
+    "status": "Incomplete"
+  },
+  "CWE-463": {
+    "name": "Deletion of Data Structure Sentinel",
+    "status": "Incomplete"
+  },
+  "CWE-464": {
+    "name": "Addition of Data Structure Sentinel",
+    "status": "Incomplete"
+  },
+  "CWE-466": {
+    "name": "Return of Pointer Value Outside of Expected Range",
+    "status": "Draft"
+  },
+  "CWE-467": {
+    "name": "Use of sizeof() on a Pointer Type",
+    "status": "Draft"
+  },
+  "CWE-468": {
+    "name": "Incorrect Pointer Scaling",
+    "status": "Incomplete"
+  },
+  "CWE-469": {
+    "name": "Use of Pointer Subtraction to Determine Size",
+    "status": "Draft"
+  },
+  "CWE-47": {
+    "name": "Path Equivalence: ' filename' (Leading Space)",
+    "status": "Incomplete"
+  },
+  "CWE-470": {
+    "name": "Use of Externally-Controlled Input to Select Classes or Code",
+    "status": "Draft"
+  },
+  "CWE-471": {
+    "name": "Modification of Assumed-Immutable Data (MAID)",
+    "status": "Draft"
+  },
+  "CWE-472": {
+    "name": "External Control of Assumed-Immutable Web Parameter",
+    "status": "Draft"
+  },
+  "CWE-473": {
+    "name": "PHP External Variable Modification",
+    "status": "Draft"
+  },
+  "CWE-474": {
+    "name": "Use of Function with Inconsistent Implementations",
+    "status": "Draft"
+  },
+  "CWE-475": {
+    "name": "Undefined Behavior for Input to API",
+    "status": "Incomplete"
+  },
+  "CWE-476": {
+    "name": "NULL Pointer Dereference",
+    "status": "Stable"
+  },
+  "CWE-477": {
+    "name": "Use of Obsolete Function",
+    "status": "Draft"
+  },
+  "CWE-478": {
+    "name": "Missing Default Case in Multiple Condition Expression",
+    "status": "Draft"
+  },
+  "CWE-479": {
+    "name": "Signal Handler Use of a Non-reentrant Function",
+    "status": "Draft"
+  },
+  "CWE-48": {
+    "name": "Path Equivalence: 'file name' (Internal Whitespace)",
+    "status": "Incomplete"
+  },
+  "CWE-480": {
+    "name": "Use of Incorrect Operator",
+    "status": "Draft"
+  },
+  "CWE-481": {
+    "name": "Assigning instead of Comparing",
+    "status": "Draft"
+  },
+  "CWE-482": {
+    "name": "Comparing instead of Assigning",
+    "status": "Draft"
+  },
+  "CWE-483": {
+    "name": "Incorrect Block Delimitation",
+    "status": "Draft"
+  },
+  "CWE-484": {
+    "name": "Omitted Break Statement in Switch",
+    "status": "Draft"
+  },
+  "CWE-486": {
+    "name": "Comparison of Classes by Name",
+    "status": "Draft"
+  },
+  "CWE-487": {
+    "name": "Reliance on Package-level Scope",
+    "status": "Incomplete"
+  },
+  "CWE-488": {
+    "name": "Exposure of Data Element to Wrong Session",
+    "status": "Draft"
+  },
+  "CWE-489": {
+    "name": "Active Debug Code",
+    "status": "Draft"
+  },
+  "CWE-49": {
+    "name": "Path Equivalence: 'filename/' (Trailing Slash)",
+    "status": "Incomplete"
+  },
+  "CWE-491": {
+    "name": "Public cloneable() Method Without Final",
+    "status": "Draft"
+  },
+  "CWE-492": {
+    "name": "Use of Inner Class Containing Sensitive Data",
+    "status": "Draft"
+  },
+  "CWE-493": {
+    "name": "Critical Public Variable Without Final Modifier",
+    "status": "Draft"
+  },
+  "CWE-494": {
+    "name": "Download of Code Without Integrity Check",
+    "status": "Draft"
+  },
+  "CWE-495": {
+    "name": "Private Data Structure Returned From A Public Method",
+    "status": "Draft"
+  },
+  "CWE-496": {
+    "name": "Public Data Assigned to Private Array-Typed Field",
+    "status": "Incomplete"
+  },
+  "CWE-497": {
+    "name": "Exposure of Sensitive System Information to an Unauthorized Control Sphere",
+    "status": "Incomplete"
+  },
+  "CWE-498": {
+    "name": "Cloneable Class Containing Sensitive Information",
+    "status": "Draft"
+  },
+  "CWE-499": {
+    "name": "Serializable Class Containing Sensitive Data",
+    "status": "Draft"
+  },
+  "CWE-5": {
+    "name": "J2EE Misconfiguration: Data Transmission Without Encryption",
+    "status": "Draft"
+  },
+  "CWE-50": {
+    "name": "Path Equivalence: '//multiple/leading/slash'",
+    "status": "Incomplete"
+  },
+  "CWE-500": {
+    "name": "Public Static Field Not Marked Final",
+    "status": "Draft"
+  },
+  "CWE-501": {
+    "name": "Trust Boundary Violation",
+    "status": "Draft"
+  },
+  "CWE-502": {
+    "name": "Deserialization of Untrusted Data",
+    "status": "Draft"
+  },
+  "CWE-506": {
+    "name": "Embedded Malicious Code",
+    "status": "Incomplete"
+  },
+  "CWE-507": {
+    "name": "Trojan Horse",
+    "status": "Incomplete"
+  },
+  "CWE-508": {
+    "name": "Non-Replicating Malicious Code",
+    "status": "Incomplete"
+  },
+  "CWE-509": {
+    "name": "Replicating Malicious Code (Virus or Worm)",
+    "status": "Incomplete"
+  },
+  "CWE-51": {
+    "name": "Path Equivalence: '/multiple//internal/slash'",
+    "status": "Incomplete"
+  },
+  "CWE-510": {
+    "name": "Trapdoor",
+    "status": "Incomplete"
+  },
+  "CWE-511": {
+    "name": "Logic/Time Bomb",
+    "status": "Incomplete"
+  },
+  "CWE-512": {
+    "name": "Spyware",
+    "status": "Incomplete"
+  },
+  "CWE-514": {
+    "name": "Covert Channel",
+    "status": "Incomplete"
+  },
+  "CWE-515": {
+    "name": "Covert Storage Channel",
+    "status": "Incomplete"
+  },
+  "CWE-516": {
+    "name": "DEPRECATED: Covert Timing Channel",
+    "status": "Deprecated"
+  },
+  "CWE-52": {
+    "name": "Path Equivalence: '/multiple/trailing/slash//'",
+    "status": "Incomplete"
+  },
+  "CWE-520": {
+    "name": ".NET Misconfiguration: Use of Impersonation",
+    "status": "Incomplete"
+  },
+  "CWE-521": {
+    "name": "Weak Password Requirements",
+    "status": "Draft"
+  },
+  "CWE-522": {
+    "name": "Insufficiently Protected Credentials",
+    "status": "Incomplete"
+  },
+  "CWE-523": {
+    "name": "Unprotected Transport of Credentials",
+    "status": "Incomplete"
+  },
+  "CWE-524": {
+    "name": "Use of Cache Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-525": {
+    "name": "Use of Web Browser Cache Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-526": {
+    "name": "Cleartext Storage of Sensitive Information in an Environment Variable",
+    "status": "Incomplete"
+  },
+  "CWE-527": {
+    "name": "Exposure of Version-Control Repository to an Unauthorized Control Sphere",
+    "status": "Incomplete"
+  },
+  "CWE-528": {
+    "name": "Exposure of Core Dump File to an Unauthorized Control Sphere",
+    "status": "Draft"
+  },
+  "CWE-529": {
+    "name": "Exposure of Access Control List Files to an Unauthorized Control Sphere",
+    "status": "Incomplete"
+  },
+  "CWE-53": {
+    "name": "Path Equivalence: '\\multiple\\\\internal\\backslash'",
+    "status": "Incomplete"
+  },
+  "CWE-530": {
+    "name": "Exposure of Backup File to an Unauthorized Control Sphere",
+    "status": "Incomplete"
+  },
+  "CWE-531": {
+    "name": "Inclusion of Sensitive Information in Test Code",
+    "status": "Incomplete"
+  },
+  "CWE-532": {
+    "name": "Insertion of Sensitive Information into Log File",
+    "status": "Incomplete"
+  },
+  "CWE-533": {
+    "name": "DEPRECATED: Information Exposure Through Server Log Files",
+    "status": "Deprecated"
+  },
+  "CWE-534": {
+    "name": "DEPRECATED: Information Exposure Through Debug Log Files",
+    "status": "Deprecated"
+  },
+  "CWE-535": {
+    "name": "Exposure of Information Through Shell Error Message",
+    "status": "Incomplete"
+  },
+  "CWE-536": {
+    "name": "Servlet Runtime Error Message Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-537": {
+    "name": "Java Runtime Error Message Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-538": {
+    "name": "Insertion of Sensitive Information into Externally-Accessible File or Directory",
+    "status": "Draft"
+  },
+  "CWE-539": {
+    "name": "Use of Persistent Cookies Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-54": {
+    "name": "Path Equivalence: 'filedir\\' (Trailing Backslash)",
+    "status": "Incomplete"
+  },
+  "CWE-540": {
+    "name": "Inclusion of Sensitive Information in Source Code",
+    "status": "Incomplete"
+  },
+  "CWE-541": {
+    "name": "Inclusion of Sensitive Information in an Include File",
+    "status": "Incomplete"
+  },
+  "CWE-542": {
+    "name": "DEPRECATED: Information Exposure Through Cleanup Log Files",
+    "status": "Deprecated"
+  },
+  "CWE-543": {
+    "name": "Use of Singleton Pattern Without Synchronization in a Multithreaded Context",
+    "status": "Incomplete"
+  },
+  "CWE-544": {
+    "name": "Missing Standardized Error Handling Mechanism",
+    "status": "Draft"
+  },
+  "CWE-545": {
+    "name": "DEPRECATED: Use of Dynamic Class Loading",
+    "status": "Deprecated"
+  },
+  "CWE-546": {
+    "name": "Suspicious Comment",
+    "status": "Draft"
+  },
+  "CWE-547": {
+    "name": "Use of Hard-coded, Security-relevant Constants",
+    "status": "Draft"
+  },
+  "CWE-548": {
+    "name": "Exposure of Information Through Directory Listing",
+    "status": "Draft"
+  },
+  "CWE-549": {
+    "name": "Missing Password Field Masking",
+    "status": "Draft"
+  },
+  "CWE-55": {
+    "name": "Path Equivalence: '/./' (Single Dot Directory)",
+    "status": "Incomplete"
+  },
+  "CWE-550": {
+    "name": "Server-generated Error Message Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-551": {
+    "name": "Incorrect Behavior Order: Authorization Before Parsing and Canonicalization",
+    "status": "Incomplete"
+  },
+  "CWE-552": {
+    "name": "Files or Directories Accessible to External Parties",
+    "status": "Draft"
+  },
+  "CWE-553": {
+    "name": "Command Shell in Externally Accessible Directory",
+    "status": "Incomplete"
+  },
+  "CWE-554": {
+    "name": "ASP.NET Misconfiguration: Not Using Input Validation Framework",
+    "status": "Draft"
+  },
+  "CWE-555": {
+    "name": "J2EE Misconfiguration: Plaintext Password in Configuration File",
+    "status": "Draft"
+  },
+  "CWE-556": {
+    "name": "ASP.NET Misconfiguration: Use of Identity Impersonation",
+    "status": "Incomplete"
+  },
+  "CWE-558": {
+    "name": "Use of getlogin() in Multithreaded Application",
+    "status": "Draft"
+  },
+  "CWE-56": {
+    "name": "Path Equivalence: 'filedir*' (Wildcard)",
+    "status": "Incomplete"
+  },
+  "CWE-560": {
+    "name": "Use of umask() with chmod-style Argument",
+    "status": "Draft"
+  },
+  "CWE-561": {
+    "name": "Dead Code",
+    "status": "Draft"
+  },
+  "CWE-562": {
+    "name": "Return of Stack Variable Address",
+    "status": "Draft"
+  },
+  "CWE-563": {
+    "name": "Assignment to Variable without Use",
+    "status": "Draft"
+  },
+  "CWE-564": {
+    "name": "Use of Hibernate with HQL/SQL Query String Containing External Input",
+    "status": "Incomplete"
+  },
+  "CWE-565": {
+    "name": "Reliance on Cookies without Validation and Integrity Checking",
+    "status": "Incomplete"
+  },
+  "CWE-566": {
+    "name": "Authorization Bypass Through User-Controlled SQL Primary Key",
+    "status": "Incomplete"
+  },
+  "CWE-567": {
+    "name": "Unsynchronized Access to Shared Data in a Multithreaded Context",
+    "status": "Draft"
+  },
+  "CWE-568": {
+    "name": "finalize() Method Without super.finalize()",
+    "status": "Draft"
+  },
+  "CWE-57": {
+    "name": "Path Equivalence: 'fakedir/../realdir/filename'",
+    "status": "Incomplete"
+  },
+  "CWE-570": {
+    "name": "Expression is Always False",
+    "status": "Draft"
+  },
+  "CWE-571": {
+    "name": "Expression is Always True",
+    "status": "Draft"
+  },
+  "CWE-572": {
+    "name": "Call to Thread run() instead of start()",
+    "status": "Draft"
+  },
+  "CWE-573": {
+    "name": "Improper Following of Specification by Caller",
+    "status": "Draft"
+  },
+  "CWE-574": {
+    "name": "EJB Bad Practices: Use of Synchronization Primitives",
+    "status": "Draft"
+  },
+  "CWE-575": {
+    "name": "EJB Bad Practices: Use of AWT Swing",
+    "status": "Draft"
+  },
+  "CWE-576": {
+    "name": "EJB Bad Practices: Use of Java I/O",
+    "status": "Draft"
+  },
+  "CWE-577": {
+    "name": "EJB Bad Practices: Use of Sockets",
+    "status": "Draft"
+  },
+  "CWE-578": {
+    "name": "EJB Bad Practices: Use of Class Loader",
+    "status": "Draft"
+  },
+  "CWE-579": {
+    "name": "J2EE Bad Practices: Non-serializable Object Stored in Session",
+    "status": "Draft"
+  },
+  "CWE-58": {
+    "name": "Path Equivalence: Windows 8.3 Filename",
+    "status": "Incomplete"
+  },
+  "CWE-580": {
+    "name": "clone() Method Without super.clone()",
+    "status": "Draft"
+  },
+  "CWE-581": {
+    "name": "Object Model Violation: Just One of Equals and Hashcode Defined",
+    "status": "Draft"
+  },
+  "CWE-582": {
+    "name": "Array Declared Public, Final, and Static",
+    "status": "Draft"
+  },
+  "CWE-583": {
+    "name": "finalize() Method Declared Public",
+    "status": "Incomplete"
+  },
+  "CWE-584": {
+    "name": "Return Inside Finally Block",
+    "status": "Draft"
+  },
+  "CWE-585": {
+    "name": "Empty Synchronized Block",
+    "status": "Draft"
+  },
+  "CWE-586": {
+    "name": "Explicit Call to Finalize()",
+    "status": "Draft"
+  },
+  "CWE-587": {
+    "name": "Assignment of a Fixed Address to a Pointer",
+    "status": "Draft"
+  },
+  "CWE-588": {
+    "name": "Attempt to Access Child of a Non-structure Pointer",
+    "status": "Incomplete"
+  },
+  "CWE-589": {
+    "name": "Call to Non-ubiquitous API",
+    "status": "Incomplete"
+  },
+  "CWE-59": {
+    "name": "Improper Link Resolution Before File Access",
+    "status": "Draft"
+  },
+  "CWE-590": {
+    "name": "Free of Memory not on the Heap",
+    "status": "Incomplete"
+  },
+  "CWE-591": {
+    "name": "Sensitive Data Storage in Improperly Locked Memory",
+    "status": "Draft"
+  },
+  "CWE-592": {
+    "name": "DEPRECATED: Authentication Bypass Issues",
+    "status": "Deprecated"
+  },
+  "CWE-593": {
+    "name": "Authentication Bypass: OpenSSL CTX Object Modified after SSL Objects are Created",
+    "status": "Draft"
+  },
+  "CWE-594": {
+    "name": "J2EE Framework: Saving Unserializable Objects to Disk",
+    "status": "Incomplete"
+  },
+  "CWE-595": {
+    "name": "Comparison of Object References Instead of Object Contents",
+    "status": "Incomplete"
+  },
+  "CWE-596": {
+    "name": "DEPRECATED: Incorrect Semantic Object Comparison",
+    "status": "Deprecated"
+  },
+  "CWE-597": {
+    "name": "Use of Wrong Operator in String Comparison",
+    "status": "Draft"
+  },
+  "CWE-598": {
+    "name": "Use of HTTP Request With Sensitive Query String",
+    "status": "Draft"
+  },
+  "CWE-599": {
+    "name": "Missing Validation of OpenSSL Certificate",
+    "status": "Incomplete"
+  },
+  "CWE-6": {
+    "name": "J2EE Misconfiguration: Insufficient Session-ID Length",
+    "status": "Incomplete"
+  },
+  "CWE-600": {
+    "name": "Uncaught Exception in Servlet",
+    "status": "Draft"
+  },
+  "CWE-601": {
+    "name": "URL Redirection to Untrusted Site",
+    "status": "Draft"
+  },
+  "CWE-602": {
+    "name": "Client-Side Enforcement of Server-Side Security",
+    "status": "Draft"
+  },
+  "CWE-603": {
+    "name": "Use of Client-Side Authentication",
+    "status": "Draft"
+  },
+  "CWE-605": {
+    "name": "Multiple Binds to the Same Port",
+    "status": "Draft"
+  },
+  "CWE-606": {
+    "name": "Unchecked Input for Loop Condition",
+    "status": "Draft"
+  },
+  "CWE-607": {
+    "name": "Public Static Final Field References Mutable Object",
+    "status": "Draft"
+  },
+  "CWE-608": {
+    "name": "Struts: Non-private Field in ActionForm Class",
+    "status": "Draft"
+  },
+  "CWE-609": {
+    "name": "Double-Checked Locking",
+    "status": "Draft"
+  },
+  "CWE-61": {
+    "name": "UNIX Symbolic Link (Symlink) Following",
+    "status": "Incomplete"
+  },
+  "CWE-610": {
+    "name": "Externally Controlled Reference to a Resource in Another Sphere",
+    "status": "Draft"
+  },
+  "CWE-611": {
+    "name": "Improper Restriction of XML External Entity Reference",
+    "status": "Draft"
+  },
+  "CWE-612": {
+    "name": "Improper Authorization of Index Containing Sensitive Information",
+    "status": "Draft"
+  },
+  "CWE-613": {
+    "name": "DEPRECATED: Insufficient Session Expiration",
+    "status": "Deprecated"
+  },
+  "CWE-614": {
+    "name": "Sensitive Cookie in HTTPS Session Without 'Secure' Attribute",
+    "status": "Draft"
+  },
+  "CWE-615": {
+    "name": "Inclusion of Sensitive Information in Source Code Comments",
+    "status": "Incomplete"
+  },
+  "CWE-616": {
+    "name": "Incomplete Identification of Uploaded File Variables (PHP)",
+    "status": "Incomplete"
+  },
+  "CWE-617": {
+    "name": "Reachable Assertion",
+    "status": "Draft"
+  },
+  "CWE-618": {
+    "name": "Exposed Unsafe ActiveX Method",
+    "status": "Incomplete"
+  },
+  "CWE-619": {
+    "name": "Dangling Database Cursor",
+    "status": "Incomplete"
+  },
+  "CWE-62": {
+    "name": "UNIX Hard Link",
+    "status": "Incomplete"
+  },
+  "CWE-620": {
+    "name": "Unverified Password Change",
+    "status": "Draft"
+  },
+  "CWE-621": {
+    "name": "Variable Extraction Error",
+    "status": "Incomplete"
+  },
+  "CWE-622": {
+    "name": "Improper Validation of Function Hook Arguments",
+    "status": "Draft"
+  },
+  "CWE-623": {
+    "name": "Unsafe ActiveX Control Marked Safe For Scripting",
+    "status": "Draft"
+  },
+  "CWE-624": {
+    "name": "Executable Regular Expression Error",
+    "status": "Incomplete"
+  },
+  "CWE-625": {
+    "name": "Permissive Regular Expression",
+    "status": "Draft"
+  },
+  "CWE-626": {
+    "name": "Null Byte Interaction Error (Poison Null Byte)",
+    "status": "Draft"
+  },
+  "CWE-627": {
+    "name": "Dynamic Variable Evaluation",
+    "status": "Incomplete"
+  },
+  "CWE-628": {
+    "name": "Function Call with Incorrectly Specified Arguments",
+    "status": "Draft"
+  },
+  "CWE-636": {
+    "name": "Not Failing Securely",
+    "status": "Draft"
+  },
+  "CWE-637": {
+    "name": "Unnecessary Complexity in Protection Mechanism (Not Using 'Economy of Mechanism')",
+    "status": "Draft"
+  },
+  "CWE-638": {
+    "name": "Not Using Complete Mediation",
+    "status": "Draft"
+  },
+  "CWE-639": {
+    "name": "Authorization Bypass Through User-Controlled Key",
+    "status": "Incomplete"
+  },
+  "CWE-64": {
+    "name": "Windows Shortcut Following (.LNK)",
+    "status": "Incomplete"
+  },
+  "CWE-640": {
+    "name": "Weak Password Recovery Mechanism for Forgotten Password",
+    "status": "Incomplete"
+  },
+  "CWE-641": {
+    "name": "Improper Restriction of Names for Files and Other Resources",
+    "status": "Incomplete"
+  },
+  "CWE-642": {
+    "name": "External Control of Critical State Data",
+    "status": "Draft"
+  },
+  "CWE-643": {
+    "name": "Improper Neutralization of Data within XPath Expressions",
+    "status": "Incomplete"
+  },
+  "CWE-644": {
+    "name": "Improper Neutralization of HTTP Headers for Scripting Syntax",
+    "status": "Incomplete"
+  },
+  "CWE-645": {
+    "name": "Overly Restrictive Account Lockout Mechanism",
+    "status": "Incomplete"
+  },
+  "CWE-646": {
+    "name": "Reliance on File Name or Extension of Externally-Supplied File",
+    "status": "Incomplete"
+  },
+  "CWE-647": {
+    "name": "Use of Non-Canonical URL Paths for Authorization Decisions",
+    "status": "Incomplete"
+  },
+  "CWE-648": {
+    "name": "Incorrect Use of Privileged APIs",
+    "status": "Incomplete"
+  },
+  "CWE-649": {
+    "name": "Reliance on Obfuscation or Encryption of Security-Relevant Inputs without Integrity Checking",
+    "status": "Incomplete"
+  },
+  "CWE-65": {
+    "name": "Windows Hard Link",
+    "status": "Incomplete"
+  },
+  "CWE-650": {
+    "name": "Trusting HTTP Permission Methods on the Server Side",
+    "status": "Incomplete"
+  },
+  "CWE-651": {
+    "name": "Exposure of WSDL File Containing Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-652": {
+    "name": "Improper Neutralization of Data within XQuery Expressions",
+    "status": "Incomplete"
+  },
+  "CWE-653": {
+    "name": "Improper Isolation or Compartmentalization",
+    "status": "Draft"
+  },
+  "CWE-654": {
+    "name": "Reliance on a Single Factor in a Security Decision",
+    "status": "Draft"
+  },
+  "CWE-655": {
+    "name": "Insufficient Psychological Acceptability",
+    "status": "Draft"
+  },
+  "CWE-656": {
+    "name": "Reliance on Security Through Obscurity",
+    "status": "Draft"
+  },
+  "CWE-657": {
+    "name": "Violation of Secure Design Principles",
+    "status": "Draft"
+  },
+  "CWE-66": {
+    "name": "Improper Handling of File Names that Identify Virtual Resources",
+    "status": "Draft"
+  },
+  "CWE-662": {
+    "name": "Improper Synchronization",
+    "status": "Draft"
+  },
+  "CWE-663": {
+    "name": "Use of a Non-reentrant Function in a Concurrent Context",
+    "status": "Draft"
+  },
+  "CWE-664": {
+    "name": "Improper Control of a Resource Through its Lifetime",
+    "status": "Draft"
+  },
+  "CWE-665": {
+    "name": "Improper Initialization",
+    "status": "Draft"
+  },
+  "CWE-666": {
+    "name": "Operation on Resource in Wrong Phase of Lifetime",
+    "status": "Draft"
+  },
+  "CWE-667": {
+    "name": "Improper Locking",
+    "status": "Draft"
+  },
+  "CWE-668": {
+    "name": "Exposure of Resource to Wrong Sphere",
+    "status": "Draft"
+  },
+  "CWE-669": {
+    "name": "Incorrect Resource Transfer Between Spheres",
+    "status": "Draft"
+  },
+  "CWE-67": {
+    "name": "Improper Handling of Windows Device Names",
+    "status": "Incomplete"
+  },
+  "CWE-670": {
+    "name": "Always-Incorrect Control Flow Implementation",
+    "status": "Draft"
+  },
+  "CWE-671": {
+    "name": "Lack of Administrator Control over Security",
+    "status": "Draft"
+  },
+  "CWE-672": {
+    "name": "Operation on a Resource after Expiration or Release",
+    "status": "Draft"
+  },
+  "CWE-673": {
+    "name": "External Influence of Sphere Definition",
+    "status": "Draft"
+  },
+  "CWE-674": {
+    "name": "Uncontrolled Recursion",
+    "status": "Draft"
+  },
+  "CWE-675": {
+    "name": "Multiple Operations on Resource in Single-Operation Context",
+    "status": "Draft"
+  },
+  "CWE-676": {
+    "name": "Use of Potentially Dangerous Function",
+    "status": "Draft"
+  },
+  "CWE-680": {
+    "name": "Integer Overflow to Buffer Overflow",
+    "status": "Draft"
+  },
+  "CWE-681": {
+    "name": "Incorrect Conversion between Numeric Types",
+    "status": "Draft"
+  },
+  "CWE-682": {
+    "name": "Incorrect Calculation",
+    "status": "Draft"
+  },
+  "CWE-683": {
+    "name": "Function Call With Incorrect Order of Arguments",
+    "status": "Draft"
+  },
+  "CWE-684": {
+    "name": "Incorrect Provision of Specified Functionality",
+    "status": "Draft"
+  },
+  "CWE-685": {
+    "name": "Function Call With Incorrect Number of Arguments",
+    "status": "Draft"
+  },
+  "CWE-686": {
+    "name": "Function Call With Incorrect Argument Type",
+    "status": "Draft"
+  },
+  "CWE-687": {
+    "name": "Function Call With Incorrectly Specified Argument Value",
+    "status": "Draft"
+  },
+  "CWE-688": {
+    "name": "Function Call With Incorrect Variable or Reference as Argument",
+    "status": "Draft"
+  },
+  "CWE-689": {
+    "name": "Permission Race Condition During Resource Copy",
+    "status": "Draft"
+  },
+  "CWE-69": {
+    "name": "Improper Handling of Windows ::DATA Alternate Data Stream",
+    "status": "Incomplete"
+  },
+  "CWE-690": {
+    "name": "Unchecked Return Value to NULL Pointer Dereference",
+    "status": "Draft"
+  },
+  "CWE-691": {
+    "name": "Insufficient Control Flow Management",
+    "status": "Draft"
+  },
+  "CWE-692": {
+    "name": "Incomplete Denylist to Cross-Site Scripting",
+    "status": "Draft"
+  },
+  "CWE-693": {
+    "name": "Protection Mechanism Failure",
+    "status": "Draft"
+  },
+  "CWE-694": {
+    "name": "Use of Multiple Resources with Duplicate Identifier",
+    "status": "Incomplete"
+  },
+  "CWE-695": {
+    "name": "Use of Low-Level Functionality",
+    "status": "Incomplete"
+  },
+  "CWE-696": {
+    "name": "Incorrect Behavior Order",
+    "status": "Incomplete"
+  },
+  "CWE-697": {
+    "name": "Incorrect Comparison",
+    "status": "Incomplete"
+  },
+  "CWE-698": {
+    "name": "Execution After Redirect (EAR)",
+    "status": "Incomplete"
+  },
+  "CWE-7": {
+    "name": "J2EE Misconfiguration: Missing Custom Error Page",
+    "status": "Incomplete"
+  },
+  "CWE-703": {
+    "name": "Improper Check or Handling of Exceptional Conditions",
+    "status": "Incomplete"
+  },
+  "CWE-704": {
+    "name": "Incorrect Type Conversion or Cast",
+    "status": "Incomplete"
+  },
+  "CWE-705": {
+    "name": "Incorrect Control Flow Scoping",
+    "status": "Incomplete"
+  },
+  "CWE-706": {
+    "name": "Use of Incorrectly-Resolved Name or Reference",
+    "status": "Incomplete"
+  },
+  "CWE-707": {
+    "name": "Improper Neutralization",
+    "status": "Incomplete"
+  },
+  "CWE-708": {
+    "name": "Incorrect Ownership Assignment",
+    "status": "Incomplete"
+  },
+  "CWE-71": {
+    "name": "DEPRECATED: Apple '.DS_Store'",
+    "status": "Deprecated"
+  },
+  "CWE-710": {
+    "name": "Improper Adherence to Coding Standards",
+    "status": "Incomplete"
+  },
+  "CWE-72": {
+    "name": "Improper Handling of Apple HFS+ Alternate Data Stream Path",
+    "status": "Incomplete"
+  },
+  "CWE-73": {
+    "name": "External Control of File Name or Path",
+    "status": "Draft"
+  },
+  "CWE-732": {
+    "name": "Incorrect Permission Assignment for Critical Resource",
+    "status": "Draft"
+  },
+  "CWE-733": {
+    "name": "Compiler Optimization Removal or Modification of Security-critical Code",
+    "status": "Incomplete"
+  },
+  "CWE-74": {
+    "name": "Improper Neutralization of Special Elements in Output Used by a Downstream Component",
+    "status": "Incomplete"
+  },
+  "CWE-749": {
+    "name": "Exposed Dangerous Method or Function",
+    "status": "Incomplete"
+  },
+  "CWE-75": {
+    "name": "Failure to Sanitize Special Elements into a Different Plane",
+    "status": "Draft"
+  },
+  "CWE-754": {
+    "name": "Improper Check for Unusual or Exceptional Conditions",
+    "status": "Incomplete"
+  },
+  "CWE-755": {
+    "name": "Improper Handling of Exceptional Conditions",
+    "status": "Incomplete"
+  },
+  "CWE-756": {
+    "name": "Missing Custom Error Page",
+    "status": "Incomplete"
+  },
+  "CWE-757": {
+    "name": "Selection of Less-Secure Algorithm During Negotiation",
+    "status": "Incomplete"
+  },
+  "CWE-758": {
+    "name": "Reliance on Undefined, Unspecified, or Implementation-Defined Behavior",
+    "status": "Incomplete"
+  },
+  "CWE-759": {
+    "name": "Use of a One-Way Hash without a Salt",
+    "status": "Incomplete"
+  },
+  "CWE-76": {
+    "name": "Improper Neutralization of Equivalent Special Elements",
+    "status": "Draft"
+  },
+  "CWE-760": {
+    "name": "Use of a One-Way Hash with a Predictable Salt",
+    "status": "Incomplete"
+  },
+  "CWE-761": {
+    "name": "Free of Pointer not at Start of Buffer",
+    "status": "Incomplete"
+  },
+  "CWE-762": {
+    "name": "Mismatched Memory Management Routines",
+    "status": "Incomplete"
+  },
+  "CWE-763": {
+    "name": "Release of Invalid Pointer or Reference",
+    "status": "Incomplete"
+  },
+  "CWE-764": {
+    "name": "Multiple Locks of a Critical Resource",
+    "status": "Incomplete"
+  },
+  "CWE-765": {
+    "name": "Multiple Unlocks of a Critical Resource",
+    "status": "Incomplete"
+  },
+  "CWE-766": {
+    "name": "Critical Data Element Declared Public",
+    "status": "Incomplete"
+  },
+  "CWE-767": {
+    "name": "Access to Critical Private Variable via Public Method",
+    "status": "Incomplete"
+  },
+  "CWE-768": {
+    "name": "Incorrect Short Circuit Evaluation",
+    "status": "Incomplete"
+  },
+  "CWE-769": {
+    "name": "DEPRECATED: Uncontrolled File Descriptor Consumption",
+    "status": "Deprecated"
+  },
+  "CWE-77": {
+    "name": "Improper Neutralization of Special Elements used in a Command",
+    "status": "Draft"
+  },
+  "CWE-770": {
+    "name": "Allocation of Resources Without Limits or Throttling",
+    "status": "Incomplete"
+  },
+  "CWE-771": {
+    "name": "Missing Reference to Active Allocated Resource",
+    "status": "Incomplete"
+  },
+  "CWE-772": {
+    "name": "Missing Release of Resource after Effective Lifetime",
+    "status": "Draft"
+  },
+  "CWE-773": {
+    "name": "Missing Reference to Active File Descriptor or Handle",
+    "status": "Incomplete"
+  },
+  "CWE-774": {
+    "name": "Allocation of File Descriptors or Handles Without Limits or Throttling",
+    "status": "Incomplete"
+  },
+  "CWE-775": {
+    "name": "Missing Release of File Descriptor or Handle after Effective Lifetime",
+    "status": "Incomplete"
+  },
+  "CWE-776": {
+    "name": "Improper Restriction of Recursive Entity References in DTDs",
+    "status": "Draft"
+  },
+  "CWE-777": {
+    "name": "Regular Expression without Anchors",
+    "status": "Incomplete"
+  },
+  "CWE-778": {
+    "name": "Insufficient Logging",
+    "status": "Draft"
+  },
+  "CWE-779": {
+    "name": "Logging of Excessive Data",
+    "status": "Draft"
+  },
+  "CWE-78": {
+    "name": "Improper Neutralization of Special Elements used in an OS Command",
+    "status": "Stable"
+  },
+  "CWE-780": {
+    "name": "Use of RSA Algorithm without OAEP",
+    "status": "Incomplete"
+  },
+  "CWE-781": {
+    "name": "Improper Address Validation in IOCTL with METHOD_NEITHER I/O Control Code",
+    "status": "Draft"
+  },
+  "CWE-782": {
+    "name": "Exposed IOCTL with Insufficient Access Control",
+    "status": "Draft"
+  },
+  "CWE-783": {
+    "name": "Operator Precedence Logic Error",
+    "status": "Draft"
+  },
+  "CWE-784": {
+    "name": "Reliance on Cookies without Validation and Integrity Checking in a Security Decision",
+    "status": "Draft"
+  },
+  "CWE-785": {
+    "name": "Use of Path Manipulation Function without Maximum-sized Buffer",
+    "status": "Incomplete"
+  },
+  "CWE-786": {
+    "name": "Access of Memory Location Before Start of Buffer",
+    "status": "Incomplete"
+  },
+  "CWE-787": {
+    "name": "Out-of-bounds Write",
+    "status": "Draft"
+  },
+  "CWE-788": {
+    "name": "Access of Memory Location After End of Buffer",
+    "status": "Incomplete"
+  },
+  "CWE-789": {
+    "name": "Memory Allocation with Excessive Size Value",
+    "status": "Draft"
+  },
+  "CWE-79": {
+    "name": "Improper Neutralization of Input During Web Page Generation",
+    "status": "Stable"
+  },
+  "CWE-790": {
+    "name": "Improper Filtering of Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-791": {
+    "name": "Incomplete Filtering of Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-792": {
+    "name": "Incomplete Filtering of One or More Instances of Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-793": {
+    "name": "Only Filtering One Instance of a Special Element",
+    "status": "Incomplete"
+  },
+  "CWE-794": {
+    "name": "Incomplete Filtering of Multiple Instances of Special Elements",
+    "status": "Incomplete"
+  },
+  "CWE-795": {
+    "name": "Only Filtering Special Elements at a Specified Location",
+    "status": "Incomplete"
+  },
+  "CWE-796": {
+    "name": "Only Filtering Special Elements Relative to a Marker",
+    "status": "Incomplete"
+  },
+  "CWE-797": {
+    "name": "Only Filtering Special Elements at an Absolute Position",
+    "status": "Incomplete"
+  },
+  "CWE-798": {
+    "name": "Use of Hard-coded Credentials",
+    "status": "Draft"
+  },
+  "CWE-799": {
+    "name": "Improper Control of Interaction Frequency",
+    "status": "Incomplete"
+  },
+  "CWE-8": {
+    "name": "J2EE Misconfiguration: Entity Bean Declared Remote",
+    "status": "Incomplete"
+  },
+  "CWE-80": {
+    "name": "Improper Neutralization of Script-Related HTML Tags in a Web Page",
+    "status": "Incomplete"
+  },
+  "CWE-804": {
+    "name": "Guessable CAPTCHA",
+    "status": "Incomplete"
+  },
+  "CWE-805": {
+    "name": "Buffer Access with Incorrect Length Value",
+    "status": "Incomplete"
+  },
+  "CWE-806": {
+    "name": "Buffer Access Using Size of Source Buffer",
+    "status": "Incomplete"
+  },
+  "CWE-807": {
+    "name": "Reliance on Untrusted Inputs in a Security Decision",
+    "status": "Incomplete"
+  },
+  "CWE-81": {
+    "name": "Improper Neutralization of Script in an Error Message Web Page",
+    "status": "Incomplete"
+  },
+  "CWE-82": {
+    "name": "Improper Neutralization of Script in Attributes of IMG Tags in a Web Page",
+    "status": "Incomplete"
+  },
+  "CWE-820": {
+    "name": "Missing Synchronization",
+    "status": "Incomplete"
+  },
+  "CWE-821": {
+    "name": "Incorrect Synchronization",
+    "status": "Incomplete"
+  },
+  "CWE-822": {
+    "name": "Untrusted Pointer Dereference",
+    "status": "Incomplete"
+  },
+  "CWE-823": {
+    "name": "Use of Out-of-range Pointer Offset",
+    "status": "Incomplete"
+  },
+  "CWE-824": {
+    "name": "Access of Uninitialized Pointer",
+    "status": "Incomplete"
+  },
+  "CWE-825": {
+    "name": "Expired Pointer Dereference",
+    "status": "Incomplete"
+  },
+  "CWE-826": {
+    "name": "Premature Release of Resource During Expected Lifetime",
+    "status": "Incomplete"
+  },
+  "CWE-827": {
+    "name": "Improper Control of Document Type Definition",
+    "status": "Incomplete"
+  },
+  "CWE-828": {
+    "name": "Signal Handler with Functionality that is not Asynchronous-Safe",
+    "status": "Incomplete"
+  },
+  "CWE-829": {
+    "name": "Inclusion of Functionality from Untrusted Control Sphere",
+    "status": "Incomplete"
+  },
+  "CWE-83": {
+    "name": "Improper Neutralization of Script in Attributes in a Web Page",
+    "status": "Draft"
+  },
+  "CWE-830": {
+    "name": "Inclusion of Web Functionality from an Untrusted Source",
+    "status": "Incomplete"
+  },
+  "CWE-831": {
+    "name": "Signal Handler Function Associated with Multiple Signals",
+    "status": "Incomplete"
+  },
+  "CWE-832": {
+    "name": "Unlock of a Resource that is not Locked",
+    "status": "Incomplete"
+  },
+  "CWE-833": {
+    "name": "Deadlock",
+    "status": "Incomplete"
+  },
+  "CWE-834": {
+    "name": "Excessive Iteration",
+    "status": "Incomplete"
+  },
+  "CWE-835": {
+    "name": "Loop with Unreachable Exit Condition",
+    "status": "Incomplete"
+  },
+  "CWE-836": {
+    "name": "Use of Password Hash Instead of Password for Authentication",
+    "status": "Incomplete"
+  },
+  "CWE-837": {
+    "name": "Improper Enforcement of a Single, Unique Action",
+    "status": "Incomplete"
+  },
+  "CWE-838": {
+    "name": "Inappropriate Encoding for Output Context",
+    "status": "Incomplete"
+  },
+  "CWE-839": {
+    "name": "Numeric Range Comparison Without Minimum Check",
+    "status": "Incomplete"
+  },
+  "CWE-84": {
+    "name": "Improper Neutralization of Encoded URI Schemes in a Web Page",
+    "status": "Draft"
+  },
+  "CWE-841": {
+    "name": "Improper Enforcement of Behavioral Workflow",
+    "status": "Incomplete"
+  },
+  "CWE-842": {
+    "name": "Placement of User into Incorrect Group",
+    "status": "Incomplete"
+  },
+  "CWE-843": {
+    "name": "Access of Resource Using Incompatible Type",
+    "status": "Incomplete"
+  },
+  "CWE-85": {
+    "name": "Doubled Character XSS Manipulations",
+    "status": "Draft"
+  },
+  "CWE-86": {
+    "name": "Improper Neutralization of Invalid Characters in Identifiers in Web Pages",
+    "status": "Draft"
+  },
+  "CWE-862": {
+    "name": "Missing Authorization",
+    "status": "Incomplete"
+  },
+  "CWE-863": {
+    "name": "Incorrect Authorization",
+    "status": "Incomplete"
+  },
+  "CWE-87": {
+    "name": "Improper Neutralization of Alternate XSS Syntax",
+    "status": "Draft"
+  },
+  "CWE-88": {
+    "name": "Improper Neutralization of Argument Delimiters in a Command",
+    "status": "Draft"
+  },
+  "CWE-89": {
+    "name": "Improper Neutralization of Special Elements used in an SQL Command",
+    "status": "Stable"
+  },
+  "CWE-9": {
+    "name": "J2EE Misconfiguration: Weak Access Permissions for EJB Methods",
+    "status": "Draft"
+  },
+  "CWE-90": {
+    "name": "Improper Neutralization of Special Elements used in an LDAP Query",
+    "status": "Draft"
+  },
+  "CWE-908": {
+    "name": "Use of Uninitialized Resource",
+    "status": "Incomplete"
+  },
+  "CWE-909": {
+    "name": "Missing Initialization of Resource",
+    "status": "Incomplete"
+  },
+  "CWE-91": {
+    "name": "XML Injection",
+    "status": "Draft"
+  },
+  "CWE-910": {
+    "name": "Use of Expired File Descriptor",
+    "status": "Incomplete"
+  },
+  "CWE-911": {
+    "name": "Improper Update of Reference Count",
+    "status": "Incomplete"
+  },
+  "CWE-912": {
+    "name": "Hidden Functionality",
+    "status": "Incomplete"
+  },
+  "CWE-913": {
+    "name": "Improper Control of Dynamically-Managed Code Resources",
+    "status": "Incomplete"
+  },
+  "CWE-914": {
+    "name": "Improper Control of Dynamically-Identified Variables",
+    "status": "Incomplete"
+  },
+  "CWE-915": {
+    "name": "Improperly Controlled Modification of Dynamically-Determined Object Attributes",
+    "status": "Incomplete"
+  },
+  "CWE-916": {
+    "name": "Use of Password Hash With Insufficient Computational Effort",
+    "status": "Incomplete"
+  },
+  "CWE-917": {
+    "name": "Improper Neutralization of Special Elements used in an Expression Language Statement",
+    "status": "Incomplete"
+  },
+  "CWE-918": {
+    "name": "Server-Side Request Forgery",
+    "status": "Incomplete"
+  },
+  "CWE-92": {
+    "name": "DEPRECATED: Improper Sanitization of Custom Special Characters",
+    "status": "Deprecated"
+  },
+  "CWE-920": {
+    "name": "Improper Restriction of Power Consumption",
+    "status": "Incomplete"
+  },
+  "CWE-921": {
+    "name": "Storage of Sensitive Data in a Mechanism without Access Control",
+    "status": "Incomplete"
+  },
+  "CWE-922": {
+    "name": "Insecure Storage of Sensitive Information",
+    "status": "Incomplete"
+  },
+  "CWE-923": {
+    "name": "Improper Restriction of Communication Channel to Intended Endpoints",
+    "status": "Incomplete"
+  },
+  "CWE-924": {
+    "name": "Improper Enforcement of Message Integrity During Transmission in a Communication Channel",
+    "status": "Incomplete"
+  },
+  "CWE-925": {
+    "name": "Improper Verification of Intent by Broadcast Receiver",
+    "status": "Incomplete"
+  },
+  "CWE-926": {
+    "name": "Improper Export of Android Application Components",
+    "status": "Incomplete"
+  },
+  "CWE-927": {
+    "name": "Use of Implicit Intent for Sensitive Communication",
+    "status": "Incomplete"
+  },
+  "CWE-93": {
+    "name": "Improper Neutralization of CRLF Sequences",
+    "status": "Draft"
+  },
+  "CWE-939": {
+    "name": "Improper Authorization in Handler for Custom URL Scheme",
+    "status": "Incomplete"
+  },
+  "CWE-94": {
+    "name": "Improper Control of Generation of Code",
+    "status": "Draft"
+  },
+  "CWE-940": {
+    "name": "Improper Verification of Source of a Communication Channel",
+    "status": "Incomplete"
+  },
+  "CWE-941": {
+    "name": "Incorrectly Specified Destination in a Communication Channel",
+    "status": "Incomplete"
+  },
+  "CWE-942": {
+    "name": "Permissive Cross-domain Security Policy with Untrusted Domains",
+    "status": "Incomplete"
+  },
+  "CWE-943": {
+    "name": "Improper Neutralization of Special Elements in Data Query Logic",
+    "status": "Incomplete"
+  },
+  "CWE-95": {
+    "name": "Improper Neutralization of Directives in Dynamically Evaluated Code",
+    "status": "Incomplete"
+  },
+  "CWE-96": {
+    "name": "Improper Neutralization of Directives in Statically Saved Code",
+    "status": "Draft"
+  },
+  "CWE-97": {
+    "name": "Improper Neutralization of Server-Side Includes (SSI) Within a Web Page",
+    "status": "Draft"
+  },
+  "CWE-98": {
+    "name": "Improper Control of Filename for Include/Require Statement in PHP Program",
+    "status": "Draft"
+  },
+  "CWE-99": {
+    "name": "Improper Control of Resource Identifiers",
+    "status": "Draft"
+  }
+}

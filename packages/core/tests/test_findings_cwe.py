@@ -5,8 +5,8 @@ key target, so each test creates the session row it needs. Session ids are
 unique per test so list_invalid_cwe() only ever sees the rows its own test
 created.
 """
-import pytest
 
+import pytest
 from redcell_core.cwe import validate_cwe
 from redcell_core.models.finding import Finding
 from redcell_core.models.session import Session
