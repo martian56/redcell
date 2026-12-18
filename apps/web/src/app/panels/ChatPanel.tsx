@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useChat } from '@/features/hooks';
+import { useChat, useRunEvents } from '@/features/hooks';
 import { useApi } from '@/lib/api';
-import { Button, Empty } from '@/components/ui/primitives';
+import { Empty } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
 import { Thinking } from '@/components/ui/Thinking';
-import type { ChatAttachment } from '@redcell/api-client';
+import type { ChatAttachment, EventMsg } from '@redcell/api-client';
 
 interface PendingFile {
   file: File;
@@ -15,6 +15,25 @@ interface PendingFile {
 }
 
 let fileSeq = 0;
+
+const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
+  thought: 'Thinking',
+  tool: 'Running',
+  net: 'Probing',
+  finding: 'Logging a finding',
+  error: 'Recovering',
+};
+
+export function liveStatus(events: EventMsg[], since: number): { label: string; detail?: string } {
+  for (const e of events) {
+    const label = STATUS_LABELS[e.type];
+    if (!label) continue;
+    if (Date.parse(e.ts) < since) break;
+    const detail = e.text.replace(/\s+/g, ' ').trim();
+    return { label, detail: detail || undefined };
+  }
+  return { label: 'Thinking' };
+}
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -31,9 +50,11 @@ export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
   const { messages, send } = useChat(runId);
+  const events = useRunEvents(runId, 12);
   const api = useApi();
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
+  const pendingSince = useRef(0);
   const [priority, setPriority] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -94,6 +115,11 @@ export function ChatPanel() {
     [addFiles],
   );
 
+  const status = useMemo(
+    () => (pending ? liveStatus(events, pendingSince.current) : null),
+    [pending, events],
+  );
+
   if (!runId) return <Empty>No active run.</Empty>;
 
   const submit = async (value?: string) => {
@@ -123,6 +149,7 @@ export function ChatPanel() {
       if (uploaded.length) attachments = uploaded;
     }
 
+    pendingSince.current = Date.now();
     setPending(true);
     void send(t, {
       ...(attachments ? { attachments } : {}),
@@ -143,7 +170,7 @@ export function ChatPanel() {
       <div
         ref={scroller}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto p-3',
+          'flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4',
           dragOver && 'ring-2 ring-inset ring-accent/40',
         )}
       >
@@ -155,28 +182,40 @@ export function ChatPanel() {
             const answered = isQuestion && answeredBefore(i);
             const isPriority = m.role === 'operator' && m.priority;
             return (
-              <div
-                key={m.id}
-                className={cn(
-                  'msg-in max-w-[85%] rounded-[var(--radius)] px-3 py-2 text-xs leading-relaxed',
-                  m.role === 'operator'
-                    ? isPriority
-                      ? 'self-end border border-orange-500/60 bg-orange-500/10 text-accent-ink'
-                      : 'self-end bg-accent-dim text-accent-ink'
-                    : cn('self-start border bg-panel2 text-text', isQuestion ? 'border-accent' : 'border-border'),
-                )}
-              >
-                {isPriority ? (
-                  <div className="mb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-orange-400">
-                    Priority
-                  </div>
-                ) : null}
-                {isQuestion ? (
-                  <div className="mb-1 font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
-                    Agent asks
-                  </div>
-                ) : null}
-                {m.role === 'operator' ? m.text : <Markdown>{m.text}</Markdown>}
+              <div key={m.id} className="msg-in flex flex-col gap-1.5">
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      'font-mono text-[10px] font-bold uppercase tracking-wider',
+                      m.role === 'operator' ? 'text-accent' : 'text-info',
+                    )}
+                  >
+                    {m.role === 'operator' ? 'You' : 'Orchestrator'}
+                  </span>
+                  {isPriority ? (
+                    <span className="rounded-sm bg-orange-500/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-orange-400">
+                      Priority
+                    </span>
+                  ) : null}
+                  {isQuestion ? (
+                    <span className="rounded-sm bg-accent/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
+                      Needs you
+                    </span>
+                  ) : null}
+                </div>
+                <div
+                  className={cn(
+                    'text-[13px] leading-relaxed text-text',
+                    (isQuestion || isPriority) && 'border-l-2 pl-3',
+                    isQuestion && 'border-accent',
+                    isPriority && 'border-orange-500/60',
+                  )}
+                >
+                  {m.role === 'operator' ? (
+                    <div className="whitespace-pre-wrap">{m.text}</div>
+                  ) : (
+                    <Markdown>{m.text}</Markdown>
+                  )}
                 {m.attachments?.length ? (
                   <div className="mt-2 flex flex-wrap gap-1.5">
                     {m.attachments.map((att) => (
@@ -222,35 +261,15 @@ export function ChatPanel() {
                     ))}
                   </div>
                 ) : null}
+                </div>
               </div>
             );
           })
         )}
-        {pending ? <Thinking /> : null}
+        {status ? <Thinking label={status.label} detail={status.detail} /> : null}
       </div>
 
-      {files.length > 0 ? (
-        <div className="flex flex-wrap gap-1.5 border-t border-border bg-bg2 px-2 pt-2">
-          {files.map((pf) => (
-            <div
-              key={pf.id}
-              className="flex items-center gap-1 rounded border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-muted"
-            >
-              <span className="max-w-[140px] truncate">{pf.file.name}</span>
-              <span className="text-faint">{formatBytes(pf.file.size)}</span>
-              <button
-                type="button"
-                className="ml-0.5 text-faint hover:text-text"
-                onClick={() => removeFile(pf.id)}
-              >
-                <Icon name="close" size={10} />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="flex flex-none items-center gap-2 border-t border-border bg-bg2 p-2">
+      <div className="flex-none p-3">
         <input
           ref={fileRef}
           type="file"
@@ -262,48 +281,91 @@ export function ChatPanel() {
             if (fileRef.current) fileRef.current.value = '';
           }}
         />
-        <button
-          type="button"
-          className="flex h-9 w-9 flex-none items-center justify-center rounded-[var(--radius)] border border-border2 bg-bg text-faint transition-colors hover:text-text"
-          onClick={() => fileRef.current?.click()}
-          data-tip="Attach file"
-        >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="1.5">
-            <path d="M14 8.5l-5.5 5.5a3.5 3.5 0 0 1-5-5l6-6a2.5 2.5 0 0 1 3.5 3.5l-5.5 5.5a1 1 0 0 1-1.5-1.5L11 5.5" />
-          </svg>
-        </button>
-        <textarea
-          ref={inputRef}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
-          }}
-          rows={1}
-          placeholder="Tell the orchestrator what to do..."
-          className="min-h-9 max-h-[120px] flex-1 resize-none rounded-[var(--radius)] border border-border2 bg-bg px-3 py-2 text-[13px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent"
-        />
-        <button
-          type="button"
-          onClick={() => setPriority((p) => !p)}
+        <div
           className={cn(
-            'flex h-9 w-9 flex-none items-center justify-center rounded-[var(--radius)] border text-sm font-bold transition-colors',
-            priority
-              ? 'border-orange-500/60 bg-orange-500/15 text-orange-400'
-              : 'border-border2 bg-bg text-faint hover:text-text',
+            'flex flex-col gap-2 rounded-xl border bg-bg px-3 py-2.5 transition-colors',
+            dragOver ? 'border-accent' : 'border-border2 focus-within:border-accent',
           )}
-          data-tip="Priority message"
         >
-          !
-        </button>
-        <Button
-          variant="primary"
-          onClick={() => void submit()}
-          disabled={(!text.trim() && !files.length) || uploading}
-        >
-          <Icon name="steer" size={14} />
-          {uploading ? 'Uploading...' : 'Send'}
-        </Button>
+          {files.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5">
+              {files.map((pf) => (
+                <div
+                  key={pf.id}
+                  className="flex items-center gap-1 rounded-md border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-muted"
+                >
+                  <span className="max-w-[140px] truncate">{pf.file.name}</span>
+                  <span className="text-faint">{formatBytes(pf.file.size)}</span>
+                  <button
+                    type="button"
+                    className="ml-0.5 text-faint hover:text-text"
+                    onClick={() => removeFile(pf.id)}
+                  >
+                    <Icon name="close" size={10} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          <textarea
+            ref={inputRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
+            }}
+            rows={1}
+            placeholder="Message the orchestrator..."
+            className="max-h-[160px] min-h-6 w-full resize-none bg-transparent p-0 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint"
+          />
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-elev hover:text-text"
+                onClick={() => fileRef.current?.click()}
+                data-tip="Attach file"
+              >
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="1.5">
+                  <path d="M14 8.5l-5.5 5.5a3.5 3.5 0 0 1-5-5l6-6a2.5 2.5 0 0 1 3.5 3.5l-5.5 5.5a1 1 0 0 1-1.5-1.5L11 5.5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                onClick={() => setPriority((p) => !p)}
+                className={cn(
+                  'flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold transition-colors',
+                  priority
+                    ? 'bg-orange-500/15 text-orange-400'
+                    : 'text-faint hover:bg-elev hover:text-text',
+                )}
+                data-tip="Priority message"
+              >
+                !
+              </button>
+            </div>
+            <div className="flex items-center gap-2">
+              {uploading ? (
+                <span className="font-mono text-[10px] text-faint">Uploading...</span>
+              ) : null}
+              <button
+                type="button"
+                onClick={() => void submit()}
+                disabled={(!text.trim() && !files.length) || uploading}
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+                data-tip="Send"
+              >
+                <Icon name="steer" size={15} />
+              </button>
+            </div>
+          </div>
+        </div>
+        <div className="mt-1.5 px-1 font-mono text-[10px] text-faint">
+          <span className="text-muted">Enter</span> to send
+          <span className="mx-1 text-border2">·</span>
+          <span className="text-muted">Shift+Enter</span> for a new line
+          {priority ? <span className="ml-1 text-orange-400">· priority</span> : null}
+        </div>
       </div>
     </div>
   );
