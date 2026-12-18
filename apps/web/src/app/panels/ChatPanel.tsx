@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useChat, useRunEvents } from '@/features/hooks';
+import { useChat, useFindings, useLoot, useRunEvents } from '@/features/hooks';
 import { useApi } from '@/lib/api';
 import { Empty } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
 import { Thinking } from '@/components/ui/Thinking';
-import type { ChatAttachment, EventMsg } from '@redcell/api-client';
+import type { ChatAttachment, EventMsg, Finding, LootItem } from '@redcell/api-client';
 
 interface PendingFile {
   file: File;
@@ -88,15 +88,129 @@ function formatStamp(ts: string): string {
     : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+function PlusMenu({
+  findings,
+  loot,
+  onUpload,
+  onInsert,
+  onClose,
+}: {
+  findings: Finding[];
+  loot: LootItem[];
+  onUpload: () => void;
+  onInsert: (ref: string) => void;
+  onClose: () => void;
+}) {
+  const [view, setView] = useState<'root' | 'finding' | 'loot'>('root');
+  const [q, setQ] = useState('');
+
+  const rows =
+    view === 'finding'
+      ? findings
+          .filter((f) => `${f.id} ${f.title} ${f.location}`.toLowerCase().includes(q.toLowerCase()))
+          .map((f) => ({ key: f.id, label: f.title, meta: `${f.id} · ${f.severity}`, ref: `[finding ${f.id}: ${f.title}]` }))
+      : view === 'loot'
+        ? loot
+            .filter((l) => `${l.kind} ${l.label} ${l.value}`.toLowerCase().includes(q.toLowerCase()))
+            .map((l) => ({ key: l.id, label: l.label, meta: l.kind, ref: `[loot ${l.kind}: ${l.label}]` }))
+        : [];
+
+  return (
+    <>
+      <button
+        type="button"
+        aria-label="Close menu"
+        className="fixed inset-0 z-10 cursor-default"
+        onClick={onClose}
+      />
+      <div className="absolute bottom-full left-0 z-20 mb-2 w-72 overflow-hidden rounded-xl border border-border2 bg-panel shadow-lg">
+        {view === 'root' ? (
+          <div className="py-1">
+            <button
+              type="button"
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
+              onClick={() => { onUpload(); onClose(); }}
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4 text-muted" strokeWidth="1.5">
+                <path d="M8 10.5V3M4.5 6L8 2.5 11.5 6M3 12.5h10" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              Upload a file
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
+              onClick={() => { setView('finding'); setQ(''); }}
+            >
+              <span className="flex items-center gap-2.5">
+                <Icon name="findings" size={16} />
+                Reference a finding
+              </span>
+              <span className="font-mono text-[10px] text-faint">{findings.length}</span>
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
+              onClick={() => { setView('loot'); setQ(''); }}
+            >
+              <span className="flex items-center gap-2.5">
+                <Icon name="loot" size={16} />
+                Reference loot
+              </span>
+              <span className="font-mono text-[10px] text-faint">{loot.length}</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col">
+            <button
+              type="button"
+              className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-text"
+              onClick={() => setView('root')}
+            >
+              <span aria-hidden>‹</span> {view === 'finding' ? 'Findings' : 'Loot'}
+            </button>
+            <input
+              autoFocus
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search..."
+              className="border-b border-border bg-transparent px-3 py-2 text-[12px] text-text outline-none placeholder:text-faint"
+            />
+            <div className="max-h-56 overflow-auto py-1">
+              {rows.length === 0 ? (
+                <div className="px-3 py-3 text-center text-[12px] text-faint">Nothing here yet.</div>
+              ) : (
+                rows.map((r) => (
+                  <button
+                    type="button"
+                    key={r.key}
+                    className="flex w-full flex-col gap-0.5 px-3 py-1.5 text-left hover:bg-elev"
+                    onClick={() => { onInsert(r.ref); onClose(); }}
+                  >
+                    <span className="truncate text-[12px] text-text">{r.label}</span>
+                    <span className="font-mono text-[10px] text-faint">{r.meta}</span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+    </>
+  );
+}
+
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
   const { messages, send } = useChat(runId);
   const events = useRunEvents(runId, 12);
+  const { data: findings } = useFindings(sessionId);
+  const { data: loot } = useLoot(sessionId);
   const api = useApi();
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
   const [priority, setPriority] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -207,6 +321,11 @@ export function ChatPanel() {
   };
 
   const answeredBefore = (idx: number) => messages.slice(idx + 1).some((m) => m.role === 'operator');
+
+  const insertRef = (ref: string) => {
+    setText((t) => (t && !t.endsWith(' ') ? `${t} ${ref} ` : `${t}${ref} `));
+    inputRef.current?.focus();
+  };
 
   return (
     <div
@@ -343,7 +462,11 @@ export function ChatPanel() {
         <div
           className={cn(
             'rounded-2xl border bg-bg px-2 py-1.5 shadow-sm transition-colors',
-            dragOver ? 'border-accent' : 'border-border2 focus-within:border-accent',
+            priority
+              ? 'border-orange-500'
+              : dragOver
+                ? 'border-accent'
+                : 'border-border2 focus-within:border-accent',
           )}
         >
           {files.length > 0 ? (
@@ -368,15 +491,30 @@ export function ChatPanel() {
             </div>
           ) : null}
           <div className="flex items-end gap-1.5">
-            <button
-              type="button"
-              aria-label="Attach files"
-              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-muted transition-colors hover:bg-elev hover:text-text"
-              onClick={() => fileRef.current?.click()}
-              data-tip="Attach files"
-            >
-              <Icon name="plus" size={16} />
-            </button>
+            <div className="relative flex-none">
+              <button
+                type="button"
+                aria-label="Add context"
+                aria-expanded={menuOpen}
+                className={cn(
+                  'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+                  menuOpen ? 'bg-elev text-text' : 'text-muted hover:bg-elev hover:text-text',
+                )}
+                onClick={() => setMenuOpen((o) => !o)}
+                data-tip="Add context"
+              >
+                <Icon name="plus" size={16} />
+              </button>
+              {menuOpen ? (
+                <PlusMenu
+                  findings={findings ?? []}
+                  loot={loot ?? []}
+                  onUpload={() => fileRef.current?.click()}
+                  onInsert={insertRef}
+                  onClose={() => setMenuOpen(false)}
+                />
+              ) : null}
+            </div>
             <textarea
               ref={inputRef}
               value={text}
@@ -417,9 +555,6 @@ export function ChatPanel() {
             </button>
           </div>
         </div>
-        {priority ? (
-          <div className="mt-1.5 px-1 font-mono text-[10px] text-orange-400">priority</div>
-        ) : null}
         </div>
       </div>
     </div>
