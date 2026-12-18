@@ -1,0 +1,67 @@
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ProxyEntry } from '@redcell/api-client';
+
+const h = vi.hoisted(() => {
+  const ui = { activeSessionId: 'ses-1' };
+  const entry = (id: string, method: string, url: string): ProxyEntry => ({
+    id, method, url, status: 200, length: '120', ts: '2026-12-01T09:00:00Z',
+  });
+  const api = {
+    proxy: {
+      history: async () => [
+        entry('1', 'GET', 'http://localhost:8081/rest/products'),
+        entry('2', 'POST', 'http://localhost:8081/rest/user/login'),
+        entry('3', 'OPTIONS', 'http://localhost:8081/rest/user/whoami'),
+      ],
+    },
+    findings: { list: async () => [] },
+  };
+  return { ui, api };
+});
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+vi.mock('@/store/ui', () => ({
+  useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
+}));
+
+import { ProxyPanel } from './ProxyPanel';
+
+function renderPanel() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <ProxyPanel />
+    </QueryClientProvider>,
+  );
+}
+
+function pickMethod(label: string) {
+  fireEvent.click(screen.getByText(/^(All methods|GET|POST|PUT|PATCH|DELETE|Other)$/, { selector: 'span' }));
+  fireEvent.click(within(screen.getByRole('listbox')).getByText(label));
+}
+
+describe('ProxyPanel filters', () => {
+  it('filters by method', async () => {
+    renderPanel();
+    await screen.findByText('http://localhost:8081/rest/products');
+    pickMethod('POST');
+    expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
+    expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
+    pickMethod('Other');
+    expect(screen.getByText('http://localhost:8081/rest/user/whoami')).toBeInTheDocument();
+    expect(screen.queryByText('http://localhost:8081/rest/user/login')).not.toBeInTheDocument();
+  });
+
+  it('filters by url text and shows an empty state when nothing matches', async () => {
+    renderPanel();
+    await screen.findByText('http://localhost:8081/rest/products');
+    const input = screen.getByLabelText('Filter by URL');
+    fireEvent.change(input, { target: { value: 'user' } });
+    expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
+    expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'nothing-here' } });
+    expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
+  });
+});
