@@ -58,12 +58,12 @@ Models are pluggable through LiteLLM, so you can point it at OpenAI, Anthropic, 
 
 <table>
   <tr>
-    <td width="50%"><img src="images/chat.png" alt="The operator chat: steer the orchestrator in a Codex/Claude-style thread with a live status of what the agent is doing."><br><sub><b>Operator chat</b> — steer the orchestrator; it answers and shows what it is doing right now.</sub></td>
-    <td width="50%"><img src="images/overview.png" alt="Overview dashboard: active sessions, open findings by severity, a cumulative findings chart, and recent sessions."><br><sub><b>Overview</b> — sessions, findings by severity, and the cumulative discovery trend.</sub></td>
+    <td width="50%"><img src="images/chat.png" alt="The operator chat: steer the orchestrator in a Codex/Claude-style thread with a live status of what the agent is doing."><br><sub><b>Operator chat</b>: steer the orchestrator; it answers and shows what it is doing right now.</sub></td>
+    <td width="50%"><img src="images/overview.png" alt="Overview dashboard: active sessions, open findings by severity, a cumulative findings chart, and recent sessions."><br><sub><b>Overview</b>: sessions, findings by severity, and the cumulative discovery trend.</sub></td>
   </tr>
   <tr>
-    <td width="50%"><img src="images/findings.png" alt="Findings triage grouped by severity with CVSS and a detail panel showing the validated CWE citation."><br><sub><b>Findings</b> — triage by severity with CVSS and validated CWE citations.</sub></td>
-    <td width="50%"><img src="images/reports.png" alt="Report view with a live executive-summary preview and findings by priority."><br><sub><b>Reports</b> — generate a PDF/JSON/SARIF write-up with a live preview.</sub></td>
+    <td width="50%"><img src="images/findings.png" alt="Findings triage grouped by severity with CVSS and a detail panel showing the validated CWE citation."><br><sub><b>Findings</b>: triage by severity with CVSS and validated CWE citations.</sub></td>
+    <td width="50%"><img src="images/reports.png" alt="Report view with a live executive-summary preview and findings by priority."><br><sub><b>Reports</b>: generate a PDF/JSON/SARIF write-up with a live preview.</sub></td>
   </tr>
 </table>
 
