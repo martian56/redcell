@@ -50,10 +50,12 @@ class LlmClient:
             kw["api_base"] = self.cfg.api_base
         elif self.cfg.provider == "ollama":
             kw["api_base"] = "http://localhost:11434"
-        if self.cfg.reasoning_effort and self.cfg.provider in ("openai", "anthropic"):
+        if self.cfg.reasoning_effort and self.cfg.provider in ("openai", "anthropic", "openrouter"):
             kw["reasoning_effort"] = self.cfg.reasoning_effort
         kw["num_retries"] = settings.llm_num_retries
         kw["timeout"] = settings.llm_timeout_seconds
+        # Unsupported params (e.g. reasoning on a non-reasoning model) are dropped, not errored.
+        kw["drop_params"] = True
         return kw
 
     async def complete(
@@ -68,12 +70,18 @@ class LlmClient:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = tool_choice
-        # Ask OpenRouter to report the actual charge in usage.cost.
+        # Ask OpenRouter to report the actual charge in usage.cost, and to return reasoning traces.
         if self.cfg.provider == "openrouter":
-            kwargs.setdefault("extra_body", {})["usage"] = {"include": True}
+            eb = kwargs.setdefault("extra_body", {})
+            eb["usage"] = {"include": True}
+            if self.cfg.reasoning_effort:
+                eb["reasoning"] = {"effort": self.cfg.reasoning_effort}
         resp = await litellm.acompletion(model=self._model(), messages=messages, **kwargs)
         choice = resp["choices"][0]["message"]
         out: dict[str, Any] = {"role": "assistant", "content": choice.get("content") or ""}
+        reasoning = _reasoning(choice)
+        if reasoning:
+            out["reasoning"] = reasoning
         tcs = choice.get("tool_calls") or []
         if tcs:
             out["tool_calls"] = [
@@ -102,6 +110,16 @@ class LlmClient:
             pass
         # 3. Our fallback table for the catalog models.
         return estimate_cost(self.cfg.model, prompt_tokens, completion_tokens, self.cfg.provider)
+
+
+def _reasoning(choice: Any) -> str:
+    """The model's reasoning trace, when the provider returns one. LiteLLM normalizes it to
+    reasoning_content; some providers use reasoning. Returns '' when absent."""
+    for name in ("reasoning_content", "reasoning"):
+        val = _field(choice, name)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
 
 
 def _usage_obj(resp: Any) -> Any:

@@ -10,7 +10,12 @@ const TAG: Record<EventType, { label: string; color: string }> = {
   net: { label: 'NET', color: 'var(--color-live)' },
   steer: { label: 'STEER', color: 'var(--color-med)' },
   error: { label: 'ERR', color: 'var(--color-crit)' },
+  thought: { label: 'THINK', color: 'var(--color-info)' },
 };
+
+function tagFor(type: EventType) {
+  return TAG[type] ?? { label: String(type).toUpperCase().slice(0, 5), color: 'var(--color-muted)' };
+}
 
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
@@ -22,7 +27,8 @@ export function LiveFeedPanel() {
   return (
     <div className="h-full overflow-auto">
       {events.map((e) => {
-        const t = TAG[e.type];
+        const t = tagFor(e.type);
+        const isThought = e.type === 'thought';
         return (
           <div
             key={e.id}
@@ -37,7 +43,7 @@ export function LiveFeedPanel() {
               >
                 {t.label}
               </span>
-              {e.text}
+              <span className={isThought ? 'italic text-muted' : undefined}>{e.text}</span>
             </span>
           </div>
         );
