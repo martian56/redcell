@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
+import time
 from typing import Any, TypedDict
 
 from .. import steer
@@ -153,6 +154,7 @@ class LiveRunner(
         return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
 
     async def run(self) -> None:
+        started = time.monotonic()
         await self._load()
         if self._browser is not None:
             self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
@@ -211,6 +213,7 @@ class LiveRunner(
                     link=f"sessions/{self.session_id}",
                 )
         finally:
+            await self._book_elapsed(started)
             for t in self._listener_tasks:
                 t.cancel()
             for t in list(self._executor_tasks):
@@ -227,6 +230,16 @@ class LiveRunner(
                     pass
             if self.backend is not None:
                 await self.backend.close()
+
+    async def _book_elapsed(self, started: float) -> None:
+        elapsed = int(time.monotonic() - started)
+        if elapsed <= 0:
+            return
+        try:
+            async with session_scope() as s:
+                await runs_repo.set_meters(s, self.run_id, 0, 0.0, elapsed)
+        except Exception:
+            pass
 
     async def _load(self) -> None:
         server = server_secret = proxy_url = None
