@@ -47,6 +47,13 @@ def test_hosts_in_command_ignores_dotted_code_tokens():
     assert scope.hosts_in_command("response.text; curl evil.com") == ["evil.com"]
 
 
+def test_hosts_in_command_ignores_sqlite_attributes():
+    assert scope.hosts_in_command('python3 -c "import sqlite3; con.row_factory = sqlite3.Row"') == []
+    assert scope.hosts_in_command("cur.fetchone; cur.fetchall; con.commit") == []
+    assert scope.hosts_in_command("print(cur.rowcount, cur.lastrowid)") == []
+    assert scope.hosts_in_command("sqlite3.connect('x'); curl evil.com") == ["evil.com"]
+
+
 def _make_runner(scope_list, kind="network", llm_verdict="BLOCK"):
     r = LiveRunner(bus=Bus(settings.redis_url), run_id="x")
 
