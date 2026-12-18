@@ -64,6 +64,20 @@ MAX_CONCURRENT_EXECUTORS = 3
 
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
 
+# Tools the executor reaches for most; it is told which of these are present so it
+# calls them directly instead of spending steps discovering gaps or reimplementing
+# them. Order is the order they are listed back to the model.
+_PROBE_TOOLS = (
+    "nmap", "masscan", "smbclient", "smbmap", "enum4linux", "enum4linux-ng",
+    "netexec", "rpcclient", "ldapsearch", "redis-cli", "nuclei", "ffuf",
+    "gobuster", "feroxbuster", "sqlmap", "nikto", "hydra", "wpscan", "ss",
+)
+
+
+def _parse_tool_probe(output: str, candidates: tuple[str, ...]) -> list[str]:
+    present = {line.strip() for line in output.splitlines() if line.strip()}
+    return [t for t in candidates if t in present]
+
 _IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$")
 
 
@@ -143,6 +157,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         self._executor_tasks: set[asyncio.Task] = set()
         self._executor_reports: list[dict[str, Any]] = []
         self._output_seen: dict[str, str] = {}
+        self._tool_catalog: str | None = None
         self._nonce = secrets.token_hex(8)
         self.budget_tokens = 0
         self._budget_exhausted = False
@@ -165,6 +180,20 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
 
     def _over_budget(self, total_tokens: int) -> bool:
         return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
+
+    async def _available_tools(self) -> str:
+        """Probe the execution environment once for the common tools and cache the
+        result, so executors are told what is installed instead of discovering it."""
+        if self._tool_catalog is not None:
+            return self._tool_catalog
+        self._tool_catalog = ""
+        try:
+            probe = "for t in " + " ".join(_PROBE_TOOLS) + "; do command -v \"$t\" >/dev/null 2>&1 && echo \"$t\"; done"
+            res = await self._exec(probe)
+            self._tool_catalog = ", ".join(_parse_tool_probe(res.output or "", _PROBE_TOOLS))
+        except Exception:
+            self._tool_catalog = ""
+        return self._tool_catalog
 
     async def run(self) -> None:
         await self._load()
@@ -866,6 +895,15 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             {"role": "system", "content": exec_system},
             {"role": "system", "content": self._untrusted_directive()},
         ]
+        tools_present = await self._available_tools()
+        if tools_present:
+            messages.append({
+                "role": "system",
+                "content": (
+                    f"Installed tools in this environment: {tools_present}. Call them directly rather "
+                    "than reimplementing what they do; do not waste steps checking whether they exist."
+                ),
+            })
         context = await self._delegate_context()
         if context:
             messages.append({"role": "user", "content": context})
