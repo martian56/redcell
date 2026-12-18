@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from typing import Any
 
 from ...db import session_scope
@@ -12,8 +14,216 @@ from ...repositories import intel as intel_repo
 from ...repositories import loot as loot_repo
 from ...repositories import notifications as notifications_repo
 from ...repositories import proxy_entries as proxy_repo
+from ..scope import SHELLS, command_start, shell_c_script, shell_commands
 from .decisions import _current_decision
 from .support import resolve_cvss as _resolve_cvss
+
+MAX_REQUESTS_PER_COMMAND = 10
+
+_CURL_SHORT_ARG = frozenset("AbcCdDeEFHKmoPQrtTuUwxXyYz")
+_CURL_LONG_ARG = frozenset({
+    "url", "request", "data", "data-raw", "data-binary", "data-urlencode", "data-ascii", "json", "form",
+    "form-string", "header", "proxy-header", "user-agent", "referer", "cookie", "cookie-jar", "output", "proxy",
+    "preproxy", "user", "proxy-user", "write-out", "max-time", "connect-timeout", "retry", "retry-delay",
+    "retry-max-time", "resolve", "connect-to", "cacert", "capath", "cert", "key", "pass", "config", "upload-file",
+    "range", "dump-header", "interface", "limit-rate", "max-redirs", "output-dir", "socks4", "socks4a", "socks5",
+    "socks5-hostname", "noproxy", "oauth2-bearer", "pinnedpubkey", "unix-socket", "abstract-unix-socket",
+    "variable", "trace", "trace-ascii", "stderr", "speed-limit", "speed-time", "keepalive-time", "time-cond",
+    "telnet-option", "quote", "ftp-port", "local-port", "dns-servers", "aws-sigv4", "ciphers", "cert-type",
+    "key-type", "login-options", "mail-from", "mail-rcpt", "request-target", "tls-max", "expect100-timeout",
+    "happy-eyeballs-timeout-ms", "netrc-file", "proto", "proto-redir", "proto-default", "service-name", "url-query",
+})
+_WGET_SHORT_ARG = frozenset("oaeOiBtTwQPlARDXIU")
+_WGET_LONG_ARG = frozenset({
+    "output-document", "output-file", "append-output", "execute", "input-file", "base", "tries", "timeout", "wait",
+    "waitretry", "quota", "directory-prefix", "level", "accept", "reject", "domains", "exclude-domains",
+    "exclude-directories", "include-directories", "user-agent", "header", "post-data", "post-file", "body-data",
+    "body-file", "method", "referer", "user", "password", "http-user", "http-password", "load-cookies",
+    "save-cookies", "proxy-user", "proxy-password", "ca-certificate", "ca-directory", "certificate",
+    "certificate-type", "private-key", "private-key-type", "bind-address", "limit-rate", "dns-timeout",
+    "connect-timeout", "read-timeout", "config", "restrict-file-names", "local-encoding", "remote-encoding",
+    "default-page", "secure-protocol", "report-speed", "progress",
+})
+_FALLBACK_RE = re.compile(r"(?:^|[\s;&|(`])(curl|wget)\s+([^;&|\n`)]*)", re.I)
+
+
+def _is_http(token: str) -> bool:
+    return token[:8].lower().startswith(("http://", "https://"))
+
+
+def _host_has_variable(url: str) -> bool:
+    authority = re.split(r"[/?#]", url.split("://", 1)[1], maxsplit=1)[0]
+    return not authority or "$" in authority or "`" in authority
+
+
+def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
+    url: str | None = None
+    method: str | None = None
+    data: list[str] = []
+    head = get = upload = positional = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if positional or not a.startswith("-") or a == "-":
+            if url is None and _is_http(a):
+                url = a
+            continue
+        if a == "--":
+            positional = True
+            continue
+        if a.startswith("--"):
+            name, eq, val = a[2:].partition("=")
+            name = name.lower()
+            if name in _CURL_LONG_ARG:
+                if not eq:
+                    val = args[i] if i < len(args) else ""
+                    i += 1
+                if name == "url":
+                    if url is None and _is_http(val):
+                        url = val
+                elif name == "request":
+                    method = val
+                elif name.startswith(("data", "form")) or name == "json":
+                    data.append(val)
+                elif name == "upload-file":
+                    upload = True
+            elif name == "head":
+                head = True
+            elif name == "get":
+                get = True
+            continue
+        for k, ch in enumerate(a[1:], start=1):
+            if ch in _CURL_SHORT_ARG:
+                val = a[k + 1:]
+                if not val:
+                    val = args[i] if i < len(args) else ""
+                    i += 1
+                if ch == "X":
+                    method = val
+                elif ch in "dF":
+                    data.append(val)
+                elif ch == "T":
+                    upload = True
+                break
+            if ch == "I":
+                head = True
+            elif ch == "G":
+                get = True
+    if url is None:
+        return None
+    if method:
+        verb = method.upper()
+    elif head:
+        verb = "HEAD"
+    elif get:
+        verb = "GET"
+    elif upload:
+        verb = "PUT"
+    else:
+        verb = "POST" if data else "GET"
+    body = "&".join(data) if data and not get else None
+    return verb, url, body
+
+
+def _parse_wget(args: list[str]) -> tuple[str, str, str | None] | None:
+    url: str | None = None
+    method: str | None = None
+    data: list[str] = []
+    spider = positional = False
+    i = 0
+    while i < len(args):
+        a = args[i]
+        i += 1
+        if positional or not a.startswith("-") or a == "-":
+            if url is None and _is_http(a):
+                url = a
+            continue
+        if a == "--":
+            positional = True
+            continue
+        if a.startswith("--"):
+            name, eq, val = a[2:].partition("=")
+            name = name.lower()
+            if name in _WGET_LONG_ARG:
+                if not eq:
+                    val = args[i] if i < len(args) else ""
+                    i += 1
+                if name == "method":
+                    method = val
+                elif name in ("post-data", "post-file", "body-data", "body-file"):
+                    data.append(val)
+                    if name.startswith("post") and not method:
+                        method = "POST"
+            elif name == "spider":
+                spider = True
+            continue
+        for k, ch in enumerate(a[1:], start=1):
+            if ch in _WGET_SHORT_ARG:
+                if not a[k + 1:]:
+                    i += 1
+                break
+    if url is None:
+        return None
+    verb = method.upper() if method else ("HEAD" if spider else "GET")
+    return verb, url, "&".join(data) if data else None
+
+
+_PARSERS = {"curl": _parse_curl, "wget": _parse_wget}
+
+
+def _add_request(found: list[dict[str, Any]], req: tuple[str, str, str | None] | None, nested: bool) -> None:
+    if req is None or len(found) >= MAX_REQUESTS_PER_COMMAND:
+        return
+    method, url, body = req
+    if not _is_http(url) or _host_has_variable(url):
+        return
+    found.append({"method": method, "url": url, "body": body, "nested": nested})
+
+
+def _collect_fallback(text: str, found: list[dict[str, Any]]) -> None:
+    for m in _FALLBACK_RE.finditer(text):
+        try:
+            args = shlex.split(m.group(2))
+        except ValueError:
+            args = [a.strip("'\"") for a in m.group(2).split()]
+        _add_request(found, _PARSERS[m.group(1).lower()](args), True)
+
+
+def _collect_requests(text: str, nested: bool, depth: int, found: list[dict[str, Any]]) -> None:
+    if depth > 4 or len(found) >= MAX_REQUESTS_PER_COMMAND:
+        return
+    try:
+        cmds, subs = shell_commands(text)
+    except ValueError:
+        _collect_fallback(text, found)
+        return
+    for sub in subs:
+        _collect_requests(sub, True, depth + 1, found)
+    for words, _redirs, _lead in cmds:
+        start = command_start(words)
+        if start >= len(words):
+            continue
+        name = words[start].rsplit("/", 1)[-1].lower()
+        if name in _PARSERS:
+            _add_request(found, _PARSERS[name](words[start + 1:]), nested)
+        elif name in SHELLS:
+            script = shell_c_script(words[start + 1:])
+            if script:
+                _collect_requests(script, nested, depth + 1, found)
+
+
+def http_requests(command: str) -> list[dict[str, Any]]:
+    found: list[dict[str, Any]] = []
+    _collect_requests(command or "", False, 0, found)
+    return found
+
+
+def _traffic_row(method: str, url: str, status: int, request_body: str | None, response_body: str | None,
+                 content_type: str | None) -> dict[str, Any]:
+    return {"method": method, "url": url, "status": status, "length": str(len(response_body or "")),
+            "request_body": request_body, "response_body": response_body, "content_type": content_type,
+            "response_status": status}
 
 
 class RecordingMixin:
@@ -84,45 +294,35 @@ class RecordingMixin:
         return {"id": fid, "recorded": True}
 
     async def _capture_traffic(self, tool_name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
-        url = ""
-        method = "GET"
-        req_body = None
-        resp_body = None
-        status_code = 0
-        content_type = None
-
+        rows: list[dict[str, Any]] = []
         if tool_name == "run_command":
-            cmd = args.get("command", "")
-            output = result.get("output", "") if isinstance(result, dict) else str(result)
-            if not any(kw in cmd.lower() for kw in ("curl", "wget", "http")):
-                return
-            url = cmd
-            resp_body = output[:4000] if output else None
-            method = "GET"
+            output = (result.get("output") or "") if isinstance(result, dict) else str(result)
+            requests = http_requests(args.get("command", ""))
+            top = [r for r in requests if not r["nested"]]
+            owner = top[0] if len(top) == 1 else None
+            for r in requests:
+                resp_body = output[:4000] if r is owner and output else None
+                rows.append(_traffic_row(r["method"], r["url"], 0, r["body"], resp_body, None))
         elif tool_name == "browser_open":
-            url = args.get("url", "")
+            status_code = 0
+            content_type = None
             resp_body = str(result.get("title", ""))[:2000] if isinstance(result, dict) else None
             if isinstance(result, dict):
                 status_code = result.get("status") if isinstance(result.get("status"), int) else 0
                 content_type = (result.get("headers") or {}).get("content-type")
+            rows.append(_traffic_row("GET", args.get("url", ""), status_code, None, resp_body, content_type))
         elif tool_name in ("nmap_scan", "nuclei_scan", "web_discover"):
-            url = args.get("target") or args.get("url") or ""
-            method = tool_name.upper()
             resp_body = json.dumps(result)[:4000] if isinstance(result, dict) else None
-        else:
-            return
-
-        if not url:
+            rows.append(_traffic_row(tool_name.upper(), args.get("target") or args.get("url") or "", 0, None,
+                                     resp_body, None))
+        rows = [row for row in rows if row["url"]]
+        if not rows:
             return
 
         try:
             async with session_scope() as s:
-                await proxy_repo.create_full(s, self.session_id, {
-                    "method": method, "url": url, "status": status_code,
-                    "length": str(len(resp_body or "")),
-                    "request_body": req_body, "response_body": resp_body,
-                    "content_type": content_type, "response_status": status_code,
-                })
+                for row in rows:
+                    await proxy_repo.create_full(s, self.session_id, row)
         except Exception:
             pass
 
