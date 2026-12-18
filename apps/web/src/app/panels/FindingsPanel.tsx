@@ -6,6 +6,7 @@ import { useApi } from '@/lib/api';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
+import { Icon } from '@/components/ui/Icon';
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -371,7 +372,7 @@ export function FindingsPanel() {
                           }}
                           className="rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint hover:bg-elev hover:text-text"
                         >
-                          Collapse ✕
+                          Collapse <Icon name="close" size={11} className="ml-1 inline" />
                         </button>
                       </div>
                       <FindingFilesSection sessionId={engId} findingId={f.id} />

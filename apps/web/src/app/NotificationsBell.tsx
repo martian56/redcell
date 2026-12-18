@@ -8,6 +8,7 @@ import {
   useNotifications,
 } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
+import { Icon } from '@/components/ui/Icon';
 
 const WIDTH = 320;
 
@@ -15,35 +16,23 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
   switch (kind) {
     case 'run_completed':
       return (
-        <svg viewBox="0 0 24 24">
-          <path d="M20 6L9 17l-5-5" />
-        </svg>
+        <Icon name="check" />
       );
     case 'run_failed':
       return (
-        <svg viewBox="0 0 24 24">
-          <path d="M12 8v5M12 16h.01M10.3 3.9 2.4 18a2 2 0 0 0 1.7 3h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
-        </svg>
+        <Icon name="alert" />
       );
     case 'finding':
       return (
-        <svg viewBox="0 0 24 24">
-          <path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z" />
-        </svg>
+        <Icon name="findings" />
       );
     case 'report_ready':
       return (
-        <svg viewBox="0 0 24 24">
-          <path d="M6 3h9l4 4v14H6z" />
-          <path d="M14 3v5h5" />
-        </svg>
+        <Icon name="reports" />
       );
     default:
       return (
-        <svg viewBox="0 0 24 24">
-          <rect x="3" y="4" width="18" height="7" rx="1.5" />
-          <rect x="3" y="13" width="18" height="7" rx="1.5" />
-        </svg>
+        <Icon name="servers" />
       );
   }
 }
@@ -133,9 +122,7 @@ export function NotificationsBell() {
         data-tip={unread ? `${unread} unread` : 'Notifications'}
         onClick={() => (open ? close() : place())}
       >
-        <svg viewBox="0 0 24 24">
-          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
-        </svg>
+        <Icon name="bell" />
         {unread > 0 ? <span className="ntf-dot" /> : null}
       </button>
       {open && pos

@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import { create } from 'zustand';
 import { cn } from '@/lib/cn';
+import { Icon } from '@/components/ui/Icon';
 
 export type Tone = 'default' | 'success' | 'error' | 'warning' | 'critical' | 'info';
 
@@ -117,9 +118,7 @@ export function Toaster() {
               onClick={() => dismiss(t.id)}
               className="absolute right-1.5 top-1.5 grid h-5 w-5 place-items-center rounded text-muted transition-colors hover:bg-[var(--color-border2)] hover:text-text"
             >
-              <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
-                <path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-              </svg>
+              <Icon name="close" size={10} />
             </button>
           </div>
         );

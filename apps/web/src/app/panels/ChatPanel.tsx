@@ -66,14 +66,9 @@ function CopyButton({ text }: { text: string }) {
       }}
     >
       {copied ? (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3.5 w-3.5 text-accent" strokeWidth="1.75">
-          <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
+        <Icon name="check" className="h-3.5 w-3.5 text-accent" />
       ) : (
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3.5 w-3.5" strokeWidth="1.5">
-          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-          <path d="M3.5 10.5A1.5 1.5 0 0 1 2.5 9V3.5A1.5 1.5 0 0 1 4 2h5a1.5 1.5 0 0 1 1.5 1.5" />
-        </svg>
+        <Icon name="copy" className="h-3.5 w-3.5" />
       )}
     </button>
   );
@@ -132,9 +127,7 @@ function PlusMenu({
               className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
               onClick={() => { onUpload(); onClose(); }}
             >
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4 text-muted" strokeWidth="1.5">
-                <path d="M8 10.5V3M4.5 6L8 2.5 11.5 6M3 12.5h10" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
+              <Icon name="upload" className="h-4 w-4 text-muted" />
               Upload a file
             </button>
             <button
@@ -167,7 +160,7 @@ function PlusMenu({
               className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-text"
               onClick={() => setView('root')}
             >
-              <span aria-hidden>‹</span> {view === 'finding' ? 'Findings' : 'Loot'}
+              <Icon name="chevronLeft" size={12} /> {view === 'finding' ? 'Findings' : 'Loot'}
             </button>
             <input
               autoFocus
@@ -392,10 +385,7 @@ export function ChatPanel() {
                               className="h-8 w-8 rounded object-cover"
                             />
                           ) : (
-                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3 w-3 flex-none opacity-50">
-                              <path d="M9 1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5L9 1z" />
-                              <path d="M9 1v4h4" />
-                            </svg>
+                            <Icon name="file" className="h-3 w-3 flex-none opacity-50" />
                           )}
                           <span className="max-w-[120px] truncate">{att.filename}</span>
                           <span className="text-faint">{formatBytes(att.size)}</span>

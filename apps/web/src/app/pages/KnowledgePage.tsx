@@ -11,6 +11,7 @@ import {
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
+import { Icon } from '@/components/ui/Icon';
 
 type Tab = 'engagements' | 'knowledge';
 
@@ -236,9 +237,7 @@ export function KnowledgePage() {
         </div>
         {tab === 'knowledge' && (
           <button type="button" className="btn pri sm" onClick={() => setAdding(true)}>
-            <svg viewBox="0 0 24 24" style={{ width: 14, height: 14 }}>
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <Icon name="plus" size={14} />
             Add entry
           </button>
         )}

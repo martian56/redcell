@@ -6,6 +6,7 @@ import { fileDownloadUrl } from '@/lib/api';
 import { sevVar, timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { FilterMenu } from './shared';
+import { Icon } from '@/components/ui/Icon';
 
 const ALL_FORMATS: ReportFormat[] = ['pdf', 'json', 'sarif'];
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
@@ -67,9 +68,7 @@ export function ReportsPage() {
             <h3>Reports</h3>
             <span className="cs">· {rows.length}</span>
             <button type="button" className="btn pri sm" style={{ marginLeft: 'auto' }} disabled={!sessionId || create.isPending} onClick={generate}>
-              <svg viewBox="0 0 24 24">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
+              <Icon name="plus" />
               Generate
             </button>
           </div>

@@ -14,6 +14,7 @@ import { MobileDrawer } from './MobileDrawer';
 import { NotificationsBell } from './NotificationsBell';
 import { PullToRefresh } from './PullToRefresh';
 import { SIDEBAR_GROUPS } from './nav';
+import { Icon } from '@/components/ui/Icon';
 
 function ActiveRunRow({ session, onClick }: { session: Session; onClick: () => void }) {
   return (
@@ -156,10 +157,7 @@ export function DashboardShell() {
           ) : null}
         </div>
         <button type="button" className="search" onClick={() => setPalette(true)}>
-          <svg viewBox="0 0 24 24">
-            <circle cx="11" cy="11" r="7" />
-            <path d="M20 20l-3-3" />
-          </svg>
+          <Icon name="search" />
           Search
           <span className="kbd">⌘K</span>
         </button>
@@ -201,9 +199,7 @@ export function DashboardShell() {
                 <div className="u">{me?.username ?? 'Account'}</div>
                 <div className="e">{me?.role ?? ''}</div>
               </div>
-              <svg className="caret" viewBox="0 0 24 24">
-                <path d="M8 15l4-4 4 4" />
-              </svg>
+              <Icon name="chevronUp" className="caret" />
             </button>
             <div className="menu up" role="menu" style={{ display: menu === 'user' ? 'block' : 'none', width: '100%' }}>
               <button
@@ -215,10 +211,7 @@ export function DashboardShell() {
                 }}
               >
                 Settings
-                <svg className="mi-ic" viewBox="0 0 24 24">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2" />
-                </svg>
+                <Icon name="settings" className="mi-ic" />
               </button>
               <button
                 type="button"
@@ -231,9 +224,7 @@ export function DashboardShell() {
                 Notifications
                 <span className="mi-right">
                   {notifUnread > 0 ? <span className="mi-count">{notifUnread}</span> : null}
-                  <svg viewBox="0 0 24 24">
-                    <path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0" />
-                  </svg>
+                  <Icon name="bell" />
                 </span>
               </button>
               <div className="menu-sep" />
@@ -243,9 +234,7 @@ export function DashboardShell() {
               <div className="menu-sep" />
               <button type="button" className="menu-item" onClick={onSignOut}>
                 Sign out
-                <svg className="mi-ic" viewBox="0 0 24 24">
-                  <path d="M15 4h3a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-3M10 17l5-5-5-5M15 12H3" />
-                </svg>
+                <Icon name="logout" className="mi-ic" />
               </button>
             </div>
           </span>
@@ -262,10 +251,7 @@ export function DashboardShell() {
             data-tip={collapsed ? 'Show sidebar' : 'Hide sidebar'}
             aria-label={collapsed ? 'Show sidebar' : 'Hide sidebar'}
           >
-            <svg viewBox="0 0 24 24">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M9 4v16" />
-            </svg>
+            <Icon name="sidebar" />
           </button>
           {consoleId ? (
             <ConsoleHeader sessionId={consoleId} />
@@ -276,9 +262,7 @@ export function DashboardShell() {
               <div className="grow" />
               {showNew && (
                 <button type="button" className="btn pri" onClick={() => navigate('/sessions/new')}>
-                  <svg viewBox="0 0 24 24">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
+                  <Icon name="plus" />
                   <span className="btn-lbl">New session</span>
                 </button>
               )}
@@ -291,15 +275,10 @@ export function DashboardShell() {
             data-tip="Search"
             aria-label="Search"
           >
-            <svg viewBox="0 0 24 24">
-              <circle cx="11" cy="11" r="7" />
-              <path d="M20 20l-3-3" />
-            </svg>
+            <Icon name="search" />
           </button>
           <button type="button" className="iconbtn" onClick={flipTheme} data-tip="Toggle theme" aria-label="Toggle theme">
-            <svg viewBox="0 0 24 24">
-              <path d="M12 3v2M12 19v2M5 5l1.5 1.5M17.5 17.5L19 19M3 12h2M19 12h2M5 19l1.5-1.5M17.5 6.5L19 5M12 8a4 4 0 100 8 4 4 0 000-8z" />
-            </svg>
+            <Icon name="theme" />
           </button>
         </header>
         {consoleId ? (

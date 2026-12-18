@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import { cn } from '@/lib/cn';
+import { Icon } from '@/components/ui/Icon';
 
 export function MessageComposer({
   value,
@@ -68,9 +69,7 @@ export function MessageComposer({
           className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent text-accent-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
           data-tip="Send"
         >
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="2">
-            <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
+          <Icon name="arrowUp" className="h-4 w-4" />
         </button>
       </div>
     </div>

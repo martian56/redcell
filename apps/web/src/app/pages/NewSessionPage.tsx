@@ -14,6 +14,7 @@ import { Thinking } from '@/components/ui/Thinking';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
 import type { InterceptionMode, NoiseProfile, SessionKind } from '@redcell/api-client';
+import { Icon } from '@/components/ui/Icon';
 
 type Msg = { id: string; role: 'operator' | 'assistant'; text: string };
 type Draft = {
@@ -343,7 +344,7 @@ export function NewSessionPage() {
                     data-tip="Remove host"
                     onClick={() => patch({ extraServers: draft.extraServers.filter((_, j) => j !== i) })}
                   >
-                    ✕
+                    <Icon name="close" size={12} />
                   </button>
                 </div>
               ))}
@@ -436,9 +437,7 @@ export function NewSessionPage() {
                   </div>
                 ))}
                 <label className="btn ghost" style={{ borderStyle: 'dashed', borderColor: 'var(--line)', justifyContent: 'center', cursor: 'pointer' }}>
-                  <svg viewBox="0 0 24 24">
-                    <path d="M12 5v14M5 12h14" />
-                  </svg>
+                  <Icon name="plus" />
                   Add files
                   <input
                     type="file"

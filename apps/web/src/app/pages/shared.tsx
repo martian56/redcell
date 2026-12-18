@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
 import { useDeleteSession, useUpdateSession } from '@/features/hooks';
+import { Icon } from '@/components/ui/Icon';
 
 export function onActivate(fn: () => void) {
   return (e: KeyboardEvent) => {
@@ -120,17 +121,13 @@ export function FilterMenu({
     <span className="menu-wrap" ref={ref}>
       <button type="button" className="chip" onClick={() => setOpen((v) => !v)}>
         {icon && (
-          <svg viewBox="0 0 24 24">
-            <path d="M4 6h16M7 12h10M10 18h4" />
-          </svg>
+          <Icon name="filter" />
         )}
         <span>
           {prefix}
           {active?.label ?? 'All'}
         </span>
-        <svg className="caret" viewBox="0 0 24 24">
-          <path d="M8 10l4 4 4-4" />
-        </svg>
+        <Icon name="chevronDown" className="caret" />
       </button>
       <div className="menu" style={{ display: open ? 'block' : 'none' }}>
         {options.map((o) => (
@@ -143,7 +140,7 @@ export function FilterMenu({
             }}
           >
             {o.label}
-            <span className="ck">✓</span>
+            <span className="ck"><Icon name="check" size={13} /></span>
           </button>
         ))}
       </div>
