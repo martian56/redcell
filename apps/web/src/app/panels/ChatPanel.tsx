@@ -218,10 +218,11 @@ export function ChatPanel() {
       <div
         ref={scroller}
         className={cn(
-          'flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-4',
+          'min-h-0 flex-1 overflow-auto px-4 py-6',
           dragOver && 'ring-2 ring-inset ring-accent/40',
         )}
       >
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
         {messages.length === 0 && !pending ? (
           <Empty>Steer the run. Tell the orchestrator to focus, exploit, escalate, or explain.</Empty>
         ) : (
@@ -323,9 +324,11 @@ export function ChatPanel() {
           })
         )}
         {status ? <Thinking label={status.label} detail={status.detail} /> : null}
+        </div>
       </div>
 
-      <div className="flex-none p-3">
+      <div className="flex-none px-4 pb-4 pt-1">
+        <div className="mx-auto w-full max-w-3xl">
         <input
           ref={fileRef}
           type="file"
@@ -339,7 +342,7 @@ export function ChatPanel() {
         />
         <div
           className={cn(
-            'flex flex-col gap-2 rounded-xl border bg-bg px-3 py-2.5 transition-colors',
+            'flex flex-col gap-2 rounded-2xl border bg-bg px-3.5 py-3 shadow-sm transition-colors',
             dragOver ? 'border-accent' : 'border-border2 focus-within:border-accent',
           )}
         >
@@ -424,6 +427,7 @@ export function ChatPanel() {
           <span className="mx-1 text-border2">·</span>
           <span className="text-muted">Shift+Enter</span> for a new line
           {priority ? <span className="ml-1 text-orange-400">· priority</span> : null}
+        </div>
         </div>
       </div>
     </div>
