@@ -176,6 +176,7 @@ export interface Finding {
   retestStatus?: RetestStatus | null;
   retestAt?: ISODate | null;
   retestEvidence?: string | null;
+  decisionId?: string | null;
   createdAt: ISODate;
 }
 
@@ -283,6 +284,24 @@ export interface EventMsg {
   source: string;
   type: EventType;
   text: string;
+}
+
+export type DecisionOutcome = 'pending' | 'ok' | 'error' | 'blocked' | 'interrupted';
+
+export interface Decision {
+  id: ID;
+  runId: ID;
+  sessionId: ID;
+  parentId?: ID | null;
+  agent: string;
+  intent: string;
+  tool: string;
+  args: string;
+  resultSummary: string;
+  outcome: DecisionOutcome;
+  rationale: string;
+  tokens: number;
+  ts: ISODate;
 }
 
 /** Search, pagination, and filter controls accepted by list endpoints. */

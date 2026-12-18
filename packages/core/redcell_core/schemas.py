@@ -179,6 +179,7 @@ class Finding(Camel):
     retest_status: str | None = None
     retest_at: str | None = None
     retest_evidence: str | None = None
+    decision_id: str | None = None
     created_at: str
 
 
@@ -299,6 +300,22 @@ class EventMsg(Camel):
     source: str
     type: str
     text: str
+
+
+class Decision(Camel):
+    id: str
+    run_id: str
+    session_id: str
+    parent_id: str | None = None
+    agent: str
+    intent: str = ""
+    tool: str
+    args: str = ""
+    result_summary: str = ""
+    outcome: str = "pending"
+    rationale: str = ""
+    tokens: int = 0
+    ts: str
 
 
 class ChatAttachment(Camel):

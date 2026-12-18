@@ -88,6 +88,9 @@ def test_api_smoke():
         ig = c.get(f"/api/v1/sessions/{sid}/intel")
         check("intel", ig.status_code == 200 and ig.json() == {"entities": [], "relations": []})
 
+        dr = c.get(f"/api/v1/runs/{rid}/decisions")
+        check("run-decisions", dr.status_code == 200 and isinstance(dr.json(), list))
+        check("run-decisions-404", c.get("/api/v1/runs/nope/decisions").status_code == 404)
         check("chat-history", c.get(f"/api/v1/runs/{rid}/chat").json() == [])
         r = c.post(f"/api/v1/runs/{rid}/chat", json={"text": "focus on auth"})
         check("chat-send", r.status_code == 200 and r.json()["role"] == "operator")

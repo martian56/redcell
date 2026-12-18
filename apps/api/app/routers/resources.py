@@ -19,6 +19,7 @@ from redcell_core.logs import get_logger
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import coverage as coverage_repo
+from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
@@ -44,6 +45,7 @@ from redcell_core.schemas import (
     CoverageStats,
     CreateRunInput,
     CreateSessionInput,
+    Decision,
     EventMsg,
     EvidenceEntry,
     Finding,
@@ -541,6 +543,14 @@ async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = De
     rows = await events_repo.list_for_run(s, rid, source=source, type=type,
                                           q=p.q, limit=p.limit, offset=p.offset)
     return [EventMsg.model_validate(e) for e in rows]
+
+
+@router.get("/runs/{rid}/decisions", response_model=list[Decision])
+async def run_decisions(rid: str, s: AsyncSession = Depends(db),
+                        p: ListParams = Depends(list_params)) -> list[Decision]:
+    await _get_run(s, rid)
+    rows = await decisions_repo.list_for_run(s, rid, limit=p.limit, offset=p.offset)
+    return [Decision.model_validate(d) for d in rows]
 
 
 @router.post("/runs/{rid}/chat", response_model=ChatMessage)

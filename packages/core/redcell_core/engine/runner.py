@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextvars
 import hashlib
 import json
 import re
@@ -21,6 +22,7 @@ from ..logs import get_logger
 from ..repositories import agents as agents_repo
 from ..repositories import chat as chat_repo
 from ..repositories import coverage as coverage_repo
+from ..repositories import decisions as decisions_repo
 from ..repositories import events as events_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
@@ -120,6 +122,64 @@ def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> s
     first_line = command.strip().splitlines()[0] if command.strip() else command
     seen[digest] = first_line[:80]
     return out
+
+
+_current_decision: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "redcell_current_decision", default=None)
+
+_DECISION_ARGS_MAX = 2000
+_DECISION_SUMMARY_MAX = 500
+_UNTRUSTED_FRAME_RE = re.compile(r"^\[REDCELL:/?UNTRUSTED [^\]]*\]$")
+_TRUNCATED_ERROR_RE = re.compile(r'^\{\s*"error"\s*:\s*"(?P<msg>[^"]*)')
+_BLOCK_PREFIXES = ("blocked", "command targets out-of-scope host")
+_BLOCK_ERROR_MARKERS = ("is out of scope", "denied by interception rule")
+
+
+def _decision_text(result: Any) -> str:
+    if isinstance(result, str):
+        text = result
+    else:
+        try:
+            text = json.dumps(result, default=str)
+        except Exception:
+            text = str(result)
+    kept = [line for line in text.splitlines() if not _UNTRUSTED_FRAME_RE.match(line.strip())]
+    return "\n".join(kept).strip()
+
+
+def _decision_summary(result: Any) -> str:
+    return _decision_text(result)[:_DECISION_SUMMARY_MAX]
+
+
+def _is_block_text(text: str, *, error: bool = False) -> bool:
+    low = text.strip().lower()
+    if low.startswith(_BLOCK_PREFIXES):
+        return True
+    return error and any(m in low for m in _BLOCK_ERROR_MARKERS)
+
+
+def _decision_outcome(result: Any) -> str:
+    if isinstance(result, dict):
+        if result.get("blocked"):
+            return "blocked"
+        if result.get("interrupted"):
+            return "interrupted"
+        if result.get("error"):
+            return "blocked" if _is_block_text(str(result["error"]), error=True) else "error"
+        return "ok"
+    text = _decision_text(result)
+    if _is_block_text(text):
+        return "blocked"
+    if text.startswith("{"):
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            parsed = None
+        if isinstance(parsed, dict):
+            return _decision_outcome(parsed)
+        if (m := _TRUNCATED_ERROR_RE.match(text)):
+            return _decision_outcome({"error": m.group("msg") or "error"})
+    return "ok"
 
 
 class _State(TypedDict, total=False):
@@ -597,10 +657,24 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             return {**state, "messages": state["messages"] + [nudge]}
         messages = state["messages"]
         done = False
-        for call in msg["tool_calls"]:
+        thought = str(msg.get("content") or "").strip()
+        for idx, call in enumerate(msg["tool_calls"]):
             name = call["name"]
             args = _parse_args(call["arguments"])
-            result = await self._dispatch(name, args)
+            dec_id = await self._decision_open(
+                "orchestrator", name, args,
+                rationale=thought or str(args.get("rationale") or "").strip(),
+                tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
+            )
+            token = _current_decision.set(dec_id)
+            try:
+                result = await self._dispatch(name, args)
+            except Exception as exc:
+                await self._decision_close(dec_id, {"error": str(exc)})
+                raise
+            finally:
+                _current_decision.reset(token)
+            await self._decision_close(dec_id, result)
             content = json.dumps(result)
             if name in _UNTRUSTED_ORCH_TOOLS:
                 content = self._wrap_untrusted(content)
@@ -892,6 +966,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         return {"executor_reports": reports} if reports else {"note": "no executor reports pending"}
 
     async def _delegate(self, agent_name: str, objective: str) -> dict[str, Any]:
+        parent_decision = _current_decision.get()
         async with session_scope() as s:
             agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
                                               "status": "running", "parent_id": self.orch_id,
@@ -943,117 +1018,147 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     report = {"summary": msg["content"][:600]}
                 break
             stop = False
-            for call in tool_calls:
+            thought = str(msg.get("content") or "").strip()
+            for idx, call in enumerate(tool_calls):
                 cname = call["name"]
                 cargs = _parse_args(call["arguments"])
-                if cname == "run_command":
-                    cmd = cargs.get("command", "")
-                    if scope.is_destructive(cmd):
-                        await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
+                dec_id = await self._decision_open(
+                    agent_name, cname, cargs, intent=objective,
+                    rationale=str(cargs.get("rationale") or "").strip() or thought,
+                    parent_id=parent_decision,
+                    tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
+                )
+                dec_token = _current_decision.set(dec_id)
+                mark = len(messages)
+                step_result: Any = None
+                step_outcome: str | None = None
+                try:
+                    if cname == "run_command":
+                        cmd = cargs.get("command", "")
+                        if scope.is_destructive(cmd):
+                            await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": "blocked: the scope guardrail refused a destructive command"})
+                            continue
+                        if (blk := await self._command_scope_block(cmd)):
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": blk["error"]})
+                            continue
+                        cmd_hosts = scope.hosts_in_command(cmd)
+                        for h in cmd_hosts[:1]:
+                            await self._governor_acquire(h, source=agent_name)
+                        calls += 1
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=cmd[:80], calls=calls)
+                        rationale = str(cargs.get("rationale") or "").strip()
+                        if rationale:
+                            await self._event(agent_name, "thought", rationale)
+                        await self._event(agent_name, "tool", f"$ {cmd}")
+                        res = await self._exec(cmd, on_output=lambda line: self._shell_out(shell_id, line))
+                        outputs.append(f"$ {cmd}\n{res.output}")
+                        for h in cmd_hosts[:1]:
+                            self._governor_check_backoff(h, res.output or "")
+                        tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": "blocked: the scope guardrail refused a destructive command"})
-                        continue
-                    if (blk := await self._command_scope_block(cmd)):
+                                         "content": self._wrap_untrusted(tool_content[:4000])})
+                        if res.exit_code == 0:
+                            await self._record_coverage_for_command(cmd)
+                        await self._capture_traffic("run_command", cargs, {"output": res.output})
+                        if self._was_interrupted(res):
+                            interrupted = True
+                            break
+                    elif cname == "report":
+                        report = cargs
+                        fnd = cargs.get("finding")
+                        if fnd:
+                            await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
+                            if fnd.get("title"):
+                                findings_here.append(fnd["title"])
+                        stop = True
+                    elif cname.startswith("browser_"):
+                        calls += 1
+                        label = (cargs.get("url") or cargs.get("selector") or "").strip()
+                        if cname == "browser_open" and cargs.get("url"):
+                            await self._governor_acquire(cargs["url"], source=agent_name)
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
+                        await self._event(agent_name, "tool", f"[browser] {cname} {label}".strip())
+                        res = await self._dispatch_browser(cname, cargs)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": blk["error"]})
-                        continue
-                    cmd_hosts = scope.hosts_in_command(cmd)
-                    for h in cmd_hosts[:1]:
-                        await self._governor_acquire(h, source=agent_name)
-                    calls += 1
-                    async with session_scope() as s:
-                        await agents_repo.update(s, agent_id, action=cmd[:80], calls=calls)
-                    rationale = str(cargs.get("rationale") or "").strip()
-                    if rationale:
-                        await self._event(agent_name, "thought", rationale)
-                    await self._event(agent_name, "tool", f"$ {cmd}")
-                    res = await self._exec(cmd, on_output=lambda line: self._shell_out(shell_id, line))
-                    outputs.append(f"$ {cmd}\n{res.output}")
-                    for h in cmd_hosts[:1]:
-                        self._governor_check_backoff(h, res.output or "")
-                    tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": self._wrap_untrusted(tool_content[:4000])})
-                    if res.exit_code == 0:
-                        await self._record_coverage_for_command(cmd)
-                    await self._capture_traffic("run_command", cargs, {"output": res.output})
-                    if self._was_interrupted(res):
-                        interrupted = True
-                        break
-                elif cname == "report":
-                    report = cargs
-                    fnd = cargs.get("finding")
-                    if fnd:
-                        await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
-                        if fnd.get("title"):
-                            findings_here.append(fnd["title"])
-                    stop = True
-                elif cname.startswith("browser_"):
-                    calls += 1
-                    label = (cargs.get("url") or cargs.get("selector") or "").strip()
-                    if cname == "browser_open" and cargs.get("url"):
-                        await self._governor_acquire(cargs["url"], source=agent_name)
-                    async with session_scope() as s:
-                        await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
-                    await self._event(agent_name, "tool", f"[browser] {cname} {label}".strip())
-                    res = await self._dispatch_browser(cname, cargs)
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": self._wrap_untrusted(json.dumps(res)[:2000])})
-                    if cname == "browser_open" and res.get("ok"):
-                        await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
-                    if cname == "browser_open":
-                        await self._capture_traffic("browser_open", cargs, res)
-                elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run",
-                               "scan_secrets", "osint_subdomains"):
-                    calls += 1
-                    label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
-                                or cargs.get("module") or cargs.get("path") or cargs.get("domain") or "")[:60]
-                    tool_target = cargs.get("target") or cargs.get("url") or ""
-                    if tool_target and cname in ("nmap_scan", "nuclei_scan", "web_discover"):
-                        await self._governor_acquire(tool_target, source=agent_name)
-                    async with session_scope() as s:
-                        await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
-                    await self._event(agent_name, "tool", f"[{cname}] {label}".strip())
-                    res = await self._dispatch_toolset(cname, cargs)
-                    res_text = json.dumps(res)[:4000]
-                    if tool_target:
-                        self._governor_check_backoff(tool_target, res_text)
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": self._wrap_untrusted(res_text)})
-                    if not res.get("error"):
-                        target = cargs.get("target") or cargs.get("url") or ""
-                        if target:
-                            await self._record_coverage_for_url(cname, target)
-                    await self._capture_traffic(cname, cargs, res)
-                elif cname == "shell_exec":
-                    calls += 1
-                    async with session_scope() as s:
-                        await agents_repo.update(s, agent_id, action=f"shell {str(cargs.get('command',''))[:70]}".strip(), calls=calls)
-                    res = await self._shell_exec(cargs, source=agent_name)
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": self._wrap_untrusted(json.dumps(res)[:4000])})
-                    if res.get("interrupted"):
-                        interrupted = True
-                        break
-                elif cname == "mobile":
-                    calls += 1
-                    action = str(cargs.get("action", ""))
-                    label = f"{action} {str(cargs.get('package') or cargs.get('command') or '')}".strip()
-                    async with session_scope() as s:
-                        await agents_repo.update(s, agent_id, action=f"[device] {label}"[:80], calls=calls)
-                    await self._event(agent_name, "tool", f"[device] {label}".strip())
-                    res = await self._mobile(cargs)
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": self._wrap_untrusted(json.dumps(res)[:4000])})
-                elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
-                               "save_file", "load_file"):
-                    res = await self._dispatch(cname, cargs)
-                    if cname == "record_finding" and cargs.get("title"):
-                        findings_here.append(cargs["title"])
-                    if cname in ("save_file", "load_file"):
-                        await self._event(agent_name, "tool", f"[{cname}] {cargs.get('path') or cargs.get('name', '')}")
-                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": json.dumps(res)[:800]})
+                                         "content": self._wrap_untrusted(json.dumps(res)[:2000])})
+                        if cname == "browser_open" and res.get("ok"):
+                            await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
+                        if cname == "browser_open":
+                            await self._capture_traffic("browser_open", cargs, res)
+                    elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run",
+                                   "scan_secrets", "osint_subdomains"):
+                        calls += 1
+                        label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
+                                    or cargs.get("module") or cargs.get("path") or cargs.get("domain") or "")[:60]
+                        tool_target = cargs.get("target") or cargs.get("url") or ""
+                        if tool_target and cname in ("nmap_scan", "nuclei_scan", "web_discover"):
+                            await self._governor_acquire(tool_target, source=agent_name)
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
+                        await self._event(agent_name, "tool", f"[{cname}] {label}".strip())
+                        res = await self._dispatch_toolset(cname, cargs)
+                        res_text = json.dumps(res)[:4000]
+                        if tool_target:
+                            self._governor_check_backoff(tool_target, res_text)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(res_text)})
+                        if not res.get("error"):
+                            target = cargs.get("target") or cargs.get("url") or ""
+                            if target:
+                                await self._record_coverage_for_url(cname, target)
+                        await self._capture_traffic(cname, cargs, res)
+                    elif cname == "shell_exec":
+                        calls += 1
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"shell {str(cargs.get('command',''))[:70]}".strip(), calls=calls)
+                        res = await self._shell_exec(cargs, source=agent_name)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                        if res.get("interrupted"):
+                            interrupted = True
+                            break
+                    elif cname == "mobile":
+                        calls += 1
+                        action = str(cargs.get("action", ""))
+                        label = f"{action} {str(cargs.get('package') or cargs.get('command') or '')}".strip()
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"[device] {label}"[:80], calls=calls)
+                        await self._event(agent_name, "tool", f"[device] {label}".strip())
+                        res = await self._mobile(cargs)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                    elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
+                                   "save_file", "load_file"):
+                        res = await self._dispatch(cname, cargs)
+                        if cname == "record_finding" and cargs.get("title"):
+                            findings_here.append(cargs["title"])
+                        if cname in ("save_file", "load_file"):
+                            await self._event(agent_name, "tool", f"[{cname}] {cargs.get('path') or cargs.get('name', '')}")
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": json.dumps(res)[:800]})
+                except asyncio.CancelledError:
+                    step_outcome = "interrupted"
+                    raise
+                except Exception as exc:
+                    step_result, step_outcome = {"error": str(exc)}, "error"
+                    raise
+                finally:
+                    _current_decision.reset(dec_token)
+                    if step_result is None:
+                        if cname == "report":
+                            step_result = str(report.get("summary") or "")
+                        elif len(messages) > mark:
+                            step_result = messages[-1].get("content") or ""
+                        else:
+                            step_result = ""
+                    if interrupted:
+                        step_outcome = "interrupted"
+                    await self._decision_close(dec_id, step_result, outcome=step_outcome)
             if stop or interrupted:
                 break
 
@@ -1401,6 +1506,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 "cvss": _resolve_cvss(args),
                 "location": loc, "cwe": args.get("cwe"),
                 "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
+                "decision_id": _current_decision.get(),
             })
             fid, sev = finding.id, finding.severity
             if loc:
@@ -1695,6 +1801,33 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
 
     async def _shell_out(self, shell_id: str, line: str) -> None:
         await self.bus.publish(shell_channel(shell_id), line)
+
+    async def _decision_open(self, agent: str, tool: str, args: Any, *, intent: str = "",
+                             rationale: str = "", parent_id: str | None = None,
+                             tokens: int = 0) -> str | None:
+        try:
+            raw = args if isinstance(args, str) else json.dumps(args, default=str)
+            async with session_scope() as s:
+                row = await decisions_repo.open(
+                    s, run_id=self.run_id, session_id=self.session_id, agent=agent, tool=tool,
+                    args=raw[:_DECISION_ARGS_MAX], intent=intent or "", rationale=rationale or "",
+                    parent_id=parent_id, tokens=int(tokens or 0),
+                )
+                return row.id
+        except Exception:
+            get_logger("engine.decisions").warning("could not open decision for %s", tool, exc_info=True)
+            return None
+
+    async def _decision_close(self, decision_id: str | None, result: Any, *,
+                              outcome: str | None = None) -> None:
+        if decision_id is None:
+            return
+        try:
+            async with session_scope() as s:
+                await decisions_repo.close(s, decision_id, result_summary=_decision_summary(result),
+                                           outcome=outcome or _decision_outcome(result))
+        except Exception:
+            get_logger("engine.decisions").warning("could not close decision %s", decision_id, exc_info=True)
 
     async def _event(self, source: str, typ: str, text: str) -> None:
         from .. import events as events_bus
