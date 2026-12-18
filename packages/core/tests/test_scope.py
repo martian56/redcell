@@ -55,3 +55,15 @@ def test_destructive_allows_normal_commands():
     assert not is_destructive("rm -rf /tmp/scan-output")
     assert not is_destructive("curl -s https://target/api")
     assert not is_destructive("cat /etc/passwd")
+
+
+def test_file_write_heredoc_body_is_not_destructive():
+    assert not is_destructive(
+        "cat > /tmp/work/exploit/second.py <<'PY'\n# reboot the ECU, then halt\nprint('shutdown')\nPY")
+    assert not is_destructive("cat > /tmp/x <<'EOF'\nrm -rf /\nEOF")
+    assert not is_destructive("tee /tmp/n <<'E'\nhalt the system\nE")
+
+
+def test_heredoc_piped_to_shell_is_still_scanned():
+    assert is_destructive("bash <<'EOF'\nrm -rf /\nEOF")
+    assert is_destructive("sh <<EOF\nshutdown -h now\nEOF")
