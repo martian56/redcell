@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import OPERATOR_COMMS, PLAIN_TEXT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, OrchestratorContext
 
 
 def code_orchestrator(ctx: OrchestratorContext) -> str:
@@ -19,6 +19,7 @@ def code_orchestrator(ctx: OrchestratorContext) -> str:
         "remediation. Record any secret/key you find with record_loot. This is a read-only review: never "
         "modify, delete, or exfiltrate the code.\n"
         + OPERATOR_COMMS + "\n"
+        + TASK_PLAN + "\n"
         "Call finish when the review is complete.\n\n"
         + PLAIN_TEXT
     )

@@ -229,6 +229,33 @@ ORCHESTRATOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "update_plan",
+            "description": "Replace your task plan with the full list you send (like a todo list). Write it before your first delegation and send it again whenever a task starts, finishes, appears, or stops making sense. The operator sees it and the next run in this session starts from it. Several tasks may be in_progress at once since executors run in parallel.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tasks": {
+                        "type": "array",
+                        "description": "Every task in the plan, in order. At most 30.",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "string", "description": "Keep the id of an existing task; leave empty for a new one (ids like t1, t2 are assigned)."},
+                                "title": {"type": "string", "description": "What the task is, in a short line."},
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "done", "dropped"]},
+                                "note": {"type": "string", "description": "Optional short note: the outcome, or why it was dropped."},
+                            },
+                            "required": ["title", "status"],
+                        },
+                    },
+                },
+                "required": ["tasks"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "message_operator",
             "description": "Send a short message to the operator in the chat without waiting for a reply. Use it to answer the operator's messages and to report meaningful progress. It is non-blocking, unlike ask_operator.",
             "parameters": {

@@ -58,6 +58,7 @@ from redcell_core.schemas import (
     LootItem,
     MergeFindingsInput,
     OpenShellInput,
+    PlanTask,
     ProxyEntry,
     Run,
     Session,
@@ -585,6 +586,12 @@ async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = De
     rows = await events_repo.list_for_run(s, rid, source=source, type=type,
                                           q=p.q, limit=p.limit, offset=p.offset)
     return [EventMsg.model_validate(e) for e in rows]
+
+
+@router.get("/runs/{rid}/plan", response_model=list[PlanTask])
+async def run_plan(rid: str, s: AsyncSession = Depends(db)) -> list[PlanTask]:
+    run = await _get_run(s, rid)
+    return [PlanTask.model_validate(t) for t in run.plan or []]
 
 
 @router.get("/runs/{rid}/decisions", response_model=list[Decision])

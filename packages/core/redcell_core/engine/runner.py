@@ -63,6 +63,7 @@ from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
 from .run.pivoting import PivotMixin
+from .run.plan import PlanMixin, plan_context
 from .run.recording import RecordingMixin
 from .run.support import _parse_args as _parse_args
 from .run.support import is_source_url as _is_source_url
@@ -74,7 +75,7 @@ from .run.toolset import ToolsetMixin
 from .run.workspace import WorkspaceMixin
 from .tools import ORCHESTRATOR_TOOLS
 
-MAX_ORCH_STEPS = 40
+MAX_ORCH_STEPS = 100
 
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
 
@@ -98,6 +99,7 @@ class LiveRunner(
     ExecutorMixin,
     ControlMixin,
     PivotMixin,
+    PlanMixin,
     WorkspaceMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
@@ -137,6 +139,12 @@ class LiveRunner(
         self._interception_mode = "autonomous"
         self._interception_timeout = 300.0
         self._last_operator_msg: str | None = None
+        self._plan_tasks: list[dict[str, Any]] = []
+        self._plan_rev = 0
+        self._finish_warned = False
+        self._stall_steps = 0
+        self._stall_nudged = False
+        self._stall_mark: tuple[int, int] | None = None
 
     def _untrusted_directive(self) -> str:
         return (
@@ -260,6 +268,7 @@ class LiveRunner(
             self.source = session.source
             self.brief = session.brief
             self.instruction = run.instruction
+            self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
             self.assessment_files = []
@@ -395,6 +404,9 @@ class LiveRunner(
                 "content": ("Progress already made in this engagement. Build on it and do not "
                             "repeat completed work:\n" + prior),
             })
+        carry = await self._previous_run_context()
+        if carry:
+            messages.append({"role": "system", "content": carry})
         try:
             memory_context = await self._retrieve_relevant_memories()
         except Exception:
@@ -453,7 +465,11 @@ class LiveRunner(
         for rep in self._drain_reports():
             summary = json.dumps(rep["report"])[:1500]
             messages_in = messages_in + [{"role": "user", "content": f"[Executor {rep['agent']} finished] {summary}"}]
-        msg = await self._complete(messages_in, ORCHESTRATOR_TOOLS)
+        nudge = await self._stall_nudge()
+        if nudge:
+            messages_in = messages_in + [{"role": "user", "content": nudge}]
+        plan_msg = {"role": "user", "content": plan_context(self._plan_state())}
+        msg = await self._complete(messages_in + [plan_msg], ORCHESTRATOR_TOOLS)
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg}
 
@@ -465,7 +481,8 @@ class LiveRunner(
                 self._last_operator_msg = text
                 await self._message_operator(text)
             nudge = {"role": "user",
-                     "content": "Use a tool: delegate, record_finding, ask_operator, message_operator, or finish."}
+                     "content": ("Use a tool: update_plan, delegate, record_finding, ask_operator, "
+                                 "message_operator, or finish.")}
             return {**state, "messages": state["messages"] + [nudge]}
         messages = state["messages"]
         done = False
@@ -492,7 +509,7 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
-            if name == "finish":
+            if name == "finish" and not result.get("finish_deferred"):
                 done = True
         return {**state, "messages": messages, "done": done}
 
@@ -531,7 +548,12 @@ class LiveRunner(
             return await self._message_operator(str(args.get("text", "")))
         if name == "ask_operator":
             return {"operator_reply": await self._ask_operator(args.get("question", ""), args.get("options"))}
+        if name == "update_plan":
+            return await self._update_plan(args)
         if name == "finish":
+            deferred = self._finish_guard()
+            if deferred is not None:
+                return deferred
             await self._await_executors()
             await self._event("orchestrator", "steer", "run finished: " + args.get("summary", ""))
             return {"ok": True}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import OPERATOR_COMMS, PLAIN_TEXT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, OrchestratorContext
 
 
 def osint_orchestrator(ctx: OrchestratorContext) -> str:
@@ -49,6 +49,7 @@ def osint_orchestrator(ctx: OrchestratorContext) -> str:
         "Keep the operator's phase indicator current with set_phase (Reconnaissance while collecting, then "
         "Reporting).\n"
         + OPERATOR_COMMS + "\n"
+        + TASK_PLAN + "\n"
         "If they ask you to go beyond passive OSINT you have the full toolset available. Call finish "
         "when the objective is met.\n\n"
         + PLAIN_TEXT

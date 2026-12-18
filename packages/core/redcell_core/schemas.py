@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -117,6 +117,13 @@ class CreateSessionInput(Camel):
     servers: list[AttachServerInput] = []
 
 
+class PlanTask(Camel):
+    id: str
+    title: str
+    status: Literal["pending", "in_progress", "done", "dropped"] = "pending"
+    note: str = ""
+
+
 class Run(Camel):
     id: str
     session_id: str
@@ -131,8 +138,14 @@ class Run(Camel):
     model: str
     provider: str | None = None
     budget_tokens: int | None = None
+    plan: list[PlanTask] = []
     finding_count: int = 0
     message_count: int = 0
+
+    @field_validator("plan", mode="before")
+    @classmethod
+    def _plan_or_empty(cls, v):
+        return v or []
 
 
 class SetActiveRunInput(Camel):
