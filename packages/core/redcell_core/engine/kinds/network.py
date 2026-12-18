@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import PLAIN_TEXT, TRADECRAFT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, TRADECRAFT, OrchestratorContext
 
 
 def network_orchestrator(ctx: OrchestratorContext) -> str:
@@ -59,8 +59,8 @@ def network_orchestrator(ctx: OrchestratorContext) -> str:
         "(ffuf -H \"Host: FUZZ.domain\" -u http://IP), then add the hits to /etc/hosts.\n"
         "Keep the operator's phase indicator current with set_phase as the engagement moves from "
         "Reconnaissance to Exploitation, Post-Exploitation, and Reporting (it only moves forward).\n\n"
-        "The operator may send you steering directives at any time (they appear as '[Operator steer]' "
-        "messages); follow them. Call finish when the objective is met or no safe progress remains.\n\n"
+        + OPERATOR_COMMS + "\n"
+        "Call finish when the objective is met or no safe progress remains.\n\n"
         + PLAIN_TEXT
     )
 

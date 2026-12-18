@@ -135,6 +135,7 @@ class LiveRunner(
         self.governor: NoiseGovernor = NoiseGovernor("balanced")
         self._interception_mode = "autonomous"
         self._interception_timeout = 300.0
+        self._last_operator_msg: str | None = None
 
     def _untrusted_directive(self) -> str:
         return (
@@ -418,12 +419,13 @@ class LiveRunner(
                               f"reached the {MAX_ORCH_STEPS}-step budget; concluding the run")
             return {**state, "done": True}
         directives = await steer.drain_steer(self.run_id)
+        self._wake_event().clear()
         messages_in = state["messages"]
         for d in directives:
             text = d.get("text", "") if isinstance(d, dict) else str(d)
             is_priority = d.get("priority", False) if isinstance(d, dict) else False
             att_list = d.get("attachments", []) if isinstance(d, dict) else []
-            prefix = "[URGENT Operator steer]" if is_priority else "[Operator steer]"
+            prefix = "[URGENT Operator message]" if is_priority else "[Operator message]"
             parts = [f"{prefix} {text}"]
             for att in att_list:
                 fname = att.get("filename", "file")
@@ -445,7 +447,12 @@ class LiveRunner(
     async def _act(self, state: _State) -> _State:
         msg = state.get("pending")
         if not msg or not msg.get("tool_calls"):
-            nudge = {"role": "user", "content": "Use a tool: delegate, record_finding, ask_operator, or finish."}
+            text = str(msg.get("content") or "").strip() if msg else ""
+            if text and text != self._last_operator_msg:
+                self._last_operator_msg = text
+                await self._message_operator(text)
+            nudge = {"role": "user",
+                     "content": "Use a tool: delegate, record_finding, ask_operator, message_operator, or finish."}
             return {**state, "messages": state["messages"] + [nudge]}
         messages = state["messages"]
         done = False
@@ -507,6 +514,8 @@ class LiveRunner(
             return await self._open_pivot(args.get("shellId") or args.get("shell_id", ""))
         if name == "close_pivot":
             return await self._close_pivot()
+        if name == "message_operator":
+            return await self._message_operator(str(args.get("text", "")))
         if name == "ask_operator":
             return {"operator_reply": await self._ask_operator(args.get("question", ""), args.get("options"))}
         if name == "finish":

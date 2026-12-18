@@ -229,6 +229,20 @@ ORCHESTRATOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "message_operator",
+            "description": "Send a short message to the operator in the chat without waiting for a reply. Use it to answer the operator's messages and to report meaningful progress. It is non-blocking, unlike ask_operator.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "The message to send to the operator."},
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "ask_operator",
             "description": "Pause and ask the human operator a question before a sensitive or scope-affecting action.",
             "parameters": {

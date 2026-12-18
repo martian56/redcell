@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import PLAIN_TEXT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, OrchestratorContext
 
 
 def _staged(files: list[str] | None) -> str:
@@ -42,9 +42,10 @@ def mobile_orchestrator(ctx: OrchestratorContext) -> str:
         "For every real issue call record_finding with a precise location (file and line from the "
         "decompiled sources, e.g. sources/com/app/Api.java:88, or the manifest), a severity, a realistic "
         "cvss score (0-10), the CWE, and a concrete remediation. Record any secret/key/token you find with "
-        "record_loot. The operator may steer you with '[Operator steer]' messages; follow them. Keep the "
-        "phase current with set_phase (Reconnaissance while unpacking, then Reporting). Call finish when "
-        "the review is complete.\n\n"
+        "record_loot. Keep the phase current with set_phase (Reconnaissance while unpacking, then "
+        "Reporting).\n"
+        + OPERATOR_COMMS + "\n"
+        "Call finish when the review is complete.\n\n"
         + PLAIN_TEXT
     )
 

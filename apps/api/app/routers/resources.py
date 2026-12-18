@@ -648,18 +648,48 @@ async def _enrich_attachments(attachments: list[dict] | None) -> list[dict]:
     return enriched
 
 
+async def _post_assistant_line(rid: str, text: str) -> None:
+    async with session_scope() as s:
+        m = await chat_repo.create(s, rid, "assistant", text)
+        payload = {"id": m.id, "runId": rid, "role": "assistant", "text": text,
+                   "options": None, "attachments": None, "priority": False, "ts": m.ts}
+    await bus.publish_json(chat_channel(rid), payload)
+
+
+_LIVE_STATUSES = frozenset({"running", "queued"})
+
+
 async def _answer_chat(rid: str, text: str, *,
                        attachments: list[dict] | None = None,
                        priority: bool = False) -> None:
+    """Route an operator message by run state. A live run gets the message as a steer and is
+    woken so the orchestrator answers through message_operator without losing running commands
+    (a priority message interrupts them); a paused run
+    keeps the steer for resume; a run that is not live is answered from the orchestrator's
+    own saved conversation."""
     from redcell_core.engine.assistant import answer_run
     try:
-        result = await answer_run(rid, text)
-        reply = result.get("text") or "(no response)"
         async with session_scope() as s:
-            m = await chat_repo.create(s, rid, "assistant", reply)
-            payload = {"id": m.id, "runId": rid, "role": "assistant", "text": reply,
-                       "options": None, "attachments": None, "priority": False, "ts": m.ts}
-        await bus.publish_json(chat_channel(rid), payload)
+            run = await runs_repo.get(s, rid)
+        if run is None:
+            return
+        status = run.status
+
+        if status in _LIVE_STATUSES:
+            enriched = await _enrich_attachments(attachments)
+            await steer.push_steer(rid, text, attachments=enriched or None, priority=priority)
+            await bus.publish_json(control_channel(rid), {"action": "interrupt" if priority else "wake"})
+            return
+
+        if status == "paused":
+            enriched = await _enrich_attachments(attachments)
+            await steer.push_steer(rid, text, attachments=enriched or None, priority=priority)
+            await _post_assistant_line(
+                rid, "The run is paused. I will pick up your message when it resumes.")
+            return
+
+        result = await answer_run(rid, text)
+        await _post_assistant_line(rid, result.get("text") or "(no response)")
         if result.get("kind") == "continue":
             enriched = await _enrich_attachments(attachments)
             await steer.push_steer(rid, result.get("instruction") or text,
@@ -672,3 +702,8 @@ async def _answer_chat(rid: str, text: str, *,
                 await bus.publish_json(control_channel(rid), {"action": "interrupt"})
     except Exception:
         get_logger("api.chat").exception("chat answer failed for run %s", rid)
+        try:
+            await _post_assistant_line(
+                rid, "Sorry, I could not process that message. Please try again.")
+        except Exception:
+            pass

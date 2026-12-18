@@ -14,6 +14,19 @@ from ...repositories import runs as runs_repo
 
 
 class ControlMixin:
+    async def _message_operator(self, text: str) -> dict:
+        """Send a non-blocking message to the operator in the chat."""
+        text = (text or "").strip()
+        if not text:
+            return {"error": "text is required"}
+        async with session_scope() as s:
+            msg = await chat_repo.create(s, self.run_id, "assistant", text)
+            payload = {"id": msg.id, "runId": self.run_id, "role": "assistant",
+                       "text": text, "options": None, "attachments": None,
+                       "priority": False, "ts": msg.ts}
+        await self.bus.publish_json(chat_channel(self.run_id), payload)
+        return {"sent": True}
+
     async def _ask_operator(self, question: str, options: list[str] | None) -> str | None:
         async with session_scope() as s:
             msg = await chat_repo.create(s, self.run_id, "assistant", question, options)
@@ -51,6 +64,8 @@ class ControlMixin:
                 except Exception:
                     continue
                 action = msg.get("action")
+                if action in ("stop", "interrupt", "wake"):
+                    self._wake_event().set()
                 if action in ("stop", "interrupt"):
                     if action == "stop":
                         self._stop_requested = True
@@ -61,6 +76,12 @@ class ControlMixin:
             raise
         except Exception:
             get_logger("engine.control").exception("control watch error for run %s", self.run_id)
+
+    def _wake_event(self) -> asyncio.Event:
+        event = getattr(self, "_wake", None)
+        if event is None:
+            event = self._wake = asyncio.Event()
+        return event
 
     async def _gate(self) -> None:
         while True:

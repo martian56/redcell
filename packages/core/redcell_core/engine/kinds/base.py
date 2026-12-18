@@ -8,6 +8,17 @@ PLAIN_TEXT = (
     "parentheses instead."
 )
 
+OPERATOR_COMMS = (
+    "Operator messages arrive as '[Operator message]' lines (urgent ones as '[URGENT Operator "
+    "message]'). Treat them as the person you work for talking to you: answer every one with "
+    "message_operator before or alongside acting on it. If it is a question, answer from what you "
+    "know. If it changes the plan, say what you will do, then do it.\n"
+    "Report progress with message_operator at real milestones only: the start of a new phase, a "
+    "confirmed finding or foothold, a dead end and the change of approach, and a closing summary "
+    "before finish. Keep each message to a few sentences. Do not narrate every step.\n"
+    "Use ask_operator only when you cannot continue without a decision."
+)
+
 TRADECRAFT = (
     "Operate like a real red teamer, not a scan pipeline. Automated tools are a starting "
     "point, not the work: form a hypothesis about where the objective is reachable, pick the "

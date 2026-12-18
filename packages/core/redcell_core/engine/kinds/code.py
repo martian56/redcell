@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import PLAIN_TEXT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, OrchestratorContext
 
 
 def code_orchestrator(ctx: OrchestratorContext) -> str:
@@ -17,8 +17,9 @@ def code_orchestrator(ctx: OrchestratorContext) -> str:
         "dependencies. For every real issue call record_finding with a PRECISE location (file path and line, "
         "e.g. src/api/users.py:214), a severity, a realistic cvss score (0-10), the CWE, and a concrete "
         "remediation. Record any secret/key you find with record_loot. This is a read-only review: never "
-        "modify, delete, or exfiltrate the code. The operator may steer you with '[Operator steer]' messages; "
-        "follow them. Call finish when the review is complete.\n\n"
+        "modify, delete, or exfiltrate the code.\n"
+        + OPERATOR_COMMS + "\n"
+        "Call finish when the review is complete.\n\n"
         + PLAIN_TEXT
     )
 
