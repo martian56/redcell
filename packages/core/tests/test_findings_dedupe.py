@@ -1,0 +1,69 @@
+"""Deduping restated findings by asset+port location and CWE class (issue #329)."""
+
+import pytest
+from redcell_core.models.session import Session
+from redcell_core.repositories import findings as findings_repo
+
+
+@pytest.fixture
+async def session():
+    from redcell_core.db import session_scope
+
+    async with session_scope() as s:
+        yield s
+
+
+async def _ensure_session(s, sid: str) -> None:
+    if await s.get(Session, sid) is None:
+        s.add(Session(id=sid, name="dedupe-test", client="pytest", created_at="2026-01-01T00:00:00"))
+        await s.flush()
+
+
+class TestMaxSeverity:
+    def test_higher_rank_wins(self):
+        assert findings_repo.max_severity("high", "critical") == "critical"
+        assert findings_repo.max_severity("critical", "high") == "critical"
+        assert findings_repo.max_severity("low", "medium") == "medium"
+
+    def test_handles_missing(self):
+        assert findings_repo.max_severity(None, "high") == "high"
+        assert findings_repo.max_severity("info", None) == "info"
+
+
+class TestFindOpenDuplicate:
+    async def test_same_location_and_cwe_is_a_duplicate(self, session):
+        await _ensure_session(session, "ses-dd-1")
+        a = await findings_repo.create(
+            session,
+            {"session_id": "ses-dd-1", "title": "Unauth controls on 8080", "severity": "high",
+             "location": "10.0.0.5:8080/press", "cwe": "CWE-306"},
+        )
+        dup = await findings_repo.find_open_duplicate(session, "ses-dd-1", "10.0.0.5:8080/press", "cwe-306")
+        assert dup is not None and dup.id == a.id
+
+    async def test_different_cwe_is_not_a_duplicate(self, session):
+        await _ensure_session(session, "ses-dd-2")
+        await findings_repo.create(
+            session,
+            {"session_id": "ses-dd-2", "title": "A", "severity": "high",
+             "location": "10.0.0.5:8080/press", "cwe": "CWE-306"},
+        )
+        assert await findings_repo.find_open_duplicate(session, "ses-dd-2", "10.0.0.5:8080/press", "CWE-89") is None
+
+    async def test_missing_cwe_never_dedupes(self, session):
+        await _ensure_session(session, "ses-dd-3")
+        await findings_repo.create(
+            session,
+            {"session_id": "ses-dd-3", "title": "A", "severity": "high", "location": "10.0.0.5:8080/press"},
+        )
+        assert await findings_repo.find_open_duplicate(session, "ses-dd-3", "10.0.0.5:8080/press", None) is None
+
+    async def test_dismissed_finding_is_not_reused(self, session):
+        await _ensure_session(session, "ses-dd-4")
+        a = await findings_repo.create(
+            session,
+            {"session_id": "ses-dd-4", "title": "A", "severity": "high",
+             "location": "10.0.0.5:8080/press", "cwe": "CWE-306", "status": "dismissed"},
+        )
+        assert a.status == "dismissed"
+        assert await findings_repo.find_open_duplicate(session, "ses-dd-4", "10.0.0.5:8080/press", "CWE-306") is None

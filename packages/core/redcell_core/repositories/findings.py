@@ -38,6 +38,37 @@ async def get(s: AsyncSession, fid: str) -> Finding | None:
     return await s.get(Finding, fid)
 
 
+_SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
+
+def max_severity(a: str | None, b: str | None) -> str:
+    sa, sb = (a or "info"), (b or "info")
+    return sa if _SEVERITY_RANK.get(sa.lower(), 0) >= _SEVERITY_RANK.get(sb.lower(), 0) else sb
+
+
+async def find_open_duplicate(s: AsyncSession, session_id: str, location: str, cwe) -> Finding | None:
+    """An open finding on the same asset+port with the same CWE class is the same issue
+    restated. Returns it so the caller can refine it instead of filing a duplicate.
+    Dedupe needs both a location and a resolvable CWE; without them it returns None."""
+    from ..cwe import normalize_cwe_id
+
+    norm = normalize_cwe_id(cwe)
+    if not location or not norm:
+        return None
+    stmt = (
+        select(Finding)
+        .where(
+            Finding.session_id == session_id,
+            Finding.location == location,
+            Finding.cwe == norm,
+            Finding.status != "dismissed",
+        )
+        .order_by(Finding.created_at.asc())
+        .limit(1)
+    )
+    return await s.scalar(stmt)
+
+
 async def create(s: AsyncSession, data: dict) -> Finding:
     from ..cwe import normalize_cwe_id
 
