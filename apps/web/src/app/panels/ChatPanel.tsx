@@ -113,7 +113,7 @@ export function ChatPanel() {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [text]);
 
   useEffect(() => {
@@ -342,12 +342,12 @@ export function ChatPanel() {
         />
         <div
           className={cn(
-            'flex flex-col gap-2 rounded-2xl border bg-bg px-3.5 py-3 shadow-sm transition-colors',
+            'rounded-2xl border bg-bg px-2 py-1.5 shadow-sm transition-colors',
             dragOver ? 'border-accent' : 'border-border2 focus-within:border-accent',
           )}
         >
           {files.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap gap-1.5 px-1 pb-1.5 pt-1">
               {files.map((pf) => (
                 <div
                   key={pf.id}
@@ -367,59 +367,52 @@ export function ChatPanel() {
               ))}
             </div>
           ) : null}
-          <textarea
-            ref={inputRef}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
-            }}
-            rows={1}
-            placeholder="Message the orchestrator..."
-            className="max-h-[160px] min-h-6 w-full resize-none bg-transparent p-0 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint"
-          />
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                aria-label="Attach files"
-                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border2 text-muted transition-colors hover:border-accent hover:text-text"
-                onClick={() => fileRef.current?.click()}
-                data-tip="Attach files"
-              >
-                <Icon name="plus" size={16} />
-              </button>
-              <button
-                type="button"
-                onClick={() => setPriority((p) => !p)}
-                aria-label="Priority message"
-                aria-pressed={priority}
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold transition-colors',
-                  priority
-                    ? 'bg-orange-500/15 text-orange-400'
-                    : 'text-faint hover:bg-elev hover:text-text',
-                )}
-                data-tip="Priority message"
-              >
-                !
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              {uploading ? (
-                <span className="font-mono text-[10px] text-faint">Uploading...</span>
-              ) : null}
-              <button
-                type="button"
-                aria-label="Send"
-                onClick={() => void submit()}
-                disabled={(!text.trim() && !files.length) || uploading}
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
-                data-tip="Send"
-              >
-                <Icon name="steer" size={15} />
-              </button>
-            </div>
+          <div className="flex items-end gap-1.5">
+            <button
+              type="button"
+              aria-label="Attach files"
+              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border2 text-muted transition-colors hover:border-accent hover:text-text"
+              onClick={() => fileRef.current?.click()}
+              data-tip="Attach files"
+            >
+              <Icon name="plus" size={16} />
+            </button>
+            <textarea
+              ref={inputRef}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
+              }}
+              rows={1}
+              placeholder="Message the orchestrator..."
+              className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint"
+            />
+            <button
+              type="button"
+              onClick={() => setPriority((p) => !p)}
+              aria-label="Priority message"
+              aria-pressed={priority}
+              className={cn(
+                'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
+                priority
+                  ? 'bg-orange-500/15 text-orange-400'
+                  : 'text-faint hover:bg-elev hover:text-text',
+              )}
+              data-tip="Priority message"
+            >
+              !
+            </button>
+            <button
+              type="button"
+              aria-label="Send"
+              onClick={() => void submit()}
+              disabled={(!text.trim() && !files.length) || uploading}
+              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+              data-tip={uploading ? 'Uploading...' : 'Send'}
+            >
+              <Icon name="steer" size={15} />
+            </button>
           </div>
         </div>
         <div className="mt-1.5 px-1 font-mono text-[10px] text-faint">
