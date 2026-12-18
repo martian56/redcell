@@ -85,6 +85,9 @@ class Settings(BaseSettings):
 
     checkpoint_enabled: bool = True
 
+    # Directory of user-supplied SKILL.md playbooks (issue #299). Empty means none.
+    skills_dir: str = ""
+
     bucket_uploads: str = "uploads"
     bucket_loot: str = "loot"
     bucket_reports: str = "reports"

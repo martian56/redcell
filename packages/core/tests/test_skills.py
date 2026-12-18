@@ -1,0 +1,219 @@
+"""Pure tests for the skills package (issue #299). No database."""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+from redcell_core.engine.tools import EXECUTOR_TOOLS
+from redcell_core.skills import (
+    Skill,
+    clear_cache,
+    load_skills,
+    parse_skill,
+    render_skills,
+    select_skills,
+    skill_index,
+)
+
+SHELL_BINARIES = {"curl", "hydra", "sqlmap", "ldapsearch", "id", "hostname"}
+
+_IDENT = re.compile(r"`([a-z_][a-z0-9_]*)`")
+
+
+@pytest.fixture(autouse=True)
+def _clear():
+    clear_cache()
+    yield
+    clear_cache()
+
+
+def _tool_names() -> set[str]:
+    return {t["function"]["name"] for t in EXECUTOR_TOOLS}
+
+
+def _write(path, text):
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_parse_frontmatter_comma_list(tmp_path):
+    skill = parse_skill(_write(tmp_path / "a.md", (
+        "---\n"
+        "name: Alpha\n"
+        "description: An alpha skill.\n"
+        "kinds: web, network\n"
+        "keywords: foo, bar baz, qux\n"
+        "---\n"
+        "Body here.\n"
+    )))
+    assert skill is not None
+    assert skill.name == "Alpha"
+    assert skill.kinds == ["web", "network"]
+    assert skill.keywords == ["foo", "bar baz", "qux"]
+    assert skill.body == "Body here."
+
+
+def test_parse_frontmatter_bracket_list(tmp_path):
+    skill = parse_skill(_write(tmp_path / "b.md", (
+        "---\n"
+        "name: Beta\n"
+        "description: A beta skill.\n"
+        "keywords: [one, two, three]\n"
+        "tools: [nmap_scan, record_finding]\n"
+        "---\n"
+        "Beta body.\n"
+    )))
+    assert skill is not None
+    assert skill.keywords == ["one", "two", "three"]
+    assert skill.tools == ["nmap_scan", "record_finding"]
+    assert skill.kinds == []
+
+
+def test_parse_missing_optional_fields(tmp_path):
+    skill = parse_skill(_write(tmp_path / "c.md", (
+        "---\n"
+        "name: Gamma\n"
+        "description: Minimal skill.\n"
+        "---\n"
+        "Gamma body.\n"
+    )))
+    assert skill is not None
+    assert skill.kinds == []
+    assert skill.keywords == []
+    assert skill.tools == []
+
+
+def test_malformed_file_skipped(tmp_path):
+    no_fm = parse_skill(_write(tmp_path / "d.md", "Just body, no frontmatter.\n"))
+    assert no_fm is None
+    no_name = parse_skill(_write(tmp_path / "e.md", (
+        "---\ndescription: no name.\n---\nBody.\n"
+    )))
+    assert no_name is None
+    empty_body = parse_skill(_write(tmp_path / "f.md", (
+        "---\nname: X\ndescription: Y\n---\n\n"
+    )))
+    assert empty_body is None
+
+
+def test_builtin_skills_valid():
+    skills = load_skills()
+    assert len(skills) >= 10
+    for skill in skills:
+        assert skill.builtin is True
+        assert skill.name
+        assert skill.description
+        assert len(skill.keywords) >= 3, skill.name
+        assert skill.body.strip()
+
+
+def test_builtin_names_unique():
+    names = [s.name for s in load_skills()]
+    assert len(names) == len(set(names))
+
+
+def test_user_skill_overrides_builtin(tmp_path):
+    builtin = load_skills()
+    target = builtin[0]
+    clear_cache()
+    _write(tmp_path / "override.md", (
+        f"---\nname: {target.name}\ndescription: Overridden.\nkeywords: [a, b, c]\n"
+        "---\nOverridden body.\n"
+    ))
+    skills = load_skills(extra_dir=tmp_path)
+    match = [s for s in skills if s.name == target.name]
+    assert len(match) == 1
+    assert match[0].description == "Overridden."
+    assert match[0].builtin is False
+    assert len(skills) == len(builtin)
+
+
+def test_user_skill_in_subdir(tmp_path):
+    sub = tmp_path / "custom"
+    sub.mkdir()
+    _write(sub / "SKILL.md", (
+        "---\nname: Custom One\ndescription: A custom skill.\nkeywords: [widget, gadget, gizmo]\n"
+        "---\nCustom body.\n"
+    ))
+    skills = load_skills(extra_dir=tmp_path)
+    assert any(s.name == "Custom One" and not s.builtin for s in skills)
+
+
+def test_kind_filtering():
+    code_only = Skill(name="C", description="d", kinds=["code"],
+                      keywords=["secret"], body="b")
+    anykind = Skill(name="A", description="d", kinds=[],
+                    keywords=["secret"], body="b")
+    pool = [code_only, anykind]
+    web = select_skills("find a secret", kind="web", skills=pool, limit=5)
+    assert code_only not in web
+    assert anykind in web
+    code = select_skills("find a secret", kind="code", skills=pool, limit=5)
+    assert code_only in code
+
+
+def test_scoring_picks_expected_skill():
+    skills = load_skills()
+    smb = select_skills("Enumerate SMB shares on 10.0.0.5", kind="network", skills=skills)
+    assert smb
+    assert smb[0].name == "SMB and Windows service enumeration"
+
+    sqli = select_skills("Test the login form for SQL injection", kind="network", skills=skills)
+    assert sqli
+    assert sqli[0].name == "SQL injection testing"
+
+    secrets = select_skills("Review the repository for hardcoded credentials",
+                            kind="code", skills=skills)
+    assert secrets
+    assert secrets[0].name == "Secrets and credentials in source code"
+
+
+def test_limit_respected():
+    skills = load_skills()
+    picked = select_skills("web app recon and content discovery with directory enumeration",
+                           kind="network", skills=skills, limit=1)
+    assert len(picked) <= 1
+
+
+def test_unrelated_objective_selects_nothing():
+    skills = load_skills()
+    assert select_skills("order more printer paper for the office", skills=skills) == []
+
+
+def test_render_respects_max_chars():
+    skills = load_skills()
+    picked = select_skills("web app recon, sql injection and xss", kind="network",
+                           skills=skills, limit=3)
+    assert picked
+    rendered = render_skills(picked, max_chars=400)
+    assert len(rendered) <= 400
+    assert rendered
+
+    big = render_skills(picked, max_chars=100000)
+    assert all(s.name in big for s in picked)
+
+
+def test_skill_index_shape():
+    index = skill_index(load_skills())
+    assert index
+    first = index[0]
+    assert set(first) == {"name", "description", "kinds", "keywords", "builtin"}
+
+
+def test_builtin_only_references_real_tools():
+    tool_names = _tool_names()
+    allowed = tool_names | SHELL_BINARIES
+    for skill in load_skills():
+        for token in _IDENT.findall(skill.body):
+            assert token in allowed, f"{skill.name}: unknown token `{token}`"
+        for tool in skill.tools:
+            assert tool in allowed, f"{skill.name}: unknown tool `{tool}`"
+
+
+def test_builtin_kinds_are_real_session_kinds():
+    from redcell_core.engine.kinds.registry import KINDS
+
+    for skill in load_skills():
+        assert skill.kinds, skill.name
+        assert set(skill.kinds) <= set(KINDS), skill.name
