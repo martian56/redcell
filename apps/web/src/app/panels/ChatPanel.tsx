@@ -6,6 +6,7 @@ import { useApi } from '@/lib/api';
 import { Empty } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
+import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
 import type { ChatAttachment, EventMsg, Finding, LootItem } from '@redcell/api-client';
 
@@ -222,13 +223,6 @@ export function ChatPanel() {
     const el = scroller.current;
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
   }, [messages.length, pending]);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
-  }, [text]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -459,38 +453,38 @@ export function ChatPanel() {
             if (fileRef.current) fileRef.current.value = '';
           }}
         />
-        <div
-          className={cn(
-            'rounded-2xl border bg-bg px-2 py-1.5 shadow-sm transition-colors',
-            priority
-              ? 'border-orange-500'
-              : dragOver
-                ? 'border-accent'
-                : 'border-border2 focus-within:border-accent',
-          )}
-        >
-          {files.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5 px-1 pb-1.5 pt-1">
-              {files.map((pf) => (
-                <div
-                  key={pf.id}
-                  className="flex items-center gap-1 rounded-md border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-muted"
-                >
-                  <span className="max-w-[140px] truncate">{pf.file.name}</span>
-                  <span className="text-faint">{formatBytes(pf.file.size)}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove ${pf.file.name}`}
-                    className="ml-0.5 text-faint hover:text-text"
-                    onClick={() => removeFile(pf.id)}
+        <MessageComposer
+          value={text}
+          onChange={setText}
+          onSubmit={() => void submit()}
+          placeholder="Message the orchestrator..."
+          sendDisabled={(!text.trim() && !files.length) || uploading}
+          textareaRef={inputRef}
+          highlight={priority ? 'orange' : null}
+          topSlot={
+            files.length > 0 ? (
+              <div className="flex flex-wrap gap-1.5 px-1 pb-1.5 pt-1">
+                {files.map((pf) => (
+                  <div
+                    key={pf.id}
+                    className="flex items-center gap-1 rounded-md border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-muted"
                   >
-                    <Icon name="close" size={10} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-          <div className="flex items-end gap-1.5">
+                    <span className="max-w-[140px] truncate">{pf.file.name}</span>
+                    <span className="text-faint">{formatBytes(pf.file.size)}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove ${pf.file.name}`}
+                      className="ml-0.5 text-faint hover:text-text"
+                      onClick={() => removeFile(pf.id)}
+                    >
+                      <Icon name="close" size={10} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : null
+          }
+          leftSlot={
             <div className="relative flex-none">
               <button
                 type="button"
@@ -515,17 +509,8 @@ export function ChatPanel() {
                 />
               ) : null}
             </div>
-            <textarea
-              ref={inputRef}
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void submit(); }
-              }}
-              rows={1}
-              placeholder="Message the orchestrator..."
-              className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint"
-            />
+          }
+          rightSlot={
             <button
               type="button"
               onClick={() => setPriority((p) => !p)}
@@ -541,20 +526,8 @@ export function ChatPanel() {
             >
               !
             </button>
-            <button
-              type="button"
-              aria-label="Send"
-              onClick={() => void submit()}
-              disabled={(!text.trim() && !files.length) || uploading}
-              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent text-accent-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
-              data-tip={uploading ? 'Uploading...' : 'Send'}
-            >
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="2">
-                <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-        </div>
+          }
+        />
         </div>
       </div>
     </div>
