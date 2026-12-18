@@ -56,7 +56,7 @@ function CopyButton({ text }: { text: string }) {
     <button
       type="button"
       aria-label={copied ? 'Copied' : 'Copy message'}
-      className="rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint transition-colors hover:bg-elev hover:text-text"
+      className="flex h-6 w-6 items-center justify-center rounded text-faint transition-colors hover:bg-elev hover:text-text"
       onClick={() => {
         void navigator.clipboard?.writeText(text).then(() => {
           setCopied(true);
@@ -64,9 +64,28 @@ function CopyButton({ text }: { text: string }) {
         });
       }}
     >
-      {copied ? 'Copied' : 'Copy'}
+      {copied ? (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3.5 w-3.5 text-accent" strokeWidth="1.75">
+          <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      ) : (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3.5 w-3.5" strokeWidth="1.5">
+          <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+          <path d="M3.5 10.5A1.5 1.5 0 0 1 2.5 9V3.5A1.5 1.5 0 0 1 4 2h5a1.5 1.5 0 0 1 1.5 1.5" />
+        </svg>
+      )}
     </button>
   );
+}
+
+function formatStamp(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay
+    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
 export function ChatPanel() {
@@ -292,11 +311,12 @@ export function ChatPanel() {
                 </div>
                 <div
                   className={cn(
-                    'mt-1 flex opacity-0 transition-opacity group-hover:opacity-100',
-                    isUser ? 'justify-end' : 'justify-start',
+                    'mt-1 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100',
+                    isUser ? 'flex-row-reverse' : 'flex-row',
                   )}
                 >
                   <CopyButton text={m.text} />
+                  <span className="font-mono text-[10px] text-faint">{formatStamp(m.ts)}</span>
                 </div>
               </div>
             );
@@ -364,9 +384,7 @@ export function ChatPanel() {
                 onClick={() => fileRef.current?.click()}
                 data-tip="Attach files"
               >
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="1.75">
-                  <path d="M8 3.5v9M3.5 8h9" strokeLinecap="round" />
-                </svg>
+                <Icon name="plus" size={16} />
               </button>
               <button
                 type="button"
