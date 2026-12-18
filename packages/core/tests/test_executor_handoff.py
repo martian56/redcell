@@ -158,3 +158,19 @@ async def test_plan_raises_report_cap_and_appends_command_record(monkeypatch):
     assert '"commands_record"' not in exec_msg
     assert "x" * 3000 in exec_msg
     assert "x" * 4001 not in exec_msg
+
+
+def test_forced_playbooks_ignore_thresholds_and_target_filter():
+    r = _runner("network")
+    r.targets = ["http://localhost:8081"]
+    chosen, unknown = r._select_playbooks(
+        "Look at http://localhost:8081/", ["Passive OSINT and subdomain enumeration"])
+    assert [s.name for s in chosen] == ["Passive OSINT and subdomain enumeration"]
+    assert unknown == []
+
+
+def test_select_playbooks_uses_session_targets_for_the_private_filter():
+    r = _runner("network")
+    r.targets = ["10.0.0.5"]
+    chosen, _ = r._select_playbooks("Enumerate subdomains and dns records passively", None)
+    assert all(s.name != "Passive OSINT and subdomain enumeration" for s in chosen)

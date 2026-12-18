@@ -26,6 +26,7 @@ class Skill:
     body: str = ""
     path: Path | None = None
     builtin: bool = False
+    public_targets_only: bool = False
 
 
 def _split_list(raw: str) -> list[str]:
@@ -33,6 +34,10 @@ def _split_list(raw: str) -> list[str]:
     if text.startswith("[") and text.endswith("]"):
         text = text[1:-1]
     return [item.strip() for item in text.split(",") if item.strip()]
+
+
+def _flag(raw: object) -> bool:
+    return str(raw or "").strip().lower() in ("true", "yes", "1", "on")
 
 
 def _parse_frontmatter(block: str) -> dict[str, object]:
@@ -87,4 +92,5 @@ def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
         body=body,
         path=path,
         builtin=builtin,
+        public_targets_only=_flag(fields.get("public_targets_only")),
     )

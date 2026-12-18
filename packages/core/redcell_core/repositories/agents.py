@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import select
+from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Agent, AgentEdge
@@ -30,6 +31,16 @@ async def update(s: AsyncSession, aid: str, **fields) -> None:
         for k, v in fields.items():
             setattr(row, k, v)
         await s.flush()
+
+
+async def close_open(s: AsyncSession, run_id: str, status: str) -> int:
+    result = await s.execute(
+        sql_update(Agent)
+        .where(Agent.run_id == run_id, Agent.status.in_(("running", "waiting")))
+        .values(status=status)
+    )
+    await s.flush()
+    return result.rowcount or 0
 
 
 async def add_edge(s: AsyncSession, run_id: str, from_id: str, to_id: str) -> AgentEdge:
