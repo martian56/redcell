@@ -13,6 +13,15 @@ from ...config import settings
 from ...repositories import ids
 from ...storage import storage
 from .. import mobile as mobkit
+from .. import scope
+from ..browser import page_origin
+
+
+def _opt_int(value: Any) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
 
 
 class BrowserMobileMixin:
@@ -32,6 +41,27 @@ class BrowserMobileMixin:
                                             bool(args.get("submit")))
         if name == "browser_read":
             return await self._browser.read()
+        if name == "browser_cookies":
+            return await self._browser.cookies()
+        if name == "browser_storage":
+            return await self._browser.storage()
+        if name == "browser_network":
+            return await self._browser.network(
+                method=str(args.get("method") or "") or None,
+                url_contains=str(args.get("url_contains") or "") or None,
+                status_min=_opt_int(args.get("status_min")),
+                only_xhr=bool(args.get("only_xhr")))
+        if name == "browser_eval":
+            expression = str(args.get("expression") or "").strip()
+            if not expression:
+                return {"ok": False, "error": "browser_eval needs a JavaScript expression"}
+            loc = await self._browser.location()
+            if not loc.get("ok"):
+                return loc
+            url = str(loc.get("url") or "")
+            if (blocked := await self._eval_gate(url)) is not None:
+                return blocked
+            return await self._browser.evaluate(expression, page_origin(url))
         if name == "browser_screenshot":
             res = await self._browser.screenshot()
             if res.get("ok") and res.get("b64"):
@@ -47,6 +77,20 @@ class BrowserMobileMixin:
                 return {"ok": True, "captured": True, "artifact": key, "url": res.get("url")}
             return res
         return {"error": f"unknown browser tool {name}"}
+
+    async def _eval_gate(self, url: str) -> dict[str, Any] | None:
+        if getattr(self, "_engagement_mode", "full") == "read_only":
+            return {"ok": False, "error": await self._engagement_refuse(
+                "orchestrator", "browser_eval", "running scripts in the page")}
+        if not page_origin(url):
+            return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is not an "
+                                          "http(s) page; browser_open an in-scope URL first"}
+        if not scope.in_scope(url, self.scope):
+            await self._event("orchestrator", "steer", f"blocked browser_eval on out-of-scope page: {url[:200]}")
+            return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is outside the "
+                                          f"session scope ({', '.join(self.scope)}); scripts only run on "
+                                          "in-scope pages"}
+        return None
 
     async def _mobile(self, args: dict[str, Any]) -> dict[str, Any]:
         if getattr(self.backend, "kind", "") not in ("device-host", "local-device-host"):

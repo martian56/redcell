@@ -102,6 +102,9 @@ class RecordingMixin:
         elif tool_name == "browser_open":
             url = args.get("url", "")
             resp_body = str(result.get("title", ""))[:2000] if isinstance(result, dict) else None
+            if isinstance(result, dict):
+                status_code = result.get("status") if isinstance(result.get("status"), int) else 0
+                content_type = (result.get("headers") or {}).get("content-type")
         elif tool_name in ("nmap_scan", "nuclei_scan", "web_discover"):
             url = args.get("target") or args.get("url") or ""
             method = tool_name.upper()

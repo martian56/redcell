@@ -419,7 +419,7 @@ EXECUTOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "browser_open",
-            "description": "Open a URL in a real browser. Use the browser (not curl) for JS-rendered apps and SPAs, login and multi-step flows, and client-side bugs where raw HTTP cannot see the page.",
+            "description": "Open a URL in a real browser. Use the browser (not curl) for JS-rendered apps and SPAs, login and multi-step flows, and client-side bugs where raw HTTP cannot see the page. Returns the final url, title, HTTP status, the redirect chain, the security-relevant response headers (CSP, HSTS, X-Frame-Options, CORS, server and so on), the cookies the response set with their flags (values omitted), and which common security headers are missing. browser_click and browser_type return the same fields when they cause a page navigation.",
             "parameters": {
                 "type": "object",
                 "properties": {"url": {"type": "string"}},
@@ -469,6 +469,53 @@ EXECUTOR_TOOLS = [
             "name": "browser_screenshot",
             "description": "Capture a screenshot of the current page as evidence.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_cookies",
+            "description": "List the browser's cookies for the current page: name, domain, path, expiry (or session), HttpOnly, Secure, SameSite, the first 12 characters of the value and its length. Use it after a login to check session cookie flags, and before and after login or logout to see whether the session id rotates. Full values are never returned.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_storage",
+            "description": "List localStorage and sessionStorage keys for the current page's origin with values truncated to 200 characters and their full lengths. Keys whose name or value looks like a token (JWT shape, token, secret, key, auth) are flagged. Use it to find tokens a SPA keeps in script-readable storage, which any XSS can steal.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_eval",
+            "description": "Evaluate a JavaScript expression in the current page and return its JSON-serialised result (capped at 4000 characters, 5 second timeout; a returned promise is awaited). Only runs when the current page is in the session scope. Use it to confirm a DOM XSS sink, inspect client-side state or config objects, or check what a script can read, not to browse; prefer browser_read for page content.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expression": {"type": "string", "description": "JavaScript to evaluate, for example document.querySelectorAll('script[src]').length or window.__APP_CONFIG__. The value of the last expression is returned."},
+                    "rationale": {"type": "string", "description": "One line: what this proves."},
+                },
+                "required": ["expression"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "browser_network",
+            "description": "Show the network requests the current page made since its last navigation: method, url, status, resource type, request content-type and whether a body was sent, response content-type and size (latest 100). Use it after browser_open, a click or a form submit to discover the API endpoints and XHR calls a JS app uses, then test those endpoints directly.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "method": {"type": "string", "description": "Only this HTTP method, for example POST."},
+                    "url_contains": {"type": "string", "description": "Only URLs containing this text, for example /api/."},
+                    "status_min": {"type": "integer", "description": "Only responses with at least this status, for example 400 for errors."},
+                    "only_xhr": {"type": "boolean", "description": "Only XHR and fetch calls, hiding documents, scripts, images and styles."},
+                },
+            },
         },
     },
     {
