@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass
 
 PLAIN_TEXT = (
@@ -101,17 +100,3 @@ class OrchestratorContext:
     files: list[str] | None = None
     source: str | None = None
     mode: str = "full"
-
-
-@dataclass(frozen=True)
-class Kind:
-    id: str
-    label: str
-    orchestrator_system: Callable[[OrchestratorContext], str]
-    executor_system: Callable[[str, str], str]
-    available: bool = True
-    uses_browser: bool = True
-    seeds_hosts: bool = True
-    mounts_source: bool = False
-    exploits: bool = True
-    image_setting: str = "docker_image"

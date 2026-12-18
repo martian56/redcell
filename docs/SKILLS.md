@@ -53,6 +53,12 @@ phrase matches count 1 each; a keyword that also appears in the skill name count
 - Skills with `public_targets_only: true` are skipped when every host named in the
   objective is non-public. If the objective names no host, the session targets are
   checked instead.
+- A kind can name default playbooks (`default_skills` on its descriptor, by name
+  or keyword). During automatic selection for that kind, a default playbook that
+  already qualifies gets half a point for ranking, so it wins ties and close calls.
+  The boost never makes a playbook qualify, and the half-of-best cutoff still uses
+  the unboosted scores. Network boosts web reconnaissance, OSINT the passive
+  subdomain playbook, and code review the secrets playbook.
 
 Returning one skill or none is normal. Ties break by name. Selection is
 deterministic: no embeddings and no model calls.

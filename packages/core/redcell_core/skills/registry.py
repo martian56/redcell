@@ -20,6 +20,7 @@ _builtin_names: set[str] = set()
 
 MIN_SCORE = 2
 RUNNER_UP_RATIO = 0.5
+BOOST = 0.5
 _NON_PUBLIC_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home.arpa", ".localdomain")
 
 
@@ -138,6 +139,10 @@ def _score(skill: Skill, text: str) -> int:
     return score
 
 
+def _boosted(skill: Skill, boosted: set[str]) -> bool:
+    return skill.name.lower() in boosted or any(kw.lower() in boosted for kw in skill.keywords)
+
+
 def select_skills(
     objective: str,
     kind: str | None = None,
@@ -145,6 +150,7 @@ def select_skills(
     skills: list[Skill] | None = None,
     limit: int = 2,
     targets: list[str] | None = None,
+    boost: tuple[str, ...] | list[str] = (),
 ) -> list[Skill]:
     """Return up to `limit` skills whose keyword matches in the objective are strong enough.
 
@@ -154,7 +160,10 @@ def select_skills(
     at least `MIN_SCORE`; each further skill needs `MIN_SCORE` and at least
     `RUNNER_UP_RATIO` of the best score. Skills marked `public_targets_only` are
     skipped when every host named in the objective (or else in `targets`) is
-    loopback, private or an internal name. Ties break by name. Deterministic.
+    loopback, private or an internal name. A skill named in `boost` (by name or
+    keyword) that already qualifies gets `BOOST` added for ranking, so a kind's
+    default playbooks win ties and close calls but never qualify on the kind
+    alone. Ties break by name. Deterministic.
     """
     if skills is None:
         skills = load_skills()
@@ -163,8 +172,9 @@ def select_skills(
     text = objective.lower()
     name_kind = (kind or "").lower()
     non_public: bool | None = None
+    boosted = {b.strip().lower() for b in boost if b.strip()}
 
-    scored: list[tuple[int, str, Skill]] = []
+    scored: list[tuple[float, str, int, Skill]] = []
     for skill in skills:
         if skill.kinds and name_kind not in skill.kinds:
             continue
@@ -176,14 +186,15 @@ def select_skills(
                 non_public = _targets_non_public(objective, targets)
             if non_public:
                 continue
-        scored.append((score, skill.name.lower(), skill))
+        bonus = BOOST if boosted and _boosted(skill, boosted) else 0
+        scored.append((score + bonus, skill.name.lower(), score, skill))
 
     if not scored:
         return []
     scored.sort(key=lambda item: (-item[0], item[1]))
-    floor = max(MIN_SCORE, scored[0][0] * RUNNER_UP_RATIO)
-    picked = [scored[0][2]]
-    for score, _, skill in scored[1:]:
+    floor = max(MIN_SCORE, max(item[2] for item in scored) * RUNNER_UP_RATIO)
+    picked = [scored[0][3]]
+    for score, _, _, skill in scored[1:]:
         if len(picked) >= limit:
             break
         if score >= floor:

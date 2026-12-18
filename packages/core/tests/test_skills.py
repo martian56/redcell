@@ -292,3 +292,56 @@ def test_osint_still_selected_for_public_domain():
     picked = select_skills("Enumerate subdomains of example.com passively", kind="osint",
                            skills=load_skills())
     assert [s.name for s in picked] == ["Passive OSINT and subdomain enumeration"]
+
+
+def test_boost_breaks_a_tie_but_never_qualifies_alone():
+    a = _kw_skill("Alpha", ["widget", "gadget"])
+    b = _kw_skill("Beta", ["widget", "gadget"])
+    text = "check the widget gadget"
+    assert [s.name for s in select_skills(text, skills=[a, b], limit=1)] == ["Alpha"]
+    assert [s.name for s in select_skills(text, skills=[a, b], limit=1, boost=("beta",))] == ["Beta"]
+    assert select_skills("check the widget", skills=[a, b], boost=("Alpha", "Beta")) == []
+    assert select_skills("look around the box", skills=[a], boost=("alpha",)) == []
+
+
+def test_boost_matches_a_keyword_tag():
+    a = _kw_skill("Alpha", ["widget", "gadget"])
+    b = _kw_skill("Beta", ["widget", "gadget", "gizmo"])
+    picked = select_skills("check the widget gadget", skills=[a, b], limit=1, boost=("gizmo",))
+    assert [s.name for s in picked] == ["Beta"]
+
+
+def test_kind_default_skills_keep_existing_selections():
+    from redcell_core.engine.kinds import get_kind
+
+    skills = load_skills()
+    cases = [
+        ("Enumerate SMB shares on 10.0.0.5", "network", None),
+        ("Test the login form for SQL injection", "network", None),
+        ("Review the repository for hardcoded credentials", "code", None),
+        ("web app recon and content discovery with directory enumeration", "network", 1),
+        ("web app recon, sql injection and xss", "network", 3),
+        ("Enumerate subdomains of example.com passively", "osint", None),
+        ("Check the login page at http://localhost:8081/login.php for default credentials, "
+         "session cookie flags and user enumeration on the external facing app", "network", None),
+        ("Check the login page at http://localhost:8081/login.php for default credentials, "
+         "session cookie flags and user enumeration on the external facing app", "osint", None),
+        ("order more printer paper for the office", "general", None),
+    ]
+    for objective, kind, limit in cases:
+        kw = {"limit": limit} if limit else {}
+        plain = select_skills(objective, kind=kind, skills=skills, **kw)
+        boosted = select_skills(objective, kind=kind, skills=skills,
+                                boost=get_kind(kind).default_skills, **kw)
+        assert [s.name for s in boosted] == [s.name for s in plain], objective
+
+
+def test_kind_default_skills_name_real_playbooks():
+    from redcell_core.engine.kinds import KINDS
+
+    names = {s.name.lower() for s in load_skills()}
+    for kind in KINDS.values():
+        for name in kind.default_skills:
+            assert name.lower() in names, (kind.id, name)
+        eligible = {s.name.lower() for s in load_skills() if not s.kinds or kind.id in s.kinds}
+        assert {n.lower() for n in kind.default_skills} <= eligible, kind.id
