@@ -53,10 +53,9 @@ export default defineConfig({
     // allow importing files from the monorepo root (the api-client package)
     fs: { allow: ['../..'] },
   },
-  // es2022 so @novnc/novnc's top-level await survives both the production build
-  // and the dev-server dependency pre-bundling (all target browsers support it).
+  // es2022 so @novnc/novnc's top-level await survives the production build
+  // (all target browsers support it).
   build: { target: 'es2022' },
-  optimizeDeps: { esbuildOptions: { target: 'es2022' } },
   test: {
     environment: 'jsdom',
     globals: true,
