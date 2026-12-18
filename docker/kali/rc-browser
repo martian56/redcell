@@ -6,13 +6,64 @@ operated exactly like every other tool in the container."""
 
 import base64
 import json
+import os
 import sys
+import time
+from urllib.parse import urlsplit
 
 CDP = "http://localhost:9222"
+NETLOG_FILE = "/tmp/rc-netlog.json"
+NETLOG_PID = "/tmp/rc-netlog.pid"
+MAX_REDIRECTS = 10
+EVAL_TIMEOUT_MS = 5000
+EVAL_GROUP = "rc-eval"
+
+STORAGE_JS = """() => {
+  const dump = (name) => {
+    try {
+      const s = window[name];
+      const items = [];
+      for (let i = 0; i < s.length && i < 200; i++) {
+        const k = s.key(i);
+        const v = s.getItem(k) || "";
+        items.push({key: String(k).slice(0, 200), value: v.slice(0, 400), length: v.length});
+      }
+      return {count: s.length, items};
+    } catch (e) {
+      return {count: 0, items: [], error: String(e).slice(0, 200)};
+    }
+  };
+  return {origin: location.origin, local: dump("localStorage"), session: dump("sessionStorage")};
+}"""
+
+SERIALIZE_FN = """function() {
+  const limit = %d;
+  const timer = new Promise((_, reject) =>
+    setTimeout(() => reject(new Error("evaluation timed out after 5s")), limit));
+  return Promise.race([Promise.resolve(this), timer]).then((v) => {
+    if (v === undefined) return {type: "undefined", json: "undefined", length: 9};
+    let s;
+    try { s = JSON.stringify(v); } catch (e) { s = undefined; }
+    if (s === undefined) s = String(v);
+    return {type: typeof v, json: s.slice(0, 4100), length: s.length};
+  });
+}""" % EVAL_TIMEOUT_MS
 
 
 def _out(obj):
     print(json.dumps(obj))
+
+
+def _origin(url):
+    parts = urlsplit(url or "")
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    default = 443 if parts.scheme == "https" else 80
+    port = parts.port or default
+    host = parts.hostname
+    if ":" in host:
+        host = f"[{host}]"
+    return f"{parts.scheme}://{host}" + ("" if port == default else f":{port}")
 
 
 def _page(pw):
@@ -22,24 +73,151 @@ def _page(pw):
     return browser, page
 
 
+def _response_meta(resp):
+    if resp is None:
+        return {}
+    meta = {"status": resp.status}
+    try:
+        meta["headers_raw"] = [{"name": h["name"], "value": h["value"][:2000]}
+                               for h in resp.headers_array()[:200]]
+    except Exception:
+        meta["headers_raw"] = [{"name": k, "value": v[:2000]} for k, v in list(resp.headers.items())[:200]]
+    chain = []
+    req = resp.request.redirected_from
+    while req is not None and len(chain) < MAX_REDIRECTS:
+        hop = req.response()
+        chain.append({"url": req.url[:500], "status": hop.status if hop else None,
+                      "location": (hop.header_value("location") or "")[:500] if hop else ""})
+        req = req.redirected_from
+    chain.reverse()
+    meta["redirects"] = chain
+    return meta
+
+
+def _with_navigation(page, act):
+    seen = []
+
+    def on_response(resp):
+        try:
+            if resp.request.is_navigation_request() and resp.frame == page.main_frame:
+                seen.append(resp)
+        except Exception:
+            pass
+
+    page.on("response", on_response)
+    try:
+        act()
+        if not seen:
+            page.wait_for_timeout(300)
+        if seen:
+            try:
+                page.wait_for_load_state("domcontentloaded", timeout=10000)
+            except Exception:
+                pass
+    finally:
+        page.remove_listener("response", on_response)
+    out = {"ok": True, "url": page.url}
+    if seen:
+        out["navigated"] = True
+        out.update(_response_meta(seen[-1]))
+    return out
+
+
+def _evaluate(page, expression, expected_origin):
+    current = _origin(page.url)
+    if not current or current != expected_origin:
+        return {"ok": False, "error": f"page origin is {current or page.url!r}, expected {expected_origin!r}; "
+                                      "the page moved, check browser_read and retry"}
+    cdp = page.context.new_cdp_session(page)
+    try:
+        try:
+            res = cdp.send("Runtime.evaluate", {"expression": expression, "objectGroup": EVAL_GROUP,
+                                                "timeout": EVAL_TIMEOUT_MS, "userGesture": False})
+        except Exception as exc:
+            if "terminated" in str(exc):
+                return {"ok": False, "url": page.url, "error": "evaluation timed out after 5s and was terminated"}
+            raise
+        exc = res.get("exceptionDetails")
+        if exc:
+            detail = (exc.get("exception") or {}).get("description") or exc.get("text") or "exception"
+            return {"ok": False, "url": page.url, "error": detail[:500]}
+        obj = res.get("result") or {}
+        if obj.get("objectId"):
+            ser = cdp.send("Runtime.callFunctionOn", {"objectId": obj["objectId"],
+                                                       "functionDeclaration": SERIALIZE_FN,
+                                                       "awaitPromise": True, "returnByValue": True,
+                                                       "objectGroup": EVAL_GROUP})
+            sexc = ser.get("exceptionDetails")
+            if sexc:
+                detail = (sexc.get("exception") or {}).get("description") or sexc.get("text") or "exception"
+                return {"ok": False, "url": page.url, "error": detail[:500]}
+            value = (ser.get("result") or {}).get("value") or {}
+            return {"ok": True, "url": page.url, "type": value.get("type"), "result": value.get("json", ""),
+                    "length": value.get("length", 0)}
+        if "unserializableValue" in obj:
+            text = str(obj["unserializableValue"])
+        elif obj.get("type") == "undefined":
+            text = "undefined"
+        else:
+            text = json.dumps(obj.get("value"))
+        return {"ok": True, "url": page.url, "type": obj.get("type"), "result": text[:4100], "length": len(text)}
+    finally:
+        try:
+            cdp.send("Runtime.releaseObjectGroup", {"objectGroup": EVAL_GROUP})
+        except Exception:
+            pass
+        cdp.detach()
+
+
+def _netlog_alive():
+    try:
+        with open(NETLOG_PID) as fh:
+            pid = int(fh.read().strip())
+        with open(f"/proc/{pid}/status") as fh:
+            return not any(line.startswith("State:") and "Z" in line for line in fh)
+    except Exception:
+        return False
+
+
+def _network():
+    time.sleep(0.3)
+    if not os.path.exists(NETLOG_FILE):
+        return {"ok": True, "capturing": _netlog_alive(), "page_url": "", "entries": []}
+    try:
+        with open(NETLOG_FILE) as fh:
+            data = json.load(fh)
+    except Exception as exc:
+        return {"ok": False, "error": f"network log unreadable: {exc}"[:200]}
+    data["ok"] = True
+    data["capturing"] = _netlog_alive()
+    return data
+
+
 def _run(action, argv):
+    if action == "network":
+        _out(_network())
+        return
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw:
         browser, page = _page(pw)
         try:
             if action == "open":
-                page.goto(argv[0], wait_until="domcontentloaded", timeout=30000)
-                _out({"ok": True, "url": page.url, "title": page.title()})
+                resp = page.goto(argv[0], wait_until="domcontentloaded", timeout=30000)
+                out = {"ok": True, "url": page.url, "title": page.title()}
+                out.update(_response_meta(resp))
+                _out(out)
             elif action == "click":
-                page.click(argv[0], timeout=15000)
-                _out({"ok": True, "url": page.url})
+                _out(_with_navigation(page, lambda: page.click(argv[0], timeout=15000)))
             elif action == "type":
                 submit = "--submit" in argv[2:]
-                page.fill(argv[0], argv[1], timeout=15000)
-                if submit:
-                    page.keyboard.press("Enter")
-                _out({"ok": True, "url": page.url})
+
+                def act():
+                    page.fill(argv[0], argv[1], timeout=15000)
+                    if submit:
+                        page.keyboard.press("Enter")
+
+                _out(_with_navigation(page, act))
             elif action == "read":
                 text = page.inner_text("body")[:6000]
                 links = [
@@ -55,6 +233,26 @@ def _run(action, argv):
                       "links": links, "inputs": inputs})
             elif action == "screenshot":
                 _out({"ok": True, "b64": base64.b64encode(page.screenshot()).decode()})
+            elif action == "location":
+                _out({"ok": True, "url": page.url, "origin": _origin(page.url)})
+            elif action == "cookies":
+                url = page.url
+                jar = page.context.cookies(url) if _origin(url) else []
+                _out({"ok": True, "url": url, "cookies": [
+                    {"name": c.get("name", ""), "domain": c.get("domain", ""), "path": c.get("path", ""),
+                     "expires": c.get("expires"), "httpOnly": c.get("httpOnly", False),
+                     "secure": c.get("secure", False), "sameSite": c.get("sameSite"),
+                     "value": (c.get("value") or "")[:12], "value_length": len(c.get("value") or "")}
+                    for c in jar[:100]]})
+            elif action == "storage":
+                if not _origin(page.url):
+                    _out({"ok": False, "url": page.url, "error": "no web origin loaded; open a page first"})
+                else:
+                    data = page.evaluate(STORAGE_JS)
+                    data.update({"ok": True, "url": page.url})
+                    _out(data)
+            elif action == "eval":
+                _out(_evaluate(page, argv[0], argv[1] if len(argv) > 1 else ""))
             else:
                 _out({"ok": False, "error": f"unknown action {action}"})
         finally:

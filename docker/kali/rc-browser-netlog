@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""REDCELL browser network recorder. Started by rc-browserd as soon as Chromium is
+up, it stays attached over CDP and keeps a bounded log of the requests made by the
+agent's page since its last top-level navigation, flushed to a JSON file that
+rc-browser network reads."""
+
+import asyncio
+import json
+import os
+import sys
+import time
+from collections import deque
+
+CDP = "http://localhost:9222"
+NETLOG_FILE = "/tmp/rc-netlog.json"
+BUFFER = 500
+FLUSH_SECONDS = 0.25
+
+
+class NetLog:
+    def __init__(self):
+        self.entries = deque(maxlen=BUFFER)
+        self.live = {}
+        self.page_url = ""
+        self.reset_at = time.time()
+        self.dirty = True
+
+    def reset(self, url):
+        self.entries.clear()
+        self.live.clear()
+        self.page_url = url[:500]
+        self.reset_at = time.time()
+        self.dirty = True
+
+    def add(self, request):
+        try:
+            body = request.post_data_buffer
+        except Exception:
+            body = None
+        entry = {
+            "method": request.method,
+            "url": request.url[:500],
+            "resource_type": request.resource_type,
+            "request_content_type": (request.headers.get("content-type") or "")[:120],
+            "has_body": bool(body),
+            "status": None,
+            "response_content_type": "",
+            "size": None,
+            "ts": round(time.time(), 3),
+        }
+        self.entries.append(entry)
+        if len(self.live) > BUFFER * 2:
+            self.live.clear()
+        self.live[id(request)] = entry
+        self.dirty = True
+
+    def response(self, response):
+        entry = self.live.get(id(response.request))
+        if entry is None:
+            return
+        entry["status"] = response.status
+        headers = response.headers
+        entry["response_content_type"] = (headers.get("content-type") or "")[:120]
+        length = headers.get("content-length")
+        if length and length.isdigit():
+            entry["size"] = int(length)
+        self.dirty = True
+
+    async def finished(self, request):
+        entry = self.live.pop(id(request), None)
+        if entry is None or entry["size"] is not None:
+            return
+        try:
+            sizes = await request.sizes()
+            entry["size"] = sizes.get("responseBodySize")
+            self.dirty = True
+        except Exception:
+            pass
+
+    def failed(self, request):
+        entry = self.live.pop(id(request), None)
+        if entry is None or entry["status"] is not None:
+            return
+        entry["error"] = (request.failure or "failed")[:120]
+        self.dirty = True
+
+    def flush(self):
+        if not self.dirty:
+            return
+        self.dirty = False
+        data = {"page_url": self.page_url, "reset_at": self.reset_at, "buffer": BUFFER,
+                "entries": list(self.entries)}
+        tmp = NETLOG_FILE + ".tmp"
+        with open(tmp, "w") as fh:
+            json.dump(data, fh)
+        os.replace(tmp, NETLOG_FILE)
+
+
+def _agent_page(ctx):
+    return ctx.pages[0] if ctx.pages else None
+
+
+async def main():
+    from playwright.async_api import async_playwright
+
+    log = NetLog()
+    async with async_playwright() as pw:
+        browser = await pw.chromium.connect_over_cdp(CDP)
+        ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+
+        def on_request(request):
+            try:
+                frame = request.frame
+                page = frame.page
+            except Exception:
+                frame = page = None
+            if (page is not None and page is _agent_page(ctx) and frame is page.main_frame
+                    and request.is_navigation_request() and request.redirected_from is None):
+                log.reset(request.url)
+            log.add(request)
+
+        ctx.on("request", on_request)
+        ctx.on("response", log.response)
+        ctx.on("requestfinished", lambda r: asyncio.ensure_future(log.finished(r)))
+        ctx.on("requestfailed", log.failed)
+        while browser.is_connected():
+            log.flush()
+            await asyncio.sleep(FLUSH_SECONDS)
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except Exception as exc:
+        print(f"rc-browser-netlog: {exc}", file=sys.stderr)
+        sys.exit(1)

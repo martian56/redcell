@@ -14,6 +14,7 @@ from ...repositories import agents as agents_repo
 from ...repositories import shells as shells_repo
 from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
+from ..browser import result_limit as browser_result_limit
 from ..llm import LlmClient
 from ..tools import EXECUTOR_TOOLS
 from .decisions import _current_decision
@@ -336,7 +337,8 @@ class ExecutorMixin:
                         stop = True
                     elif cname.startswith("browser_"):
                         calls += 1
-                        label = (cargs.get("url") or cargs.get("selector") or "").strip()
+                        label = str(cargs.get("url") or cargs.get("selector") or cargs.get("expression")
+                                    or cargs.get("url_contains") or "").strip()[:200]
                         if cname == "browser_open" and cargs.get("url"):
                             await self._governor_acquire(cargs["url"], source=agent_name)
                         async with session_scope() as s:
@@ -344,7 +346,8 @@ class ExecutorMixin:
                         await self._event(agent_name, "tool", f"[browser] {cname} {label}".strip())
                         res = await self._dispatch_browser(cname, cargs)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(json.dumps(res)[:2000])})
+                                         "content": self._wrap_untrusted(
+                                             json.dumps(res)[:browser_result_limit(cname)])})
                         if cname == "browser_open" and res.get("ok"):
                             await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
                         if cname == "browser_open":

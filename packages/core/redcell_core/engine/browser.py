@@ -5,9 +5,240 @@ bridge, agent actions no-op so the two never fight for the cursor."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import shlex
 from typing import Any
+from urllib.parse import urlsplit
+
+SECURITY_HEADERS = frozenset({
+    "content-security-policy", "content-security-policy-report-only", "strict-transport-security",
+    "x-frame-options", "x-content-type-options", "referrer-policy", "permissions-policy", "server",
+    "x-powered-by", "cache-control", "content-type", "location",
+})
+EXPECTED_HEADERS = ("content-security-policy", "x-frame-options", "x-content-type-options",
+                    "referrer-policy")
+HEADER_VALUE_CHARS = 600
+MAX_REDIRECTS = 10
+COOKIE_VALUE_CHARS = 12
+MAX_COOKIES = 60
+STORAGE_VALUE_CHARS = 200
+MAX_STORAGE_ITEMS = 50
+EVAL_RESULT_CHARS = 4000
+EVAL_WALL_SECONDS = 25.0
+NETWORK_MAX_ENTRIES = 100
+NETWORK_RESULT_CHARS = 16000
+NETWORK_URL_CHARS = 300
+XHR_TYPES = frozenset({"xhr", "fetch"})
+
+RESULT_CHARS = {
+    "browser_open": 4000,
+    "browser_click": 3000,
+    "browser_type": 3000,
+    "browser_cookies": 6000,
+    "browser_storage": 8000,
+    "browser_eval": 5000,
+    "browser_network": NETWORK_RESULT_CHARS + 1000,
+}
+
+_TOKEN_NAME = re.compile(r"token|secret|key|auth|jwt|bearer|passw|credential|session", re.I)
+_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
+_TOKEN_FIELD = re.compile(
+    r"[\"'](?:access_?token|refresh_?token|id_?token|token|secret|api_?key|auth\w*)[\"']\s*:", re.I)
+
+
+def result_limit(tool: str) -> int:
+    return RESULT_CHARS.get(tool, 2000)
+
+
+def page_origin(url: str) -> str:
+    try:
+        parts = urlsplit(url or "")
+        port = parts.port
+    except ValueError:
+        return ""
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    default = 443 if parts.scheme == "https" else 80
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+    return f"{parts.scheme}://{host}" + ("" if (port or default) == default else f":{port}")
+
+
+def parse_set_cookie(raw: str) -> dict[str, Any]:
+    parts = [p.strip() for p in (raw or "").split(";")]
+    name = parts[0].split("=", 1)[0].strip() if parts else ""
+    out: dict[str, Any] = {"name": name[:120], "httponly": False, "secure": False, "samesite": None,
+                           "domain": None, "path": None, "expires": None, "max_age": None,
+                           "partitioned": False}
+    for attr in parts[1:]:
+        key, _, val = attr.partition("=")
+        key, val = key.strip().lower(), val.strip()[:120]
+        if key == "httponly":
+            out["httponly"] = True
+        elif key == "secure":
+            out["secure"] = True
+        elif key == "partitioned":
+            out["partitioned"] = True
+        elif key == "samesite":
+            out["samesite"] = val or ""
+        elif key in ("domain", "path", "expires"):
+            out[key] = val
+        elif key == "max-age":
+            out["max_age"] = val
+    return out
+
+
+def select_headers(headers_raw: list[dict[str, Any]] | None) -> tuple[dict[str, str], list[dict[str, Any]]]:
+    headers: dict[str, str] = {}
+    cookies: list[dict[str, Any]] = []
+    for h in headers_raw or []:
+        name = str(h.get("name") or "").strip().lower()
+        value = str(h.get("value") or "")
+        if name == "set-cookie":
+            cookies.extend(parse_set_cookie(line) for line in value.split("\n") if line.strip())
+            continue
+        if name not in SECURITY_HEADERS and not name.startswith("access-control-"):
+            continue
+        headers[name] = f"{headers[name]}, {value}" if name in headers else value
+    return {k: v[:HEADER_VALUE_CHARS] for k, v in headers.items()}, cookies[:MAX_COOKIES]
+
+
+def navigation_view(res: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(res, dict) or "headers_raw" not in res:
+        return res
+    out = dict(res)
+    headers, cookies = select_headers(out.pop("headers_raw"))
+    out["final_url"] = out.get("url")
+    out["headers"] = headers
+    out["set_cookies"] = cookies
+    expected = list(EXPECTED_HEADERS)
+    if str(out.get("url") or "").startswith("https://"):
+        expected.append("strict-transport-security")
+    out["missing_headers"] = [h for h in expected if h not in headers]
+    out["redirects"] = list(out.get("redirects") or [])[-MAX_REDIRECTS:]
+    return out
+
+
+def cookie_view(c: dict[str, Any]) -> dict[str, Any]:
+    value = str(c.get("value") or "")
+    length = c.get("value_length")
+    expires = c.get("expires")
+    session = expires is None or (isinstance(expires, (int, float)) and expires < 0)
+    return {
+        "name": str(c.get("name") or "")[:120],
+        "domain": c.get("domain"),
+        "path": c.get("path"),
+        "expires": None if session else int(expires),
+        "session": session,
+        "httponly": bool(c.get("httpOnly", c.get("httponly", False))),
+        "secure": bool(c.get("secure", False)),
+        "samesite": c.get("sameSite", c.get("samesite")),
+        "value_prefix": value[:COOKIE_VALUE_CHARS],
+        "value_length": int(length) if isinstance(length, int) else len(value),
+    }
+
+
+def cookies_view(res: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    jar = [cookie_view(c) for c in (res.get("cookies") or [])[:MAX_COOKIES]]
+    return {"ok": True, "url": res.get("url"), "origin": page_origin(str(res.get("url") or "")),
+            "count": len(res.get("cookies") or []), "cookies": jar}
+
+
+def token_reasons(key: str, value: str) -> list[str]:
+    reasons = []
+    if _TOKEN_NAME.search(key or ""):
+        reasons.append("name")
+    if _JWT.search(value or ""):
+        reasons.append("jwt")
+    elif _TOKEN_FIELD.search(value or ""):
+        reasons.append("token_field")
+    return reasons
+
+
+def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
+    store = store or {}
+    items = []
+    for item in (store.get("items") or [])[:MAX_STORAGE_ITEMS]:
+        key = str(item.get("key") or "")
+        value = str(item.get("value") or "")
+        length = item.get("length")
+        length = int(length) if isinstance(length, int) else len(value)
+        row: dict[str, Any] = {"key": key[:200], "value": value[:STORAGE_VALUE_CHARS], "length": length,
+                               "truncated": length > STORAGE_VALUE_CHARS}
+        reasons = token_reasons(key, value)
+        if reasons:
+            row["looks_sensitive"] = reasons
+        items.append(row)
+    out: dict[str, Any] = {"count": int(store.get("count") or len(items)), "items": items}
+    if store.get("error"):
+        out["error"] = str(store["error"])[:200]
+    return out
+
+
+def storage_view(res: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    local, session = _store_view(res.get("local")), _store_view(res.get("session"))
+    flagged = [f"{label}:{row['key']}" for label, view in (("localStorage", local), ("sessionStorage", session))
+               for row in view["items"] if row.get("looks_sensitive")]
+    return {"ok": True, "url": res.get("url"), "origin": res.get("origin") or page_origin(str(res.get("url") or "")),
+            "local_storage": local, "session_storage": session, "flagged": flagged}
+
+
+def eval_view(res: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    text = str(res.get("result") if res.get("result") is not None else "")
+    length = res.get("length")
+    length = int(length) if isinstance(length, int) else len(text)
+    return {"ok": True, "url": res.get("url"), "type": res.get("type"), "result": text[:EVAL_RESULT_CHARS],
+            "length": length, "truncated": length > EVAL_RESULT_CHARS}
+
+
+def _status_int(value: Any) -> int | None:
+    return value if isinstance(value, int) else None
+
+
+def network_view(res: dict[str, Any], method: str | None = None, url_contains: str | None = None,
+                 status_min: int | None = None, only_xhr: bool = False) -> dict[str, Any]:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    entries = [e for e in (res.get("entries") or []) if isinstance(e, dict)]
+    want_method = (method or "").strip().upper()
+    needle = (url_contains or "").strip().lower()
+    matched = []
+    for e in entries:
+        if want_method and str(e.get("method") or "").upper() != want_method:
+            continue
+        if needle and needle not in str(e.get("url") or "").lower():
+            continue
+        status = _status_int(e.get("status"))
+        if status_min is not None and (status is None or status < status_min):
+            continue
+        if only_xhr and str(e.get("resource_type") or "") not in XHR_TYPES:
+            continue
+        matched.append(e)
+    rows = [{
+        "method": e.get("method"),
+        "url": str(e.get("url") or "")[:NETWORK_URL_CHARS],
+        "status": _status_int(e.get("status")),
+        "resource_type": e.get("resource_type"),
+        **({"request_content_type": e["request_content_type"]} if e.get("request_content_type") else {}),
+        "has_body": bool(e.get("has_body")),
+        "response_content_type": e.get("response_content_type") or "",
+        "size": e.get("size"),
+        **({"error": e["error"]} if e.get("error") else {}),
+    } for e in matched[-NETWORK_MAX_ENTRIES:]]
+    dropped = len(matched) - len(rows)
+    while rows and len(json.dumps(rows)) > NETWORK_RESULT_CHARS:
+        rows.pop(0)
+        dropped += 1
+    return {"ok": True, "page_url": res.get("page_url"), "capturing": bool(res.get("capturing", True)),
+            "captured": len(entries), "matched": len(matched), "returned": len(rows),
+            "omitted_oldest": dropped, "entries": rows}
 
 
 class BrowserManager:
@@ -35,31 +266,63 @@ class BrowserManager:
         finally:
             self._started = False
 
-    async def _action(self, *parts: str) -> dict[str, Any]:
+    async def _action(self, *parts: str, timeout: float | None = None) -> dict[str, Any]:
         if self.owner == "operator":
             return {"status": "operator_has_control"}
         await self.ensure_started()
         cmd = "rc-browser " + " ".join(shlex.quote(p) for p in parts)
-        res = await self.backend.run(cmd)
-        return _parse_json(getattr(res, "output", res))
+        if timeout is None:
+            res = await self.backend.run(cmd)
+        else:
+            try:
+                res = await asyncio.wait_for(self.backend.run(cmd), timeout)
+            except TimeoutError:
+                return {"ok": False, "error": f"browser {parts[0]} did not finish within {int(timeout)}s"}
+        out = _parse_json(getattr(res, "output", res))
+        if str(out.get("error") or "").startswith("unknown action"):
+            out["error"] = (f"the browser helper in this Kali image does not support {parts[0]}; "
+                            "pull the latest redcell-kali image")
+        return out
 
     async def open(self, url: str) -> dict[str, Any]:
-        return await self._action("open", url)
+        return navigation_view(await self._action("open", url))
 
     async def click(self, selector: str) -> dict[str, Any]:
-        return await self._action("click", selector)
+        return navigation_view(await self._action("click", selector))
 
     async def type(self, selector: str, text: str, submit: bool = False) -> dict[str, Any]:
         parts = ["type", selector, text]
         if submit:
             parts.append("--submit")
-        return await self._action(*parts)
+        return navigation_view(await self._action(*parts))
 
     async def read(self) -> dict[str, Any]:
         return await self._action("read")
 
     async def screenshot(self) -> dict[str, Any]:
         return await self._action("screenshot")
+
+    async def location(self) -> dict[str, Any]:
+        return await self._action("location")
+
+    async def cookies(self) -> dict[str, Any]:
+        return cookies_view(await self._action("cookies"))
+
+    async def storage(self) -> dict[str, Any]:
+        return storage_view(await self._action("storage"))
+
+    async def evaluate(self, expression: str, origin: str) -> dict[str, Any]:
+        return eval_view(await self._action("eval", expression, origin, timeout=EVAL_WALL_SECONDS))
+
+    async def network(self, method: str | None = None, url_contains: str | None = None,
+                      status_min: int | None = None, only_xhr: bool = False) -> dict[str, Any]:
+        out = network_view(await self._action("network"), method=method, url_contains=url_contains,
+                           status_min=status_min, only_xhr=only_xhr)
+        if out.get("ok") and not out.get("capturing"):
+            await self.backend.run("rc-browserd start")
+            out["note"] = ("network capture was not running and has been restarted; it records requests "
+                           "from now on")
+        return out
 
 
 def _parse_json(output: Any) -> dict[str, Any]:
