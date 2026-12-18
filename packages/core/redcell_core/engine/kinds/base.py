@@ -48,6 +48,15 @@ TRADECRAFT = (
 )
 
 
+DELEGATION = (
+    "When you delegate, size the work: pass max_steps on delegate to give long tasks (full "
+    "enumeration or an exploitation chain) more room and quick checks less (4 to 30, default 10). "
+    "Call list_skills to see the technique playbooks available for this engagement, and pass the "
+    "names you want in the delegate 'skills' argument to load them into that executor; matching "
+    "playbooks are also attached automatically from the objective."
+)
+
+
 @dataclass(frozen=True)
 class OrchestratorContext:
     goal: str
