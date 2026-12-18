@@ -73,9 +73,14 @@ def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> s
 
 
 class ExecutorMixin:
+    def _run_playbooks(self) -> list:
+        """Enabled playbooks for this run, as loaded at run start, else the file-based set."""
+        loaded = getattr(self, "_playbooks", None)
+        return list(loaded) if loaded is not None else load_skills()
+
     def _select_playbooks(self, objective: str, forced_names: Any) -> tuple[list, list[str]]:
         """Pick playbooks for an executor: forced names first, then the best matches for the objective."""
-        all_skills = load_skills()
+        all_skills = self._run_playbooks()
         forced: list = []
         unknown: list[str] = []
         if isinstance(forced_names, (list, tuple)):
@@ -101,7 +106,7 @@ class ExecutorMixin:
         kind = self.kind
         rows = [
             {"name": row["name"], "description": row["description"], "kinds": row["kinds"]}
-            for row in skill_index(load_skills())
+            for row in skill_index(self._run_playbooks())
             if not row["kinds"] or kind in row["kinds"]
         ]
         return {"kind": kind, "skills": rows}

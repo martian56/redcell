@@ -26,6 +26,7 @@ from ..repositories import servers as servers_repo
 from ..repositories import session_servers as session_servers_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
+from ..repositories import skills as skills_repo
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
 from . import pivot
@@ -145,6 +146,7 @@ class LiveRunner(
         self._last_operator_msg: str | None = None
         self._plan_tasks: list[dict[str, Any]] = []
         self._plan_rev = 0
+        self._playbooks: list | None = None
         self._finish_warned = False
         self._stall_steps = 0
         self._stall_nudged = False
@@ -305,6 +307,7 @@ class LiveRunner(
             self.brief = session.brief
             self.instruction = run.instruction
             self._plan_tasks = list(getattr(run, "plan", None) or [])
+            self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
             self.assessment_files = []

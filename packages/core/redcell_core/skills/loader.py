@@ -27,6 +27,15 @@ class Skill:
     path: Path | None = None
     builtin: bool = False
     public_targets_only: bool = False
+    text: str = ""
+    source: str = "builtin"
+    enabled: bool = True
+    overrides_builtin: bool = False
+    customized: bool = False
+
+
+class SkillError(ValueError):
+    """A playbook document that cannot be parsed."""
 
 
 def _split_list(raw: str) -> list[str]:
@@ -58,30 +67,23 @@ def _parse_frontmatter(block: str) -> dict[str, object]:
     return fields
 
 
-def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
-    """Parse a SKILL.md file, returning None (and logging) if malformed."""
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError as exc:
-        logger.warning("skill unreadable: %s (%s)", path, exc)
-        return None
-
+def parse_skill_text(text: str, *, default_name: str | None = None) -> Skill:
+    """Parse playbook markdown, raising SkillError with a readable reason."""
     match = _FRONTMATTER.match(text)
     if not match:
-        logger.warning("skill has no frontmatter: %s", path)
-        return None
+        raise SkillError("playbook must start with a frontmatter block between --- lines")
 
     fields = _parse_frontmatter(match.group(1))
     body = match.group(2).strip()
 
-    name = str(fields.get("name", "")).strip()
+    name = str(fields.get("name", "")).strip() or (default_name or "").strip()
     description = str(fields.get("description", "")).strip()
-    if not name or not description:
-        logger.warning("skill missing name or description: %s", path)
-        return None
+    if not name:
+        raise SkillError("frontmatter is missing a name")
+    if not description:
+        raise SkillError("frontmatter is missing a description")
     if not body:
-        logger.warning("skill has empty body: %s", path)
-        return None
+        raise SkillError("playbook body after the frontmatter is empty")
 
     return Skill(
         name=name,
@@ -90,7 +92,26 @@ def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
         keywords=list(fields.get("keywords", []) or []),
         tools=list(fields.get("tools", []) or []),
         body=body,
-        path=path,
-        builtin=builtin,
         public_targets_only=_flag(fields.get("public_targets_only")),
+        text=text,
     )
+
+
+def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
+    """Parse a SKILL.md file, returning None (and logging) if malformed."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        logger.warning("skill unreadable: %s (%s)", path, exc)
+        return None
+
+    try:
+        skill = parse_skill_text(text)
+    except SkillError as exc:
+        logger.warning("skill skipped: %s (%s)", path, exc)
+        return None
+
+    skill.path = path
+    skill.builtin = builtin
+    skill.source = "builtin" if builtin else "directory"
+    return skill

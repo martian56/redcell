@@ -55,6 +55,8 @@ import type {
   UpdateServerInput,
   Settings,
   Shell,
+  Skill,
+  SkillDetail,
   User,
   Capabilities,
   SystemVersion,
@@ -295,5 +297,12 @@ export interface ApiClient {
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
     deleteKnowledge(id: string): Promise<void>;
     search(input: MemorySearchInput): Promise<Array<EngagementMemory | KnowledgeEntry>>;
+  };
+  skills: {
+    list(): Promise<Skill[]>;
+    get(name: string): Promise<SkillDetail>;
+    save(name: string, body: string): Promise<SkillDetail>;
+    setEnabled(name: string, enabled: boolean): Promise<SkillDetail>;
+    remove(name: string): Promise<void>;
   };
 }

@@ -666,3 +666,22 @@ export interface MemorySearchInput {
   limit?: number;
   category?: string;
 }
+
+export type SkillSource = 'builtin' | 'directory' | 'custom';
+
+export interface Skill {
+  name: string;
+  description: string;
+  kinds: SessionKind[];
+  keywords: string[];
+  source: SkillSource;
+  enabled: boolean;
+  overridesBuiltin: boolean;
+  customized: boolean;
+}
+
+export interface SkillDetail extends Skill {
+  tools: string[];
+  publicTargetsOnly: boolean;
+  body: string;
+}
