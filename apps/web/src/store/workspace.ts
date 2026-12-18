@@ -19,7 +19,8 @@ export type PanelId =
   | 'files'
   | 'intel'
   | 'coverage'
-  | 'interceptions';
+  | 'interceptions'
+  | 'plan';
 
 export const PANEL_LABELS: Record<PanelId, string> = {
   agents: 'Agents',
@@ -39,6 +40,7 @@ export const PANEL_LABELS: Record<PanelId, string> = {
   intel: 'Intel',
   coverage: 'Coverage',
   interceptions: 'Interceptions',
+  plan: 'Plan',
 };
 
 export const SWAPPABLE: PanelId[] = [
@@ -59,6 +61,7 @@ export const SWAPPABLE: PanelId[] = [
   'intel',
   'coverage',
   'interceptions',
+  'plan',
 ];
 
 export type TileId = string;
@@ -94,7 +97,7 @@ export const KIND_LAYOUTS: Record<string, KindLayoutSpec> = {
 };
 KIND_LAYOUTS.general = KIND_LAYOUTS.network!;
 
-const UNIVERSAL_PANELS: PanelId[] = ['reports', 'files'];
+const UNIVERSAL_PANELS: PanelId[] = ['reports', 'files', 'plan'];
 
 export const KIND_PANELS: Record<string, PanelId[]> = Object.fromEntries(
   Object.entries(KIND_LAYOUTS).map(([k, cols]) => [

@@ -1,6 +1,7 @@
+import { LogoMark, Wordmark } from '@/components/ui/Logo';
 import { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { SECONDARY_NAV } from './nav';
+import { DRAWER_NAV, SECONDARY_NAV } from './nav';
 
 interface VersionInfo {
   current?: string;
@@ -49,8 +50,8 @@ export function MobileDrawer({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="mdrawer-head">
-          <span className="logo" />
-          <span className="nm">REDCELL</span>
+          <LogoMark size={20} className="logo" />
+          <Wordmark height={11} className="nm" />
           {version?.current ? (
             <span className="ver">{version.current === 'dev' ? 'dev' : `v${version.current}`}</span>
           ) : null}
@@ -69,7 +70,7 @@ export function MobileDrawer({
           ) : null}
         </div>
         <nav className="mdrawer-nav" aria-label="Secondary">
-          {SECONDARY_NAV.map((n) => (
+          {[...DRAWER_NAV, ...SECONDARY_NAV].map((n) => (
             <NavLink
               key={n.to}
               to={n.to}

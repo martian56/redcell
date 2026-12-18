@@ -17,6 +17,7 @@ export const NAV_ICONS = {
   findings: <Icon name="findings" />,
   reports: <Icon name="reports" />,
   knowledge: <Icon name="knowledge" />,
+  playbooks: <Icon name="playbooks" />,
   more: <Icon name="more" />,
 };
 
@@ -28,6 +29,10 @@ export const PRIMARY_NAV: NavItem[] = [
   { to: '/knowledge', label: 'Knowledge', icon: NAV_ICONS.knowledge },
 ];
 
+export const PLAYBOOKS_NAV: NavItem = { to: '/playbooks', label: 'Playbooks', icon: NAV_ICONS.playbooks };
+
+export const DRAWER_NAV: NavItem[] = [PLAYBOOKS_NAV];
+
 export const SECONDARY_NAV: NavItem[] = [
   { to: '/servers', label: 'Servers', icon: NAV_ICONS.servers },
   { to: '/proxies', label: 'Proxies', icon: NAV_ICONS.proxies },
@@ -35,6 +40,6 @@ export const SECONDARY_NAV: NavItem[] = [
 ];
 
 export const SIDEBAR_GROUPS: { label?: string; items: NavItem[] }[] = [
-  { items: PRIMARY_NAV },
+  { items: [...PRIMARY_NAV, PLAYBOOKS_NAV] },
   { label: 'Infrastructure', items: SECONDARY_NAV },
 ];

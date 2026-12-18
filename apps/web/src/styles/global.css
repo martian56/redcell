@@ -239,19 +239,48 @@
   border-radius: 4px;
   padding: 1px 5px;
 }
-.md pre {
-  margin: 0.5em 0;
-  padding: 10px 12px;
-  background: #000000;
+.md-code {
+  margin: 0.7em 0;
   border: 1px solid var(--color-border);
-  border-radius: var(--radius);
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000000;
+}
+.md-code-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 6px 5px 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--bg-hover);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--tx-3);
+}
+.md-code-h button {
+  border: none;
+  background: transparent;
+  color: var(--tx-3);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+.md-code-h button:hover {
+  background: var(--bg-active);
+  color: var(--tx);
+}
+.md pre {
+  margin: 0;
+  padding: 10px 12px;
   overflow-x: auto;
 }
 .md pre code {
   background: transparent;
   border: 0;
   padding: 0;
-  font-size: 11.5px;
+  font-size: 12px;
+  line-height: 1.6;
   color: #c9d1dc;
 }
 .md blockquote {
@@ -290,34 +319,53 @@
 }
 .toast-in { animation: toast-in 0.18s ease-out; }
 
-/* ---- Chat "thinking" indicator (red, Claude-Code style) ---- */
-.thinking {
-  display: inline-flex;
+.thinking-row {
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13px;
+  line-height: 1.5;
 }
-.thinking .dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 9999px;
-  background: var(--color-accent);
-  animation: thinking-bounce 1.1s ease-in-out infinite;
+.thinking-cell {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 2px;
+  background: var(--crit);
+  animation: thinking-pulse 1.2s ease-in-out infinite;
 }
-.thinking .dot:nth-child(2) { animation-delay: 0.16s; }
-.thinking .dot:nth-child(3) { animation-delay: 0.32s; }
-@keyframes thinking-bounce {
-  0%, 80%, 100% { opacity: 0.25; transform: translateY(0) scale(0.85); }
-  40%           { opacity: 1;    transform: translateY(-3px) scale(1); }
+.thinking-label {
+  flex: none;
+  font-weight: 500;
+  color: transparent;
+  background: linear-gradient(90deg, var(--tx-3) 0%, var(--tx-3) 35%, var(--tx) 50%, var(--tx-3) 65%, var(--tx-3) 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: thinking-shimmer 1.8s linear infinite;
 }
-/* A soft red breathing glow on the thinking bubble. */
-@keyframes thinking-glow {
-  0%, 100% { border-color: color-mix(in srgb, var(--color-accent) 35%, var(--color-border)); }
-  50%      { border-color: var(--color-accent); }
+.thinking-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--tx-3);
+  font-family: var(--mono);
+  font-size: 12px;
 }
-.thinking-bubble { animation: thinking-glow 1.8s ease-in-out infinite; }
-
+@keyframes thinking-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@keyframes thinking-shimmer {
+  from { background-position: 110% 0; }
+  to { background-position: -110% 0; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .toast-in, .thinking .dot, .thinking-bubble { animation: none; }
+  .toast-in, .thinking-cell, .thinking-label { animation: none; }
+  .thinking-label { color: var(--tx-2); background: none; }
 }
 
 /* ---- Chat message entrance ---- */
@@ -342,3 +390,40 @@
 }
 @keyframes route-loading { from { background-position: 150% 0; } to { background-position: -150% 0; } }
 @media (prefers-reduced-motion: reduce) { .route-loading { animation: none; } }
+
+.md.md-chat {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.md.md-chat p {
+  margin: 0.65em 0;
+}
+.md.md-chat h1 {
+  font-size: 18px;
+}
+.md.md-chat h2 {
+  font-size: 16px;
+}
+.md.md-chat h3 {
+  font-size: 14.5px;
+}
+.md.md-chat h1,
+.md.md-chat h2,
+.md.md-chat h3,
+.md.md-chat h4 {
+  font-weight: 600;
+  margin: 1.1em 0 0.4em;
+}
+.md.md-chat li {
+  margin: 0.3em 0;
+}
+.md.md-chat code {
+  font-size: 12.5px;
+}
+.md.md-chat table {
+  font-size: 13px;
+}
+.md.md-chat th,
+.md.md-chat td {
+  padding: 6px 10px;
+}

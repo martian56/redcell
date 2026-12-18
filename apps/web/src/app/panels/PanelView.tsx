@@ -14,6 +14,7 @@ import { FilesPanel } from './FilesPanel';
 import { IntelPanel } from './IntelPanel';
 import { CoveragePanel } from './CoveragePanel';
 import { InterceptionPanel } from './InterceptionPanel';
+import { PlanPanel } from './PlanPanel';
 
 const TerminalsPanel = lazy(() => import('./TerminalsPanel').then((m) => ({ default: m.TerminalsPanel })));
 const BrowserPanel = lazy(() => import('./BrowserPanel').then((m) => ({ default: m.BrowserPanel })));
@@ -55,6 +56,8 @@ function render(id: PanelId) {
       return <CoveragePanel />;
     case 'interceptions':
       return <InterceptionPanel />;
+    case 'plan':
+      return <PlanPanel />;
     default:
       return null;
   }

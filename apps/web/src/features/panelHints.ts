@@ -1,0 +1,150 @@
+import { useEffect } from 'react';
+import type { EventMsg } from '@redcell/api-client';
+import { useApi } from '@/lib/api';
+import { useIsMobile } from '@/lib/useIsMobile';
+import { useUI } from '@/store/ui';
+import {
+  KIND_PANELS,
+  PANEL_LABELS,
+  SWAPPABLE,
+  useWorkspace,
+  usedPanels,
+  type PanelId,
+  type Tile,
+  type TileId,
+} from '@/store/workspace';
+import { notifyToast } from '@/components/ui/toast';
+
+export interface PanelHint {
+  panel: PanelId;
+  reason: string;
+}
+
+export function parsePanelHint(text: string): PanelHint | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const { panel, reason } = raw as { panel?: unknown; reason?: unknown };
+  if (typeof panel !== 'string' || !SWAPPABLE.includes(panel as PanelId)) return null;
+  return { panel: panel as PanelId, reason: typeof reason === 'string' ? reason.trim() : '' };
+}
+
+export type Placement =
+  | { action: 'visible' }
+  | { action: 'activate'; tileId: TileId }
+  | { action: 'tab'; tileId: TileId }
+  | { action: 'tile' }
+  | { action: 'skip' };
+
+const HOSTS: Partial<Record<PanelId, PanelId[]>> = {
+  browser: ['terminals', 'proxy', 'interceptions', 'device', 'files'],
+  terminals: ['browser', 'listeners', 'device', 'files', 'proxy'],
+  device: ['terminals', 'browser', 'files'],
+  findings: ['context', 'intel', 'loot', 'reports', 'plan'],
+  plan: ['context', 'findings', 'intel', 'reports'],
+};
+
+const PROTECTED: PanelId[] = ['chat'];
+
+export function placePanel(tiles: Record<TileId, Tile>, panel: PanelId): Placement {
+  const entries = Object.entries(tiles);
+  const holder = entries.find(([, t]) => t.panels.includes(panel));
+  if (holder) {
+    const [tileId, tile] = holder;
+    if (tile.active === panel) return { action: 'visible' };
+    if (PROTECTED.includes(tile.active)) return { action: 'skip' };
+    return { action: 'activate', tileId };
+  }
+  for (const related of HOSTS[panel] ?? []) {
+    const host = entries.find(([, t]) => t.panels.includes(related) && !PROTECTED.includes(t.active));
+    if (host) return { action: 'tab', tileId: host[0] };
+  }
+  return { action: 'tile' };
+}
+
+const RESPECT_CLOSE: PanelId[] = ['plan', 'findings'];
+const handled = new Set<string>();
+const closed = new Set<PanelId>();
+let stopTracking: (() => void) | null = null;
+
+function trackCloses() {
+  if (stopTracking) return;
+  stopTracking = useWorkspace.subscribe((s, prev) => {
+    if (s.tiles === prev.tiles || s.kind !== prev.kind) return;
+    const now = usedPanels(s.tiles);
+    for (const p of usedPanels(prev.tiles)) if (!now.has(p)) closed.add(p);
+  });
+}
+
+export function resetPanelHints() {
+  handled.clear();
+  closed.clear();
+  stopTracking?.();
+  stopTracking = null;
+}
+
+function isTextEntry(el: Element | null): el is HTMLElement {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el instanceof HTMLTextAreaElement) return true;
+  if (!(el instanceof HTMLInputElement)) return false;
+  return !['button', 'checkbox', 'radio', 'submit', 'reset', 'range', 'color', 'file', 'image'].includes(el.type);
+}
+
+function keepingFocus(act: () => void) {
+  const prev = typeof document === 'undefined' ? null : document.activeElement;
+  act();
+  if (!isTextEntry(prev)) return;
+  setTimeout(() => {
+    if (prev.isConnected && document.activeElement !== prev) prev.focus({ preventScroll: true });
+  }, 0);
+}
+
+export function applyPanelHint(e: EventMsg, runId: string, kind: string | undefined): boolean {
+  if (e.type !== 'panel_hint' || e.runId !== runId) return false;
+  const ui = useUI.getState();
+  if (!ui.autoOpenPanels || ui.activeRunId !== runId) return false;
+  const hint = parsePanelHint(e.text);
+  if (!hint) return false;
+  const ws = useWorkspace.getState();
+  if (!kind || ws.kind !== kind || !KIND_PANELS[kind]?.includes(hint.panel)) return false;
+  const key = `${runId}:${hint.panel}`;
+  if (handled.has(key)) return false;
+  handled.add(key);
+  if (RESPECT_CLOSE.includes(hint.panel) && closed.has(hint.panel)) return false;
+
+  const place = placePanel(ws.tiles, hint.panel);
+  if (place.action === 'visible' || place.action === 'skip') return false;
+  keepingFocus(() => {
+    if (place.action === 'activate') ws.setActive(place.tileId, hint.panel);
+    else if (place.action === 'tab') ws.addTab(place.tileId, hint.panel);
+    else ws.showPanel(hint.panel);
+  });
+  const title = `${PANEL_LABELS[hint.panel]} panel opened`;
+  notifyToast({ title: hint.reason ? `${title}: ${hint.reason}` : title, tone: 'info' });
+  return true;
+}
+
+export function usePanelHints(runId: string | null, kind: string | undefined) {
+  const api = useApi();
+  const isMobile = useIsMobile();
+
+  useEffect(() => {
+    trackCloses();
+  }, []);
+
+  useEffect(() => {
+    if (!runId || !kind || isMobile) return;
+    let active = true;
+    const unsub = api.events.subscribe(runId, (e) => {
+      if (active) applyPanelHint(e, runId, kind);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [api, runId, kind, isMobile]);
+}

@@ -18,6 +18,7 @@ const ProxiesPage = lazy(() => import('@/app/pages/ProxiesPage').then((m) => ({ 
 const ProxyDetailPage = lazy(() => import('@/app/pages/ProxyDetailPage').then((m) => ({ default: m.ProxyDetailPage })));
 const SettingsPage = lazy(() => import('@/app/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const NotificationsPage = lazy(() => import('@/app/pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const PlaybooksPage = lazy(() => import('@/app/pages/PlaybooksPage').then((m) => ({ default: m.PlaybooksPage })));
 const KnowledgePage = lazy(() => import('@/app/pages/KnowledgePage').then((m) => ({ default: m.KnowledgePage })));
 
 export function App() {
@@ -39,6 +40,7 @@ export function App() {
             <Route path="/proxies/:id" element={<ProxyDetailPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/knowledge" element={<KnowledgePage />} />
+            <Route path="/playbooks" element={<PlaybooksPage />} />
             <Route path="/notifications" element={<NotificationsPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/overview" replace />} />

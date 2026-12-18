@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware';
 
 export type Selection = { type: 'finding'; id: string } | { type: 'agent'; id: string } | null;
 
-// Active session/run come from the URL; only the selection is persisted.
+// Active session/run come from the URL; only the selection and preferences are persisted.
 interface UIState {
   activeSessionId: string | null;
   setActiveSession: (id: string | null) => void;
@@ -11,6 +11,8 @@ interface UIState {
   setActiveRun: (id: string | null) => void;
   selection: Selection;
   select: (s: Selection) => void;
+  autoOpenPanels: boolean;
+  setAutoOpenPanels: (on: boolean) => void;
 }
 
 export const useUI = create<UIState>()(
@@ -22,7 +24,12 @@ export const useUI = create<UIState>()(
       setActiveRun: (activeRunId) => set({ activeRunId }),
       selection: null,
       select: (selection) => set({ selection }),
+      autoOpenPanels: true,
+      setAutoOpenPanels: (autoOpenPanels) => set({ autoOpenPanels }),
     }),
-    { name: 'redcell.ui', partialize: (s) => ({ selection: s.selection }) },
+    {
+      name: 'redcell.ui',
+      partialize: (s) => ({ selection: s.selection, autoOpenPanels: s.autoOpenPanels }),
+    },
   ),
 );

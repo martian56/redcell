@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Field, SelectTrigger, TextInput } from '@/components/ui/fields';
 import { Combobox } from '@/components/ui/Combobox';
 import { toast } from '@/components/ui/toast';
+import { runConflictMessage } from '@/lib/errors';
 
 export function NewRunDialog({
   open,
@@ -25,6 +26,11 @@ export function NewRunDialog({
   const [name, setName] = useState('Full assessment');
   const [selected, setSelected] = useState<AvailableModel | null>(null);
   const [instruction, setInstruction] = useState('');
+  const [conflict, setConflict] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) setConflict(null);
+  }, [open]);
 
   useEffect(() => {
     if (!open || !models || models.length === 0) return;
@@ -39,6 +45,7 @@ export function NewRunDialog({
 
   const submit = async () => {
     if (!sessionId || !name.trim() || !selected) return;
+    setConflict(null);
     try {
       const run = await create.mutateAsync({
         sessionId,
@@ -50,8 +57,10 @@ export function NewRunDialog({
       setActiveRun(run.id);
       onClose();
       toast('Run started', 'success');
-    } catch {
-      toast('Could not start the run', 'error');
+    } catch (err) {
+      const msg = runConflictMessage(err);
+      if (msg) setConflict(msg);
+      else toast('Could not start the run', 'error');
     }
   };
 
@@ -101,6 +110,11 @@ export function NewRunDialog({
             className="textarea"
           />
         </Field>
+        {conflict ? (
+          <div role="alert" className="rounded-[var(--radius)] border border-crit bg-panel2 px-3 py-2 text-[11px] text-crit">
+            {conflict}
+          </div>
+        ) : null}
       </div>
     </Dialog>
   );

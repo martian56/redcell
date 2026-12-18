@@ -24,7 +24,7 @@ describe('AuthGate login screen', () => {
     );
     await screen.findByRole('button', { name: /sign in/i });
     const text = document.body.textContent ?? '';
-    expect(text).toContain('OPERATOR CONSOLE');
+    expect(screen.getByLabelText('Username')).toBeTruthy();
     expect(text).not.toMatch(/v\d+\.\d+/);
     expect(text).not.toContain('127.0.0.1');
     expect(screen.queryByText(/secret dashboard/i)).toBeNull();

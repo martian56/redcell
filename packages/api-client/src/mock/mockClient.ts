@@ -450,6 +450,12 @@ export function createMockClient(): ApiClient {
       async stop(id) {
         return setRunStatus(db, id, 'stopped');
       },
+      async plan(runId) {
+        await delay();
+        const run = db.runs.find((r) => r.id === runId);
+        if (!run) throw new Error(`run ${runId} not found`);
+        return structuredClone(run.plan ?? []);
+      },
     },
 
     agents: {

@@ -65,6 +65,21 @@ export function useRuns(sessionId: string | null) {
     queryKey: ['runs', sessionId],
     queryFn: () => api.runs.list(sessionId as string),
     enabled: !!sessionId,
+    refetchInterval: 10_000,
+  });
+}
+
+export function useSetActiveRun() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, runId }: { sessionId: string; runId: string }) =>
+      api.sessions.setActiveRun(sessionId, runId),
+    onSuccess: (session, { sessionId }) => {
+      qc.setQueryData(['session', sessionId], session);
+      void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+    },
   });
 }
 
@@ -282,14 +297,21 @@ export function useCreateRun() {
       provider?: string;
       instruction?: string;
     }) => api.runs.create(sessionId, input),
-    onSuccess: (_run, vars) => qc.invalidateQueries({ queryKey: ['runs', vars.sessionId] }),
+    onSuccess: (_run, vars) => {
+      void qc.invalidateQueries({ queryKey: ['runs', vars.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['session', vars.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+    },
   });
 }
 
 export function useRunControls() {
   const api = useApi();
   const qc = useQueryClient();
-  const invalidate = (r: { id: string }) => qc.invalidateQueries({ queryKey: ['run', r.id] });
+  const invalidate = (r: { id: string; sessionId: string }) => {
+    void qc.invalidateQueries({ queryKey: ['run', r.id] });
+    void qc.invalidateQueries({ queryKey: ['runs', r.sessionId] });
+  };
   const pause = useMutation({ mutationFn: (id: string) => api.runs.pause(id), onSuccess: invalidate });
   const resume = useMutation({ mutationFn: (id: string) => api.runs.resume(id), onSuccess: invalidate });
   const stop = useMutation({ mutationFn: (id: string) => api.runs.stop(id), onSuccess: invalidate });
@@ -541,13 +563,21 @@ export function useDeleteReport(sessionId: string | null) {
 export function useChat(runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loaded, setLoaded] = useState(false);
   useEffect(() => {
     let active = true;
     setMessages([]);
+    setLoaded(false);
     if (!runId) return;
-    api.chat.history(runId).then((h) => {
-      if (active) setMessages(h);
-    });
+    api.chat
+      .history(runId)
+      .then((h) => {
+        if (active) setMessages((live) => [...h, ...live.filter((m) => !h.some((x) => x.id === m.id))]);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
     // Dedupe by id: the operator's own message echoes back over the socket,
     // and StrictMode can double-fire.
     const add = (m: ChatMessage) =>
@@ -565,7 +595,71 @@ export function useChat(runId: string | null) {
     setMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
   };
 
-  return { messages, send };
+  return { messages, send, loaded };
+}
+
+export function mergeChat(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
+  const seen = new Set(prev.map((m) => m.id));
+  const fresh = incoming.filter((m) => !seen.has(m.id));
+  if (!fresh.length) return prev;
+  return [...prev, ...fresh]
+    .map((m, i) => {
+      const t = Date.parse(m.ts);
+      return { m, i, t: Number.isNaN(t) ? Number.POSITIVE_INFINITY : t };
+    })
+    .sort((a, b) => a.t - b.t || a.i - b.i)
+    .map((x) => x.m);
+}
+
+export function useSessionChat(sessionId: string | null, runId: string | null) {
+  const api = useApi();
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [loaded, setLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    setMessages([]);
+    setLoaded(false);
+    if (!sessionId) return;
+    api.chat
+      .sessionHistory(sessionId)
+      .then((h) => {
+        if (active) setMessages((live) => mergeChat(h, live));
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setLoaded(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, sessionId]);
+
+  useEffect(() => {
+    if (!runId) return;
+    let active = true;
+    const unsub = api.chat.subscribe(runId, (m) => {
+      if (active) setMessages((prev) => mergeChat(prev, [m]));
+    });
+    api.chat
+      .history(runId)
+      .then((h) => {
+        if (active) setMessages((prev) => mergeChat(prev, h));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [api, runId]);
+
+  const send = async (text: string, opts?: { attachments?: ChatAttachment[]; priority?: boolean }) => {
+    if (!runId || (!text.trim() && !opts?.attachments?.length)) return;
+    const msg = await api.chat.send(runId, text.trim(), opts);
+    setMessages((prev) => mergeChat(prev, [msg]));
+  };
+
+  return { messages, send, loaded };
 }
 
 /** Run event stream, newest first, capped. Loads durable history on mount, then merges live events. */
@@ -596,6 +690,28 @@ export function useRunEvents(runId: string | null, max = 60) {
     };
   }, [api, runId, max]);
   return events;
+}
+
+export function usePlan(runId: string | null) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const { data: run } = useRun(runId);
+  const live = run?.status === 'running' || run?.status === 'paused' || run?.status === 'queued';
+
+  useEffect(() => {
+    if (!runId) return;
+    const unsub = api.events.subscribe(runId, (e) => {
+      if (e.type === 'plan') void qc.invalidateQueries({ queryKey: ['plan', runId] });
+    });
+    return unsub;
+  }, [api, qc, runId]);
+
+  return useQuery({
+    queryKey: ['plan', runId],
+    queryFn: () => api.runs.plan(runId as string),
+    enabled: !!runId,
+    refetchInterval: live ? 15_000 : false,
+  });
 }
 
 export function useVersion() {
@@ -782,5 +898,55 @@ export function useMemorySearch() {
   const api = useApi();
   return useMutation({
     mutationFn: (query: string) => api.memory.search({ query }),
+  });
+}
+
+export function useSkills() {
+  const api = useApi();
+  return useQuery({ queryKey: ['skills'], queryFn: () => api.skills.list() });
+}
+
+export function useSkill(name: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['skill', name?.toLowerCase()],
+    queryFn: () => api.skills.get(name as string),
+    enabled: !!name,
+  });
+}
+
+function useInvalidateSkills() {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['skills'] }),
+      qc.invalidateQueries({ queryKey: ['skill'] }),
+    ]);
+}
+
+export function useSaveSkill() {
+  const api = useApi();
+  const invalidate = useInvalidateSkills();
+  return useMutation({
+    mutationFn: ({ name, body }: { name: string; body: string }) => api.skills.save(name, body),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSetSkillEnabled() {
+  const api = useApi();
+  const invalidate = useInvalidateSkills();
+  return useMutation({
+    mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) => api.skills.setEnabled(name, enabled),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemoveSkill() {
+  const api = useApi();
+  const invalidate = useInvalidateSkills();
+  return useMutation({
+    mutationFn: (name: string) => api.skills.remove(name),
+    onSuccess: invalidate,
   });
 }

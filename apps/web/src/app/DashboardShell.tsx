@@ -1,3 +1,4 @@
+import { LogoMark, Wordmark } from '@/components/ui/Logo';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
@@ -37,6 +38,7 @@ const TITLES: Record<string, [string, string]> = {
   '/proxies': ['Proxies', '· egress'],
   '/settings': ['Settings', ''],
   '/knowledge': ['Knowledge', '· engagement memory'],
+  '/playbooks': ['Playbooks', ''],
   '/notifications': ['Notifications', '· activity'],
 };
 
@@ -142,8 +144,8 @@ export function DashboardShell() {
     <div className={`app-shell${collapsed ? ' collapsed' : ''}`}>
       <aside className="side">
         <div className="ws">
-          <span className="logo" />
-          <span className="nm">REDCELL</span>
+          <LogoMark size={20} className="logo" />
+          <Wordmark height={11} className="nm" />
           {version?.current ? (
             <span className="ver">{version.current === 'dev' ? 'dev' : `v${version.current}`}</span>
           ) : null}

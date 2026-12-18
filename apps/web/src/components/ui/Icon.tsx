@@ -6,6 +6,7 @@ export type IconName =
   | 'findings'
   | 'reports'
   | 'knowledge'
+  | 'playbooks'
   | 'servers'
   | 'server'
   | 'proxies'
@@ -42,7 +43,8 @@ export type IconName =
   | 'pause'
   | 'stop'
   | 'steer'
-  | 'dot';
+  | 'dot'
+  | 'square';
 
 function Cell({ x, y, w = 4, h = w }: { x: number; y: number; w?: number; h?: number }) {
   return (
@@ -103,6 +105,13 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M5 17.5V6.5a2 2 0 012-2h12v15H7a2 2 0 01-2-2zm0 0a2 2 0 012-2h12" />
       <Cell x={9} y={7.5} />
+    </>
+  ),
+  playbooks: (
+    <>
+      <path d="M5.5 3.5h13v17h-13zM11 8.5h4.5M11 12.5h4.5M8.5 16.5h7" />
+      <Cell x={8} y={7.5} w={2} />
+      <Cell x={8} y={11.5} w={2} />
     </>
   ),
   servers: rack,
@@ -233,6 +242,7 @@ const paths: Record<IconName, ReactNode> = {
     </>
   ),
   dot: <Cell x={8} y={8} w={8} />,
+  square: <path d="M8 8h8v8H8z" />,
 };
 
 export function Icon({

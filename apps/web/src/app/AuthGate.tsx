@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useApi } from '@/lib/api';
 import { useSession } from '@/store/session';
 import { Button, Spinner } from '@/components/ui/primitives';
+import { LogoMark, Wordmark } from '@/components/ui/Logo';
 
 export function AuthGate({ children }: { children: ReactNode }) {
   const api = useApi();
@@ -9,19 +10,11 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const markAuthed = useSession((s) => s.signIn);
   const signOut = useSession((s) => s.signOut);
 
-  const [hint, setHint] = useState<string | undefined>();
   const [checking, setChecking] = useState(true);
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('admin');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    api.auth
-      .firstRun()
-      .then((r) => setHint(r.adminPasswordHint))
-      .catch(() => undefined);
-  }, [api]);
 
   // Server cookie is the source of truth: clear a stale client flag so login
   // shows instead of a dashboard that 401s. ?demo=1 skips this for demos.
@@ -53,7 +46,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       await api.auth.login(username, password);
       markAuthed();
     } catch {
-      setError('Invalid credentials.');
+      setError('That username and password do not match.');
     } finally {
       setBusy(false);
     }
@@ -69,82 +62,54 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (authed) return <>{children}</>;
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !busy) void signIn();
+  const onSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!busy) void signIn();
   };
 
-  return (
-    <div
-      className="grid h-screen w-screen place-items-center"
-      style={{
-        background:
-          'radial-gradient(55% 45% at 50% 0%, rgba(255,51,68,0.10), transparent 70%), var(--color-bg)',
-      }}
-    >
-      <div className="w-[410px] max-w-[92vw] overflow-hidden rounded-[var(--radius)] border border-border2 bg-panel shadow-[var(--shadow)]">
-        <div className="flex items-center gap-3 border-b border-border p-6">
-          <span
-            className="h-9 w-9 flex-none"
-            style={{
-              background: 'radial-gradient(120% 120% at 30% 20%, var(--color-accent), var(--color-accent-dim))',
-              clipPath: 'polygon(50% 0, 100% 38%, 82% 100%, 18% 100%, 0 38%)',
-              boxShadow: '0 0 22px rgba(255,51,68,0.28)',
-            }}
-          />
-          <div>
-            <div className="font-mono text-[17px] font-extrabold tracking-[0.22em]">
-              RED<span className="text-accent">CELL</span>
-            </div>
-            <div className="font-mono text-[10.5px] tracking-wider text-faint">OPERATOR CONSOLE</div>
-          </div>
-        </div>
+  const field =
+    'h-11 w-full rounded-[var(--radius)] border border-border2 bg-panel px-3.5 text-[14px] text-text outline-none transition-colors placeholder:text-faint focus:border-accent';
 
-        <div className="flex flex-col gap-4 p-6">
-          {hint ? (
-            <div className="rounded-[var(--radius)] border border-border2 bg-bg p-3 text-xs text-muted">
-              <div className="mb-1.5 flex items-center gap-2 font-bold text-text">
-                <span
-                  className="rounded-full px-2 py-0.5 font-mono text-[9.5px] tracking-wider text-live"
-                  style={{ backgroundColor: 'color-mix(in srgb, var(--color-live) 18%, transparent)' }}
-                >
-                  DEFAULT LOGIN
-                </span>
-                Change this in production
-              </div>
-              Sign in with{' '}
-              <code className="rounded bg-accent-dim px-1.5 py-0.5 font-mono text-accent-ink">{hint}</code>. Override
-              via the <code className="font-mono">REDCELL_ADMIN_*</code> environment variables.
-            </div>
+  return (
+    <div className="grid min-h-screen w-screen place-items-center bg-bg px-6 text-text">
+      <main className="flex w-full max-w-[340px] flex-col items-center">
+        <LogoMark size={44} />
+        <Wordmark height={15} className="mt-5" />
+
+        <form onSubmit={onSubmit} className="mt-10 flex w-full flex-col gap-3" noValidate>
+          <input
+            name="username"
+            aria-label="Username"
+            placeholder="Username"
+            autoComplete="username"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            spellCheck={false}
+            autoCapitalize="none"
+            className={field}
+          />
+          <input
+            name="password"
+            type="password"
+            aria-label="Password"
+            placeholder="Password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className={field}
+          />
+
+          {error ? (
+            <p role="alert" className="text-[13px] text-crit">
+              {error}
+            </p>
           ) : null}
 
-          <label className="flex flex-col gap-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Username</span>
-            <input
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              onKeyDown={onKeyDown}
-              spellCheck={false}
-              className="h-10 rounded-[var(--radius)] border border-border2 bg-bg px-3 font-mono text-[13px] text-text outline-none focus:border-accent"
-            />
-          </label>
-          <label className="flex flex-col gap-1.5">
-            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Password</span>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={onKeyDown}
-              className="h-10 rounded-[var(--radius)] border border-border2 bg-bg px-3 font-mono text-[13px] text-text outline-none focus:border-accent"
-            />
-          </label>
-
-          {error ? <span className="font-mono text-[11px] text-accent">{error}</span> : null}
-
-          <Button variant="primary" className="h-10 justify-center" disabled={busy} onClick={signIn}>
+          <Button type="submit" variant="primary" className="mt-2 h-11 justify-center text-[14px]" disabled={busy}>
             {busy ? <Spinner /> : 'Sign in'}
           </Button>
-        </div>
-      </div>
+        </form>
+      </main>
     </div>
   );
 }

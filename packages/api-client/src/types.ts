@@ -136,6 +136,16 @@ export interface Run {
   budgetTokens?: number;
   findingCount?: number;
   messageCount?: number;
+  plan?: PlanTask[];
+}
+
+export type PlanTaskStatus = 'pending' | 'in_progress' | 'done' | 'dropped';
+
+export interface PlanTask {
+  id: ID;
+  title: string;
+  status: PlanTaskStatus;
+  note?: string | null;
 }
 
 export interface Agent {
@@ -279,7 +289,7 @@ export interface DecideInterceptionEventInput {
   decidedBy?: InterceptionDecider;
 }
 
-export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought';
+export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint';
 
 export interface EventMsg {
   id: ID;
