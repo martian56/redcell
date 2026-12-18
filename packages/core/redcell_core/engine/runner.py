@@ -57,7 +57,7 @@ from .run.decisions import _is_block_text as _is_block_text
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
-from .run.executor import ExecutorMixin
+from .run.executor import ExecutorMixin, _executor_llm
 from .run.executor import _dedupe_command_output as _dedupe_command_output
 from .run.gating import _IP_RE as _IP_RE
 from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
@@ -133,6 +133,8 @@ class LiveRunner(
         self._output_seen: dict[str, str] = {}
         self._tool_catalog: str | None = None
         self._failover_label = ""
+        self._llm_rotation = "off"
+        self._executor_slot = 0
         self._nonce = secrets.token_hex(8)
         self.budget_tokens = 0
         self._budget_exhausted = False
@@ -333,6 +335,7 @@ class LiveRunner(
                     provider=fb.provider, model=fb.model, api_key=fb_key or "",
                     api_base=fb_base, reasoning_effort=base.reasoning_effort,
                 ))
+            self._llm_rotation = base.rotation
             exec_cfg = ExecutionSettings(**cfg.execution) if cfg.execution else ExecutionSettings()
             exec_cfg.docker_image = getattr(exec_cfg, self._kindspec.image_setting, exec_cfg.docker_image)
             attached = await session_servers_repo.list_for_session(s, session.id)
@@ -641,14 +644,16 @@ class LiveRunner(
     async def _complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                         source: str = "orchestrator") -> dict[str, Any]:
         """LLM call that books token/cost usage onto the run and surfaces the model's reasoning."""
-        out = await self.llm.complete(messages, tools=tools)
+        client = _executor_llm.get() or self.llm
+        out = await client.complete(messages, tools=tools)
         failover = out.get("failover")
         if failover:
             label = f"{failover['provider']}/{failover['model']}"
             if label != self._failover_label:
                 self._failover_label = label
+                failed = "primary" if client is self.llm else f"{client.cfg.provider}/{client.cfg.model}"
                 await self._event(source, "steer",
-                                  f"model failover: now using {label} (primary failed: {failover['error'][:120]})")
+                                  f"model failover: now using {label} ({failed} failed: {failover['error'][:120]})")
         reasoning = (out.get("reasoning") or "").strip()
         if reasoning:
             await self._event(source, "thought", reasoning)

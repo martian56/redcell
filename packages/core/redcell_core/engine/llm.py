@@ -50,6 +50,15 @@ class LlmClient:
             self._active = 0
         return sorted(chain, key=lambda pair: pair[0] != self._active)
 
+    def rotate_to(self, position: int) -> LlmClient:
+        """A client that starts on [self, *fallbacks][position] and fails over through the rest in order, wrapping."""
+        pool = [self, *self.fallbacks]
+        position %= len(pool)
+        if position == 0:
+            return self
+        order = pool[position:] + pool[:position]
+        return LlmClient(order[0].cfg, fallbacks=order[1:])
+
     def _model(self) -> str:
         prefix = _PREFIX.get(self.cfg.provider, "")
         model = self.cfg.model

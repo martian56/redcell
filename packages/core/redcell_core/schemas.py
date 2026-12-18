@@ -380,6 +380,7 @@ class LlmSettings(Camel):
     api_base: str | None = ""
     reasoning_effort: str = "high"
     fallbacks: list[LlmFallback] = []
+    rotation: Literal["off", "executors"] = "off"
 
 
 class ExecutionSettings(Camel):
