@@ -10,9 +10,7 @@ from ...repositories import loot as loot_repo
 from ...repositories import memory as memory_repo
 from .support import summarize_progress
 
-# Tools the executor reaches for most; it is told which of these are present so it
-# calls them directly instead of spending steps discovering gaps or reimplementing
-# them. Order is the order they are listed back to the model.
+# Order is the order they are listed back to the model.
 _PROBE_TOOLS = (
     "nmap", "masscan", "smbclient", "smbmap", "enum4linux", "enum4linux-ng",
     "netexec", "rpcclient", "ldapsearch", "redis-cli", "nuclei", "ffuf",

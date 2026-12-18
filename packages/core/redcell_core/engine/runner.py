@@ -74,7 +74,9 @@ from .run.workspace import WorkspaceMixin
 from .tools import ORCHESTRATOR_TOOLS
 
 MAX_ORCH_STEPS = 40
+
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
+
 
 class _State(TypedDict, total=False):
     messages: list[dict[str, Any]]
@@ -83,7 +85,20 @@ class _State(TypedDict, total=False):
     pending: dict[str, Any] | None
 
 
-class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin, ContextMixin, BrowserMobileMixin, ExecutorMixin, ControlMixin, PivotMixin, WorkspaceMixin):
+class LiveRunner(
+    ReverseShellMixin,
+    ToolsetMixin,
+    DecisionMixin,
+    RecordingMixin,
+    CoverageMixin,
+    GatingMixin,
+    ContextMixin,
+    BrowserMobileMixin,
+    ExecutorMixin,
+    ControlMixin,
+    PivotMixin,
+    WorkspaceMixin,
+):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
         self.run_id = run_id
