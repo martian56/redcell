@@ -36,8 +36,12 @@ _SYSTEM = (
     "is no host. Prefer drafting over asking; the operator can "
     "edit anything. Refine the proposal as the conversation continues. The brief is a few sentences "
     "of objectives, constraints, and specifics handed to the agents that run the engagement. Only "
-    "in-scope, authorized subjects. Write in plain text; do not use em-dashes (use commas, periods, "
-    "or parentheses instead)."
+    "in-scope, authorized subjects. Never state or imply that a third party (a client, a hosting or "
+    "network provider, an MSP) is aware of the engagement, has approved it, or has been notified, "
+    "unless the operator has said so. Write any approval or notification that is still needed as an "
+    "open to-do in the rules of engagement and the brief, not as something already done. If the "
+    "operator asks a question, answer it in a sentence or two in your reply, on top of updating the "
+    "draft. Write in plain text; do not use em-dashes (use commas, periods, or parentheses instead)."
 )
 
 _PROPOSE_TOOL = [{
@@ -60,6 +64,14 @@ _PROPOSE_TOOL = [{
         },
     },
 }]
+
+_DRAFTED_REPLY = "I've drafted the session on the right. Review and adjust, or tell me what to change."
+
+_ANSWER_SYSTEM = (
+    "Answer the operator's last question in one or two plain sentences. Do not restate the draft. "
+    "If the question is about approval or notification and the operator has not said it is done, say "
+    "it still needs to happen. Do not use em-dashes."
+)
 
 _URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.I)
 _GIT_RE = re.compile(r"(?:https?://)?(?:github\.com|gitlab\.com|bitbucket\.org)/[^\s<>()\"'`]+|[^\s<>()\"'`]+\.git", re.I)
@@ -175,5 +187,17 @@ async def draft_chat(body: DraftChatInput, s: AsyncSession = Depends(db)) -> Dra
     operator_text = "\n".join(m.content for m in body.messages if m.role == "user")
     proposal = enrich_proposal(proposal, operator_text)
     if proposal and not reply:
-        reply = "I've drafted the session on the right. Review and adjust, or tell me what to change."
+        reply = await _answer_question(llm, messages)
     return DraftChatOutput(reply=reply or "(no response)", proposal=proposal)
+
+
+async def _answer_question(llm: LlmClient, messages: list[dict]) -> str:
+    last_user = next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
+    if "?" not in (last_user or ""):
+        return _DRAFTED_REPLY
+    try:
+        resp = await llm.complete(messages + [{"role": "system", "content": _ANSWER_SYSTEM}])
+    except Exception:
+        return _DRAFTED_REPLY
+    answer = (resp.get("content") or "").strip()
+    return f"{answer}\n\n{_DRAFTED_REPLY}" if answer else _DRAFTED_REPLY
