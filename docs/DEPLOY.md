@@ -33,12 +33,12 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 ## Quick start
 
 ```bash
-git clone https://github.com/martian56/redcell.git
-cd redcell
-./deploy.sh
+curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash
 ```
 
-`deploy.sh` installs Docker if needed, asks how REDCELL will be reached, writes `.env`, pulls the images, and starts the stack.
+`install.sh` downloads the repository into `~/redcell` (set `REDCELL_DIR` to change that), installs git if needed and runs `deploy.sh`. `deploy.sh` installs Docker if needed, asks how REDCELL will be reached, writes `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. You can also clone the repository and run `./deploy.sh` yourself.
+
+To run it without questions, set the answers in the environment: `REDCELL_DEPLOY_MODE` (`ip`, `domain` or `proxy`), `REDCELL_DOMAIN` for the two domain modes, `REDCELL_ACCEPT_HTTP=1` to accept plain HTTP in `ip` mode, and `REDCELL_INSTALL_DOCKER=1` to install Docker without asking.
 
 ## Deployment modes
 

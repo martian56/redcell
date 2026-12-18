@@ -5,12 +5,28 @@ set -euo pipefail
 # Fronts the stack with a Caddy reverse proxy so the web app and API share one
 # origin (no CORS). Works with no domain, with a domain (automatic HTTPS), or
 # behind a proxy or CDN that terminates TLS.
+#
+# Answers can be given up front, which also lets it run without a terminal:
+#   REDCELL_DEPLOY_MODE   ip | domain | proxy   (or 1 | 2 | 3)
+#   REDCELL_DOMAIN        the domain, for the domain and proxy modes
+#   REDCELL_ACCEPT_HTTP   1 to accept plain HTTP in ip mode
+#   REDCELL_INSTALL_DOCKER 1 to install Docker without asking
 
 cd "$(dirname "$0")"
 ENV_FILE=".env"
 
 say() { printf '%s\n' "$*"; }
-ask() { local p="$1" d="${2:-}" a; read -r -p "$p" a || true; printf '%s' "${a:-$d}"; }
+TTY=""
+if [ -t 0 ]; then TTY="/dev/stdin"; elif (: </dev/tty) 2>/dev/null; then TTY="/dev/tty"; fi
+ask() {
+  local p="$1" d="${2:-}" a=""
+  if [ -n "$TTY" ]; then
+    printf '%s' "$p" >&2
+    read -r a <"$TTY" || true
+  fi
+  printf '%s' "${a:-$d}"
+}
+valid_domain() { printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9.-]*$'; }
 
 set_env() {
   local key="$1" val="$2"
@@ -23,8 +39,16 @@ set_env() {
 }
 
 ask_domain() {
-  local d=""
-  while ! printf '%s' "$d" | grep -qE '^[A-Za-z0-9][A-Za-z0-9.-]*$'; do
+  local d="${REDCELL_DOMAIN:-}"
+  if [ -n "$d" ] && ! valid_domain "$d"; then
+    say "REDCELL_DOMAIN is not a valid domain: $d" >&2
+    exit 1
+  fi
+  while ! valid_domain "$d"; do
+    if [ -z "$TTY" ]; then
+      say "A domain is needed. Set REDCELL_DOMAIN and run this again." >&2
+      exit 1
+    fi
     d=$(ask "  Domain (e.g. redcell.example.com): " "")
   done
   printf '%s' "$d"
@@ -36,7 +60,9 @@ server_ip() {
 
 if ! command -v docker >/dev/null 2>&1; then
   say "Docker is not installed."
-  yn=$(ask "Install it now with the official get.docker.com script? [Y/n]: " "y")
+  if [ "${REDCELL_INSTALL_DOCKER:-}" = "1" ]; then yn="y"; else
+    yn=$(ask "Install it now with the official get.docker.com script? [Y/n]: " "y")
+  fi
   case "$yn" in
     n|N|no|NO) say "Install Docker, then re-run this script: https://docs.docker.com/engine/install/"; exit 1 ;;
     *) curl -fsSL https://get.docker.com | sh ;;
@@ -61,12 +87,18 @@ say "How will REDCELL be reached?"
 say "  1) This server directly, no domain (plain HTTP on the server IP)"
 say "  2) A domain pointed straight at this server (automatic HTTPS)"
 say "  3) A domain behind Cloudflare, Coolify, or another proxy or CDN (the proxy provides HTTPS)"
-mode=$(ask "Choose [1/2/3] (default 1): " "1")
+case "${REDCELL_DEPLOY_MODE:-}" in
+  1|ip) mode=1 ;;
+  2|domain) mode=2 ;;
+  3|proxy) mode=3 ;;
+  "") mode=$(ask "Choose [1/2/3] (default 1): " "1") ;;
+  *) say "REDCELL_DEPLOY_MODE must be ip, domain or proxy."; exit 1 ;;
+esac
 
 case "$mode" in
   2)
     say ""
-    domain=$(ask_domain)
+    domain=$(ask_domain) || exit 1
     set_env SITE_ADDRESS "$domain"
     set_env CADDYFILE "Caddyfile"
     set_env REDCELL_COOKIE_SECURE "true"
@@ -79,7 +111,7 @@ case "$mode" in
     ;;
   3)
     say ""
-    domain=$(ask_domain)
+    domain=$(ask_domain) || exit 1
     set_env SITE_ADDRESS "$domain"
     set_env CADDYFILE "Caddyfile.proxy"
     set_env REDCELL_COOKIE_SECURE "true"
@@ -94,10 +126,12 @@ case "$mode" in
     say ""
     say "WARNING: without a domain, REDCELL is served over plain HTTP."
     say "Login credentials and session cookies are not encrypted in transit."
-    ok=$(ask "Continue with an insecure HTTP deployment? [y/N]: " "n")
+    if [ "${REDCELL_ACCEPT_HTTP:-}" = "1" ]; then ok="y"; else
+      ok=$(ask "Continue with an insecure HTTP deployment? [y/N]: " "n")
+    fi
     case "$ok" in
       y|Y|yes|YES) ;;
-      *) say "Aborted. Re-run and choose a domain for HTTPS."; exit 1 ;;
+      *) say "Aborted. Re-run and choose a domain for HTTPS, or set REDCELL_ACCEPT_HTTP=1 to accept plain HTTP."; exit 1 ;;
     esac
     ip=$(server_ip)
     host="$ip"
@@ -120,11 +154,20 @@ docker compose pull
 say "Starting the stack..."
 docker compose up -d
 
+password=$(docker compose logs --no-log-prefix init-secrets 2>/dev/null \
+  | awk '/generated an admin password/ {getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}' || true)
+
 say ""
 say "=================================================="
 say " REDCELL is starting at: ${url}"
 say ""
-say " First run generates an admin password. Read it with:"
-say "   docker compose logs init-secrets"
-say " Then log in as 'admin' and change it in Settings."
+if [ -n "$password" ]; then
+  say " Username: admin"
+  say " Password: ${password}"
+  say " Log in and change the password in Settings."
+else
+  say " The admin password was generated on the first run. Read it with:"
+  say "   docker compose logs init-secrets"
+  say " If you have already changed it, use your own."
+fi
 say "=================================================="
