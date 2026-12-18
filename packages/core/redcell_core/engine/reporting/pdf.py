@@ -244,7 +244,7 @@ def _findings_index(st, findings) -> Table:
             _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"]),
             _p("verified" if verified else f.status, st["verified"] if verified else st["small"]),
         ])
-    t = Table(rows, colWidths=[16 * mm, None, 26 * mm, 14 * mm, 20 * mm], repeatRows=1)
+    t = Table(rows, colWidths=[21 * mm, None, 26 * mm, 14 * mm, 20 * mm], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
 
