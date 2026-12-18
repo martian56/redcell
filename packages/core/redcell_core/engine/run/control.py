@@ -1,0 +1,79 @@
+"""Operator interaction and run control: questions to the operator, pause, stop and interrupt."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+from ... import steer
+from ...bus import chat_channel, control_channel
+from ...db import session_scope
+from ...logs import get_logger
+from ...repositories import chat as chat_repo
+from ...repositories import runs as runs_repo
+
+
+class ControlMixin:
+    async def _ask_operator(self, question: str, options: list[str] | None) -> str | None:
+        async with session_scope() as s:
+            msg = await chat_repo.create(s, self.run_id, "assistant", question, options)
+            payload = {"id": msg.id, "runId": self.run_id, "role": "assistant",
+                       "text": question, "options": options, "ts": msg.ts}
+        await self.bus.publish_json(chat_channel(self.run_id), payload)
+        await steer.set_awaiting(self.run_id, True)
+        try:
+            return await self._await_operator(timeout=600)
+        finally:
+            await steer.set_awaiting(self.run_id, False)
+
+    async def _await_operator(self, timeout: float) -> str | None:
+        async def wait() -> str | None:
+            async for payload in self.bus.subscribe(chat_channel(self.run_id)):
+                try:
+                    data = json.loads(payload)
+                except Exception:
+                    continue
+                if data.get("role") == "operator":
+                    return data.get("text")
+            return None
+
+        try:
+            return await asyncio.wait_for(wait(), timeout=timeout)
+        except TimeoutError:
+            await self._event("orchestrator", "steer", "operator did not answer; proceeding conservatively")
+            return None
+
+    async def _watch_control(self) -> None:
+        try:
+            async for raw in self.bus.subscribe(control_channel(self.run_id)):
+                try:
+                    msg = json.loads(raw)
+                except Exception:
+                    continue
+                action = msg.get("action")
+                if action in ("stop", "interrupt"):
+                    if action == "stop":
+                        self._stop_requested = True
+                    for task in list(self._cmd_tasks):
+                        if not task.done():
+                            task.cancel()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            get_logger("engine.control").exception("control watch error for run %s", self.run_id)
+
+    async def _gate(self) -> None:
+        while True:
+            async with session_scope() as s:
+                run = await runs_repo.get(s, self.run_id)
+                status = run.status if run else "stopped"
+            if status != "paused":
+                return
+            await asyncio.sleep(0.5)
+
+    async def _stopped(self) -> bool:
+        if self._stop_requested or self._budget_exhausted:
+            return True
+        async with session_scope() as s:
+            run = await runs_repo.get(s, self.run_id)
+        return run is None or run.status == "stopped"

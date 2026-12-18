@@ -1,0 +1,204 @@
+"""Command gating: scope checks, the LLM scope judge, noise governor pacing and operator interception."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from ...bus import interception_channel
+from ...db import session_scope
+from ...repositories import hosts as hosts_repo
+from ...repositories import interceptions as interceptions_repo
+from ...repositories import sessions as sessions_repo
+from .. import scope
+
+_IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$")
+
+
+def _is_ip(value: str) -> bool:
+    return bool(_IP_RE.match(value))
+
+
+_RATE_LIMIT_RE = re.compile(r"\b(429|503)\b")
+
+
+def _extract_host(target: str) -> str | None:
+    import urllib.parse
+    if not target:
+        return None
+    try:
+        parsed = urllib.parse.urlparse(target if "://" in target else f"http://{target}")
+        return parsed.hostname or target.split("/")[0].split(":")[0]
+    except Exception:
+        return target.split("/")[0].split(":")[0] or None
+
+
+class GatingMixin:
+    _INFRA_HOSTS = frozenset({
+        "github.com", "raw.githubusercontent.com", "objects.githubusercontent.com",
+        "codeload.github.com", "pypi.org", "files.pythonhosted.org", "bin.equinox.io",
+    })
+
+    async def _llm_scope_judge(self, command: str, suspects: list[str]) -> bool:
+        """Ask the LLM whether *command* targets *suspects* offensively or just
+        uses them as third-party tools/APIs.  Returns True to **allow**."""
+        if not self.llm:
+            return False
+        scope_str = ", ".join(self.scope)
+        hosts_str = ", ".join(suspects)
+        try:
+            resp = await self.llm.complete([
+                {"role": "system",
+                 "content": "You are a penetration-test scope judge. "
+                            "Answer with a single word: ALLOW or BLOCK."},
+                {"role": "user",
+                 "content": f"Engagement scope: {scope_str}\n"
+                            f"Out-of-scope hosts found in command: {hosts_str}\n"
+                            f"Command: {command}\n\n"
+                            "Is this command using those hosts as third-party "
+                            "reconnaissance tools or APIs to gather information "
+                            "about in-scope targets (ALLOW), or is it directly "
+                            "targeting/attacking/scanning them (BLOCK)?"},
+            ])
+            await self._book_usage(resp, "orchestrator")
+            answer = (resp.get("content") or "").strip().upper()
+            return "ALLOW" in answer
+        except Exception:
+            return False
+
+    async def _command_scope_block(self, command: str) -> dict[str, Any] | None:
+        """Scope-gate a free-form command for offensive kinds. Passive kinds
+        (osint/code/mobile) legitimately reach third-party sources, so they are
+        never gated here; tool/infra download hosts and loopback are allowed.
+        When the deterministic check flags potential violations, an LLM judge
+        decides whether the command targets them offensively or just uses them
+        as third-party recon tools."""
+        if not self._kindspec.exploits or not self.scope:
+            return None
+        suspects = []
+        for host in scope.hosts_in_command(command):
+            hl = host.lower()
+            if hl == "localhost" or hl.startswith("127.") or hl == "::1":
+                continue
+            if hl in self._INFRA_HOSTS or hl.endswith(".ngrok.io"):
+                continue
+            if not scope.in_scope(host, self.scope):
+                suspects.append(host)
+        if not suspects:
+            return None
+        ip_suspects = [h for h in suspects if _is_ip(h)]
+        if ip_suspects:
+            async with session_scope() as s:
+                known = await hosts_repo.known_ips(s, self.session_id, ip_suspects)
+            suspects = [h for h in suspects if h not in known]
+        if not suspects:
+            return None
+        if await self._llm_scope_judge(command, suspects):
+            await self._event("orchestrator", "steer",
+                              f"scope judge allowed third-party use: {', '.join(suspects)}")
+            return None
+        await self._event("orchestrator", "steer", f"blocked out-of-scope command target: {', '.join(suspects)}")
+        return {"error": f"command targets out-of-scope host(s) {', '.join(suspects)} "
+                         f"(scope: {', '.join(self.scope)}); target an in-scope host or ask the operator to widen scope"}
+
+    async def _scope_block(self, target: str) -> dict[str, Any] | None:
+        if scope.in_scope(target, self.scope):
+            return None
+        await self._event("orchestrator", "steer", f"blocked out-of-scope target: {target}")
+        return {"error": f"target {target!r} is out of scope ({', '.join(self.scope) or 'unset'}); "
+                         "pick an in-scope target or ask the operator to widen the scope"}
+
+    async def _governor_acquire(self, target: str, source: str = "orchestrator") -> None:
+        host = _extract_host(target)
+        if not host:
+            return
+        waited = await self.governor.acquire(host)
+        if waited > 0:
+            await self._event(source, "steer",
+                              f"governor: pacing request to {host} (delay: {waited:.1f}s)")
+
+    def _governor_check_backoff(self, target: str, output: str) -> None:
+        host = _extract_host(target)
+        if host and _RATE_LIMIT_RE.search(output[:2000]):
+            self.governor.backoff(host)
+
+    async def _intercept_tool(self, tool_name: str, arguments: dict[str, Any],
+                              agent_id: str | None = None) -> dict[str, Any] | None:
+        import re as _re
+        if self._interception_mode == "autonomous":
+            return None
+        async with session_scope() as s:
+            session = await sessions_repo.get(s, self.session_id)
+            mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
+        self._interception_mode = mode
+        if mode == "autonomous":
+            return None
+        matched_rule = None
+        if mode == "rules":
+            async with session_scope() as s:
+                rules = await interceptions_repo.list_rules(s, self.session_id)
+            for rule in rules:
+                if rule.tool_filter and rule.tool_filter != tool_name:
+                    continue
+                target = json.dumps(arguments)
+                if rule.pattern_type == "literal" and rule.pattern in target:
+                    matched_rule = rule
+                    break
+                if rule.pattern_type == "prefix" and target.startswith(rule.pattern):
+                    matched_rule = rule
+                    break
+                if rule.pattern_type == "regex":
+                    try:
+                        if _re.search(rule.pattern, target):
+                            matched_rule = rule
+                            break
+                    except _re.error:
+                        continue
+            if matched_rule is None:
+                return None
+            if matched_rule.action == "allow":
+                return None
+            if matched_rule.action == "deny":
+                return {"error": f"tool call '{tool_name}' denied by interception rule"}
+        async with session_scope() as s:
+            event = await interceptions_repo.create_event(s, {
+                "run_id": self.run_id,
+                "session_id": self.session_id,
+                "agent_id": agent_id,
+                "tool_name": tool_name,
+                "arguments": arguments,
+                "rule_id": matched_rule.id if matched_rule else None,
+                "status": "pending",
+            })
+            event_id = event.id
+        await self._event("orchestrator", "steer",
+                          f"awaiting operator approval for {tool_name}")
+        from ... import events as events_bus
+        await events_bus.emit(self.bus, self.run_id, "interception", "pending",
+                              json.dumps({"eventId": event_id, "toolName": tool_name}))
+        try:
+            decision = await asyncio.wait_for(
+                self._await_interception_decision(event_id),
+                timeout=self._interception_timeout,
+            )
+        except TimeoutError:
+            async with session_scope() as s:
+                await interceptions_repo.decide_event(s, event_id, "approved", "timeout")
+            await self._event("orchestrator", "steer",
+                              f"interception timeout for {tool_name}; auto-approving")
+            return None
+        if decision == "denied":
+            return {"error": f"tool call '{tool_name}' denied by operator"}
+        return None
+
+    async def _await_interception_decision(self, event_id: str) -> str:
+        async for payload in self.bus.subscribe(interception_channel(event_id)):
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if data.get("status") in ("approved", "denied"):
+                return data["status"]
+        return "approved"
