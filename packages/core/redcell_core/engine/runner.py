@@ -6,20 +6,16 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 import secrets
 from typing import Any, TypedDict
 
 from .. import steer
 from ..bus import Bus, shell_channel
 from ..capabilities import host_capabilities
-from ..config import settings
 from ..db import session_scope
 from ..repositories import agents as agents_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
 from ..repositories import files as files_repo
-from ..repositories import findings as findings_repo
-from ..repositories import hosts as hosts_repo
 from ..repositories import notifications as notifications_repo
 from ..repositories import provider_credentials as creds_repo
 from ..repositories import proxies as proxies_repo
@@ -29,8 +25,8 @@ from ..repositories import session_servers as session_servers_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..schemas import ExecutionSettings, LlmSettings
-from ..storage import safe_filename, storage
-from . import pivot, scope
+from ..storage import storage  # noqa: F401
+from . import pivot
 from .browser import BrowserManager
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
 from .governor import NoiseGovernor
@@ -71,9 +67,10 @@ from .run.support import _parse_args as _parse_args
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
-from .run.support import safe_source as _safe_source
+from .run.support import safe_source as _safe_source  # noqa: F401
 from .run.support import summarize_progress as summarize_progress
 from .run.toolset import ToolsetMixin
+from .run.workspace import WorkspaceMixin
 from .tools import ORCHESTRATOR_TOOLS
 
 MAX_ORCH_STEPS = 40
@@ -86,7 +83,7 @@ class _State(TypedDict, total=False):
     pending: dict[str, Any] | None
 
 
-class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin, ContextMixin, BrowserMobileMixin, ExecutorMixin, ControlMixin, PivotMixin):
+class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin, ContextMixin, BrowserMobileMixin, ExecutorMixin, ControlMixin, PivotMixin, WorkspaceMixin):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
         self.run_id = run_id
@@ -503,115 +500,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin,
             return {"ok": True}
         return {"error": f"unknown tool {name}"}
 
-    async def _stage_assessment_files(self) -> None:
-        for bucket, key, name in self._assessment_meta:
-            if not safe_filename(name):
-                await self._event("orchestrator", "steer", f"skipped unsafe assessment filename: {name}")
-                continue
-            try:
-                data = await storage.get_bytes(bucket, key)
-                await self.backend.stage_file(f"/root/assessment/{name}", data)
-            except Exception as exc:
-                await self._event("orchestrator", "steer", f"could not stage {name}: {exc}")
-                continue
-            self.assessment_files.append(name)
-            await self._event("orchestrator", "steer", f"staged assessment file: {name}")
-
-    _ARTIFACT_DIR = "/root/artifacts"
-    _ARTIFACT_MAX_BYTES = 50 * 1024 * 1024
-
-    async def _stage_artifacts(self) -> None:
-        """Restore the session's saved artifacts into the fresh container so an agent
-        finds prior work at /root/artifacts/ without having to ask for it."""
-        async with session_scope() as s:
-            rows = await files_repo.list_for_session(s, self.session_id, kind="artifact")
-            meta = [(f.bucket, f.object_key, f.filename) for f in rows]
-        staged = 0
-        for bucket, key, name in meta:
-            if not safe_filename(name):
-                continue
-            try:
-                data = await storage.get_bytes(bucket, key)
-                await self.backend.stage_file(f"{self._ARTIFACT_DIR}/{name}", data)
-                staged += 1
-            except Exception as exc:
-                await self._event("orchestrator", "steer", f"could not restore artifact {name}: {exc}")
-        if staged:
-            await self._event("orchestrator", "steer",
-                              f"restored {staged} saved artifact(s) into {self._ARTIFACT_DIR}/")
-
-    async def _save_file(self, args: dict[str, Any]) -> dict[str, Any]:
-        path = str(args.get("path", "")).strip()
-        if not path:
-            return {"saved": False, "error": "path required"}
-        name = path.rsplit("/", 1)[-1]
-        if not safe_filename(name):
-            return {"saved": False, "error": f"unsafe filename: {name}"}
-        try:
-            data = await self.backend.read_file(path)
-        except Exception as exc:
-            return {"saved": False, "error": f"could not read {path}: {exc}"}
-        if data is None:
-            return {"saved": False, "error": f"file not found in container: {path}"}
-        if len(data) > self._ARTIFACT_MAX_BYTES:
-            return {"saved": False, "error": f"file too large ({len(data)} bytes, max {self._ARTIFACT_MAX_BYTES})"}
-        import mimetypes
-        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
-        key = f"artifacts/{self.session_id}/{name}"
-        finding_id = str(args.get("findingId") or args.get("finding_id") or "").strip() or None
-        try:
-            await storage.put(settings.bucket_uploads, key, data, ctype)
-        except Exception as exc:
-            return {"saved": False, "error": f"storage error: {exc}"}
-        async with session_scope() as s:
-            if finding_id is not None:
-                finding = await findings_repo.get(s, finding_id)
-                if finding is None or finding.session_id != self.session_id:
-                    finding_id = None
-            existing = await files_repo.find_artifact(s, self.session_id, name)
-            if existing is not None:
-                await files_repo.update(s, existing.id, {
-                    "object_key": key, "content_type": ctype, "size": len(data), "source": "agent",
-                    "finding_id": finding_id or existing.finding_id,
-                })
-                fid = existing.id
-            else:
-                row = await files_repo.create(s, {
-                    "session_id": self.session_id, "bucket": settings.bucket_uploads,
-                    "object_key": key, "filename": name, "kind": "artifact",
-                    "content_type": ctype, "size": len(data), "source": "agent",
-                    "finding_id": finding_id,
-                })
-                fid = row.id
-        bound = f" (bound to {finding_id})" if finding_id else ""
-        await self._event("orchestrator", "net", f"saved file {name} ({len(data)} bytes){bound}")
-        return {"saved": True, "id": fid, "name": name, "size": len(data), "findingId": finding_id}
-
-    async def _load_file(self, args: dict[str, Any]) -> dict[str, Any]:
-        name = str(args.get("name", "")).strip()
-        if not name:
-            return {"loaded": False, "error": "name required"}
-        if not safe_filename(name):
-            return {"loaded": False, "error": f"unsafe filename: {name}"}
-        dest = str(args.get("dest", "")).strip() or f"{self._ARTIFACT_DIR}/{name}"
-        try:
-            if await self.backend.file_exists(dest):
-                return {"loaded": True, "path": dest, "skipped": True, "reason": "already on disk"}
-        except Exception:
-            pass
-        async with session_scope() as s:
-            row = await files_repo.find_artifact(s, self.session_id, name)
-            meta = (row.bucket, row.object_key) if row else None
-        if meta is None:
-            return {"loaded": False, "error": f"no saved artifact named {name} in this session"}
-        try:
-            data = await storage.get_bytes(*meta)
-            await self.backend.stage_file(dest, data)
-        except Exception as exc:
-            return {"loaded": False, "error": f"could not restore {name}: {exc}"}
-        await self._event("orchestrator", "net", f"restored file {name} -> {dest}")
-        return {"loaded": True, "path": dest, "size": len(data)}
-
     _INTERRUPT_MARK = "[interrupted by operator]"
 
     async def _exec(self, command: str, on_output=None) -> ExecResult:
@@ -629,82 +517,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin,
     @classmethod
     def _was_interrupted(cls, res) -> bool:
         return getattr(res, "exit_code", 0) == 130 and getattr(res, "output", "").startswith(cls._INTERRUPT_MARK)
-
-    async def _prepare_source(self) -> None:
-        """For a code-scan run, make the source available at /src in the backend:
-        clone a public git repo, or rely on the read-only mount for a local folder."""
-        if not self.source:
-            await self._event("orchestrator", "steer", "no source configured for the code scan")
-            return
-        if not _safe_source(self.source):
-            await self._event("orchestrator", "steer", "source path rejected (unsafe characters)")
-            return
-        if _is_source_url(self.source):
-            await self._event("recon", "tool", f"cloning {self.source}")
-            try:
-                res = await self._exec(
-                    f"rm -rf /src && git clone --depth 1 {self.source} /src && "
-                    f"echo CLONED && (find /src -type f | wc -l) ",
-                    on_output=lambda line: self._event("recon", "tool", line.rstrip()))
-                ok = "CLONED" in (res.output or "")
-                await self._event("recon", "steer",
-                                  "source ready at /src" if ok else "clone may have failed; check output")
-            except Exception as exc:
-                await self._event("orchestrator", "steer", f"clone failed: {exc}")
-        else:
-            await self._event("recon", "steer", f"reviewing mounted source at /src ({self.source})")
-
-    _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
-
-    async def _seed_hosts(self) -> None:
-        """Make the engagement's named hosts resolvable in the execution environment.
-        Many lab targets are name-based virtual hosts reachable only after an
-        /etc/hosts entry (the classic TryHackMe 'add x.thm to /etc/hosts' step). Seed
-        it from the session when the host->IP mapping is unambiguous: a single IP
-        across scope and targets, mapped to every named host. getent-guarded so it is
-        idempotent across a session's runs and never shadows a name that already
-        resolves."""
-        import ipaddress
-        hostnames: list[str] = []
-        ips: list[str] = []
-        for entry in list(self.scope) + list(self.targets):
-            host = scope.target_host(entry)
-            if not host:
-                continue
-            if host.startswith("*."):
-                host = host[2:]
-            try:
-                ipaddress.ip_address(host)
-                if host not in ips:
-                    ips.append(host)
-                continue
-            except ValueError:
-                pass
-            if host != "localhost" and self._HOSTNAME_RE.match(host) and host not in hostnames:
-                hostnames.append(host)
-        if len(ips) != 1 or not hostnames:
-            return
-        ip, hs = ips[0], " ".join(hostnames)
-        cmd = (f'for h in {hs}; do getent hosts "$h" >/dev/null 2>&1 || '
-               f'echo "{ip} $h" >> /etc/hosts; done')
-        try:
-            await self._exec(cmd)
-            await self._event("orchestrator", "net", f"seeded /etc/hosts: {ip} -> {hs}")
-        except Exception as exc:
-            await self._event("orchestrator", "steer", f"could not seed /etc/hosts: {exc}")
-
-    async def _seed_targets(self) -> None:
-        """Seed the attack surface with the in-scope targets."""
-        import urllib.parse
-        for t in self.targets:
-            host = urllib.parse.urlparse(t).hostname or t
-            try:
-                async with session_scope() as s:
-                    if not await hosts_repo.exists(s, self.session_id, host):
-                        await hosts_repo.create(s, {"session_id": self.session_id, "host": host,
-                                                    "tech": [], "ports": [], "source": "target"})
-            except Exception:
-                pass
 
     async def _book_usage(self, out: dict[str, Any], source: str) -> None:
         tok = int(out.get("usage_tokens") or 0)
