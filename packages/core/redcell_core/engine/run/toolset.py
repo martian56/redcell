@@ -21,7 +21,27 @@ class ToolsetMixin:
             return await self._run_msf_search(args)
         if name == "msf_run":
             return await self._run_msf_run(args)
+        if name == "scan_secrets":
+            return await self._run_secret_scan(args)
         return {"error": f"unknown tool {name}"}
+
+    async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
+        from .. import secrets_scan
+        path = str(args.get("path") or "/src").strip() or "/src"
+        res = await self._exec(secrets_scan.build_grep_command(path))
+        if self._was_interrupted(res):
+            return {"interrupted": True}
+        hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "")
+        for h in hits[:30]:
+            await self._record_finding({
+                "title": f"Hard-coded {h['kind'].lower()} in {h['file']}",
+                "severity": "high",
+                "location": f"{h['file']}:{h['line']}",
+                "cwe": "CWE-798",
+                "remediation": ("Remove the secret from source control, rotate it, and load it at "
+                                "runtime from an environment variable or secret store."),
+            })
+        return {"ok": True, "secrets": len(hits), "sample": hits[:20]}
 
     async def _run_nmap(self, args: dict[str, Any]) -> dict[str, Any]:
         target = str(args.get("target", "")).strip()
