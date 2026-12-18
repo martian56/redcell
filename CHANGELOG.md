@@ -3,6 +3,23 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.16.0] - 2026-12-19
+
+- The orchestrator is in the chat: it answers operator messages during a run, reports at milestones, and replies after a run from its own saved conversation (#397)
+- An orchestrator-owned task plan, shown in a new Plan panel, that carries into the next run of the session; the step ceiling is now 100 (#402, #409)
+- Executors get a per-task step budget, a closing report when they run out of steps, a longer handoff and an engine-built record of the commands they ran (#403)
+- Playbooks: ten built-in technique playbooks loaded into matching executors, an API and a Playbooks screen to browse, edit, add and turn them off (#392, #403, #405, #407, #409)
+- One continuous chat per session with a divider per run, a run switcher in the header, and a guard against starting a second run while one is live (#396, #409)
+- Model failover inside a run, and optional rotation of executors across the configured models (#386, #406)
+- Panels open on their own when the agent starts using them: browser, terminals, device, findings, plan (#408, #409)
+- A decision record for every agent step, linked to the findings it produced (#387)
+- Knowledge store ingest for ATT&CK, WSTG and ASVS (#388)
+- Reports: CVSS vector, references, evidence images, stable SARIF rule ids and export counts (#389, #391, #393)
+- Model lists and prices for every direct provider are synced automatically (#394)
+- New logo, a rebuilt login page, a slimmer session header and a custom icon set (#385, #409)
+- Fixes: finished runs record their elapsed time, agents are closed out when a run ends (#400, #405)
+- The engine's runner is split into focused modules (#395)
+
 ## [0.15.0] - 2026-12-18
 
 - Secret-scanning tool for code-review engagements, recording CWE-798 hits (#376)
