@@ -991,10 +991,10 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
                     if cname == "browser_open":
                         await self._capture_traffic("browser_open", cargs, res)
-                elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run"):
+                elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run", "scan_secrets"):
                     calls += 1
                     label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
-                                or cargs.get("module") or "")[:60]
+                                or cargs.get("module") or cargs.get("path") or "")[:60]
                     tool_target = cargs.get("target") or cargs.get("url") or ""
                     if tool_target and cname in ("nmap_scan", "nuclei_scan", "web_discover"):
                         await self._governor_acquire(tool_target, source=agent_name)

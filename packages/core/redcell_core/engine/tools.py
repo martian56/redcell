@@ -470,6 +470,19 @@ EXECUTOR_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "scan_secrets",
+            "description": "Scan the source tree for hard-coded secrets (API keys, private keys, tokens, assigned passwords). Records each hit as a finding (CWE-798) and returns a structured sample. Use this on code-review engagements; the cloned or mounted source is at /src.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Directory to scan. Defaults to /src."},
+                },
+            },
+        },
+    },
 ]
 
 _EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_entity",
