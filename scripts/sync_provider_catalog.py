@@ -56,8 +56,9 @@ DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{4}
 
 
 def fetch() -> dict:
-    req = urllib.request.Request("https://models.dev/api.json", headers={"User-Agent": "redcell-catalog-sync"})
-    with urllib.request.urlopen(req, timeout=60) as resp:
+    opener = urllib.request.build_opener()
+    opener.addheaders = [("User-Agent", "redcell-catalog-sync")]
+    with opener.open("https://models.dev/api.json", timeout=60) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     if not isinstance(payload, dict) or not payload:
         raise ValueError("models.dev returned no provider data")
