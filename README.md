@@ -20,8 +20,19 @@
 </p>
 
 <p align="center">
-  <img src="images/in-action.png" alt="REDCELL operator console mid-run: the multi-agent graph, verified critical findings, live terminals with sqlmap, a caught reverse shell, and the agent asking the operator before it dumps a user table" width="900">
+  <img src="images/demo.gif" alt="A finished REDCELL run: the chat with the orchestrator, then the activity feed, agents, findings, plan, attack surface and proxy panels opened beside it one at a time." width="100%">
 </p>
+
+<table>
+  <tr>
+    <td width="50%"><img src="images/chat.png" alt="The chat with the orchestrator on the left and the live activity feed on the right."><br><sub><b>Chat and activity</b>: talk to the orchestrator and watch each step the agents take.</sub></td>
+    <td width="50%"><img src="images/console.png" alt="The chat beside the findings table and the orchestrator's task plan."><br><sub><b>Findings and plan</b>: what was found, and the task list the orchestrator keeps.</sub></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="images/overview.png" alt="Overview page with session counts, open findings by severity, a findings chart and recent sessions."><br><sub><b>Overview</b>: sessions and open findings across every engagement.</sub></td>
+    <td width="50%"><img src="images/playbooks.png" alt="Playbooks page listing the built-in technique playbooks with a switch for each and a detail view."><br><sub><b>Playbooks</b>: the technique guides executors load, which you can edit or turn off.</sub></td>
+  </tr>
+</table>
 
 > [!WARNING]
 > REDCELL is provided for education, research, and legal, authorized security testing only. Use it only to test systems you own or have explicit written permission to test, and only within an agreed scope. Unauthorized access to or interference with computer systems is a crime in Azerbaijan (Criminal Code articles 271 to 273) and under the laws of most other countries. How you use it, and staying within the law, is entirely your responsibility.
@@ -44,31 +55,21 @@ Models are pluggable through LiteLLM, so you can point it at OpenAI, Anthropic, 
 ## Features
 
 - **Multi-agent engine.** A LangGraph plan/act loop. The orchestrator delegates objectives to executor agents that run shell tools and record findings, loot, and hosts as they work.
-- **Structured tools.** Dedicated tools for nmap, nuclei, directory and vhost discovery, and Metasploit search and run. Each parses its own output into the attack surface or findings, so a scan records hosts and vulnerabilities without a follow-up step. `run_command` covers anything without a dedicated tool.
+- **Structured tools.** Dedicated tools for nmap, nuclei, directory and vhost discovery, and Metasploit. Each parses its own output into the attack surface or findings, so a scan records what it found without the agent retyping it. A Metasploit exploit can hand its session to a REDCELL listener, so the shell survives after msfconsole exits.
 - **Real execution, local or remote.** Tools run in a Kali container over `docker exec`. Pick localhost or a saved server per session; a remote server runs the same container over SSH with host networking.
-- **Agent browser.** For login flows and JavaScript-heavy apps that shell tools cannot reach, an agent drives a real Chromium in the Kali container. You watch it live and can take control to click through something yourself, then hand it back.
+- **Agent browser.** For login flows and JavaScript-heavy apps that shell tools cannot reach, an agent drives a real Chromium in the Kali container. It reads response headers, cookie flags, storage and the request log as well as the page. You watch it live and can take control to click through a step yourself.
 - **Reverse shells.** An agent opens a listener, catches the shell, and gives you an interactive terminal on it. You can also open your own terminals and run commands yourself.
 - **Network pivoting.** Route tool traffic through a caught reverse shell to reach hosts that are only visible from the compromised machine. A chisel reverse SOCKS tunnel carries it, and nmap runs through the tunnel automatically.
-- **Chat drives the run.** Tell the chat what you want and it steers the live orchestrator, or reopens a finished run to take on new work. It answers questions about the engagement too.
+- **Chat drives the run.** The orchestrator is in the chat. Ask it what it is doing and it answers while the executors keep working, steer it and it changes course, and when the run ends it leaves a summary. A session keeps one continuous thread across its runs.
+- **Limits the agent cannot talk its way past.** Write "read-only" or "no exploitation" in the run instruction or the rules of engagement and the run is held to it at the tool gate, not only in the prompt. Blocked actions are logged, and only you can lift the limit.
+- **A plan you can read.** The orchestrator keeps a task list, updates it as it goes, and carries unfinished tasks into the next run of the session.
+- **Playbooks.** Executors load technique playbooks that match their task. Ten are built in; you can edit them, add your own or turn any off.
 - **Code-scan sessions.** Point a session at a public git repo or a local folder for a source-code security review, with findings mapped back to file and line.
 - **Per-session config.** Set the execution server, the model, and an optional egress proxy per session. Servers and proxies come with a real connection test so you know they work before you rely on them.
 - **Findings triage.** Verify or dismiss findings and merge duplicates the agent recorded twice. The report leaves out the dismissed ones and marks the verified ones.
 - **Reports.** Export a PDF plus JSON and SARIF. The write-up is generated by the session's model and cleaned up to read like a person wrote it, with an executive summary, methodology, findings, and remediation in priority order.
 - **Live console.** The activity feed, terminals, and the agent's browser stream over WebSockets; the agent graph, findings, loot, attack surface, listeners, and proxy history refresh on a short poll. All of it updates live as the run works.
 - **Notifications.** In-app toasts, plus browser notifications when the tab is in the background so a question from the agent or a caught shell does not sit unseen.
-
-## Screenshots
-
-<table>
-  <tr>
-    <td width="50%"><img src="images/chat.png" alt="The operator chat: steer the orchestrator in a Codex/Claude-style thread with a live status of what the agent is doing."><br><sub><b>Operator chat</b>: steer the orchestrator; it answers and shows what it is doing right now.</sub></td>
-    <td width="50%"><img src="images/overview.png" alt="Overview dashboard: active sessions, open findings by severity, a cumulative findings chart, and recent sessions."><br><sub><b>Overview</b>: sessions, findings by severity, and the cumulative discovery trend.</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="images/findings.png" alt="Findings triage grouped by severity with CVSS and a detail panel showing the validated CWE citation."><br><sub><b>Findings</b>: triage by severity with CVSS and validated CWE citations.</sub></td>
-    <td width="50%"><img src="images/reports.png" alt="Report view with a live executive-summary preview and findings by priority."><br><sub><b>Reports</b>: generate a PDF/JSON/SARIF write-up with a live preview.</sub></td>
-  </tr>
-</table>
 
 ## Architecture
 
