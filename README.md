@@ -93,8 +93,16 @@ Python 3.12, FastAPI, async SQLAlchemy + asyncpg, Alembic, arq, LangGraph, LiteL
 
 You will need Docker, [uv](https://docs.astral.sh/uv/), and [bun](https://bun.sh/).
 
+One command brings up infra, installs deps, migrates and seeds the database, and runs all three processes:
+
 ```bash
-# 1. infrastructure (Postgres, Redis, MinIO)
+./scripts/dev.sh
+```
+
+Then open http://localhost:5183 and sign in with `admin` / `admin`. The steps it runs, if you prefer to do them by hand:
+
+```bash
+# 1. infrastructure (Postgres, Redis, SeaweedFS)
 docker compose -f docker-compose.dev.yml up -d
 
 # 2. Python deps, database, and seed data
