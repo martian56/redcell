@@ -102,7 +102,6 @@ export function LiveNotifier() {
     const prev = lastStatus.current;
     if (st && prev && st !== prev && (st === 'completed' || st === 'failed')) {
       const good = st === 'completed';
-      notifyToast({ title: good ? 'Run completed' : 'Run failed', tone: good ? 'success' : 'error', onClick: focusSession });
       browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
         tag: `st-${runId}`,
         onClick: focusSession,

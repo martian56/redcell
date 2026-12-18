@@ -4,6 +4,7 @@ import type {
   Agent,
   AgentGraph,
   AvailableModel,
+  PlanTask,
   ChatAttachment,
   ChatMessage,
   CoverageHostEntry,
@@ -173,6 +174,7 @@ export interface ApiClient {
     pause(id: string): Promise<Run>;
     resume(id: string): Promise<Run>;
     stop(id: string): Promise<Run>;
+    plan(runId: string): Promise<PlanTask[]>;
   };
   agents: {
     graph(runId: string): Promise<AgentGraph>;

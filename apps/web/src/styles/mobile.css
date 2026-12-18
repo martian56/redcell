@@ -184,6 +184,15 @@
   .tbl-cards tbody tr td.tright {
     text-align: left;
   }
+  .tbl-cards tbody tr td.pb-main {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+  .tbl-cards .pb-desc {
+    max-width: none;
+    white-space: normal;
+  }
   .tbl-cards tbody tr td[colspan] {
     display: block;
     text-align: center;

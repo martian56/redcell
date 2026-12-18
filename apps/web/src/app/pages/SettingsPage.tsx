@@ -17,6 +17,8 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Combobox } from '@/components/ui/Combobox';
 import { SelectTrigger } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
+import { Switch } from '@/components/ui/Switch';
+import { useUI } from '@/store/ui';
 
 type Tab = 'providers' | 'execution' | 'scope' | 'branding' | 'notifications' | 'integrations';
 
@@ -51,6 +53,8 @@ export function SettingsPage() {
   const { data: ngrok } = useNgrokStatus();
   const setNgrok = useSetNgrokToken();
   const clearNgrok = useClearNgrokToken();
+  const autoOpenPanels = useUI((s) => s.autoOpenPanels);
+  const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
 
   const [tab, setTab] = useState<Tab>('providers');
   const [draft, setDraft] = useState<Settings | null>(null);
@@ -378,6 +382,20 @@ export function SettingsPage() {
                     </button>
                   </div>
                 ))}
+                <div className="formrow">
+                  <div>
+                    <div className="ft">Open panels when the agent starts using them</div>
+                    <div className="fd">
+                      Brings up the browser, terminals, device, findings or plan panel the first time a run uses it.
+                      Saved in this browser.
+                    </div>
+                  </div>
+                  <Switch
+                    checked={autoOpenPanels}
+                    onChange={setAutoOpenPanels}
+                    label="Open panels when the agent starts using them"
+                  />
+                </div>
                 <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
                   Save notifications
                 </button>

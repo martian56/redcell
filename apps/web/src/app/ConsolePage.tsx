@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
+import { usePanelHints } from '@/features/panelHints';
 import { Spinner } from '@/components/ui/primitives';
 import { Workspace } from './Workspace';
 
@@ -11,7 +12,9 @@ export function ConsolePage() {
   const setActiveSession = useUI((s) => s.setActiveSession);
   const setActiveRun = useUI((s) => s.setActiveRun);
   const applyKind = useWorkspace((s) => s.applyKind);
+  const activeRunId = useUI((s) => s.activeRunId);
   const { data: session, isLoading } = useSession(id ?? null);
+  usePanelHints(session?.id === id ? activeRunId : null, session?.kind);
 
   useEffect(() => {
     setActiveSession(id ?? null);

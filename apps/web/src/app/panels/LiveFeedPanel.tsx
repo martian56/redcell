@@ -3,20 +3,24 @@ import { useUI } from '@/store/ui';
 import { useRunEvents } from '@/features/hooks';
 import { hhmmss } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { eventText, isFeedEvent } from '@/lib/plan';
 import { Empty } from '@/components/ui/primitives';
 import type { EventMsg, EventType } from '@redcell/api-client';
 
-const TAG: Record<EventType, { label: string; color: string }> = {
+type FeedType = Exclude<EventType, 'panel_hint'>;
+
+const TAG: Record<FeedType, { label: string; color: string }> = {
   tool: { label: 'TOOL', color: 'var(--color-low)' },
   finding: { label: 'FIND', color: 'var(--color-accent)' },
   net: { label: 'NET', color: 'var(--color-live)' },
   steer: { label: 'STEER', color: 'var(--color-med)' },
   error: { label: 'ERR', color: 'var(--color-crit)' },
   thought: { label: 'THINK', color: 'var(--color-info)' },
+  plan: { label: 'PLAN', color: 'var(--color-muted)' },
 };
 
 function tagFor(type: EventType) {
-  return TAG[type] ?? { label: String(type).toUpperCase().slice(0, 5), color: 'var(--color-muted)' };
+  return TAG[type as FeedType] ?? { label: String(type).toUpperCase().slice(0, 5), color: 'var(--color-muted)' };
 }
 
 function FeedRow({ e }: { e: EventMsg }) {
@@ -44,7 +48,7 @@ function FeedRow({ e }: { e: EventMsg }) {
         >
           {t.label}
         </span>
-        {e.text}
+        {eventText(e)}
       </span>
     </div>
   );
@@ -52,7 +56,7 @@ function FeedRow({ e }: { e: EventMsg }) {
 
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
-  const events = useRunEvents(runId, 80);
+  const events = useRunEvents(runId, 80).filter(isFeedEvent);
 
   if (!runId) return <Empty>No active run.</Empty>;
   if (events.length === 0) return <Empty>Waiting for activity…</Empty>;

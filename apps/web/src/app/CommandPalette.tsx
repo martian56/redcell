@@ -28,6 +28,7 @@ const PAGES: Item[] = [
   { id: 'p-servers', group: 'Pages', label: 'Servers', to: '/servers', icon: 'servers' },
   { id: 'p-proxies', group: 'Pages', label: 'Proxies', to: '/proxies', icon: 'proxies' },
   { id: 'p-knowledge', group: 'Pages', label: 'Knowledge', to: '/knowledge', icon: 'knowledge', keywords: 'memory engagement' },
+  { id: 'p-playbooks', group: 'Pages', label: 'Playbooks', to: '/playbooks', icon: 'playbooks', keywords: 'skills techniques' },
   { id: 'p-settings', group: 'Pages', label: 'Settings', to: '/settings', icon: 'settings' },
 ];
 

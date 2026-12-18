@@ -18,7 +18,16 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       credentials: 'include',
       ...init,
     });
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText} on ${path}`);
+    if (!res.ok) {
+      let detail: string | undefined;
+      try {
+        const body = (await res.json()) as { detail?: unknown };
+        if (typeof body?.detail === 'string') detail = body.detail;
+      } catch {
+        detail = undefined;
+      }
+      throw Object.assign(new Error(`${res.status} ${res.statusText} on ${path}`), { status: res.status, detail });
+    }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   };
@@ -96,6 +105,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       pause: (id) => req(`/runs/${id}/pause`, { method: 'POST' }),
       resume: (id) => req(`/runs/${id}/resume`, { method: 'POST' }),
       stop: (id) => req(`/runs/${id}/stop`, { method: 'POST' }),
+      plan: (runId) => req(`/runs/${runId}/plan`),
     },
     agents: {
       graph: (runId) => req(`/runs/${runId}/agents`),

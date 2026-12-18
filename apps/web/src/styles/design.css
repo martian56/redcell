@@ -44,8 +44,7 @@
 .ws .logo {
   width: 20px;
   height: 20px;
-  border-radius: 5px;
-  background: var(--crit);
+  color: var(--tx);
   flex: none;
 }
 .ws .nm {
@@ -250,6 +249,8 @@
 .pill {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   gap: 6px;
   height: 22px;
   padding: 0 9px 0 7px;
@@ -766,6 +767,18 @@
 .tbl tr.row:hover td {
   background: var(--bg-hover);
 }
+.tbl tr.row.sel td {
+  background: var(--acc-soft);
+}
+.tbl tr.row.off td:not(.tright) {
+  opacity: 0.55;
+}
+.pb-desc {
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .tright {
   text-align: right;
 }
@@ -1130,6 +1143,9 @@ svg.chart {
 .toggle.on i {
   left: 16px;
   background: #fff;
+}
+.toggle:disabled {
+  opacity: 0.5;
 }
 .grid2 {
   display: grid;
@@ -1947,4 +1963,8 @@ svg.chart {
 .mnav-tab.on .rc-cell,
 .mdrawer-item.on .rc-cell {
   fill: var(--crit);
+}
+.head .btn {
+  flex: none;
+  white-space: nowrap;
 }

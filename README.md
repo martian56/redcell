@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/redcell-logo.svg" alt="REDCELL" width="560">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/redcell-logo-dark.svg">
+    <img src="docs/redcell-logo.svg" alt="REDCELL" width="420">
+  </picture>
 </p>
 
 <p align="center">

@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useChat, useFindings, useLoot, useRunEvents } from '@/features/hooks';
+import { useFindings, useLoot, useRun, useRunEvents, useRuns, useSessionChat } from '@/features/hooks';
 import { useApi } from '@/lib/api';
-import { Empty } from '@/components/ui/primitives';
+import { shortDate } from '@/lib/format';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
 import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
-import type { ChatAttachment, EventMsg, Finding, LootItem } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
 
 interface PendingFile {
   file: File;
@@ -73,6 +73,113 @@ function CopyButton({ text }: { text: string }) {
     </button>
   );
 }
+
+function dayLabel(ts: string): string {
+  const d = new Date(ts);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return 'Today';
+  const y = new Date(now);
+  y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: d.getFullYear() === now.getFullYear() ? undefined : 'numeric' });
+}
+
+export function runDividerLabel(run: Run | undefined, firstTs: string): string {
+  const date = shortDate(run?.startedAt ?? firstTs);
+  const name = run?.name ?? 'Earlier run';
+  return date ? `${name}, ${date}` : name;
+}
+
+export function startsRun(messages: ChatMessage[], i: number): boolean {
+  const prev = messages[i - 1];
+  const m = messages[i];
+  return !!m && (!prev || prev.runId !== m.runId);
+}
+
+function RunDivider({ label }: { label: string }) {
+  return (
+    <div className="flex items-center gap-3 text-[11.5px] text-faint">
+      <span className="h-px flex-1 bg-border" />
+      <span className="min-w-0 truncate">{label}</span>
+      <span className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
+
+function fileKind(name: string, contentType?: string): string {
+  const ext = name.includes('.') ? name.split('.').pop() : '';
+  if (ext && ext.length <= 5) return ext.toUpperCase();
+  return isImageType(contentType) ? 'Image' : 'File';
+}
+
+function FileCard({
+  name,
+  kind,
+  size,
+  thumb,
+  href,
+  onRemove,
+}: {
+  name: string;
+  kind: string;
+  size: number;
+  thumb?: string;
+  href?: string;
+  onRemove?: () => void;
+}) {
+  const body = (
+    <>
+      <span className="grid h-9 w-9 flex-none place-items-center overflow-hidden rounded-lg bg-elev text-muted">
+        {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : <Icon name="file" size={16} />}
+      </span>
+      <span className="min-w-0 flex-1 text-left">
+        <span className="block truncate text-[13px] leading-tight text-text">{name}</span>
+        <span className="mt-0.5 flex gap-2 text-[11px] leading-tight text-faint">
+          <span>{kind}</span>
+          <span>{formatBytes(size)}</span>
+        </span>
+      </span>
+    </>
+  );
+  const cls = 'flex w-56 max-w-full items-center gap-2.5 rounded-xl border border-border bg-panel2 p-2 transition-colors';
+  if (href) {
+    return (
+      <a href={href} className={cn(cls, 'hover:bg-elev')}>
+        {body}
+      </a>
+    );
+  }
+  return (
+    <div className={cls}>
+      {body}
+      {onRemove ? (
+        <button
+          type="button"
+          aria-label={`Remove ${name}`}
+          className="grid h-6 w-6 flex-none place-items-center rounded-md text-faint hover:bg-elev hover:text-text"
+          onClick={onRemove}
+        >
+          <Icon name="close" size={12} />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+const STARTERS_ACTIVE = [
+  'Explain your current plan',
+  'Summarize what you have found so far',
+  'Focus on the highest-risk service first',
+  'What is still untested?',
+];
+
+const STARTERS_DONE = [
+  'Summarize what you found',
+  'What is still untested?',
+  'Retest the critical findings',
+  'Dig into the weakest host',
+];
 
 function formatStamp(ts: string): string {
   const d = new Date(ts);
@@ -157,7 +264,7 @@ function PlusMenu({
           <div className="flex flex-col">
             <button
               type="button"
-              className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-left text-[11px] font-semibold uppercase tracking-wider text-muted hover:text-text"
+              className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-left text-[12px] font-medium text-muted hover:text-text"
               onClick={() => setView('root')}
             >
               <Icon name="chevronLeft" size={12} /> {view === 'finding' ? 'Findings' : 'Loot'}
@@ -196,8 +303,10 @@ function PlusMenu({
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
-  const { messages, send } = useChat(runId);
+  const { messages, send, loaded } = useSessionChat(sessionId, runId);
+  const { data: runs } = useRuns(sessionId);
   const events = useRunEvents(runId, 12);
+  const { data: run } = useRun(runId);
   const { data: findings } = useFindings(sessionId);
   const { data: loot } = useLoot(sessionId);
   const api = useApi();
@@ -208,14 +317,20 @@ export function ChatPanel() {
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [uploading, setUploading] = useState(false);
   const [dragOver, setDragOver] = useState(false);
+  const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const stick = useRef(true);
+
+  const toBottom = useCallback((smooth: boolean) => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+  }, []);
 
   useEffect(() => {
-    const el = scroller.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [messages.length, pending]);
+    if (stick.current) toBottom(true);
+  }, [messages.length, pending, toBottom]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -226,6 +341,15 @@ export function ChatPanel() {
     const t = setTimeout(() => setPending(false), 120000);
     return () => clearTimeout(t);
   }, [pending]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
 
   const addFiles = useCallback((incoming: File[]) => {
     setFiles((prev) => [
@@ -239,11 +363,13 @@ export function ChatPanel() {
   }, []);
 
   const onDragOver = useCallback((e: React.DragEvent) => {
+    if (!Array.from(e.dataTransfer.types).includes('Files')) return;
     e.preventDefault();
     setDragOver(true);
   }, []);
 
-  const onDragLeave = useCallback(() => {
+  const onDragLeave = useCallback((e: React.DragEvent) => {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
     setDragOver(false);
   }, []);
 
@@ -256,6 +382,14 @@ export function ChatPanel() {
     },
     [addFiles],
   );
+
+  const onScroll = useCallback(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    stick.current = near;
+    setAtBottom(near);
+  }, []);
 
   const lastOperatorTs = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -270,7 +404,16 @@ export function ChatPanel() {
     [pending, events, lastOperatorTs],
   );
 
-  if (!runId) return <Empty>No active run.</Empty>;
+  if (!runId) {
+    return (
+      <div className="grid h-full place-items-center p-6 text-center">
+        <div>
+          <div className="text-[15px] font-medium text-text">No run yet</div>
+          <div className="mt-1 text-[13px] text-faint">Start a run from the header to talk to the orchestrator.</div>
+        </div>
+      </div>
+    );
+  }
 
   const submit = async (value?: string) => {
     const t = (value ?? text).trim();
@@ -291,7 +434,7 @@ export function ChatPanel() {
             size: meta.size,
           });
         } catch {
-          // skip failed uploads
+          continue;
         }
       }
       setUploading(false);
@@ -299,6 +442,7 @@ export function ChatPanel() {
       if (uploaded.length) attachments = uploaded;
     }
 
+    stick.current = true;
     setPending(true);
     void send(t, {
       ...(attachments ? { attachments } : {}),
@@ -307,219 +451,264 @@ export function ChatPanel() {
     setPriority(false);
   };
 
-  const answeredBefore = (idx: number) => messages.slice(idx + 1).some((m) => m.role === 'operator');
+  const answeredBefore = (idx: number) => {
+    const owner = messages[idx]?.runId;
+    return messages.slice(idx + 1).some((m) => m.role === 'operator' && m.runId === owner);
+  };
+  const runById = new Map((runs ?? []).map((r) => [r.id, r]));
 
   const insertRef = (ref: string) => {
     setText((t) => (t && !t.endsWith(' ') ? `${t} ${ref} ` : `${t}${ref} `));
     inputRef.current?.focus();
   };
 
+  const empty = loaded && messages.length === 0 && !pending;
+  const live = run?.status === 'running' || run?.status === 'paused';
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+
+  const composer = (
+    <>
+      <input
+        ref={fileRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          if (picked.length) addFiles(picked);
+          if (fileRef.current) fileRef.current.value = '';
+        }}
+      />
+      <MessageComposer
+        value={text}
+        onChange={setText}
+        onSubmit={() => void submit()}
+        onPasteFiles={addFiles}
+        placeholder={live ? 'Steer the run...' : 'Message the orchestrator...'}
+        sendDisabled={(!text.trim() && !files.length) || uploading}
+        textareaRef={inputRef}
+        highlight={priority ? 'orange' : null}
+        topSlot={
+          files.length > 0 ? (
+            <div className="flex flex-wrap gap-2 px-1 pb-2 pt-1">
+              {files.map((pf) => (
+                <FileCard
+                  key={pf.id}
+                  name={pf.file.name}
+                  kind={fileKind(pf.file.name, pf.file.type)}
+                  size={pf.file.size}
+                  onRemove={() => removeFile(pf.id)}
+                />
+              ))}
+            </div>
+          ) : null
+        }
+        leftSlot={
+          <div className="relative flex-none">
+            <button
+              type="button"
+              aria-label="Add context"
+              aria-expanded={menuOpen}
+              className={cn(
+                'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+                menuOpen ? 'bg-elev text-text' : 'text-muted hover:bg-elev hover:text-text',
+              )}
+              onClick={() => setMenuOpen((o) => !o)}
+              data-tip="Add context"
+            >
+              <Icon name="plus" size={16} />
+            </button>
+            {menuOpen ? (
+              <PlusMenu
+                findings={findings ?? []}
+                loot={loot ?? []}
+                onUpload={() => fileRef.current?.click()}
+                onInsert={insertRef}
+                onClose={() => setMenuOpen(false)}
+              />
+            ) : null}
+          </div>
+        }
+        rightSlot={
+          <button
+            type="button"
+            onClick={() => setPriority((p) => !p)}
+            aria-label="Priority message"
+            aria-pressed={priority}
+            className={cn(
+              'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
+              priority
+                ? 'bg-orange-500/15 text-orange-400'
+                : 'text-faint hover:bg-elev hover:text-text',
+            )}
+            data-tip="Priority: interrupts the current step"
+          >
+            !
+          </button>
+        }
+      />
+    </>
+  );
+
   return (
     <div
-      className="flex h-full flex-col"
+      className="relative flex h-full flex-col"
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div
-        ref={scroller}
-        className={cn(
-          'min-h-0 flex-1 overflow-auto px-4 py-6',
-          dragOver && 'ring-2 ring-inset ring-accent/40',
-        )}
-      >
-        <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
-        {messages.length === 0 && !pending ? (
-          <Empty>Steer the run. Tell the orchestrator to focus, exploit, escalate, or explain.</Empty>
-        ) : (
-          messages.map((m, i) => {
-            const isQuestion = m.role === 'assistant' && !!m.options?.length;
-            const answered = isQuestion && answeredBefore(i);
-            const isPriority = m.role === 'operator' && m.priority;
-            const isUser = m.role === 'operator';
-            return (
-              <div
-                key={m.id}
-                className={cn('msg-in group flex flex-col', isUser ? 'items-end' : 'items-start')}
-              >
-                {isPriority || (isQuestion && !answered) ? (
-                  <div className="mb-1 flex items-center gap-2">
-                    {isPriority ? (
-                      <span className="rounded-sm bg-orange-500/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-orange-400">
-                        Priority
-                      </span>
-                    ) : null}
-                    {isQuestion && !answered ? (
-                      <span className="rounded-sm bg-accent/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
-                        Needs you
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-                <div
-                  className={cn(
-                    isUser
-                      ? 'max-w-[85%] rounded-2xl rounded-br-md bg-accent-dim px-3.5 py-2 text-[13px] leading-relaxed text-accent-ink'
-                      : 'w-full text-[13px] leading-relaxed text-text',
-                    isPriority && 'border border-orange-500/50',
-                    !isUser && isQuestion && !answered && 'border-l-2 border-accent pl-3',
-                  )}
+      {empty ? (
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8">
+          <div className="w-full max-w-3xl">
+            <h2 className="mb-6 text-center text-[24px] font-semibold leading-tight tracking-[-0.01em] text-text">
+              {live ? 'The run is live. Where should it go?' : 'What should the orchestrator do next?'}
+            </h2>
+            {composer}
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              {(live ? STARTERS_ACTIVE : STARTERS_DONE).map((s) => (
+                <button
+                  type="button"
+                  key={s}
+                  className="rounded-full border border-border bg-panel px-3 py-1.5 text-[12.5px] text-muted transition-colors hover:bg-elev hover:text-text"
+                  onClick={() => {
+                    setText(s);
+                    inputRef.current?.focus();
+                  }}
                 >
-                  {isUser ? (
-                    <div className="whitespace-pre-wrap">{m.text}</div>
-                  ) : (
-                    <Markdown>{m.text}</Markdown>
-                  )}
-                  {m.attachments?.length ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {m.attachments.map((att) => (
-                        <a
-                          key={att.fileId}
-                          href={api.files.downloadUrl(att.fileId)}
-                          className="flex items-center gap-1.5 rounded border border-border bg-panel px-2 py-1 font-mono text-[10px] text-muted hover:text-text"
-                        >
-                          {isImageType(att.contentType) ? (
-                            <img
-                              src={api.files.downloadUrl(att.fileId)}
-                              alt={att.filename}
-                              className="h-8 w-8 rounded object-cover"
-                            />
-                          ) : (
-                            <Icon name="file" className="h-3 w-3 flex-none opacity-50" />
-                          )}
-                          <span className="max-w-[120px] truncate">{att.filename}</span>
-                          <span className="text-faint">{formatBytes(att.size)}</span>
-                        </a>
-                      ))}
-                    </div>
-                  ) : null}
-                  {m.options?.length ? (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                      {m.options.map((opt) => (
-                        <button type="button"
-                          key={opt}
-                          disabled={answered}
-                          onClick={() => void submit(opt)}
-                          className={cn(
-                            'rounded-[var(--radius)] border px-2.5 py-1 text-[11px] font-semibold',
-                            answered
-                              ? 'cursor-default border-border bg-panel text-faint'
-                              : 'border-border2 bg-panel text-muted hover:bg-elev hover:text-text',
-                          )}
-                        >
-                          {opt}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-                <div
-                  className={cn(
-                    'mt-1 flex items-center gap-1.5 opacity-0 transition-opacity group-hover:opacity-100',
-                    isUser ? 'flex-row-reverse' : 'flex-row',
-                  )}
-                >
-                  <CopyButton text={m.text} />
-                  <span className="font-mono text-[10px] text-faint">{formatStamp(m.ts)}</span>
-                </div>
-              </div>
-            );
-          })
-        )}
-        {status ? <Thinking label={status.label} detail={status.detail} /> : null}
+                  {s}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
-
-      <div className="flex-none px-4 pb-4 pt-1">
-        <div className="mx-auto w-full max-w-3xl">
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            const picked = Array.from(e.target.files ?? []);
-            if (picked.length) addFiles(picked);
-            if (fileRef.current) fileRef.current.value = '';
-          }}
-        />
-        <MessageComposer
-          value={text}
-          onChange={setText}
-          onSubmit={() => void submit()}
-          placeholder="Message the orchestrator..."
-          sendDisabled={(!text.trim() && !files.length) || uploading}
-          textareaRef={inputRef}
-          highlight={priority ? 'orange' : null}
-          topSlot={
-            files.length > 0 ? (
-              <div className="flex flex-wrap gap-1.5 px-1 pb-1.5 pt-1">
-                {files.map((pf) => (
-                  <div
-                    key={pf.id}
-                    className="flex items-center gap-1 rounded-md border border-border bg-panel px-2 py-0.5 font-mono text-[10px] text-muted"
-                  >
-                    <span className="max-w-[140px] truncate">{pf.file.name}</span>
-                    <span className="text-faint">{formatBytes(pf.file.size)}</span>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${pf.file.name}`}
-                      className="ml-0.5 text-faint hover:text-text"
-                      onClick={() => removeFile(pf.id)}
-                    >
-                      <Icon name="close" size={10} />
-                    </button>
+      ) : (
+        <>
+          <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges]">
+            <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
+              {messages.map((m, i) => {
+                const isQuestion = m.role === 'assistant' && !!m.options?.length;
+                const answered = isQuestion && answeredBefore(i);
+                const inert = m.runId !== runId;
+                const closed = answered || inert;
+                const isPriority = m.role === 'operator' && m.priority;
+                const isUser = m.role === 'operator';
+                const prev = messages[i - 1];
+                const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
+                const newRun = startsRun(messages, i);
+                return (
+                  <div key={m.id} className="flex flex-col gap-7">
+                    {newRun ? (
+                      <RunDivider label={runDividerLabel(runById.get(m.runId), m.ts)} />
+                    ) : newDay && dayLabel(m.ts) ? (
+                      <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
+                    ) : null}
+                    <div className={cn('msg-in group relative flex flex-col', isUser ? 'items-end' : 'items-start')}>
+                      {isPriority || (isQuestion && !closed) ? (
+                        <div className="mb-1.5 flex items-center gap-2">
+                          {isPriority ? (
+                            <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[11px] font-medium text-orange-400">
+                              Priority
+                            </span>
+                          ) : null}
+                          {isQuestion && !closed ? (
+                            <span className="rounded-full bg-accent-dim px-2 py-0.5 text-[11px] font-medium text-accent">
+                              Needs your answer
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                      {m.attachments?.length ? (
+                        <div className={cn('mb-2 flex flex-wrap gap-2', isUser && 'justify-end')}>
+                          {m.attachments.map((att) => (
+                            <FileCard
+                              key={att.fileId}
+                              name={att.filename}
+                              kind={fileKind(att.filename, att.contentType)}
+                              size={att.size}
+                              href={api.files.downloadUrl(att.fileId)}
+                              thumb={isImageType(att.contentType) ? api.files.downloadUrl(att.fileId) : undefined}
+                            />
+                          ))}
+                        </div>
+                      ) : null}
+                      {m.text ? (
+                        <div
+                          className={cn(
+                            isUser
+                              ? 'max-w-[85%] rounded-[20px] bg-elev px-4 py-2.5 text-[14px] leading-[1.55] text-text'
+                              : 'w-full text-text',
+                            isPriority && 'ring-1 ring-orange-500/50',
+                          )}
+                        >
+                          {isUser ? (
+                            <div className="whitespace-pre-wrap break-words">{m.text}</div>
+                          ) : (
+                            <Markdown className="md-chat">{m.text}</Markdown>
+                          )}
+                        </div>
+                      ) : null}
+                      {m.options?.length ? (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {m.options.map((opt) => (
+                            <button
+                              type="button"
+                              key={opt}
+                              disabled={closed}
+                              onClick={() => void submit(opt)}
+                              className={cn(
+                                'rounded-full border px-3.5 py-1.5 text-[13px] font-medium transition-colors',
+                                closed
+                                  ? 'cursor-default border-border text-faint'
+                                  : 'border-border bg-panel text-text hover:border-accent hover:bg-accent-dim',
+                              )}
+                            >
+                              {opt}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                      <div
+                        className={cn(
+                          'flex items-center gap-1.5 transition-opacity',
+                          isUser ? 'right-0 flex-row-reverse' : 'left-0 flex-row',
+                          m.id === lastAssistantId && !pending
+                            ? 'mt-1 opacity-100'
+                            : 'absolute top-full z-10 opacity-0 focus-within:opacity-100 group-hover:opacity-100',
+                        )}
+                      >
+                        <CopyButton text={m.text} />
+                        <span className="text-[11px] text-faint">{formatStamp(m.ts)}</span>
+                      </div>
+                    </div>
                   </div>
-                ))}
-              </div>
-            ) : null
-          }
-          leftSlot={
-            <div className="relative flex-none">
+                );
+              })}
+              {status ? <Thinking label={status.label} detail={status.detail} /> : null}
+            </div>
+          </div>
+          <div className="relative flex-none px-4 pb-4 pt-1">
+            {!atBottom ? (
               <button
                 type="button"
-                aria-label="Add context"
-                aria-expanded={menuOpen}
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
-                  menuOpen ? 'bg-elev text-text' : 'text-muted hover:bg-elev hover:text-text',
-                )}
-                onClick={() => setMenuOpen((o) => !o)}
-                data-tip="Add context"
+                aria-label="Jump to latest"
+                className="absolute -top-10 left-1/2 grid h-8 w-8 -translate-x-1/2 place-items-center rounded-full border border-border bg-panel text-muted shadow-lg transition-colors hover:text-text"
+                onClick={() => {
+                  stick.current = true;
+                  toBottom(true);
+                }}
               >
-                <Icon name="plus" size={16} />
+                <Icon name="chevronDown" size={16} />
               </button>
-              {menuOpen ? (
-                <PlusMenu
-                  findings={findings ?? []}
-                  loot={loot ?? []}
-                  onUpload={() => fileRef.current?.click()}
-                  onInsert={insertRef}
-                  onClose={() => setMenuOpen(false)}
-                />
-              ) : null}
-            </div>
-          }
-          rightSlot={
-            <button
-              type="button"
-              onClick={() => setPriority((p) => !p)}
-              aria-label="Priority message"
-              aria-pressed={priority}
-              className={cn(
-                'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
-                priority
-                  ? 'bg-orange-500/15 text-orange-400'
-                  : 'text-faint hover:bg-elev hover:text-text',
-              )}
-              data-tip="Priority message"
-            >
-              !
-            </button>
-          }
-        />
+            ) : null}
+            <div className="mx-auto w-full max-w-3xl">{composer}</div>
+          </div>
+        </>
+      )}
+      {dragOver ? (
+        <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-dim/80">
+          <div className="text-[14px] font-medium text-text">Drop files to attach</div>
         </div>
-      </div>
+      ) : null}
     </div>
   );
 }

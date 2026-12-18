@@ -7,6 +7,7 @@ export function MessageComposer({
   value,
   onChange,
   onSubmit,
+  onPasteFiles,
   placeholder,
   sendDisabled,
   autoFocus,
@@ -19,6 +20,7 @@ export function MessageComposer({
   value: string;
   onChange: (v: string) => void;
   onSubmit: () => void;
+  onPasteFiles?: (files: File[]) => void;
   placeholder?: string;
   sendDisabled?: boolean;
   autoFocus?: boolean;
@@ -56,9 +58,13 @@ export function MessageComposer({
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit(); }
           }}
           rows={1}
+          onPaste={(e) => {
+            const pasted = Array.from(e.clipboardData.files);
+            if (pasted.length && onPasteFiles) { e.preventDefault(); onPasteFiles(pasted); }
+          }}
           autoFocus={autoFocus}
           placeholder={placeholder}
-          className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint"
+          className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[14px] leading-relaxed text-text outline-none placeholder:text-faint"
         />
         {rightSlot}
         <button

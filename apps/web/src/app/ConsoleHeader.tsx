@@ -1,17 +1,55 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCoverageStats, useElapsed, useEngagementMemories, useRun, useRunControls, useSession } from '@/features/hooks';
 import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { fmtElapsed, fmtTokens } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { NewRunDialog } from './NewRunDialog';
+import { RunSwitcher, runStatusWord } from './RunSwitcher';
 import { Icon } from '@/components/ui/Icon';
 
-function Metric({ k, v }: { k: string; v: string }) {
+function RunDetails({ summary, rows }: { summary: string; rows: [string, string][] }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
   return (
-    <span className="cmetric">
-      <span className="k">{k}</span>
-      <span className="v">{v}</span>
+    <span className="menu-wrap mobile-hide" ref={wrapRef}>
+      <button
+        type="button"
+        className="chip tab"
+        aria-expanded={open}
+        aria-label="Run details"
+        onClick={() => setOpen((o) => !o)}
+      >
+        {summary}
+        <Icon name="chevronDown" className="caret" />
+      </button>
+      <div className="menu right" style={{ display: open ? 'block' : 'none', width: 250, padding: '8px 12px' }}>
+        <dl className="m-0 flex flex-col gap-1.5 text-[12.5px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex items-baseline justify-between gap-4">
+              <dt className="text-faint">{k}</dt>
+              <dd className="m-0 truncate text-right text-text tab">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
     </span>
   );
 }
@@ -45,17 +83,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const canStop = status === 'running' || status === 'paused';
   const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
   const pillCls = isRunning ? '' : status === 'paused' ? 'paused' : 'stopped';
-  const pillTxt = isRunning
-    ? `Live · ${run?.phase ?? 'run'}`
-    : status === 'paused'
-      ? 'Paused'
-      : status === 'completed'
-        ? 'Completed'
-        : status === 'failed'
-          ? 'Failed'
-          : status === 'stopped'
-            ? 'Stopped'
-            : 'Queued';
+  const pillTxt = isRunning ? (run?.phase ?? 'Live') : runStatusWord(status);
 
   return (
     <>
@@ -68,36 +96,30 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           </>
         )}
       </div>
+      <RunSwitcher sessionId={sessionId} currentRunId={runId} />
       {run && (
         <span className={`pill ${pillCls}`}>
           <span className="d" />
           {pillTxt}
         </span>
       )}
-      {memories && memories.length > 0 && (
-        <span
-          className="pill"
-          style={{ background: 'var(--accent-bg)', color: 'var(--accent)', fontSize: 10 }}
-          data-tip={`${memories.length} past engagement${memories.length === 1 ? '' : 's'} in memory`}
-        >
-          <Icon name="memory" size={12} />
-          Memory
-        </span>
-      )}
       <div className="grow" />
       {run && (
-        <>
-          <Metric k="Elapsed" v={fmtElapsed(elapsed)} />
-          <Metric k="Model" v={run.model} />
-          {coverage != null && coverage.totalHosts > 0 && (
-            <Metric k="Coverage" v={`${coverage.coveragePct}%`} />
-          )}
-        </>
-      )}
-      {run && (
-        <span className="spend tab">
-          {fmtTokens(run.tokens)} tok · <b>${run.costUsd.toFixed(2)}</b>
-        </span>
+        <RunDetails
+          summary={`${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
+          rows={[
+            ['Model', run.model],
+            ['Elapsed', fmtElapsed(elapsed)],
+            ['Tokens', fmtTokens(run.tokens)],
+            ['Cost', `$${run.costUsd.toFixed(2)}`],
+            ...(coverage != null && coverage.totalHosts > 0
+              ? ([['Coverage', `${coverage.coveragePct}%`]] as [string, string][])
+              : []),
+            ...(memories && memories.length > 0
+              ? ([['Memory', `${memories.length} past engagement${memories.length === 1 ? '' : 's'}`]] as [string, string][])
+              : []),
+          ]}
+        />
       )}
       {run && (
         <button type="button"
@@ -108,7 +130,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           {isRunning ? 'Pause' : 'Resume'}
         </button>
       )}
-      {run && (
+      {run && canStop && (
         <button type="button" className="btn danger" disabled={busy || !canStop || !runId} onClick={() => runId && controls.stop.mutate(runId)}>
           Stop
         </button>
@@ -117,24 +139,22 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         <Icon name="plus" />
         <span className="btn-lbl">New run</span>
       </button>
-      <button
-        type="button"
-        className="btn mobile-hide"
-        onClick={() => nav(sessionId ? `/reports?session=${sessionId}` : '/reports')}
-      >
-        Report
-      </button>
       <Dropdown
         align="right"
         width={210}
         options={[
+          { value: '__report', label: 'Report' },
           ...addable.map((id) => ({ value: id, label: `Add ${PANEL_LABELS[id]}` })),
           { value: '__reset', label: 'Reset layout' },
         ]}
-        onChange={(v) => (v === '__reset' ? reset() : addPanelAsTile(v as PanelId))}
+        onChange={(v) => {
+          if (v === '__report') nav(sessionId ? `/reports?session=${sessionId}` : '/reports');
+          else if (v === '__reset') reset();
+          else addPanelAsTile(v as PanelId);
+        }}
         trigger={
-          <span className="iconbtn mobile-hide" data-tip="Layout & panels">
-            <Icon name="sidebarRight" />
+          <span className="iconbtn mobile-hide" data-tip="Report, panels and layout">
+            <Icon name="more" />
           </span>
         }
       />

@@ -108,6 +108,13 @@ export function makeFixtures(): Fixtures {
       costUsd: 6.2,
       model: 'kimi-k3',
       budgetTokens: 20_000_000,
+      plan: [
+        { id: 't1', title: 'Map subdomains and endpoints', status: 'done', note: '18 subdomains, 240 endpoints' },
+        { id: 't2', title: 'Confirm SQL injection on /api/v2/search', status: 'in_progress', note: 'sqlmap running against the q parameter' },
+        { id: 't3', title: 'Test JWT handling on /oauth/token', status: 'in_progress' },
+        { id: 't4', title: 'Check object references on /api/v2/users', status: 'pending' },
+        { id: 't5', title: 'Brute force the admin login', status: 'dropped', note: 'Rate limited after 5 attempts, out of scope' },
+      ],
     },
     {
       id: 'run-globex-1',

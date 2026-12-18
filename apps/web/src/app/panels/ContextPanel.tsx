@@ -4,6 +4,7 @@ import { useAgentGraph, useFindings, useRunEvents, useSession } from '@/features
 import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
 import type { Agent, EventMsg, Finding } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
+import { eventText, isFeedEvent } from '@/lib/plan';
 
 const NOISE_LABELS: Record<string, string> = {
   quiet: 'Quiet',
@@ -29,7 +30,7 @@ export function ContextPanel() {
   if (selection?.type === 'agent' && graph) {
     const agent = graph.nodes.find((n) => n.id === selection.id);
     if (agent) {
-      const recent = events.filter((e) => e.source === agent.name).slice(0, 8);
+      const recent = events.filter((e) => e.source === agent.name && isFeedEvent(e)).slice(0, 8);
       return <AgentDetail agent={agent} recent={recent} />;
     }
   }
@@ -166,8 +167,8 @@ function AgentDetail({ agent, recent }: { agent: Agent; recent: EventMsg[] }) {
             {recent.map((e) => (
               <div key={e.id} className="flex gap-2 font-mono text-[11px] leading-relaxed">
                 <span className="text-faint">{new Date(e.ts).toLocaleTimeString()}</span>
-                <span className="min-w-0 flex-1 truncate text-muted" data-tip={e.text}>
-                  {e.text}
+                <span className="min-w-0 flex-1 truncate text-muted" data-tip={eventText(e)}>
+                  {eventText(e)}
                 </span>
               </div>
             ))}
