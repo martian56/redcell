@@ -20,7 +20,6 @@ from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import agents as agents_repo
 from ..repositories import chat as chat_repo
-from ..repositories import coverage as coverage_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
 from ..repositories import events as events_repo
 from ..repositories import files as files_repo
@@ -49,6 +48,7 @@ from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .llm import LlmClient
 from .run import ReverseShellMixin
+from .run.coverage import CoverageMixin
 from .run.decisions import _BLOCK_ERROR_MARKERS as _BLOCK_ERROR_MARKERS
 from .run.decisions import _BLOCK_PREFIXES as _BLOCK_PREFIXES
 from .run.decisions import _DECISION_ARGS_MAX as _DECISION_ARGS_MAX
@@ -141,7 +141,7 @@ class _State(TypedDict, total=False):
     pending: dict[str, Any] | None
 
 
-class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin):
+class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
         self.run_id = run_id
@@ -1411,26 +1411,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin)
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)
         return run is None or run.status == "stopped"
-
-    # ---- coverage tracking ----
-    async def _record_coverage(self, tool: str, hostname: str) -> None:
-        if not hostname:
-            return
-        try:
-            async with session_scope() as s:
-                host = await hosts_repo.find_by_hostname(s, self.session_id, hostname)
-                if host is not None:
-                    await coverage_repo.record_hit(s, self.session_id, host.id, tool)
-        except Exception:
-            pass
-
-    async def _record_coverage_for_command(self, command: str) -> None:
-        for hostname in scope.hosts_in_command(command):
-            await self._record_coverage("run_command", hostname)
-
-    async def _record_coverage_for_url(self, tool: str, url: str) -> None:
-        hostname = scope.target_host(url)
-        await self._record_coverage(tool, hostname)
 
     async def _shell_exec(self, args: dict[str, Any], source: str = "orchestrator") -> dict[str, Any]:
         shell_id = str(args.get("shellId", "")).strip()
