@@ -23,8 +23,8 @@ function formatBytes(n: number): string {
   return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
-function isImageType(ct: string): boolean {
-  return ct.startsWith('image/');
+export function isImageType(ct: string | undefined): boolean {
+  return !!ct && ct.startsWith('image/');
 }
 
 export function ChatPanel() {
