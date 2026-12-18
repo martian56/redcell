@@ -136,6 +136,15 @@ class ToolsetMixin:
         results = webscan.parse_ffuf_json(getattr(res, "output", "") or "")
         return {"ok": True, "found": len(results), "results": results[:50]}
 
+    @staticmethod
+    def _msf_missing(res: Any) -> dict[str, Any] | None:
+        out = getattr(res, "output", "") or ""
+        if "command not found" in out and ("msfconsole" in out or "msfvenom" in out):
+            return {"error": "Metasploit is not installed in this Kali image. The default image leaves it "
+                             "out; use the full image, or install it with run_command "
+                             "(apt-get install -y metasploit-framework) and retry."}
+        return None
+
     async def _run_msf_search(self, args: dict[str, Any]) -> dict[str, Any]:
         query = str(args.get("query", "")).strip()
         if not query:
@@ -143,6 +152,8 @@ class ToolsetMixin:
         res = await self._exec(msf.build_msf_search(query))
         if self._was_interrupted(res):
             return {"interrupted": True}
+        if (missing := self._msf_missing(res)):
+            return missing
         modules = msf.parse_msf_search(getattr(res, "output", "") or "")
         return {"ok": True, "count": len(modules), "modules": modules[:40]}
 
@@ -163,6 +174,8 @@ class ToolsetMixin:
             res = await self._exec(cmd)
             if self._was_interrupted(res):
                 return {"interrupted": True}
+            if (missing := self._msf_missing(res)):
+                return missing
             return {"ok": True, "output": (getattr(res, "output", "") or "")[-3000:]}
         target = await self._open_listener_target(listener_port)
         if target is None:
@@ -177,6 +190,8 @@ class ToolsetMixin:
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
+        if (missing := self._msf_missing(res)):
+            return missing
         shell_id = await self._await_new_shell(before)
         out: dict[str, Any] = {"ok": True, "output": (getattr(res, "output", "") or "")[-3000:],
                                "listenerId": listener_id, "payload": payload, "lhost": lhost,
@@ -213,6 +228,8 @@ class ToolsetMixin:
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
+        if (missing := self._msf_missing(res)):
+            return missing
         sha, size = msf.parse_msfvenom_meta(getattr(res, "output", "") or "")
         if sha is None and size is None:
             tail = (getattr(res, "output", "") or "")[-500:]

@@ -359,3 +359,13 @@ async def test_executor_blocks_both_msf_tools_in_restricted_mode(monkeypatch):
                for c in blocked)
     assert r._blocked_actions == 2
     clear_run_mode(r.run_id)
+
+
+def test_missing_metasploit_is_reported_plainly():
+    from types import SimpleNamespace
+
+    from redcell_core.engine.run.toolset import ToolsetMixin
+
+    res = SimpleNamespace(output="bash: line 1: msfvenom: command not found")
+    assert "not installed" in ToolsetMixin._msf_missing(res)["error"]
+    assert ToolsetMixin._msf_missing(SimpleNamespace(output="Payload size: 74 bytes")) is None
