@@ -1,0 +1,289 @@
+"""Executor sub-agents: launching them in the background and running their tool loop."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from typing import Any
+
+from ...db import session_scope
+from ...logs import get_logger
+from ...repositories import agents as agents_repo
+from ...repositories import shells as shells_repo
+from .. import scope
+from ..tools import EXECUTOR_TOOLS
+from .decisions import _current_decision
+from .support import _parse_args
+
+MAX_EXEC_STEPS = 10
+MAX_CONCURRENT_EXECUTORS = 3
+
+
+_DEDUPE_MIN_LEN = 400
+
+
+def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> str:
+    """Within a run, collapse a command whose output is byte-identical to one already seen
+    into a short pointer back to it, so re-fetching an unchanged page or re-reading the same
+    file stops costing a full block of context. Short outputs pass through unchanged."""
+    out = output or ""
+    if len(out) < _DEDUPE_MIN_LEN:
+        return out
+    digest = hashlib.sha1(out.encode("utf-8", "replace")).hexdigest()
+    prev = seen.get(digest)
+    if prev is not None:
+        return (
+            f"[identical to the output of an earlier command (`{prev}`), {len(out)} bytes, unchanged. "
+            "You already have this content above; do not re-fetch or re-read it. If you need a specific "
+            "part, grep or slice the saved copy.]"
+        )
+    first_line = command.strip().splitlines()[0] if command.strip() else command
+    seen[digest] = first_line[:80]
+    return out
+
+
+class ExecutorMixin:
+    def _launch_executor(self, agent_name: str, objective: str) -> dict[str, Any]:
+        running = [t for t in self._executor_tasks if not t.done()]
+        if len(running) >= MAX_CONCURRENT_EXECUTORS:
+            return {"at_capacity": True,
+                    "note": f"{len(running)} executors already running (max {MAX_CONCURRENT_EXECUTORS}); "
+                            "wait for one to finish (call await_executors) before delegating more"}
+        task = asyncio.create_task(self._run_executor(agent_name, objective))
+        self._executor_tasks.add(task)
+        task.add_done_callback(self._executor_tasks.discard)
+        return {"launched": agent_name, "objective": objective,
+                "note": "running in the background; its report arrives as a later message"}
+
+    async def _run_executor(self, agent_name: str, objective: str) -> None:
+        try:
+            report = await self._delegate(agent_name, objective)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            get_logger("engine.executor").exception("executor %s failed", agent_name)
+            report = {"executor": agent_name, "summary": f"executor error: {exc}"}
+        self._executor_reports.append({"agent": agent_name, "report": report})
+
+    def _drain_reports(self) -> list[dict[str, Any]]:
+        reports = self._executor_reports
+        self._executor_reports = []
+        return reports
+
+    async def _await_executors(self) -> dict[str, Any]:
+        running = [t for t in self._executor_tasks if not t.done()]
+        if running:
+            await asyncio.gather(*running, return_exceptions=True)
+        reports = self._drain_reports()
+        return {"executor_reports": reports} if reports else {"note": "no executor reports pending"}
+
+    async def _delegate(self, agent_name: str, objective: str) -> dict[str, Any]:
+        parent_decision = _current_decision.get()
+        async with session_scope() as s:
+            agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
+                                              "status": "running", "parent_id": self.orch_id,
+                                              "action": objective[:80], "calls": 0})
+            await agents_repo.add_edge(s, self.run_id, self.orch_id, agent.id)
+            shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "tool",
+                                                 "label": agent_name, "status": "running", "pty": False})
+            agent_id, shell_id = agent.id, shell.id
+        await self._event(agent_name, "steer", f"delegated: {objective}")
+
+        exec_system = self._kindspec.executor_system(agent_name, objective)
+        messages = [
+            {"role": "system", "content": exec_system},
+            {"role": "system", "content": self._untrusted_directive()},
+        ]
+        tools_present = await self._available_tools()
+        if tools_present:
+            messages.append({
+                "role": "system",
+                "content": (
+                    f"Installed tools in this environment: {tools_present}. Call them directly rather "
+                    "than reimplementing what they do; do not waste steps checking whether they exist."
+                ),
+            })
+        context = await self._delegate_context()
+        if context:
+            messages.append({"role": "user", "content": context})
+        messages.append({"role": "user", "content": (
+            "Record concrete results as you find them with record_finding, record_loot, and record_host "
+            "(do not wait for the final report). Then call report with a concise summary. Start.")})
+        report: dict[str, Any] = {}
+        outputs: list[str] = []
+        findings_here: list[str] = []
+        calls = 0
+        interrupted = False
+        for i in range(MAX_EXEC_STEPS):
+            await self._gate()
+            if await self._stopped():
+                break
+            if i == MAX_EXEC_STEPS - 1:
+                messages.append({"role": "user", "content": (
+                    "Step budget reached. Call report now with a concise summary of what you found "
+                    "and any finding.")})
+            msg = await self._complete(messages, EXECUTOR_TOOLS, source=agent_name)
+            messages.append(self._assistant_msg(msg))
+            tool_calls = msg.get("tool_calls") or []
+            if not tool_calls:
+                if msg.get("content"):
+                    report = {"summary": msg["content"][:600]}
+                break
+            stop = False
+            thought = str(msg.get("content") or "").strip()
+            for idx, call in enumerate(tool_calls):
+                cname = call["name"]
+                cargs = _parse_args(call["arguments"])
+                dec_id = await self._decision_open(
+                    agent_name, cname, cargs, intent=objective,
+                    rationale=str(cargs.get("rationale") or "").strip() or thought,
+                    parent_id=parent_decision,
+                    tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
+                )
+                dec_token = _current_decision.set(dec_id)
+                mark = len(messages)
+                step_result: Any = None
+                step_outcome: str | None = None
+                try:
+                    if cname == "run_command":
+                        cmd = cargs.get("command", "")
+                        if scope.is_destructive(cmd):
+                            await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": "blocked: the scope guardrail refused a destructive command"})
+                            continue
+                        if (blk := await self._command_scope_block(cmd)):
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": blk["error"]})
+                            continue
+                        cmd_hosts = scope.hosts_in_command(cmd)
+                        for h in cmd_hosts[:1]:
+                            await self._governor_acquire(h, source=agent_name)
+                        calls += 1
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=cmd[:80], calls=calls)
+                        rationale = str(cargs.get("rationale") or "").strip()
+                        if rationale:
+                            await self._event(agent_name, "thought", rationale)
+                        await self._event(agent_name, "tool", f"$ {cmd}")
+                        res = await self._exec(cmd, on_output=lambda line: self._shell_out(shell_id, line))
+                        outputs.append(f"$ {cmd}\n{res.output}")
+                        for h in cmd_hosts[:1]:
+                            self._governor_check_backoff(h, res.output or "")
+                        tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(tool_content[:4000])})
+                        if res.exit_code == 0:
+                            await self._record_coverage_for_command(cmd)
+                        await self._capture_traffic("run_command", cargs, {"output": res.output})
+                        if self._was_interrupted(res):
+                            interrupted = True
+                            break
+                    elif cname == "report":
+                        report = cargs
+                        fnd = cargs.get("finding")
+                        if fnd:
+                            await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
+                            if fnd.get("title"):
+                                findings_here.append(fnd["title"])
+                        stop = True
+                    elif cname.startswith("browser_"):
+                        calls += 1
+                        label = (cargs.get("url") or cargs.get("selector") or "").strip()
+                        if cname == "browser_open" and cargs.get("url"):
+                            await self._governor_acquire(cargs["url"], source=agent_name)
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
+                        await self._event(agent_name, "tool", f"[browser] {cname} {label}".strip())
+                        res = await self._dispatch_browser(cname, cargs)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(json.dumps(res)[:2000])})
+                        if cname == "browser_open" and res.get("ok"):
+                            await self._record_coverage_for_url("browser_open", cargs.get("url", ""))
+                        if cname == "browser_open":
+                            await self._capture_traffic("browser_open", cargs, res)
+                    elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run",
+                                   "scan_secrets", "osint_subdomains"):
+                        calls += 1
+                        label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
+                                    or cargs.get("module") or cargs.get("path") or cargs.get("domain") or "")[:60]
+                        tool_target = cargs.get("target") or cargs.get("url") or ""
+                        if tool_target and cname in ("nmap_scan", "nuclei_scan", "web_discover"):
+                            await self._governor_acquire(tool_target, source=agent_name)
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
+                        await self._event(agent_name, "tool", f"[{cname}] {label}".strip())
+                        res = await self._dispatch_toolset(cname, cargs)
+                        res_text = json.dumps(res)[:4000]
+                        if tool_target:
+                            self._governor_check_backoff(tool_target, res_text)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(res_text)})
+                        if not res.get("error"):
+                            target = cargs.get("target") or cargs.get("url") or ""
+                            if target:
+                                await self._record_coverage_for_url(cname, target)
+                        await self._capture_traffic(cname, cargs, res)
+                    elif cname == "shell_exec":
+                        calls += 1
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"shell {str(cargs.get('command',''))[:70]}".strip(), calls=calls)
+                        res = await self._shell_exec(cargs, source=agent_name)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                        if res.get("interrupted"):
+                            interrupted = True
+                            break
+                    elif cname == "mobile":
+                        calls += 1
+                        action = str(cargs.get("action", ""))
+                        label = f"{action} {str(cargs.get('package') or cargs.get('command') or '')}".strip()
+                        async with session_scope() as s:
+                            await agents_repo.update(s, agent_id, action=f"[device] {label}"[:80], calls=calls)
+                        await self._event(agent_name, "tool", f"[device] {label}".strip())
+                        res = await self._mobile(cargs)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                    elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
+                                   "save_file", "load_file"):
+                        res = await self._dispatch(cname, cargs)
+                        if cname == "record_finding" and cargs.get("title"):
+                            findings_here.append(cargs["title"])
+                        if cname in ("save_file", "load_file"):
+                            await self._event(agent_name, "tool", f"[{cname}] {cargs.get('path') or cargs.get('name', '')}")
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": json.dumps(res)[:800]})
+                except asyncio.CancelledError:
+                    step_outcome = "interrupted"
+                    raise
+                except Exception as exc:
+                    step_result, step_outcome = {"error": str(exc)}, "error"
+                    raise
+                finally:
+                    _current_decision.reset(dec_token)
+                    if step_result is None:
+                        if cname == "report":
+                            step_result = str(report.get("summary") or "")
+                        elif len(messages) > mark:
+                            step_result = messages[-1].get("content") or ""
+                        else:
+                            step_result = ""
+                    if interrupted:
+                        step_outcome = "interrupted"
+                    await self._decision_close(dec_id, step_result, outcome=step_outcome)
+            if stop or interrupted:
+                break
+
+        if interrupted:
+            await self._event(agent_name, "steer", "interrupted by operator; returning to the orchestrator")
+
+        async with session_scope() as s:
+            await agents_repo.update(s, agent_id, status="done")
+            await shells_repo.set_status(s, shell_id, "idle")
+        summary = report.get("summary") or f"ran {calls} command(s); no explicit summary"
+        output_tail = ("\n".join(outputs))[-1800:]
+        await self._event(agent_name, "steer", "executor done: " + str(summary)[:120])
+        return {"executor": agent_name, "summary": summary, "commands_run": calls,
+                "findings": findings_here,
+                "output_tail": self._wrap_untrusted(output_tail) if output_tail else ""}

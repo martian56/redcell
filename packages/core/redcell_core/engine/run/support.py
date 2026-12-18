@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from ...config import settings
@@ -89,3 +90,12 @@ def proxy_url_with_creds(proxy, secret: str | None) -> str:
         scheme, rest = url.split("://", 1)
         return f"{scheme}://{user}:{secret}@{rest}"
     return url
+
+
+def _parse_args(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    try:
+        return json.loads(raw)
+    except Exception:
+        return {}
