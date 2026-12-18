@@ -25,14 +25,18 @@ const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
 };
 
 export function liveStatus(events: EventMsg[], since: number): { label: string; detail?: string } {
+  let best: { label: string; detail?: string } | undefined;
+  let bestTs = -Infinity;
   for (const e of events) {
     const label = STATUS_LABELS[e.type];
     if (!label) continue;
-    if (Date.parse(e.ts) < since) break;
+    const ts = Date.parse(e.ts);
+    if (ts < since || ts <= bestTs) continue;
     const detail = e.text.replace(/\s+/g, ' ').trim();
-    return { label, detail: detail || undefined };
+    best = { label, detail: detail || undefined };
+    bestTs = ts;
   }
-  return { label: 'Thinking' };
+  return best ?? { label: 'Thinking' };
 }
 
 function formatBytes(n: number): string {
@@ -54,7 +58,6 @@ export function ChatPanel() {
   const api = useApi();
   const [text, setText] = useState('');
   const [pending, setPending] = useState(false);
-  const pendingSince = useRef(0);
   const [priority, setPriority] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
   const [uploading, setUploading] = useState(false);
@@ -115,9 +118,17 @@ export function ChatPanel() {
     [addFiles],
   );
 
+  const lastOperatorTs = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m && m.role === 'operator') return Date.parse(m.ts);
+    }
+    return Number.POSITIVE_INFINITY;
+  }, [messages]);
+
   const status = useMemo(
-    () => (pending ? liveStatus(events, pendingSince.current) : null),
-    [pending, events],
+    () => (pending ? liveStatus(events, lastOperatorTs) : null),
+    [pending, events, lastOperatorTs],
   );
 
   if (!runId) return <Empty>No active run.</Empty>;
@@ -149,7 +160,6 @@ export function ChatPanel() {
       if (uploaded.length) attachments = uploaded;
     }
 
-    pendingSince.current = Date.now();
     setPending(true);
     void send(t, {
       ...(attachments ? { attachments } : {}),
@@ -197,7 +207,7 @@ export function ChatPanel() {
                       Priority
                     </span>
                   ) : null}
-                  {isQuestion ? (
+                  {isQuestion && !answered ? (
                     <span className="rounded-sm bg-accent/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
                       Needs you
                     </span>
@@ -206,8 +216,8 @@ export function ChatPanel() {
                 <div
                   className={cn(
                     'text-[13px] leading-relaxed text-text',
-                    (isQuestion || isPriority) && 'border-l-2 pl-3',
-                    isQuestion && 'border-accent',
+                    ((isQuestion && !answered) || isPriority) && 'border-l-2 pl-3',
+                    isQuestion && !answered && 'border-accent',
                     isPriority && 'border-orange-500/60',
                   )}
                 >
@@ -298,6 +308,7 @@ export function ChatPanel() {
                   <span className="text-faint">{formatBytes(pf.file.size)}</span>
                   <button
                     type="button"
+                    aria-label={`Remove ${pf.file.name}`}
                     className="ml-0.5 text-faint hover:text-text"
                     onClick={() => removeFile(pf.id)}
                   >
@@ -322,6 +333,7 @@ export function ChatPanel() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
+                aria-label="Attach file"
                 className="flex h-8 w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-elev hover:text-text"
                 onClick={() => fileRef.current?.click()}
                 data-tip="Attach file"
@@ -333,6 +345,8 @@ export function ChatPanel() {
               <button
                 type="button"
                 onClick={() => setPriority((p) => !p)}
+                aria-label="Priority message"
+                aria-pressed={priority}
                 className={cn(
                   'flex h-8 w-8 items-center justify-center rounded-lg text-sm font-bold transition-colors',
                   priority
@@ -350,6 +364,7 @@ export function ChatPanel() {
               ) : null}
               <button
                 type="button"
+                aria-label="Send"
                 onClick={() => void submit()}
                 disabled={(!text.trim() && !files.length) || uploading}
                 className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
