@@ -42,6 +42,7 @@
   "google/gemini-4-carbon",
   "google/gemini-4-hydrogen",
   "google/gemini-4-neon",
+  "google/gemini-helium",
   "google/gemma-4-26b-a4b-it",
   "google/gemma-4-26b-a4b-it:tee",
   "google/gemma-4-31b-it",
