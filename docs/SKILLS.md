@@ -48,8 +48,21 @@ Set `REDCELL_SKILLS_DIR` to a directory of skills. Each skill is either a
 `*.md` file or a `*/SKILL.md` file in a subdirectory. A user skill with the same
 `name` as a built-in replaces it.
 
-## Status
+## How playbooks reach a run
 
-As of this change skills are loaded and selectable, and exposed for a future
-`list_skills` tool and API endpoint, but they are not yet injected into live
-runs. That wiring lands separately.
+Playbooks are injected into executors, not the orchestrator. When the orchestrator
+calls `delegate`, the engine picks playbooks for that executor and renders them into
+its system context before the executor's loop starts:
+
+- Automatic selection: `select_skills(objective, session_kind)` picks up to two
+  playbooks that match the delegated objective. If nothing matches, no playbook
+  context is added.
+- Forced selection: `delegate` accepts an optional `skills` list of playbook names.
+  Named playbooks are loaded first (then the automatic matches, de-duplicated).
+  Unknown names are ignored and reported back in the `delegate` tool result under
+  `unknown_skills`.
+
+When playbooks load, the engine emits an executor event naming them, so they appear
+in the activity feed. The orchestrator discovers what is available with the
+`list_skills` tool, which returns the skill index (name, description, kinds) filtered
+to the session kind.

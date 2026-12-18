@@ -14,9 +14,19 @@ ORCHESTRATOR_TOOLS = [
                 "properties": {
                     "agent": {"type": "string", "description": "Executor name, e.g. 'web-exploit'."},
                     "objective": {"type": "string", "description": "What the executor should achieve."},
+                    "max_steps": {"type": "integer", "description": "Tool-call budget for this executor (4 to 30, default 10). Give long tasks like full enumeration or an exploitation chain more room, and quick checks less."},
+                    "skills": {"type": "array", "items": {"type": "string"}, "description": "Optional names of technique playbooks (from list_skills) to load into this executor's context. Unknown names are ignored. Matching playbooks are also attached automatically from the objective."},
                 },
                 "required": ["agent", "objective"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_skills",
+            "description": "List the technique playbooks available for this engagement (name, description, kinds), filtered to the session kind. Use it to choose playbook names to pass in delegate's 'skills' argument.",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {

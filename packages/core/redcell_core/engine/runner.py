@@ -32,6 +32,7 @@ from .browser import BrowserManager
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
 from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
+from .kinds.base import DELEGATION
 from .llm import LlmClient
 from .run import ReverseShellMixin
 from .run.browser_mobile import BrowserMobileMixin
@@ -397,6 +398,7 @@ class LiveRunner(
         messages: list[dict] = [
             {"role": "system", "content": system},
             {"role": "system", "content": self._untrusted_directive()},
+            {"role": "system", "content": DELEGATION},
         ]
         if prior:
             messages.append({
@@ -463,8 +465,15 @@ class LiveRunner(
             messages_in = messages_in + [{"role": "user", "content": "\n".join(parts)}]
             await self._event("orchestrator", "steer", f"operator: {text[:80]}")
         for rep in self._drain_reports():
-            summary = json.dumps(rep["report"])[:1500]
-            messages_in = messages_in + [{"role": "user", "content": f"[Executor {rep['agent']} finished] {summary}"}]
+            body = rep["report"]
+            command_record = ""
+            if isinstance(body, dict):
+                command_record = str(body.pop("commands_record", "") or "")
+            summary = json.dumps(body)[:4000]
+            text = f"[Executor {rep['agent']} finished] {summary}"
+            if command_record:
+                text += "\n\n" + command_record
+            messages_in = messages_in + [{"role": "user", "content": text}]
         nudge = await self._stall_nudge()
         if nudge:
             messages_in = messages_in + [{"role": "user", "content": nudge}]
@@ -518,7 +527,10 @@ class LiveRunner(
         if blocked is not None:
             return blocked
         if name == "delegate":
-            return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""))
+            return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""),
+                                         max_steps=args.get("max_steps"), skills=args.get("skills"))
+        if name == "list_skills":
+            return self._list_skills()
         if name == "set_phase":
             return {"phase": await self._advance_phase(str(args.get("phase", "")))}
         if name == "await_executors":

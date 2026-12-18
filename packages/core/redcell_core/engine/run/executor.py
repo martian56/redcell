@@ -11,16 +11,41 @@ from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import agents as agents_repo
 from ...repositories import shells as shells_repo
+from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
 from ..tools import EXECUTOR_TOOLS
 from .decisions import _current_decision
 from .support import _parse_args
 
 MAX_EXEC_STEPS = 10
+MIN_EXEC_STEPS = 4
+MAX_EXEC_STEPS_CAP = 30
 MAX_CONCURRENT_EXECUTORS = 3
 
+_COMMAND_RECORD_MAX = 15
+_COMMAND_RECORD_WIDTH = 160
 
 _DEDUPE_MIN_LEN = 400
+
+
+def _clamp_exec_steps(value: Any) -> int:
+    """Clamp a requested step budget to the allowed range, defaulting when it is not an integer."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return MAX_EXEC_STEPS
+    return max(MIN_EXEC_STEPS, min(MAX_EXEC_STEPS_CAP, n))
+
+
+def _render_command_record(records: list[tuple[str, str]]) -> str:
+    """Render the commands an executor ran with their status, oldest first, one line each."""
+    if not records:
+        return ""
+    lines = ["Commands the executor ran (engine record, oldest first, last 15):"]
+    for command, status in records[-_COMMAND_RECORD_MAX:]:
+        text = " ".join((command or "").split())
+        lines.append(f"- [{status}] {text[:_COMMAND_RECORD_WIDTH]}")
+    return "\n".join(lines)
 
 
 def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> str:
@@ -44,27 +69,76 @@ def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> s
 
 
 class ExecutorMixin:
-    def _launch_executor(self, agent_name: str, objective: str) -> dict[str, Any]:
+    def _select_playbooks(self, objective: str, forced_names: Any) -> tuple[list, list[str]]:
+        """Pick playbooks for an executor: forced names first, then the best matches for the objective."""
+        all_skills = load_skills()
+        forced: list = []
+        unknown: list[str] = []
+        if isinstance(forced_names, (list, tuple)):
+            by_name = {s.name.lower(): s for s in all_skills}
+            for raw in forced_names:
+                key = str(raw).strip().lower()
+                match = by_name.get(key)
+                if match is not None:
+                    forced.append(match)
+                else:
+                    unknown.append(str(raw))
+        selected = select_skills(objective, self.kind, skills=all_skills, limit=2)
+        chosen: list = []
+        seen: set[str] = set()
+        for skill in [*forced, *selected]:
+            if skill.name not in seen:
+                seen.add(skill.name)
+                chosen.append(skill)
+        return chosen, unknown
+
+    def _list_skills(self) -> dict[str, Any]:
+        """Skill index filtered to this session's kind, for the orchestrator to choose from."""
+        kind = self.kind
+        rows = [
+            {"name": row["name"], "description": row["description"], "kinds": row["kinds"]}
+            for row in skill_index(load_skills())
+            if not row["kinds"] or kind in row["kinds"]
+        ]
+        return {"kind": kind, "skills": rows}
+
+    def _launch_executor(self, agent_name: str, objective: str, max_steps: Any = None,
+                         skills: Any = None) -> dict[str, Any]:
         running = [t for t in self._executor_tasks if not t.done()]
         if len(running) >= MAX_CONCURRENT_EXECUTORS:
             return {"at_capacity": True,
                     "note": f"{len(running)} executors already running (max {MAX_CONCURRENT_EXECUTORS}); "
                             "wait for one to finish (call await_executors) before delegating more"}
-        task = asyncio.create_task(self._run_executor(agent_name, objective))
+        budget = _clamp_exec_steps(max_steps)
+        chosen, unknown = self._select_playbooks(objective, skills)
+        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen))
         self._executor_tasks.add(task)
         task.add_done_callback(self._executor_tasks.discard)
-        return {"launched": agent_name, "objective": objective,
-                "note": "running in the background; its report arrives as a later message"}
+        out: dict[str, Any] = {"launched": agent_name, "objective": objective, "max_steps": budget,
+                               "note": "running in the background; its report arrives as a later message"}
+        if chosen:
+            out["playbooks"] = [s.name for s in chosen]
+        if unknown:
+            out["unknown_skills"] = unknown
+        return out
 
-    async def _run_executor(self, agent_name: str, objective: str) -> None:
+    async def _run_executor(self, agent_name: str, objective: str, budget: int, skills: list) -> None:
         try:
-            report = await self._delegate(agent_name, objective)
+            report = await self._delegate(agent_name, objective, budget, skills)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             get_logger("engine.executor").exception("executor %s failed", agent_name)
             report = {"executor": agent_name, "summary": f"executor error: {exc}"}
         self._executor_reports.append({"agent": agent_name, "report": report})
+
+    async def _forced_closing_report(self, messages: list[dict[str, Any]], agent_name: str) -> str:
+        """Ask an executor that ran out of steps for a closing summary, with no tools."""
+        messages.append({"role": "user", "content": (
+            "You are out of steps and have not reported. Summarise in plain prose what you did, "
+            "what you found, and what is left to do. Do not call any tool.")})
+        msg = await self._complete(messages, [], source=agent_name)
+        return str(msg.get("content") or "").strip()
 
     def _drain_reports(self) -> list[dict[str, Any]]:
         reports = self._executor_reports
@@ -94,7 +168,8 @@ class ExecutorMixin:
             out["note"] = "no executor reports pending"
         return out
 
-    async def _delegate(self, agent_name: str, objective: str) -> dict[str, Any]:
+    async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
+                        skills: list | None = None) -> dict[str, Any]:
         parent_decision = _current_decision.get()
         async with session_scope() as s:
             agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
@@ -123,19 +198,26 @@ class ExecutorMixin:
         context = await self._delegate_context()
         if context:
             messages.append({"role": "user", "content": context})
+        if skills:
+            playbooks = render_skills(skills)
+            if playbooks:
+                messages.append({"role": "system", "content": playbooks})
+                await self._event(agent_name, "steer",
+                                  "loaded playbooks: " + ", ".join(s.name for s in skills))
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
             "(do not wait for the final report). Then call report with a concise summary. Start.")})
         report: dict[str, Any] = {}
         outputs: list[str] = []
         findings_here: list[str] = []
+        command_records: list[tuple[str, str]] = []
         calls = 0
         interrupted = False
-        for i in range(MAX_EXEC_STEPS):
+        for i in range(budget):
             await self._gate()
             if await self._stopped():
                 break
-            if i == MAX_EXEC_STEPS - 1:
+            if i == budget - 1:
                 messages.append({"role": "user", "content": (
                     "Step budget reached. Call report now with a concise summary of what you found "
                     "and any finding.")})
@@ -165,11 +247,13 @@ class ExecutorMixin:
                     if cname == "run_command":
                         cmd = cargs.get("command", "")
                         if scope.is_destructive(cmd):
+                            command_records.append((cmd, "blocked"))
                             await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
                             messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                              "content": "blocked: the scope guardrail refused a destructive command"})
                             continue
                         if (blk := await self._command_scope_block(cmd)):
+                            command_records.append((cmd, "blocked"))
                             messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                              "content": blk["error"]})
                             continue
@@ -185,6 +269,8 @@ class ExecutorMixin:
                         await self._event(agent_name, "tool", f"$ {cmd}")
                         res = await self._exec(cmd, on_output=lambda line: self._shell_out(shell_id, line))
                         outputs.append(f"$ {cmd}\n{res.output}")
+                        command_records.append(
+                            (cmd, "interrupted" if self._was_interrupted(res) else f"exit {res.exit_code}"))
                         for h in cmd_hosts[:1]:
                             self._governor_check_backoff(h, res.output or "")
                         tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
@@ -246,6 +332,13 @@ class ExecutorMixin:
                         async with session_scope() as s:
                             await agents_repo.update(s, agent_id, action=f"shell {str(cargs.get('command',''))[:70]}".strip(), calls=calls)
                         res = await self._shell_exec(cargs, source=agent_name)
+                        if res.get("error"):
+                            sh_status = "blocked" if "blocked" in res["error"] else "error"
+                        elif res.get("interrupted") or res.get("timedOut"):
+                            sh_status = "interrupted"
+                        else:
+                            sh_status = f"exit {res.get('exitCode', 0)}"
+                        command_records.append((str(cargs.get("command", "")), sh_status))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": self._wrap_untrusted(json.dumps(res)[:4000])})
                         if res.get("interrupted"):
@@ -293,6 +386,10 @@ class ExecutorMixin:
 
         if interrupted:
             await self._event(agent_name, "steer", "interrupted by operator; returning to the orchestrator")
+        elif not report and not await self._stopped():
+            closing = await self._forced_closing_report(messages, agent_name)
+            if closing:
+                report = {"summary": closing}
 
         async with session_scope() as s:
             await agents_repo.update(s, agent_id, status="done")
@@ -302,4 +399,5 @@ class ExecutorMixin:
         await self._event(agent_name, "steer", "executor done: " + str(summary)[:120])
         return {"executor": agent_name, "summary": summary, "commands_run": calls,
                 "findings": findings_here,
+                "commands_record": _render_command_record(command_records),
                 "output_tail": self._wrap_untrusted(output_tail) if output_tail else ""}
