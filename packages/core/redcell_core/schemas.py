@@ -330,12 +330,18 @@ class BrowserControlInput(Camel):
 
 
 # ---- settings / providers ----
+class LlmFallback(Camel):
+    provider: str
+    model: str
+
+
 class LlmSettings(Camel):
     provider: str = "moonshot"
     model: str = "kimi-k3"
     api_key: str = ""
     api_base: str | None = ""
     reasoning_effort: str = "high"
+    fallbacks: list[LlmFallback] = []
 
 
 class ExecutionSettings(Camel):

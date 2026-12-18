@@ -3,6 +3,7 @@ message with any tool calls."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from ..config import settings
@@ -33,9 +34,21 @@ _PREFIX = {
 }
 
 
+FAILOVER_COOLDOWN_SECONDS = 300.0
+
+
 class LlmClient:
-    def __init__(self, cfg: LlmSettings) -> None:
+    def __init__(self, cfg: LlmSettings, fallbacks: list[LlmClient] | None = None) -> None:
         self.cfg = cfg
+        self.fallbacks = fallbacks or []
+        self._active = 0
+        self._retry_primary_at = 0.0
+
+    def _chain(self) -> list[tuple[int, LlmClient]]:
+        chain = [(0, self), *((i + 1, fb) for i, fb in enumerate(self.fallbacks))]
+        if self._active and time.monotonic() >= self._retry_primary_at:
+            self._active = 0
+        return sorted(chain, key=lambda pair: pair[0] != self._active)
 
     def _model(self) -> str:
         prefix = _PREFIX.get(self.cfg.provider, "")
@@ -59,6 +72,39 @@ class LlmClient:
         return kw
 
     async def complete(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None = None,
+        tool_choice: str = "auto",
+    ) -> dict[str, Any]:
+        """Complete on the active model, failing over down the ordered fallback
+        list when a call errors after its own retries. A fallback that answers stays
+        active for a cooldown so a dead primary is not retried on every call."""
+        if not self.fallbacks:
+            return await self._complete_once(messages, tools, tool_choice)
+        first_error: Exception | None = None
+        last_error: Exception | None = None
+        for index, client in self._chain():
+            try:
+                out = await client._complete_once(messages, tools, tool_choice)
+            except Exception as exc:
+                first_error = first_error or exc
+                last_error = exc
+                continue
+            if first_error is not None:
+                out["failover"] = {
+                    "provider": client.cfg.provider,
+                    "model": client.cfg.model,
+                    "error": str(first_error)[:200],
+                }
+            if index != self._active:
+                self._active = index
+                self._retry_primary_at = time.monotonic() + FAILOVER_COOLDOWN_SECONDS
+            return out
+        assert last_error is not None
+        raise last_error
+
+    async def _complete_once(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,

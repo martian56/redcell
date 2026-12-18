@@ -158,6 +158,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         self._executor_reports: list[dict[str, Any]] = []
         self._output_seen: dict[str, str] = {}
         self._tool_catalog: str | None = None
+        self._failover_label = ""
         self._nonce = secrets.token_hex(8)
         self.budget_tokens = 0
         self._budget_exhausted = False
@@ -309,6 +310,17 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 api_base=api_base or base.api_base,
                 reasoning_effort=base.reasoning_effort,
             )
+            fallback_cfgs: list[LlmSettings] = []
+            for fb in base.fallbacks:
+                if (fb.provider, fb.model) == (provider, model):
+                    continue
+                fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                if not fb_key and fb.provider not in ("ollama", "custom"):
+                    continue
+                fallback_cfgs.append(LlmSettings(
+                    provider=fb.provider, model=fb.model, api_key=fb_key or "",
+                    api_base=fb_base, reasoning_effort=base.reasoning_effort,
+                ))
             exec_cfg = ExecutionSettings(**cfg.execution) if cfg.execution else ExecutionSettings()
             exec_cfg.docker_image = getattr(exec_cfg, self._kindspec.image_setting, exec_cfg.docker_image)
             attached = await session_servers_repo.list_for_session(s, session.id)
@@ -337,7 +349,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         if self._kindspec.mounts_source and self.source and not _is_source_url(self.source):
             mounts = [f"{self.source}:/src:ro"]
         if self.llm is None:
-            self.llm = LlmClient(llm_cfg)
+            self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs])
         if self.backend is None:
             # Name the container per session so a session's runs reuse it.
             exec_name = f"redcell-exec-{self.session_id[:12]}"
@@ -1655,6 +1667,13 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                         source: str = "orchestrator") -> dict[str, Any]:
         """LLM call that books token/cost usage onto the run and surfaces the model's reasoning."""
         out = await self.llm.complete(messages, tools=tools)
+        failover = out.get("failover")
+        if failover:
+            label = f"{failover['provider']}/{failover['model']}"
+            if label != self._failover_label:
+                self._failover_label = label
+                await self._event(source, "steer",
+                                  f"model failover: now using {label} (primary failed: {failover['error'][:120]})")
         reasoning = (out.get("reasoning") or "").strip()
         if reasoning:
             await self._event(source, "thought", reasoning)
