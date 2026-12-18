@@ -50,6 +50,25 @@ export function isImageType(ct: string | undefined): boolean {
   return !!ct && ct.startsWith('image/');
 }
 
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <button
+      type="button"
+      aria-label={copied ? 'Copied' : 'Copy message'}
+      className="rounded px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint transition-colors hover:bg-elev hover:text-text"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => {
+          setCopied(true);
+          setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
@@ -191,86 +210,93 @@ export function ChatPanel() {
             const isQuestion = m.role === 'assistant' && !!m.options?.length;
             const answered = isQuestion && answeredBefore(i);
             const isPriority = m.role === 'operator' && m.priority;
+            const isUser = m.role === 'operator';
             return (
-              <div key={m.id} className="msg-in flex flex-col gap-1.5">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={cn(
-                      'font-mono text-[10px] font-bold uppercase tracking-wider',
-                      m.role === 'operator' ? 'text-accent' : 'text-info',
-                    )}
-                  >
-                    {m.role === 'operator' ? 'You' : 'Orchestrator'}
-                  </span>
-                  {isPriority ? (
-                    <span className="rounded-sm bg-orange-500/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-orange-400">
-                      Priority
-                    </span>
-                  ) : null}
-                  {isQuestion && !answered ? (
-                    <span className="rounded-sm bg-accent/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
-                      Needs you
-                    </span>
-                  ) : null}
-                </div>
+              <div
+                key={m.id}
+                className={cn('msg-in group flex flex-col', isUser ? 'items-end' : 'items-start')}
+              >
+                {isPriority || (isQuestion && !answered) ? (
+                  <div className="mb-1 flex items-center gap-2">
+                    {isPriority ? (
+                      <span className="rounded-sm bg-orange-500/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-orange-400">
+                        Priority
+                      </span>
+                    ) : null}
+                    {isQuestion && !answered ? (
+                      <span className="rounded-sm bg-accent/15 px-1.5 py-px font-mono text-[9px] font-bold uppercase tracking-wider text-accent">
+                        Needs you
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
                 <div
                   className={cn(
-                    'text-[13px] leading-relaxed text-text',
-                    ((isQuestion && !answered) || isPriority) && 'border-l-2 pl-3',
-                    isQuestion && !answered && 'border-accent',
-                    isPriority && 'border-orange-500/60',
+                    isUser
+                      ? 'max-w-[85%] rounded-2xl rounded-br-md bg-accent-dim px-3.5 py-2 text-[13px] leading-relaxed text-accent-ink'
+                      : 'w-full text-[13px] leading-relaxed text-text',
+                    isPriority && 'border border-orange-500/50',
+                    !isUser && isQuestion && !answered && 'border-l-2 border-accent pl-3',
                   )}
                 >
-                  {m.role === 'operator' ? (
+                  {isUser ? (
                     <div className="whitespace-pre-wrap">{m.text}</div>
                   ) : (
                     <Markdown>{m.text}</Markdown>
                   )}
-                {m.attachments?.length ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {m.attachments.map((att) => (
-                      <a
-                        key={att.fileId}
-                        href={api.files.downloadUrl(att.fileId)}
-                        className="flex items-center gap-1.5 rounded border border-border bg-panel px-2 py-1 font-mono text-[10px] text-muted hover:text-text"
-                      >
-                        {isImageType(att.contentType) ? (
-                          <img
-                            src={api.files.downloadUrl(att.fileId)}
-                            alt={att.filename}
-                            className="h-8 w-8 rounded object-cover"
-                          />
-                        ) : (
-                          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3 w-3 flex-none opacity-50">
-                            <path d="M9 1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5L9 1z" />
-                            <path d="M9 1v4h4" />
-                          </svg>
-                        )}
-                        <span className="max-w-[120px] truncate">{att.filename}</span>
-                        <span className="text-faint">{formatBytes(att.size)}</span>
-                      </a>
-                    ))}
-                  </div>
-                ) : null}
-                {m.options?.length ? (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {m.options.map((opt) => (
-                      <button type="button"
-                        key={opt}
-                        disabled={answered}
-                        onClick={() => void submit(opt)}
-                        className={cn(
-                          'rounded-[var(--radius)] border px-2.5 py-1 text-[11px] font-semibold',
-                          answered
-                            ? 'cursor-default border-border bg-panel text-faint'
-                            : 'border-border2 bg-panel text-muted hover:bg-elev hover:text-text',
-                        )}
-                      >
-                        {opt}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+                  {m.attachments?.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {m.attachments.map((att) => (
+                        <a
+                          key={att.fileId}
+                          href={api.files.downloadUrl(att.fileId)}
+                          className="flex items-center gap-1.5 rounded border border-border bg-panel px-2 py-1 font-mono text-[10px] text-muted hover:text-text"
+                        >
+                          {isImageType(att.contentType) ? (
+                            <img
+                              src={api.files.downloadUrl(att.fileId)}
+                              alt={att.filename}
+                              className="h-8 w-8 rounded object-cover"
+                            />
+                          ) : (
+                            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-3 w-3 flex-none opacity-50">
+                              <path d="M9 1H4a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5L9 1z" />
+                              <path d="M9 1v4h4" />
+                            </svg>
+                          )}
+                          <span className="max-w-[120px] truncate">{att.filename}</span>
+                          <span className="text-faint">{formatBytes(att.size)}</span>
+                        </a>
+                      ))}
+                    </div>
+                  ) : null}
+                  {m.options?.length ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {m.options.map((opt) => (
+                        <button type="button"
+                          key={opt}
+                          disabled={answered}
+                          onClick={() => void submit(opt)}
+                          className={cn(
+                            'rounded-[var(--radius)] border px-2.5 py-1 text-[11px] font-semibold',
+                            answered
+                              ? 'cursor-default border-border bg-panel text-faint'
+                              : 'border-border2 bg-panel text-muted hover:bg-elev hover:text-text',
+                          )}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                <div
+                  className={cn(
+                    'mt-1 flex opacity-0 transition-opacity group-hover:opacity-100',
+                    isUser ? 'justify-end' : 'justify-start',
+                  )}
+                >
+                  <CopyButton text={m.text} />
                 </div>
               </div>
             );
@@ -333,13 +359,13 @@ export function ChatPanel() {
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                aria-label="Attach file"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-elev hover:text-text"
+                aria-label="Attach files"
+                className="flex h-8 w-8 items-center justify-center rounded-lg border border-border2 text-muted transition-colors hover:border-accent hover:text-text"
                 onClick={() => fileRef.current?.click()}
-                data-tip="Attach file"
+                data-tip="Attach files"
               >
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="1.5">
-                  <path d="M14 8.5l-5.5 5.5a3.5 3.5 0 0 1-5-5l6-6a2.5 2.5 0 0 1 3.5 3.5l-5.5 5.5a1 1 0 0 1-1.5-1.5L11 5.5" />
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="1.75">
+                  <path d="M8 3.5v9M3.5 8h9" strokeLinecap="round" />
                 </svg>
               </button>
               <button
