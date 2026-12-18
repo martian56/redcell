@@ -371,7 +371,7 @@ export function ChatPanel() {
             <button
               type="button"
               aria-label="Attach files"
-              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg border border-border2 text-muted transition-colors hover:border-accent hover:text-text"
+              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg text-muted transition-colors hover:bg-elev hover:text-text"
               onClick={() => fileRef.current?.click()}
               data-tip="Attach files"
             >
