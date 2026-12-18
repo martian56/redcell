@@ -142,6 +142,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         self._executor_reports: list[dict[str, Any]] = []
         self._output_seen: dict[str, str] = {}
         self._nonce = secrets.token_hex(8)
+        self.budget_tokens = 0
+        self._budget_exhausted = False
         self._stop_requested = False
         self.governor: NoiseGovernor = NoiseGovernor("balanced")
         self._interception_mode = "autonomous"
@@ -158,6 +160,9 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
 
     def _wrap_untrusted(self, content: str) -> str:
         return f"[REDCELL:UNTRUSTED {self._nonce}]\n{content}\n[REDCELL:/UNTRUSTED {self._nonce}]"
+
+    def _over_budget(self, total_tokens: int) -> bool:
+        return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
 
     async def run(self) -> None:
         await self._load()
@@ -247,6 +252,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             self.targets = session.targets or []
             self.roe = session.roe
             self.run_name = run.name
+            self.budget_tokens = int(getattr(run, "budget_tokens", 0) or 0)
             self.kind = session.kind or DEFAULT_KIND
             self._kindspec = get_kind(self.kind)
             self.source = session.source
@@ -1278,7 +1284,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             await asyncio.sleep(0.5)
 
     async def _stopped(self) -> bool:
-        if self._stop_requested:
+        if self._stop_requested or self._budget_exhausted:
             return True
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)
@@ -1589,7 +1595,13 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         cost = float(out.get("cost") or 0.0)
         if tok or cost:
             async with session_scope() as s:
-                await runs_repo.set_meters(s, self.run_id, tok, cost, 0)
+                total = await runs_repo.set_meters(s, self.run_id, tok, cost, 0)
+            if self._over_budget(total) and not self._budget_exhausted:
+                self._budget_exhausted = True
+                await self._event(
+                    source, "steer",
+                    f"token budget reached ({total:,}/{self.budget_tokens:,}); wrapping up the run",
+                )
         return out
 
     async def _advance_phase(self, phase: str) -> str | None:
