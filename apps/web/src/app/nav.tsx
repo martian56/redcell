@@ -1,7 +1,9 @@
+import type { ReactElement } from 'react';
+
 export interface NavItem {
   to: string;
   label: string;
-  icon: JSX.Element;
+  icon: ReactElement;
   end?: boolean;
 }
 
