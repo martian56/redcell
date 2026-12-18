@@ -438,6 +438,8 @@ export interface Settings {
     apiKey: string;
     apiBase?: string;
     reasoningEffort: ReasoningEffort;
+    fallbacks?: { provider: string; model: string }[];
+    rotation?: 'off' | 'executors';
   };
   execution: {
     backend: ExecutionBackendKind;

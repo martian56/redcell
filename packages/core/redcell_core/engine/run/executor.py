@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+from contextvars import ContextVar
 from typing import Any
 
 from ...db import session_scope
@@ -13,6 +14,7 @@ from ...repositories import agents as agents_repo
 from ...repositories import shells as shells_repo
 from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
+from ..llm import LlmClient
 from ..tools import EXECUTOR_TOOLS
 from .decisions import _current_decision
 from .support import _parse_args
@@ -26,6 +28,8 @@ _COMMAND_RECORD_MAX = 15
 _COMMAND_RECORD_WIDTH = 160
 
 _DEDUPE_MIN_LEN = 400
+
+_executor_llm: ContextVar[LlmClient | None] = ContextVar("redcell_executor_llm", default=None)
 
 
 def _clamp_exec_steps(value: Any) -> int:
@@ -102,6 +106,16 @@ class ExecutorMixin:
         ]
         return {"kind": kind, "skills": rows}
 
+    def _assign_executor_llm(self) -> LlmClient | None:
+        """The next model in round robin order for a new executor, or None when it stays on the primary."""
+        llm = self.llm
+        if self._llm_rotation != "executors" or llm is None or not llm.fallbacks:
+            return None
+        slot = self._executor_slot
+        self._executor_slot += 1
+        client = llm.rotate_to(slot)
+        return None if client is llm else client
+
     def _launch_executor(self, agent_name: str, objective: str, max_steps: Any = None,
                          skills: Any = None) -> dict[str, Any]:
         running = [t for t in self._executor_tasks if not t.done()]
@@ -111,7 +125,8 @@ class ExecutorMixin:
                             "wait for one to finish (call await_executors) before delegating more"}
         budget = _clamp_exec_steps(max_steps)
         chosen, unknown = self._select_playbooks(objective, skills)
-        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen))
+        assigned = self._assign_executor_llm()
+        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen, assigned))
         self._executor_tasks.add(task)
         task.add_done_callback(self._executor_tasks.discard)
         out: dict[str, Any] = {"launched": agent_name, "objective": objective, "max_steps": budget,
@@ -120,9 +135,13 @@ class ExecutorMixin:
             out["playbooks"] = [s.name for s in chosen]
         if unknown:
             out["unknown_skills"] = unknown
+        if assigned is not None:
+            out["model"] = f"{assigned.cfg.provider}/{assigned.cfg.model}"
         return out
 
-    async def _run_executor(self, agent_name: str, objective: str, budget: int, skills: list) -> None:
+    async def _run_executor(self, agent_name: str, objective: str, budget: int, skills: list,
+                            llm: LlmClient | None = None) -> None:
+        token = _executor_llm.set(llm)
         try:
             report = await self._delegate(agent_name, objective, budget, skills)
         except asyncio.CancelledError:
@@ -130,6 +149,8 @@ class ExecutorMixin:
         except Exception as exc:
             get_logger("engine.executor").exception("executor %s failed", agent_name)
             report = {"executor": agent_name, "summary": f"executor error: {exc}"}
+        finally:
+            _executor_llm.reset(token)
         self._executor_reports.append({"agent": agent_name, "report": report})
 
     async def _forced_closing_report(self, messages: list[dict[str, Any]], agent_name: str) -> str:
@@ -180,6 +201,10 @@ class ExecutorMixin:
                                                  "label": agent_name, "status": "running", "pty": False})
             agent_id, shell_id = agent.id, shell.id
         await self._event(agent_name, "steer", f"delegated: {objective}")
+        assigned = _executor_llm.get()
+        if assigned is not None:
+            await self._event(agent_name, "steer",
+                              f"model rotation: using {assigned.cfg.provider}/{assigned.cfg.model}")
 
         exec_system = self._kindspec.executor_system(agent_name, objective)
         messages = [
