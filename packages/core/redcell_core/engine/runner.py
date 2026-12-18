@@ -1269,6 +1269,18 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             # Idempotent: a resumed step must not double-record the same finding.
             if await findings_repo.exists(s, self.session_id, title, loc):
                 return {"recorded": False, "duplicate": True}
+            dup = await findings_repo.find_open_duplicate(s, self.session_id, loc, args.get("cwe"))
+            if dup is not None:
+                dup.title = title
+                dup.severity = findings_repo.max_severity(dup.severity, args.get("severity", "info"))
+                cvss = _resolve_cvss(args)
+                if cvss is not None:
+                    dup.cvss = cvss
+                if args.get("remediation"):
+                    dup.remediation = args["remediation"]
+                await s.flush()
+                await self._event("orchestrator", "finding", f"[{dup.severity}] refined: {title} @ {loc}")
+                return {"id": dup.id, "recorded": True, "merged": True}
             finding = await findings_repo.create(s, {
                 "session_id": self.session_id, "run_id": self.run_id,
                 "title": title, "severity": args.get("severity", "info"),
