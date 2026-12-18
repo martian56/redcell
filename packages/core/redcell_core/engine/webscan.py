@@ -15,10 +15,12 @@ _MATCH_CODES = "200,204,301,302,307,401,403,405"
 
 # ---- nuclei -> findings ----
 
-def build_nuclei_command(target: str, severity: str | None = None) -> str:
+def build_nuclei_command(target: str, severity: str | None = None, tags: str | None = None) -> str:
     parts = ["nuclei", "-u", target, "-jsonl", "-silent", "-nc"]
     if severity:
         parts += ["-severity", severity]
+    if tags:
+        parts += ["-tags", tags]
     return " ".join(shlex.quote(p) for p in parts)
 
 
@@ -46,6 +48,15 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         score = classification.get("cvss-score")
         if isinstance(score, (int, float)) and score > 0:
             finding["cvss"] = float(score)
+        remediation = info.get("remediation")
+        template_id = obj.get("template-id")
+        notes = []
+        if remediation:
+            notes.append(str(remediation))
+        if template_id:
+            notes.append(f"Flagged by nuclei template `{template_id}`.")
+        if notes:
+            finding["remediation"] = " ".join(notes)
         findings.append(finding)
     return findings
 
