@@ -3,6 +3,17 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.14.0] - 2026-12-18
+
+- Redesign the run chat as a Codex/Claude-style window with live orchestrator status, a context (+) menu, and a shared composer with the planner (#362, #366)
+- Engine safety: nonce-frame untrusted tool output against prompt injection and enforce the run token budget (#363)
+- Ship SMB/RPC/LDAP/Redis enumeration tooling in the execution image (#367)
+- Tell the executor which tools are installed so it stops probing or reimplementing them (#369)
+- Broaden the OpenRouter catalog sync to track many more models, 80 to 156 (#368)
+- Add an honest feature comparison vs the common alternatives (#370)
+- Fix the chat attachment crash, sqlite3 scope false-positive, heredoc destructive false-positive, re-fetch output dedupe, and duplicate-finding merge (#354, #355, #356, #357, #358)
+- Surface agent reasoning as live THINK events, code-split the web bundle, and make long reasoning rows collapsible (#359, #360, #361)
+
 ## [0.12.19] - 2026-11-12
 
 - Maintenance release (container image refresh)
