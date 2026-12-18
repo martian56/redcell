@@ -31,6 +31,20 @@ class TestNormalize:
     def test_surrounding_whitespace_is_stripped(self):
         assert normalize_cwe_id("  CWE-89  ") == "CWE-89"
 
+    def test_trailing_weakness_name_is_ignored(self):
+        assert normalize_cwe_id("CWE-942: Permissive Cross-domain Policy") == "CWE-942"
+        assert normalize_cwe_id("CWE-79 (Cross-site Scripting)") == "CWE-79"
+        assert normalize_cwe_id("cwe-89 SQL Injection") == "CWE-89"
+        assert normalize_cwe_id("CWE-79 - Stored XSS") == "CWE-79"
+        assert normalize_cwe_id("CWE-89.5") is None
+        assert normalize_cwe_id("CWE-89abc") is None
+
+    def test_named_citation_validates_like_the_plain_id(self):
+        named = validate_cwe("CWE-434: Unrestricted Upload of File with Dangerous Type")
+        plain = validate_cwe("CWE-434")
+        assert named.valid is True
+        assert (named.normalized, named.name) == (plain.normalized, plain.name)
+
     def test_repeated_prefix_is_collapsed(self):
         # The nuclei scanner emits "CWE-CWE-89" for some templates.
         assert normalize_cwe_id("CWE-CWE-89") == "CWE-89"
