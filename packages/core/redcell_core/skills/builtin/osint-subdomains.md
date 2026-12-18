@@ -2,7 +2,8 @@
 name: Passive OSINT and subdomain enumeration
 description: Map an organization's external footprint passively before active testing.
 kinds: [osint, network, general]
-keywords: [osint, subdomain, subdomains, passive, footprint, dns, enumeration, external, attack surface, recon domain]
+keywords: [osint, subdomain, subdomains, passive, passively, footprint, dns, subdomain enumeration, enumerate subdomains, external, attack surface, recon domain]
+public_targets_only: true
 tools: [osint_subdomains, run_command, nmap_scan, record_host, record_finding]
 ---
 

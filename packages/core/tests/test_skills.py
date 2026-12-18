@@ -142,14 +142,14 @@ def test_user_skill_in_subdir(tmp_path):
 
 def test_kind_filtering():
     code_only = Skill(name="C", description="d", kinds=["code"],
-                      keywords=["secret"], body="b")
+                      keywords=["secret", "token"], body="b")
     anykind = Skill(name="A", description="d", kinds=[],
-                    keywords=["secret"], body="b")
+                    keywords=["secret", "token"], body="b")
     pool = [code_only, anykind]
-    web = select_skills("find a secret", kind="web", skills=pool, limit=5)
+    web = select_skills("find a secret token", kind="web", skills=pool, limit=5)
     assert code_only not in web
     assert anykind in web
-    code = select_skills("find a secret", kind="code", skills=pool, limit=5)
+    code = select_skills("find a secret token", kind="code", skills=pool, limit=5)
     assert code_only in code
 
 
@@ -217,3 +217,78 @@ def test_builtin_kinds_are_real_session_kinds():
     for skill in load_skills():
         assert skill.kinds, skill.name
         assert set(skill.kinds) <= set(KINDS), skill.name
+
+
+def _kw_skill(name, keywords, kinds=None, public_only=False):
+    return Skill(name=name, description="d", kinds=kinds or [], keywords=keywords, body="b",
+                 public_targets_only=public_only)
+
+
+def test_single_weak_keyword_is_not_enough():
+    pool = [_kw_skill("Alpha", ["widget", "gadget"])]
+    assert select_skills("check the widget", skills=pool) == []
+    assert [s.name for s in select_skills("check the widget gadget", skills=pool)] == ["Alpha"]
+
+
+def test_kind_only_match_is_not_enough():
+    pool = [_kw_skill("Net", ["smb", "shares"], kinds=["network"])]
+    assert select_skills("look around the box", kind="network", skills=pool) == []
+
+
+def test_runner_up_must_score_close_to_the_best():
+    strong = _kw_skill("Strong", ["one", "two", "three", "four", "five", "six"])
+    weak = _kw_skill("Weak", ["one", "two"])
+    close = _kw_skill("Close", ["one", "two", "three"])
+    text = "one two three four five six"
+    assert [s.name for s in select_skills(text, skills=[strong, weak])] == ["Strong"]
+    assert [s.name for s in select_skills(text, skills=[strong, weak, close])] == ["Strong", "Close"]
+
+
+def test_public_only_skill_skipped_for_internal_targets():
+    pool = [_kw_skill("Footprint", ["subdomain", "subdomains", "dns"], public_only=True)]
+    for target in ("http://localhost:8081/", "10.0.0.5", "192.168.1.20", "127.0.0.1",
+                   "intranet.corp.internal", "printer.local", "app.localhost"):
+        assert select_skills(f"enumerate dns subdomains of {target}", skills=pool) == [], target
+    assert select_skills("enumerate dns subdomains of example.com", skills=pool)
+    assert select_skills("enumerate dns subdomains of 8.8.8.8", skills=pool)
+    assert select_skills("enumerate dns subdomains", skills=pool)
+
+
+def test_public_only_uses_session_targets_when_objective_names_no_host():
+    pool = [_kw_skill("Footprint", ["subdomain", "subdomains", "dns"], public_only=True)]
+    assert select_skills("enumerate dns subdomains", skills=pool, targets=["http://10.1.2.3"]) == []
+    assert select_skills("enumerate dns subdomains", skills=pool, targets=["https://example.com"])
+    assert select_skills("enumerate dns subdomains of example.com", skills=pool,
+                         targets=["http://10.1.2.3"])
+
+
+def test_public_targets_only_frontmatter(tmp_path):
+    flagged = parse_skill(_write(tmp_path / "f.md", (
+        "---\nname: F\ndescription: d.\nkeywords: [a, b, c]\npublic_targets_only: true\n---\nBody.\n"
+    )))
+    plain = parse_skill(_write(tmp_path / "p.md", (
+        "---\nname: P\ndescription: d.\nkeywords: [a, b, c]\n---\nBody.\n"
+    )))
+    assert flagged.public_targets_only is True
+    assert plain.public_targets_only is False
+    osint = next(s for s in load_skills() if s.name == "Passive OSINT and subdomain enumeration")
+    assert osint.public_targets_only is True
+
+
+def test_default_credentials_on_localhost_picks_only_auth():
+    skills = load_skills()
+    for kind in ("network", "osint"):
+        picked = select_skills(
+            "Check the login page at http://localhost:8081/login.php for default credentials, "
+            "session cookie flags and user enumeration on the external facing app",
+            kind=kind, skills=skills)
+        names = [s.name for s in picked]
+        assert "Passive OSINT and subdomain enumeration" not in names
+        if kind == "network":
+            assert names == ["Authentication and session testing"]
+
+
+def test_osint_still_selected_for_public_domain():
+    picked = select_skills("Enumerate subdomains of example.com passively", kind="osint",
+                           skills=load_skills())
+    assert [s.name for s in picked] == ["Passive OSINT and subdomain enumeration"]

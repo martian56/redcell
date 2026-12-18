@@ -17,6 +17,11 @@ are comma separated or written as `[a, b]`.
 - `kinds`: session kinds the skill applies to (`network`, `general`, `osint`, `code`, `mobile`). Empty means all kinds.
 - `keywords`: lowercase trigger words or phrases used for selection.
 - `tools`: optional tool names the playbook relies on.
+- `public_targets_only`: optional, `true` or `false` (default `false`). Set it on
+  playbooks that only make sense against public internet assets, such as passive
+  OSINT. Automatic selection then skips the playbook when the target is a loopback
+  or private-range address or an internal name (`localhost`, `.local`, `.internal`,
+  `.localhost`, `.lan`, `.home.arpa`, `.localdomain`, or a single-label host).
 
 The body after the frontmatter is the guidance text.
 
@@ -38,9 +43,19 @@ Use this when an endpoint takes input that may reach a database...
 
 `select_skills(objective, kind)` scores each eligible skill by keyword matches in
 the lowercased objective. A skill is eligible when its `kinds` is empty or
-contains the session kind. Whole-word and phrase matches count; a match in the
-skill name counts more. The top few skills with a score above zero are returned,
-ties broken by name. Selection is deterministic: no embeddings and no model calls.
+contains the session kind; the kind alone never adds to the score. Whole-word and
+phrase matches count 1 each; a keyword that also appears in the skill name counts 2.
+
+- The best skill needs a score of at least 2: two keyword matches, or one match on
+  a keyword that names the skill. A single generic word is not enough.
+- Each further skill also needs at least 2, and at least half the best score, so a
+  weak runner-up is not attached next to a strong match.
+- Skills with `public_targets_only: true` are skipped when every host named in the
+  objective is non-public. If the objective names no host, the session targets are
+  checked instead.
+
+Returning one skill or none is normal. Ties break by name. Selection is
+deterministic: no embeddings and no model calls.
 
 ## Adding your own
 
@@ -55,10 +70,11 @@ calls `delegate`, the engine picks playbooks for that executor and renders them 
 its system context before the executor's loop starts:
 
 - Automatic selection: `select_skills(objective, session_kind)` picks up to two
-  playbooks that match the delegated objective. If nothing matches, no playbook
-  context is added.
+  playbooks that match the delegated objective well enough (see above). If nothing
+  matches, no playbook context is added.
 - Forced selection: `delegate` accepts an optional `skills` list of playbook names.
   Named playbooks are loaded first (then the automatic matches, de-duplicated).
+  Forced playbooks skip the score thresholds and the `public_targets_only` filter.
   Unknown names are ignored and reported back in the `delegate` tool result under
   `unknown_skills`.
 

@@ -83,7 +83,7 @@ class ExecutorMixin:
                     forced.append(match)
                 else:
                     unknown.append(str(raw))
-        selected = select_skills(objective, self.kind, skills=all_skills, limit=2)
+        selected = select_skills(objective, self.kind, skills=all_skills, limit=2, targets=self.targets)
         chosen: list = []
         seen: set[str] = set()
         for skill in [*forced, *selected]:

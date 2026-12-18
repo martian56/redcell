@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from pathlib import Path
 
 from redcell_core.config import settings
+from redcell_core.engine.scope import hosts_in_command, target_host
 from redcell_core.logs import get_logger
 
 from .loader import Skill, parse_skill
@@ -14,6 +16,10 @@ logger = get_logger("skills.registry")
 
 _BUILTIN_DIR = Path(__file__).parent / "builtin"
 _cache: dict[str, list[Skill]] = {}
+
+MIN_SCORE = 2
+RUNNER_UP_RATIO = 0.5
+_NON_PUBLIC_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home.arpa", ".localdomain")
 
 
 def _builtin_dir() -> Path:
@@ -83,39 +89,97 @@ def _matches(term: str, haystack: str) -> bool:
     return re.search(rf"\b{re.escape(term)}\b", haystack) is not None
 
 
+def _is_public_host(host: str) -> bool:
+    host = host.strip("[]").lower().rstrip(".")
+    if not host:
+        return False
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    if host == "localhost" or "." not in host:
+        return False
+    return not host.endswith(_NON_PUBLIC_SUFFIXES)
+
+
+def _target_hosts(objective: str, targets: list[str] | None) -> list[str]:
+    hosts = hosts_in_command(objective)
+    if hosts:
+        return hosts
+    out: list[str] = []
+    for target in targets or []:
+        host = target_host(str(target))
+        if host:
+            out.append(host)
+    return out
+
+
+def _targets_non_public(objective: str, targets: list[str] | None) -> bool:
+    hosts = _target_hosts(objective, targets)
+    return bool(hosts) and not any(_is_public_host(h) for h in hosts)
+
+
+def _score(skill: Skill, text: str) -> int:
+    score = 0
+    skill_name = skill.name.lower()
+    for keyword in skill.keywords:
+        kw = keyword.lower()
+        if _matches(kw, text):
+            score += 2 if _matches(kw, skill_name) else 1
+    return score
+
+
 def select_skills(
     objective: str,
     kind: str | None = None,
     *,
     skills: list[Skill] | None = None,
     limit: int = 2,
+    targets: list[str] | None = None,
 ) -> list[Skill]:
-    """Return the top `limit` skills scored by keyword matches in the objective.
+    """Return up to `limit` skills whose keyword matches in the objective are strong enough.
 
     A skill is eligible when its `kinds` is empty or contains `kind`. Score is
     the number of keyword matches in the lowercased objective; a match in the
-    skill name counts double. Ties break by name. Deterministic, no model calls.
+    skill name counts double. The kind alone never scores. The best skill needs
+    at least `MIN_SCORE`; each further skill needs `MIN_SCORE` and at least
+    `RUNNER_UP_RATIO` of the best score. Skills marked `public_targets_only` are
+    skipped when every host named in the objective (or else in `targets`) is
+    loopback, private or an internal name. Ties break by name. Deterministic.
     """
     if skills is None:
         skills = load_skills()
+    if limit <= 0:
+        return []
     text = objective.lower()
     name_kind = (kind or "").lower()
+    non_public: bool | None = None
 
     scored: list[tuple[int, str, Skill]] = []
     for skill in skills:
         if skill.kinds and name_kind not in skill.kinds:
             continue
-        score = 0
-        skill_name = skill.name.lower()
-        for keyword in skill.keywords:
-            kw = keyword.lower()
-            if _matches(kw, text):
-                score += 2 if _matches(kw, skill_name) else 1
-        if score > 0:
-            scored.append((score, skill.name.lower(), skill))
+        score = _score(skill, text)
+        if score < MIN_SCORE:
+            continue
+        if skill.public_targets_only:
+            if non_public is None:
+                non_public = _targets_non_public(objective, targets)
+            if non_public:
+                continue
+        scored.append((score, skill.name.lower(), skill))
 
+    if not scored:
+        return []
     scored.sort(key=lambda item: (-item[0], item[1]))
-    return [skill for _, _, skill in scored[: max(0, limit)]]
+    floor = max(MIN_SCORE, scored[0][0] * RUNNER_UP_RATIO)
+    picked = [scored[0][2]]
+    for score, _, skill in scored[1:]:
+        if len(picked) >= limit:
+            break
+        if score >= floor:
+            picked.append(skill)
+    return picked
 
 
 def render_skills(skills: list[Skill], max_chars: int = 3500) -> str:

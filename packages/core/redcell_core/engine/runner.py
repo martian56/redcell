@@ -14,6 +14,7 @@ from .. import steer
 from ..bus import Bus, shell_channel
 from ..capabilities import host_capabilities
 from ..db import session_scope
+from ..logs import get_logger
 from ..repositories import agents as agents_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
 from ..repositories import files as files_repo
@@ -163,7 +164,36 @@ class LiveRunner(
         return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
 
     async def run(self) -> None:
+        outcome: str | None = "failed"
+        try:
+            outcome = await self._run()
+        except asyncio.CancelledError:
+            outcome = await self._cancelled_agent_status()
+            raise
+        finally:
+            await self._close_agents(outcome)
+
+    async def _cancelled_agent_status(self) -> str | None:
+        try:
+            async with session_scope() as s:
+                run = await runs_repo.get(s, self.run_id)
+                status = run.status if run else None
+        except Exception:
+            return "idle"
+        return None if status == "paused" else "idle"
+
+    async def _close_agents(self, status: str | None) -> None:
+        if not status:
+            return
+        try:
+            async with session_scope() as s:
+                await agents_repo.close_open(s, self.run_id, status)
+        except Exception:
+            get_logger("engine.runner").exception("could not close agents for run %s", self.run_id)
+
+    async def _run(self) -> str:
         started = time.monotonic()
+        outcome = "failed"
         await self._load()
         if self._browser is not None:
             self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
@@ -190,6 +220,7 @@ class LiveRunner(
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
                 completing = not self._stop_requested and run is not None and run.status != "stopped"
+            outcome = "done" if completing else "idle"
             if completing:
                 await self._advance_phase("Reporting")
                 async with session_scope() as s:
@@ -209,6 +240,7 @@ class LiveRunner(
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            outcome = "failed"
             await self._event("orchestrator", "steer", f"engine error: {exc}")
             async with session_scope() as s:
                 await runs_repo.set_status(s, self.run_id, "failed")
@@ -239,6 +271,7 @@ class LiveRunner(
                     pass
             if self.backend is not None:
                 await self.backend.close()
+        return outcome
 
     async def _book_elapsed(self, started: float) -> None:
         elapsed = int(time.monotonic() - started)
@@ -358,6 +391,8 @@ class LiveRunner(
         nodes, _ = await agents_repo.graph(s, self.run_id)
         root = next((a for a in nodes if a.role == "root"), None)
         if root:
+            if root.status != "running":
+                await agents_repo.update(s, root.id, status="running")
             return root.id
         agent = await agents_repo.add(s, {"run_id": self.run_id, "name": "orchestrator",
                                           "role": "root", "status": "running", "action": "planning", "calls": 0})
