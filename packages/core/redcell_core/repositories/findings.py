@@ -47,8 +47,8 @@ async def create(s: AsyncSession, data: dict) -> Finding:
         if k not in ("id", "created_at"):
             if k == "cwe" and v is not None:
                 normalized = normalize_cwe_id(v)
-                # Store normalized form if parseable, raw value otherwise
-                processed_data[k] = normalized if normalized else v
+                # Store normalized form if parseable, its string form otherwise
+                processed_data[k] = normalized if normalized else str(v)
             else:
                 processed_data[k] = v
 

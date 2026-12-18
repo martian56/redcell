@@ -49,6 +49,15 @@ class TestRecordTimeValidation:
         # The raw citation is kept so a report can surface it.
         assert row.cwe == "CWE-9999"
 
+    async def test_non_string_unparseable_citation_is_stored_as_text(self, session):
+        await _ensure_session(session, "ses-cwe-nonstr")
+        row = await findings_repo.create(
+            session,
+            {"session_id": "ses-cwe-nonstr", "title": "List citation", "severity": "low", "cwe": [89]},
+        )
+        assert row is not None
+        assert row.cwe == "[89]"
+
     async def test_finding_without_citation_is_still_recorded(self, session):
         await _ensure_session(session, "ses-cwe-none")
         row = await findings_repo.create(
