@@ -80,7 +80,7 @@ class ToolsetMixin:
             return {"error": "target required"}
         if (blocked := await self._scope_block(target)):
             return blocked
-        cmd = webscan.build_nuclei_command(target, severity=args.get("severity"))
+        cmd = webscan.build_nuclei_command(target, severity=args.get("severity"), tags=args.get("tags"))
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}

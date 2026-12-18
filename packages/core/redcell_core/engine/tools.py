@@ -421,7 +421,8 @@ EXECUTOR_TOOLS = [
                 "type": "object",
                 "properties": {
                     "target": {"type": "string", "description": "URL to scan, e.g. https://app.example.com."},
-                    "severity": {"type": "string", "description": "Optional filter, e.g. 'critical,high,medium'."},
+                    "severity": {"type": "string", "description": "Optional severity filter, e.g. 'critical,high,medium'."},
+                    "tags": {"type": "string", "description": "Optional template tag selection, e.g. 'cve,sqli,rce' or 'exposures,misconfiguration'. Picks which nuclei template sets run."},
                 },
                 "required": ["target"],
             },

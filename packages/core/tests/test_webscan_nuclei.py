@@ -1,0 +1,43 @@
+"""Nuclei template/tag selection and template provenance (issue #311)."""
+
+import json
+
+from redcell_core.engine import webscan
+
+
+def test_command_includes_severity_and_tags():
+    cmd = webscan.build_nuclei_command("https://t", severity="high,critical", tags="cve,sqli")
+    assert "-severity" in cmd and "high,critical" in cmd
+    assert "-tags" in cmd and "cve,sqli" in cmd
+
+
+def test_command_omits_unset_filters():
+    cmd = webscan.build_nuclei_command("https://t")
+    assert "-tags" not in cmd
+    assert "-severity" not in cmd
+
+
+def test_parser_records_template_and_remediation():
+    line = json.dumps({
+        "template-id": "CVE-2021-44228",
+        "matched-at": "https://t/api",
+        "info": {"name": "Log4j RCE", "severity": "critical",
+                 "remediation": "Upgrade log4j.",
+                 "classification": {"cwe-id": ["CWE-502"], "cvss-score": 10.0}},
+    })
+    f = webscan.parse_nuclei_jsonl(line, target="https://t")[0]
+    assert f["title"] == "Log4j RCE"
+    assert f["cwe"] == "CWE-502"
+    assert f["cvss"] == 10.0
+    assert "Upgrade log4j." in f["remediation"]
+    assert "CVE-2021-44228" in f["remediation"]
+
+
+def test_parser_handles_no_remediation():
+    line = json.dumps({
+        "template-id": "exposed-panel",
+        "matched-at": "https://t/admin",
+        "info": {"name": "Admin panel", "severity": "low"},
+    })
+    f = webscan.parse_nuclei_jsonl(line)[0]
+    assert "exposed-panel" in f["remediation"]
