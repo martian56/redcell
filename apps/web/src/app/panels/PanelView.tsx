@@ -1,23 +1,25 @@
+import { lazy, Suspense } from 'react';
 import type { PanelId } from '@/store/workspace';
 import { AgentGraphPanel } from './AgentGraphPanel';
 import { LiveFeedPanel } from './LiveFeedPanel';
 import { FindingsPanel } from './FindingsPanel';
 import { ContextPanel } from './ContextPanel';
-import { TerminalsPanel } from './TerminalsPanel';
 import { ListenersPanel } from './ListenersPanel';
 import { ProxyPanel } from './ProxyPanel';
 import { ChatPanel } from './ChatPanel';
 import { AttackSurfacePanel } from './AttackSurfacePanel';
 import { LootPanel } from './LootPanel';
 import { ReportsPanel } from './ReportsPanel';
-import { BrowserPanel } from './BrowserPanel';
-import { DevicePanel } from './DevicePanel';
 import { FilesPanel } from './FilesPanel';
 import { IntelPanel } from './IntelPanel';
 import { CoveragePanel } from './CoveragePanel';
 import { InterceptionPanel } from './InterceptionPanel';
 
-export function PanelView({ id }: { id: PanelId }) {
+const TerminalsPanel = lazy(() => import('./TerminalsPanel').then((m) => ({ default: m.TerminalsPanel })));
+const BrowserPanel = lazy(() => import('./BrowserPanel').then((m) => ({ default: m.BrowserPanel })));
+const DevicePanel = lazy(() => import('./DevicePanel').then((m) => ({ default: m.DevicePanel })));
+
+function render(id: PanelId) {
   switch (id) {
     case 'agents':
       return <AgentGraphPanel />;
@@ -56,4 +58,8 @@ export function PanelView({ id }: { id: PanelId }) {
     default:
       return null;
   }
+}
+
+export function PanelView({ id }: { id: PanelId }) {
+  return <Suspense fallback={<div className="route-loading" />}>{render(id)}</Suspense>;
 }
