@@ -1497,6 +1497,11 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     dup.cvss = cvss
                 if args.get("remediation"):
                     dup.remediation = args["remediation"]
+                if args.get("cvss_vector"):
+                    dup.cvss_vector = str(args["cvss_vector"]).strip() or dup.cvss_vector
+                if args.get("references"):
+                    dup.references = findings_repo.normalize_references(
+                        [*(dup.references or []), *findings_repo.normalize_references(args["references"])])
                 await s.flush()
                 await self._event("orchestrator", "finding", f"[{dup.severity}] refined: {title} @ {loc}")
                 return {"id": dup.id, "recorded": True, "merged": True}
@@ -1507,6 +1512,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 "location": loc, "cwe": args.get("cwe"),
                 "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
                 "decision_id": _current_decision.get(),
+                "cvss_vector": args.get("cvss_vector"),
+                "references": args.get("references"),
             })
             fid, sev = finding.id, finding.severity
             if loc:

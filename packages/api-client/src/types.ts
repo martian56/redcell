@@ -166,7 +166,9 @@ export interface Finding {
   title: string;
   severity: Severity;
   cvss: number;
+  cvssVector?: string | null;
   cwe?: string;
+  references?: string[];
   location: string;
   status: FindingStatus;
   evidenceRequest?: string;

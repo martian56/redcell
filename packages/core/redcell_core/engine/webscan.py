@@ -9,6 +9,8 @@ import re
 import shlex
 from typing import Any
 
+from ..repositories.findings import normalize_references
+
 DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
 _MATCH_CODES = "200,204,301,302,307,401,403,405"
 
@@ -48,6 +50,12 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         score = classification.get("cvss-score")
         if isinstance(score, (int, float)) and score > 0:
             finding["cvss"] = float(score)
+        vector = classification.get("cvss-metrics")
+        if isinstance(vector, str) and vector.strip():
+            finding["cvss_vector"] = vector.strip()
+        references = normalize_references(info.get("reference"))
+        if references:
+            finding["references"] = references
         remediation = info.get("remediation")
         template_id = obj.get("template-id")
         notes = []

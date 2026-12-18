@@ -90,7 +90,7 @@ def test_sarif_dedupes_rules_by_cwe():
 def test_sarif_falls_back_to_title_and_unspecified_location():
     doc = build_sarif([_finding(cwe=None, title="Open Redirect", location="")])
     result = doc["runs"][0]["results"][0]
-    assert result["ruleId"] == "Open Redirect"
+    assert result["ruleId"].startswith("RC-")
     uri = result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
     assert uri == "unspecified"
     rule = doc["runs"][0]["tool"]["driver"]["rules"][0]

@@ -12,6 +12,7 @@ from reportlab.lib.enums import TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -248,20 +249,46 @@ def _findings_index(st, findings) -> Table:
     return t
 
 
-def _finding_detail(st, f, narrative, evidence_entries=None) -> list:
+MAX_IMAGE_PIXELS = 40_000_000
+
+
+def _evidence_image(raw: bytes, max_w: float, max_h: float):
+    try:
+        reader = ImageReader(BytesIO(raw))
+        w, h = reader.getSize()
+        if w < 1 or h < 1 or w * h > MAX_IMAGE_PIXELS:
+            return None
+        reader.getRGBData()
+        scale = min(max_w / w, max_h / h, 1.0)
+        img = Image(BytesIO(raw), width=w * scale, height=h * scale)
+        img.hAlign = "LEFT"
+        return img
+    except Exception:
+        return None
+
+
+def _finding_detail(st, f, narrative, evidence_entries=None, images=None) -> list:
     nf = (narrative.get("findings") or {}).get(f.id, {})
+    vector = getattr(f, "cvss_vector", None)
+    references = list(getattr(f, "references", None) or [])
+    blank = _p("", st["meta"])
     meta = [
         [_p("Severity", st["label"]), _Bar(f.severity, SEV.get(f.severity, MUTED), width=24 * mm),
          _p("CVSS", st["label"]), _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"])],
-        [_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
-         _p("Status", st["label"]), _p(f.status, st["meta"])],
-        [_p("Location", st["label"]), _p(f.location or "-", st["meta"]), _p("", st["meta"]), _p("", st["meta"])],
     ]
+    spans = []
+    if vector:
+        spans.append(len(meta))
+        meta.append([_p("CVSS Vector", st["label"]), _p(vector, st["mono"]), blank, blank])
+    meta.append([_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
+                 _p("Status", st["label"]), _p(f.status, st["meta"])])
+    spans.append(len(meta))
+    meta.append([_p("Location", st["label"]), _p(f.location or "-", st["meta"]), blank, blank])
     mt = Table(meta, colWidths=[22 * mm, None, 18 * mm, 26 * mm])
     mt.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("TOPPADDING", (0, 0), (-1, -1), 3), ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-        ("SPAN", (1, 2), (3, 2)),
+        *[("SPAN", (1, r), (3, r)) for r in spans],
     ]))
     block: list = [
         _p(f.title, st["h2"]),
@@ -301,8 +328,23 @@ def _finding_detail(st, f, narrative, evidence_entries=None) -> list:
                                         ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
                 block.append(tt)
                 block.append(Spacer(1, 3))
+    shots = []
+    for name, raw in (images or [])[:3]:
+        img = _evidence_image(raw, max_w=150 * mm, max_h=95 * mm)
+        if img is not None:
+            shots.append((name, img))
+    if shots:
+        block.append(_p("Screenshots", st["label"]))
+        for name, img in shots:
+            block.append(img)
+            block.append(_p(name, st["small"]))
+            block.append(Spacer(1, 4))
     block.append(_p("Remediation", st["label"]))
     block.append(_p(nf.get("remediation") or f.remediation or "-", st["body"]))
+    if references:
+        block.append(_p("References", st["label"]))
+        for ref in references:
+            block.append(_p(ref, st["small"]))
     block.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceBefore=8, spaceAfter=8))
     return block
 
@@ -358,8 +400,10 @@ def build_pdf(ctx: dict) -> bytes:
 
     story.append(_p("Detailed Findings", st["h1"]))
     evidence_map = ctx.get("evidence_map") or {}
+    evidence_images = ctx.get("evidence_images") or {}
     for f in findings:
-        story += _finding_detail(st, f, narrative, evidence_entries=evidence_map.get(f.id))
+        story += _finding_detail(st, f, narrative, evidence_entries=evidence_map.get(f.id),
+                                 images=evidence_images.get(f.id))
 
     hosts = ctx.get("hosts") or []
     if hosts:
