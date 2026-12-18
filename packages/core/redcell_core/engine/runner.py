@@ -852,7 +852,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                 messages.append({"role": "user", "content": (
                     "Step budget reached. Call report now with a concise summary of what you found "
                     "and any finding.")})
-            msg = await self._complete(messages, EXECUTOR_TOOLS)
+            msg = await self._complete(messages, EXECUTOR_TOOLS, source=agent_name)
             messages.append(self._assistant_msg(msg))
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
@@ -1561,9 +1561,13 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             except Exception:
                 pass
 
-    async def _complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> dict[str, Any]:
-        """LLM call that books token/cost usage onto the run."""
+    async def _complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
+                        source: str = "orchestrator") -> dict[str, Any]:
+        """LLM call that books token/cost usage onto the run and surfaces the model's reasoning."""
         out = await self.llm.complete(messages, tools=tools)
+        reasoning = (out.get("reasoning") or "").strip()
+        if reasoning:
+            await self._event(source, "thought", reasoning)
         tok = int(out.get("usage_tokens") or 0)
         cost = float(out.get("cost") or 0.0)
         if tok or cost:

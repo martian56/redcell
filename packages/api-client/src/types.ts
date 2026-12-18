@@ -274,7 +274,7 @@ export interface DecideInterceptionEventInput {
   decidedBy?: InterceptionDecider;
 }
 
-export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error';
+export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought';
 
 export interface EventMsg {
   id: ID;
