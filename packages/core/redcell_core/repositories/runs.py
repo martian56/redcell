@@ -8,6 +8,7 @@ from . import ids
 
 PHASES = ["Reconnaissance", "Exploitation", "Post-Exploitation", "Reporting"]
 _PHASE_RANK = {p: i for i, p in enumerate(PHASES)}
+LIVE_STATUSES = ("queued", "running", "paused")
 
 
 async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = None,
@@ -17,7 +18,12 @@ async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = No
     if status:
         stmt = stmt.where(Run.status == status)
     stmt = search(stmt, q, [Run.name, Run.model])
-    stmt = paginate(stmt.order_by(Run.started_at.desc()), limit, offset)
+    stmt = paginate(stmt.order_by(Run.started_at.desc(), Run.id.desc()), limit, offset)
+    return list((await s.scalars(stmt)).all())
+
+
+async def live_for_session(s: AsyncSession, sid: str) -> list[Run]:
+    stmt = select(Run).where(Run.session_id == sid, Run.status.in_(LIVE_STATUSES))
     return list((await s.scalars(stmt)).all())
 
 

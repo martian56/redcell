@@ -16,6 +16,7 @@ from redcell_core.bus import (
 )
 from redcell_core.db import session_scope
 from redcell_core.logs import get_logger
+from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import coverage as coverage_repo
@@ -61,6 +62,7 @@ from redcell_core.schemas import (
     Run,
     Session,
     SessionServer,
+    SetActiveRunInput,
     SetFindingStatusInput,
     Shell,
     ShellWriteInput,
@@ -68,6 +70,7 @@ from redcell_core.schemas import (
     UpdateSessionInput,
 )
 from redcell_core.security import current_user
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import ListParams, db, list_params
@@ -102,6 +105,19 @@ async def _get_run(s: AsyncSession, rid: str):
     if row is None:
         raise HTTPException(404, "run not found")
     return row
+
+
+async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
+    ids = [r.id for r in rows]
+    finding_counts = await findings_repo.counts_by_run(s, ids)
+    message_counts = await chat_repo.counts_by_run(s, ids)
+    out = []
+    for r in rows:
+        sch = Run.model_validate(r)
+        sch.finding_count = finding_counts.get(r.id, 0)
+        sch.message_count = message_counts.get(r.id, 0)
+        out.append(sch)
+    return out
 
 
 # ---- sessions ----
@@ -186,17 +202,35 @@ async def list_runs(sid: str, s: AsyncSession = Depends(db), p: ListParams = Dep
                     status: str | None = Query(None)) -> list[Run]:
     await _get_session(s, sid)
     rows = await runs_repo.list_for_session(s, sid, status=status, q=p.q, limit=p.limit, offset=p.offset)
-    return [Run.model_validate(r) for r in rows]
+    return await _run_schemas(s, rows)
 
 
 @router.get("/runs/{rid}", response_model=Run)
 async def get_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
-    return Run.model_validate(await _get_run(s, rid))
+    return (await _run_schemas(s, [await _get_run(s, rid)]))[0]
+
+
+async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:
+    await s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+    if any(r.id != allowed for r in await runs_repo.live_for_session(s, sid)):
+        raise HTTPException(409, "this session already has a run in progress; stop it or wait for it to finish")
+
+
+@router.post("/sessions/{sid}/active-run", response_model=Session)
+async def set_active_run(sid: str, body: SetActiveRunInput, s: AsyncSession = Depends(db)) -> Session:
+    await _get_session(s, sid)
+    run = await runs_repo.get(s, body.run_id)
+    if run is None or run.session_id != sid:
+        raise HTTPException(404, "run not found")
+    await _ensure_no_other_live_run(s, sid, allowed=run.id)
+    await sessions_repo.set_active_run(s, sid, run.id)
+    return await _session_schema(s, await _get_session(s, sid))
 
 
 @router.post("/sessions/{sid}/runs", response_model=Run)
 async def create_run(sid: str, body: CreateRunInput, s: AsyncSession = Depends(db)) -> Run:
     await _get_session(s, sid)
+    await _ensure_no_other_live_run(s, sid)
     run = await runs_repo.create(s, {"session_id": sid, "name": body.name, "status": "queued",
                                      "phase": "Reconnaissance", "model": body.model,
                                      "provider": body.provider, "instruction": body.instruction})
@@ -533,6 +567,14 @@ async def chat_history(rid: str, s: AsyncSession = Depends(db), p: ListParams = 
                        role: str | None = Query(None)) -> list[ChatMessage]:
     await _get_run(s, rid)
     rows = await chat_repo.list_for_run(s, rid, role=role, q=p.q, limit=p.limit, offset=p.offset)
+    return [ChatMessage.model_validate(c) for c in rows]
+
+
+@router.get("/sessions/{sid}/chat", response_model=list[ChatMessage])
+async def session_chat_history(sid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
+                               role: str | None = Query(None)) -> list[ChatMessage]:
+    await _get_session(s, sid)
+    rows = await chat_repo.list_for_session(s, sid, role=role, q=p.q, limit=p.limit, offset=p.offset)
     return [ChatMessage.model_validate(c) for c in rows]
 
 

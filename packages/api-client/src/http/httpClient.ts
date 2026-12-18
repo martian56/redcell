@@ -60,6 +60,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       create: (input) => req('/sessions', json(input)),
       update: (id, input) => req(`/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
       remove: (id) => req(`/sessions/${id}`, { method: 'DELETE' }),
+      setActiveRun: (id, runId) => req(`/sessions/${id}/active-run`, json({ runId })),
     },
     sessionServers: {
       list: (sessionId) => req(`/sessions/${sessionId}/servers`),
@@ -177,6 +178,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     chat: {
       history: (runId, params) => req(`/runs/${runId}/chat${qs(params)}`),
+      sessionHistory: (sessionId, params) => req(`/sessions/${sessionId}/chat${qs(params)}`),
       send: (runId, text, opts) => req(`/runs/${runId}/chat`, json({
         text,
         ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),

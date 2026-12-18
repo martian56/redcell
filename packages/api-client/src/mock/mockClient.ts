@@ -172,6 +172,15 @@ export function createMockClient(): ApiClient {
         const i = db.sessions.findIndex((x) => x.id === id);
         if (i >= 0) db.sessions.splice(i, 1);
       },
+      async setActiveRun(id, runId) {
+        await delay(100);
+        const session = requireSession(id);
+        if (!db.runs.some((r) => r.id === runId && r.sessionId === id)) {
+          throw new Error(`run ${runId} not found`);
+        }
+        session.activeRunId = runId;
+        return structuredClone(session);
+      },
     },
 
     sessionServers: {
@@ -703,6 +712,11 @@ export function createMockClient(): ApiClient {
       async history(runId) {
         await delay();
         return structuredClone(db.chat.filter((m) => m.runId === runId));
+      },
+      async sessionHistory(sessionId) {
+        await delay();
+        const runIds = new Set(db.runs.filter((r) => r.sessionId === sessionId).map((r) => r.id));
+        return structuredClone(db.chat.filter((m) => runIds.has(m.runId)));
       },
       async send(runId, text, opts) {
         await delay(120);
