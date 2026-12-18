@@ -7,6 +7,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { onActivate } from './shared';
+import { Icon } from '@/components/ui/Icon';
 
 function statusBadge(status: ServerStatus) {
   if (status === 'connected')
@@ -90,9 +91,7 @@ export function ServersPage() {
       <div className="filters">
         <div className="grow" />
         <button type="button" className="btn pri sm" onClick={() => setOpen(true)}>
-          <svg viewBox="0 0 24 24">
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <Icon name="plus" />
           Add server
         </button>
       </div>

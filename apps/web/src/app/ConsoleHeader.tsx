@@ -5,6 +5,7 @@ import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, useWorkspace, usedPanels, type Pa
 import { fmtElapsed, fmtTokens } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { NewRunDialog } from './NewRunDialog';
+import { Icon } from '@/components/ui/Icon';
 
 function Metric({ k, v }: { k: string; v: string }) {
   return (
@@ -79,9 +80,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           style={{ background: 'var(--accent-bg)', color: 'var(--accent)', fontSize: 10 }}
           data-tip={`${memories.length} past engagement${memories.length === 1 ? '' : 's'} in memory`}
         >
-          <svg viewBox="0 0 24 24" style={{ width: 12, height: 12 }}>
-            <path d="M12 2a7 7 0 0 1 4 12.75V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.25A7 7 0 0 1 12 2z" />
-          </svg>
+          <Icon name="memory" size={12} />
           Memory
         </span>
       )}
@@ -115,9 +114,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         </button>
       )}
       <button type="button" className="btn pri" onClick={() => setNewRun(true)}>
-        <svg viewBox="0 0 24 24">
-          <path d="M12 5v14M5 12h14" />
-        </svg>
+        <Icon name="plus" />
         <span className="btn-lbl">New run</span>
       </button>
       <button
@@ -137,10 +134,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         onChange={(v) => (v === '__reset' ? reset() : addPanelAsTile(v as PanelId))}
         trigger={
           <span className="iconbtn mobile-hide" data-tip="Layout & panels">
-            <svg viewBox="0 0 24 24">
-              <rect x="3" y="4" width="18" height="16" rx="2" />
-              <path d="M15 4v16" />
-            </svg>
+            <Icon name="sidebarRight" />
           </span>
         }
       />

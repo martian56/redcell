@@ -3,6 +3,7 @@ import { useUI } from '@/store/ui';
 import { useAgentGraph, useFindings, useRunEvents, useSession } from '@/features/hooks';
 import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
 import type { Agent, EventMsg, Finding } from '@redcell/api-client';
+import { Icon } from '@/components/ui/Icon';
 
 const NOISE_LABELS: Record<string, string> = {
   quiet: 'Quiet',
@@ -81,7 +82,7 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <SeverityTag sev={finding.severity} cvss={finding.cvss} />
-        {finding.status === 'verified' ? <Pill tone="live">✓ verified</Pill> : <Pill>{finding.status}</Pill>}
+        {finding.status === 'verified' ? <Pill tone="live"><span className="inline-flex items-center gap-1"><Icon name="check" size={11} />verified</span></Pill> : <Pill>{finding.status}</Pill>}
         {finding.cwe ? <Pill>{finding.cwe}</Pill> : null}
       </div>
       <h2 className="text-sm font-bold leading-snug">{finding.title}</h2>

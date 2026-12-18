@@ -5,6 +5,7 @@ import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
+import { Icon } from '@/components/ui/Icon';
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -87,7 +88,7 @@ export function FilesPanel() {
                 data-tip="Delete file"
                 onClick={() => remove.mutate(f.id)}
               >
-                ✕
+                <Icon name="close" size={12} />
               </button>
             </div>
           ))}

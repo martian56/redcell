@@ -1938,3 +1938,13 @@ svg.chart {
     animation: none;
   }
 }
+
+.rc-cell {
+  fill: currentcolor;
+  stroke: none;
+}
+.ni.on .rc-cell,
+.mnav-tab.on .rc-cell,
+.mdrawer-item.on .rc-cell {
+  fill: var(--crit);
+}

@@ -1,156 +1,244 @@
 import type { ReactNode } from 'react';
 
-// Hand-drawn icon set.
 export type IconName =
   | 'overview'
-  | 'agents'
+  | 'sessions'
   | 'findings'
+  | 'reports'
+  | 'knowledge'
+  | 'servers'
+  | 'server'
+  | 'proxies'
+  | 'proxy'
+  | 'settings'
+  | 'more'
+  | 'agents'
   | 'terminals'
   | 'listeners'
-  | 'proxy'
   | 'surface'
   | 'loot'
-  | 'reports'
-  | 'settings'
   | 'engagements'
+  | 'memory'
+  | 'search'
+  | 'bell'
+  | 'user'
+  | 'logout'
+  | 'sidebar'
+  | 'sidebarRight'
+  | 'theme'
+  | 'filter'
+  | 'alert'
+  | 'copy'
+  | 'upload'
+  | 'file'
+  | 'arrowUp'
+  | 'plus'
+  | 'close'
+  | 'check'
+  | 'chevronUp'
   | 'chevronDown'
   | 'chevronLeft'
   | 'chevronRight'
-  | 'close'
-  | 'plus'
   | 'pause'
   | 'stop'
   | 'steer'
-  | 'sidebar'
-  | 'user'
-  | 'search'
-  | 'server'
-  | 'logout'
   | 'dot';
+
+function Cell({ x, y, w = 4, h = w }: { x: number; y: number; w?: number; h?: number }) {
+  return (
+    <rect
+      className="rc-cell"
+      x={x}
+      y={y}
+      width={w}
+      height={h}
+      rx="0.6"
+      fill="currentColor"
+      stroke="none"
+    />
+  );
+}
+
+const rack = (
+  <>
+    <path d="M3.5 4.5h17v6h-17zM3.5 13.5h17v6h-17z" />
+    <Cell x={6} y={6.25} w={2.5} />
+    <path d="M6.5 16.5h2" />
+  </>
+);
+
+const relay = (
+  <>
+    <path d="M3 12h5.5M15.5 12H20M17 8.5l3.5 3.5-3.5 3.5" />
+    <Cell x={10} y={10} />
+  </>
+);
 
 const paths: Record<IconName, ReactNode> = {
   overview: (
     <>
-      <rect x="3" y="3" width="7" height="7" rx="1.5" />
-      <rect x="14" y="3" width="7" height="7" rx="1.5" />
-      <rect x="3" y="14" width="7" height="7" rx="1.5" />
-      <rect x="14" y="14" width="7" height="7" rx="1.5" />
+      <path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4z" />
+      <Cell x={13.2} y={13.2} w={7.6} />
     </>
   ),
-  agents: (
+  sessions: (
     <>
-      <circle cx="5" cy="6" r="2.4" />
-      <circle cx="18" cy="12" r="2.4" />
-      <circle cx="5" cy="18" r="2.4" />
-      <path d="M7.2 7.2 15.8 11M7.2 16.8 15.8 13" />
+      <Cell x={3.5} y={4.5} />
+      <path d="M11 6.5h9.5M3.5 12.5h17M3.5 18h11" />
     </>
   ),
   findings: (
     <>
-      <path d="M12 3l7 3v5c0 4-3 6.5-7 7.8C8 17.5 5 15 5 11V6z" />
-      <path d="M12 8.5v3.5M12 15h.01" />
-    </>
-  ),
-  terminals: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2.5" />
-      <path d="M7 10l3 2-3 2M13 14h4" />
-    </>
-  ),
-  listeners: (
-    <>
-      <circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none" />
-      <path d="M8.5 8.5a5 5 0 000 7M15.5 8.5a5 5 0 010 7M6 6a8 8 0 000 12M18 6a8 8 0 010 12" />
-    </>
-  ),
-  proxy: <path d="M4 8h13l-3-3M20 16H7l3 3" />,
-  surface: (
-    <>
-      <circle cx="12" cy="12" r="8" />
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-    </>
-  ),
-  loot: (
-    <>
-      <circle cx="8" cy="8" r="4" />
-      <path d="M11 11l8 8M16 16l2-2M18 18l2-2" />
+      <path d="M12 3.5l7.5 3V12c0 4-3 7-7.5 8.5C7.5 19 4.5 16 4.5 12V6.5z" />
+      <Cell x={10} y={9.5} />
     </>
   ),
   reports: (
     <>
-      <path d="M6 3h8l4 4v14H6z" />
-      <path d="M14 3v4h4M9 12h6M9 16h6" />
+      <path d="M6 3.5h8.5L19 8v12.5H6zM14.5 3.5V8H19" />
+      <Cell x={9} y={12.5} />
     </>
   ),
+  knowledge: (
+    <>
+      <path d="M5 17.5V6.5a2 2 0 012-2h12v15H7a2 2 0 01-2-2zm0 0a2 2 0 012-2h12" />
+      <Cell x={9} y={7.5} />
+    </>
+  ),
+  servers: rack,
+  server: rack,
+  proxies: relay,
+  proxy: relay,
   settings: (
     <>
-      <circle cx="12" cy="12" r="3.2" />
-      <path d="M12 2v3M12 19v3M22 12h-3M5 12H2M19 5l-2 2M7 17l-2 2M19 19l-2-2M7 7 5 5" />
+      <path d="M3.5 7.5h9M19.5 7.5h1M3.5 16.5h1M11.5 16.5h9M6 14.5h4v4H6z" />
+      <Cell x={14} y={5.5} />
+    </>
+  ),
+  more: (
+    <>
+      <Cell x={3.5} y={10.5} w={3} />
+      <Cell x={10.5} y={10.5} w={3} />
+      <Cell x={17.5} y={10.5} w={3} />
+    </>
+  ),
+  agents: (
+    <>
+      <Cell x={3} y={10} />
+      <path d="M16 4.5h4v4h-4zM16 15.5h4v4h-4zM7.5 11.2L16 7M7.5 12.8L16 17" />
+    </>
+  ),
+  terminals: (
+    <>
+      <path d="M3.5 4.5h17v15h-17zM7 9.5l3 2.5-3 2.5" />
+      <Cell x={12.5} y={13.2} w={4.5} h={2.2} />
+    </>
+  ),
+  listeners: (
+    <>
+      <Cell x={10} y={10} />
+      <path d="M6.8 7a7.5 7.5 0 000 10M17.2 7a7.5 7.5 0 010 10M3.6 4.5a12 12 0 000 15M20.4 4.5a12 12 0 010 15" />
+    </>
+  ),
+  surface: (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      <path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" />
+      <Cell x={10} y={10} />
+    </>
+  ),
+  loot: (
+    <>
+      <path d="M3.5 3.5h8v8h-8zM11.5 11.5l8.5 8.5M15.5 15.5l2.5-2.5M18.2 18.2l2-2" />
+      <Cell x={6} y={6} w={3} />
     </>
   ),
   engagements: (
     <>
-      <path d="M12 3l9 5-9 5-9-5z" />
-      <path d="M3 12l9 5 9-5M3 16l9 5 9-5" />
+      <path d="M12 3.5L20.5 8 12 12.5 3.5 8zM3.5 12.5L12 17l8.5-4.5M3.5 16.5L12 21l8.5-4.5" />
     </>
   ),
-  chevronDown: <path d="M6 9l6 6 6-6" />,
-  chevronLeft: <path d="M15 6l-6 6 6 6" />,
-  chevronRight: <path d="M9 6l6 6-6 6" />,
-  close: <path d="M6 6l12 12M18 6L6 18" />,
-  plus: <path d="M12 5v14M5 12h14" />,
-  pause: (
+  memory: (
     <>
-      <rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" />
-      <rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none" />
-    </>
-  ),
-  stop: <rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" />,
-  steer: (
-    <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M15.5 8.5l-2 5-5 2 2-5z" fill="currentColor" stroke="none" />
-    </>
-  ),
-  sidebar: (
-    <>
-      <rect x="3" y="4" width="18" height="16" rx="2" />
-      <path d="M9 4v16" />
-    </>
-  ),
-  user: (
-    <>
-      <circle cx="12" cy="8" r="3.5" />
-      <path d="M5 20a7 7 0 0114 0" />
+      <path d="M7 7h10v10H7zM10 3.5V7M14 3.5V7M10 17v3.5M14 17v3.5M3.5 10H7M3.5 14H7M17 10h3.5M17 14h3.5" />
+      <Cell x={10} y={10} />
     </>
   ),
   search: (
     <>
-      <circle cx="11" cy="11" r="6" />
-      <path d="M20 20l-3.5-3.5" />
+      <circle cx="10.5" cy="10.5" r="6" />
+      <path d="M15 15l5 5" />
     </>
   ),
-  server: (
+  bell: (
     <>
-      <rect x="3" y="4" width="18" height="7" rx="1.6" />
-      <rect x="3" y="13" width="18" height="7" rx="1.6" />
-      <path d="M7 7.5h.01M7 16.5h.01" />
+      <path d="M6.5 15.5v-5a5.5 5.5 0 0111 0v5l1.5 2h-14z" />
+      <Cell x={10.2} y={19} w={3.6} h={2.2} />
     </>
   ),
-  logout: (
+  user: (
     <>
-      <path d="M9 4H6a2 2 0 00-2 2v12a2 2 0 002 2h3" />
-      <path d="M15 12H3.5M13 8l4 4-4 4" />
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5 20c0-3.6 3-6 7-6s7 2.4 7 6" />
     </>
   ),
-  dot: <circle cx="12" cy="12" r="4" fill="currentColor" stroke="none" />,
+  logout: <path d="M10 4.5H5.5v15H10M10 12h10M16.5 8.5L20 12l-3.5 3.5" />,
+  sidebar: (
+    <>
+      <path d="M3.5 4.5h17v15h-17z" />
+      <Cell x={5.6} y={6.6} w={3.2} h={10.8} />
+    </>
+  ),
+  sidebarRight: (
+    <>
+      <path d="M3.5 4.5h17v15h-17z" />
+      <Cell x={15.2} y={6.6} w={3.2} h={10.8} />
+    </>
+  ),
+  theme: (
+    <>
+      <circle cx="12" cy="12" r="7.5" />
+      <path d="M12 4.5a7.5 7.5 0 010 15z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  filter: <path d="M4 6.5h16M7 12h10M10 17.5h4" />,
+  alert: (
+    <>
+      <path d="M12 4l9 15.5H3zM12 10v4" />
+      <Cell x={11.1} y={15.6} w={1.8} />
+    </>
+  ),
+  copy: <path d="M9 9h10.5v10.5H9zM6 15H4.5V4.5H15V6" />,
+  upload: <path d="M12 15V4.5M7.5 9L12 4.5 16.5 9M4.5 15.5v4h15v-4" />,
+  file: <path d="M6 3.5h8.5L19 8v12.5H6zM14.5 3.5V8H19" />,
+  arrowUp: <path d="M12 19.5V5M6 11l6-6 6 6" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  close: <path d="M6 6l12 12M18 6L6 18" />,
+  check: <path d="M5 12.5l4.5 4.5L19 7" />,
+  chevronUp: <path d="M6 15l6-6 6 6" />,
+  chevronDown: <path d="M6 9l6 6 6-6" />,
+  chevronLeft: <path d="M15 6l-6 6 6 6" />,
+  chevronRight: <path d="M9 6l6 6-6 6" />,
+  pause: (
+    <>
+      <Cell x={6} y={5} w={4} h={14} />
+      <Cell x={14} y={5} w={4} h={14} />
+    </>
+  ),
+  stop: <Cell x={6} y={6} w={12} />,
+  steer: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="M15.5 8.5l-2 5-5 2 2-5z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  dot: <Cell x={8} y={8} w={8} />,
 };
 
 export function Icon({
   name,
   size = 16,
-  strokeWidth = 1.7,
+  strokeWidth = 1.6,
   className,
 }: {
   name: IconName;
@@ -166,8 +254,8 @@ export function Icon({
       fill="none"
       stroke="currentColor"
       strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      strokeLinecap="square"
+      strokeLinejoin="miter"
       className={className}
       aria-hidden="true"
     >

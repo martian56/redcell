@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApi } from '@/lib/api';
+import { Icon } from '@/components/ui/Icon';
 
 type Phase = 'starting' | 'applying' | 'reconnecting' | 'done' | 'error';
 
@@ -111,7 +112,7 @@ export function UpdateDialog({ open, onClose, target }: { open: boolean; onClose
             return (
               <div key={s.key} className={`updstep ${state}`}>
                 <span className="updstep-dot">
-                  {state === 'done' ? '✓' : state === 'err' ? '!' : state === 'active' ? <span className="updspin" /> : ''}
+                  {state === 'done' ? <Icon name="check" size={12} /> : state === 'err' ? '!' : state === 'active' ? <span className="updspin" /> : ''}
                 </span>
                 <span className="updstep-label">{s.label}</span>
               </div>
