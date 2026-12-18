@@ -951,6 +951,9 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     calls += 1
                     async with session_scope() as s:
                         await agents_repo.update(s, agent_id, action=cmd[:80], calls=calls)
+                    rationale = str(cargs.get("rationale") or "").strip()
+                    if rationale:
+                        await self._event(agent_name, "thought", rationale)
                     await self._event(agent_name, "tool", f"$ {cmd}")
                     res = await self._exec(cmd, on_output=lambda line: self._shell_out(shell_id, line))
                     outputs.append(f"$ {cmd}\n{res.output}")
