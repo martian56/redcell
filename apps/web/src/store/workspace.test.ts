@@ -60,7 +60,7 @@ describe('useWorkspace', () => {
 
   it('setLayout prunes duplicate leaves so mosaic never gets a bad tree', () => {
     const id = tileWith('agents');
-    useWorkspace.getState().setLayout({ direction: 'row', splitPercentage: 50, first: id, second: id });
+    useWorkspace.getState().setLayout({ type: 'split', direction: 'row', children: [id, id], splitPercentages: [50, 50] });
     expect(getLeaves(useWorkspace.getState().layout)).toEqual([id]);
   });
 

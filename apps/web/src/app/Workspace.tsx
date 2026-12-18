@@ -3,7 +3,7 @@ import {
   Mosaic,
   MosaicContext,
   MosaicWindow,
-  type MosaicBranch,
+  type MosaicPath,
 } from 'react-mosaic-component';
 import {
   KIND_PANELS,
@@ -23,7 +23,7 @@ import { useSession } from '@/features/hooks';
 import { PanelView } from './panels/PanelView';
 import { MobileWorkspace } from './MobileWorkspace';
 
-function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicBranch[] }) {
+function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const { mosaicActions } = useContext(MosaicContext);
   const tiles = useWorkspace((s) => s.tiles);
   const setActive = useWorkspace((s) => s.setActive);

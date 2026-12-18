@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { getLeaves, type MosaicNode } from 'react-mosaic-component';
+import { getLeaves, isSplitNode, isTabsNode, type MosaicNode } from 'react-mosaic-component';
 
 export type PanelId =
   | 'agents'
@@ -103,9 +103,13 @@ export const KIND_PANELS: Record<string, PanelId[]> = Object.fromEntries(
   ]),
 );
 
+function split(direction: 'row' | 'column', first: Node, second: Node, firstPct: number): Node {
+  return { type: 'split', direction, children: [first, second], splitPercentages: [firstPct, 100 - firstPct] };
+}
+
 function foldTree(nodes: Node[], direction: 'row' | 'column'): Node {
   return nodes.reduce((acc, node, i) =>
-    i === 0 ? node : { direction, first: acc, second: node, splitPercentage: (i / (i + 1)) * 100 });
+    i === 0 ? node : split(direction, acc, node, (i / (i + 1)) * 100));
 }
 
 function buildFromSpec(kind: string, spec: KindLayoutSpec): { tiles: Record<TileId, Tile>; layout: Node } {
@@ -123,7 +127,7 @@ function buildFromSpec(kind: string, spec: KindLayoutSpec): { tiles: Record<Tile
   const layout =
     columns.length <= 1
       ? columns[0]!
-      : { direction: 'row' as const, splitPercentage: 22, first: columns[0]!, second: foldTree(columns.slice(1), 'row') };
+      : split('row', columns[0]!, foldTree(columns.slice(1), 'row'), 22);
   return { tiles, layout };
 }
 
@@ -149,15 +153,28 @@ function hasDuplicateLeaves(node: Node | null): boolean {
 
 function dedupeLeaves(node: Node | null, seen: Set<TileId> = new Set()): Node | null {
   if (node == null) return null;
-  if (typeof node === 'string') {
-    if (seen.has(node)) return null;
-    seen.add(node);
-    return node;
+  if (isSplitNode(node)) {
+    const children = node.children
+      .map((c) => dedupeLeaves(c, seen))
+      .filter((c): c is Node => c != null);
+    if (children.length === 0) return null;
+    if (children.length === 1) return children[0]!;
+    if (children.length === node.children.length) return { ...node, children };
+    return { type: 'split', direction: node.direction, children };
   }
-  const first = dedupeLeaves(node.first, seen);
-  const second = dedupeLeaves(node.second, seen);
-  if (first && second) return { ...node, first, second };
-  return first ?? second ?? null;
+  if (isTabsNode(node)) {
+    const tabs = node.tabs.filter((t) => {
+      if (seen.has(t)) return false;
+      seen.add(t);
+      return true;
+    });
+    if (tabs.length === 0) return null;
+    if (tabs.length === 1) return tabs[0]!;
+    return { type: 'tabs', tabs, activeTabIndex: Math.min(node.activeTabIndex, tabs.length - 1) };
+  }
+  if (seen.has(node)) return null;
+  seen.add(node);
+  return node;
 }
 
 function usedPanelSet(tiles: Record<TileId, Tile>): Set<PanelId> {
@@ -212,7 +229,7 @@ export const useWorkspace = create<WorkspaceState>()(
           const tid = newTileId();
           return {
             tiles: { ...s.tiles, [tid]: { panels: [id], active: id } },
-            layout: s.layout ? { direction: 'row', first: s.layout, second: tid, splitPercentage: 74 } : tid,
+            layout: s.layout ? split('row', s.layout, tid, 74) : tid,
           };
         }),
       showPanel: (id) =>
@@ -221,7 +238,7 @@ export const useWorkspace = create<WorkspaceState>()(
           const tid = newTileId();
           return {
             tiles: { ...s.tiles, [tid]: { panels: [id], active: id } },
-            layout: s.layout ? { direction: 'row', first: s.layout, second: tid, splitPercentage: 72 } : tid,
+            layout: s.layout ? split('row', s.layout, tid, 72) : tid,
           };
         }),
       addTab: (tileId, id) =>
@@ -248,7 +265,7 @@ export const useWorkspace = create<WorkspaceState>()(
         }),
     }),
     {
-      name: 'redcell.workspace.v6',
+      name: 'redcell.workspace.v7',
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<WorkspaceState>;
         const kind = p.kind ?? current.kind;
