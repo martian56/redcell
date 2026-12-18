@@ -22,8 +22,6 @@ _DATA = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_cor
 CATALOG = _DATA / "provider_models.json"
 PRICES = _DATA / "provider_prices.json"
 
-MODELS_URL = "https://models.dev/api.json"
-
 SOURCES = {
     "openai": "openai",
     "anthropic": "anthropic",
@@ -58,7 +56,7 @@ DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{4}
 
 
 def fetch() -> dict:
-    req = urllib.request.Request(MODELS_URL, headers={"User-Agent": "redcell-catalog-sync"})
+    req = urllib.request.Request("https://models.dev/api.json", headers={"User-Agent": "redcell-catalog-sync"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         payload = json.loads(resp.read().decode("utf-8"))
     if not isinstance(payload, dict) or not payload:
