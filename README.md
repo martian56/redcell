@@ -185,6 +185,7 @@ deploy.sh                    interactive self-host deploy
 ## Documentation
 
 - [How it compares](docs/COMPARISON.md) - what REDCELL does differently from a single-agent loop, advisory assistants, and scripted scanners, and where it is weaker.
+- [Knowledge corpus](docs/KNOWLEDGE.md) - load MITRE ATT&CK, OWASP WSTG, ASVS or your own JSONL into the knowledge store the planner retrieves from.
 - [Architecture](docs/ARCHITECTURE.md) - the components, how a run flows, cross-process coordination.
 - [Hardening & threat model](docs/HARDENING.md) - deploy safely, secrets, scope, and data retention. Read this before running REDCELL anywhere but your own machine.
 - [Pre-authentication surface](docs/PRE-AUTH-SURFACE.md) - what an unauthenticated client can observe, and how to keep that minimal.

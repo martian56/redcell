@@ -633,6 +633,10 @@ export interface KnowledgeEntry {
   tags: string[];
   sourceSessions: string[];
   confidence: number;
+  source?: string | null;
+  externalId?: string | null;
+  license?: string | null;
+  url?: string | null;
   createdAt: ISODate;
   updatedAt: ISODate;
 }
