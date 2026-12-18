@@ -213,8 +213,287 @@ _ENGAGEMENT_RESTRICTED = ("read_only", "no_exploit")
 _EXEC_EXT = (r"(?:php\d?|phtml|phar|pht|jsp|jspx|asp|aspx|ashx|asmx|cer|war|ear|sh|bash|py|pl|rb|cgi|exe|elf|"
              r"bin|so|dll|ps1|bat|cmd|vbs|hta)")
 
+_SH_OPS = ("&&", "||", ";;", "|&", ";", "|", "&", "(", ")")
+_SH_REDIRS = ("&>>", "&>", ">>", ">&", ">|", "<<<", "<<", "<>", "<&", ">", "<")
+_SH_KEYWORDS = frozenset({"do", "then", "else", "elif", "if", "while", "until", "!", "{", "}", "time", "done", "fi",
+                          "esac"})
+_SH_WRAPPERS = frozenset({"sudo", "doas", "nohup", "command", "builtin", "exec", "env", "stdbuf", "nice", "ionice",
+                          "setsid", "proxychains", "proxychains4", "torsocks", "unbuffer"})
+_SH_WRAPPER_ARG_OPTS = frozenset({"-u", "-g", "-n", "-c", "-C", "-o", "-e", "-p", "-U", "-D"})
+_SH_ASSIGN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
+SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh", "mksh", "ash", "rbash", "tcsh", "csh", "fish", "busybox"})
+
+
+def _tick_end(s: str, i: int) -> int:
+    while i < len(s):
+        if s[i] == "\\":
+            i += 2
+            continue
+        if s[i] == "`":
+            return i
+        i += 1
+    raise ValueError("unterminated backtick")
+
+
+def _subst_end(s: str, i: int) -> int:
+    depth = 1
+    quote = ""
+    while i < len(s):
+        c = s[i]
+        if quote == "'":
+            if c == "'":
+                quote = ""
+        elif c == "\\":
+            i += 1
+        elif s.startswith("$(", i):
+            i = _subst_end(s, i + 2)
+        elif c == "`":
+            i = _tick_end(s, i + 1)
+        elif c == '"':
+            quote = "" if quote else '"'
+        elif quote:
+            pass
+        elif c == "'":
+            quote = "'"
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    raise ValueError("unterminated command substitution")
+
+
+def _dquote(s: str, i: int, buf: list[str], subs: list[str]) -> int:
+    while i < len(s):
+        c = s[i]
+        if c == '"':
+            return i + 1
+        if c == "\\" and i + 1 < len(s):
+            nxt = s[i + 1]
+            if nxt in '$`"\\':
+                buf.append(nxt)
+            elif nxt != "\n":
+                buf.append(c + nxt)
+            i += 2
+            continue
+        if s.startswith("$(", i):
+            j = _subst_end(s, i + 2)
+            subs.append(s[i + 2:j])
+            buf.append(s[i:j + 1])
+            i = j + 1
+            continue
+        if c == "`":
+            j = _tick_end(s, i + 1)
+            subs.append(s[i + 1:j])
+            buf.append(s[i:j + 1])
+            i = j + 1
+            continue
+        buf.append(c)
+        i += 1
+    raise ValueError("unterminated double quote")
+
+
+def shell_tokens(line: str, subs: list[str]) -> list[tuple[str, str]]:
+    """Split a shell line into words ("w"), operators ("op") and redirections ("r"); ValueError on bad quoting."""
+    toks: list[tuple[str, str]] = []
+    buf: list[str] = []
+    started = quoted = False
+
+    def end_word() -> None:
+        nonlocal buf, started, quoted
+        if started:
+            toks.append(("w", "".join(buf)))
+        buf, started, quoted = [], False, False
+
+    i, n = 0, len(line)
+    while i < n:
+        c = line[i]
+        if c in " \t\r":
+            end_word()
+            i += 1
+        elif c == "\n":
+            end_word()
+            toks.append(("op", ";"))
+            i += 1
+        elif c == "\\":
+            if i + 1 < n and line[i + 1] != "\n":
+                buf.append(line[i + 1])
+                started = quoted = True
+            i += 2
+        elif c == "'":
+            j = line.find("'", i + 1)
+            if j < 0:
+                raise ValueError("unterminated single quote")
+            buf.append(line[i + 1:j])
+            started = quoted = True
+            i = j + 1
+        elif c == '"':
+            i = _dquote(line, i + 1, buf, subs)
+            started = quoted = True
+        elif line.startswith("$(", i):
+            j = _subst_end(line, i + 2)
+            subs.append(line[i + 2:j])
+            buf.append(line[i:j + 1])
+            started = True
+            i = j + 1
+        elif c == "`":
+            j = _tick_end(line, i + 1)
+            subs.append(line[i + 1:j])
+            buf.append(line[i:j + 1])
+            started = True
+            i = j + 1
+        elif line.startswith("${", i):
+            j = line.find("}", i)
+            if j < 0:
+                raise ValueError("unterminated parameter expansion")
+            buf.append(line[i:j + 1])
+            started = True
+            i = j + 1
+        elif c == "#" and not started:
+            j = line.find("\n", i)
+            i = n if j < 0 else j
+        elif line.startswith(("<(", ">("), i):
+            end_word()
+            toks.append(("op", "("))
+            i += 2
+        else:
+            red = next((r for r in _SH_REDIRS if line.startswith(r, i)), None)
+            op = None if red else next((o for o in _SH_OPS if line.startswith(o, i)), None)
+            if red:
+                fd = ""
+                if started and not quoted and "".join(buf).isdigit():
+                    fd = "".join(buf)
+                    buf, started = [], False
+                else:
+                    end_word()
+                toks.append(("r", fd + red))
+                i += len(red)
+            elif op:
+                end_word()
+                toks.append(("op", op))
+                i += len(op)
+            else:
+                buf.append(c)
+                started = True
+                i += 1
+    end_word()
+    return toks
+
+
+ShellCommand = tuple[list[str], list[tuple[str, str]], str]
+
+
+def shell_commands(line: str) -> tuple[list[ShellCommand], list[str]]:
+    """Simple commands (words, redirections, preceding operator) and command substitution bodies of a shell line."""
+    subs: list[str] = []
+    toks = shell_tokens(line, subs)
+    cmds: list[ShellCommand] = []
+    words: list[str] = []
+    redirs: list[tuple[str, str]] = []
+    lead = ";"
+    k = 0
+    while k < len(toks):
+        kind, val = toks[k]
+        if kind == "r":
+            if k + 1 < len(toks) and toks[k + 1][0] == "w":
+                redirs.append((val, toks[k + 1][1]))
+                k += 2
+            else:
+                redirs.append((val, ""))
+                k += 1
+        elif kind == "op":
+            if words or redirs:
+                cmds.append((words, redirs, lead))
+            words, redirs, lead = [], [], val
+            k += 1
+        else:
+            words.append(val)
+            k += 1
+    if words or redirs:
+        cmds.append((words, redirs, lead))
+    return cmds, subs
+
+
+def command_start(words: list[str]) -> int:
+    """Index of the word that names the program, past assignments, keywords and wrappers such as sudo or timeout."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        base = w.rsplit("/", 1)[-1]
+        if _SH_ASSIGN_RE.match(w) or w in _SH_KEYWORDS:
+            i += 1
+        elif base in _SH_WRAPPERS:
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in _SH_WRAPPER_ARG_OPTS else 1
+        elif base == "timeout":
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in ("-s", "-k", "--signal", "--kill-after") else 1
+            i += 1
+        else:
+            return i
+    return i
+
+
+def shell_c_script(args: list[str]) -> str | None:
+    """The script a shell runs with -c, or None when it reads a file or its input instead."""
+    for j, a in enumerate(args):
+        if a.startswith("-") and not a.startswith("--") and "c" in a[1:]:
+            return args[j + 1] if j + 1 < len(args) else ""
+        if not a.startswith(("-", "+")):
+            return None
+    return None
+
+
+_DEV_SOCKET_RE = re.compile(r"/dev/(?:tcp|udp)/", re.I)
+_SHELL_META_RE = re.compile(r"[\s;&|<>`$()]")
+_INTERPRETER_RE = re.compile(r"(?:python[\d.]*|perl[\d.]*|ruby[\d.]*|php[\d.]*|node(?:js)?|lua[\d.]*|[gmn]?awk|"
+                             r"tclsh[\d.]*|expect|pwsh|powershell)", re.I)
+_CODE_RUNNERS = frozenset({"eval", "source", ".", "xargs", "parallel", "script"})
+_SOCKET_SAFE = frozenset({"cat", "head", "tail", "echo", "printf", "read", "dd", "xxd", "od", "hexdump", "strings",
+                          "grep", "egrep", "fgrep", "true", ":", "sleep", "base64", "tr", "cut", "wc"})
+_STD_FDS = frozenset({"0", "1", "2", "-"})
+
+
+def _wired_to_socket(redirs: list[tuple[str, str]]) -> bool:
+    return any(_DEV_SOCKET_RE.search(target) or (op.endswith("&") and target not in _STD_FDS)
+               for op, target in redirs)
+
+
+def _dev_socket_shell(text: str, depth: int = 0) -> bool:
+    if depth > 4:
+        return True
+    try:
+        cmds, subs = shell_commands(text)
+    except ValueError:
+        return True
+    nested = list(subs)
+    for words, redirs, _lead in cmds:
+        start = command_start(words)
+        wired = _wired_to_socket(redirs)
+        nested.extend(w for w in words if _DEV_SOCKET_RE.search(w) and _SHELL_META_RE.search(w))
+        if start >= len(words):
+            if wired and "exec" not in (w.rsplit("/", 1)[-1] for w in words):
+                return True
+            continue
+        name = words[start].rsplit("/", 1)[-1]
+        if words[start].startswith(("$", "`")) or name in _CODE_RUNNERS or _INTERPRETER_RE.fullmatch(name):
+            return True
+        if name in SHELLS:
+            script = shell_c_script(words[start + 1:])
+            if script is None or wired:
+                return True
+            nested.append(script)
+            continue
+        if wired and name not in _SOCKET_SAFE:
+            return True
+    return any(_dev_socket_shell(t, depth + 1) for t in nested)
+
+
 _NO_EXPLOIT_RULES: list[tuple[re.Pattern, str]] = [
-    (re.compile(r"/dev/(?:tcp|udp)/[^\s/]+/\d+", re.I), "a reverse shell one-liner (/dev/tcp redirect)"),
     (re.compile(r"\b(?:nc|ncat|netcat|nc\.traditional|nc\.openbsd)\b[^\n|;&]*\s(?:-[a-z]*[ec]\b|--(?:sh-)?exec\b)",
                 re.I), "netcat with -e or -c (a reverse or bind shell)"),
     (re.compile(r"\bmkfifo\b[^\n]*\b(?:nc|ncat|netcat|telnet|openssl)\b", re.I), "a named-pipe reverse shell"),
@@ -306,6 +585,8 @@ def engagement_block(command: str, mode: str) -> str | None:
     raw = command or ""
     texts = (raw, _decoded(raw))
     for text in texts:
+        if _DEV_SOCKET_RE.search(text) and _dev_socket_shell(text):
+            return "a reverse shell one-liner (/dev/tcp redirect)"
         for pattern, reason in _NO_EXPLOIT_RULES:
             if pattern.search(text):
                 return reason
