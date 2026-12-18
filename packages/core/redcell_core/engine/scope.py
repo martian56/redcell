@@ -174,6 +174,35 @@ def _dangerous_rm(command: str) -> bool:
     return False
 
 
+_HEREDOC_RE = re.compile(r"<<-?\s*[\"']?(\w+)[\"']?")
+_FILE_WRITE_RE = re.compile(r">>?|(?<![\w-])tee\b")
+
+
+def _strip_written_heredoc_bodies(command: str) -> str:
+    """Drop the body of any heredoc that is written to a file (cat > f <<EOF, tee f <<EOF).
+    That body is file content, not shell commands, so destructive-looking words in it
+    (an exploit that mentions reboot, halt, rm) must not trip the denylist. A heredoc fed
+    to an interpreter (bash <<EOF) has no file redirection and is left intact, so commands
+    piped to a shell are still scanned."""
+    lines = (command or "").split("\n")
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        m = _HEREDOC_RE.search(line)
+        if m and _FILE_WRITE_RE.search(line):
+            delim = m.group(1)
+            i += 1
+            while i < len(lines) and lines[i].strip() != delim:
+                i += 1
+            if i < len(lines):
+                i += 1
+            continue
+        i += 1
+    return "\n".join(out)
+
+
 def is_destructive(command: str) -> bool:
-    c = command or ""
+    c = _strip_written_heredoc_bodies(command or "")
     return _dangerous_rm(c) or any(p.search(c) for p in _DESTRUCTIVE)
