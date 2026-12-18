@@ -6,7 +6,6 @@ live backend or model.
 """
 
 import pytest
-
 from redcell_core.engine.runner import MAX_ORCH_STEPS, LiveRunner
 
 
