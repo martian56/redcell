@@ -43,23 +43,26 @@ from .storage import storage
 _OPENROUTER_MODELS = json.loads(
     (Path(__file__).parent / "data" / "openrouter_models.json").read_text(encoding="utf-8")
 )
+_PROVIDER_MODELS = json.loads(
+    (Path(__file__).parent / "data" / "provider_models.json").read_text(encoding="utf-8")
+)
 
 PROVIDERS = [
-    {"id": "openai", "label": "OpenAI", "models": ["gpt-5.6", "gpt-5.5", "gpt-5.4-mini", "gpt-5.4", "o4-mini"], "needs_key": True},
-    {"id": "anthropic", "label": "Anthropic", "models": ["claude-opus-5", "claude-sonnet-5", "claude-haiku-4-5"], "needs_key": True},
-    {"id": "google", "label": "Google Gemini", "models": ["gemini-3.1-pro", "gemini-3.6-flash", "gemini-3.1-flash-lite"], "needs_key": True},
-    {"id": "xai", "label": "xAI (Grok)", "models": ["grok-5", "grok-4-mini", "grok-code-2"], "needs_key": True},
-    {"id": "deepseek", "label": "DeepSeek", "models": ["deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4.1-flash", "deepseek-r2"], "needs_key": True},
-    {"id": "moonshot", "label": "Moonshot (Kimi)", "models": ["kimi-k3", "kimi-k2.7-code"], "needs_key": True},
-    {"id": "zhipu", "label": "Zhipu (GLM)", "models": ["glm-5.3", "glm-5.2", "glm-4.6", "glm-4.5-air"], "needs_key": True},
-    {"id": "qwen", "label": "Alibaba Qwen", "models": ["qwen3.8-max", "qwen3.5-flash", "qwen3-coder"], "needs_key": True},
-    {"id": "mistral", "label": "Mistral", "models": ["mistral-large-3", "mistral-small-3", "codestral-2"], "needs_key": True},
-    {"id": "groq", "label": "Groq (fast)", "models": ["llama-4.1-70b", "llama-4.1-8b", "mixtral-8x22b"], "needs_key": True},
-    {"id": "together", "label": "Together AI", "models": ["meta-llama/Llama-4-70b", "Qwen/Qwen3-72b", "deepseek-ai/DeepSeek-V4"], "needs_key": True},
-    {"id": "fireworks", "label": "Fireworks AI", "models": ["llama-v4-70b", "qwen3-72b", "deepseek-v4"], "needs_key": True},
-    {"id": "cohere", "label": "Cohere", "models": ["command-r2", "command-r2-plus"], "needs_key": True},
-    {"id": "perplexity", "label": "Perplexity", "models": ["sonar-pro", "sonar-reasoning"], "needs_key": True},
-    {"id": "deepinfra", "label": "DeepInfra", "models": ["meta-llama/Llama-4-70b", "Qwen/Qwen3-72b"], "needs_key": True},
+    {"id": "openai", "label": "OpenAI", "models": _PROVIDER_MODELS["openai"], "needs_key": True},
+    {"id": "anthropic", "label": "Anthropic", "models": _PROVIDER_MODELS["anthropic"], "needs_key": True},
+    {"id": "google", "label": "Google Gemini", "models": _PROVIDER_MODELS["google"], "needs_key": True},
+    {"id": "xai", "label": "xAI (Grok)", "models": _PROVIDER_MODELS["xai"], "needs_key": True},
+    {"id": "deepseek", "label": "DeepSeek", "models": _PROVIDER_MODELS["deepseek"], "needs_key": True},
+    {"id": "moonshot", "label": "Moonshot (Kimi)", "models": _PROVIDER_MODELS["moonshot"], "needs_key": True},
+    {"id": "zhipu", "label": "Zhipu (GLM)", "models": _PROVIDER_MODELS["zhipu"], "needs_key": True},
+    {"id": "qwen", "label": "Alibaba Qwen", "models": _PROVIDER_MODELS["qwen"], "needs_key": True},
+    {"id": "mistral", "label": "Mistral", "models": _PROVIDER_MODELS["mistral"], "needs_key": True},
+    {"id": "groq", "label": "Groq (fast)", "models": _PROVIDER_MODELS["groq"], "needs_key": True},
+    {"id": "together", "label": "Together AI", "models": _PROVIDER_MODELS["together"], "needs_key": True},
+    {"id": "fireworks", "label": "Fireworks AI", "models": _PROVIDER_MODELS["fireworks"], "needs_key": True},
+    {"id": "cohere", "label": "Cohere", "models": _PROVIDER_MODELS["cohere"], "needs_key": True},
+    {"id": "perplexity", "label": "Perplexity", "models": _PROVIDER_MODELS["perplexity"], "needs_key": True},
+    {"id": "deepinfra", "label": "DeepInfra", "models": _PROVIDER_MODELS["deepinfra"], "needs_key": True},
     {"id": "openrouter", "label": "OpenRouter", "models": _OPENROUTER_MODELS, "needs_key": True},
     {"id": "ollama", "label": "Ollama (local)", "models": ["qwen3", "llama3.3", "deepseek-r1", "phi4", "glm-4"], "needs_key": False},
     {"id": "custom", "label": "Custom (OpenAI-compatible)", "models": [], "needs_key": True},

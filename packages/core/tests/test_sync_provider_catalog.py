@@ -1,0 +1,107 @@
+"""The provider catalog sync keeps current, tool-capable models per direct provider."""
+
+import datetime as dt
+import importlib.util
+import json
+from pathlib import Path
+
+_ROOT = Path(__file__).resolve().parents[3]
+_spec = importlib.util.spec_from_file_location("sync_provider_catalog", _ROOT / "scripts" / "sync_provider_catalog.py")
+assert _spec and _spec.loader
+sync = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sync)
+
+TODAY = dt.date(2026, 12, 18)
+
+
+def _model(mid: str, *, tools: bool = True, released: str = "2026-11-01", status: str | None = None,
+           output: str = "text", cost: tuple[float, float] | None = (1.0, 2.0)) -> dict:
+    m = {"id": mid, "tool_call": tools, "release_date": released, "modalities": {"output": [output]}}
+    if status:
+        m["status"] = status
+    if cost:
+        m["cost"] = {"input": cost[0], "output": cost[1]}
+    return m
+
+
+def _models(*items: dict) -> dict:
+    return {m["id"]: m for m in items}
+
+
+def test_newest_first_and_filters():
+    models = _models(
+        _model("alpha-2", released="2026-12-01"),
+        _model("alpha-1", released="2026-06-01"),
+        _model("alpha-0", released="2026-05-01"),
+        _model("alpha-mini", released="2026-04-01"),
+        _model("old-one", released="2024-01-01"),
+        _model("no-tools", tools=False),
+        _model("retired", status="deprecated"),
+        _model("alpha-image", output="image"),
+        _model("alpha-2-healthcare"),
+    )
+    assert sync.select("openai", models, TODAY) == ["alpha-2", "alpha-1", "alpha-0", "alpha-mini"]
+
+
+def test_snapshot_and_spelling_duplicates_are_dropped():
+    models = _models(
+        _model("beta-1", released="2026-12-01"),
+        _model("beta-1-1214", released="2026-12-02"),
+        _model("beta-1-fast", released="2026-12-03"),
+        _model("code-1.0", released="2026-11-01"),
+        _model("code-1-0", released="2026-11-01"),
+        _model("gamma-0309-reasoning", released="2026-10-01"),
+    )
+    picked = sync.select("openai", models, TODAY)
+    assert "beta-1" in picked and "beta-1-1214" not in picked and "beta-1-fast" not in picked
+    assert len([m for m in picked if m.startswith("code-1")]) == 1
+    assert "gamma-0309-reasoning" in picked
+
+
+def test_thin_provider_falls_back_to_older_models():
+    models = _models(_model("new", released="2026-12-01"), _model("older", released="2025-01-01"),
+                     _model("oldest", released="2024-01-01"))
+    assert sync.select("groq", models, TODAY) == ["new", "older", "oldest"]
+
+
+def test_fireworks_routers_are_dropped():
+    models = _models(_model("accounts/fireworks/models/glm-5p3"), _model("accounts/fireworks/routers/glm-latest"))
+    assert sync.select("fireworks", models, TODAY) == ["accounts/fireworks/models/glm-5p3"]
+
+
+def test_empty_provider_keeps_its_old_list_and_prices():
+    payload = {"openai": {"models": _models(_model("alpha-2"), _model("alpha-1"), _model("a0"), _model("a9"))}}
+    old = {"perplexity": ["sonar-pro"]}
+    catalog = sync.build(payload, old, TODAY)
+    assert catalog["perplexity"] == ["sonar-pro"]
+    assert catalog["anthropic"] == []
+    table = sync.prices(payload, catalog, {"perplexity": {"sonar-pro": [3.0, 15.0]}})
+    assert table["perplexity"] == {"sonar-pro": [3.0, 15.0]}
+    assert table["openai"]["alpha-2"] == [1.0, 2.0]
+
+
+def test_checked_in_catalog_covers_every_direct_provider():
+    data = _ROOT / "packages" / "core" / "redcell_core" / "data"
+    catalog = json.loads((data / "provider_models.json").read_text(encoding="utf-8"))
+    assert set(catalog) == set(sync.SOURCES)
+    assert all(catalog[p] for p in catalog)
+    assert all(len(catalog[p]) <= sync.MAX_MODELS for p in catalog)
+
+
+def test_seed_uses_the_synced_lists():
+    from redcell_core import seed
+
+    by_id = {p["id"]: p for p in seed.PROVIDERS}
+    assert set(sync.SOURCES) <= set(by_id)
+    for provider in sync.SOURCES:
+        assert by_id[provider]["models"] == seed._PROVIDER_MODELS[provider]
+    assert by_id["custom"]["models"] == []
+
+
+def test_synced_price_wins_over_the_family_guess():
+    from redcell_core.engine import pricing
+
+    provider, table = next((p, t) for p, t in pricing.SYNCED.items() if t)
+    model, price = next(iter(table.items()))
+    assert pricing.price_for(model.upper(), provider) == price
+    assert pricing.price_for("claude-opus-5") == (15.0, 75.0)
