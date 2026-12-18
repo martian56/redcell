@@ -1,4 +1,5 @@
 import path from 'node:path';
+import process from 'node:process';
 import tailwind from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -52,6 +53,7 @@ export default defineConfig({
     port: 5183,
     // allow importing files from the monorepo root (the api-client package)
     fs: { allow: ['../..'] },
+    watch: process.env.VITE_USE_POLLING === 'true' ? { usePolling: true, interval: 300 } : undefined,
   },
   // es2022 so @novnc/novnc's top-level await survives the production build
   // (all target browsers support it).
