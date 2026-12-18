@@ -111,6 +111,7 @@ class ReverseShellMixin:
                                 lst.sessions_count += 1
                         await self._event("listener", "net",
                                           f"caught reverse shell from {remote} on {self.server.host}:{port}")
+                        await self._hint_panel("terminals", "the agent caught a reverse shell")
                         await self._advance_phase("Post-Exploitation")
 
         out_t = asyncio.create_task(pump_out())

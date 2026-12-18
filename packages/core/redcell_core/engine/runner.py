@@ -65,6 +65,7 @@ from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
+from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, plan_context
 from .run.recording import RecordingMixin
@@ -103,6 +104,7 @@ class LiveRunner(
     ControlMixin,
     PivotMixin,
     PlanMixin,
+    PanelHintMixin,
     WorkspaceMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
@@ -151,6 +153,7 @@ class LiveRunner(
         self._stall_steps = 0
         self._stall_nudged = False
         self._stall_mark: tuple[int, int] | None = None
+        self._hinted_panels: set[str] = set()
 
     def _untrusted_directive(self) -> str:
         return (

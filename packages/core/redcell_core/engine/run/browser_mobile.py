@@ -19,6 +19,7 @@ class BrowserMobileMixin:
     async def _dispatch_browser(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if self._browser is None:
             return {"error": "browser not available for this session"}
+        await self._hint_panel("browser", "the agent opened the browser")
         # Authoritative ownership: read the durable value before every action, so a
         # take/release is honored even if the live subscription missed it.
         self._browser.set_owner(await steer.get_browser_owner(self.session_id))
@@ -52,6 +53,7 @@ class BrowserMobileMixin:
             return {"ok": False, "error": "no Android device is available for this session; this is a "
                     "static-only mobile review (run on a Linux host that can run redroid, or attach a "
                     "device host, to enable dynamic checks)"}
+        await self._hint_panel("device", "the agent is driving the Android device")
         action = str(args.get("action", ""))
         pkg = str(args.get("package") or "")
         command = str(args.get("command") or "")

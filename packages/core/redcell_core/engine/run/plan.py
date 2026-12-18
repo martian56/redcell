@@ -112,6 +112,7 @@ class PlanMixin:
         self._plan_tasks = tasks
         self._plan_rev = getattr(self, "_plan_rev", 0) + 1
         await self._event("orchestrator", "plan", json.dumps(tasks))
+        await self._hint_panel("plan", "the agent wrote a task plan")
         return {"ok": True, "tasks": len(tasks), "open": len(open_tasks(tasks))}
 
     def _finish_guard(self) -> dict[str, Any] | None:
