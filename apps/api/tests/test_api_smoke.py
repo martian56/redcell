@@ -18,7 +18,13 @@ async def _boot():
     await engine.dispose()
 
 
+from app import background  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+async def _pending_count():
+    return len(background.pending())
+
 
 failures = []
 
@@ -94,6 +100,7 @@ def test_api_smoke():
         check("chat-history", c.get(f"/api/v1/runs/{rid}/chat").json() == [])
         r = c.post(f"/api/v1/runs/{rid}/chat", json={"text": "focus on auth"})
         check("chat-send", r.status_code == 200 and r.json()["role"] == "operator")
+        c.portal.call(background.drain)
 
         st = c.get("/api/v1/settings").json()
         check("settings-get", "llm" in st and "execution" in st)
@@ -151,19 +158,21 @@ def test_api_smoke():
             c.post(f"/api/v1/runs/{rid}/chat", json={"text": "ping over ws"})
             msg = ws.receive_json()
             check("ws-chat-roundtrip", msg.get("role") == "operator" and msg.get("text") == "ping over ws")
+        c.portal.call(background.drain)
+        check("chat-tasks-drained", not c.portal.call(_pending_count))
 
-        # WS auth guard: no cookie -> connection refused
-        fresh = TestClient(app)
-        with fresh:
-            try:
-                with fresh.websocket_connect(f"/api/v1/ws/events/{rid}"):
-                    check("ws-auth-guard", False)
-            except Exception:
-                check("ws-auth-guard", True)
-            try:
-                with fresh.websocket_connect(f"/api/v1/ws/browser/{sid}"):
-                    check("ws-browser-auth-guard", False)
-            except WebSocketDisconnect as e:
-                check("ws-browser-auth-guard", e.code == 4401)
+    # WS auth guard: no cookie -> connection refused
+    fresh = TestClient(app)
+    with fresh:
+        try:
+            with fresh.websocket_connect(f"/api/v1/ws/events/{rid}"):
+                check("ws-auth-guard", False)
+        except Exception:
+            check("ws-auth-guard", True)
+        try:
+            with fresh.websocket_connect(f"/api/v1/ws/browser/{sid}"):
+                check("ws-browser-auth-guard", False)
+        except WebSocketDisconnect as e:
+            check("ws-browser-auth-guard", e.code == 4401)
 
     assert not failures, f"failed checks: {failures}"

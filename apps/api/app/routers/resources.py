@@ -74,6 +74,7 @@ from redcell_core.security import current_user
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import background
 from ..deps import ListParams, db, list_params
 
 router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
@@ -617,8 +618,8 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
 
     if await steer.is_awaiting(rid):
         return schema
-    asyncio.create_task(_answer_chat(rid, body.text, attachments=att_dicts,
-                                      priority=body.priority))
+    background.spawn(_answer_chat(rid, body.text, attachments=att_dicts,
+                                  priority=body.priority))
     return schema
 
 
