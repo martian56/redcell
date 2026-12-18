@@ -15,6 +15,7 @@ from ...repositories import shells as shells_repo
 from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
 from ..browser import result_limit as browser_result_limit
+from ..engagement import is_restricted
 from ..kinds import get_kind
 from ..llm import LlmClient
 from ..tools import EXECUTOR_TOOLS
@@ -231,6 +232,21 @@ class ExecutorMixin:
             "(do not wait for the final report). Then call report with a concise summary. Start.")})
         return messages
 
+    def _msf_engagement_block(self, cname: str, cargs: dict[str, Any]) -> str | None:
+        """Why a Metasploit tool call is outside the engagement mode, or None when allowed.
+        Both the msf_run listener handoff and msf_payload are exploitation and are blocked in the
+        restricted modes; a plain msf_run still only blocks on an exploit/post/admin module."""
+        if cname == "msf_payload":
+            return "payload generation (msfvenom)" if is_restricted(self._engagement_mode) else None
+        if cname != "msf_run":
+            return None
+        if (why := scope.engagement_block_msf(str(cargs.get("module", "")), self._engagement_mode)):
+            return why
+        uses_listener = bool(cargs.get("use_listener")) or cargs.get("listener_port") is not None
+        if uses_listener and is_restricted(self._engagement_mode):
+            return "a Metasploit reverse-shell handoff to a REDCELL listener"
+        return None
+
     async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
                         skills: list | None = None) -> dict[str, Any]:
         parent_decision = _current_decision.get()
@@ -355,13 +371,12 @@ class ExecutorMixin:
                         if cname == "browser_open":
                             await self._capture_traffic("browser_open", cargs, res)
                     elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run",
-                                   "scan_secrets", "osint_subdomains"):
-                        if cname == "msf_run" and (
-                                why := scope.engagement_block_msf(str(cargs.get("module", "")),
-                                                                  self._engagement_mode)):
+                                   "msf_payload", "scan_secrets", "osint_subdomains"):
+                        if (why := self._msf_engagement_block(cname, cargs)):
                             messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                              "content": await self._engagement_refuse(
-                                                 agent_name, str(cargs.get("module", "")), why)})
+                                                 agent_name,
+                                                 str(cargs.get("module") or cargs.get("payload") or ""), why)})
                             continue
                         calls += 1
                         label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")

@@ -583,14 +583,35 @@ EXECUTOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "msf_run",
-            "description": "Run a Metasploit module with options and return its output. Use msf_search first to find the exact module path. Set RHOSTS and other options via options.",
+            "description": "Run a Metasploit module with options and return its output. Use msf_search first to find the exact module path. Set RHOSTS and other options via options. For an exploit that should yield access, hand the session to REDCELL instead of letting it die when msfconsole exits: set use_listener true (and listener_port to an open listener's port). The tool then sets a reverse-shell PAYLOAD with LHOST/LPORT pointing at that REDCELL listener and DisablePayloadHandler, so the callback becomes a normal shell you drive with shell_exec. Sequence: the orchestrator opens the listener with start_listener (executors cannot) and passes the port in the objective; you run msf_run with use_listener and that port. Meterpreter is out of scope: pass a plain reverse shell payload (default cmd/unix/reverse_bash, or generic/shell_reverse_tcp for Windows) or set payload explicitly. The result reports whether a shell arrived and its shellId.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "module": {"type": "string", "description": "Full module path, e.g. auxiliary/scanner/http/http_version."},
                     "options": {"type": "object", "description": "Module options, e.g. {\"RHOSTS\": \"10.0.0.5\", \"RPORT\": \"8080\"}."},
+                    "use_listener": {"type": "boolean", "description": "Wire the module's payload to an open REDCELL listener so a caught shell survives msfconsole exiting."},
+                    "listener_port": {"type": "integer", "description": "Port of the open REDCELL listener to call back to (from start_listener). Setting it implies use_listener."},
+                    "payload": {"type": "string", "description": "Reverse-shell payload for listener mode, e.g. cmd/unix/reverse_bash, generic/shell_reverse_tcp, windows/shell_reverse_tcp. Bind and meterpreter payloads are rejected. Defaults to a generic reverse shell for the module's platform."},
                 },
                 "required": ["module"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "msf_payload",
+            "description": "Generate a reverse-shell payload file with msfvenom, wired to an open REDCELL listener (LHOST/LPORT set to its callback). The orchestrator opens the listener with start_listener (executors cannot) and passes the port; you build the payload and deliver it to the target so the callback lands as a shell you drive with shell_exec. Only reverse shell payload families are allowed (linux/windows/php/python/java/cmd); bind and meterpreter payloads are rejected. Returns the in-container path, size, sha256, and the exact LHOST/LPORT used.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "payload": {"type": "string", "description": "msfvenom reverse-shell payload, e.g. linux/x64/shell_reverse_tcp, windows/shell_reverse_tcp, php/reverse_php, python/shell_reverse_tcp, java/jsp_shell_reverse_tcp, cmd/unix/reverse_bash."},
+                    "format": {"type": "string", "description": "Output format: elf, exe, raw, php, war, jsp, asp, aspx, py, sh, ps1, dll, macho, jar, vbs."},
+                    "encoder": {"type": "string", "description": "Optional msfvenom encoder, e.g. x86/shikata_ga_nai."},
+                    "arch": {"type": "string", "description": "Optional architecture, e.g. x86, x64."},
+                    "listener_port": {"type": "integer", "description": "Port of the open REDCELL listener to point the payload at (from start_listener). Defaults to the only open listener."},
+                },
+                "required": ["payload", "format"],
             },
         },
     },
