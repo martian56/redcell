@@ -31,7 +31,7 @@ export function FindingsPage() {
     }
   }, [list, sessionId]);
 
-  const { data: findings } = useFindings(sessionId || null);
+  const { data: findings, isLoading: findingsLoading } = useFindings(sessionId || null);
   const setStatusM = useSetFindingStatus();
 
   const filtered = useMemo(() => {
@@ -96,7 +96,7 @@ export function FindingsPage() {
           <div style={{ padding: 0 }}>
             {filtered.length === 0 ? (
               <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                No findings match.
+                {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? 'Loading...' : 'No findings match.'}
               </div>
             ) : (
               filtered.map((f) => {
