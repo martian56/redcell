@@ -5,7 +5,7 @@ import { timeAgo } from '@/lib/format';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
-import type { LootKind } from '@redcell/api-client';
+import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
 
 async function copyValue(value: string) {
   if (!value) return;
@@ -16,13 +16,6 @@ async function copyValue(value: string) {
     toast('Could not copy to clipboard', 'error');
   }
 }
-
-const KIND_TONE: Record<LootKind, string> = {
-  credential: 'var(--color-accent)',
-  token: 'var(--color-med)',
-  hash: 'var(--color-low)',
-  file: 'var(--color-live)',
-};
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';

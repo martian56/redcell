@@ -1,6 +1,10 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useAttackSurface } from '@/features/hooks';
+import { filterHosts, hostSources } from '@/features/panelFilters';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { Select } from '@/components/ui/Dropdown';
+import { HostDetail } from './HostDetail';
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
@@ -8,12 +12,61 @@ const th =
 export function AttackSurfacePanel() {
   const engId = useUI((s) => s.activeSessionId);
   const { data, isLoading } = useAttackSurface(engId);
+  const [q, setQ] = useState('');
+  const [source, setSource] = useState('');
+  const [openId, setOpenId] = useState<string | null>(null);
+  const returnTo = useRef<string | null>(null);
+  const rows = useRef(new Map<string, HTMLTableRowElement>());
+
+  const sources = useMemo(() => hostSources(data ?? []), [data]);
+  const filtered = useMemo(() => filterHosts(data ?? [], source, q), [data, source, q]);
+  const open = openId ? (data ?? []).find((h) => h.id === openId) ?? null : null;
+
+  useEffect(() => {
+    if (open || !returnTo.current) return;
+    rows.current.get(returnTo.current)?.focus();
+    returnTo.current = null;
+  }, [open]);
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No hosts mapped yet.</Empty>;
 
+  if (open) {
+    return (
+      <HostDetail
+        host={open}
+        sessionId={engId}
+        onBack={() => {
+          returnTo.current = open.id;
+          setOpenId(null);
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="h-full overflow-auto">
+    <div className="flex h-full flex-col">
+      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Filter hosts..."
+          aria-label="Filter hosts"
+          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
+        />
+        {sources.length > 1 && (
+          <div className="w-32 flex-none">
+            <Select
+              value={source}
+              onChange={setSource}
+              placeholder="Source"
+              className="!h-7 !py-0 !text-[11px]"
+              options={[{ value: '', label: 'All sources' }, ...sources.map((s) => ({ value: s, label: s }))]}
+            />
+          </div>
+        )}
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-collapse text-xs">
         <thead>
           <tr>
@@ -25,8 +78,23 @@ export function AttackSurfacePanel() {
           </tr>
         </thead>
         <tbody>
-          {data.map((h) => (
-            <tr key={h.id} className="border-b border-border align-top hover:bg-panel2">
+          {filtered.map((h) => (
+            <tr
+              key={h.id}
+              ref={(el) => {
+                if (el) rows.current.set(h.id, el);
+                else rows.current.delete(h.id);
+              }}
+              tabIndex={0}
+              onClick={() => setOpenId(h.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  setOpenId(h.id);
+                }
+              }}
+              className="cursor-pointer border-b border-border align-top hover:bg-panel2 focus-visible:bg-panel2 focus-visible:outline-offset-[-2px]"
+            >
               <td className="px-3 py-2 font-mono text-text">{h.host}</td>
               <td className="px-3 py-2 font-mono text-faint">{h.ip ?? '-'}</td>
               <td className="px-3 py-2 font-mono text-muted">{h.ports.map((p) => p.port).join(', ')}</td>
@@ -44,6 +112,8 @@ export function AttackSurfacePanel() {
           ))}
         </tbody>
       </table>
+      {filtered.length === 0 ? <Empty>No hosts match the filter.</Empty> : null}
+      </div>
     </div>
   );
 }

@@ -1,9 +1,10 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
+import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
 import { Empty, Spinner, Button } from '@/components/ui/primitives';
-import { Dropdown } from '@/components/ui/Dropdown';
+import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
 
 const th =
@@ -75,16 +76,45 @@ function EntryDetail({ entry, sessionId }: { entry: ProxyEntry; sessionId: strin
   );
 }
 
+const METHOD_OPTIONS = [
+  { value: '', label: 'All methods' },
+  ...PROXY_METHODS.map((m) => ({ value: m, label: m })),
+  { value: OTHER_METHOD, label: 'Other' },
+];
+
 export function ProxyPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const { data, isLoading } = useProxy(engId);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [q, setQ] = useState('');
+  const [method, setMethod] = useState('');
+
+  const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No proxy activity yet.</Empty>;
 
   return (
-    <div className="h-full overflow-auto">
+    <div className="flex h-full flex-col">
+      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Filter by URL..."
+          aria-label="Filter by URL"
+          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
+        />
+        <div className="w-28 flex-none">
+          <Select
+            value={method}
+            onChange={setMethod}
+            placeholder="Method"
+            className="!h-7 !py-0 !text-[11px]"
+            options={METHOD_OPTIONS}
+          />
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-collapse text-xs">
         <thead>
           <tr>
@@ -98,7 +128,7 @@ export function ProxyPanel() {
           </tr>
         </thead>
         <tbody>
-          {data.map((p) => (
+          {filtered.map((p) => (
             <Fragment key={p.id}>
               <tr
                 onClick={() => setExpandedId(expandedId === p.id ? null : p.id)}
@@ -134,6 +164,8 @@ export function ProxyPanel() {
           ))}
         </tbody>
       </table>
+      {filtered.length === 0 ? <Empty>No requests match the filter.</Empty> : null}
+      </div>
     </div>
   );
 }
