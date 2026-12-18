@@ -10,6 +10,7 @@ from ...db import session_scope
 from ...repositories import listeners as listeners_repo
 from ...repositories import secrets as secrets_repo
 from ...repositories import shells as shells_repo
+from ..engagement import is_restricted
 from .support import _REMOTE_LISTENER_PY, in_callback_range
 
 
@@ -89,7 +90,10 @@ class ReverseShellMixin:
                 except Exception:
                     break
 
+        refused = False
+
         async def watch() -> None:
+            nonlocal refused
             buf = b""
             while True:
                 data = await proc.stderr.read(1024)
@@ -101,6 +105,10 @@ class ReverseShellMixin:
                     text = line.decode(errors="replace").strip()
                     if text.startswith("CONNECT"):
                         remote = text[7:].strip()
+                        if is_restricted(self._engagement_mode):
+                            refused = True
+                            await self._refuse_caught_shell(shell_id, remote)
+                            return
                         async with session_scope() as s:
                             sh = await shells_repo.get(s, shell_id)
                             if sh:
@@ -118,7 +126,8 @@ class ReverseShellMixin:
         in_t = asyncio.create_task(pump_in())
         try:
             await watch()
-            await proc.wait()
+            if not refused:
+                await proc.wait()
         except asyncio.CancelledError:
             raise
         finally:

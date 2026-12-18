@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 
 def _as_ip(value: str):
@@ -206,3 +206,136 @@ def _strip_written_heredoc_bodies(command: str) -> str:
 def is_destructive(command: str) -> bool:
     c = _strip_written_heredoc_bodies(command or "")
     return _dangerous_rm(c) or any(p.search(c) for p in _DESTRUCTIVE)
+
+
+_ENGAGEMENT_RESTRICTED = ("read_only", "no_exploit")
+
+_EXEC_EXT = (r"(?:php\d?|phtml|phar|pht|jsp|jspx|asp|aspx|ashx|asmx|cer|war|ear|sh|bash|py|pl|rb|cgi|exe|elf|"
+             r"bin|so|dll|ps1|bat|cmd|vbs|hta)")
+
+_NO_EXPLOIT_RULES: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"/dev/(?:tcp|udp)/[^\s/]+/\d+", re.I), "a reverse shell one-liner (/dev/tcp redirect)"),
+    (re.compile(r"\b(?:nc|ncat|netcat|nc\.traditional|nc\.openbsd)\b[^\n|;&]*\s(?:-[a-z]*[ec]\b|--(?:sh-)?exec\b)",
+                re.I), "netcat with -e or -c (a reverse or bind shell)"),
+    (re.compile(r"\bmkfifo\b[^\n]*\b(?:nc|ncat|netcat|telnet|openssl)\b", re.I), "a named-pipe reverse shell"),
+    (re.compile(r"\bsocat\b[^\n]*\b(?:exec|system):", re.I), "socat exec (a shell)"),
+    (re.compile(r"\bsocket\b.*\bconnect\b.*\b(?:subprocess|pty\.spawn|dup2|/bin/(?:ba)?sh|exec)\b", re.I | re.S),
+     "a scripted reverse shell"),
+    (re.compile(r"\bfsockopen\s*\(", re.I), "a scripted reverse shell (fsockopen)"),
+    (re.compile(r"\b(?:TCPSocket|TCPClient|Net\.Sockets)\b"), "a scripted reverse shell (TCP client)"),
+    (re.compile(r"\b(?:nc|ncat|netcat|nc\.traditional|nc\.openbsd)\b[^\n|;&]*\s(?:-[a-z]*l[a-z]*\b|--listen\b)",
+                re.I), "a netcat listener"),
+    (re.compile(r"\bsocat\b[^\n]*\btcp[46]?-listen", re.I), "a socat listener"),
+    (re.compile(r"\bpwncat(?:-cs)?\b", re.I), "a shell handler (pwncat)"),
+    (re.compile(r"\bmulti/handler\b", re.I), "a Metasploit shell handler"),
+    (re.compile(r"\bmsfvenom\b", re.I), "payload generation (msfvenom)"),
+    (re.compile(r"\b(?:use|run)\s+(?:exploit|post|payload)/", re.I), "a Metasploit exploit or post module"),
+    (re.compile(r"\bmsfconsole\b[^\n]*\b(?:exploit|post)/", re.I), "a Metasploit exploit or post module"),
+    (re.compile(r"\b(?:python[23]?|ruby|perl|php|bash|sh|node)\s+\S*exploit\S*\.(?:py|rb|pl|php|sh|js)\b", re.I),
+     "running an exploit script"),
+    (re.compile(r"\bsqlmap\b[^\n]*\s--(?:os-shell|os-cmd|os-pwn|os-smbrelay|os-bof|priv-esc|file-write|file-dest|"
+                r"file-read|sql-shell|sql-query|sql-file|reg-add|reg-del|reg-read|udf-inject|shared-lib|dump|dump-all|"
+                r"passwords)\b", re.I), "sqlmap beyond detection (OS access, file access, SQL shell or a data dump)"),
+    (re.compile(r"\bsqlmap\b[^\n]*\s(?:-a|--all)(?=\s|$)", re.I), "sqlmap beyond detection (retrieve everything)"),
+    (re.compile(r"\binto\s+(?:out|dump)file\b", re.I), "a file write through SQL (INTO OUTFILE)"),
+    (re.compile(r"\bxp_cmdshell\b", re.I), "OS commands through SQL (xp_cmdshell)"),
+    (re.compile(r"(?:system|exec|passthru|shell_exec|popen|proc_open|eval|assert)\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE|"
+                r"SERVER)", re.I), "web shell content"),
+    (re.compile(r"Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exec", re.I), "web shell content (JSP exec)"),
+    (re.compile(r"WScript\.Shell", re.I), "web shell content (WScript.Shell)"),
+    (re.compile(r"(?:^|[;&|(]\s*|\bsudo\s+)john(?:\s|$)", re.I | re.M), "password hash cracking (john)"),
+    (re.compile(r"\bhashcat\b", re.I), "password hash cracking (hashcat)"),
+    (re.compile(r"\bunshadow\b", re.I), "password hash cracking (unshadow)"),
+    (re.compile(r"\bsshpass\b", re.I), "logging in with recovered credentials (sshpass)"),
+    (re.compile(r"(?:>>?|\btee\b(?:\s+-a)?)\s*\S*authorized_keys\b", re.I), "persistence (authorized_keys write)"),
+    (re.compile(r"\bcrontab\s+(?!-l\b)\S|\|\s*crontab\b", re.I), "persistence (crontab)"),
+    (re.compile(r">>?\s*/etc/(?:cron|sudoers|passwd|shadow|rc\.local|systemd)", re.I),
+     "persistence (system file write)"),
+    (re.compile(r"\b(?:useradd|adduser|usermod)\b|\bnet\s+user\s+\S+\s+\S+\s+/add\b", re.I), "persistence (new account)"),
+    (re.compile(r"\bsystemctl\s+enable\b", re.I), "persistence (systemd service)"),
+    (re.compile(r"\b(?:impacket-)?(?:psexec|wmiexec|smbexec|atexec|dcomexec|secretsdump)(?:\.py)?\b", re.I),
+     "lateral movement or credential dumping (impacket)"),
+    (re.compile(r"\bevil-winrm\b", re.I), "lateral movement (evil-winrm)"),
+    (re.compile(r"\bmimikatz\b", re.I), "credential dumping (mimikatz)"),
+    (re.compile(r"\b(?:netexec|nxc|crackmapexec|cme)\b[^\n]*\s(?:-x|-X|--exec-method|--sam|--lsa|--ntds|-M)\b"),
+     "lateral movement or credential dumping (netexec)"),
+    (re.compile(r"\b(?:chisel|ligolo(?:-ng)?|sshuttle)\b", re.I), "pivoting"),
+    (re.compile(r"\bssh\b[^\n]*\s-[a-zA-Z]*[DRL]\s", re.S), "pivoting (SSH port forwarding)"),
+]
+
+_SQL_CLIENT_RE = re.compile(r"\bcurl\b|\bwget\b|https?://|\bsqlmap\b|\bmysql\b|\bmariadb\b|\bpsql\b|\bsqlcmd\b|"
+                            r"\bmssqlclient\b|\bsqsh\b|\bredis-cli\b|\bmongo(?:sh)?\b", re.I)
+_SQL_WRITE_RE = re.compile(r"\b(?:drop|truncate|alter)\s+(?:table|database|schema)\b|\bdelete\s+from\b|"
+                           r"\binsert\s+into\b|\bupdate\s+[\w.`\"\[\]]+\s+set\b", re.I)
+
+_CURL_EXEC_UPLOAD = [
+    re.compile(r"(?:-F|--form)\s*['\"]?[^=\s'\"]+=@['\"]?[^\s'\";]*\." + _EXEC_EXT + r"\b", re.I),
+    re.compile(r"(?:-T|--upload-file)\s+['\"]?[^\s'\"]*\." + _EXEC_EXT + r"\b", re.I),
+    re.compile(r"--data-binary\s+['\"]?@[^\s'\"]*\." + _EXEC_EXT + r"\b", re.I),
+]
+
+_READ_ONLY_RULES: list[tuple[re.Pattern, str]] = [
+    (re.compile(r"\b(?:hydra|medusa|patator|ncrack|crowbar)\b", re.I), "brute forcing logins"),
+    (re.compile(r"\bkerbrute\s+(?:bruteuser|bruteforce|passwordspray)\b", re.I), "brute forcing logins (kerbrute)"),
+    (re.compile(r"\b(?:netexec|nxc|crackmapexec|cme)\b[^\n]*\s-p\s+\S+\.(?:txt|lst|list)\b", re.I),
+     "password spraying (netexec)"),
+    (re.compile(r"\bwpscan\b[^\n]*\s(?:--passwords|-P)\s", re.I), "brute forcing logins (wpscan)"),
+    (re.compile(r"\bsqlmap\b[^\n]*\s--risk[= ]?3\b", re.I), "sqlmap at risk 3 (payloads that can change data)"),
+    (re.compile(r"\bsmbclient\b[^\n]*\b(?:put|mput|mkdir|rmdir|rm|del|rename)\b", re.I), "a write to an SMB share"),
+]
+
+_CURL_WRITES = [
+    re.compile(r"(?:-F|--form)\s*['\"]?[^=\s'\"]+=@", re.I),
+    re.compile(r"(?:-T|--upload-file)\s+\S", re.I),
+    re.compile(r"(?:-X|--request)\s*['\"]?(?:PUT|DELETE|PATCH)\b", re.I),
+]
+_WGET_WRITE_RE = re.compile(r"\bwget\b[^\n]*--method[= ]['\"]?(?:PUT|DELETE|PATCH)\b", re.I)
+
+_SQL_COMMENT_RE = re.compile(r"/\*.*?\*/", re.S)
+
+
+def _decoded(command: str) -> str:
+    text = unquote(unquote(command)).replace("+", " ")
+    return _SQL_COMMENT_RE.sub(" ", text)
+
+
+def engagement_block(command: str, mode: str) -> str | None:
+    """Why a command is outside the engagement mode (read_only or no_exploit), or None when it is allowed."""
+    if mode not in _ENGAGEMENT_RESTRICTED:
+        return None
+    raw = command or ""
+    texts = (raw, _decoded(raw))
+    for text in texts:
+        for pattern, reason in _NO_EXPLOIT_RULES:
+            if pattern.search(text):
+                return reason
+    if _SQL_CLIENT_RE.search(raw) and any(_SQL_WRITE_RE.search(t) for t in texts):
+        return "a data change through SQL (INSERT, UPDATE, DELETE, DROP)"
+    is_curl = re.search(r"\bcurl\b", raw, re.I) is not None
+    if is_curl and any(p.search(raw) for p in _CURL_EXEC_UPLOAD):
+        return "uploading executable content"
+    if mode != "read_only":
+        return None
+    for pattern, reason in _READ_ONLY_RULES:
+        if pattern.search(raw):
+            return reason
+    if is_curl and any(p.search(raw) for p in _CURL_WRITES):
+        return "a request that writes to the target (upload, PUT, PATCH or DELETE)"
+    if _WGET_WRITE_RE.search(raw):
+        return "a request that writes to the target (PUT, PATCH or DELETE)"
+    return None
+
+
+_MSF_RESTRICTED_PREFIXES = ("exploit/", "post/", "payload/", "payloads/", "auxiliary/admin/")
+
+
+def engagement_block_msf(module: str, mode: str) -> str | None:
+    """Why a Metasploit module is outside the engagement mode, or None when it is allowed."""
+    if mode not in _ENGAGEMENT_RESTRICTED:
+        return None
+    m = (module or "").strip().lower().lstrip("/")
+    if m.startswith(_MSF_RESTRICTED_PREFIXES):
+        return "a Metasploit exploit, post or admin module"
+    if mode == "read_only" and ("_login" in m or "brute" in m):
+        return "a Metasploit login brute force module"
+    return None

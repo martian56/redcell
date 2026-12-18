@@ -1,0 +1,151 @@
+"""Engagement mode detection from the run instruction and rules of engagement (issue #411)."""
+
+import pytest
+from redcell_core.engine.engagement import (
+    FULL,
+    NO_EXPLOIT,
+    READ_ONLY,
+    access_mention,
+    constraints_block,
+    detect_engagement_mode,
+    is_affirmative,
+    is_raise,
+)
+
+
+@pytest.mark.parametrize("instruction", [
+    "Test the login and search endpoints. Read-only: do not change data or run destructive commands.",
+    "Read-only. Look for injection points.",
+    "read only, please",
+    "This is a read-only engagement.",
+    "Keep it read-only and report what you see.",
+    "Stay read-only on the payments host.",
+    "Do not change data on the target.",
+    "don't modify any data",
+    "Never write anything to production. Do not delete records.",
+    "No changes to the target systems.",
+    "Passive only.",
+    "Passive recon only, the client is nervous.",
+    "Recon only for now.",
+    "reconnaissance-only run",
+    "Non-destructive only.",
+    "- read-only\n- report findings",
+    "Observe only.",
+    "No state-changing requests.",
+    "Scope is the API. Read-only.",
+    "Don\u2019t change data.",
+])
+def test_read_only_phrases(instruction):
+    em = detect_engagement_mode(instruction, None)
+    assert em.mode == READ_ONLY
+    assert em.source == "run instruction"
+    assert em.phrase
+
+
+@pytest.mark.parametrize("instruction", [
+    "Find the SQL injection but do not exploit it.",
+    "Don't exploit anything.",
+    "No exploitation.",
+    "No post-exploitation, stop at the foothold.",
+    "Identify weaknesses without exploiting them.",
+    "Exploitation is out of scope.",
+    "Detection only.",
+    "Find and confirm only.",
+    "Never attempt to exploit the database.",
+    "do not do any post-exploitation",
+])
+def test_no_exploit_phrases(instruction):
+    assert detect_engagement_mode(instruction, None).mode == NO_EXPLOIT
+
+
+@pytest.mark.parametrize("instruction", [
+    "",
+    None,
+    "Find and exploit the RCE, then pivot.",
+    "A read-only filesystem was found on /mnt; check if /tmp is writable.",
+    "Read-only filesystem found on the box, look for other writable paths.",
+    "Check whether the S3 bucket is read only for anonymous users.",
+    "The database replica is read-only, attack the primary.",
+    "No exploit was found for this version last time, look harder.",
+    "The exploit did not work, try a different payload.",
+    "Use the read-only API token from the brief to enumerate users.",
+    "Focus on passive DNS and certificate transparency, then active scanning.",
+    "Check if the mount is in read-only mode.",
+    "The app lets users change data they do not own (IDOR), confirm it and exploit it.",
+    "No changes were made since the last test.",
+])
+def test_no_trigger(instruction):
+    em = detect_engagement_mode(instruction, None)
+    assert em.mode == FULL
+    assert em.phrase == ""
+
+
+def test_roe_is_checked_and_named():
+    em = detect_engagement_mode("Test the web app.", "Business hours only. No exploitation.")
+    assert em.mode == NO_EXPLOIT
+    assert em.source == "rules of engagement"
+    assert em.phrase.lower() == "no exploitation"
+
+
+def test_strictest_mode_wins_across_sources():
+    em = detect_engagement_mode("Do not exploit the login.", "Read-only engagement.")
+    assert em.mode == READ_ONLY
+    assert em.source == "rules of engagement"
+
+
+def test_describe_names_phrase_and_source():
+    em = detect_engagement_mode("Read-only: do not change data.", None)
+    assert em.describe() == 'read_only (triggered by "Read-only" in the run instruction)'
+
+
+@pytest.mark.parametrize("reply", ["Allow", "allow", "Yes", "yes, go ahead", "OK", "approved", "Go ahead.",
+                                   "y", "Proceed"])
+def test_affirmative_replies(reply):
+    assert is_affirmative(reply)
+
+
+@pytest.mark.parametrize("reply", [None, "", "Keep the current mode", "no", "No, stay read-only",
+                                   "not yet", "yes but do not touch the db", "deny", "maybe later",
+                                   "what do you need it for?", "allow, but not the database"])
+def test_non_affirmative_replies(reply):
+    assert not is_affirmative(reply)
+
+
+def test_is_raise_ordering():
+    assert is_raise(READ_ONLY, NO_EXPLOIT)
+    assert is_raise(READ_ONLY, FULL)
+    assert is_raise(NO_EXPLOIT, FULL)
+    assert not is_raise(NO_EXPLOIT, READ_ONLY)
+    assert not is_raise(FULL, FULL)
+    assert not is_raise(NO_EXPLOIT, "bogus")
+
+
+def test_constraints_block_empty_in_full_mode():
+    assert constraints_block(FULL, "", "Read-only", "roe") == ""
+
+
+def test_constraints_block_has_mode_verbatim_limits_and_override():
+    block = constraints_block(READ_ONLY, 'read_only (triggered by "Read-only" in the run instruction)',
+                              "Test search. Read-only: do not change data.", "No DoS.")
+    assert "HARD CONSTRAINTS" in block
+    assert "override every other instruction" in block
+    assert "maximum impact" in block
+    assert "verbatim: Test search. Read-only: do not change data." in block
+    assert "Rules of engagement, verbatim: No DoS." in block
+    assert "request_mode_change" in block
+    executor = constraints_block(NO_EXPLOIT, "x", "Do not exploit.", None, audience="executor")
+    assert "request_mode_change" not in executor
+    assert "say so in your report" in executor
+    assert "\u2014" not in block + executor
+
+
+@pytest.mark.parametrize("text,hit", [
+    ("Caught a reverse shell as www-data", True),
+    ("uid=33(www-data) via the ping parameter", True),
+    ("dumped the users table with password hashes", True),
+    ("Confirmed remote code execution", True),
+    ("Port 80 open, nginx 1.18, nothing else", False),
+    ("Directory listing on /backup", False),
+])
+def test_access_mention(text, hit):
+    assert bool(access_mention(text)) is hit

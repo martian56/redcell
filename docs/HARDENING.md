@@ -42,6 +42,82 @@ address each.
   they are encrypted at rest with `REDCELL_SECRET_KEY`, so that key is as sensitive
   as the keys themselves.
 
+## Engagement modes
+
+Every run has an engagement mode that sets how far the agent may go. REDCELL picks
+it when the run starts, from the run's instruction and the session's rules of
+engagement, and posts it to the run's activity feed with the phrase that set it
+(for example `engagement mode: read_only (triggered by "Read-only" in the run
+instruction)`).
+
+| Mode | What the agent may do |
+| --- | --- |
+| `full` | The default. No limits beyond scope, the destructive-command denylist and interception. |
+| `no_exploit` | Find and confirm weaknesses, with at most one harmless proof each (one benign command such as `id`, sqlmap detection). No exploitation past that proof. |
+| `read_only` | Observe and probe only. Nothing that changes state on the target. |
+
+**Trigger phrases.** Matching ignores case. A phrase only counts when it reads as a
+rule, so "a read-only filesystem was found" or "no exploit was found" does not
+change the mode. If several phrases match, the strictest mode wins.
+
+- `read_only`: "Read-only" at the start of a sentence or line (as in "Read-only:" or
+  "Read-only."), "read-only engagement / assessment / test / testing / run", "keep it /
+  stay / operate read-only", "do not (or don't, never, must not) change / modify / alter /
+  write / delete data (or state, anything, records)", "no changes to the target / data /
+  systems", "no state-changing requests", "passive only", "passive recon only", "only
+  passive", "recon only", "reconnaissance-only", "non-destructive only", "observe only".
+- `no_exploit`: "do not (or don't, never, must not) exploit", "do not attempt to exploit",
+  "no exploitation", "without exploiting", "exploitation is out of scope / not allowed",
+  "no post-exploitation", "do not do any post-exploitation", "detection only", "find and
+  confirm only".
+
+The patterns live in `packages/core/redcell_core/engine/engagement.py`.
+
+**What a restricted mode does.**
+
+- A hard constraints block, with the mode and the verbatim run instruction and rules of
+  engagement, goes into the orchestrator's system context and into every executor's
+  context, and is stated again whenever an executor report mentions new access (a shell,
+  credentials, code execution). It overrides the general "chain toward impact" guidance and
+  the playbooks. Executors are no longer told to spray recovered credentials.
+- The tool gate refuses, in both restricted modes: `start_listener`, `open_pivot` and
+  `shell_exec` (orchestrator and executors); Metasploit `exploit/`, `post/`, `payload/` and
+  `auxiliary/admin/` modules; and any `run_command` that is a reverse shell one-liner or
+  listener (`/dev/tcp`, `nc -e`, `nc -l`, socat exec, mkfifo, scripted sockets), msfvenom or
+  an exploit module, an `exploit*.py`-style script, sqlmap past detection (`--os-*`,
+  `--file-*`, `--sql-shell`, `--sql-query`, `--dump`, `--dump-all`, `--passwords`, `-a`),
+  SQL writes through a client or injection (`INTO OUTFILE`, `INSERT`, `UPDATE`, `DELETE`,
+  `DROP`, `xp_cmdshell`), web shell content, uploads of executable files, hash cracking
+  (john, hashcat), logging in with recovered credentials (sshpass), persistence
+  (authorized_keys, crontab, new accounts, system files), lateral movement and credential
+  dumping (impacket, evil-winrm, mimikatz, netexec exec flags) and pivoting (chisel,
+  ligolo, sshuttle, SSH forwarding).
+- `read_only` also refuses brute forcing (hydra, medusa, patator, ncrack, crowbar,
+  kerbrute, wpscan passwords, netexec spraying), sqlmap at `--risk 3`, any curl upload or
+  `PUT`, `PATCH` or `DELETE` request, wget write methods, and SMB share writes.
+- Ordinary recon still runs: curl GET and POST, nmap, nuclei, ffuf, gobuster, sqlmap
+  detection, browser actions, searchsploit and the like.
+- A refused action returns a tool result starting with "blocked by the operator's
+  engagement mode", is posted to the activity feed, is counted, and its decision log entry
+  gets the outcome `blocked`.
+- If a reverse shell connects anyway (a listener left from an earlier run, or a target
+  calling back), REDCELL closes it at once and records it as a closed shell instead of
+  handing it to the agent.
+
+**Lifting a mode.** When the orchestrator believes a blocked step is needed it calls
+`request_mode_change`, which asks you in the run chat with the options "Allow" and "Keep
+the current mode". Only a plain yes ("Allow", "yes", "go ahead") raises the mode, and only
+for the rest of that run; anything hedged ("yes but not the database") or negative keeps
+it. To start a run without limits, leave the limiting phrase out of its instruction and of
+the rules of engagement. The raised mode is not saved, so a run resumed after a worker
+restart starts again from the detected mode.
+
+**Truthful status.** The orchestrator has a `run_facts` tool that returns REDCELL's own
+record: the mode, reverse shells caught, listeners open, executors running, findings by
+severity and blocked actions. It is told to check it before telling you whether
+something did or did not happen. The summary it passes to `finish` is always posted to
+the run chat as the closing message.
+
 ## Data retention
 
 - **Loot and credentials** the agent captures are stored in Postgres (the `loot`

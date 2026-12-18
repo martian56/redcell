@@ -25,6 +25,7 @@ class ControlMixin:
                        "text": text, "options": None, "attachments": None,
                        "priority": False, "ts": msg.ts}
         await self.bus.publish_json(chat_channel(self.run_id), payload)
+        self._last_chat_text = text
         return {"sent": True}
 
     async def _ask_operator(self, question: str, options: list[str] | None) -> str | None:
@@ -33,6 +34,7 @@ class ControlMixin:
             payload = {"id": msg.id, "runId": self.run_id, "role": "assistant",
                        "text": question, "options": options, "ts": msg.ts}
         await self.bus.publish_json(chat_channel(self.run_id), payload)
+        self._last_chat_text = question
         await steer.set_awaiting(self.run_id, True)
         try:
             return await self._await_operator(timeout=600)

@@ -31,6 +31,7 @@ from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
 from . import pivot
 from .browser import BrowserManager
+from .engagement import FULL, clear_run_mode, detect_engagement_mode
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
 from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
@@ -55,6 +56,7 @@ from .run.decisions import _decision_outcome as _decision_outcome
 from .run.decisions import _decision_summary as _decision_summary
 from .run.decisions import _decision_text as _decision_text
 from .run.decisions import _is_block_text as _is_block_text
+from .run.engagement import EngagementMixin
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
@@ -106,6 +108,7 @@ class LiveRunner(
     PlanMixin,
     PanelHintMixin,
     WorkspaceMixin,
+    EngagementMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -154,6 +157,10 @@ class LiveRunner(
         self._stall_nudged = False
         self._stall_mark: tuple[int, int] | None = None
         self._hinted_panels: set[str] = set()
+        self._engagement_mode = FULL
+        self._engagement_reason = ""
+        self._blocked_actions = 0
+        self._last_chat_text: str | None = None
 
     def _untrusted_directive(self) -> str:
         return (
@@ -202,6 +209,7 @@ class LiveRunner(
         started = time.monotonic()
         outcome = "failed"
         await self._load()
+        await self._announce_engagement()
         if self._browser is not None:
             self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
         if self._kindspec.seeds_hosts:
@@ -262,6 +270,7 @@ class LiveRunner(
                 )
         finally:
             await self._book_elapsed(started)
+            clear_run_mode(self.run_id)
             for t in self._listener_tasks:
                 t.cancel()
             for t in list(self._executor_tasks):
@@ -309,6 +318,7 @@ class LiveRunner(
             self.source = session.source
             self.brief = session.brief
             self.instruction = run.instruction
+            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe))
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
@@ -434,16 +444,8 @@ class LiveRunner(
 
         app = graph.compile(checkpointer=saver) if saver else graph.compile()
 
-        system = self._kindspec.orchestrator_system(OrchestratorContext(
-            goal=self.run_name, scope=self.scope, targets=self.targets, roe=self.roe,
-            brief=self.brief, instruction=self.instruction, files=self.assessment_files,
-            source=self.source))
         prior = await self._prior_progress()
-        messages: list[dict] = [
-            {"role": "system", "content": system},
-            {"role": "system", "content": self._untrusted_directive()},
-            {"role": "system", "content": DELEGATION},
-        ]
+        messages: list[dict] = self._orchestrator_preamble()
         if prior:
             messages.append({
                 "role": "system",
@@ -480,6 +482,21 @@ class LiveRunner(
             # fresh step budget, preserving conversation history.
             await self._event("orchestrator", "steer", "continuing the engagement on operator request")
             await app.ainvoke({"done": False, "steps": 0}, config=config)
+
+    def _orchestrator_preamble(self) -> list[dict[str, Any]]:
+        system = self._kindspec.orchestrator_system(OrchestratorContext(
+            goal=self.run_name, scope=self.scope, targets=self.targets, roe=self.roe,
+            brief=self.brief, instruction=self.instruction, files=self.assessment_files,
+            source=self.source, mode=self._engagement_mode))
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system},
+            {"role": "system", "content": self._untrusted_directive()},
+            {"role": "system", "content": DELEGATION},
+        ]
+        constraints = self._engagement_constraints("orchestrator")
+        if constraints:
+            messages.append({"role": "system", "content": constraints})
+        return messages
 
     async def _plan(self, state: _State) -> _State:
         await self._gate()
@@ -518,11 +535,14 @@ class LiveRunner(
             if command_record:
                 text += "\n\n" + command_record
             messages_in = messages_in + [{"role": "user", "content": text}]
+            reminder = self._access_reminder(text)
+            if reminder:
+                messages_in = messages_in + [{"role": "user", "content": reminder}]
         nudge = await self._stall_nudge()
         if nudge:
             messages_in = messages_in + [{"role": "user", "content": nudge}]
         plan_msg = {"role": "user", "content": plan_context(self._plan_state())}
-        msg = await self._complete(messages_in + [plan_msg], ORCHESTRATOR_TOOLS)
+        msg = await self._complete(messages_in + [plan_msg], self._orchestrator_tools(ORCHESTRATOR_TOOLS))
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg}
 
@@ -567,6 +587,13 @@ class LiveRunner(
         return {**state, "messages": messages, "done": done}
 
     async def _dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        refused = await self._foothold_block(name, "orchestrator", "orchestrator")
+        if refused is not None:
+            return {"error": refused, "blocked": True}
+        if name == "run_facts":
+            return await self._run_facts()
+        if name == "request_mode_change":
+            return await self._request_mode_change(args)
         blocked = await self._intercept_tool(name, args, agent_id=self.orch_id)
         if blocked is not None:
             return blocked
@@ -578,7 +605,11 @@ class LiveRunner(
         if name == "set_phase":
             return {"phase": await self._advance_phase(str(args.get("phase", "")))}
         if name == "await_executors":
-            return await self._await_executors()
+            out = await self._await_executors()
+            reminder = self._access_reminder(json.dumps(out.get("executor_reports") or [], default=str))
+            if reminder:
+                out["engagement_reminder"] = reminder
+            return out
         if name == "record_finding":
             return await self._record_finding(args)
         if name == "record_loot":
@@ -612,6 +643,7 @@ class LiveRunner(
                 return deferred
             await self._await_executors()
             await self._event("orchestrator", "steer", "run finished: " + args.get("summary", ""))
+            await self._post_closing_summary(str(args.get("summary") or ""))
             return {"ok": True}
         return {"error": f"unknown tool {name}"}
 

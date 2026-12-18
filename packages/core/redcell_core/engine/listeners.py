@@ -12,6 +12,7 @@ from ..logs import get_logger
 from ..repositories import listeners as listeners_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import shells as shells_repo
+from . import engagement
 
 
 class ListenerManager:
@@ -59,6 +60,11 @@ class ListenerManager:
                           reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = writer.get_extra_info("peername")
         remote = f"{peer[0]}:{peer[1]}" if peer else "unknown"
+        run_id = await self._active_run(session_id)
+        mode = engagement.run_mode(run_id)
+        if engagement.is_restricted(mode):
+            await self._refuse(listener_id, session_id, run_id, remote, mode, writer)
+            return
         async with session_scope() as s:
             shell = await shells_repo.create(s, {"session_id": session_id, "kind": "reverse",
                                                  "label": f"revsh {remote}", "status": "running",
@@ -79,6 +85,31 @@ class ListenerManager:
             async with session_scope() as s:
                 await shells_repo.set_status(s, shell_id, "closed")
             writer.close()
+
+    async def _refuse(self, listener_id: str, session_id: str, run_id: str | None, remote: str, mode: str,
+                      writer: asyncio.StreamWriter) -> None:
+        try:
+            async with session_scope() as s:
+                await shells_repo.create(s, {"session_id": session_id, "kind": "reverse",
+                                             "label": f"revsh {remote} (closed: engagement mode {mode})",
+                                             "status": "closed", "host": remote, "remote_addr": remote,
+                                             "pty": False})
+                listener = await listeners_repo.get(s, listener_id)
+                if listener:
+                    listener.sessions_count += 1
+        finally:
+            writer.close()
+        if run_id:
+            engagement.note_refused_shell(run_id)
+            from .. import events as events_bus
+            await events_bus.emit(self.bus, run_id, "listener", "net",
+                                  f"closed a reverse shell from {remote} without using it: the engagement "
+                                  f"mode ({mode}) does not allow shells")
+
+    async def _active_run(self, session_id: str) -> str | None:
+        async with session_scope() as s:
+            session = await sessions_repo.get(s, session_id)
+            return session.active_run_id if session else None
 
     async def _pump_out(self, shell_id: str, reader: asyncio.StreamReader) -> None:
         while True:
