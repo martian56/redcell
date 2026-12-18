@@ -3,6 +3,20 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.17.0] - 2026-12-19
+
+- Engagement modes: "read-only" or "no exploitation" in the run instruction or rules of engagement holds the run to that limit at the tool gate; blocked actions are logged and only the operator can lift the limit (#415, #422)
+- The orchestrator checks the engine's own record before reporting what happened, and every finished run ends with a summary in the chat (#415)
+- Agent browser: response status and headers, cookie flags, storage, script evaluation and a request log (#416)
+- Metasploit: an exploit can hand its session to a REDCELL listener, a payload helper builds payloads wired to it, and Metasploit now ships in the default Kali image (#420, #425)
+- Kinds are built from named, shared prompt sections, so a new kind is one short descriptor (#417)
+- Host detail view, and filters for the proxy and attack surface panels (#423)
+- The proxy log records the real requests a command made instead of the shell line (#422)
+- One command brings up the whole stack for contributors: `docker compose -f docker-compose.dev.yml up` (#414)
+- README demo recording and new screenshots (#424)
+- Fixes: chat reply tasks are settled before shutdown, and the Findings page says when it is loading (#413, #426)
+- Kali image 1.2.0
+
 ## [0.16.0] - 2026-12-19
 
 - The orchestrator is in the chat: it answers operator messages during a run, reports at milestones, and replies after a run from its own saved conversation (#397)
