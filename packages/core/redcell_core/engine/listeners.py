@@ -8,6 +8,7 @@ import asyncio
 
 from ..bus import Bus, shell_channel, shell_input_channel
 from ..db import session_scope
+from ..logs import get_logger
 from ..repositories import listeners as listeners_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import shells as shells_repo
@@ -17,6 +18,7 @@ class ListenerManager:
     def __init__(self, bus: Bus) -> None:
         self.bus = bus
         self._servers: dict[str, asyncio.AbstractServer] = {}
+        self._hinted_runs: set[str] = set()
 
     async def start(self, listener_id: str) -> str:
         async with session_scope() as s:
@@ -102,3 +104,17 @@ class ListenerManager:
             return
         from .. import events as events_bus
         await events_bus.emit(self.bus, run_id, "listener", "net", text)
+        await self._hint_terminals(run_id)
+
+    async def _hint_terminals(self, run_id: str) -> None:
+        if run_id in self._hinted_runs:
+            return
+        self._hinted_runs.add(run_id)
+        from .. import events as events_bus
+        from .run.panels import PANEL_HINT, panel_hint_text
+        try:
+            await events_bus.emit(self.bus, run_id, "listener", PANEL_HINT,
+                                  panel_hint_text("terminals", "the agent caught a reverse shell"))
+        except Exception:
+            self._hinted_runs.discard(run_id)
+            get_logger("engine.listeners").warning("could not emit panel hint for run %s", run_id)

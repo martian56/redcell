@@ -40,6 +40,7 @@ class RecordingMixin:
                         [*(dup.references or []), *findings_repo.normalize_references(args["references"])])
                 await s.flush()
                 await self._event("orchestrator", "finding", f"[{dup.severity}] refined: {title} @ {loc}")
+                await self._hint_panel("findings", "the agent recorded a finding")
                 return {"id": dup.id, "recorded": True, "merged": True}
             finding = await findings_repo.create(s, {
                 "session_id": self.session_id, "run_id": self.run_id,
@@ -77,6 +78,7 @@ class RecordingMixin:
                     link=f"sessions/{self.session_id}",
                 )
         await self._event("orchestrator", "finding", f"[{sev}] {title} @ {loc}")
+        await self._hint_panel("findings", "the agent recorded a finding")
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
         return {"id": fid, "recorded": True}
