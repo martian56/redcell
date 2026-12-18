@@ -9,6 +9,7 @@ import {
 } from '@/features/hooks';
 import { useApi } from '@/lib/api';
 import { Markdown } from '@/components/ui/Markdown';
+import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
@@ -74,13 +75,6 @@ export function NewSessionPage() {
   const [busy, setBusy] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [input]);
 
   const objectiveTemplates = [
     { label: 'Pentest web app', value: 'Penetration test a web application at ' },
@@ -218,22 +212,15 @@ export function NewSessionPage() {
               ))}
             </div>
           ) : null}
-          <div className="composer">
-            <textarea
-              ref={inputRef}
-              className="input"
+          <div className="px-4 pb-4 pt-1">
+            <MessageComposer
               value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(); } }}
-              rows={1}
+              onChange={setInput}
+              onSubmit={() => void send()}
               placeholder="Describe the target..."
-              style={{ resize: 'none' }}
+              sendDisabled={!input.trim() || busy}
+              textareaRef={inputRef}
             />
-            <button type="button" className="csend" aria-label="Send" onClick={send} disabled={!input.trim() || busy}>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
-                <path d="M4 12l16-7-7 16-2-7-7-2z" />
-              </svg>
-            </button>
           </div>
         </div>
 

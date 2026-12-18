@@ -1,0 +1,78 @@
+import { useEffect, useRef } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import { cn } from '@/lib/cn';
+
+export function MessageComposer({
+  value,
+  onChange,
+  onSubmit,
+  placeholder,
+  sendDisabled,
+  autoFocus,
+  textareaRef,
+  leftSlot,
+  rightSlot,
+  topSlot,
+  highlight,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onSubmit: () => void;
+  placeholder?: string;
+  sendDisabled?: boolean;
+  autoFocus?: boolean;
+  textareaRef?: RefObject<HTMLTextAreaElement | null>;
+  leftSlot?: ReactNode;
+  rightSlot?: ReactNode;
+  topSlot?: ReactNode;
+  highlight?: 'orange' | null;
+}) {
+  const internalRef = useRef<HTMLTextAreaElement>(null);
+  const ref = textareaRef ?? internalRef;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [value, ref]);
+
+  return (
+    <div
+      className={cn(
+        'rounded-2xl border bg-bg px-2 py-1.5 shadow-sm transition-colors',
+        highlight === 'orange' ? 'border-orange-500' : 'border-border2 focus-within:border-accent',
+      )}
+    >
+      {topSlot}
+      <div className="flex items-end gap-1.5">
+        {leftSlot}
+        <textarea
+          ref={ref}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit(); }
+          }}
+          rows={1}
+          autoFocus={autoFocus}
+          placeholder={placeholder}
+          className="max-h-[160px] min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[13px] leading-relaxed text-text outline-none placeholder:text-faint"
+        />
+        {rightSlot}
+        <button
+          type="button"
+          aria-label="Send"
+          onClick={onSubmit}
+          disabled={sendDisabled}
+          className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent text-accent-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+          data-tip="Send"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="2">
+            <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}
