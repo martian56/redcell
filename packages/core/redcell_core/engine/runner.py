@@ -21,13 +21,10 @@ from ..logs import get_logger
 from ..repositories import agents as agents_repo
 from ..repositories import chat as chat_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
-from ..repositories import events as events_repo
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
 from ..repositories import hosts as hosts_repo
 from ..repositories import ids
-from ..repositories import loot as loot_repo
-from ..repositories import memory as memory_repo
 from ..repositories import notifications as notifications_repo
 from ..repositories import provider_credentials as creds_repo
 from ..repositories import proxies as proxies_repo
@@ -47,6 +44,9 @@ from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .llm import LlmClient
 from .run import ReverseShellMixin
+from .run.context import _PROBE_TOOLS as _PROBE_TOOLS
+from .run.context import ContextMixin
+from .run.context import _parse_tool_probe as _parse_tool_probe
 from .run.coverage import CoverageMixin
 from .run.decisions import _BLOCK_ERROR_MARKERS as _BLOCK_ERROR_MARKERS
 from .run.decisions import _BLOCK_PREFIXES as _BLOCK_PREFIXES
@@ -70,7 +70,7 @@ from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
 from .run.support import safe_source as _safe_source
-from .run.support import summarize_progress
+from .run.support import summarize_progress as summarize_progress
 from .run.toolset import ToolsetMixin
 from .tools import EXECUTOR_TOOLS, ORCHESTRATOR_TOOLS
 
@@ -79,20 +79,6 @@ MAX_EXEC_STEPS = 10
 MAX_CONCURRENT_EXECUTORS = 3
 
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
-
-# Tools the executor reaches for most; it is told which of these are present so it
-# calls them directly instead of spending steps discovering gaps or reimplementing
-# them. Order is the order they are listed back to the model.
-_PROBE_TOOLS = (
-    "nmap", "masscan", "smbclient", "smbmap", "enum4linux", "enum4linux-ng",
-    "netexec", "rpcclient", "ldapsearch", "redis-cli", "nuclei", "ffuf",
-    "gobuster", "feroxbuster", "sqlmap", "nikto", "hydra", "wpscan", "ss",
-)
-
-
-def _parse_tool_probe(output: str, candidates: tuple[str, ...]) -> list[str]:
-    present = {line.strip() for line in output.splitlines() if line.strip()}
-    return [t for t in candidates if t in present]
 
 _DEDUPE_MIN_LEN = 400
 
@@ -124,7 +110,7 @@ class _State(TypedDict, total=False):
     pending: dict[str, Any] | None
 
 
-class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin):
+class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin, ContextMixin):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
         self.run_id = run_id
@@ -176,20 +162,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin,
 
     def _over_budget(self, total_tokens: int) -> bool:
         return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
-
-    async def _available_tools(self) -> str:
-        """Probe the execution environment once for the common tools and cache the
-        result, so executors are told what is installed instead of discovering it."""
-        if self._tool_catalog is not None:
-            return self._tool_catalog
-        self._tool_catalog = ""
-        try:
-            probe = "for t in " + " ".join(_PROBE_TOOLS) + "; do command -v \"$t\" >/dev/null 2>&1 && echo \"$t\"; done"
-            res = await self._exec(probe)
-            self._tool_catalog = ", ".join(_parse_tool_probe(res.output or "", _PROBE_TOOLS))
-        except Exception:
-            self._tool_catalog = ""
-        return self._tool_catalog
 
     async def run(self) -> None:
         await self._load()
@@ -379,110 +351,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin,
                                           "role": "root", "status": "running", "action": "planning", "calls": 0})
         return agent.id
 
-    # ---- engagement memory ----
-    async def _capture_engagement_memory(self) -> None:
-        async with session_scope() as s:
-            findings = await findings_repo.list_for_session(s, self.session_id)
-            hosts = await hosts_repo.list_for_session(s, self.session_id)
-            events = await events_repo.list_for_run(s, self.run_id, limit=100)
-
-        summary_parts = [f"Objective: {self.run_name}"]
-        summary_parts.append(f"Kind: {self.kind}")
-        summary_parts.append(f"Scope: {', '.join(self.scope)}")
-        if findings:
-            summary_parts.append(
-                f"Findings ({len(findings)}): "
-                + "; ".join(f"{f.title} ({f.severity})" for f in findings[:10])
-            )
-        if hosts:
-            techs: set[str] = set()
-            for h in hosts:
-                for t in h.tech or []:
-                    techs.add(str(t))
-            if techs:
-                summary_parts.append(f"Tech stack: {', '.join(list(techs)[:15])}")
-
-        tool_events = [e for e in events if e.type == "tool"]
-        if tool_events:
-            summary_parts.append(f"Tools used: {len(tool_events)} executions")
-
-        summary = "\n".join(summary_parts)
-
-        from .embeddings import embed_text
-
-        embedding = None
-        if self.llm:
-            embedding = await embed_text(summary, self.llm.cfg)
-
-        async with session_scope() as s:
-            await memory_repo.create_memory(s, {
-                "session_id": self.session_id,
-                "run_id": self.run_id,
-                "summary": summary,
-                "category": self.kind,
-                "tags": [f.severity for f in findings] if findings else [],
-                "embedding": embedding,
-            })
-
-    async def _retrieve_relevant_memories(self) -> str:
-        from .embeddings import embed_text
-
-        if not self.llm:
-            return ""
-
-        context = f"{self.run_name} {self.kind} {' '.join(self.scope)}"
-        embedding = await embed_text(context, self.llm.cfg)
-        if not embedding:
-            return ""
-
-        async with session_scope() as s:
-            memories = await memory_repo.search_similar(s, embedding, limit=3)
-            knowledge = await memory_repo.search_knowledge(s, embedding, limit=3)
-
-        if not memories and not knowledge:
-            return ""
-
-        parts = ["Relevant learnings from past engagements:"]
-        for m in memories:
-            parts.append(f"- {m.summary[:300]}")
-        if knowledge:
-            parts.append("Known techniques and patterns:")
-            for k in knowledge:
-                parts.append(f"- {k.content[:200]}")
-        return "\n".join(parts)
-
     # ---- LangGraph plan/act loop ----
-    async def _prior_progress(self) -> str | None:
-        async with session_scope() as s:
-            findings = await findings_repo.list_for_session(s, self.session_id)
-            hosts = await hosts_repo.list_for_session(s, self.session_id)
-            loot = await loot_repo.list_for_session(s, self.session_id)
-        return summarize_progress(findings, hosts, loot)
-
-    async def _delegate_context(self) -> str:
-        """Engagement state handed to each executor so it reuses known hosts and
-        credentials instead of rediscovering them, and sprays recovered creds."""
-        async with session_scope() as s:
-            findings = await findings_repo.list_for_session(s, self.session_id)
-            hosts = await hosts_repo.list_for_session(s, self.session_id)
-            loot = await loot_repo.list_for_session(s, self.session_id)
-        summary = summarize_progress(findings, hosts, loot)
-        if not summary:
-            return ""
-        creds = [x for x in loot if x.kind in ("credential", "hash", "token", "key") and x.value]
-        parts = ["Current engagement state (reuse these hosts, services, and credentials instead of "
-                 "rediscovering them):", summary]
-        if creds:
-            parts.append("Recovered credentials you can reuse directly:")
-            for x in creds[:20]:
-                src = f" (from {x.source})" if x.source else ""
-                parts.append(f"- {x.kind} {x.label}: {x.value}{src}")
-            if hosts:
-                parts.append("Credential reuse: try each recovered credential, hash, or token against the "
-                             "other known hosts and services (SSH, SMB, web logins, databases). Record any "
-                             "that work with record_loot and any resulting access with record_finding.")
-        return "\n".join(parts)
-
     async def _orchestrate(self) -> None:
         from langgraph.graph import END, StateGraph
 
