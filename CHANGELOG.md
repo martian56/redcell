@@ -3,6 +3,18 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.15.0] - 2026-12-18
+
+- Secret-scanning tool for code-review engagements, recording CWE-798 hits (#376)
+- Structured OSINT subdomain wrapper (subfinder) that feeds the attack surface (#382)
+- Nuclei template/tag selection per scan, with the firing template recorded (#377)
+- Ground finding CWE citations against the catalog in reports (#374)
+- Persist the run_command rationale as a thought event (#373)
+- Normalize loopback aliases and scheme when deduping findings (#372)
+- Optional structured JSON logging with an env-driven level (#375)
+- One-command dev bootstrap script and README screenshots (#381, #378)
+- Integration tests for the orchestrator plan/act loop (#379)
+
 ## [0.14.0] - 2026-12-18
 
 - Redesign the run chat as a Codex/Claude-style window with live orchestrator status, a context (+) menu, and a shared composer with the planner (#362, #366)
