@@ -29,7 +29,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       # browser automation (agent-driven + live VNC view)
       chromium xvfb x11vnc \
       # exploitation / creds
-      hydra john hashcat \
+      hydra john hashcat metasploit-framework \
       # wordlists
       seclists wordlists \
  && if [ "$FULL" = "1" ]; then apt-get install -y --no-install-recommends kali-linux-headless; fi \
