@@ -20,7 +20,7 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "react-markdown": "10.1.0",
-    "react-mosaic-component": "^6.1.1",
+    "react-mosaic-component": "^7.2.1",
     "react-router-dom": "^7.18.7",
     "remark-gfm": "4.0.1",
     "zustand": "^5.1.0"
