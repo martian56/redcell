@@ -11,13 +11,11 @@ import secrets
 from typing import Any, TypedDict
 
 from .. import steer
-from ..bus import Bus, chat_channel, control_channel, shell_channel
+from ..bus import Bus, shell_channel
 from ..capabilities import host_capabilities
 from ..config import settings
 from ..db import session_scope
-from ..logs import get_logger
 from ..repositories import agents as agents_repo
-from ..repositories import chat as chat_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
 from ..repositories import files as files_repo
 from ..repositories import findings as findings_repo
@@ -44,6 +42,7 @@ from .run.browser_mobile import BrowserMobileMixin
 from .run.context import _PROBE_TOOLS as _PROBE_TOOLS
 from .run.context import ContextMixin
 from .run.context import _parse_tool_probe as _parse_tool_probe
+from .run.control import ControlMixin
 from .run.coverage import CoverageMixin
 from .run.decisions import _BLOCK_ERROR_MARKERS as _BLOCK_ERROR_MARKERS
 from .run.decisions import _BLOCK_PREFIXES as _BLOCK_PREFIXES
@@ -87,7 +86,7 @@ class _State(TypedDict, total=False):
     pending: dict[str, Any] | None
 
 
-class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin, ContextMixin, BrowserMobileMixin, ExecutorMixin):
+class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin, CoverageMixin, GatingMixin, ContextMixin, BrowserMobileMixin, ExecutorMixin, ControlMixin):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
         self.run_id = run_id
@@ -504,55 +503,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin,
             return {"ok": True}
         return {"error": f"unknown tool {name}"}
 
-    # ---- operator interaction ----
-    async def _ask_operator(self, question: str, options: list[str] | None) -> str | None:
-        async with session_scope() as s:
-            msg = await chat_repo.create(s, self.run_id, "assistant", question, options)
-            payload = {"id": msg.id, "runId": self.run_id, "role": "assistant",
-                       "text": question, "options": options, "ts": msg.ts}
-        await self.bus.publish_json(chat_channel(self.run_id), payload)
-        await steer.set_awaiting(self.run_id, True)
-        try:
-            return await self._await_operator(timeout=600)
-        finally:
-            await steer.set_awaiting(self.run_id, False)
-
-    async def _await_operator(self, timeout: float) -> str | None:
-        async def wait() -> str | None:
-            async for payload in self.bus.subscribe(chat_channel(self.run_id)):
-                try:
-                    data = json.loads(payload)
-                except Exception:
-                    continue
-                if data.get("role") == "operator":
-                    return data.get("text")
-            return None
-
-        try:
-            return await asyncio.wait_for(wait(), timeout=timeout)
-        except TimeoutError:
-            await self._event("orchestrator", "steer", "operator did not answer; proceeding conservatively")
-            return None
-
-    async def _watch_control(self) -> None:
-        try:
-            async for raw in self.bus.subscribe(control_channel(self.run_id)):
-                try:
-                    msg = json.loads(raw)
-                except Exception:
-                    continue
-                action = msg.get("action")
-                if action in ("stop", "interrupt"):
-                    if action == "stop":
-                        self._stop_requested = True
-                    for task in list(self._cmd_tasks):
-                        if not task.done():
-                            task.cancel()
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            get_logger("engine.control").exception("control watch error for run %s", self.run_id)
-
     async def _stage_assessment_files(self) -> None:
         for bucket, key, name in self._assessment_meta:
             if not safe_filename(name):
@@ -679,22 +629,6 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin, DecisionMixin, RecordingMixin,
     @classmethod
     def _was_interrupted(cls, res) -> bool:
         return getattr(res, "exit_code", 0) == 130 and getattr(res, "output", "").startswith(cls._INTERRUPT_MARK)
-
-    async def _gate(self) -> None:
-        while True:
-            async with session_scope() as s:
-                run = await runs_repo.get(s, self.run_id)
-                status = run.status if run else "stopped"
-            if status != "paused":
-                return
-            await asyncio.sleep(0.5)
-
-    async def _stopped(self) -> bool:
-        if self._stop_requested or self._budget_exhausted:
-            return True
-        async with session_scope() as s:
-            run = await runs_repo.get(s, self.run_id)
-        return run is None or run.status == "stopped"
 
     async def _shell_exec(self, args: dict[str, Any], source: str = "orchestrator") -> dict[str, Any]:
         shell_id = str(args.get("shellId", "")).strip()
