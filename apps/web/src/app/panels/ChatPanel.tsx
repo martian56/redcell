@@ -408,19 +408,18 @@ export function ChatPanel() {
               aria-label="Send"
               onClick={() => void submit()}
               disabled={(!text.trim() && !files.length) || uploading}
-              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent text-accent-ink transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
+              className="flex h-8 w-8 flex-none items-center justify-center rounded-lg bg-accent text-accent-fg transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-30"
               data-tip={uploading ? 'Uploading...' : 'Send'}
             >
-              <Icon name="steer" size={15} />
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" className="h-4 w-4" strokeWidth="2">
+                <path d="M8 13V3M3.5 7.5L8 3l4.5 4.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
             </button>
           </div>
         </div>
-        <div className="mt-1.5 px-1 font-mono text-[10px] text-faint">
-          <span className="text-muted">Enter</span> to send
-          <span className="mx-1 text-border2">·</span>
-          <span className="text-muted">Shift+Enter</span> for a new line
-          {priority ? <span className="ml-1 text-orange-400">· priority</span> : null}
-        </div>
+        {priority ? (
+          <div className="mt-1.5 px-1 font-mono text-[10px] text-orange-400">priority</div>
+        ) : null}
         </div>
       </div>
     </div>
