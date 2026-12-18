@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useRunEvents } from '@/features/hooks';
 import { hhmmss } from '@/lib/format';
+import { cn } from '@/lib/cn';
 import { Empty } from '@/components/ui/primitives';
-import type { EventType } from '@redcell/api-client';
+import type { EventMsg, EventType } from '@redcell/api-client';
 
 const TAG: Record<EventType, { label: string; color: string }> = {
   tool: { label: 'TOOL', color: 'var(--color-low)' },
@@ -17,6 +19,37 @@ function tagFor(type: EventType) {
   return TAG[type] ?? { label: String(type).toUpperCase().slice(0, 5), color: 'var(--color-muted)' };
 }
 
+function FeedRow({ e }: { e: EventMsg }) {
+  const [open, setOpen] = useState(false);
+  const t = tagFor(e.type);
+  const isThought = e.type === 'thought';
+  const collapsible = isThought && e.text.length > 180;
+  return (
+    <div className="grid grid-cols-[58px_96px_1fr] items-baseline gap-3 border-b border-border px-3 py-1.5 text-xs hover:bg-panel2">
+      <span className="font-mono text-[11px] text-faint">{hhmmss(e.ts)}</span>
+      <span className="truncate font-mono text-[11px] text-muted">{e.source}</span>
+      <span
+        className={cn(
+          'text-text',
+          isThought && 'italic text-muted',
+          collapsible && 'cursor-pointer',
+          collapsible && !open && 'line-clamp-3',
+        )}
+        onClick={collapsible ? () => setOpen((o) => !o) : undefined}
+        title={collapsible ? (open ? 'Click to collapse' : 'Click to expand reasoning') : undefined}
+      >
+        <span
+          className="mr-2 rounded-[3px] px-1.5 py-0.5 font-mono text-[9px] font-bold not-italic"
+          style={{ color: t.color, backgroundColor: `color-mix(in srgb, ${t.color} 18%, transparent)` }}
+        >
+          {t.label}
+        </span>
+        {e.text}
+      </span>
+    </div>
+  );
+}
+
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
   const events = useRunEvents(runId, 80);
@@ -26,28 +59,9 @@ export function LiveFeedPanel() {
 
   return (
     <div className="h-full overflow-auto">
-      {events.map((e) => {
-        const t = tagFor(e.type);
-        const isThought = e.type === 'thought';
-        return (
-          <div
-            key={e.id}
-            className="grid grid-cols-[58px_96px_1fr] items-baseline gap-3 border-b border-border px-3 py-1.5 text-xs hover:bg-panel2"
-          >
-            <span className="font-mono text-[11px] text-faint">{hhmmss(e.ts)}</span>
-            <span className="truncate font-mono text-[11px] text-muted">{e.source}</span>
-            <span className="text-text">
-              <span
-                className="mr-2 rounded-[3px] px-1.5 py-0.5 font-mono text-[9px] font-bold"
-                style={{ color: t.color, backgroundColor: `color-mix(in srgb, ${t.color} 18%, transparent)` }}
-              >
-                {t.label}
-              </span>
-              <span className={isThought ? 'italic text-muted' : undefined}>{e.text}</span>
-            </span>
-          </div>
-        );
-      })}
+      {events.map((e) => (
+        <FeedRow key={e.id} e={e} />
+      ))}
     </div>
   );
 }
