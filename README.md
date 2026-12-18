@@ -169,21 +169,28 @@ They run as a separate compose project (`redcell-targets`), so starting, stoppin
 
 ## Deploy (self-host)
 
-Run REDCELL on a server with the published images behind a Caddy reverse proxy, so the web app and API share one origin (no CORS) and HTTPS is handled for you. On a fresh server:
+Run REDCELL on a server with the published images behind a Caddy reverse proxy, so the web app and API share one origin (no CORS) and HTTPS is handled for you. On a fresh Linux server, one command does it:
 
 ```bash
-git clone https://github.com/martian56/redcell.git
-cd redcell
-./deploy.sh
+curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash
 ```
 
-The script installs Docker if it is missing, then asks how REDCELL will be reached:
+It downloads REDCELL into `~/redcell`, installs git and Docker if they are missing, then asks how REDCELL will be reached:
 
 1. **This server directly, no domain** - plain HTTP on the server IP. Good for a quick trial or a private network.
 2. **A domain pointed straight at this server** - Caddy provisions a Let's Encrypt certificate automatically (point an A or AAAA record at the server first) and serves `https://your-domain`.
 3. **A domain behind Cloudflare, Coolify, or another proxy or CDN** - the proxy provides the public HTTPS certificate and forwards to this server. The origin serves both plain HTTP (:80) and a self-signed HTTPS (:443), so it works with a proxy that connects over HTTP or one that accepts the origin's certificate (for Cloudflare, SSL mode Full; Full (strict) needs a Cloudflare Origin Certificate).
 
-It writes your answers to `.env`, pulls the images, and starts the stack. Read the generated admin password with `docker compose logs init-secrets`, then sign in as `admin` and change it. To change how it is reached later, just re-run `./deploy.sh` and pick a different option.
+It writes your answers to `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. Sign in as `admin` and change it. To change how it is reached later, run `./deploy.sh` in `~/redcell` and pick a different option. Running the one-liner again updates the copy and redeploys.
+
+To skip the questions, for example from a provisioning script, give the answers up front:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh \
+  | REDCELL_DEPLOY_MODE=domain REDCELL_DOMAIN=redcell.example.com REDCELL_INSTALL_DOCKER=1 bash
+```
+
+`REDCELL_DEPLOY_MODE` is `ip`, `domain` or `proxy`. The `ip` mode also needs `REDCELL_ACCEPT_HTTP=1`, because it serves plain HTTP. `REDCELL_DIR` changes where the copy lives. If you would rather read the script first, clone the repository and run `./deploy.sh` yourself; it is the same thing.
 
 Only ports 80 and 443 are published; Postgres, Redis, SeaweedFS, the API, and the web app stay on the internal network. Stored files are streamed through the API, so object storage is never exposed. See [docs/DEPLOY.md](docs/DEPLOY.md) for the details of each mode.
 
@@ -211,7 +218,8 @@ docker/                Kali execution image, web/api images, Caddy config
 docker-compose.yml           full stack behind a Caddy reverse proxy (self-host)
 docker-compose.dev.yml       contributor stack (infra, api, worker, web)
 docker-compose.targets.yml   local vulnerable targets
-deploy.sh                    interactive self-host deploy
+install.sh                   one-line installer for a server (fetches the repo, runs deploy.sh)
+deploy.sh                    self-host deploy, interactive or answered through the environment
 ```
 
 ## Documentation
