@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
 import type { Session } from '@redcell/api-client';
@@ -304,11 +304,15 @@ export function DashboardShell() {
         </header>
         {consoleId ? (
           <div className="console-body">
-            <Outlet />
+            <Suspense fallback={<div className="route-loading" />}>
+              <Outlet />
+            </Suspense>
           </div>
         ) : (
           <PullToRefresh className="body-normal">
-            <Outlet />
+            <Suspense fallback={<div className="route-loading" />}>
+              <Outlet />
+            </Suspense>
           </PullToRefresh>
         )}
         </section>

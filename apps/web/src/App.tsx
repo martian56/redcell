@@ -1,22 +1,24 @@
+import { lazy } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthGate } from '@/app/AuthGate';
 import { DashboardShell } from '@/app/DashboardShell';
-import { ConsolePage } from '@/app/ConsolePage';
-import { OverviewPage } from '@/app/pages/OverviewPage';
-import { SessionsPage } from '@/app/pages/SessionsPage';
-import { NewSessionPage } from '@/app/pages/NewSessionPage';
-import { FindingsPage } from '@/app/pages/FindingsPage';
-import { ReportsPage } from '@/app/pages/ReportsPage';
-import { ServersPage } from '@/app/pages/ServersPage';
-import { ServerDetailPage } from '@/app/pages/ServerDetailPage';
-import { ProxiesPage } from '@/app/pages/ProxiesPage';
-import { ProxyDetailPage } from '@/app/pages/ProxyDetailPage';
-import { SettingsPage } from '@/app/pages/SettingsPage';
-import { NotificationsPage } from '@/app/pages/NotificationsPage';
-import { KnowledgePage } from '@/app/pages/KnowledgePage';
 import { Toaster } from '@/components/ui/toast';
 import { LiveNotifier } from '@/app/LiveNotifier';
 import { TooltipLayer } from '@/components/ui/Tooltip';
+
+const ConsolePage = lazy(() => import('@/app/ConsolePage').then((m) => ({ default: m.ConsolePage })));
+const OverviewPage = lazy(() => import('@/app/pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
+const SessionsPage = lazy(() => import('@/app/pages/SessionsPage').then((m) => ({ default: m.SessionsPage })));
+const NewSessionPage = lazy(() => import('@/app/pages/NewSessionPage').then((m) => ({ default: m.NewSessionPage })));
+const FindingsPage = lazy(() => import('@/app/pages/FindingsPage').then((m) => ({ default: m.FindingsPage })));
+const ReportsPage = lazy(() => import('@/app/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
+const ServersPage = lazy(() => import('@/app/pages/ServersPage').then((m) => ({ default: m.ServersPage })));
+const ServerDetailPage = lazy(() => import('@/app/pages/ServerDetailPage').then((m) => ({ default: m.ServerDetailPage })));
+const ProxiesPage = lazy(() => import('@/app/pages/ProxiesPage').then((m) => ({ default: m.ProxiesPage })));
+const ProxyDetailPage = lazy(() => import('@/app/pages/ProxyDetailPage').then((m) => ({ default: m.ProxyDetailPage })));
+const SettingsPage = lazy(() => import('@/app/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const NotificationsPage = lazy(() => import('@/app/pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
+const KnowledgePage = lazy(() => import('@/app/pages/KnowledgePage').then((m) => ({ default: m.KnowledgePage })));
 
 export function App() {
   return (
