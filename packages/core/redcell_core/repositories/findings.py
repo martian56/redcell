@@ -99,6 +99,25 @@ async def find_open_duplicate(s: AsyncSession, session_id: str, location: str, c
     return None
 
 
+MAX_REFERENCES = 10
+
+
+def normalize_references(value) -> list[str]:
+    """Coerce a string or list of references into a deduped list of non-empty strings."""
+    if isinstance(value, str):
+        items = [value]
+    elif isinstance(value, (list, tuple)):
+        items = list(value)
+    else:
+        items = []
+    out: list[str] = []
+    for item in items:
+        ref = str(item).strip() if item is not None else ""
+        if ref and ref not in out:
+            out.append(ref)
+    return out[:MAX_REFERENCES]
+
+
 async def create(s: AsyncSession, data: dict) -> Finding:
     from ..cwe import normalize_cwe_id
 
@@ -110,6 +129,10 @@ async def create(s: AsyncSession, data: dict) -> Finding:
                 normalized = normalize_cwe_id(v)
                 # Store normalized form if parseable, its string form otherwise
                 processed_data[k] = normalized if normalized else str(v)
+            elif k == "references":
+                processed_data[k] = normalize_references(v)
+            elif k == "cvss_vector":
+                processed_data[k] = (str(v).strip() or None) if v else None
             else:
                 processed_data[k] = v
 

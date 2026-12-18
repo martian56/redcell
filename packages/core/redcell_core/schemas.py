@@ -169,7 +169,9 @@ class Finding(Camel):
     title: str
     severity: str
     cvss: float = 0.0
+    cvss_vector: str | None = None
     cwe: str | None = None
+    references: list[str] = []
     location: str = ""
     status: str = "candidate"
     evidence_request: str | None = None

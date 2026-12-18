@@ -56,7 +56,7 @@ def _finding_brief(f) -> dict:
     tail = ((f.evidence_response or f.evidence_request or "") or "")[:400]
     return {
         "id": f.id, "title": f.title, "severity": f.severity, "cvss": f.cvss,
-        "cwe": f.cwe, "location": f.location, "status": f.status,
+        "cvss_vector": getattr(f, "cvss_vector", None), "cwe": f.cwe, "location": f.location, "status": f.status,
         "existing_remediation": (f.remediation or "")[:400], "evidence": tail,
     }
 

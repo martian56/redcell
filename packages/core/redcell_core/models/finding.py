@@ -1,4 +1,5 @@
-from sqlalchemy import Float, String, Text
+from sqlalchemy import Float, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -13,6 +14,8 @@ class Finding(Base):
     severity: Mapped[str] = mapped_column(String)
     cvss: Mapped[float] = mapped_column(Float, default=0.0)
     cwe: Mapped[str | None] = mapped_column(String, nullable=True)
+    cvss_vector: Mapped[str | None] = mapped_column(String, nullable=True)
+    references: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     location: Mapped[str] = mapped_column(String, default="")
     status: Mapped[str] = mapped_column(String, default="candidate")
     evidence_request: Mapped[str | None] = mapped_column(Text, nullable=True)

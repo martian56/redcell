@@ -29,6 +29,11 @@ from .narrative import write_narrative
 from .pdf import build_pdf
 from .sarif import build_sarif
 
+JSON_SCHEMA_VERSION = 1
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+MAX_EVIDENCE_IMAGES = 3
+MAX_EVIDENCE_IMAGE_BYTES = 8 * 1024 * 1024
+
 _CT = {"pdf": "application/pdf", "json": "application/json", "sarif": "application/sarif+json"}
 _EXT = {"pdf": "pdf", "json": "json", "sarif": "sarif.json"}
 
@@ -59,11 +64,66 @@ def _findings_json(findings) -> list:
     for f in findings:
         out.append({
             "id": f.id, "title": f.title, "severity": f.severity, "cvss": f.cvss,
+            "cvssVector": getattr(f, "cvss_vector", None),
+            "references": list(getattr(f, "references", None) or []),
             **_finding_citation(f.cwe),
             "location": f.location, "status": f.status, "remediation": f.remediation,
             "evidenceRequest": f.evidence_request, "evidenceResponse": f.evidence_response,
         })
     return out
+
+
+def _finding_counts(findings) -> dict:
+    by_severity = dict.fromkeys(SEVERITIES, 0)
+    by_status: dict[str, int] = {}
+    for f in findings:
+        by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
+        by_status[f.status] = by_status.get(f.status, 0) + 1
+    return {"bySeverity": by_severity, "byStatus": by_status}
+
+
+def build_json_export(*, report_ref, title, kind, generated_at, session, findings, hosts, loot,
+                      intel_entities, narrative) -> dict:
+    return {
+        "schemaVersion": JSON_SCHEMA_VERSION,
+        "reportId": report_ref, "title": title, "kind": kind, "generatedAt": generated_at,
+        "client": session.client, "engagement": session.name,
+        "scope": session.scope or [], "targets": session.targets or [],
+        "counts": {"findings": len(findings), "hosts": len(hosts), "loot": len(loot),
+                   "intel": len(intel_entities), **_finding_counts(findings)},
+        "narrative": narrative, "findings": _findings_json(findings),
+        "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts],
+        "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot],
+        "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
+                  for e in intel_entities],
+    }
+
+
+def select_evidence_images(files) -> list:
+    """Image files bound to a finding that are small enough to embed, newest first, capped."""
+    out = []
+    for f in files:
+        if not (f.content_type or "").lower().startswith("image/"):
+            continue
+        if (f.size or 0) > MAX_EVIDENCE_IMAGE_BYTES:
+            continue
+        out.append(f)
+        if len(out) >= MAX_EVIDENCE_IMAGES:
+            break
+    return out
+
+
+async def _load_evidence_images(image_files: dict) -> dict:
+    images: dict[str, list] = {}
+    for finding_id, files in image_files.items():
+        for f in files:
+            try:
+                data = await storage.get_bytes(f.bucket, f.object_key)
+            except Exception:
+                continue
+            if data and len(data) <= MAX_EVIDENCE_IMAGE_BYTES:
+                images.setdefault(finding_id, []).append((f.filename, data))
+    return images
 
 
 async def generate_report(report_id: str) -> None:
@@ -76,8 +136,11 @@ async def generate_report(report_id: str) -> None:
             session = await sessions_repo.get(s, report.session_id)
             findings = select_report_findings(await findings_repo.list_for_session(s, report.session_id))
             evidence_map = {}
+            image_files = {}
             for f in findings:
                 evidence_map[f.id] = await proxy_repo.for_finding(s, f.id)
+                image_files[f.id] = select_evidence_images(
+                    await files_repo.list_for_finding(s, report.session_id, f.id))
             hosts = await hosts_repo.list_for_session(s, report.session_id)
             loot = await loot_repo.list_for_session(s, report.session_id)
             intel_entities, _ = await intel_repo.list_for_session(s, report.session_id)
@@ -102,6 +165,7 @@ async def generate_report(report_id: str) -> None:
                                         reasoning_effort=base.reasoning_effort))
 
         narrative = await write_narrative(llm, session, findings, hosts, loot)
+        evidence_images = await _load_evidence_images(image_files) if "pdf" in formats else {}
         generated_at = ids.now_iso()
         report_ref = "RC-" + report_id.replace("rep-", "")[:8].upper()
 
@@ -114,21 +178,15 @@ async def generate_report(report_id: str) -> None:
                     "report_id": report_ref, "generated_at": generated_at, "session": session,
                     "findings": findings, "hosts": hosts, "loot": loot, "narrative": narrative,
                     "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
+                    "evidence_images": evidence_images,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":
-                data = json.dumps({
-                    "reportId": report_ref, "title": title, "kind": kind, "generatedAt": generated_at,
-                    "client": session.client, "engagement": session.name,
-                    "scope": session.scope or [], "targets": session.targets or [],
-                    "counts": {"findings": len(findings), "hosts": len(hosts), "loot": len(loot),
-                               "intel": len(intel_entities)},
-                    "narrative": narrative, "findings": _findings_json(findings),
-                    "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts],
-                    "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot],
-                    "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
-                              for e in intel_entities],
-                }, indent=2).encode()
+                data = json.dumps(build_json_export(
+                    report_ref=report_ref, title=title, kind=kind, generated_at=generated_at,
+                    session=session, findings=findings, hosts=hosts, loot=loot,
+                    intel_entities=intel_entities, narrative=narrative,
+                ), indent=2).encode()
             elif fmt == "sarif":
                 data = json.dumps(build_sarif(findings), indent=2).encode()
             else:
