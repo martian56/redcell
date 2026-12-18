@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Finding
@@ -64,6 +64,14 @@ async def list_for_session(
 
 async def get(s: AsyncSession, fid: str) -> Finding | None:
     return await s.get(Finding, fid)
+
+
+async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
+    if not run_ids:
+        return {}
+    stmt = (select(Finding.run_id, func.count())
+            .where(Finding.run_id.in_(run_ids)).group_by(Finding.run_id))
+    return {rid: int(n) for rid, n in (await s.execute(stmt)).all()}
 
 
 _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}

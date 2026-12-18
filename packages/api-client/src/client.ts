@@ -147,6 +147,7 @@ export interface ApiClient {
     create(input: CreateSessionInput): Promise<Session>;
     update(id: string, input: UpdateSessionInput): Promise<Session>;
     remove(id: string): Promise<void>;
+    setActiveRun(id: string, runId: string): Promise<Session>;
   };
   sessionServers: {
     list(sessionId: string): Promise<SessionServer[]>;
@@ -250,6 +251,7 @@ export interface ApiClient {
   };
   chat: {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
+    sessionHistory(sessionId: string, params?: ListQuery): Promise<ChatMessage[]>;
     send(runId: string, text: string, opts?: { attachments?: ChatAttachment[]; priority?: boolean }): Promise<ChatMessage>;
     subscribe(runId: string, cb: (m: ChatMessage) => void): Unsubscribe;
   };

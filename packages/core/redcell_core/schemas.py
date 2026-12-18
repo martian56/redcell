@@ -131,6 +131,12 @@ class Run(Camel):
     model: str
     provider: str | None = None
     budget_tokens: int | None = None
+    finding_count: int = 0
+    message_count: int = 0
+
+
+class SetActiveRunInput(Camel):
+    run_id: str
 
 
 class CreateRunInput(Camel):

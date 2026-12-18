@@ -134,6 +134,8 @@ export interface Run {
   costUsd: number;
   model: string;
   budgetTokens?: number;
+  findingCount?: number;
+  messageCount?: number;
 }
 
 export interface Agent {
