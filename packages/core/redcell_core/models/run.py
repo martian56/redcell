@@ -1,4 +1,5 @@
-from sqlalchemy import BigInteger, Float, Integer, String, Text
+from sqlalchemy import BigInteger, Float, Integer, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -19,3 +20,4 @@ class Run(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     model: Mapped[str] = mapped_column(String)
     budget_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    plan: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))

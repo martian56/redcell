@@ -19,6 +19,15 @@ OPERATOR_COMMS = (
     "Use ask_operator only when you cannot continue without a decision."
 )
 
+TASK_PLAN = (
+    "Keep a task plan with update_plan. Write it before your first delegation: a short list of "
+    "concrete tasks toward the objective. Keep it current as you work: mark a task in_progress when "
+    "you start it and done when it is finished, and add new tasks as leads appear. If a task stops "
+    "making sense, mark it dropped with a note saying why. The operator sees this plan, and the "
+    "next run in this session starts from it. Every call replaces the whole list, so send all tasks "
+    "each time. Before finish, every task should be done or dropped."
+)
+
 TRADECRAFT = (
     "Operate like a real red teamer, not a scan pipeline. Automated tools are a starting "
     "point, not the work: form a hypothesis about where the objective is reachable, pick the "

@@ -31,6 +31,12 @@ async def list_for_session(s: AsyncSession, session_id: str, *, role: str | None
     return list((await s.scalars(stmt)).all())
 
 
+async def last_for_run(s: AsyncSession, run_id: str, role: str) -> ChatMessage | None:
+    stmt = (select(ChatMessage).where(ChatMessage.run_id == run_id, ChatMessage.role == role)
+            .order_by(ChatMessage.ts.desc(), ChatMessage.id.desc()).limit(1))
+    return (await s.scalars(stmt)).first()
+
+
 async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
     if not run_ids:
         return {}

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import OPERATOR_COMMS, PLAIN_TEXT, TRADECRAFT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, TRADECRAFT, OrchestratorContext
 
 
 def network_orchestrator(ctx: OrchestratorContext) -> str:
@@ -60,6 +60,7 @@ def network_orchestrator(ctx: OrchestratorContext) -> str:
         "Keep the operator's phase indicator current with set_phase as the engagement moves from "
         "Reconnaissance to Exploitation, Post-Exploitation, and Reporting (it only moves forward).\n\n"
         + OPERATOR_COMMS + "\n"
+        + TASK_PLAN + "\n"
         "Call finish when the objective is met or no safe progress remains.\n\n"
         + PLAIN_TEXT
     )

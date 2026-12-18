@@ -90,5 +90,25 @@ async def set_meters(s: AsyncSession, rid: str, tokens_delta: int, cost_delta: f
     return int(row[0]) if row and row[0] is not None else 0
 
 
+async def set_plan(s: AsyncSession, rid: str, tasks: list[dict]) -> Run | None:
+    row = await s.get(Run, rid)
+    if row:
+        row.plan = [dict(t) for t in tasks]
+        await s.flush()
+    return row
+
+
+async def previous_in_session(s: AsyncSession, rid: str) -> Run | None:
+    current = await s.get(Run, rid)
+    if current is None:
+        return None
+    stmt = (select(Run)
+            .where(Run.session_id == current.session_id, Run.id != rid,
+                   Run.started_at <= current.started_at)
+            .order_by(Run.started_at.desc(), Run.id.desc())
+            .limit(1))
+    return (await s.scalars(stmt)).first()
+
+
 async def list_by_status(s: AsyncSession, status: str) -> list[Run]:
     return list((await s.scalars(select(Run).where(Run.status == status))).all())
