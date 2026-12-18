@@ -295,8 +295,31 @@ ORCHESTRATOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "run_facts",
+            "description": "Return REDCELL's own record for this run: the engagement mode in effect, reverse shells caught (count and when), listeners open, executors still running, findings recorded by severity, and actions blocked by the engagement mode. Call it before you tell the operator whether something did or did not happen, and answer from it rather than from memory.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "request_mode_change",
+            "description": "Ask the operator to raise this run's engagement mode (read_only, then no_exploit, then full) when a blocked action is truly needed. It asks the operator in chat and waits; the mode changes only if the operator approves. Give the mode you need and a concrete reason.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "enum": ["no_exploit", "full"], "description": "The mode you need."},
+                    "reason": {"type": "string", "description": "What you need to do and why it is worth crossing the current limit."},
+                },
+                "required": ["mode", "reason"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "finish",
-            "description": "Conclude the run with a short summary of what was achieved.",
+            "description": "Conclude the run with a short summary of what was achieved. The summary is posted to the operator's chat as your closing message.",
             "parameters": {
                 "type": "object",
                 "properties": {"summary": {"type": "string"}},

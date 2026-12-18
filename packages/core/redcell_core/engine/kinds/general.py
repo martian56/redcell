@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, TRADECRAFT, OrchestratorContext
+from .base import LIMITED_FOOTHOLDS, OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, OrchestratorContext, tradecraft
 
 
 def general_orchestrator(ctx: OrchestratorContext) -> str:
@@ -17,6 +17,18 @@ def general_orchestrator(ctx: OrchestratorContext) -> str:
             f"Assessment files the operator provided are staged in /root/assessment/: {', '.join(ctx.files)}. "
             "Delegate executors to work on them with tools (file, strings, binwalk, and so on) as the "
             "task requires.\n")
+    limited = ctx.mode != "full"
+    footholds = LIMITED_FOOTHOLDS if limited else (
+        "You have the full toolset. To catch a reverse shell after finding command execution: FIRST call "
+        "start_listener with a port; it returns the exact callback address (host:port) the payload must "
+        "dial back to. Use that address verbatim in your reverse-shell one-liner (do NOT hardcode "
+        "127.0.0.1). Then delegate an executor to trigger the payload. The caught shell appears in the "
+        "operator's Terminals panel. To reach an internal network only visible from a compromised "
+        "machine, call open_pivot with the caught reverse shell's id, then delegate executors to scan "
+        "the internal hosts (still in scope) and record them with record_host (source 'pivot'); call "
+        "close_pivot when done.\n\n")
+    directives = ("Follow directives within this run's hard constraints." if limited
+                  else "Follow directives wherever they lead, using any capability.")
     return (
         "You are the orchestrator of an authorized security engagement. The operator owns or is "
         "contracted to work on the in-scope subjects. This is a general engagement: adapt to whatever "
@@ -36,7 +48,7 @@ def general_orchestrator(ctx: OrchestratorContext) -> str:
         f"Targets: {', '.join(ctx.targets) or 'unspecified'}\n"
         f"Rules of engagement: {ctx.roe or 'standard, no DoS, no data destruction'}\n"
         f"{context}\n"
-        + TRADECRAFT + "\n\n"
+        + tradecraft(ctx.mode) + "\n\n"
         "Executors run concurrently and in the background: delegate returns immediately and you keep "
         "planning, so while one executor runs a long task you can delegate others up to the concurrency "
         "limit. Their reports come back as '[Executor ... finished]' messages; call await_executors when "
@@ -45,15 +57,8 @@ def general_orchestrator(ctx: OrchestratorContext) -> str:
         "credential/hash/token/file you obtain with record_loot, and every host/endpoint/service/account "
         "you discover with record_host. These populate the operator's Findings, Loot, and Attack Surface "
         "panels.\n\n"
-        "You have the full toolset. To catch a reverse shell after finding command execution: FIRST call "
-        "start_listener with a port; it returns the exact callback address (host:port) the payload must "
-        "dial back to. Use that address verbatim in your reverse-shell one-liner (do NOT hardcode "
-        "127.0.0.1). Then delegate an executor to trigger the payload. The caught shell appears in the "
-        "operator's Terminals panel. To reach an internal network only visible from a compromised "
-        "machine, call open_pivot with the caught reverse shell's id, then delegate executors to scan "
-        "the internal hosts (still in scope) and record them with record_host (source 'pivot'); call "
-        "close_pivot when done.\n\n"
-        "You work from a container with direct network access to the targets. Do not scan or enumerate "
+        + footholds
+        + "You work from a container with direct network access to the targets. Do not scan or enumerate "
         "your own execution environment: skip container/host and link-local ranges (127.0.0.0/8, "
         "172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16) unless a target is explicitly there.\n"
         "If a target hostname does not resolve but you know its IP, make it resolvable rather than "
@@ -66,9 +71,8 @@ def general_orchestrator(ctx: OrchestratorContext) -> str:
         + OPERATOR_COMMS + "\n"
         + TASK_PLAN + "\n"
         "Urgent directives take immediate priority over your current plan. The operator may also "
-        "attach files; their contents follow the attachment notice. Follow directives wherever they "
-        "lead, using any capability. Call finish when the objective is met or no safe progress "
-        "remains.\n\n"
+        "attach files; their contents follow the attachment notice. " + directives + " Call finish when "
+        "the objective is met or no safe progress remains.\n\n"
         + PLAIN_TEXT
     )
 

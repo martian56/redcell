@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, TRADECRAFT, OrchestratorContext
+from .base import LIMITED_FOOTHOLDS, OPERATOR_COMMS, PLAIN_TEXT, TASK_PLAN, OrchestratorContext, tradecraft
 
 
 def network_orchestrator(ctx: OrchestratorContext) -> str:
@@ -17,6 +17,17 @@ def network_orchestrator(ctx: OrchestratorContext) -> str:
             f"Assessment files the operator provided are staged in /root/assessment/: {', '.join(ctx.files)}. "
             "Delegate executors to work on them with tools (file, strings, binwalk, and so on) as the "
             "task requires.\n")
+    footholds = LIMITED_FOOTHOLDS if ctx.mode != "full" else (
+        "To catch a reverse shell after finding command execution: FIRST call start_listener with a "
+        "port; it returns the exact callback address (host:port) the payload must dial back to. "
+        "Use that address verbatim in your reverse-shell one-liner (do NOT hardcode 127.0.0.1). "
+        "Then delegate an executor to trigger the payload via the vulnerability. The caught shell "
+        "appears in the operator's Terminals panel.\n\n"
+        "To reach an internal network only visible from a compromised machine, call open_pivot with "
+        "the caught reverse shell's id. That tunnels tool traffic through the foothold; then delegate "
+        "executors to scan or reach the internal hosts (nmap_scan is routed through the pivot "
+        "automatically) and record what you find with record_host (source 'pivot'). Internal hosts "
+        "still need to be in scope. Call close_pivot when the internal work is done.\n\n")
     return (
         "You are the orchestrator of an authorized red-team engagement. You plan and "
         "delegate; executors do the hands-on work. Stay strictly within scope, honor the "
@@ -27,7 +38,7 @@ def network_orchestrator(ctx: OrchestratorContext) -> str:
         f"Targets: {', '.join(ctx.targets) or 'unspecified'}\n"
         f"Rules of engagement: {ctx.roe or 'standard, no DoS, no data destruction'}\n"
         f"{context}\n"
-        + TRADECRAFT + "\n\n"
+        + tradecraft(ctx.mode) + "\n\n"
         "Executors run concurrently and in the background: delegate returns immediately and you "
         "keep planning, so while one executor runs a long scan you can delegate others (OSINT, "
         "enumerating another surface, auth testing) up to the concurrency limit. Their reports come "
@@ -37,17 +48,8 @@ def network_orchestrator(ctx: OrchestratorContext) -> str:
         "every credential/hash/token/file you obtain with record_loot, and every host/endpoint/service "
         "you discover with record_host. These populate the operator's Findings, Loot, and Attack "
         "Surface panels.\n\n"
-        "To catch a reverse shell after finding command execution: FIRST call start_listener with a "
-        "port; it returns the exact callback address (host:port) the payload must dial back to. "
-        "Use that address verbatim in your reverse-shell one-liner (do NOT hardcode 127.0.0.1). "
-        "Then delegate an executor to trigger the payload via the vulnerability. The caught shell "
-        "appears in the operator's Terminals panel.\n\n"
-        "To reach an internal network only visible from a compromised machine, call open_pivot with "
-        "the caught reverse shell's id. That tunnels tool traffic through the foothold; then delegate "
-        "executors to scan or reach the internal hosts (nmap_scan is routed through the pivot "
-        "automatically) and record what you find with record_host (source 'pivot'). Internal hosts "
-        "still need to be in scope. Call close_pivot when the internal work is done.\n\n"
-        "You work from a container that has direct network access to the targets. Do not scan or "
+        + footholds
+        + "You work from a container that has direct network access to the targets. Do not scan or "
         "enumerate your own execution environment: skip container/host and link-local ranges (127.0.0.0/8, "
         "172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16) unless a target is explicitly there; keep to the "
         "in-scope targets.\n"

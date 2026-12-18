@@ -8,6 +8,7 @@ from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...repositories import loot as loot_repo
 from ...repositories import memory as memory_repo
+from ..engagement import FULL, is_restricted
 from .support import summarize_progress
 
 # Order is the order they are listed back to the model.
@@ -127,6 +128,14 @@ class ContextMixin:
         if not summary:
             return ""
         creds = [x for x in loot if x.kind in ("credential", "hash", "token", "key") and x.value]
+        if is_restricted(getattr(self, "_engagement_mode", FULL)):
+            parts = ["Current engagement state (reuse these hosts and services instead of rediscovering "
+                     "them):", summary]
+            if creds:
+                parts.append(f"{len(creds)} recovered credential(s) are on record. The engagement mode "
+                             f"({self._engagement_mode}) does not allow using them to log in, cracking them, "
+                             "or trying them against other hosts.")
+            return "\n".join(parts)
         parts = ["Current engagement state (reuse these hosts, services, and credentials instead of "
                  "rediscovering them):", summary]
         if creds:

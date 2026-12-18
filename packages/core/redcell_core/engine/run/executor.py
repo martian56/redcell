@@ -131,7 +131,8 @@ class ExecutorMixin:
         budget = _clamp_exec_steps(max_steps)
         chosen, unknown = self._select_playbooks(objective, skills)
         assigned = self._assign_executor_llm()
-        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen, assigned))
+        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen, assigned),
+                                   name=f"executor:{agent_name}")
         self._executor_tasks.add(task)
         task.add_done_callback(self._executor_tasks.discard)
         out: dict[str, Any] = {"launched": agent_name, "objective": objective, "max_steps": budget,
@@ -194,23 +195,8 @@ class ExecutorMixin:
             out["note"] = "no executor reports pending"
         return out
 
-    async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
-                        skills: list | None = None) -> dict[str, Any]:
-        parent_decision = _current_decision.get()
-        async with session_scope() as s:
-            agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
-                                              "status": "running", "parent_id": self.orch_id,
-                                              "action": objective[:80], "calls": 0})
-            await agents_repo.add_edge(s, self.run_id, self.orch_id, agent.id)
-            shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "tool",
-                                                 "label": agent_name, "status": "running", "pty": False})
-            agent_id, shell_id = agent.id, shell.id
-        await self._event(agent_name, "steer", f"delegated: {objective}")
-        assigned = _executor_llm.get()
-        if assigned is not None:
-            await self._event(agent_name, "steer",
-                              f"model rotation: using {assigned.cfg.provider}/{assigned.cfg.model}")
-
+    async def _executor_preamble(self, agent_name: str, objective: str,
+                                 skills: list | None) -> list[dict[str, Any]]:
         exec_system = self._kindspec.executor_system(agent_name, objective)
         messages = [
             {"role": "system", "content": exec_system},
@@ -234,9 +220,32 @@ class ExecutorMixin:
                 messages.append({"role": "system", "content": playbooks})
                 await self._event(agent_name, "steer",
                                   "loaded playbooks: " + ", ".join(s.name for s in skills))
+        constraints = self._engagement_constraints("executor")
+        if constraints:
+            messages.append({"role": "system", "content": constraints})
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
             "(do not wait for the final report). Then call report with a concise summary. Start.")})
+        return messages
+
+    async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
+                        skills: list | None = None) -> dict[str, Any]:
+        parent_decision = _current_decision.get()
+        async with session_scope() as s:
+            agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
+                                              "status": "running", "parent_id": self.orch_id,
+                                              "action": objective[:80], "calls": 0})
+            await agents_repo.add_edge(s, self.run_id, self.orch_id, agent.id)
+            shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "tool",
+                                                 "label": agent_name, "status": "running", "pty": False})
+            agent_id, shell_id = agent.id, shell.id
+        await self._event(agent_name, "steer", f"delegated: {objective}")
+        assigned = _executor_llm.get()
+        if assigned is not None:
+            await self._event(agent_name, "steer",
+                              f"model rotation: using {assigned.cfg.provider}/{assigned.cfg.model}")
+
+        messages = await self._executor_preamble(agent_name, objective, skills)
         report: dict[str, Any] = {}
         outputs: list[str] = []
         findings_here: list[str] = []
@@ -281,6 +290,11 @@ class ExecutorMixin:
                             await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
                             messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                              "content": "blocked: the scope guardrail refused a destructive command"})
+                            continue
+                        if (why := scope.engagement_block(cmd, self._engagement_mode)):
+                            command_records.append((cmd, "blocked"))
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": await self._engagement_refuse(agent_name, cmd, why)})
                             continue
                         if (blk := await self._command_scope_block(cmd)):
                             command_records.append((cmd, "blocked"))
@@ -337,6 +351,13 @@ class ExecutorMixin:
                             await self._capture_traffic("browser_open", cargs, res)
                     elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run",
                                    "scan_secrets", "osint_subdomains"):
+                        if cname == "msf_run" and (
+                                why := scope.engagement_block_msf(str(cargs.get("module", "")),
+                                                                  self._engagement_mode)):
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": await self._engagement_refuse(
+                                                 agent_name, str(cargs.get("module", "")), why)})
+                            continue
                         calls += 1
                         label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
                                     or cargs.get("module") or cargs.get("path") or cargs.get("domain") or "")[:60]
@@ -358,6 +379,11 @@ class ExecutorMixin:
                                 await self._record_coverage_for_url(cname, target)
                         await self._capture_traffic(cname, cargs, res)
                     elif cname == "shell_exec":
+                        if (refused := await self._foothold_block(cname, agent_name, "executor")):
+                            command_records.append((str(cargs.get("command", "")), "blocked"))
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": refused})
+                            continue
                         calls += 1
                         async with session_scope() as s:
                             await agents_repo.update(s, agent_id, action=f"shell {str(cargs.get('command',''))[:70]}".strip(), calls=calls)
