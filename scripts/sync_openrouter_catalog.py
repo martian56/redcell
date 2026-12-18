@@ -42,6 +42,30 @@ VENDOR_PREFIXES = (
     "perplexity/",
     "microsoft/",
     "amazon/",
+    # broadened so the catalog carries many more current, tool-capable models
+    # from the rest of the serious labs, not only the sixteen above.
+    "ai21/",
+    "databricks/",
+    "nousresearch/",
+    "liquid/",
+    "inception/",
+    "minimax/",
+    "minimaxai/",
+    "stepfun-ai/",
+    "baidu/",
+    "tencent/",
+    "01-ai/",
+    "reka/",
+    "inflection/",
+    "arcee-ai/",
+    "thudm/",
+    "bytedance/",
+    "opengvlab/",
+    "allenai/",
+    "tngtech/",
+    "sarvamai/",
+    "aion-labs/",
+    "openrouter/",
 )
 
 # A worker drives tools, so the catalog only lists models that advertise tool
@@ -54,7 +78,8 @@ MEDIA_MARKERS = ("-image", "-audio", "-tts", "nano-banana", "lyria", "voxtral", 
 DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2})$")
 
 # Only models released within this window, so retired generations drop off.
-RECENT_DAYS = 180
+# A full year keeps the catalog broad while still shedding stale snapshots.
+RECENT_DAYS = 365
 
 
 def fetch_models() -> list[dict]:
