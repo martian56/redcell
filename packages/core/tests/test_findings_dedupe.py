@@ -19,6 +19,23 @@ async def _ensure_session(s, sid: str) -> None:
         await s.flush()
 
 
+class TestCanonicalLocation:
+    def test_loopback_aliases_collapse(self):
+        c = findings_repo.canonical_location
+        assert c("localhost:6379") == c("127.0.0.1:6379")
+        assert c("http://localhost:8081/x/") == c("https://127.0.0.1:8081/x")
+        assert c("[::1]:6379") == c("127.0.0.1:6379")
+
+    def test_distinct_hosts_stay_distinct(self):
+        c = findings_repo.canonical_location
+        assert c("10.0.0.5:8080") != c("10.0.0.6:8080")
+        assert c("localhost:6379") != c("localhost:6380")
+
+    def test_blank_is_empty(self):
+        assert findings_repo.canonical_location(None) == ""
+        assert findings_repo.canonical_location("  ") == ""
+
+
 class TestMaxSeverity:
     def test_higher_rank_wins(self):
         assert findings_repo.max_severity("high", "critical") == "critical"
@@ -39,6 +56,16 @@ class TestFindOpenDuplicate:
              "location": "10.0.0.5:8080/press", "cwe": "CWE-306"},
         )
         dup = await findings_repo.find_open_duplicate(session, "ses-dd-1", "10.0.0.5:8080/press", "cwe-306")
+        assert dup is not None and dup.id == a.id
+
+    async def test_loopback_alias_is_a_duplicate(self, session):
+        await _ensure_session(session, "ses-dd-5")
+        a = await findings_repo.create(
+            session,
+            {"session_id": "ses-dd-5", "title": "Unauth Redis on 6379", "severity": "high",
+             "location": "localhost:6379", "cwe": "CWE-306"},
+        )
+        dup = await findings_repo.find_open_duplicate(session, "ses-dd-5", "127.0.0.1:6379", "CWE-306")
         assert dup is not None and dup.id == a.id
 
     async def test_different_cwe_is_not_a_duplicate(self, session):

@@ -1,10 +1,38 @@
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Finding
 from . import ids
+
+_HOST_ALIASES = {"localhost", "127.0.0.1", "::1", "[::1]"}
+_SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://")
+
+
+def _canonical_host(authority: str) -> str:
+    if authority.startswith("["):
+        end = authority.find("]")
+        host, port = (authority[: end + 1], authority[end + 1:]) if end != -1 else (authority, "")
+    else:
+        host, sep, rest = authority.partition(":")
+        port = f"{sep}{rest}" if sep else ""
+    if host in _HOST_ALIASES:
+        host = "127.0.0.1"
+    return host + port
+
+
+def canonical_location(loc: str | None) -> str:
+    """Normalize a finding location so loopback aliases, scheme, case, and a
+    trailing slash do not read as different assets (localhost:6379 == 127.0.0.1:6379)."""
+    s = (loc or "").strip().lower()
+    s = _SCHEME_RE.sub("", s).rstrip("/")
+    if not s:
+        return ""
+    authority, sep, rest = s.partition("/")
+    return _canonical_host(authority) + sep + rest
 
 # Triage states an operator can set. "candidate" is the default an agent records
 # under; "verified" is confirmed; "dismissed" is a false positive or duplicate
@@ -55,18 +83,20 @@ async def find_open_duplicate(s: AsyncSession, session_id: str, location: str, c
     norm = normalize_cwe_id(cwe)
     if not location or not norm:
         return None
+    target = canonical_location(location)
     stmt = (
         select(Finding)
         .where(
             Finding.session_id == session_id,
-            Finding.location == location,
             Finding.cwe == norm,
             Finding.status != "dismissed",
         )
         .order_by(Finding.created_at.asc())
-        .limit(1)
     )
-    return await s.scalar(stmt)
+    for row in (await s.scalars(stmt)).all():
+        if canonical_location(row.location) == target:
+            return row
+    return None
 
 
 async def create(s: AsyncSession, data: dict) -> Finding:
