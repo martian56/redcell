@@ -8,13 +8,13 @@ it at, so this page does not quote any.
 
 ## The alternatives
 
-- **A single-agent LLM loop** — one model in a tool-calling loop (the pattern most
+- **A single-agent LLM loop**: one model in a tool-calling loop (the pattern most
   "AI hacker" demos use).
-- **Advisory assistants** (PentestGPT and similar) — the model suggests commands
+- **Advisory assistants** (PentestGPT and similar): the model suggests commands
   and you run them by hand.
-- **Scripted scanners** (nmap NSE, nuclei, a SOAR playbook) — deterministic, no
+- **Scripted scanners** (nmap NSE, nuclei, a SOAR playbook): deterministic, no
   model in the loop.
-- **A human pentester** — the real baseline.
+- **A human pentester**: the real baseline.
 
 ## Where REDCELL is different
 
