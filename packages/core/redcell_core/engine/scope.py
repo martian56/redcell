@@ -83,7 +83,9 @@ _NOT_TLDS = frozenset(
     "start stop reset flush sync validate verify check print log debug warn error sleep "
     "lock unlock wait release keys values items entries length text content headers body "
     "method status result response request session config settings environ getenv dumps "
-    "loads urlopen makefile popen communicate readline readlines writelines".split())
+    "loads urlopen makefile popen communicate readline readlines writelines "
+    "row rows rowcount cursor fetchone fetchall fetchmany commit rollback executemany "
+    "lastrowid description".split())
 
 
 def _looks_ipv6(tok: str) -> bool:
