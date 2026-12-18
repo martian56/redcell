@@ -700,6 +700,10 @@ class KnowledgeEntry(Camel):
     tags: list[str] = []
     source_sessions: list[str] = []
     confidence: float = 1.0
+    source: str | None = None
+    external_id: str | None = None
+    license: str | None = None
+    url: str | None = None
     created_at: str
     updated_at: str
 
