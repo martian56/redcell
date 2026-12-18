@@ -131,6 +131,7 @@ class LiveRunner(
         self.server = None  # the chosen remote Server row, or None for local
         self.role_servers = {}
         self._listener_tasks: list[asyncio.Task] = []
+        self._listener_callbacks: dict[int, dict[str, Any]] = {}
         self._browser: BrowserManager | None = None
         self._pivot: pivot.PivotManager | None = None
         self._cmd_tasks: set[asyncio.Task] = set()
