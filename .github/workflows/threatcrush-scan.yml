@@ -140,15 +140,10 @@ jobs:
         id: scan
         run: |
           set -euo pipefail
-          FAIL_ON=""
           SCAN_PATH="."
           code=0
 
-          ARGS=(scan "$SCAN_PATH" --format sarif --output threatcrush.sarif)
-          if [ -n "$FAIL_ON" ]; then
-            ARGS+=(--fail-on "$FAIL_ON")
-          fi
-          threatcrush "${ARGS[@]}" || code=$?
+          threatcrush scan "$SCAN_PATH" --format sarif --output threatcrush.sarif || code=$?
 
           # The SARIF file is the evidence that a scan happened, and it is the
           # only evidence worth trusting. An exit code says what the process
@@ -161,16 +156,11 @@ jobs:
             exit 1
           fi
 
+          # Report-only: no --fail-on is passed, so the CLI never exits non-zero
+          # to signal findings. A clean exit is the only success; any other code
+          # is a scan that did not complete and must not read as "no findings".
           case "${code}" in
             0) echo "status=clean" >> "$GITHUB_OUTPUT" ;;
-            # Exit 1 *with* a SARIF file is the documented "findings at or above
-            # --fail-on" result, and the CLI only returns it when --fail-on was
-            # passed. Propagate it: a gate that records the finding and then
-            # lets the job pass is not a gate.
-            1)
-              echo "status=findings" >> "$GITHUB_OUTPUT"
-              exit 1
-              ;;
             *)
               echo "status=error" >> "$GITHUB_OUTPUT"
               echo "::error::ThreatCrush scan failed with exit code ${code} — results may be incomplete"
