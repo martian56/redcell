@@ -29,7 +29,7 @@ live = [
     "langchain-core>=0.3",
     "asyncssh>=2.17",
     "langgraph-checkpoint-postgres>=2.0",
-    "psycopg[binary]>=3.2",
+    "psycopg[binary]>=3.3.9",
     "psycopg-pool>=3.2",
 ]
 
