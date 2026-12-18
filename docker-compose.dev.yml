@@ -1,5 +1,41 @@
-# Dev infrastructure only. The API and worker run locally via `uv run` for hot
-# reload. Buckets are created by `rc seed` (in code), not here.
+# Contributor stack. `docker compose -f docker-compose.dev.yml up` runs the infra,
+# the api, the worker and the web dev server, with the source mounted for hot reload.
+# Infra only, for running the apps on the host with uv and bun:
+#   docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
+# The root .env is optional. The api and worker read it, but the connection
+# settings below always win inside the containers.
+
+x-python-app: &python-app
+  build:
+    context: .
+    dockerfile: docker/worker/Dockerfile
+    target: base
+  working_dir: /app
+  volumes:
+    - .:/app
+    - redcell_dev_venv:/opt/venv
+    - redcell_dev_uv_cache:/root/.cache/uv
+    - redcell_dev_data:/var/lib/redcell
+    - /var/run/docker.sock:/var/run/docker.sock
+  extra_hosts:
+    - 'host.docker.internal:host-gateway'
+  environment:
+    UV_PROJECT_ENVIRONMENT: /opt/venv
+    UV_COMPILE_BYTECODE: '0'
+    PATH: /opt/venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    PYTHONDONTWRITEBYTECODE: '1'
+    WATCHFILES_FORCE_POLLING: 'true'
+    REDCELL_ENV: dev
+    REDCELL_DATABASE_URL: postgresql+asyncpg://redcell:redcell@postgres:5432/redcell
+    REDCELL_REDIS_URL: redis://redis:6379/0
+    REDCELL_S3_ENDPOINT: http://seaweedfs:8333
+    REDCELL_S3_PRESIGN_ENDPOINT: http://localhost:8333
+    REDCELL_S3_ACCESS_KEY: redcelldev
+    REDCELL_S3_SECRET_KEY: redcelldevsecret
+    REDCELL_CORS_ORIGINS: http://localhost:5183,http://127.0.0.1:5183
+    REDCELL_COOKIE_SECURE: 'false'
+    REDCELL_KNOWN_HOSTS: /var/lib/redcell/known_hosts
+
 services:
   redis:
     image: redis:7-alpine
@@ -37,6 +73,93 @@ services:
       timeout: 3s
       retries: 5
 
+  # Runs once per `up`: Python deps into the shared venv volume, migrations, then
+  # `rc seed` (buckets, provider catalog, admin user). No demo data.
+  migrate:
+    <<: *python-app
+    command: ['sh', '-c', 'uv sync --frozen --group live && rc db upgrade && rc seed']
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+
+  api:
+    <<: *python-app
+    working_dir: /app/apps/api
+    command:
+      - uvicorn
+      - app.main:app
+      - --host=0.0.0.0
+      - --port=8080
+      - --reload
+      - --reload-dir=/app/apps/api
+      - --reload-dir=/app/packages/core
+    ports: ['127.0.0.1:8080:8080']
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=4).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    <<: *python-app
+    working_dir: /app/apps/worker
+    command:
+      - watchfiles
+      - --filter=python
+      - --target-type=command
+      - arq worker.settings.WorkerSettings
+      - /app/apps/worker
+      - /app/packages/core
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import worker.settings']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    image: oven/bun:1.3.14
+    working_dir: /app
+    command: ['sh', '-c', 'bun install --frozen-lockfile && cd apps/web && exec bun run dev --host 0.0.0.0']
+    ports: ['127.0.0.1:5183:5183']
+    environment:
+      VITE_API_MODE: http
+      VITE_API_BASE_URL: http://localhost:8080/api/v1
+      VITE_WS_URL: ws://localhost:8080/api/v1/ws
+      VITE_USE_POLLING: 'true'
+    volumes:
+      - .:/app
+      - redcell_dev_node_modules:/app/node_modules
+      - redcell_dev_web_node_modules:/app/apps/web/node_modules
+      - redcell_dev_api_client_node_modules:/app/packages/api-client/node_modules
+    healthcheck:
+      test: ['CMD', 'bun', '-e', "fetch('http://127.0.0.1:5183/').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   redcell_pg: {}
   redcell_seaweed: {}
+  redcell_dev_venv: {}
+  redcell_dev_uv_cache: {}
+  redcell_dev_data: {}
+  redcell_dev_node_modules: {}
+  redcell_dev_web_node_modules: {}
+  redcell_dev_api_client_node_modules: {}

@@ -25,36 +25,30 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 ```bash
 git clone https://github.com/martian56/redcell.git
 cd redcell
-
-# Infrastructure (Postgres, Redis, SeaweedFS)
-docker compose -f docker-compose.dev.yml up -d
-
-# Python deps, database, seed data
-uv sync --group live
-uv run rc db upgrade
-uv run rc seed
-cp .env.example .env
-
-# Run the three processes in separate terminals
-cd apps/api    && uv run uvicorn app.main:app --host 127.0.0.1 --port 8080
-cd apps/worker && uv run arq worker.settings.WorkerSettings
-cd apps/web    && bun install && bun run dev
+docker compose -f docker-compose.dev.yml up
 ```
 
-The app runs at http://localhost:5183 (sign in with `admin` / `admin`). Runs
-default to a safe simulation. Set `REDCELL_RUN_MODE=live` in `.env` to execute
-real tools.
+That runs Postgres, Redis, SeaweedFS, the API, the worker and the web dev server
+with the source mounted for hot reload, and migrates and seeds the database on
+start. The app runs at http://localhost:5183 (sign in with `admin` / `admin`).
+The `Makefile` wraps the common commands (`make up`, `make logs`, `make down`,
+`make reset`, `make seed` for demo data). The README lists the raw
+`docker compose` commands if you do not have make.
+
+To run the apps on the host instead (needs uv and bun), start only the infra and
+use `./scripts/dev.sh`, or follow "Running the apps on the host" in the README:
+
+```bash
+docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
+```
 
 ### Environment variables
 
-Copy `.env.example` to `.env` and fill in the values you need. The defaults work
-for local development against Docker Compose. Key variables:
-
-- `DATABASE_URL` - PostgreSQL connection string
-- `REDIS_URL` - Redis connection string
-- `REDCELL_RUN_MODE` - `sim` (default) or `live`
-- Provider API keys (OpenAI, Anthropic, etc.) are stored in the database via the
-  Settings UI, not in env vars.
+Copy `.env.example` to `.env` to change anything. It is optional: the defaults
+work for local development, and every variable is described in that file. Runs
+execute real tools by default; set `REDCELL_RUN_MODE=sim` to replay canned
+output instead. Provider API keys (OpenAI, Anthropic, etc.) are stored in the
+database via the Settings page, not in env vars.
 
 ## Code style
 
@@ -74,7 +68,8 @@ for local development against Docker Compose. Key variables:
 
 The backend suite runs against real infrastructure, isolated to throwaway
 test-only resources (a `*_test` database, Redis db 15, `test-*` buckets), so it
-never touches your dev data. Bring the infra up first, then:
+never touches your dev data. Bring the infra up first
+(`docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs`), then:
 
 ```bash
 # Backend (pytest)

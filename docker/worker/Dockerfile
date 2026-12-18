@@ -1,4 +1,4 @@
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim AS base
 
 COPY --from=docker:cli /usr/local/bin/docker /usr/local/bin/docker
 
@@ -15,6 +15,8 @@ ENV UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
     PYTHONUNBUFFERED=1
 WORKDIR /app
+
+FROM base
 
 COPY pyproject.toml uv.lock .python-version ./
 COPY packages/core/pyproject.toml ./packages/core/

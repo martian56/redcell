@@ -14,7 +14,7 @@ need uv "https://docs.astral.sh/uv/"
 need bun "https://bun.sh/"
 
 echo "==> infrastructure (postgres, redis, seaweedfs)"
-docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
 
 echo "==> python dependencies"
 uv sync --group live

@@ -77,7 +77,7 @@ flowchart LR
   UI["Operator console<br/>React + Vite"] -->|REST + WebSocket| API["FastAPI"]
   API --> PG[(PostgreSQL)]
   API --> RS[(Redis<br/>pub/sub + queue)]
-  API --> S3[(MinIO<br/>files & reports)]
+  API --> S3[(SeaweedFS<br/>files & reports)]
   RS --> W["Worker (arq)"]
   W --> ENG["Engine<br/>LangGraph + LiteLLM"]
   ENG -->|docker exec| KALI["Kali container<br/>local or remote over SSH"]
@@ -90,44 +90,70 @@ The API does not run agents. It queues a run, the worker executes it, and the wo
 
 ## Stack
 
-Python 3.12, FastAPI, async SQLAlchemy + asyncpg, Alembic, arq, LangGraph, LiteLLM, ReportLab, PostgreSQL, Redis, MinIO, asyncssh. Frontend: React 18, Vite, TypeScript, Tailwind, TanStack Query, xterm. Tooling: uv for Python, bun for the frontend.
+Python 3.12, FastAPI, async SQLAlchemy + asyncpg, Alembic, arq, LangGraph, LiteLLM, ReportLab, PostgreSQL, Redis, SeaweedFS, asyncssh. Frontend: React 18, Vite, TypeScript, Tailwind, TanStack Query, xterm. Tooling: uv for Python, bun for the frontend.
 
 ## Quickstart
 
-You will need Docker, [uv](https://docs.astral.sh/uv/), and [bun](https://bun.sh/).
+You need Docker (Docker Desktop on macOS and Windows). Then, from the repo root:
 
-One command brings up infra, installs deps, migrates and seeds the database, and runs all three processes:
+```bash
+docker compose -f docker-compose.dev.yml up
+```
+
+This starts Postgres, Redis, SeaweedFS, the API, the worker and the web dev server. On first start it installs the Python and web dependencies into Docker volumes, runs the migrations and `rc seed` (buckets, provider catalog, admin user), so the first run takes a few minutes. Later runs are quick.
+
+Open http://localhost:5183 and sign in as `admin` / `admin`. That account is created by the first seed. To use other credentials, set `REDCELL_ADMIN_USERNAME` and `REDCELL_ADMIN_PASSWORD` in `.env` before the first start (see `.env.example`); changing them later does not touch an existing account.
+
+The source is mounted into the containers. Edits to `apps/api`, `apps/worker`, `packages/core` and `apps/web` reload on their own.
+
+With make (Linux, macOS, or Windows with make installed):
+
+| Command | What it does |
+| --- | --- |
+| `make up` | start the stack in the background |
+| `make logs` | follow the logs (`make logs s=api` for one service) |
+| `make ps` | show service status |
+| `make down` | stop the stack, keep the data |
+| `make migrate` | install deps, run migrations and the bootstrap seed again |
+| `make seed` | add the demo data (ACME, Globex, Initech) to a fresh database |
+| `make reset` | stop the stack and delete its volumes (database, files, deps) |
+
+Without make, the same commands are:
+
+```bash
+docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml logs -f --tail=100 api
+docker compose -f docker-compose.dev.yml ps
+docker compose -f docker-compose.dev.yml down
+docker compose -f docker-compose.dev.yml run --rm migrate
+docker compose -f docker-compose.dev.yml exec api rc seed --demo
+docker compose -f docker-compose.dev.yml down -v --remove-orphans
+```
+
+Runs execute real tools by default. Add a provider API key in Settings. The worker starts tool containers through the Docker socket and pulls the Kali image (`ghcr.io/martian56/redcell-kali:latest`) the first time a run needs it. To replay canned output instead, set `REDCELL_RUN_MODE=sim` in `.env` and restart with `docker compose -f docker-compose.dev.yml restart api worker`.
+
+### Running the apps on the host
+
+If you prefer to run the Python and web processes yourself (you need [uv](https://docs.astral.sh/uv/) and [bun](https://bun.sh/)), `./scripts/dev.sh` starts only the infrastructure in Docker, then installs deps, migrates, seeds and runs all three processes:
 
 ```bash
 ./scripts/dev.sh
 ```
 
-Then open http://localhost:5183 and sign in with `admin` / `admin`. The steps it runs, if you prefer to do them by hand:
+Or by hand:
 
 ```bash
-# 1. infrastructure (Postgres, Redis, SeaweedFS)
-docker compose -f docker-compose.dev.yml up -d
-
-# 2. Python deps, database, and seed data
+docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
+cp .env.example .env
 uv sync --group live
 uv run rc db upgrade
-uv run rc seed              # admin user, provider catalog, buckets
-
-# 3. copy the env template
-cp .env.example .env
-
-# 4. run the three processes (separate terminals)
+uv run rc seed
 cd apps/api    && uv run uvicorn app.main:app --host 127.0.0.1 --port 8080
 cd apps/worker && uv run arq worker.settings.WorkerSettings
 cd apps/web    && bun install && bun run dev
 ```
 
-Or start all three at once with a process manager (they are declared in the
-`Procfile`): `pipx install honcho` then `honcho start`.
-
-Open http://localhost:5183 and sign in with `admin` / `admin`.
-
-Runs execute real tools by default. Add a provider API key in Settings and make sure Docker can pull the Kali image (`ghcr.io/martian56/redcell-kali:latest`). To dry-run against canned output instead, set `REDCELL_RUN_MODE=sim` in `.env`.
+Set `VITE_API_MODE=http` in `apps/web/.env` (see `apps/web/.env.example`) so the web app talks to the API. Do not run these next to the full dev stack: both use ports 8080 and 5183.
 
 ### Practice targets
 
@@ -137,6 +163,8 @@ Intentionally vulnerable apps to aim REDCELL at, all local:
 docker compose -f docker-compose.targets.yml up -d
 # DVWA http://localhost:8081 · Juice Shop http://localhost:3000 · WebGoat http://localhost:8082
 ```
+
+They run as a separate compose project (`redcell-targets`), so starting, stopping or resetting them never touches the dev stack, and `make reset` never touches them. The Kali tool container uses the Docker host network, so a session can target them at the same `localhost` URLs. Stop them with `docker compose -f docker-compose.targets.yml down`.
 
 ## Deploy (self-host)
 
@@ -156,7 +184,7 @@ The script installs Docker if it is missing, then asks how REDCELL will be reach
 
 It writes your answers to `.env`, pulls the images, and starts the stack. Read the generated admin password with `docker compose logs init-secrets`, then sign in as `admin` and change it. To change how it is reached later, just re-run `./deploy.sh` and pick a different option.
 
-Only ports 80 and 443 are published; Postgres, Redis, MinIO, the API, and the web app stay on the internal network. Stored files are streamed through the API, so object storage is never exposed. See [docs/DEPLOY.md](docs/DEPLOY.md) for the details of each mode.
+Only ports 80 and 443 are published; Postgres, Redis, SeaweedFS, the API, and the web app stay on the internal network. Stored files are streamed through the API, so object storage is never exposed. See [docs/DEPLOY.md](docs/DEPLOY.md) for the details of each mode.
 
 ## Configuration
 
@@ -180,7 +208,7 @@ packages/
   api-client/          the single typed client the UI talks to (mock + HTTP)
 docker/                Kali execution image, web/api images, Caddy config
 docker-compose.yml           full stack behind a Caddy reverse proxy (self-host)
-docker-compose.dev.yml       Postgres + Redis + MinIO
+docker-compose.dev.yml       contributor stack (infra, api, worker, web)
 docker-compose.targets.yml   local vulnerable targets
 deploy.sh                    interactive self-host deploy
 ```
