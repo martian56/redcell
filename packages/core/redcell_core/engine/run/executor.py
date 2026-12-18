@@ -72,11 +72,27 @@ class ExecutorMixin:
         return reports
 
     async def _await_executors(self) -> dict[str, Any]:
-        running = [t for t in self._executor_tasks if not t.done()]
-        if running:
-            await asyncio.gather(*running, return_exceptions=True)
+        wake = self._wake_event()
+        woken = False
+        pending = {t for t in self._executor_tasks if not t.done()}
+        while pending and not woken:
+            waiter = asyncio.ensure_future(wake.wait())
+            try:
+                await asyncio.wait({waiter, *pending}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                if not waiter.done():
+                    waiter.cancel()
+            woken = wake.is_set()
+            pending = {t for t in pending if not t.done()}
+        wake.clear()
         reports = self._drain_reports()
-        return {"executor_reports": reports} if reports else {"note": "no executor reports pending"}
+        out: dict[str, Any] = {"executor_reports": reports} if reports else {}
+        if woken and pending:
+            out["note"] = (f"an operator message arrived; {len(pending)} executor(s) are still running "
+                           "in the background")
+        elif not reports:
+            out["note"] = "no executor reports pending"
+        return out
 
     async def _delegate(self, agent_name: str, objective: str) -> dict[str, Any]:
         parent_decision = _current_decision.get()

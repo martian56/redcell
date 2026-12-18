@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .base import PLAIN_TEXT, OrchestratorContext
+from .base import OPERATOR_COMMS, PLAIN_TEXT, OrchestratorContext
 
 
 def osint_orchestrator(ctx: OrchestratorContext) -> str:
@@ -47,8 +47,9 @@ def osint_orchestrator(ctx: OrchestratorContext) -> str:
         "document) as findings with record_finding and a realistic cvss reflecting real-world exposure. "
         "These populate the Intel, Findings, Loot, and Attack Surface panels.\n\n"
         "Keep the operator's phase indicator current with set_phase (Reconnaissance while collecting, then "
-        "Reporting). The operator may steer you at any time with '[Operator steer]' messages; follow them, "
-        "and if they ask you to go beyond passive OSINT you have the full toolset available. Call finish "
+        "Reporting).\n"
+        + OPERATOR_COMMS + "\n"
+        "If they ask you to go beyond passive OSINT you have the full toolset available. Call finish "
         "when the objective is met.\n\n"
         + PLAIN_TEXT
     )
