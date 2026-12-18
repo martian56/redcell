@@ -1,0 +1,76 @@
+"""Playbook (skill) management: list, view, save, enable or disable, and reset."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from redcell_core.repositories import skills as skills_repo
+from redcell_core.schemas import SkillDetail, SkillEnabledInput, SkillSaveInput, SkillSummary
+from redcell_core.security import current_user
+from redcell_core.skills import Skill, SkillError, validate_custom_skill
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..deps import db
+
+router = APIRouter(tags=["skills"], dependencies=[Depends(current_user)])
+
+
+def _summary_fields(skill: Skill) -> dict:
+    return {
+        "name": skill.name,
+        "description": skill.description,
+        "kinds": list(skill.kinds),
+        "keywords": list(skill.keywords),
+        "source": skill.source,
+        "enabled": skill.enabled,
+        "overrides_builtin": skill.overrides_builtin,
+        "customized": skill.customized,
+    }
+
+
+def _detail(skill: Skill) -> SkillDetail:
+    return SkillDetail(
+        **_summary_fields(skill),
+        tools=list(skill.tools),
+        public_targets_only=skill.public_targets_only,
+        body=skill.text,
+    )
+
+
+async def _require(s: AsyncSession, name: str) -> Skill:
+    skill = await skills_repo.find(s, name)
+    if skill is None:
+        raise HTTPException(404, "skill not found")
+    return skill
+
+
+@router.get("/skills", response_model=list[SkillSummary])
+async def list_skills(s: AsyncSession = Depends(db)) -> list[SkillSummary]:
+    return [SkillSummary(**_summary_fields(k)) for k in await skills_repo.effective(s, include_disabled=True)]
+
+
+@router.get("/skills/{name}", response_model=SkillDetail)
+async def get_skill(name: str, s: AsyncSession = Depends(db)) -> SkillDetail:
+    return _detail(await _require(s, name))
+
+
+@router.put("/skills/{name}", response_model=SkillDetail)
+async def save_skill(name: str, body: SkillSaveInput, s: AsyncSession = Depends(db)) -> SkillDetail:
+    try:
+        parsed = validate_custom_skill(name, body.body)
+    except SkillError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    await skills_repo.save_body(s, parsed.name, parsed.text)
+    return _detail(await _require(s, parsed.name))
+
+
+@router.patch("/skills/{name}", response_model=SkillDetail)
+async def set_skill_enabled(name: str, body: SkillEnabledInput, s: AsyncSession = Depends(db)) -> SkillDetail:
+    skill = await _require(s, name)
+    await skills_repo.set_enabled(s, skill.name, body.enabled)
+    return _detail(await _require(s, skill.name))
+
+
+@router.delete("/skills/{name}", status_code=204)
+async def reset_skill(name: str, s: AsyncSession = Depends(db)) -> None:
+    if not await skills_repo.delete_row(s, name):
+        raise HTTPException(404, "skill has no custom playbook or override to remove")

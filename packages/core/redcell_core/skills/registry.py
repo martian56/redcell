@@ -16,6 +16,7 @@ logger = get_logger("skills.registry")
 
 _BUILTIN_DIR = Path(__file__).parent / "builtin"
 _cache: dict[str, list[Skill]] = {}
+_builtin_names: set[str] = set()
 
 MIN_SCORE = 2
 RUNNER_UP_RATIO = 0.5
@@ -53,6 +54,14 @@ def _load_builtin() -> list[Skill]:
 def clear_cache() -> None:
     """Drop the cached per-directory skill lists (for tests)."""
     _cache.clear()
+    _builtin_names.clear()
+
+
+def builtin_names() -> set[str]:
+    """Lowercased names of the playbooks that ship with REDCELL."""
+    if not _builtin_names:
+        _builtin_names.update(skill.name.lower() for skill in _load_builtin())
+    return set(_builtin_names)
 
 
 def load_skills(extra_dir: Path | None = None) -> list[Skill]:

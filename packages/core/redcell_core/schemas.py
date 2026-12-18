@@ -748,3 +748,29 @@ class MemorySearchInput(Camel):
     query: str
     limit: int = 5
     category: str | None = None
+
+
+# ---- skills ----
+class SkillSummary(Camel):
+    name: str
+    description: str
+    kinds: list[str] = []
+    keywords: list[str] = []
+    source: str = "builtin"
+    enabled: bool = True
+    overrides_builtin: bool = False
+    customized: bool = False
+
+
+class SkillDetail(SkillSummary):
+    tools: list[str] = []
+    public_targets_only: bool = False
+    body: str = ""
+
+
+class SkillSaveInput(Camel):
+    body: str
+
+
+class SkillEnabledInput(Camel):
+    enabled: bool

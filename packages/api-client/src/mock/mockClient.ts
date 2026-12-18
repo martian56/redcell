@@ -14,7 +14,10 @@ import type {
   Run,
   Server,
   Session,
+  SessionKind,
   Settings,
+  Skill,
+  SkillDetail,
 } from '../types';
 import { makeFixtures, shellLines } from './fixtures';
 
@@ -55,6 +58,150 @@ const DEFAULT_SETTINGS: Settings = {
     infra: false,
   },
 };
+
+function skillDoc(name: string, description: string, kinds: SessionKind[], keywords: string[], body: string): string {
+  return `---\nname: ${name}\ndescription: ${description}\nkinds: [${kinds.join(', ')}]\nkeywords: [${keywords.join(', ')}]\n---\n\n${body}\n`;
+}
+
+function builtinSkill(name: string, description: string, kinds: SessionKind[], keywords: string[], body: string): SkillDetail {
+  return {
+    name,
+    description,
+    kinds,
+    keywords,
+    source: 'builtin',
+    enabled: true,
+    overridesBuiltin: false,
+    customized: false,
+    tools: [],
+    publicTargetsOnly: false,
+    body: skillDoc(name, description, kinds, keywords, body),
+  };
+}
+
+const BUILTIN_SKILLS: SkillDetail[] = [
+  builtinSkill(
+    'SQL injection testing',
+    'Test request parameters and forms for SQL injection, conservatively and in scope.',
+    ['network', 'general'],
+    ['sql injection', 'sqli', 'login form', 'query parameter'],
+    'Use this when an endpoint takes input that may reach a database. Confirm with boolean and time based probes before any extraction.',
+  ),
+  builtinSkill(
+    'Cross-site scripting testing',
+    'Find reflected, stored and DOM XSS with harmless proof payloads.',
+    ['network', 'general'],
+    ['xss', 'cross-site scripting', 'reflected', 'stored'],
+    'Map every place user input is echoed back, then prove execution with a benign marker payload.',
+  ),
+  builtinSkill(
+    'SMB and Windows service enumeration',
+    'Enumerate SMB shares, users and Windows services on in-scope hosts.',
+    ['network'],
+    ['smb', 'windows', 'shares', 'netbios'],
+    'List shares with a null session first, then with any credentials already in loot.',
+  ),
+  builtinSkill(
+    'Passive OSINT and subdomain enumeration',
+    'Collect subdomains and public footprint without touching the target.',
+    ['osint', 'general'],
+    ['osint', 'subdomain', 'dns', 'certificate transparency'],
+    'Start from certificate transparency logs and passive DNS, then deduplicate and resolve.',
+  ),
+];
+
+function parseSkillDoc(name: string, text: string): SkillDetail {
+  const match = /^---\s*\n([\s\S]*?)\n---\s*\n?([\s\S]*)$/.exec(text.replace(/\r\n?/g, '\n'));
+  if (!match) throw new Error('422 playbook must start with a frontmatter block between --- lines');
+  const fields: Record<string, string> = {};
+  for (const line of (match[1] ?? '').split('\n')) {
+    const at = line.indexOf(':');
+    if (at > 0) fields[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim();
+  }
+  const list = (raw?: string) =>
+    (raw ?? '').replace(/^\[|\]$/g, '').split(',').map((v) => v.trim().toLowerCase()).filter(Boolean);
+  const finalName = fields.name || name;
+  if (finalName.toLowerCase() !== name.toLowerCase()) throw new Error('422 name in the frontmatter does not match');
+  if (!fields.description) throw new Error('422 frontmatter is missing a description');
+  if (!(match[2] ?? '').trim()) throw new Error('422 playbook body after the frontmatter is empty');
+  return {
+    name: finalName,
+    description: fields.description,
+    kinds: list(fields.kinds) as SessionKind[],
+    keywords: list(fields.keywords),
+    source: 'custom',
+    enabled: true,
+    overridesBuiltin: false,
+    customized: true,
+    tools: list(fields.tools),
+    publicTargetsOnly: ['true', 'yes', '1', 'on'].includes((fields.public_targets_only ?? '').toLowerCase()),
+    body: text,
+  };
+}
+
+function skillSummary(skill: SkillDetail): Skill {
+  const { tools: _tools, publicTargetsOnly: _publicTargetsOnly, body: _body, ...summary } = skill;
+  return summary;
+}
+
+function createSkillsMock(): ApiClient['skills'] {
+  const rows = new Map<string, { name: string; body: string | null; enabled: boolean }>();
+  const builtinKeys = new Set(BUILTIN_SKILLS.map((s) => s.name.toLowerCase()));
+
+  const effective = (): SkillDetail[] => {
+    const byKey = new Map(BUILTIN_SKILLS.map((s) => [s.name.toLowerCase(), structuredClone(s)]));
+    for (const [key, row] of rows) {
+      let skill: SkillDetail | undefined;
+      if (row.body) {
+        skill = { ...parseSkillDoc(row.name, row.body), overridesBuiltin: builtinKeys.has(key) };
+      } else {
+        const current = byKey.get(key);
+        skill = current ? { ...current } : undefined;
+      }
+      if (!skill) continue;
+      byKey.set(key, { ...skill, enabled: row.enabled, customized: true });
+    }
+    return [...byKey.values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  };
+
+  const find = (name: string): SkillDetail => {
+    const skill = effective().find((s) => s.name.toLowerCase() === name.toLowerCase());
+    if (!skill) throw new Error(`404 skill ${name} not found`);
+    return skill;
+  };
+
+  return {
+    list: async () => {
+      await delay();
+      return effective().map(skillSummary);
+    },
+    get: async (name) => {
+      await delay();
+      return find(name);
+    },
+    save: async (name, body) => {
+      await delay();
+      const parsed = parseSkillDoc(name, body);
+      const key = parsed.name.toLowerCase();
+      rows.set(key, { name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
+      return find(parsed.name);
+    },
+    setEnabled: async (name, enabled) => {
+      await delay();
+      const skill = find(name);
+      const key = skill.name.toLowerCase();
+      const row = rows.get(key);
+      if (row?.body) row.enabled = enabled;
+      else if (enabled) rows.delete(key);
+      else rows.set(key, { name: skill.name, body: null, enabled: false });
+      return find(skill.name);
+    },
+    remove: async (name) => {
+      await delay();
+      if (!rows.delete(name.toLowerCase())) throw new Error(`404 skill ${name} has no custom playbook or override`);
+    },
+  };
+}
 
 export function createMockClient(): ApiClient {
   const db = makeFixtures();
@@ -956,6 +1103,7 @@ export function createMockClient(): ApiClient {
       deleteKnowledge: async () => { await delay(); },
       search: async () => { await delay(); return []; },
     },
+    skills: createSkillsMock(),
   };
 }
 

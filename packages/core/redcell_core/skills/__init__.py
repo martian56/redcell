@@ -7,8 +7,16 @@ objective. See docs/SKILLS.md.
 
 from __future__ import annotations
 
-from .loader import Skill, parse_skill
+from .loader import Skill, SkillError, parse_skill, parse_skill_text
+from .overlay import (
+    MAX_SKILL_BYTES,
+    SESSION_KINDS,
+    resolve_skills,
+    valid_skill_name,
+    validate_custom_skill,
+)
 from .registry import (
+    builtin_names,
     clear_cache,
     load_skills,
     render_skills,
@@ -18,7 +26,15 @@ from .registry import (
 
 __all__ = [
     "Skill",
+    "SkillError",
     "parse_skill",
+    "parse_skill_text",
+    "resolve_skills",
+    "validate_custom_skill",
+    "valid_skill_name",
+    "builtin_names",
+    "MAX_SKILL_BYTES",
+    "SESSION_KINDS",
     "load_skills",
     "select_skills",
     "render_skills",

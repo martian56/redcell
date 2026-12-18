@@ -63,6 +63,30 @@ Set `REDCELL_SKILLS_DIR` to a directory of skills. Each skill is either a
 `*.md` file or a `*/SKILL.md` file in a subdirectory. A user skill with the same
 `name` as a built-in replaces it.
 
+## Managing playbooks
+
+Operators can manage playbooks from the API (and the console) without touching the
+filesystem. The API lives under `/api/v1/skills` and needs a signed-in user:
+
+- `GET /skills` lists every playbook with its `source` (`builtin`, `directory` or
+  `custom`), whether it is `enabled`, whether it `overridesBuiltin`, and whether it is
+  `customized` (has a stored change that `DELETE` would undo).
+- `GET /skills/{name}` returns one playbook, including its full Markdown.
+- `PUT /skills/{name}` saves a custom playbook from a `body` holding the full Markdown,
+  frontmatter included. A custom playbook with the name of a built-in or directory
+  playbook replaces it. The body must parse, its `name` must match the one in the path
+  (or be left out), `kinds` must be real session kinds, and it is capped at 64 KB. Names
+  are 1 to 80 characters of letters, digits, spaces and `. _ - + ( )`.
+- `PATCH /skills/{name}` with `{"enabled": false}` turns any playbook off, built-ins
+  included. A disabled playbook is never picked automatically, is left out of
+  `list_skills`, and a `delegate` call that names it reports it under `unknown_skills`.
+- `DELETE /skills/{name}` removes the stored change: a custom playbook disappears, and
+  an overridden or disabled built-in goes back to how it ships.
+
+Names match case-insensitively. Stored playbooks are kept in the `skills` table and are
+read when a run starts, so a change applies to the next run, not to one already going.
+Playbook text is only ever placed into the executor prompt; it is never run or templated.
+
 ## How playbooks reach a run
 
 Playbooks are injected into executors, not the orchestrator. When the orchestrator

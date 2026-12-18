@@ -241,5 +241,14 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       deleteKnowledge: (id) => req(`/memory/knowledge/${id}`, { method: 'DELETE' }),
       search: (input) => req('/memory/search', json(input)),
     },
+    skills: {
+      list: () => req('/skills'),
+      get: (name) => req(`/skills/${encodeURIComponent(name)}`),
+      save: (name, body) =>
+        req(`/skills/${encodeURIComponent(name)}`, { method: 'PUT', body: JSON.stringify({ body }) }),
+      setEnabled: (name, enabled) =>
+        req(`/skills/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+      remove: (name) => req(`/skills/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    },
   };
 }
