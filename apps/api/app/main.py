@@ -13,6 +13,7 @@ from redcell_core.logs import configure as configure_logging
 from redcell_core.storage import storage
 from sqlalchemy import text
 
+from . import background
 from .routers import (
     ai,
     auth,
@@ -57,7 +58,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
-        await bus.close()
+        try:
+            await background.shutdown()
+        finally:
+            await bus.close()
 
 
 def create_app() -> FastAPI:
