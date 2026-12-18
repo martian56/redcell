@@ -47,7 +47,7 @@ def normalize_cwe_id(raw: object) -> str | None:
     text = re.sub(r"^CWE-CWE-", "CWE-", text, flags=re.IGNORECASE)
 
     # Try to match CWE-<n> or just <n>
-    match = re.match(r"^CWE-(\d+)$", text, flags=re.IGNORECASE)
+    match = re.match(r"^CWE-(\d+)(?:$|\s*[:(,]|\s)", text, flags=re.IGNORECASE)
     if match:
         return f"CWE-{match.group(1)}"
 
