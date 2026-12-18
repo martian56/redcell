@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import re
 from typing import Any, TypedDict
@@ -81,6 +82,29 @@ def _extract_host(target: str) -> str | None:
         return target.split("/")[0].split(":")[0] or None
 
 
+_DEDUPE_MIN_LEN = 400
+
+
+def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> str:
+    """Within a run, collapse a command whose output is byte-identical to one already seen
+    into a short pointer back to it, so re-fetching an unchanged page or re-reading the same
+    file stops costing a full block of context. Short outputs pass through unchanged."""
+    out = output or ""
+    if len(out) < _DEDUPE_MIN_LEN:
+        return out
+    digest = hashlib.sha1(out.encode("utf-8", "replace")).hexdigest()
+    prev = seen.get(digest)
+    if prev is not None:
+        return (
+            f"[identical to the output of an earlier command (`{prev}`), {len(out)} bytes, unchanged. "
+            "You already have this content above; do not re-fetch or re-read it. If you need a specific "
+            "part, grep or slice the saved copy.]"
+        )
+    first_line = command.strip().splitlines()[0] if command.strip() else command
+    seen[digest] = first_line[:80]
+    return out
+
+
 class _State(TypedDict, total=False):
     messages: list[dict[str, Any]]
     steps: int
@@ -115,6 +139,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         self._cmd_tasks: set[asyncio.Task] = set()
         self._executor_tasks: set[asyncio.Task] = set()
         self._executor_reports: list[dict[str, Any]] = []
+        self._output_seen: dict[str, str] = {}
         self._stop_requested = False
         self.governor: NoiseGovernor = NoiseGovernor("balanced")
         self._interception_mode = "autonomous"
@@ -860,8 +885,9 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                     outputs.append(f"$ {cmd}\n{res.output}")
                     for h in cmd_hosts[:1]:
                         self._governor_check_backoff(h, res.output or "")
+                    tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": res.output[:4000]})
+                                     "content": tool_content[:4000]})
                     if res.exit_code == 0:
                         await self._record_coverage_for_command(cmd)
                     await self._capture_traffic("run_command", cargs, {"output": res.output})
