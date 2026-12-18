@@ -25,12 +25,12 @@ function assistantReply(text: string): string {
 }
 
 const PROVIDERS: ProviderCatalogEntry[] = [
-  { id: 'openai', label: 'OpenAI', models: ['gpt-5.6', 'gpt-5.5', 'gpt-5.4-mini'], needsKey: true },
-  { id: 'anthropic', label: 'Anthropic', models: ['claude-opus-5', 'claude-sonnet-5', 'claude-haiku-4-5'], needsKey: true },
-  { id: 'google', label: 'Google Gemini', models: ['gemini-3.1-pro', 'gemini-3.6-flash'], needsKey: true },
-  { id: 'deepseek', label: 'DeepSeek', models: ['deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4.1-flash'], needsKey: true },
-  { id: 'moonshot', label: 'Moonshot (Kimi)', models: ['kimi-k3', 'kimi-k2.7-code'], needsKey: true },
-  { id: 'qwen', label: 'Alibaba Qwen', models: ['qwen3.8-max', 'qwen3.5-flash'], needsKey: true },
+  { id: 'openai', label: 'OpenAI', models: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-5.6'], needsKey: true },
+  { id: 'anthropic', label: 'Anthropic', models: ['claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'], needsKey: true },
+  { id: 'google', label: 'Google Gemini', models: ['gemini-4-neon', 'gemini-3.8-flash'], needsKey: true },
+  { id: 'deepseek', label: 'DeepSeek', models: ['deepseek-v4-pro', 'deepseek-flash'], needsKey: true },
+  { id: 'moonshot', label: 'Moonshot (Kimi)', models: ['kimi-k3.1-pro', 'kimi-k3'], needsKey: true },
+  { id: 'qwen', label: 'Alibaba Qwen', models: ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash'], needsKey: true },
   {
     id: 'openrouter',
     label: 'OpenRouter',

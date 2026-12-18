@@ -1,4 +1,4 @@
-name: sync-openrouter-catalog
+name: sync-model-catalog
 
 on:
   schedule:
@@ -28,6 +28,7 @@ jobs:
         shell: bash
         run: |
           python scripts/sync_openrouter_catalog.py | tee sync.log
+          python scripts/sync_provider_catalog.py | tee -a sync.log
           {
             echo "summary<<EOF"
             cat sync.log
@@ -37,15 +38,18 @@ jobs:
       - name: Open PR on change
         uses: peter-evans/create-pull-request@v8
         with:
-          branch: chore/openrouter-catalog-sync
+          branch: chore/model-catalog-sync
           base: main
-          commit-message: 'chore(catalog): sync OpenRouter models'
-          title: 'chore(catalog): sync OpenRouter models'
+          commit-message: 'chore(catalog): sync provider models'
+          title: 'chore(catalog): sync provider models'
           body: |
-            Automated refresh of the OpenRouter model catalog from the live API.
+            Automated refresh of the model catalog: OpenRouter from its live API, the direct providers from models.dev.
 
             ```
             ${{ steps.sync.outputs.summary }}
             ```
-          add-paths: packages/core/redcell_core/data/openrouter_models.json
+          add-paths: |
+            packages/core/redcell_core/data/openrouter_models.json
+            packages/core/redcell_core/data/provider_models.json
+            packages/core/redcell_core/data/provider_prices.json
           delete-branch: true

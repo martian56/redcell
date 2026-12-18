@@ -51,6 +51,16 @@ def test_cost_prefers_openrouter_real_cost():
 
 def test_cost_falls_back_to_table(monkeypatch):
     monkeypatch.setattr(litellm, "completion_cost", lambda **_: 0.0)
-    client = LlmClient(LlmSettings(provider="anthropic", model="claude-opus-5"))
+    client = LlmClient(LlmSettings(provider="custom", model="claude-opus-5"))
     resp = {"usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0, "total_tokens": 1_000_000}}
     assert client._cost(resp, 1_000_000, 0) == 15.0
+
+
+def test_cost_prefers_the_synced_provider_price(monkeypatch):
+    from redcell_core.engine import pricing
+
+    monkeypatch.setattr(litellm, "completion_cost", lambda **_: 0.0)
+    monkeypatch.setitem(pricing.SYNCED, "anthropic", {"claude-opus-5": (5.0, 25.0)})
+    client = LlmClient(LlmSettings(provider="anthropic", model="claude-opus-5"))
+    resp = {"usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0, "total_tokens": 1_000_000}}
+    assert client._cost(resp, 1_000_000, 0) == 5.0

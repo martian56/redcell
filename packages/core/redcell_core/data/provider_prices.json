@@ -1,0 +1,688 @@
+{
+  "openai": {
+    "gpt-6.3-astra": [
+      8.0,
+      40.0
+    ],
+    "gpt-6.2-sol": [
+      2.0,
+      10.0
+    ],
+    "gpt-6.2-astra": [
+      8.0,
+      40.0
+    ],
+    "gpt-6.1-terra": [
+      1.0,
+      5.0
+    ],
+    "gpt-6.1-sol": [
+      2.0,
+      10.0
+    ],
+    "gpt-6-sol": [
+      2.0,
+      10.0
+    ],
+    "gpt-6-luna": [
+      0.1,
+      0.5
+    ],
+    "gpt-6-astra": [
+      10.0,
+      50.0
+    ],
+    "gpt-5.6-terra": [
+      2.0,
+      12.0
+    ],
+    "gpt-5.6-sol": [
+      5.0,
+      30.0
+    ],
+    "gpt-5.6-luna": [
+      0.2,
+      1.2
+    ],
+    "gpt-5.6": [
+      5.0,
+      30.0
+    ],
+    "gpt-5.5-pro": [
+      30.0,
+      180.0
+    ],
+    "gpt-5.5": [
+      5.0,
+      30.0
+    ],
+    "gpt-5.4-mini": [
+      0.75,
+      4.5
+    ],
+    "gpt-5.4-pro": [
+      30.0,
+      180.0
+    ],
+    "gpt-5.4": [
+      2.5,
+      15.0
+    ]
+  },
+  "anthropic": {
+    "claude-fable-5-2": [
+      8.0,
+      40.0
+    ],
+    "claude-haiku-5-5": [
+      0.1,
+      0.5
+    ],
+    "claude-sonnet-5-5": [
+      2.0,
+      10.0
+    ],
+    "claude-opus-5-5": [
+      4.0,
+      20.0
+    ],
+    "claude-fable-5-1": [
+      10.0,
+      50.0
+    ],
+    "claude-opus-5": [
+      5.0,
+      25.0
+    ],
+    "claude-sonnet-5": [
+      2.0,
+      10.0
+    ],
+    "claude-fable-5": [
+      10.0,
+      50.0
+    ],
+    "claude-opus-4-8": [
+      5.0,
+      25.0
+    ],
+    "claude-opus-4-7": [
+      5.0,
+      25.0
+    ],
+    "claude-sonnet-4-6": [
+      3.0,
+      15.0
+    ],
+    "claude-opus-4-6": [
+      5.0,
+      25.0
+    ]
+  },
+  "google": {
+    "gemini-helium": [
+      1.5,
+      7.5
+    ],
+    "gemini-4-neon": [
+      3.0,
+      15.0
+    ],
+    "gemini-4-hydrogen": [
+      1.5,
+      7.5
+    ],
+    "gemini-4-carbon": [
+      4.0,
+      20.0
+    ],
+    "gemini-flash-latest": [
+      0.75,
+      3.75
+    ],
+    "gemini-3.8-flash": [
+      0.75,
+      3.75
+    ],
+    "gemini-flash-lite-latest": [
+      0.3,
+      2.5
+    ],
+    "gemini-3.6-flash": [
+      0.75,
+      3.75
+    ],
+    "gemini-3.5-flash-lite": [
+      0.3,
+      2.5
+    ],
+    "gemini-3.1-flash-lite": [
+      0.25,
+      1.5
+    ],
+    "gemma-4-31b-it": [
+      0.0,
+      0.0
+    ],
+    "gemma-4-26b-a4b-it": [
+      0.0,
+      0.0
+    ],
+    "gemini-pro-latest": [
+      2.0,
+      12.0
+    ],
+    "gemini-3.1-pro-preview": [
+      2.0,
+      12.0
+    ]
+  },
+  "xai": {
+    "grok-4.7": [
+      2.0,
+      6.0
+    ],
+    "grok-4.6": [
+      2.0,
+      6.0
+    ],
+    "grok-4.5": [
+      2.0,
+      6.0
+    ],
+    "grok-4.3": [
+      1.25,
+      2.5
+    ],
+    "grok-4.20-0309-reasoning": [
+      1.25,
+      2.5
+    ],
+    "grok-4.20-0309-non-reasoning": [
+      1.25,
+      2.5
+    ]
+  },
+  "deepseek": {
+    "deepseek-flash": [
+      0.15,
+      0.6
+    ],
+    "deepseek-v4-pro": [
+      0.66,
+      1.98
+    ]
+  },
+  "moonshot": {
+    "kimi-k3.1-pro-highspeed": [
+      4.0,
+      20.0
+    ],
+    "kimi-k3.1-pro": [
+      2.0,
+      10.0
+    ],
+    "kimi-k3": [
+      3.0,
+      15.0
+    ]
+  },
+  "zhipu": {
+    "glm-5.4": [
+      1.19516,
+      4.18306
+    ],
+    "glm-5.3-flashx": [
+      0.29879,
+      1.04577
+    ],
+    "glm-5.3-flash": [
+      0.11952,
+      0.41831
+    ],
+    "glm-5.3": [
+      1.19516,
+      4.18306
+    ],
+    "glm-5.2": [
+      1.19516,
+      4.18306
+    ],
+    "glm-5.1": [
+      0.89637,
+      3.58548
+    ],
+    "glm-5v-turbo": [
+      0.74698,
+      3.28669
+    ],
+    "glm-5": [
+      0.59758,
+      2.68911
+    ],
+    "glm-4.7-flashx": [
+      0.0747,
+      0.44819
+    ],
+    "glm-4.7-flash": [
+      0.0,
+      0.0
+    ],
+    "glm-4.7": [
+      0.44819,
+      2.09153
+    ]
+  },
+  "qwen": {
+    "deepseek-v4.1-flash-1214": [
+      0.3,
+      1.2
+    ],
+    "qwen4-35b-a3b": [
+      0.06,
+      0.36
+    ],
+    "glm-5.4": [
+      1.4,
+      4.4
+    ],
+    "qwen4-max": [
+      1.413,
+      4.24
+    ],
+    "kimi-k3.1-pro-prime": [
+      4.0,
+      20.0
+    ],
+    "kimi-k3.1-pro": [
+      1.837,
+      9.611
+    ],
+    "mindlab/macaron-v1.1-venti-pro": [
+      2.0,
+      10.0
+    ],
+    "mindlab/macaron-v1.1-venti": [
+      1.19,
+      3.74
+    ],
+    "mindlab/macaron-v1.1-coding-venti": [
+      1.19,
+      3.74
+    ],
+    "qwen3.8-flash": [
+      0.113,
+      0.382
+    ],
+    "glm-5.3-prime": [
+      2.8,
+      8.8
+    ],
+    "ZHIPU/GLM-5.3": [
+      1.4,
+      4.4
+    ],
+    "qwen3.8-max": [
+      2.0,
+      6.0
+    ],
+    "deepseek-v4-flash-0731": [
+      0.44,
+      1.32
+    ],
+    "mindlab/macaron-v1-tall": [
+      0.45,
+      2.6
+    ],
+    "kimi/kimi-k3": [
+      3.0,
+      15.0
+    ],
+    "kimi-k3": [
+      3.0,
+      15.0
+    ],
+    "qwen3.7-flash": [
+      0.03,
+      0.13
+    ],
+    "glm-5.2-fast-preview": [
+      2.8,
+      8.8
+    ],
+    "glm-5.2": [
+      1.4,
+      4.4
+    ],
+    "ZHIPU/GLM-5.2": [
+      1.4,
+      4.4
+    ],
+    "qwen3.7-plus": [
+      0.276,
+      1.101
+    ],
+    "qwen3.7-max": [
+      2.5,
+      7.5
+    ],
+    "qwen3.6-flash": [
+      0.25,
+      1.5
+    ]
+  },
+  "mistral": {
+    "mistral-5-nano": [
+      0.105,
+      0.3
+    ],
+    "mistral-5-flash": [
+      0.21,
+      0.6
+    ],
+    "zai-glm-5-4": [
+      1.4,
+      4.4
+    ],
+    "deepseek-v4-1-flash-1017": [
+      0.3,
+      1.2
+    ],
+    "mistral-large-latest": [
+      0.7,
+      2.1
+    ],
+    "mistral-large-4": [
+      0.7,
+      2.1
+    ],
+    "zai-glm-5-3-flash": [
+      0.15,
+      0.5
+    ],
+    "zai-glm-5-3": [
+      1.4,
+      4.4
+    ],
+    "mistral-small-latest": [
+      0.15,
+      0.6
+    ],
+    "mistral-small-2603": [
+      0.15,
+      0.6
+    ]
+  },
+  "groq": {
+    "qwen/qwen3.8-27b": [
+      0.8,
+      4.0
+    ],
+    "openai/gpt-oss-20b": [
+      0.17,
+      0.36
+    ],
+    "openai/gpt-oss-120b": [
+      0.33,
+      0.71
+    ]
+  },
+  "together": {
+    "stepfun-ai/Step-5": [
+      1.0,
+      2.7
+    ],
+    "thinkingmachines/Inkling-2-Small": [
+      0.3,
+      1.0
+    ],
+    "tencent/Hy4": [
+      0.834,
+      2.501
+    ],
+    "ricursive-ai/Ripple-65B-Preview": [
+      0.2,
+      0.6
+    ],
+    "moonshotai/Kimi-K3.1-Pro": [
+      2.0,
+      10.0
+    ],
+    "MiniMaxAI/MiniMax-M3.1-Flash": [
+      0.15,
+      0.6
+    ],
+    "elorian-labs/glimpse-1.0": [
+      0.6,
+      3.0
+    ],
+    "meta-models/Muse-Spark-Open-816B-A42B": [
+      1.25,
+      4.25
+    ],
+    "deepseek-ai/DeepSeek-V4.1-Flash": [
+      0.3,
+      1.2
+    ],
+    "zai-org/GLM-5.3-Flash": [
+      0.15,
+      0.5
+    ],
+    "zai-org/GLM-5.3": [
+      1.26,
+      3.96
+    ],
+    "meta-models/Muse-Glimmer-30B": [
+      0.35,
+      1.5
+    ],
+    "moonshotai/Kimi-K3": [
+      3.0,
+      15.0
+    ],
+    "zai-org/GLM-5.2": [
+      1.4,
+      4.4
+    ],
+    "Qwen/Qwen3.5-9B": [
+      0.17,
+      0.25
+    ]
+  },
+  "fireworks": {
+    "accounts/fireworks/models/minimax-m4": [
+      0.8,
+      3.1
+    ],
+    "accounts/fireworks/models/inkling-2-mini": [
+      0.15,
+      0.5
+    ],
+    "accounts/fireworks/models/qwen4-max": [
+      1.5,
+      4.5
+    ],
+    "accounts/fireworks/models/hy4-flash": [
+      0.07,
+      0.281
+    ],
+    "accounts/fireworks/models/ultramarine-1-flash-us": [
+      0.15,
+      0.5
+    ],
+    "accounts/fireworks/models/ultramarine-1-flash": [
+      0.15,
+      0.5
+    ],
+    "accounts/fireworks/models/inkling-2-small": [
+      0.3,
+      1.0
+    ],
+    "accounts/fireworks/models/kimi-k3p1-pro": [
+      2.0,
+      10.0
+    ],
+    "accounts/fireworks/models/minimax-m3p1-flash": [
+      0.15,
+      0.6
+    ],
+    "accounts/fireworks/models/muse-spark-open": [
+      1.25,
+      4.25
+    ],
+    "accounts/fireworks/models/ember-1": [
+      3.0,
+      15.0
+    ],
+    "accounts/fireworks/models/deepseek-v4p1-flash": [
+      0.3,
+      1.2
+    ],
+    "accounts/fireworks/models/glm-5p3-flash": [
+      0.15,
+      0.5
+    ],
+    "accounts/fireworks/models/glm-5p3": [
+      1.4,
+      4.4
+    ],
+    "accounts/fireworks/models/qwen3p8-2p4t-a95b": [
+      2.0,
+      6.0
+    ],
+    "accounts/fireworks/models/nemotron-lightning-3p5-30b-a3b": [
+      0.05,
+      0.2
+    ],
+    "accounts/fireworks/models/qwen3p8-max": [
+      2.0,
+      6.0
+    ],
+    "accounts/fireworks/models/kimi-k3": [
+      3.0,
+      15.0
+    ],
+    "accounts/fireworks/models/nemotron-3-ultra-nvfp4": [
+      0.6,
+      2.4
+    ],
+    "accounts/fireworks/models/minimax-m3": [
+      0.3,
+      1.2
+    ]
+  },
+  "cohere": {
+    "north-mini-code-1.0": [
+      0.0,
+      0.0
+    ],
+    "command-a-plus-05-2026": [
+      0.0,
+      0.0
+    ]
+  },
+  "perplexity": {
+    "sonar-pro": [
+      3.0,
+      15.0
+    ]
+  },
+  "deepinfra": {
+    "Qwen/Qwen4-35B-A3B": [
+      0.06,
+      0.36
+    ],
+    "thinkingmachines/Inkling-2-Mini": [
+      0.075,
+      0.3
+    ],
+    "RadixArk/DaisyRose-27B": [
+      0.2,
+      2.5
+    ],
+    "tencent/Hy4-flash": [
+      0.07,
+      0.281
+    ],
+    "Qwen/Qwen4-Max": [
+      1.413,
+      4.24
+    ],
+    "thinkingmachines/Inkling-2-Small": [
+      0.3,
+      1.0
+    ],
+    "inclusionAI/Ling-3.2-flash": [
+      0.3,
+      0.9
+    ],
+    "tencent/Hy4": [
+      0.834,
+      2.501
+    ],
+    "moonshotai/Kimi-K3.1-Pro": [
+      1.9,
+      9.5
+    ],
+    "XiaomiMiMo/MiMo-V2.6-Pro": [
+      0.387,
+      0.783
+    ],
+    "XiaomiMiMo/MiMo-V2.6-Flash": [
+      0.14,
+      0.28
+    ],
+    "deepseek-ai/DeepSeek-V4.1-Flash": [
+      0.14,
+      0.42
+    ],
+    "zai-org/GLM-5.3-Flash": [
+      0.15,
+      0.5
+    ],
+    "Qwen/Qwen3.8-Flash": [
+      0.113,
+      0.382
+    ],
+    "zai-org/GLM-5.3": [
+      0.5625,
+      2.5
+    ],
+    "Qwen/Qwen3.8-27B": [
+      0.15,
+      1.875
+    ],
+    "nvidia/NVIDIA-Nemotron-3.5-Lightning": [
+      0.06,
+      0.16
+    ],
+    "meta-models/Muse-Glimmer-30B": [
+      0.3,
+      1.2
+    ],
+    "Qwen/Qwen3.8-Max": [
+      1.65,
+      4.951
+    ],
+    "thinkingmachines/Inkling-Small": [
+      0.45,
+      1.2
+    ],
+    "moonshotai/Kimi-K3": [
+      2.85,
+      14.25
+    ],
+    "zai-org/GLM-5.2": [
+      0.5625,
+      1.8
+    ],
+    "anthropic/claude-fable-5": [
+      10.0,
+      50.0
+    ],
+    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B": [
+      0.5,
+      2.2
+    ]
+  }
+}
