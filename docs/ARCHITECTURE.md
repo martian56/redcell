@@ -63,3 +63,51 @@ flowchart LR
   control channel; the worker's control watcher cancels in-flight work.
 - **Steer queue** - operator directives the orchestrator drains at each plan step.
 - **Checkpoints** - a SQLite store so runs survive restarts.
+
+## Engagement kinds
+
+A session kind (`general`, `network`, `osint`, `code`, `mobile`) decides the system
+prompts the orchestrator and its executors get, plus a few runtime switches. Each
+kind is a `Kind` descriptor in `redcell_core/engine/kinds/`. A descriptor lists the
+prompt sections to assemble, in order, for each audience. Sections shared by
+several kinds live once in `kinds/sections.py` (for example `objective`,
+`run_brief`, `tradecraft`, `operator_comms`, `task_plan`, `plain_text`); a kind only
+defines the sections that are really its own. A section is a fixed string or a
+function of the context, so mode-dependent text (engagement modes) is decided
+inside the section, not in each kind.
+
+### Adding a kind
+
+Write one descriptor and add it to `KINDS` in `kinds/registry.py`:
+
+```python
+from .descriptor import Kind
+from .sections import executor, orchestrator
+
+FIRMWARE = Kind(
+    id="firmware",
+    label="Firmware",
+    orchestrator_sections=(
+        "firmware_role", "objective", "run_brief", "assessment_files", "header_end",
+        "operator_comms", "task_plan", "finish_review", "plain_text",
+    ),
+    executor_sections=("firmware_role", "manual_testing", "report"),
+    sections=(
+        orchestrator("firmware_role", "You lead an authorized firmware review. ...\n\n"),
+        executor("firmware_role", lambda ctx: f"You are the '{ctx.name}' executor. Objective: {ctx.objective}\n"),
+    ),
+    default_skills=("Secrets and credentials in source code",),
+    exploits=False,
+)
+```
+
+Each section supplies its own trailing newlines, so the prompt is the sections
+joined in order. Names resolve against the kind's own sections first, then the
+shared ones; an unknown name, or a kind section that reuses a shared name, fails
+when the descriptor is built. `default_skills` names playbooks (or keywords) that
+get a small ranking boost for this kind; see [Skills](SKILLS.md). Also add the id
+to `SESSION_KINDS` in `redcell_core/skills/overlay.py` and to any playbook
+frontmatter `kinds` that should apply to it. The golden prompts in
+`packages/core/tests/golden/kinds/` pin every kind and engagement mode; regenerate
+them with `python packages/core/tests/test_kind_prompts_golden.py` when you change
+prompt text on purpose, and review the diff.

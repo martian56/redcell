@@ -68,3 +68,73 @@ def test_prompts_reflect_kind():
     code = get_kind("code").orchestrator_system(
         OrchestratorContext(goal="Review", scope=[], targets=[], source="/src"))
     assert "source-code security review" in code
+
+
+def test_shared_sections_are_reused_across_kinds():
+    from redcell_core.engine.kinds import SECTIONS
+
+    used = {}
+    for kind in KINDS.values():
+        for audience, names in (("orchestrator", kind.orchestrator_sections),
+                                ("executor", kind.executor_sections)):
+            for name in names:
+                if (audience, name) in SECTIONS:
+                    used.setdefault((audience, name), set()).add(kind.id)
+    assert set(used) == set(SECTIONS)
+    assert used[("orchestrator", "operator_comms")] == set(KINDS)
+    assert used[("orchestrator", "task_plan")] == set(KINDS)
+    assert used[("orchestrator", "plain_text")] == set(KINDS)
+
+
+def test_no_em_dash_in_any_prompt():
+    ctx = OrchestratorContext(goal="G", scope=["s"], targets=["t"], brief="b", instruction="i",
+                              files=["f"], source="/src")
+    for kind in KINDS.values():
+        for mode in ("full", "no_exploit", "read_only"):
+            assert "\u2014" not in kind.orchestrator_system(OrchestratorContext(**{**ctx.__dict__, "mode": mode}))
+        assert "\u2014" not in kind.executor_system("n", "o")
+
+
+def test_kind_rejects_unknown_or_shadowed_sections():
+    import pytest
+    from redcell_core.engine.kinds import Kind
+    from redcell_core.engine.kinds.sections import orchestrator
+
+    with pytest.raises(KeyError):
+        Kind(id="bad", label="Bad", orchestrator_sections=("no_such_section",), executor_sections=())
+    with pytest.raises(ValueError):
+        Kind(id="bad", label="Bad", orchestrator_sections=("plain_text",), executor_sections=(),
+             sections=(orchestrator("plain_text", "x"),))
+
+
+def test_new_kind_from_existing_sections_assembles(monkeypatch):
+    from redcell_core.engine.kinds import Kind
+    from redcell_core.engine.kinds.base import PLAIN_TEXT
+    from redcell_core.engine.kinds.sections import executor, orchestrator
+
+    scratch = Kind(
+        id="scratch",
+        label="Scratch",
+        orchestrator_sections=("scratch_role", "objective", "scope_targets", "run_brief", "header_end",
+                               "operator_comms", "task_plan", "finish_objective", "plain_text"),
+        executor_sections=("scratch_role", "manual_testing", "report"),
+        sections=(
+            orchestrator("scratch_role", "You lead a scratch engagement.\n\n"),
+            executor("scratch_role", lambda ctx: f"You are '{ctx.name}'. Objective: {ctx.objective}\n"),
+        ),
+        default_skills=("Web application reconnaissance",),
+        exploits=False,
+    )
+    monkeypatch.setitem(KINDS, "scratch", scratch)
+    kind = get_kind("scratch")
+    assert kind is scratch
+    prompt = kind.orchestrator_system(OrchestratorContext(goal="Map it", scope=["a.test"], targets=[],
+                                                          brief="be quick"))
+    assert prompt.startswith("You lead a scratch engagement.\n\nObjective: Map it\nScope: a.test\n")
+    assert "Engagement brief: be quick" in prompt
+    assert "update_plan" in prompt
+    assert prompt.endswith(PLAIN_TEXT)
+    ex = kind.executor_system("probe", "check login")
+    assert ex.startswith("You are 'probe'. Objective: check login\n")
+    assert "test by hand" in ex
+    assert ex.endswith("When done, call report with a concise summary and any finding.")

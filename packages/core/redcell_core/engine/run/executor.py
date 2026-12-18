@@ -15,6 +15,7 @@ from ...repositories import shells as shells_repo
 from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
 from ..browser import result_limit as browser_result_limit
+from ..kinds import get_kind
 from ..llm import LlmClient
 from ..tools import EXECUTOR_TOOLS
 from .decisions import _current_decision
@@ -93,7 +94,8 @@ class ExecutorMixin:
                     forced.append(match)
                 else:
                     unknown.append(str(raw))
-        selected = select_skills(objective, self.kind, skills=all_skills, limit=2, targets=self.targets)
+        selected = select_skills(objective, self.kind, skills=all_skills, limit=2, targets=self.targets,
+                                 boost=get_kind(self.kind).default_skills)
         chosen: list = []
         seen: set[str] = set()
         for skill in [*forced, *selected]:
