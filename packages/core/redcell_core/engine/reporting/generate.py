@@ -9,6 +9,7 @@ import json
 import re
 
 from ...config import settings
+from ...cwe import validate_cwe
 from ...db import session_scope
 from ...repositories import files as files_repo
 from ...repositories import findings as findings_repo
@@ -42,12 +43,27 @@ def select_report_findings(findings) -> list:
     return [f for f in findings if f.status != "dismissed"]
 
 
+def _finding_citation(cwe) -> dict:
+    """Ground a finding's CWE against the catalog so the report can show the
+    weakness name and flag citations that are not a real, current CWE."""
+    v = validate_cwe(cwe)
+    return {
+        "cwe": v.normalized or (str(cwe) if cwe else None),
+        "cweName": v.name,
+        "cweValidated": v.valid is True,
+    }
+
+
 def _findings_json(findings) -> list:
-    return [{
-        "id": f.id, "title": f.title, "severity": f.severity, "cvss": f.cvss, "cwe": f.cwe,
-        "location": f.location, "status": f.status, "remediation": f.remediation,
-        "evidenceRequest": f.evidence_request, "evidenceResponse": f.evidence_response,
-    } for f in findings]
+    out = []
+    for f in findings:
+        out.append({
+            "id": f.id, "title": f.title, "severity": f.severity, "cvss": f.cvss,
+            **_finding_citation(f.cwe),
+            "location": f.location, "status": f.status, "remediation": f.remediation,
+            "evidenceRequest": f.evidence_request, "evidenceResponse": f.evidence_response,
+        })
+    return out
 
 
 async def generate_report(report_id: str) -> None:
