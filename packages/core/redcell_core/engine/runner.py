@@ -62,6 +62,8 @@ MAX_ORCH_STEPS = 40
 MAX_EXEC_STEPS = 10
 MAX_CONCURRENT_EXECUTORS = 3
 
+_UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
+
 _IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$")
 
 
@@ -253,6 +255,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             self.roe = session.roe
             self.run_name = run.name
             self.budget_tokens = int(getattr(run, "budget_tokens", 0) or 0)
+            self._budget_exhausted = self._over_budget(run.tokens or 0)
             self.kind = session.kind or DEFAULT_KIND
             self._kindspec = get_kind(self.kind)
             self.source = session.source
@@ -475,7 +478,10 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             brief=self.brief, instruction=self.instruction, files=self.assessment_files,
             source=self.source))
         prior = await self._prior_progress()
-        messages: list[dict] = [{"role": "system", "content": system}]
+        messages: list[dict] = [
+            {"role": "system", "content": system},
+            {"role": "system", "content": self._untrusted_directive()},
+        ]
         if prior:
             messages.append({
                 "role": "system",
@@ -554,8 +560,11 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             name = call["name"]
             args = _parse_args(call["arguments"])
             result = await self._dispatch(name, args)
+            content = json.dumps(result)
+            if name in _UNTRUSTED_ORCH_TOOLS:
+                content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
-                                    "content": json.dumps(result)}]
+                                    "content": content}]
             if name == "finish":
                 done = True
         return {**state, "messages": messages, "done": done}
@@ -758,6 +767,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
                             "about in-scope targets (ALLOW), or is it directly "
                             "targeting/attacking/scanning them (BLOCK)?"},
             ])
+            await self._book_usage(resp, "orchestrator")
             answer = (resp.get("content") or "").strip().upper()
             return "ALLOW" in answer
         except Exception:
@@ -1003,7 +1013,8 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         output_tail = ("\n".join(outputs))[-1800:]
         await self._event(agent_name, "steer", "executor done: " + str(summary)[:120])
         return {"executor": agent_name, "summary": summary, "commands_run": calls,
-                "findings": findings_here, "output_tail": output_tail}
+                "findings": findings_here,
+                "output_tail": self._wrap_untrusted(output_tail) if output_tail else ""}
 
     # ---- operator interaction ----
     async def _ask_operator(self, question: str, options: list[str] | None) -> str | None:
@@ -1584,6 +1595,20 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
             except Exception:
                 pass
 
+    async def _book_usage(self, out: dict[str, Any], source: str) -> None:
+        tok = int(out.get("usage_tokens") or 0)
+        cost = float(out.get("cost") or 0.0)
+        if not (tok or cost):
+            return
+        async with session_scope() as s:
+            total = await runs_repo.set_meters(s, self.run_id, tok, cost, 0)
+        if self._over_budget(total) and not self._budget_exhausted:
+            self._budget_exhausted = True
+            await self._event(
+                source, "steer",
+                f"token budget reached ({total:,}/{self.budget_tokens:,}); wrapping up the run",
+            )
+
     async def _complete(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]],
                         source: str = "orchestrator") -> dict[str, Any]:
         """LLM call that books token/cost usage onto the run and surfaces the model's reasoning."""
@@ -1591,17 +1616,7 @@ class LiveRunner(ReverseShellMixin, ToolsetMixin):
         reasoning = (out.get("reasoning") or "").strip()
         if reasoning:
             await self._event(source, "thought", reasoning)
-        tok = int(out.get("usage_tokens") or 0)
-        cost = float(out.get("cost") or 0.0)
-        if tok or cost:
-            async with session_scope() as s:
-                total = await runs_repo.set_meters(s, self.run_id, tok, cost, 0)
-            if self._over_budget(total) and not self._budget_exhausted:
-                self._budget_exhausted = True
-                await self._event(
-                    source, "steer",
-                    f"token budget reached ({total:,}/{self.budget_tokens:,}); wrapping up the run",
-                )
+        await self._book_usage(out, source)
         return out
 
     async def _advance_phase(self, phase: str) -> str | None:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import select, update
+from sqlalchemy import Numeric, cast, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Run
@@ -69,14 +69,19 @@ async def set_phase(s: AsyncSession, rid: str, phase: str) -> str | None:
 
 
 async def set_meters(s: AsyncSession, rid: str, tokens_delta: int, cost_delta: float, elapsed_delta: int) -> int:
-    row = await s.get(Run, rid)
-    if not row:
-        return 0
-    row.tokens = (row.tokens or 0) + tokens_delta
-    row.cost_usd = round((row.cost_usd or 0.0) + cost_delta, 4)
-    row.elapsed_sec = (row.elapsed_sec or 0) + elapsed_delta
+    stmt = (
+        update(Run)
+        .where(Run.id == rid)
+        .values(
+            tokens=func.coalesce(Run.tokens, 0) + tokens_delta,
+            cost_usd=func.round(cast(func.coalesce(Run.cost_usd, 0.0) + cost_delta, Numeric(18, 6)), 4),
+            elapsed_sec=func.coalesce(Run.elapsed_sec, 0) + elapsed_delta,
+        )
+        .returning(Run.tokens)
+    )
+    row = (await s.execute(stmt)).first()
     await s.flush()
-    return row.tokens
+    return int(row[0]) if row and row[0] is not None else 0
 
 
 async def list_by_status(s: AsyncSession, status: str) -> list[Run]:
