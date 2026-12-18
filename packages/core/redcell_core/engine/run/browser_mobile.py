@@ -79,6 +79,9 @@ class BrowserMobileMixin:
         return {"error": f"unknown browser tool {name}"}
 
     async def _eval_gate(self, url: str) -> dict[str, Any] | None:
+        if getattr(self, "_engagement_mode", "full") == "read_only":
+            return {"ok": False, "error": await self._engagement_refuse(
+                "orchestrator", "browser_eval", "running scripts in the page")}
         if not page_origin(url):
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is not an "
                                           "http(s) page; browser_open an in-scope URL first"}

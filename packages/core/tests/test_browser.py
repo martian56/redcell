@@ -482,3 +482,17 @@ async def test_network_restarts_dead_capture():
     out = await m.network()
     assert out["ok"] and "restarted" in out["note"]
     assert be.commands.count("rc-browserd start") == 2
+
+
+async def test_eval_gate_refuses_in_read_only_mode():
+    from redcell_core.engine.run.browser_mobile import BrowserMobileMixin
+
+    class R(BrowserMobileMixin):
+        scope = ["localhost"]
+        _engagement_mode = "read_only"
+
+        async def _engagement_refuse(self, source, what, reason, audience="executor"):
+            return f"blocked by the operator's engagement mode (read_only): {reason}"
+
+    res = await R()._eval_gate("http://localhost:8081/")
+    assert res["ok"] is False and "engagement mode" in res["error"]
