@@ -474,6 +474,20 @@ EXECUTOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "osint_subdomains",
+            "description": "Passive subdomain enumeration with subfinder. Parses discovered subdomains and records each as a host on the attack surface. Returns a structured sample. Use on OSINT and recon engagements.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "domain": {"type": "string", "description": "Root domain, e.g. example.com."},
+                },
+                "required": ["domain"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "scan_secrets",
             "description": "Scan the source tree for hard-coded secrets (API keys, private keys, tokens, assigned passwords). Records each hit as a finding (CWE-798) and returns a structured sample. Use this on code-review engagements; the cloned or mounted source is at /src.",
             "parameters": {

@@ -23,7 +23,22 @@ class ToolsetMixin:
             return await self._run_msf_run(args)
         if name == "scan_secrets":
             return await self._run_secret_scan(args)
+        if name == "osint_subdomains":
+            return await self._run_osint_subdomains(args)
         return {"error": f"unknown tool {name}"}
+
+    async def _run_osint_subdomains(self, args: dict[str, Any]) -> dict[str, Any]:
+        from .. import osint_tools
+        domain = str(args.get("domain", "")).strip()
+        if not domain:
+            return {"error": "domain required"}
+        res = await self._exec(osint_tools.build_subfinder_command(domain))
+        if self._was_interrupted(res):
+            return {"interrupted": True}
+        subs = osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+        for host in subs[:100]:
+            await self._record_host({"host": host, "source": "subfinder"})
+        return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}
 
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
         from .. import secrets_scan
