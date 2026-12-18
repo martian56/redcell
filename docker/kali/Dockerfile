@@ -16,8 +16,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       dnsutils iputils-ping net-tools \
       python3 python3-pip python3-venv \
       # network / recon
-      nmap masscan \
+      nmap masscan iproute2 \
       subfinder amass dnsrecon whatweb \
+      # service enumeration (SMB, RPC, LDAP, Redis)
+      smbclient smbmap enum4linux ldap-utils redis-tools \
       # pivoting (route tools through a caught foothold)
       proxychains-ng \
       # web
@@ -31,6 +33,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       # wordlists
       seclists wordlists \
  && if [ "$FULL" = "1" ]; then apt-get install -y --no-install-recommends kali-linux-headless; fi \
+ && apt-get clean && rm -rf /var/lib/apt/lists/*
+
+# Tools whose package name drifts across Kali snapshots (netexec replaced
+# crackmapexec; enum4linux-ng is a separate package): try them without failing
+# the build if a name is unavailable in the current snapshot.
+RUN apt-get update \
+ && (apt-get install -y --no-install-recommends netexec \
+      || apt-get install -y --no-install-recommends crackmapexec || true) \
+ && (apt-get install -y --no-install-recommends enum4linux-ng || true) \
  && apt-get clean && rm -rf /var/lib/apt/lists/*
 
 # rockyou ships gzipped; unpack it so tools can use it directly.
