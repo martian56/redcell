@@ -5,7 +5,7 @@ description = "REDCELL shared core: db, storage, bus, engine"
 requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.9",
-    "pydantic-settings>=2.6",
+    "pydantic-settings>=2.16.4",
     "SQLAlchemy[asyncio]>=2.0.36",
     "asyncpg>=0.30",
     "alembic>=1.14",
