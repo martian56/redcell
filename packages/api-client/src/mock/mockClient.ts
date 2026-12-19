@@ -101,6 +101,35 @@ const PROVIDERS: ProviderCatalogEntry[] = [
   { id: 'custom', label: 'Custom (OpenAI-compatible)', models: [], needsKey: true },
 ];
 
+const FACTS: Record<string, Pick<AvailableModel, 'inputPrice' | 'outputPrice' | 'context' | 'input' | 'output'>> = {
+  'gpt-6.3-astra': { inputPrice: 8, outputPrice: 40, context: 1050000, input: ['text', 'image', 'file', 'audio'], output: ['text'] },
+  'gpt-6.2-sol': { inputPrice: 2, outputPrice: 10, context: 400000, input: ['text', 'image', 'file'], output: ['text'] },
+  'gpt-5.6': { inputPrice: 5, outputPrice: 30, context: 400000, input: ['text', 'image', 'file'], output: ['text'] },
+  'claude-opus-5-5': { inputPrice: 5, outputPrice: 25, context: 1000000, input: ['text', 'image', 'file'], output: ['text'] },
+  'claude-haiku-5-5': { inputPrice: 0.1, outputPrice: 0.5, context: 200000, input: ['text', 'image', 'file'], output: ['text'] },
+  'gemini-3.8-flash': { inputPrice: 0.3, outputPrice: 2.5, context: 1048576, input: ['text', 'image', 'file', 'audio', 'video'], output: ['text'] },
+  'deepseek-v4-pro': { inputPrice: 0.66, outputPrice: 1.98, context: 128000, input: ['text'], output: ['text'] },
+  'kimi-k3': { inputPrice: 3, outputPrice: 15, context: 262144, input: ['text', 'image', 'file', 'video'], output: ['text'] },
+  'deepseek/deepseek-v4-pro': { inputPrice: 0.881, outputPrice: 1.508, context: 128000, input: ['text'], output: ['text'] },
+  'gpt-4o-mini-transcribe': { inputPrice: null, outputPrice: null, context: null, input: ['audio'], output: ['text'] },
+};
+
+function describeModel(provider: string, providerLabel: string, model: string): AvailableModel {
+  const facts = FACTS[model];
+  return {
+    provider,
+    providerLabel,
+    model,
+    inputPrice: facts?.inputPrice ?? null,
+    outputPrice: facts?.outputPrice ?? null,
+    priceNote: model.includes('transcribe') || model === 'whisper-1' ? '$0.003 per minute' : null,
+    context: facts?.context ?? null,
+    maxOutput: null,
+    input: facts?.input ?? null,
+    output: facts?.output ?? null,
+  };
+}
+
 const DEMO_URLS: Record<string, string> = {
   'file-op-shot': DEMO_SCREENSHOT,
   'file-agent-shot': DEMO_SCREENSHOT,
@@ -343,7 +372,7 @@ export function createMockClient(): ApiClient {
     return (Object.keys(HELPER_LABELS) as HelperTask[]).map((task) => {
       const options: AvailableModel[] = HELPER_MODELS[task]
         .filter((m) => mockKeys.includes(m.provider))
-        .map((m) => ({ ...m, providerLabel: providerLabel(m.provider) }));
+        .map((m) => describeModel(m.provider, providerLabel(m.provider), m.model));
       const configured = settings.llm.helpers?.[task] ?? null;
       const base = { task, label: HELPER_LABELS[task], configured, options, mainUnknown: false };
       if (configured?.main) {
@@ -1071,8 +1100,17 @@ export function createMockClient(): ApiClient {
       async availableModels() {
         await delay();
         return PROVIDERS.filter((p) => !p.needsKey || mockKeys.includes(p.id)).flatMap((p) =>
-          p.models.map((model) => ({ provider: p.id, providerLabel: p.label, model })),
+          p.models.map((model) => describeModel(p.id, p.label, model)),
         );
+      },
+      async modelCatalog() {
+        await delay();
+        const chat = PROVIDERS.flatMap((p) => p.models.map((model) => describeModel(p.id, p.label, model)));
+        const extra = Object.values(HELPER_MODELS)
+          .flat()
+          .filter((m) => !chat.some((c) => c.provider === m.provider && c.model === m.model))
+          .map((m) => describeModel(m.provider, providerLabel(m.provider), m.model));
+        return [...chat, ...extra.filter((m, i) => extra.findIndex((x) => x.model === m.model) === i)];
       },
       async helpers(main) {
         await delay();

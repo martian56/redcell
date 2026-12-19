@@ -256,6 +256,7 @@ export interface ApiClient {
     setProviderKey(input: SetProviderKeyInput): Promise<ProviderKeyStatus>;
     removeProviderKey(providerId: string): Promise<void>;
     availableModels(): Promise<AvailableModel[]>;
+    modelCatalog(): Promise<AvailableModel[]>;
     helpers(main?: { runId?: string; provider?: string; model?: string }): Promise<HelperStatus[]>;
     ngrokStatus(): Promise<NgrokStatus>;
     setNgrokToken(token: string): Promise<NgrokStatus>;

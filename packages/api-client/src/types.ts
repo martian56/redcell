@@ -486,6 +486,13 @@ export interface AvailableModel {
   provider: string;
   providerLabel: string;
   model: string;
+  inputPrice?: number | null;
+  outputPrice?: number | null;
+  priceNote?: string | null;
+  context?: number | null;
+  maxOutput?: number | null;
+  input?: string[] | null;
+  output?: string[] | null;
 }
 
 export interface NgrokStatus {

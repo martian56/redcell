@@ -188,6 +188,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       removeProviderKey: (providerId) =>
         req(`/provider-keys/${encodeURIComponent(providerId)}`, { method: 'DELETE' }),
       availableModels: () => req('/models/available'),
+      modelCatalog: () => req('/models/catalog'),
       helpers: (main) => req(`/capabilities/helpers${qs(main)}`),
       ngrokStatus: () => req('/integrations/ngrok'),
       setNgrokToken: (token) => req('/integrations/ngrok', json({ token })),
