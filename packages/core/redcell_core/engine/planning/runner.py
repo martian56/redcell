@@ -226,8 +226,9 @@ class PlanningRunner(LiveRunner):
             await runs_repo.merge_planner(s, self.run_id, patch)
 
     def _preamble(self) -> list[dict[str, Any]]:
+        problems = draft.start_problems(self._snap, self._catalog, has_app_file=bool(self._files))
         ctx = prompt.context(self._snap, self._catalog, self._named, self._budget, files=self._files,
-                             confirm_pending=bool(self._state.get("confirm")))
+                             confirm_pending=bool(self._state.get("confirm")), start_problems=problems)
         return [{"role": "system", "content": prompt.SYSTEM},
                 {"role": "system", "content": self._untrusted_directive()},
                 {"role": "system", "content": ctx}]
@@ -350,7 +351,13 @@ class PlanningRunner(LiveRunner):
         self._state["card_snapshot"] = after
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, {"card_snapshot": after, "snapshot": after})
-        return {"ok": True, "changed": operator_view or list(clean), "card_shown": True}
+        out: dict[str, Any] = {"ok": True, "changed": operator_view or list(clean), "card_shown": True}
+        problems = draft.start_problems(after, self._catalog, has_app_file=bool(self._files))
+        if problems:
+            out["start_blockers"] = problems
+            out["note"] = ("The run cannot start until these are fixed. Do not offer to start yet; fill them in "
+                           "or ask the operator.")
+        return out
 
     async def _request_start(self, summary: str) -> dict[str, Any]:
         if not await self._still_planning():
