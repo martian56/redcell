@@ -3,6 +3,7 @@ import { getLeaves } from 'react-mosaic-component';
 import { useWorkspace, usedPanels } from './workspace';
 
 beforeEach(() => {
+  useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
 });
@@ -229,6 +230,168 @@ describe('useWorkspace', () => {
       useWorkspace.getState().toggleMaximize(tileWith('chat'));
       useWorkspace.getState().applyKind('code');
       expect(useWorkspace.getState().maximized).toBeNull();
+    });
+  });
+
+  describe('pop out', () => {
+    const SID = 'ses-1';
+
+    function tileOf(panel: string): string | undefined {
+      return Object.entries(useWorkspace.getState().tiles).find(([, t]) => t.panels.includes(panel as never))?.[0];
+    }
+
+    it('removes the tab and remembers its group and position', () => {
+      const id = tileWith('loot');
+      const before = useWorkspace.getState().tiles[id]!.panels;
+      const index = before.indexOf('loot');
+      useWorkspace.getState().setActive(id, 'loot');
+      useWorkspace.getState().popOut(SID, 'loot');
+      const s = useWorkspace.getState();
+      expect(tileOf('loot')).toBeUndefined();
+      expect(s.tiles[id]!.panels).toEqual(before.filter((p) => p !== 'loot'));
+      expect(s.tiles[id]!.active).toBe(before[index + 1]);
+      expect(s.popped.loot).toEqual({ sessionId: SID, place: { tileId: id, index, split: null } });
+    });
+
+    it('docks back into the same group, position and makes it active', () => {
+      const id = tileWith('loot');
+      const before = [...useWorkspace.getState().tiles[id]!.panels];
+      useWorkspace.getState().popOut(SID, 'loot');
+      useWorkspace.getState().dock('loot');
+      const s = useWorkspace.getState();
+      expect(s.tiles[id]!.panels).toEqual(before);
+      expect(s.tiles[id]!.active).toBe('loot');
+      expect(s.popped.loot).toBeUndefined();
+    });
+
+    it('popping out the only tab closes the group and docking restores the same split', () => {
+      const id = tileWith('agents');
+      const layout = useWorkspace.getState().layout;
+      useWorkspace.getState().popOut(SID, 'agents');
+      let s = useWorkspace.getState();
+      expect(s.tiles[id]).toBeUndefined();
+      expect(getLeaves(s.layout)).not.toContain(id);
+      expect(s.popped.agents?.place?.split).not.toBeNull();
+      useWorkspace.getState().dock('agents');
+      s = useWorkspace.getState();
+      expect(s.layout).toEqual(layout);
+      expect(s.tiles[id]).toEqual({ panels: ['agents'], active: 'agents' });
+    });
+
+    it('docks as a new group when its old place is gone', () => {
+      const id = tileWith('loot');
+      useWorkspace.getState().popOut(SID, 'loot');
+      useWorkspace.getState().setLayout(tileWith('chat'));
+      expect(useWorkspace.getState().tiles[id]).toBeUndefined();
+      useWorkspace.getState().dock('loot');
+      const s = useWorkspace.getState();
+      const holder = tileOf('loot')!;
+      expect(s.tiles[holder]).toEqual({ panels: ['loot'], active: 'loot' });
+      expect(getLeaves(s.layout)).toEqual([tileWith('chat'), holder]);
+    });
+
+    it('popping out the last panel empties the layout and docking brings it back', () => {
+      const chat = tileWith('chat');
+      useWorkspace.getState().setLayout(chat);
+      useWorkspace.getState().closeTab(chat, 'interceptions');
+      useWorkspace.getState().popOut(SID, 'chat');
+      expect(useWorkspace.getState().layout).toBeNull();
+      useWorkspace.getState().dock('chat');
+      const s = useWorkspace.getState();
+      expect(getLeaves(s.layout)).toHaveLength(1);
+      expect(usedPanels(s.tiles).has('chat')).toBe(true);
+    });
+
+    it('keeps adds and hints from duplicating a popped out panel', () => {
+      useWorkspace.getState().popOut(SID, 'loot');
+      const before = useWorkspace.getState();
+      useWorkspace.getState().addPanelAsTile('loot');
+      useWorkspace.getState().showPanel('loot');
+      useWorkspace.getState().addTab(tileWith('chat'), 'loot');
+      expect(useWorkspace.getState().tiles).toBe(before.tiles);
+      expect(useWorkspace.getState().layout).toBe(before.layout);
+    });
+
+    it('popping out of a maximized group restores the layout', () => {
+      const id = tileWith('loot');
+      useWorkspace.getState().toggleMaximize(id);
+      useWorkspace.getState().popOut(SID, 'loot');
+      expect(useWorkspace.getState().maximized).toBeNull();
+    });
+
+    it('popping out of another group keeps the maximize', () => {
+      const id = tileWith('chat');
+      useWorkspace.getState().toggleMaximize(id);
+      useWorkspace.getState().popOut(SID, 'loot');
+      expect(useWorkspace.getState().maximized).toBe(id);
+    });
+
+    it('docking while another group is maximized restores so the panel is visible', () => {
+      useWorkspace.getState().popOut(SID, 'loot');
+      useWorkspace.getState().toggleMaximize(tileWith('chat'));
+      useWorkspace.getState().dock('loot');
+      expect(useWorkspace.getState().maximized).toBeNull();
+    });
+
+    it('records a panel that is not in the layout without touching it', () => {
+      useWorkspace.getState().closeTab(tileWith('proxy'), 'proxy');
+      const before = useWorkspace.getState().layout;
+      useWorkspace.getState().popOut(SID, 'proxy');
+      expect(useWorkspace.getState().popped.proxy).toEqual({ sessionId: SID, place: null });
+      expect(useWorkspace.getState().layout).toBe(before);
+    });
+
+    it('dockAway docks only the panels of other sessions', () => {
+      useWorkspace.getState().popOut(SID, 'loot');
+      useWorkspace.getState().popOut('ses-2', 'chat');
+      useWorkspace.getState().dockAway('ses-2');
+      const s = useWorkspace.getState();
+      expect(s.popped.loot).toBeUndefined();
+      expect(usedPanels(s.tiles).has('loot')).toBe(true);
+      expect(s.popped.chat?.sessionId).toBe('ses-2');
+      expect(usedPanels(s.tiles).has('chat')).toBe(false);
+    });
+
+    it('reset keeps popped out panels out of the fresh layout', () => {
+      useWorkspace.getState().popOut(SID, 'chat');
+      useWorkspace.getState().reset();
+      const s = useWorkspace.getState();
+      expect(usedPanels(s.tiles).has('chat')).toBe(false);
+      expect(s.popped.chat?.sessionId).toBe(SID);
+      useWorkspace.getState().dock('chat');
+      expect(usedPanels(useWorkspace.getState().tiles).has('chat')).toBe(true);
+    });
+
+    it('applyKind forgets popped out panels so the new layout is complete', () => {
+      useWorkspace.getState().popOut(SID, 'chat');
+      useWorkspace.getState().applyKind('code');
+      const s = useWorkspace.getState();
+      expect(s.popped).toEqual({});
+      expect(usedPanels(s.tiles).has('chat')).toBe(true);
+    });
+
+    it('drops a stored flag on load when the panel is also in the stored layout', async () => {
+      const { layout, tiles, kind } = useWorkspace.getState();
+      localStorage.setItem(
+        'redcell.workspace.v7',
+        JSON.stringify({
+          state: {
+            kind,
+            layout,
+            tiles,
+            maximized: null,
+            popped: {
+              chat: { sessionId: SID, place: null },
+              bogus: { sessionId: SID, place: null },
+              reports: { sessionId: SID, place: null },
+            },
+          },
+          version: 0,
+        }),
+      );
+      await useWorkspace.persist.rehydrate();
+      expect(useWorkspace.getState().popped).toEqual({ reports: { sessionId: SID, place: null } });
+      localStorage.removeItem('redcell.workspace.v7');
     });
   });
 });
