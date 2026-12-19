@@ -1890,6 +1890,16 @@ svg.chart {
 .run.paused .d {
   background: var(--high);
 }
+.run.completed .d {
+  background: var(--acc);
+}
+.run.failed .d {
+  background: var(--crit);
+}
+.run.on {
+  background: var(--bg-active);
+  color: var(--tx);
+}
 .run .rt {
   white-space: nowrap;
   overflow: hidden;

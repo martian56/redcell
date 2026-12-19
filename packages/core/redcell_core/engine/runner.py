@@ -262,7 +262,7 @@ class LiveRunner(
             outcome = "failed"
             note = await self._report_failure(exc)
             async with session_scope() as s:
-                await runs_repo.set_status(s, self.run_id, "failed")
+                await runs_repo.set_failed(s, self.run_id, note)
                 session = await sessions_repo.get(s, self.session_id)
                 label = session.name if session else "A run"
                 await notifications_repo.notify(
@@ -303,7 +303,7 @@ class LiveRunner(
         info = describe_provider_error(exc, secrets=self._llm_secrets())
         if not info.from_provider:
             await self._event("orchestrator", "steer", f"engine error: {exc}")
-            return str(exc)
+            return redact(str(exc), self._llm_secrets())
         await self._event("orchestrator", "steer", info.activity_line())
         try:
             await self._message_operator(info.chat_message())

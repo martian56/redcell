@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from sqlalchemy import Numeric, cast, func, select, update
+from sqlalchemy import Numeric, case, cast, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Run
+from ..models import Event, Run, Session
 from . import ids
 
 PHASES = ["Reconnaissance", "Exploitation", "Post-Exploitation", "Reporting"]
 _PHASE_RANK = {p: i for i, p in enumerate(PHASES)}
 LIVE_STATUSES = ("queued", "running", "paused")
+FAILURE_REASON_LIMIT = 400
 
 
 async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = None,
@@ -20,6 +21,18 @@ async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = No
     stmt = search(stmt, q, [Run.name, Run.model])
     stmt = paginate(stmt.order_by(Run.started_at.desc(), Run.id.desc()), limit, offset)
     return list((await s.scalars(stmt)).all())
+
+
+async def recent(s: AsyncSession, limit: int) -> list[tuple[Run, str, str]]:
+    last_event = (select(func.max(Event.ts)).where(Event.run_id == Run.id)
+                  .correlate(Run).scalar_subquery())
+    activity = func.coalesce(last_event, Run.started_at).label("last_activity_at")
+    live_first = case((Run.status.in_(LIVE_STATUSES), 0), else_=1)
+    stmt = (select(Run, Session.name, activity)
+            .join(Session, Session.id == Run.session_id)
+            .order_by(live_first, activity.desc(), Run.id.desc())
+            .limit(limit))
+    return [(r, name, at) for r, name, at in (await s.execute(stmt)).all()]
 
 
 async def live_for_session(s: AsyncSession, sid: str) -> list[Run]:
@@ -51,6 +64,15 @@ async def set_status(s: AsyncSession, rid: str, status: str) -> Run | None:
     row = await s.get(Run, rid)
     if row:
         row.status = status
+        await s.flush()
+    return row
+
+
+async def set_failed(s: AsyncSession, rid: str, reason: str | None) -> Run | None:
+    row = await s.get(Run, rid)
+    if row:
+        row.status = "failed"
+        row.failure_reason = (reason or "").strip()[:FAILURE_REASON_LIMIT] or None
         await s.flush()
     return row
 

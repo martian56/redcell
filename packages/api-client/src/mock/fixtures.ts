@@ -128,6 +128,18 @@ export function makeFixtures(): Fixtures {
       costUsd: 1.1,
       model: 'deepseek-v4-pro',
     },
+    {
+      id: 'run-initech-1',
+      sessionId: 'ses-initech',
+      name: 'Portal recon',
+      status: 'completed',
+      phase: 'Reporting',
+      startedAt: minutesAgo(20000),
+      elapsedSec: 95 * 60,
+      tokens: 2_300_000,
+      costUsd: 2.9,
+      model: 'kimi-k3',
+    },
   ];
 
   const agents: Agent[] = [
