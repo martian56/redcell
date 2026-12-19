@@ -29,3 +29,9 @@ def test_ram_rounds_and_floors_at_one_gb():
 
 def test_empty_output_yields_no_facts():
     assert _parse("") == {}
+
+
+def test_parses_vpn_readiness():
+    assert _parse("T:yes")["vpn_ready"] is True
+    assert _parse("T:no")["vpn_ready"] is False
+    assert "vpn_ready" not in _parse("H:web")

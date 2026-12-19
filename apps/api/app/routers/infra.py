@@ -78,7 +78,7 @@ async def test_server(sid: str, s: AsyncSession = Depends(db)) -> ServerTestResu
         "latency_ms": result.get("latency_ms"),
         "last_error": None if ok else (result.get("error") or "connection failed"),
     }
-    for key in ("os", "cpu", "ram_gb", "ip"):
+    for key in ("os", "cpu", "ram_gb", "ip", "vpn_ready"):
         if result.get(key) is not None:
             facts[key] = result[key]
     await servers_repo.update(s, sid, facts)
@@ -93,7 +93,7 @@ async def test_server(sid: str, s: AsyncSession = Depends(db)) -> ServerTestResu
     return ServerTestResult(
         ok=ok, status=facts["status"], latency_ms=result.get("latency_ms"),
         hostname=result.get("hostname"), os=result.get("os"), cpu=result.get("cpu"),
-        ram_gb=result.get("ram_gb"), ip=result.get("ip"),
+        ram_gb=result.get("ram_gb"), ip=result.get("ip"), vpn_ready=result.get("vpn_ready"),
         output=result.get("output", ""), error=None if ok else facts["last_error"],
     )
 

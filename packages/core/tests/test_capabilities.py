@@ -29,3 +29,11 @@ def test_no_docker_disables_all():
     caps = derive_capabilities(None)
     assert caps["host"]["docker_reachable"] is False
     assert not any(_avail(caps).values())
+
+
+def test_vpn_client_runs_on_linux_and_docker_desktop_but_not_rootless():
+    assert _avail(derive_capabilities(_LINUX))["vpn_client"] is True
+    assert _avail(derive_capabilities(_DESKTOP))["vpn_client"] is True
+    rootless = derive_capabilities({**_LINUX, "SecurityOptions": ["name=seccomp,profile=builtin", "name=rootless"]})
+    assert rootless["features"]["vpn_client"]["available"] is False
+    assert "rootless" in rootless["features"]["vpn_client"]["reason"]
