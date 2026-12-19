@@ -40,6 +40,7 @@ import type {
   EvidenceEntry,
   ProxyEntry,
   ProxyTestResult,
+  RecentRun,
   Report,
   Run,
   Server,
@@ -169,6 +170,7 @@ export interface ApiClient {
   };
   runs: {
     list(sessionId: string, params?: ListQuery): Promise<Run[]>;
+    recent(limit?: number): Promise<RecentRun[]>;
     get(id: string): Promise<Run>;
     create(sessionId: string, input: CreateRunInput): Promise<Run>;
     pause(id: string): Promise<Run>;

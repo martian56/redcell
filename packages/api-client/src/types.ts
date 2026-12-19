@@ -139,6 +139,11 @@ export interface Run {
   plan?: PlanTask[];
 }
 
+export interface RecentRun extends Run {
+  sessionName: string;
+  lastActivityAt: ISODate;
+}
+
 export type PlanTaskStatus = 'pending' | 'in_progress' | 'done' | 'dropped';
 
 export interface PlanTask {
