@@ -1,0 +1,457 @@
+from __future__ import annotations
+
+import base64
+import binascii
+import ipaddress
+import re
+import shlex
+from dataclasses import dataclass, field
+
+OPENVPN = "openvpn"
+WIREGUARD = "wireguard"
+KINDS = (OPENVPN, WIREGUARD)
+
+MAX_CONFIG_BYTES = 512 * 1024
+
+
+class VpnConfigError(ValueError):
+    pass
+
+
+@dataclass
+class ParsedConfig:
+    kind: str
+    config: str
+    summary: dict
+    warnings: list[str] = field(default_factory=list)
+    username: str | None = None
+    password: str | None = None
+
+
+OVPN_INLINE_TAGS = frozenset({
+    "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "pkcs12", "extra-certs",
+    "secret", "crl-verify", "dh", "peer-fingerprint", "http-proxy-user-pass", "auth-user-pass",
+})
+
+OVPN_FILE_DIRECTIVES = frozenset({
+    "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "pkcs12", "extra-certs",
+    "secret", "crl-verify", "dh", "capath", "http-proxy-user-pass",
+})
+
+OVPN_SCRIPT_HOOKS = frozenset({
+    "up", "down", "down-pre", "route-up", "route-pre-down", "ipchange", "learn-address",
+    "tls-verify", "auth-user-pass-verify", "client-connect", "client-disconnect",
+})
+
+OVPN_MANAGED = frozenset({
+    "management", "management-client-auth", "management-hold", "management-query-passwords",
+    "management-query-proxy", "management-query-remote", "management-forget-disconnect",
+    "management-signal", "management-external-key", "management-external-cert",
+    "management-up-down", "management-client", "management-log-cache", "management-client-user",
+    "management-client-group", "iproute", "log", "log-append", "status", "status-version",
+    "writepid", "daemon", "syslog", "cd", "chroot", "tmp-dir", "tls-export-cert", "dev",
+    "dev-type", "dev-node", "script-security", "auth-user-pass", "auth-retry",
+})
+
+OVPN_WINDOWS_ONLY = frozenset({
+    "block-outside-dns", "register-dns", "ip-win32", "route-method", "tap-sleep", "dhcp-renew",
+    "dhcp-release", "show-net-up", "win-sys", "allow-nonadmin", "windows-driver", "service",
+})
+
+OVPN_REJECTED = {
+    "plugin": "loads a plugin library on the host running the client",
+    "config": "includes another file",
+    "pkcs11-providers": "loads a PKCS#11 library",
+    "pkcs11-id": "needs a hardware token",
+    "pkcs11-id-management": "needs a hardware token",
+    "engine": "loads an OpenSSL engine library",
+    "providers": "loads OpenSSL provider modules",
+    "askpass": "needs a private key passphrase typed at a prompt",
+    "cryptoapicert": "uses the Windows certificate store",
+    "tls-server": "is a server option",
+    "server": "is a server option",
+    "server-bridge": "is a server option",
+    "client-config-dir": "is a server option",
+    "ifconfig-pool": "is a server option",
+    "duplicate-cn": "is a server option",
+}
+
+_OVPN_UDP = {"udp", "udp4", "udp6"}
+
+
+def detect_kind(text: str) -> str:
+    for raw in text.splitlines():
+        line = raw.strip().lower()
+        if line in ("[interface]", "[peer]"):
+            return WIREGUARD
+    return OPENVPN
+
+
+def parse(text: str, kind: str | None = None, *, username: str | None = None,
+          password: str | None = None) -> ParsedConfig:
+    text = _as_text(text)
+    kind = (kind or detect_kind(text)).lower()
+    if kind == OPENVPN:
+        return parse_openvpn(text, username=username, password=password)
+    if kind == WIREGUARD:
+        return parse_wireguard(text)
+    raise VpnConfigError("The VPN type must be openvpn or wireguard.")
+
+
+def _as_text(text: str | bytes) -> str:
+    if isinstance(text, bytes):
+        try:
+            text = text.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise VpnConfigError("The file is not a text VPN config.") from exc
+    if not text or not text.strip():
+        raise VpnConfigError("The config is empty.")
+    if len(text.encode("utf-8")) > MAX_CONFIG_BYTES:
+        raise VpnConfigError("The config is larger than 512 KB.")
+    if "\x00" in text:
+        raise VpnConfigError("The file is not a text VPN config.")
+    return text.replace("\r\n", "\n").replace("\r", "\n").lstrip("\ufeff")
+
+
+def _ovpn_tokens(line: str) -> list[str]:
+    try:
+        return shlex.split(line, comments=False, posix=True)
+    except ValueError as exc:
+        raise VpnConfigError(f"Could not read the line: {line[:80]}") from exc
+
+
+def _strip_dashes(name: str) -> str:
+    return name[2:] if name.startswith("--") else name
+
+
+def parse_openvpn(text: str, *, username: str | None = None, password: str | None = None) -> ParsedConfig:
+    kept: list[str] = []
+    warnings: list[str] = []
+    inline: dict[str, str] = {}
+    remotes: list[tuple[str, str | None, str | None]] = []
+    state = {"port": None, "proto": None, "client": False, "pull": False, "tls_client": False,
+             "needs_auth": False, "redirect": False, "routes": []}
+    lines = text.split("\n")
+    i = 0
+    in_connection = False
+    while i < len(lines):
+        raw = lines[i]
+        line = raw.strip()
+        i += 1
+        if not line or line[0] in "#;":
+            kept.append(raw)
+            continue
+        tag = re.fullmatch(r"<\s*(/?)\s*([A-Za-z0-9-]+)\s*>", line)
+        if tag:
+            closing, name = tag.group(1) == "/", tag.group(2).lower()
+            if name == "connection":
+                if closing:
+                    if not in_connection:
+                        raise VpnConfigError("A </connection> block closes without an opening tag.")
+                    in_connection = False
+                else:
+                    if in_connection:
+                        raise VpnConfigError("A <connection> block is nested inside another.")
+                    in_connection = True
+                kept.append(raw)
+                continue
+            if closing:
+                raise VpnConfigError(f"The </{name}> tag closes a block that was never opened.")
+            if name not in OVPN_INLINE_TAGS:
+                raise VpnConfigError(f"The inline block <{name}> is not supported.")
+            body: list[str] = []
+            closed = False
+            while i < len(lines):
+                inner = lines[i]
+                i += 1
+                if re.fullmatch(rf"\s*<\s*/\s*{re.escape(name)}\s*>\s*", inner, flags=re.IGNORECASE):
+                    closed = True
+                    break
+                body.append(inner)
+            if not closed:
+                raise VpnConfigError(f"The inline block <{name}> is never closed.")
+            content = "\n".join(body).strip("\n")
+            if name == "auth-user-pass":
+                creds = [x.strip() for x in content.split("\n") if x.strip()]
+                if not username and creds:
+                    username = creds[0]
+                if not password and len(creds) > 1:
+                    password = creds[1]
+                state["needs_auth"] = True
+                warnings.append("Moved the inline auth-user-pass credentials into encrypted storage.")
+                continue
+            if name == "http-proxy-user-pass":
+                raise VpnConfigError("Connecting through an authenticated HTTP proxy is not supported.")
+            inline[name] = content
+            kept.append(f"<{name}>")
+            kept.extend(body)
+            kept.append(f"</{name}>")
+            continue
+        tokens = _ovpn_tokens(line)
+        if not tokens:
+            kept.append(raw)
+            continue
+        name = _strip_dashes(tokens[0]).lower()
+        args = tokens[1:]
+        if name in OVPN_REJECTED:
+            raise VpnConfigError(f"The directive '{name}' is not allowed: it {OVPN_REJECTED[name]}.")
+        if name == "mode" and args and args[0].lower() == "server":
+            raise VpnConfigError("This is a server config. Upload the client config from your VPN provider.")
+        if name in OVPN_SCRIPT_HOOKS:
+            warnings.append(f"Removed '{name}': scripts never run.")
+            continue
+        if name in ("dev", "dev-type") and args and args[0].lower().startswith("tap"):
+            raise VpnConfigError("Only tun devices are supported, not tap.")
+        if name == "auth-user-pass":
+            state["needs_auth"] = True
+            if args and args[0] != "[inline]":
+                warnings.append("Replaced the auth-user-pass file reference with the stored credentials.")
+            continue
+        if name == "script-security":
+            if args and args[0].isdigit() and int(args[0]) > 1:
+                warnings.append(f"Lowered 'script-security {args[0]}' to 1: scripts never run.")
+            continue
+        if name in OVPN_MANAGED:
+            if name not in ("dev", "dev-type", "auth-retry"):
+                warnings.append(f"Removed '{name}': REDCELL manages it.")
+            continue
+        if name in OVPN_WINDOWS_ONLY:
+            warnings.append(f"Removed '{name}': it only applies on Windows.")
+            continue
+        if name in OVPN_FILE_DIRECTIVES and args and args[0] != "[inline]":
+            raise VpnConfigError(
+                f"'{name} {args[0]}' points to a file outside this config. Embed it inline as "
+                f"<{name}>...</{name}>, the way provider downloads do.")
+        if name == "http-proxy" and len(args) >= 3 and args[2].lower() not in ("auto", "auto-nct", "none"):
+            raise VpnConfigError("'http-proxy' points to a credentials file outside this config.")
+        if name == "remote":
+            if not args:
+                raise VpnConfigError("A 'remote' line has no server address.")
+            remotes.append((args[0], args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None))
+        elif name in ("port", "rport") and args:
+            state["port"] = args[0]
+        elif name == "proto" and args:
+            state["proto"] = args[0]
+        elif name == "client":
+            state["client"] = True
+        elif name == "pull":
+            state["pull"] = True
+        elif name == "tls-client":
+            state["tls_client"] = True
+        elif name == "redirect-gateway":
+            state["redirect"] = True
+        elif name == "route" and args:
+            state["routes"].append(_ovpn_route(args))
+        kept.append(raw)
+    if in_connection:
+        raise VpnConfigError("A <connection> block is never closed.")
+    if not remotes:
+        raise VpnConfigError("This is not an OpenVPN client config: it has no 'remote' server line.")
+    for host, port, _proto in remotes:
+        _check_host(host)
+        if port is not None and not _valid_port(port):
+            raise VpnConfigError(f"The remote port '{port}' is not a valid port.")
+    host, port, proto = remotes[0]
+    port = port or state["port"] or "1194"
+    proto = (proto or state["proto"] or "udp").lower()
+    if state["needs_auth"] and not (username and password):
+        raise VpnConfigError("This config asks for a username and password. Add them with the profile.")
+    summary = {
+        "remote_host": host,
+        "remote_port": int(port) if _valid_port(port) else None,
+        "protocol": "udp" if proto in _OVPN_UDP else "tcp",
+        "remotes": len(remotes),
+        "inline": sorted(inline),
+        "has_inline_certs": "ca" in inline or "pkcs12" in inline,
+        "needs_credentials": bool(state["needs_auth"]),
+        "redirect_gateway": bool(state["redirect"]),
+        "routes": [r for r in state["routes"] if r],
+        "warnings": warnings,
+    }
+    return ParsedConfig(kind=OPENVPN, config="\n".join(kept).strip("\n") + "\n", summary=summary,
+                        warnings=warnings, username=username or None,
+                        password=password if state["needs_auth"] else None)
+
+
+def _ovpn_route(args: list[str]) -> str:
+    try:
+        if len(args) > 1 and re.fullmatch(r"\d+\.\d+\.\d+\.\d+", args[1]):
+            return str(ipaddress.ip_network(f"{args[0]}/{args[1]}", strict=False))
+        return str(ipaddress.ip_network(args[0], strict=False))
+    except ValueError:
+        return ""
+
+
+def _valid_port(port: str | int | None) -> bool:
+    try:
+        return 1 <= int(port) <= 65535
+    except (TypeError, ValueError):
+        return False
+
+
+_HOST_RE = re.compile(r"[A-Za-z0-9.\-:\[\]_]+")
+
+
+def _check_host(host: str) -> None:
+    if not host or not _HOST_RE.fullmatch(host) or host.startswith("-"):
+        raise VpnConfigError(f"The server address '{host[:60]}' is not a valid host name or IP.")
+
+
+_WG_INTERFACE_KEYS = {"privatekey", "address", "dns", "mtu", "listenport", "table", "fwmark"}
+_WG_PEER_KEYS = {"publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"}
+_WG_HOOKS = {"preup", "postup", "predown", "postdown"}
+_WG_CANONICAL = {
+    "privatekey": "PrivateKey", "address": "Address", "dns": "DNS", "mtu": "MTU",
+    "listenport": "ListenPort", "table": "Table", "fwmark": "FwMark", "publickey": "PublicKey",
+    "presharedkey": "PresharedKey", "allowedips": "AllowedIPs", "endpoint": "Endpoint",
+    "persistentkeepalive": "PersistentKeepalive",
+}
+
+
+def _wg_key(value: str, label: str) -> str:
+    value = value.strip()
+    try:
+        raw = base64.b64decode(value, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise VpnConfigError(f"The {label} is not a valid WireGuard key.") from exc
+    if len(raw) != 32:
+        raise VpnConfigError(f"The {label} is not a valid WireGuard key.")
+    return value
+
+
+def _cidrs(value: str, label: str) -> list[str]:
+    out = []
+    for part in (p.strip() for p in value.split(",")):
+        if not part:
+            continue
+        try:
+            out.append(str(ipaddress.ip_interface(part)))
+        except ValueError as exc:
+            raise VpnConfigError(f"'{part}' in {label} is not a valid address.") from exc
+    return out
+
+
+def _endpoint(value: str) -> tuple[str, int]:
+    value = value.strip()
+    m = re.fullmatch(r"\[([0-9A-Fa-f:.]+)\]:(\d+)", value) or re.fullmatch(r"([^:\s]+):(\d+)", value)
+    if not m or not _valid_port(m.group(2)):
+        raise VpnConfigError(f"The endpoint '{value[:60]}' must look like host:port.")
+    _check_host(m.group(1))
+    return m.group(1), int(m.group(2))
+
+
+def parse_wireguard(text: str) -> ParsedConfig:
+    warnings: list[str] = []
+    interface: dict[str, str] = {}
+    peers: list[dict[str, str]] = []
+    section: dict[str, str] | None = None
+    seen_interface = False
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line or line.startswith("#") or line.startswith(";"):
+            continue
+        header = re.fullmatch(r"\[\s*([A-Za-z]+)\s*\]", line)
+        if header:
+            name = header.group(1).lower()
+            if name == "interface":
+                if seen_interface:
+                    raise VpnConfigError("The config has more than one [Interface] section.")
+                seen_interface = True
+                section = interface
+            elif name == "peer":
+                section = {}
+                peers.append(section)
+            else:
+                raise VpnConfigError(f"The section [{header.group(1)}] is not a WireGuard section.")
+            continue
+        if section is None:
+            raise VpnConfigError("This is not a WireGuard config: settings appear before [Interface].")
+        if "=" not in line:
+            raise VpnConfigError(f"Could not read the line: {line[:80]}")
+        key, value = (x.strip() for x in line.split("=", 1))
+        lk = key.lower()
+        if lk in _WG_HOOKS or lk == "saveconfig":
+            warnings.append(f"Removed '{key}': commands never run." if lk in _WG_HOOKS
+                            else "Removed 'SaveConfig': the config is never written back.")
+            continue
+        allowed = _WG_INTERFACE_KEYS if section is interface else _WG_PEER_KEYS
+        if lk not in allowed:
+            raise VpnConfigError(f"The setting '{key}' is not allowed here.")
+        if lk in ("address", "allowedips", "dns") and lk in section:
+            section[lk] = section[lk] + ", " + value
+        else:
+            section[lk] = value
+    if not seen_interface:
+        raise VpnConfigError("This is not a WireGuard config: it has no [Interface] section.")
+    if "privatekey" not in interface:
+        raise VpnConfigError("The [Interface] section has no PrivateKey.")
+    if "address" not in interface:
+        raise VpnConfigError("The [Interface] section has no Address.")
+    if not peers:
+        raise VpnConfigError("The config has no [Peer] section.")
+    _wg_key(interface["privatekey"], "private key")
+    addresses = _cidrs(interface["address"], "Address")
+    if not addresses:
+        raise VpnConfigError("The [Interface] section has no Address.")
+    dns: list[str] = []
+    for part in (p.strip() for p in interface.get("dns", "").split(",")):
+        if not part:
+            continue
+        try:
+            dns.append(str(ipaddress.ip_address(part)))
+        except ValueError:
+            if not re.fullmatch(r"[A-Za-z0-9.\-]+", part):
+                raise VpnConfigError(f"'{part}' in DNS is not an address or search domain.") from None
+            dns.append(part)
+    for key, rule in (("mtu", r"\d{3,5}"), ("listenport", r"\d{1,5}"), ("fwmark", r"off|0x[0-9A-Fa-f]+|\d+"),
+                      ("table", r"off|auto|\d+")):
+        if key in interface and not re.fullmatch(rule, interface[key].strip(), flags=re.IGNORECASE):
+            raise VpnConfigError(f"The value of {_WG_CANONICAL[key]} is not valid.")
+    allowed_ips: list[str] = []
+    endpoints: list[tuple[str, int]] = []
+    keepalive = False
+    for peer in peers:
+        if "publickey" not in peer:
+            raise VpnConfigError("A [Peer] section has no PublicKey.")
+        _wg_key(peer["publickey"], "peer public key")
+        if "presharedkey" in peer:
+            _wg_key(peer["presharedkey"], "preshared key")
+        if "endpoint" not in peer:
+            raise VpnConfigError("A [Peer] section has no Endpoint, so there is no server to connect to.")
+        endpoints.append(_endpoint(peer["endpoint"]))
+        if "allowedips" in peer:
+            allowed_ips.extend(str(ipaddress.ip_interface(c).network) for c in _cidrs(peer["allowedips"],
+                                                                                       "AllowedIPs"))
+        if "persistentkeepalive" in peer:
+            if not re.fullmatch(r"off|\d{1,5}", peer["persistentkeepalive"].strip(), flags=re.IGNORECASE):
+                raise VpnConfigError("The value of PersistentKeepalive is not valid.")
+            keepalive = peer["persistentkeepalive"].strip().lower() != "off"
+    out = ["[Interface]"]
+    for key in ("privatekey", "address", "mtu", "listenport", "table", "fwmark"):
+        if key in interface:
+            out.append(f"{_WG_CANONICAL[key]} = {interface[key].strip()}")
+    for peer in peers:
+        out.append("")
+        out.append("[Peer]")
+        for key in ("publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"):
+            if key in peer:
+                out.append(f"{_WG_CANONICAL[key]} = {peer[key].strip()}")
+    host, port = endpoints[0]
+    summary = {
+        "remote_host": host,
+        "remote_port": port,
+        "protocol": "udp",
+        "peers": len(peers),
+        "addresses": addresses,
+        "allowed_ips": allowed_ips,
+        "dns": dns,
+        "has_preshared_key": any("presharedkey" in p for p in peers),
+        "keepalive": keepalive,
+        "full_tunnel": any(c in ("0.0.0.0/0", "::/0") for c in allowed_ips),
+        "warnings": warnings,
+    }
+    return ParsedConfig(kind=WIREGUARD, config="\n".join(out) + "\n", summary=summary, warnings=warnings)
+
+
+def wireguard_dns(summary: dict | None) -> list[str]:
+    return list((summary or {}).get("dns") or [])
