@@ -1,13 +1,36 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { useFindings, useLoot, useRun, useRunEvents, useRuns, useSessionChat } from '@/features/hooks';
+import {
+  useFindings,
+  useLoot,
+  useRun,
+  useRunControls,
+  useRunEvents,
+  useRuns,
+  useSession,
+  useSessionChat,
+  useSkills,
+} from '@/features/hooks';
 import { useApi } from '@/lib/api';
+import { errorDetail } from '@/lib/errors';
 import { shortDate } from '@/lib/format';
+import {
+  filterSlashItems,
+  playbookItems,
+  playbooksForKind,
+  removeToken,
+  slashToken,
+  type SlashItem,
+} from '@/lib/slashCommands';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
 import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
+import { toast } from '@/components/ui/toast';
+import { NewRunDialog } from '../NewRunDialog';
 import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
 
 interface PendingFile {
@@ -300,6 +323,93 @@ function PlusMenu({
   );
 }
 
+interface ChatCommand extends SlashItem {
+  run: () => void;
+}
+
+function SlashMenu({
+  listId,
+  items,
+  active,
+  onPick,
+  onHover,
+}: {
+  listId: string;
+  items: ChatCommand[];
+  active: number;
+  onPick: (item: ChatCommand) => void;
+  onHover: (index: number) => void;
+}) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [active]);
+
+  const groups: { group: string; rows: { item: ChatCommand; index: number }[] }[] = [];
+  items.forEach((item, index) => {
+    const last = groups[groups.length - 1];
+    if (last && last.group === item.group) last.rows.push({ item, index });
+    else groups.push({ group: item.group, rows: [{ item, index }] });
+  });
+
+  return (
+    <div className="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-border2 bg-panel shadow-lg">
+      <div
+        ref={listRef}
+        id={listId}
+        role="listbox"
+        aria-label="Commands and playbooks"
+        className="max-h-64 overflow-auto py-1"
+      >
+        {groups.map((g) => (
+          <div key={g.group} role="group" aria-labelledby={`${listId}-${g.group}`}>
+            <div id={`${listId}-${g.group}`} className="px-3 pb-1 pt-2 text-[11px] text-faint">
+              {g.group}
+            </div>
+            {g.rows.map(({ item, index }) => (
+              <div
+                key={item.id}
+                id={`${listId}-${index}`}
+                role="option"
+                aria-selected={index === active}
+                data-index={index}
+                className={cn(
+                  'flex w-full cursor-pointer items-baseline gap-3 px-3 py-1.5 text-left hover:bg-elev',
+                  index === active && 'bg-elev',
+                )}
+                onMouseDown={(e) => e.preventDefault()}
+                onMouseEnter={() => onHover(index)}
+                onClick={() => onPick(item)}
+              >
+                <span className="flex-none font-mono text-[12px] text-text">/{item.name}</span>
+                <span className="min-w-0 truncate text-[12px] text-muted">{item.description}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }) {
+  return (
+    <span className="flex max-w-full items-center gap-1 rounded-full border border-border bg-panel2 py-0.5 pl-2.5 pr-1 text-[12px] text-text">
+      <span className="min-w-0 truncate">{name}</span>
+      <button
+        type="button"
+        aria-label={`Remove playbook ${name}`}
+        className="grid h-5 w-5 flex-none place-items-center rounded-full text-faint hover:bg-elev hover:text-text"
+        onClick={onRemove}
+      >
+        <Icon name="close" size={10} />
+      </button>
+    </span>
+  );
+}
+
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
@@ -309,8 +419,20 @@ export function ChatPanel() {
   const { data: run } = useRun(runId);
   const { data: findings } = useFindings(sessionId);
   const { data: loot } = useLoot(sessionId);
+  const { data: session } = useSession(sessionId);
+  const { data: skills } = useSkills();
+  const controls = useRunControls();
+  const navigate = useNavigate();
   const api = useApi();
   const [text, setText] = useState('');
+  const [caret, setCaret] = useState(0);
+  const [playbooks, setPlaybooks] = useState<string[]>([]);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [newRunOpen, setNewRunOpen] = useState(false);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
+  const nextCaret = useRef<number | null>(null);
   const [pending, setPending] = useState(false);
   const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -350,6 +472,29 @@ export function ChatPanel() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [menuOpen]);
+
+  useEffect(() => {
+    const el = inputRef.current;
+    const pos = nextCaret.current;
+    if (!el || pos === null) return;
+    nextCaret.current = null;
+    el.focus();
+    el.setSelectionRange(pos, pos);
+    setCaret(pos);
+  }, [text]);
+
+  const token = slashToken(text, caret);
+  const tokenStart = token?.start ?? null;
+  const tokenQuery = token?.query ?? null;
+
+  useEffect(() => {
+    if (tokenStart === null || tokenStart === dismissedAt) return;
+    const onDown = (e: MouseEvent) => {
+      if (composerRef.current && !composerRef.current.contains(e.target as Node)) setDismissedAt(tokenStart);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [tokenStart, dismissedAt]);
 
   const addFiles = useCallback((incoming: File[]) => {
     setFiles((prev) => [
@@ -404,6 +549,56 @@ export function ChatPanel() {
     [pending, events, lastOperatorTs],
   );
 
+  const runStatus = run?.status;
+  const pauseRun = controls.pause.mutate;
+  const resumeRun = controls.resume.mutate;
+  const stopRun = controls.stop.mutate;
+  const available = useMemo(() => playbooksForKind(skills, session?.kind), [skills, session?.kind]);
+
+  const commands = useMemo<ChatCommand[]>(() => {
+    const out: ChatCommand[] = [];
+    const items = playbookItems(available);
+    available.forEach((s) => {
+      const item = items.find((it) => it.id === `playbook:${s.name}`);
+      if (!item) return;
+      out.push({
+        ...item,
+        run: () => setPlaybooks((prev) => (prev.includes(s.name) ? prev : [...prev, s.name])),
+      });
+    });
+    const cmd = (name: string, description: string, act: () => void) =>
+      out.push({ id: `command:${name}`, name, description, group: 'Commands', run: act });
+    if (sessionId) cmd('new-run', 'Start a new run in this session', () => setNewRunOpen(true));
+    cmd(
+      'priority',
+      priority ? 'Send this message without priority' : 'Send this message as a priority interrupt',
+      () => setPriority((p) => !p),
+    );
+    cmd('playbooks', 'Open the playbooks page', () => navigate('/playbooks'));
+    cmd('report', 'Open the reports for this session', () =>
+      navigate(sessionId ? `/reports?session=${sessionId}` : '/reports'),
+    );
+    if (runId && runStatus === 'running') cmd('pause', 'Pause the run', () => pauseRun(runId));
+    if (runId && runStatus && ['paused', 'failed', 'stopped'].includes(runStatus)) {
+      cmd('resume', 'Resume the run', () => resumeRun(runId));
+    }
+    if (runId && (runStatus === 'running' || runStatus === 'paused')) {
+      cmd('stop', 'Stop the run', () => stopRun(runId));
+    }
+    return out;
+  }, [runId, runStatus, sessionId, priority, available, pauseRun, resumeRun, stopRun, navigate]);
+
+  const slashItems = useMemo(
+    () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
+    [commands, tokenQuery],
+  );
+  const slashOpen = token !== null && token.start !== dismissedAt && slashItems.length > 0;
+  const slashActive = Math.min(slashIndex, Math.max(slashItems.length - 1, 0));
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [tokenQuery, slashOpen]);
+
   if (!runId) {
     return (
       <div className="grid h-full place-items-center p-6 text-center">
@@ -415,10 +610,65 @@ export function ChatPanel() {
     );
   }
 
+  const changeText = (value: string, pos: number) => {
+    setText(value);
+    setCaret(pos);
+    const next = slashToken(value, pos);
+    if (!next || next.start !== dismissedAt) setDismissedAt(null);
+  };
+
+  const acceptSlash = (item: ChatCommand) => {
+    if (token) {
+      nextCaret.current = token.start;
+      setText(removeToken(text, token));
+      setCaret(token.start);
+    }
+    setDismissedAt(null);
+    item.run();
+    inputRef.current?.focus();
+  };
+
+  const onComposerKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (slashOpen && token) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        setSlashIndex((slashActive + step + slashItems.length) % slashItems.length);
+        return;
+      }
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault();
+        const item = slashItems[slashActive];
+        if (item) acceptSlash(item);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissedAt(token.start);
+        return;
+      }
+    }
+    if (e.key === 'Backspace' && playbooks.length > 0) {
+      const el = e.currentTarget;
+      if (el.selectionStart === 0 && el.selectionEnd === 0) {
+        e.preventDefault();
+        setPlaybooks((prev) => prev.slice(0, -1));
+      }
+    }
+  };
+
   const submit = async (value?: string) => {
     const t = (value ?? text).trim();
-    if (!t && !files.length) return;
-    if (value === undefined) setText('');
+    const attached = value === undefined ? playbooks : [];
+    if (!t && !files.length && !attached.length) return;
+    if (value === undefined) {
+      setText('');
+      setCaret(0);
+      setPlaybooks([]);
+      setDismissedAt(null);
+    }
 
     let attachments: ChatAttachment[] | undefined;
     if (files.length && sessionId) {
@@ -444,9 +694,13 @@ export function ChatPanel() {
 
     stick.current = true;
     setPending(true);
-    void send(t, {
+    send(t, {
       ...(attachments ? { attachments } : {}),
       ...(priority ? { priority: true } : {}),
+      ...(attached.length ? { playbooks: attached } : {}),
+    }).catch((err: unknown) => {
+      setPending(false);
+      toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
     });
     setPriority(false);
   };
@@ -479,74 +733,97 @@ export function ChatPanel() {
           if (fileRef.current) fileRef.current.value = '';
         }}
       />
-      <MessageComposer
-        value={text}
-        onChange={setText}
-        onSubmit={() => void submit()}
-        onPasteFiles={addFiles}
-        placeholder={live ? 'Steer the run...' : 'Message the orchestrator...'}
-        sendDisabled={(!text.trim() && !files.length) || uploading}
-        textareaRef={inputRef}
-        highlight={priority ? 'orange' : null}
-        topSlot={
-          files.length > 0 ? (
-            <div className="flex flex-wrap gap-2 px-1 pb-2 pt-1">
-              {files.map((pf) => (
-                <FileCard
-                  key={pf.id}
-                  name={pf.file.name}
-                  kind={fileKind(pf.file.name, pf.file.type)}
-                  size={pf.file.size}
-                  onRemove={() => removeFile(pf.id)}
+      <div ref={composerRef} className="relative">
+        {slashOpen ? (
+          <SlashMenu listId={listId} items={slashItems} active={slashActive} onPick={acceptSlash} onHover={setSlashIndex} />
+        ) : null}
+        <MessageComposer
+          value={text}
+          onChange={(v) => changeText(v, inputRef.current?.selectionStart ?? v.length)}
+          onSubmit={() => void submit()}
+          onPasteFiles={addFiles}
+          placeholder={live ? 'Steer the run...' : 'Message the orchestrator...'}
+          sendDisabled={(!text.trim() && !files.length && !playbooks.length) || uploading}
+          textareaRef={inputRef}
+          highlight={priority ? 'orange' : null}
+          onKeyDown={onComposerKey}
+          textareaProps={{
+            'aria-label': 'Message',
+            'aria-autocomplete': 'list',
+            'aria-controls': slashOpen ? listId : undefined,
+            'aria-activedescendant': slashOpen ? `${listId}-${slashActive}` : undefined,
+            onSelect: (e) => setCaret(e.currentTarget.selectionStart ?? 0),
+          }}
+          topSlot={
+            files.length > 0 || playbooks.length > 0 ? (
+              <div className="flex flex-wrap gap-2 px-1 pb-2 pt-1">
+                {playbooks.map((name) => (
+                  <PlaybookChip
+                    key={name}
+                    name={name}
+                    onRemove={() => setPlaybooks((prev) => prev.filter((p) => p !== name))}
+                  />
+                ))}
+                {files.map((pf) => (
+                  <FileCard
+                    key={pf.id}
+                    name={pf.file.name}
+                    kind={fileKind(pf.file.name, pf.file.type)}
+                    size={pf.file.size}
+                    onRemove={() => removeFile(pf.id)}
+                  />
+                ))}
+              </div>
+            ) : null
+          }
+          leftSlot={
+            <div className="relative flex-none">
+              <button
+                type="button"
+                aria-label="Add context"
+                aria-expanded={menuOpen}
+                className={cn(
+                  'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
+                  menuOpen ? 'bg-elev text-text' : 'text-muted hover:bg-elev hover:text-text',
+                )}
+                onClick={() => setMenuOpen((o) => !o)}
+                data-tip="Add context"
+              >
+                <Icon name="plus" size={16} />
+              </button>
+              {menuOpen ? (
+                <PlusMenu
+                  findings={findings ?? []}
+                  loot={loot ?? []}
+                  onUpload={() => fileRef.current?.click()}
+                  onInsert={insertRef}
+                  onClose={() => setMenuOpen(false)}
                 />
-              ))}
+              ) : null}
             </div>
-          ) : null
-        }
-        leftSlot={
-          <div className="relative flex-none">
+          }
+          rightSlot={
             <button
               type="button"
-              aria-label="Add context"
-              aria-expanded={menuOpen}
+              onClick={() => setPriority((p) => !p)}
+              aria-label="Priority message"
+              aria-pressed={priority}
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
-                menuOpen ? 'bg-elev text-text' : 'text-muted hover:bg-elev hover:text-text',
+                'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
+                priority
+                  ? 'bg-orange-500/15 text-orange-400'
+                  : 'text-faint hover:bg-elev hover:text-text',
               )}
-              onClick={() => setMenuOpen((o) => !o)}
-              data-tip="Add context"
+              data-tip="Priority: interrupts the current step"
             >
-              <Icon name="plus" size={16} />
+              !
             </button>
-            {menuOpen ? (
-              <PlusMenu
-                findings={findings ?? []}
-                loot={loot ?? []}
-                onUpload={() => fileRef.current?.click()}
-                onInsert={insertRef}
-                onClose={() => setMenuOpen(false)}
-              />
-            ) : null}
-          </div>
-        }
-        rightSlot={
-          <button
-            type="button"
-            onClick={() => setPriority((p) => !p)}
-            aria-label="Priority message"
-            aria-pressed={priority}
-            className={cn(
-              'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
-              priority
-                ? 'bg-orange-500/15 text-orange-400'
-                : 'text-faint hover:bg-elev hover:text-text',
-            )}
-            data-tip="Priority: interrupts the current step"
-          >
-            !
-          </button>
-        }
-      />
+          }
+        />
+      </div>
+      {newRunOpen ? (
+        <NewRunDialog open={newRunOpen} onClose={() => setNewRunOpen(false)} sessionId={sessionId} />
+      ) : null}
     </>
   );
 
@@ -592,6 +869,7 @@ export function ChatPanel() {
                 const closed = answered || inert;
                 const isPriority = m.role === 'operator' && m.priority;
                 const isUser = m.role === 'operator';
+                const usedPlaybooks = isUser ? (m.playbooks ?? []) : [];
                 const prev = messages[i - 1];
                 const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
                 const newRun = startsRun(messages, i);
@@ -603,8 +881,13 @@ export function ChatPanel() {
                       <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
                     ) : null}
                     <div className={cn('msg-in group relative flex flex-col', isUser ? 'items-end' : 'items-start')}>
-                      {isPriority || (isQuestion && !closed) ? (
+                      {isPriority || usedPlaybooks.length > 0 || (isQuestion && !closed) ? (
                         <div className="mb-1.5 flex items-center gap-2">
+                          {usedPlaybooks.length > 0 ? (
+                            <span className="text-[11px] text-faint">
+                              {usedPlaybooks.length === 1 ? 'Playbook' : 'Playbooks'}: {usedPlaybooks.join(', ')}
+                            </span>
+                          ) : null}
                           {isPriority ? (
                             <span className="rounded-full bg-orange-500/15 px-2 py-0.5 text-[11px] font-medium text-orange-400">
                               Priority

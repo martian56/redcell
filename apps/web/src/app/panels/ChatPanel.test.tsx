@@ -1,7 +1,8 @@
-import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ChatMessage, EventMsg, Run } from '@redcell/api-client';
+import { MemoryRouter } from 'react-router-dom';
+import type { ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeRunId: 'run-2' as string | null, activeSessionId: 'ses-1' };
@@ -22,10 +23,30 @@ const h = vi.hoisted(() => {
       ts: '2026-12-01T09:02:00Z',
     },
     {
+      id: 'm4', runId: 'run-2', role: 'operator', text: 'Check the search box', playbooks: ['SQL injection testing'],
+      ts: '2026-12-02T10:00:30Z',
+    },
+    {
       id: 'm3', runId: 'run-2', role: 'assistant', text: 'Retest which finding?', options: ['F-1', 'F-2'],
       ts: '2026-12-02T10:01:00Z',
     },
   ];
+  const skill = (name: string, kinds: Skill['kinds'], enabled = true): Skill => ({
+    name, description: `${name} steps`, kinds, keywords: [], source: 'builtin', enabled,
+    overridesBuiltin: false, customized: false,
+  });
+  const skills: Skill[] = [
+    skill('SQL injection testing', ['network', 'general']),
+    skill('Cross-site scripting testing', ['network', 'general']),
+    skill('Secrets and credentials in source code', ['code']),
+    skill('Turned off playbook', ['general'], false),
+  ];
+  const session = { id: 'ses-1', name: 'Acme', kind: 'general' } as Session;
+  let sent = 0;
+  const send = vi.fn(async (runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage> => ({
+    id: `sent-${++sent}`, runId, role: 'operator', text, ts: '2026-12-02T10:05:00Z',
+    ...(opts?.playbooks ? { playbooks: opts.playbooks } : {}),
+  }));
   const sessionHistory = vi.fn(async () => thread);
   const runHistory = vi.fn(async (runId: string) => thread.filter((m) => m.runId === runId));
   const api = {
@@ -33,18 +54,23 @@ const h = vi.hoisted(() => {
       sessionHistory,
       history: runHistory,
       subscribe: vi.fn(() => () => undefined),
-      send: vi.fn(),
+      send,
     },
     runs: {
       list: vi.fn(async () => runs),
       get: vi.fn(async (id: string) => runs.find((r) => r.id === id)),
+      pause: vi.fn(async (id: string) => runs.find((r) => r.id === id)),
+      resume: vi.fn(async (id: string) => runs.find((r) => r.id === id)),
+      stop: vi.fn(async (id: string) => runs.find((r) => r.id === id)),
     },
+    sessions: { get: vi.fn(async () => session) },
+    skills: { list: vi.fn(async () => skills) },
     events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []) },
     findings: { list: vi.fn(async () => []) },
     loot: { list: vi.fn(async () => []) },
     files: { downloadUrl: (id: string) => `/files/${id}`, upload: vi.fn() },
   };
-  return { ui, runs, thread, api, sessionHistory };
+  return { ui, runs, thread, api, sessionHistory, send };
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
@@ -58,11 +84,19 @@ beforeAll(() => {
   Element.prototype.scrollTo = () => undefined;
 });
 
+beforeEach(() => {
+  h.send.mockClear();
+  h.api.runs.pause.mockClear();
+  h.api.runs.stop.mockClear();
+});
+
 function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ChatPanel />
+      <MemoryRouter>
+        <ChatPanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -161,11 +195,179 @@ describe('run dividers', () => {
   const msgs = h.thread;
 
   it('starts a run at the top and wherever the run changes', () => {
-    expect(msgs.map((_, i) => startsRun(msgs, i))).toEqual([true, false, true]);
+    expect(msgs.map((_, i) => startsRun(msgs, i))).toEqual([true, false, true, false]);
   });
 
   it('names the run and its date, with a fallback for unknown runs', () => {
     expect(runDividerLabel(h.runs[1], msgs[0]!.ts)).toMatch(/^Full assessment, .+/);
     expect(runDividerLabel(undefined, msgs[0]!.ts)).toMatch(/^Earlier run, .+/);
+  });
+});
+
+async function composer() {
+  renderPanel();
+  await screen.findByText('Check the search box');
+  return screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+}
+
+function type(box: HTMLTextAreaElement, value: string) {
+  fireEvent.change(box, { target: { value } });
+}
+
+function key(box: HTMLTextAreaElement, k: string) {
+  fireEvent.keyDown(box, { key: k });
+}
+
+function optionNames() {
+  return screen.queryAllByRole('option').map((o) => o.querySelector('span')?.textContent ?? '');
+}
+
+describe('slash menu', () => {
+  it('opens on a slash with commands and playbooks for the session kind', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    const list = screen.getByRole('listbox');
+    expect(within(list).getByRole('group', { name: 'Commands' })).toBeInTheDocument();
+    expect(within(list).getByRole('group', { name: 'Playbooks' })).toBeInTheDocument();
+    const names = optionNames();
+    expect(names.some((n) => n.startsWith('/pause'))).toBe(true);
+    expect(names.some((n) => n.startsWith('/stop'))).toBe(true);
+    expect(names.some((n) => n.startsWith('/resume'))).toBe(false);
+    expect(names.some((n) => n.includes('secrets-and-credentials'))).toBe(false);
+    expect(names.some((n) => n.includes('turned-off'))).toBe(false);
+    expect(box).toHaveAttribute('aria-controls', list.id);
+    expect(box).toHaveAttribute('aria-activedescendant', screen.getAllByRole('option')[0]!.id);
+  });
+
+  it('filters by prefix then substring as the operator types', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/sql');
+    expect(optionNames()).toEqual(['/sql-injection-testing']);
+    type(box, '/s');
+    expect(optionNames()).toEqual([
+      '/sql-injection-testing',
+      '/cross-site-scripting-testing',
+      '/stop',
+      '/playbooks',
+      '/pause',
+    ]);
+  });
+
+  it('moves the active option with the arrow keys', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    key(box, 'ArrowDown');
+    expect(screen.getAllByRole('option')[1]).toHaveAttribute('aria-selected', 'true');
+    expect(box).toHaveAttribute('aria-activedescendant', options[1]!.id);
+    key(box, 'ArrowUp');
+    key(box, 'ArrowUp');
+    expect(screen.getAllByRole('option')[options.length - 1]).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('accepts a playbook on Enter without sending, then sends it with the message', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/sql');
+    key(box, 'Enter');
+    expect(h.send).not.toHaveBeenCalled();
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove playbook SQL injection testing' })).toBeInTheDocument();
+    expect(box.value).toBe('');
+    type(box, '/xss');
+    type(box, '/cross');
+    key(box, 'Tab');
+    type(box, 'test the login form');
+    key(box, 'Enter');
+    expect(h.send).toHaveBeenCalledWith('run-2', 'test the login form', {
+      playbooks: ['SQL injection testing', 'Cross-site scripting testing'],
+    });
+    expect(screen.queryByRole('button', { name: /Remove playbook/ })).not.toBeInTheDocument();
+  });
+
+  it('accepts a playbook by click and removes it from its chip', async () => {
+    const box = await composer();
+    type(box, '/');
+    fireEvent.click(await screen.findByRole('option', { name: /cross-site-scripting-testing/ }));
+    const remove = screen.getByRole('button', { name: 'Remove playbook Cross-site scripting testing' });
+    fireEvent.click(remove);
+    type(box, 'go');
+    key(box, 'Enter');
+    expect(h.send).toHaveBeenCalledWith('run-2', 'go', {});
+  });
+
+  it('runs a built in command and clears its token', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/pause');
+    key(box, 'Enter');
+    expect(h.send).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(h.api.runs.pause).toHaveBeenCalledWith('run-2'));
+    expect(box.value).toBe('');
+  });
+
+  it('toggles priority from the menu', async () => {
+    const box = await composer();
+    type(box, '/priority');
+    await screen.findByRole('option', { name: /priority/ });
+    key(box, 'Enter');
+    expect(screen.getByRole('button', { name: 'Priority message' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('closes on Escape and then sends the text as a plain message', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/stop');
+    key(box, 'Escape');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(box).not.toHaveAttribute('aria-activedescendant');
+    key(box, 'Enter');
+    expect(h.api.runs.stop).not.toHaveBeenCalled();
+    expect(h.send).toHaveBeenCalledWith('run-2', '/stop', {});
+  });
+
+  it('does not open for a path, a URL or a slash mid sentence', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    for (const value of ['/etc/passwd', 'look at https://t/a', 'try /st']) {
+      type(box, value);
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    }
+    type(box, '/etc/passwd is readable');
+    key(box, 'Enter');
+    expect(h.send).toHaveBeenCalledWith('run-2', '/etc/passwd is readable', {});
+  });
+
+  it('closes when nothing matches so Enter sends', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/zzz');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    key(box, 'Enter');
+    expect(h.send).toHaveBeenCalledWith('run-2', '/zzz', {});
+  });
+
+  it('shows only commands when the playbooks cannot load', async () => {
+    h.api.skills.list.mockRejectedValueOnce(new Error('down'));
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /pause/ });
+    expect(screen.queryByRole('group', { name: 'Playbooks' })).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Commands' })).toBeInTheDocument();
+  });
+
+  it('labels a sent message with its playbooks', async () => {
+    renderPanel();
+    expect(await screen.findByText('Playbook: SQL injection testing')).toBeInTheDocument();
   });
 });
