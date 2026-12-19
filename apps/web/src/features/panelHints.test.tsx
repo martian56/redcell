@@ -129,6 +129,41 @@ describe('usePanelHints', () => {
     expect(toasts()).toEqual([]);
   });
 
+  it('restores the workspace when the panel to activate sits in a hidden group', () => {
+    render(<Probe runId="run-1" kind="network" />);
+    useWorkspace.getState().toggleMaximize(tileOf('chat')![0]);
+    const [tileId] = tileOf('browser')!;
+    emit(hint('browser'));
+    expect(useWorkspace.getState().maximized).toBeNull();
+    expect(useWorkspace.getState().tiles[tileId]!.active).toBe('browser');
+  });
+
+  it('restores the workspace when an already active panel sits in a hidden group', () => {
+    render(<Probe runId="run-1" kind="network" />);
+    useWorkspace.getState().toggleMaximize(tileOf('chat')![0]);
+    emit(hint('findings', 'run-1', 'the agent logged a finding'));
+    expect(useWorkspace.getState().maximized).toBeNull();
+    expect(toasts()).toEqual(['Findings panel opened: the agent logged a finding']);
+  });
+
+  it('keeps the maximize when the hinted panel is in the maximized group', () => {
+    render(<Probe runId="run-1" kind="network" />);
+    const [tileId] = tileOf('findings')!;
+    useWorkspace.getState().toggleMaximize(tileId);
+    emit(hint('findings'));
+    expect(useWorkspace.getState().maximized).toBe(tileId);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('restores the workspace when a hint adds a tab to a hidden group', () => {
+    render(<Probe runId="run-1" kind="network" />);
+    useWorkspace.getState().toggleMaximize(tileOf('chat')![0]);
+    const [ctxTile] = tileOf('context')!;
+    emit(hint('plan', 'run-1', 'the agent wrote a plan'));
+    expect(useWorkspace.getState().tiles[ctxTile]!.active).toBe('plan');
+    expect(useWorkspace.getState().maximized).toBeNull();
+  });
+
   it('adds the plan as a tab beside the context panel', () => {
     render(<Probe runId="run-1" kind="network" />);
     const [ctxTile] = tileOf('context')!;

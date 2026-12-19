@@ -6,10 +6,23 @@ vi.mock('./panels/PanelView', () => ({
   PanelView: ({ id }: { id: string }) => <textarea data-testid={`panel-${id}`} aria-label={id} />,
 }));
 
+const run = { id: 'run-1', status: 'running', phase: 'Recon', model: 'm', tokens: 10, costUsd: 0.5 };
+const idle = { mutate: vi.fn(), isPending: false };
+
 vi.mock('@/features/hooks', () => ({
   useSession: () => ({ data: undefined }),
+  useRun: () => ({ data: run }),
+  useElapsed: () => 0,
+  useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
+  useCoverageStats: () => ({ data: undefined }),
+  useEngagementMemories: () => ({ data: undefined }),
 }));
 
+vi.mock('./RunSwitcher', () => ({ RunSwitcher: () => null, runStatusWord: (s: string) => s }));
+vi.mock('./NewRunDialog', () => ({ NewRunDialog: () => null }));
+
+import { MemoryRouter } from 'react-router-dom';
+import { ConsoleHeader } from './ConsoleHeader';
 import { Workspace } from './Workspace';
 
 function chatTile(): string {
@@ -86,5 +99,35 @@ describe('Workspace maximize', () => {
     expect(useWorkspace.getState().maximized).toBe(id);
     fireEvent.doubleClick(strip);
     expect(useWorkspace.getState().maximized).toBeNull();
+  });
+
+  it('leaves maximize alone when Escape closes the run details popup', () => {
+    useWorkspace.setState({ maximized: null });
+    render(
+      <MemoryRouter>
+        <ConsoleHeader sessionId={null} />
+        <Workspace />
+      </MemoryRouter>,
+    );
+    const id = chatTile();
+    fireEvent.click(buttonFor(id, 'Maximize panel'));
+    fireEvent.click(screen.getByRole('button', { name: 'Run details' }));
+    expect(screen.getByRole('dialog', { name: 'Run details' })).toBeVisible();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useWorkspace.getState().maximized).toBe(id);
+    expect(screen.queryByRole('dialog', { name: 'Run details' })).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useWorkspace.getState().maximized).toBeNull();
+  });
+
+  it('leaves maximize alone when Escape closes the add tab dropdown', () => {
+    render(<Workspace />);
+    const id = chatTile();
+    fireEvent.click(buttonFor(id, 'Maximize panel'));
+    const trigger = screen.getByTestId('panel-chat').closest('.mosaic-window')!.querySelector('[aria-haspopup="listbox"]')!;
+    fireEvent.click(trigger);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useWorkspace.getState().maximized).toBe(id);
+    expect(screen.queryByRole('listbox')).toBeNull();
   });
 });

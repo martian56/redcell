@@ -169,6 +169,59 @@ describe('useWorkspace', () => {
       expect(useWorkspace.getState().maximized).toBe(id);
     });
 
+    it('revealPanel activates a panel in a hidden group and restores', () => {
+      useWorkspace.getState().toggleMaximize(tileWith('chat'));
+      const id = tileWith('browser');
+      useWorkspace.getState().revealPanel('browser');
+      expect(useWorkspace.getState().maximized).toBeNull();
+      expect(useWorkspace.getState().tiles[id]!.active).toBe('browser');
+    });
+
+    it('revealPanel restores for a panel that is already active in a hidden group', () => {
+      useWorkspace.getState().toggleMaximize(tileWith('chat'));
+      const tiles = useWorkspace.getState().tiles;
+      useWorkspace.getState().revealPanel('findings');
+      expect(useWorkspace.getState().maximized).toBeNull();
+      expect(useWorkspace.getState().tiles).toBe(tiles);
+    });
+
+    it('revealPanel keeps the maximize for a panel in the maximized group', () => {
+      const id = tileWith('loot');
+      useWorkspace.getState().toggleMaximize(id);
+      useWorkspace.getState().revealPanel('proxy');
+      expect(useWorkspace.getState().maximized).toBe(id);
+      expect(useWorkspace.getState().tiles[id]!.active).toBe('proxy');
+    });
+
+    it('revealPanel is a no-op for an active panel when nothing is maximized', () => {
+      const tiles = useWorkspace.getState().tiles;
+      useWorkspace.getState().revealPanel('findings');
+      expect(useWorkspace.getState().tiles).toBe(tiles);
+    });
+
+    it('revealPanel adds a tab to a host group and restores when it is hidden', () => {
+      useWorkspace.getState().toggleMaximize(tileWith('chat'));
+      const host = tileWith('agents');
+      useWorkspace.getState().revealPanel('reports', host);
+      const s = useWorkspace.getState();
+      expect(s.tiles[host]).toEqual({ panels: ['agents', 'reports'], active: 'reports' });
+      expect(s.maximized).toBeNull();
+    });
+
+    it('revealPanel adds a tab to the maximized group and keeps it', () => {
+      const host = tileWith('agents');
+      useWorkspace.getState().toggleMaximize(host);
+      useWorkspace.getState().revealPanel('reports', host);
+      expect(useWorkspace.getState().maximized).toBe(host);
+    });
+
+    it('revealPanel opens a new group for an absent panel and restores', () => {
+      useWorkspace.getState().toggleMaximize(tileWith('chat'));
+      useWorkspace.getState().revealPanel('reports');
+      expect(usedPanels(useWorkspace.getState().tiles).has('reports')).toBe(true);
+      expect(useWorkspace.getState().maximized).toBeNull();
+    });
+
     it('reset and applyKind clear it', () => {
       useWorkspace.getState().toggleMaximize(tileWith('chat'));
       useWorkspace.getState().reset();
@@ -242,6 +295,49 @@ describe('useWorkspace across tabs', () => {
     const saved = stored();
     expect(usedPanels(saved.tiles).has('proxy')).toBe(false);
     expect(saved.tiles[id]!.active).toBe('loot');
+  });
+
+  it('never persists the maximized group', () => {
+    const id = tileWith('chat');
+    useWorkspace.getState().toggleMaximize(id);
+    useWorkspace.getState().setActive(tileWith('loot'), 'proxy');
+    expect(stored()).not.toHaveProperty('maximized');
+    expect(useWorkspace.getState().maximized).toBe(id);
+  });
+
+  it('does not write back after adopting another tab layout while maximized', () => {
+    useWorkspace.getState().toggleMaximize(tileWith('chat'));
+    const next = withoutPanel(snapshot(), 'proxy');
+    const value = JSON.stringify({ state: next, version: 0 });
+    localStorage.setItem(KEY, value);
+    const spy = vi.spyOn(Storage.prototype, 'setItem');
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps this tab maximized when another tab keeps the group', () => {
+    const id = tileWith('chat');
+    useWorkspace.getState().toggleMaximize(id);
+    otherTabSaves(withoutPanel(snapshot(), 'proxy'));
+    expect(useWorkspace.getState().maximized).toBe(id);
+  });
+
+  it('ignores a maximize saved by another tab', () => {
+    const other = { ...snapshot(), maximized: tileWith('chat') };
+    otherTabSaves(withoutPanel(other, 'proxy'));
+    expect(useWorkspace.getState().maximized).toBeNull();
+  });
+
+  it('clears maximize when another tab closes the maximized group', () => {
+    const id = tileWith('chat');
+    useWorkspace.getState().toggleMaximize(id);
+    const next = snapshot();
+    const keep = tileWith('agents');
+    next.layout = keep;
+    next.tiles = { [keep]: next.tiles[keep]! };
+    otherTabSaves(next);
+    expect(useWorkspace.getState().maximized).toBeNull();
+    expect(Object.keys(useWorkspace.getState().tiles)).toEqual([keep]);
   });
 
   it('ignores a layout saved by a tab showing another kind of session', () => {
