@@ -21,6 +21,7 @@ async def on_startup(ctx) -> None:
     await storage.ensure_buckets()
     from redcell_core.engine.live import reconcile_live_connections
     await reconcile_live_connections()
+    await bus.mark_buffered_shells_dirty()
     ctx["shell_flush"] = asyncio.create_task(shell_output.flush_forever(bus))
     await ctx["redis"].enqueue_job("resume_running")
 

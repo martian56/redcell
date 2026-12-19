@@ -206,6 +206,24 @@ class Bus:
         elif self._memory is not None:
             self._memory._dirty.update(shell_ids)
 
+    async def mark_buffered_shells_dirty(self, batch: int = 500) -> int:
+        """Mark every shell that has a live buffer as changed, so the next flush copies it."""
+        if self._redis is not None:
+            marked = 0
+            pending: list[str] = []
+            async for key in self._redis.scan_iter(match="shellbuf:*", count=batch):
+                pending.append(key[len("shellbuf:"):])
+                if len(pending) >= batch:
+                    await self.mark_shells_dirty(pending)
+                    marked += len(pending)
+                    pending = []
+            await self.mark_shells_dirty(pending)
+            return marked + len(pending)
+        if self._memory is not None:
+            self._memory._dirty.update(self._memory._shellbufs)
+            return len(self._memory._shellbufs)
+        return 0
+
     async def shell_buffer_with_history(self, shell_id: str, stored: str) -> str:
         """The live buffer for a shell. When the live buffer was lost and restarted since the
         stored copy was written, the stored copy is put back in front of the new output first."""

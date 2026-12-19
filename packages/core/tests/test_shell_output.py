@@ -184,3 +184,26 @@ async def test_flush_drops_live_buffer_of_a_deleted_shell(redis_bus):
     await shell_output.flush_pending(redis_bus)
     assert await redis_bus.get_shell_buffer(shell_id) == ""
     assert not await redis_bus._redis.sismember("shellfresh", shell_id)
+
+
+async def test_startup_catch_up_copies_buffers_written_before_tracking(redis_bus):
+    shell_id = await _shell("catch-up")
+    await redis_bus._redis.set(f"shellbuf:{shell_id}", "old history")
+    await redis_bus._redis.srem("shelldirty", shell_id)
+
+    assert await redis_bus.mark_buffered_shells_dirty(batch=2) >= 1
+    await shell_output.flush_pending(redis_bus)
+    assert await _stored(shell_id) == "old history"
+
+    await redis_bus.mark_buffered_shells_dirty()
+    await shell_output.flush_pending(redis_bus)
+    assert await _stored(shell_id) == "old history"
+
+
+async def test_memory_backend_catch_up_marks_buffered_shells():
+    mem = Bus("redis://127.0.0.1:1")
+    await mem.connect()
+    await mem.publish(shell_channel("sh-c"), "x")
+    await mem.take_dirty_shells(10)
+    assert await mem.mark_buffered_shells_dirty() == 1
+    assert await mem.take_dirty_shells(10) == ["sh-c"]
