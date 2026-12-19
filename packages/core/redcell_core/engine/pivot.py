@@ -93,9 +93,16 @@ class FootholdRunner:
 
 def _strip_marker(text: str, marker: str) -> str:
     """Drop the sentinel line (and the trailing prompt fragment) from captured
-    output, so callers see just what the command printed."""
-    idx = text.find(marker)
-    return text[:idx].rstrip("\r\n ") if idx >= 0 else text
+    output, so callers see just what the command printed. An interactive shell
+    echoes the command back, sentinel included, so that echo is dropped too."""
+    echoed = text.find(marker + ":$?")
+    if echoed >= 0:
+        line_end = text.find("\n", echoed)
+        text = text[line_end + 1:] if line_end >= 0 else ""
+    m = re.search(re.escape(marker) + r":-?\d+", text)
+    if m:
+        return text[:m.start()].rstrip("\r\n ")
+    return text.rstrip("\r\n ")
 
 
 # ---- command builders (pure, unit-tested) --------------------------------------

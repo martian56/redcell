@@ -120,7 +120,7 @@ class ReverseShellMixin:
                             if lst:
                                 lst.sessions_count += 1
                         await self._event("listener", "net",
-                                          f"caught reverse shell from {remote} on {self.server.host}:{port}")
+                                          f"caught reverse shell {shell_id} from {remote} on {self.server.host}:{port}")
                         await self._hint_panel("terminals", "the agent caught a reverse shell")
                         await self._advance_phase("Post-Exploitation")
 

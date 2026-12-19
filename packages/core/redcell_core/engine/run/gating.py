@@ -68,6 +68,16 @@ class GatingMixin:
         except Exception:
             return False
 
+    def _callback_hosts(self) -> set[str]:
+        """Hosts of this run's open listeners. A payload has to name its own
+        callback address, so those hosts are not scope violations."""
+        hosts = set()
+        for entry in getattr(self, "_listener_callbacks", {}).values():
+            host = str(entry.get("callback", "")).rsplit(":", 1)[0].strip("[]").lower()
+            if host:
+                hosts.add(host)
+        return hosts
+
     async def _command_scope_block(self, command: str) -> dict[str, Any] | None:
         """Scope-gate a free-form command for offensive kinds. Passive kinds
         (osint/code/mobile) legitimately reach third-party sources, so they are
@@ -78,9 +88,12 @@ class GatingMixin:
         if not self._kindspec.exploits or not self.scope:
             return None
         suspects = []
+        callbacks = self._callback_hosts()
         for host in scope.hosts_in_command(command):
             hl = host.lower()
             if hl == "localhost" or hl.startswith("127.") or hl == "::1":
+                continue
+            if hl in callbacks:
                 continue
             if hl in self._INFRA_HOSTS or hl.endswith(".ngrok.io"):
                 continue
