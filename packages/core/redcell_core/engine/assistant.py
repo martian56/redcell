@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from ..config import settings
 from ..db import session_scope
 from ..repositories import agents as agents_repo
 from ..repositories import chat as chat_repo
@@ -198,7 +199,8 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
     tail = history[-12:]
     for idx, m in enumerate(tail):
         if m.role == "operator" and idx == len(tail) - 1 and m.attachments:
-            prepared = await media.prepare(m.attachments, main=(provider, model))
+            prepared = await media.prepare(m.attachments, main=(provider, model),
+                                           offline=settings.run_mode != "live")
             messages.append(media.message(m.text, prepared))
             notices = prepared.notices
             await _keep_reading(run_id, m.id, prepared)

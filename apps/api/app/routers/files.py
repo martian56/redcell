@@ -189,4 +189,8 @@ async def remove(fid: str, s: AsyncSession = Depends(db)) -> None:
     if row is None:
         raise HTTPException(404, "file not found")
     await storage.delete(row.bucket, row.object_key)
+    try:
+        await storage.delete(settings.bucket_uploads, f"thumbs/{fid}")
+    except Exception:
+        pass
     await files_repo.delete(s, fid)
