@@ -21,7 +21,9 @@ vi.mock('@/features/hooks', () => ({
 vi.mock('./RunSwitcher', () => ({ RunSwitcher: () => null, runStatusWord: (s: string) => s }));
 vi.mock('./NewRunDialog', () => ({ NewRunDialog: () => null }));
 
+import { useState } from 'react';
 import { MemoryRouter } from 'react-router-dom';
+import { Dialog } from '@/components/ui/Dialog';
 import { ConsoleHeader } from './ConsoleHeader';
 import { Workspace } from './Workspace';
 
@@ -129,5 +131,44 @@ describe('Workspace maximize', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(useWorkspace.getState().maximized).toBe(id);
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('leaves maximize alone when Escape closes a modal dialog', () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            New run
+          </button>
+          <Dialog
+            open={open}
+            onClose={() => setOpen(false)}
+            title="New run"
+            footer={
+              <button type="button" onClick={() => setOpen(false)}>
+                Cancel
+              </button>
+            }
+          >
+            body
+          </Dialog>
+          <Workspace />
+        </>
+      );
+    }
+    render(<Harness />);
+    const id = chatTile();
+    fireEvent.click(buttonFor(id, 'Maximize panel'));
+    fireEvent.click(screen.getByRole('button', { name: 'New run' }));
+    const dialog = screen.getByRole('dialog', { name: 'New run' });
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.keyDown(cancel, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'New run' })).toBeNull();
+    expect(useWorkspace.getState().maximized).toBe(id);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useWorkspace.getState().maximized).toBeNull();
   });
 });
