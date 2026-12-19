@@ -15,6 +15,8 @@ export interface SlashItem {
   group: SlashGroup;
 }
 
+export const MAX_PLAYBOOKS_PER_MESSAGE = 8;
+
 export const SLASH_GROUPS: SlashGroup[] = ['Playbooks', 'Commands'];
 
 export function slashToken(text: string, caret: number): SlashToken | null {

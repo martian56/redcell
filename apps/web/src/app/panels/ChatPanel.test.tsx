@@ -2,6 +2,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
+import { useToasts } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -64,13 +65,17 @@ const h = vi.hoisted(() => {
       stop: vi.fn(async (id: string) => runs.find((r) => r.id === id)),
     },
     sessions: { get: vi.fn(async () => session) },
+    settings: {
+      get: vi.fn(async () => ({ llm: { provider: 'p', model: 'm' } })),
+      availableModels: vi.fn(async () => [{ provider: 'p', providerLabel: 'P', model: 'm' }]),
+    },
     skills: { list: vi.fn(async () => skills) },
     events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []) },
     findings: { list: vi.fn(async () => []) },
     loot: { list: vi.fn(async () => []) },
     files: { downloadUrl: (id: string) => `/files/${id}`, upload: vi.fn() },
   };
-  return { ui, runs, thread, api, sessionHistory, send };
+  return { ui, runs, thread, api, sessionHistory, send, skills };
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
@@ -85,6 +90,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  useToasts.setState({ toasts: [] });
   h.send.mockClear();
   h.api.runs.pause.mockClear();
   h.api.runs.stop.mockClear();
@@ -369,5 +375,91 @@ describe('slash menu', () => {
   it('labels a sent message with its playbooks', async () => {
     renderPanel();
     expect(await screen.findByText('Playbook: SQL injection testing')).toBeInTheDocument();
+  });
+
+  it('stops at the playbook limit and says why', async () => {
+    const many = Array.from({ length: 9 }, (_, i) => ({
+      ...h.skills[0]!,
+      name: `Extra playbook ${i + 1}`,
+    }));
+    h.api.skills.list.mockResolvedValueOnce(many);
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /extra-playbook-9/ });
+    for (let i = 1; i <= 9; i++) {
+      type(box, `/extra-playbook-${i}`);
+      key(box, 'Enter');
+    }
+    expect(screen.getAllByRole('button', { name: /Remove playbook/ })).toHaveLength(8);
+    expect(screen.queryByRole('button', { name: 'Remove playbook Extra playbook 9' })).not.toBeInTheDocument();
+    expect(useToasts.getState().toasts.map((x) => x.title)).toContain(
+      'A message can carry up to 8 playbooks. Remove one to add another.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Remove playbook Extra playbook 1' }));
+    type(box, '/extra-playbook-9');
+    key(box, 'Enter');
+    expect(screen.getByRole('button', { name: 'Remove playbook Extra playbook 9' })).toBeInTheDocument();
+  });
+
+  it('leaves focus in the new run dialog after /new-run', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    box.focus();
+    type(box, '/new-run');
+    key(box, 'Enter');
+    expect(await screen.findByText('New run')).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByDisplayValue('Full assessment'));
+    expect(box.value).toBe('');
+    expect(h.send).not.toHaveBeenCalled();
+  });
+
+  it('does not send or accept while an IME composition is confirmed', async () => {
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/sql');
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    expect(screen.queryByRole('button', { name: /Remove playbook/ })).not.toBeInTheDocument();
+    type(box, 'konnichiwa');
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true });
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 });
+    expect(h.send).not.toHaveBeenCalled();
+    key(box, 'Enter');
+    expect(h.send).toHaveBeenCalledWith('run-2', 'konnichiwa', {});
+  });
+
+  it('restores the draft and chips when the send is rejected', async () => {
+    h.send.mockRejectedValueOnce({ detail: 'Unknown playbook: SQL injection testing' });
+    const box = await composer();
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/sql');
+    key(box, 'Enter');
+    fireEvent.click(screen.getByRole('button', { name: 'Priority message' }));
+    type(box, 'test the login form');
+    key(box, 'Enter');
+    await vi.waitFor(() => expect(box.value).toBe('test the login form'));
+    expect(screen.getByRole('button', { name: 'Remove playbook SQL injection testing' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Priority message' })).toHaveAttribute('aria-pressed', 'true');
+    expect(useToasts.getState().toasts.map((x) => x.title)).toContain('Unknown playbook: SQL injection testing');
+  });
+
+  it('keeps a newer draft when an older send is rejected', async () => {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(
+      () =>
+        new Promise<ChatMessage>((_, no) => {
+          reject = no;
+        }),
+    );
+    const box = await composer();
+    type(box, 'first try');
+    key(box, 'Enter');
+    expect(box.value).toBe('');
+    type(box, 'second thought');
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
+    expect(box.value).toBe('second thought');
   });
 });

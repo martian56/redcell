@@ -18,6 +18,7 @@ import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { shortDate } from '@/lib/format';
 import {
+  MAX_PLAYBOOKS_PER_MESSAGE,
   filterSlashItems,
   playbookItems,
   playbooksForKind,
@@ -325,6 +326,7 @@ function PlusMenu({
 
 interface ChatCommand extends SlashItem {
   run: () => void;
+  leavesComposer?: boolean;
 }
 
 function SlashMenu({
@@ -433,6 +435,7 @@ export function ChatPanel() {
   const composerRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const nextCaret = useRef<number | null>(null);
+  const draft = useRef({ text: '', playbooks: [] as string[] });
   const [pending, setPending] = useState(false);
   const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -482,6 +485,10 @@ export function ChatPanel() {
     el.setSelectionRange(pos, pos);
     setCaret(pos);
   }, [text]);
+
+  useEffect(() => {
+    draft.current = { text, playbooks };
+  }, [text, playbooks]);
 
   const token = slashToken(text, caret);
   const tokenStart = token?.start ?? null;
@@ -563,20 +570,33 @@ export function ChatPanel() {
       if (!item) return;
       out.push({
         ...item,
-        run: () => setPlaybooks((prev) => (prev.includes(s.name) ? prev : [...prev, s.name])),
+        run: () => {
+          if (playbooks.includes(s.name)) return;
+          if (playbooks.length >= MAX_PLAYBOOKS_PER_MESSAGE) {
+            toast(
+              `A message can carry up to ${MAX_PLAYBOOKS_PER_MESSAGE} playbooks. Remove one to add another.`,
+              'info',
+            );
+            return;
+          }
+          setPlaybooks([...playbooks, s.name]);
+        },
       });
     });
-    const cmd = (name: string, description: string, act: () => void) =>
-      out.push({ id: `command:${name}`, name, description, group: 'Commands', run: act });
-    if (sessionId) cmd('new-run', 'Start a new run in this session', () => setNewRunOpen(true));
+    const cmd = (name: string, description: string, act: () => void, leavesComposer = false) =>
+      out.push({ id: `command:${name}`, name, description, group: 'Commands', run: act, leavesComposer });
+    if (sessionId) cmd('new-run', 'Start a new run in this session', () => setNewRunOpen(true), true);
     cmd(
       'priority',
       priority ? 'Send this message without priority' : 'Send this message as a priority interrupt',
       () => setPriority((p) => !p),
     );
-    cmd('playbooks', 'Open the playbooks page', () => navigate('/playbooks'));
-    cmd('report', 'Open the reports for this session', () =>
-      navigate(sessionId ? `/reports?session=${sessionId}` : '/reports'),
+    cmd('playbooks', 'Open the playbooks page', () => navigate('/playbooks'), true);
+    cmd(
+      'report',
+      'Open the reports for this session',
+      () => navigate(sessionId ? `/reports?session=${sessionId}` : '/reports'),
+      true,
     );
     if (runId && runStatus === 'running') cmd('pause', 'Pause the run', () => pauseRun(runId));
     if (runId && runStatus && ['paused', 'failed', 'stopped'].includes(runStatus)) {
@@ -586,7 +606,7 @@ export function ChatPanel() {
       cmd('stop', 'Stop the run', () => stopRun(runId));
     }
     return out;
-  }, [runId, runStatus, sessionId, priority, available, pauseRun, resumeRun, stopRun, navigate]);
+  }, [runId, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate]);
 
   const slashItems = useMemo(
     () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
@@ -619,17 +639,17 @@ export function ChatPanel() {
 
   const acceptSlash = (item: ChatCommand) => {
     if (token) {
-      nextCaret.current = token.start;
+      if (!item.leavesComposer) nextCaret.current = token.start;
       setText(removeToken(text, token));
       setCaret(token.start);
     }
     setDismissedAt(null);
     item.run();
-    inputRef.current?.focus();
+    if (!item.leavesComposer) inputRef.current?.focus();
   };
 
   const onComposerKey = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (slashOpen && token) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
@@ -661,9 +681,12 @@ export function ChatPanel() {
 
   const submit = async (value?: string) => {
     const t = (value ?? text).trim();
-    const attached = value === undefined ? playbooks : [];
+    const fromComposer = value === undefined;
+    const attached = fromComposer ? playbooks : [];
+    const draftText = text;
+    const draftPriority = priority;
     if (!t && !files.length && !attached.length) return;
-    if (value === undefined) {
+    if (fromComposer) {
       setText('');
       setCaret(0);
       setPlaybooks([]);
@@ -701,6 +724,13 @@ export function ChatPanel() {
     }).catch((err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
+      const now = draft.current;
+      if (fromComposer && !now.text.trim() && now.playbooks.length === 0) {
+        setText(draftText);
+        setCaret(draftText.length);
+        setPlaybooks(attached);
+        if (draftPriority) setPriority(true);
+      }
     });
     setPriority(false);
   };
