@@ -2,6 +2,7 @@
 
 import type { ApiClient, Unsubscribe } from '../client';
 import type {
+  ChatCard,
   ChatMessage,
   EventMsg,
   Host,
@@ -16,6 +17,7 @@ import type {
   Server,
   Session,
   SessionKind,
+  SessionSettingsValues,
   Settings,
   Skill,
   SkillDetail,
@@ -25,6 +27,52 @@ import type {
 import { makeFixtures, shellLines } from './fixtures';
 
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
+
+const CONFIRM = /^\s*(?:y|yes|yep|yeah|ok|okay|sure|confirm(?:ed)?|go|go ahead|start|start it|start the run|start run|run it|do it|let'?s go|yes,? start(?: it| the run)?|go for it|proceed)\s*[.!]*\s*$/i;
+
+function unprocessable(detail: string): Error {
+  return Object.assign(new Error('422 Unprocessable Entity'), { status: 422, detail });
+}
+
+export function settingsValues(s: Session): SessionSettingsValues {
+  return {
+    name: s.name,
+    client: s.client,
+    kind: s.kind,
+    source: s.source ?? '',
+    scope: [...s.scope],
+    targets: [...s.targets],
+    serverId: s.serverId ?? '',
+    proxyId: s.proxyId ?? '',
+    vpnProfileId: s.vpnProfileId ?? '',
+    servers: s.servers
+      .filter((x) => x.role === 'pivot' || x.role === 'mobile')
+      .map((x) => ({ serverId: x.serverId, role: x.role as 'pivot' | 'mobile' })),
+    provider: s.provider ?? '',
+    model: s.model ?? '',
+    noiseProfile: s.noiseProfile,
+    interceptionMode: s.interceptionMode,
+    roe: s.roe ?? '',
+    brief: s.brief ?? '',
+  };
+}
+
+function draftFromText(text: string): Partial<Session> {
+  const url = /https?:\/\/[^\s<>()"'`]+/i.exec(text)?.[0];
+  const ip = /\b\d{1,3}(?:\.\d{1,3}){3}\b/.exec(text)?.[0];
+  const domain = /\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/i.exec(text)?.[0];
+  const host = url ? new URL(url).hostname : (domain ?? ip);
+  if (!host) return {};
+  const labels = host.split('.');
+  const name = ip && host === ip ? `${ip} assessment` : `${(labels[labels.length - 2] ?? host).replace(/^./, (c) => c.toUpperCase())} assessment`;
+  return {
+    name,
+    kind: 'network',
+    scope: [host],
+    targets: [url ?? (ip && host === ip ? ip : `https://${host}`)],
+    brief: `Assess ${host} as described in the planning chat.`,
+  };
+}
 
 function assistantReply(text: string): string {
   return `Acknowledged. Reprioritizing the run toward: ${text.trim()}. I'll steer web-exploit and auth-tester accordingly and surface any new findings here.`;
@@ -276,6 +324,84 @@ export function createMockClient(): ApiClient {
     return { id: nid('msg'), runId, role: 'assistant', text: q.text, options: q.options, ts: now() };
   };
 
+  const pendingStart = new Set<string>();
+
+  const postAssistant = (runId: string, text: string, card?: ChatCard) => {
+    const msg: ChatMessage = { id: nid('msg'), runId, role: 'assistant', text, ts: now(), ...(card ? { card } : {}) };
+    db.chat.push(msg);
+    chatSubs.get(runId)?.forEach((cb) => cb(structuredClone(msg)));
+    return msg;
+  };
+
+  const planningSession = (runId: string): Session | undefined => {
+    const run = db.runs.find((r) => r.id === runId);
+    if (!run || run.kind !== 'planning' || run.status !== 'planning') return undefined;
+    const session = db.sessions.find((s) => s.id === run.sessionId);
+    return session?.status === 'planning' ? session : undefined;
+  };
+
+  const startProblem = (session: Session): string | null => {
+    const needsTargets = session.kind === 'network' || session.kind === 'general';
+    if (needsTargets && (!session.scope.length || !session.targets.length)) {
+      return 'Add at least one scope entry, so the run knows where it may go. Add at least one target.';
+    }
+    if (session.kind === 'code' && !session.source) return 'Add the repository URL or folder to review.';
+    return null;
+  };
+
+  const beginRun = (session: Session) => {
+    const planning = db.runs.find((r) => r.sessionId === session.id && r.kind === 'planning');
+    if (planning) planning.status = 'completed';
+    if (planning) pendingStart.delete(planning.id);
+    const run: Run = {
+      id: nid('run'),
+      sessionId: session.id,
+      name: 'Full assessment',
+      kind: 'engagement',
+      status: 'running',
+      phase: 'Reconnaissance',
+      startedAt: now(),
+      elapsedSec: 0,
+      tokens: 0,
+      costUsd: 0,
+      model: session.model || settings.llm.model,
+    };
+    db.runs.unshift(run);
+    session.status = 'active';
+    session.activeRunId = run.id;
+    return { session, run };
+  };
+
+  const planReply = (runId: string, text: string) => {
+    setTimeout(() => {
+      const session = planningSession(runId);
+      if (!session) return;
+      if (/\bstart\b/i.test(text) && !startProblem(session)) {
+        pendingStart.add(runId);
+        postAssistant(runId, '', {
+          type: 'start',
+          summary: `Start the run against ${session.targets.join(', ') || session.name} with these settings.`,
+          values: settingsValues(session),
+        });
+        return;
+      }
+      const before = settingsValues(session);
+      const found = draftFromText(text);
+      if (!Object.keys(found).length) {
+        postAssistant(runId, 'Tell me the target, a URL, host, IP or repository, and I will draft the settings.');
+        return;
+      }
+      Object.assign(session, found);
+      const after = settingsValues(session);
+      const changed = (Object.keys(after) as (keyof SessionSettingsValues)[]).filter(
+        (k) => JSON.stringify(after[k]) !== JSON.stringify(before[k]),
+      );
+      const hadCard = db.chat.some((m) => m.runId === runId && m.card?.type === 'settings');
+      postAssistant(runId, 'I looked at the target and drafted the settings. Change anything below, or start the run when it looks right.');
+      postAssistant(runId, '', { type: 'settings', values: after, changed: hadCard ? changed : [] });
+    }, 900);
+  };
+
   return {
     auth: {
       async firstRun() {
@@ -335,14 +461,77 @@ export function createMockClient(): ApiClient {
         db.sessions.unshift(session);
         return structuredClone(session);
       },
+      async createDraft(input) {
+        await delay(200);
+        const text = (input.text ?? '').trim();
+        const session: Session = {
+          id: nid('ses'),
+          name: text ? text.split(/\s+/).slice(0, 6).join(' ') : 'New session',
+          client: '',
+          kind: 'general',
+          scope: [],
+          targets: [],
+          status: 'planning',
+          createdAt: now(),
+          servers: [],
+          noiseProfile: 'balanced',
+          interceptionMode: 'autonomous',
+          findingsCount: 0,
+          severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+        };
+        const run: Run = {
+          id: nid('run'),
+          sessionId: session.id,
+          name: 'Planning',
+          kind: 'planning',
+          status: 'planning',
+          phase: 'Planning',
+          startedAt: now(),
+          elapsedSec: 0,
+          tokens: 0,
+          costUsd: 0,
+          model: settings.llm.model,
+        };
+        session.activeRunId = run.id;
+        db.sessions.unshift(session);
+        db.runs.unshift(run);
+        if (text) {
+          db.chat.push({ id: nid('msg'), runId: run.id, role: 'operator', text, ts: now(), ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
+          planReply(run.id, text);
+        }
+        return structuredClone(session);
+      },
+      async start(id) {
+        await delay(200);
+        const session = requireSession(id);
+        if (session.status !== 'planning') {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session has already started.' });
+        }
+        const problem = startProblem(session);
+        if (problem) throw unprocessable(problem);
+        return structuredClone(beginRun(session));
+      },
       async update(id, input) {
         await delay(100);
         const session = requireSession(id);
-        const { proxyId, vpnProfileId, ...rest } = input;
-        const nextProxy = proxyId === undefined ? session.proxyId : (proxyId ?? undefined);
-        const nextVpn = vpnProfileId === undefined ? session.vpnProfileId : (vpnProfileId ?? undefined);
-        checkEgress(session.kind, nextProxy, nextVpn);
+        if (input.status === 'active' && session.status === 'planning') {
+          throw unprocessable('This session is still planning. Start the run to make it active.');
+        }
+        const { proxyId, vpnProfileId, serverId, servers, ...rest } = input;
+        const nextProxy = proxyId === undefined ? session.proxyId : (proxyId || undefined);
+        const nextVpn = vpnProfileId === undefined ? session.vpnProfileId : (vpnProfileId || undefined);
+        checkEgress(input.kind ?? session.kind, nextProxy, nextVpn);
         Object.assign(session, rest, { proxyId: nextProxy, vpnProfileId: nextVpn });
+        if (serverId !== undefined) {
+          session.serverId = serverId || undefined;
+          session.servers = [
+            ...session.servers.filter((x) => x.role !== 'execution'),
+            ...(serverId ? [{ serverId, role: 'execution' as const }] : []),
+          ];
+        }
+        if (servers !== undefined) {
+          session.servers = [...session.servers.filter((x) => x.role === 'execution'), ...servers];
+        }
         return structuredClone(session);
       },
       async remove(id) {
@@ -461,6 +650,12 @@ export function createMockClient(): ApiClient {
       },
       async create(sessionId, input) {
         await delay(200);
+        if (requireSession(sessionId).status === 'planning') {
+          throw Object.assign(new Error('409 Conflict'), {
+            status: 409,
+            detail: 'This session is still planning. Start the run from the chat or Session settings.',
+          });
+        }
         const run: Run = {
           id: nid('run'),
           sessionId,
@@ -742,17 +937,6 @@ export function createMockClient(): ApiClient {
         await delay(150);
         if (!mockDismissed.includes(action)) mockDismissed.push(action);
         return { hasAiKey: mockKeys.length > 0, hasNgrok: mockNgrok, dismissed: [...mockDismissed] };
-      },
-    },
-
-    ai: {
-      async draftChat(input) {
-        await delay(400);
-        const last = input.messages[input.messages.length - 1]?.content ?? '';
-        return {
-          reply: `(${settings.llm.model}) Understood: "${last}". Tell me the target domain and I'll draft the scope.`,
-          proposal: null,
-        };
       },
     },
 
@@ -1058,6 +1242,19 @@ export function createMockClient(): ApiClient {
           ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
         };
         db.chat.push(msg);
+        const planning = planningSession(runId);
+        if (planning) {
+          if (opts?.playbooks?.length) throw unprocessable('Playbooks apply once the run starts. Start the run, then attach them.');
+          const pending = pendingStart.delete(runId);
+          if (pending && CONFIRM.test(text)) {
+            const problem = startProblem(planning);
+            if (problem) postAssistant(runId, `The run cannot start yet. ${problem}`);
+            else beginRun(planning);
+          } else {
+            planReply(runId, text);
+          }
+          return structuredClone(msg);
+        }
         setTimeout(() => {
           const reply: ChatMessage = {
             id: nid('msg'),
@@ -1076,6 +1273,7 @@ export function createMockClient(): ApiClient {
         set.add(cb);
         chatSubs.set(runId, set);
         const emitQuestion = () => {
+          if (db.runs.find((r) => r.id === runId)?.kind === 'planning') return;
           const q = mkQuestion(runId);
           db.chat.push(q);
           cb(structuredClone(q));
@@ -1297,6 +1495,7 @@ const LIVE_RUN_STATUSES: Run['status'][] = ['queued', 'running', 'paused'];
 function recentRuns(db: ReturnType<typeof makeFixtures>, limit: number): RecentRun[] {
   const rows: RecentRun[] = [];
   for (const run of db.runs) {
+    if (run.kind === 'planning') continue;
     const session = db.sessions.find((s) => s.id === run.sessionId);
     if (!session) continue;
     const at = new Date(new Date(run.startedAt).getTime() + run.elapsedSec * 1000).toISOString();

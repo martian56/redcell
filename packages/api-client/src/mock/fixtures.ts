@@ -81,6 +81,25 @@ export function makeFixtures(): Fixtures {
       severityCounts: { critical: 1, high: 3, medium: 4, low: 2, info: 1 },
     },
     {
+      id: 'ses-lame',
+      name: 'Lame (Hack The Box)',
+      client: 'Hack The Box',
+      kind: 'network',
+      scope: ['10.10.10.3'],
+      targets: ['10.10.10.3'],
+      status: 'planning',
+      roe: 'Lab machine. Anything goes on 10.10.10.3, nothing else on the VPN.',
+      brief: 'Retired Hack The Box machine. Get the user and root flags. Start with the exposed services.',
+      createdAt: minutesAgo(6),
+      activeRunId: 'run-lame-plan',
+      vpnProfileId: 'vpn-1',
+      servers: [],
+      noiseProfile: 'aggressive',
+      interceptionMode: 'autonomous',
+      findingsCount: 0,
+      severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+    },
+    {
       id: 'ses-initech',
       name: 'Initech Bug Bounty',
       client: 'Initech',
@@ -98,6 +117,19 @@ export function makeFixtures(): Fixtures {
   ];
 
   const runs: Run[] = [
+    {
+      id: 'run-lame-plan',
+      sessionId: 'ses-lame',
+      name: 'Planning',
+      kind: 'planning',
+      status: 'planning',
+      phase: 'Planning',
+      startedAt: minutesAgo(6),
+      elapsedSec: 0,
+      tokens: 18_400,
+      costUsd: 0.04,
+      model: 'kimi-k3',
+    },
     {
       id: runId,
       sessionId: s1,
@@ -200,7 +232,37 @@ export function makeFixtures(): Fixtures {
     { id: 'l4', sessionId: s1, kind: 'file', label: 'users_dump.csv', value: '1284 rows', source: 'web-01', ts: minutesAgo(3) },
   ];
 
+  const lameValues = {
+    name: 'Lame (Hack The Box)',
+    client: 'Hack The Box',
+    kind: 'network' as const,
+    source: '',
+    scope: ['10.10.10.3'],
+    targets: ['10.10.10.3'],
+    serverId: '',
+    proxyId: '',
+    vpnProfileId: 'vpn-1',
+    servers: [],
+    provider: '',
+    model: '',
+    noiseProfile: 'aggressive' as const,
+    interceptionMode: 'autonomous' as const,
+    roe: 'Lab machine. Anything goes on 10.10.10.3, nothing else on the VPN.',
+    brief: 'Retired Hack The Box machine. Get the user and root flags. Start with the exposed services.',
+  };
   const chat: ChatMessage[] = [
+    { id: 'cp1', runId: 'run-lame-plan', role: 'operator', text: 'Hack The Box machine Lame at 10.10.10.3. I want user and root.', ts: minutesAgo(6) },
+    {
+      id: 'cp2',
+      runId: 'run-lame-plan',
+      role: 'assistant',
+      text: '10.10.10.3 is only reachable through the Hack The Box VPN, so I picked your HackTheBox EU profile. It is a lab machine, so I set the noise profile to aggressive.',
+      ts: minutesAgo(5),
+    },
+    { id: 'cp3', runId: 'run-lame-plan', role: 'assistant', text: '', card: { type: 'settings', values: { ...lameValues, noiseProfile: 'balanced' }, changed: [] }, ts: minutesAgo(5) },
+    { id: 'cp4', runId: 'run-lame-plan', role: 'operator', text: 'Only that box, nothing else on the VPN.', ts: minutesAgo(4) },
+    { id: 'cp5', runId: 'run-lame-plan', role: 'assistant', text: '', card: { type: 'settings', values: lameValues, changed: ['noiseProfile', 'roe'] }, ts: minutesAgo(4) },
+    { id: 'cp6', runId: 'run-lame-plan', role: 'assistant', text: 'Scope is limited to 10.10.10.3. Start the run when you are ready.', ts: minutesAgo(4) },
     { id: 'c1', runId, role: 'operator', text: 'Focus on the auth surface first.', ts: minutesAgo(40) },
     { id: 'c2', runId, role: 'assistant', text: 'Understood. auth-tester is probing /oauth/token for alg-confusion, and recon handed off 6 auth-gated endpoints.', ts: minutesAgo(39) },
   ];

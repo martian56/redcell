@@ -5,6 +5,7 @@ import type {
   AgentGraph,
   AvailableModel,
   PlanTask,
+  ChatAttachment,
   ChatMessage,
   ChatSendOptions,
   CoverageHostEntry,
@@ -13,8 +14,6 @@ import type {
   CreateKnowledgeInput,
   CreateReportInput,
   DecideInterceptionEventInput,
-  DraftChatInput,
-  DraftChatOutput,
   EngagementMemory,
   EventMsg,
   FileMeta,
@@ -48,6 +47,7 @@ import type {
   ServerTestResult,
   Session,
   SessionKind,
+  StartSessionResult,
   SessionServer,
   NoiseProfile,
   SetProviderKeyInput,
@@ -98,6 +98,8 @@ export interface AttachServerInput {
 export interface UpdateSessionInput {
   name?: string;
   client?: string;
+  kind?: SessionKind;
+  source?: string;
   scope?: string[];
   targets?: string[];
   roe?: string;
@@ -105,8 +107,17 @@ export interface UpdateSessionInput {
   status?: 'active' | 'archived';
   noiseProfile?: NoiseProfile;
   interceptionMode?: InterceptionMode;
+  serverId?: ID | null;
   proxyId?: ID | null;
   vpnProfileId?: ID | null;
+  provider?: string;
+  model?: string;
+  servers?: AttachServerInput[];
+}
+
+export interface CreateDraftSessionInput {
+  text?: string;
+  attachments?: ChatAttachment[];
 }
 
 export interface CreateRunInput {
@@ -156,6 +167,8 @@ export interface ApiClient {
     list(params?: ListQuery): Promise<Session[]>;
     get(id: string): Promise<Session>;
     create(input: CreateSessionInput): Promise<Session>;
+    createDraft(input: CreateDraftSessionInput): Promise<Session>;
+    start(id: string): Promise<StartSessionResult>;
     update(id: string, input: UpdateSessionInput): Promise<Session>;
     remove(id: string): Promise<void>;
     setActiveRun(id: string, runId: string): Promise<Session>;
@@ -242,9 +255,6 @@ export interface ApiClient {
     clearNgrokToken(): Promise<void>;
     setupStatus(): Promise<SetupStatus>;
     dismissSetupAction(action: string): Promise<SetupStatus>;
-  };
-  ai: {
-    draftChat(input: DraftChatInput): Promise<DraftChatOutput>;
   };
   servers: {
     list(params?: ListQuery): Promise<Server[]>;

@@ -67,6 +67,8 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       list: (params) => req(`/sessions${qs(params)}`),
       get: (id) => req(`/sessions/${id}`),
       create: (input) => req('/sessions', json(input)),
+      createDraft: (input) => req('/sessions/draft', json(input)),
+      start: (id) => req(`/sessions/${id}/start`, { method: 'POST' }),
       update: (id, input) => req(`/sessions/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
       remove: (id) => req(`/sessions/${id}`, { method: 'DELETE' }),
       setActiveRun: (id, runId) => req(`/sessions/${id}/active-run`, json({ runId })),
@@ -167,9 +169,6 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       clearNgrokToken: () => req('/integrations/ngrok', { method: 'DELETE' }),
       setupStatus: () => req('/setup-status'),
       dismissSetupAction: (action) => req('/setup-status/dismiss', json({ action })),
-    },
-    ai: {
-      draftChat: (input) => req('/sessions/draft/chat', json(input)),
     },
     servers: {
       list: (params) => req(`/servers${qs(params)}`),
