@@ -49,7 +49,11 @@ export type IconName =
   | 'stop'
   | 'steer'
   | 'dot'
-  | 'square';
+  | 'square'
+  | 'mic'
+  | 'image'
+  | 'speaker'
+  | 'download';
 
 function Cell({ x, y, w = 4, h = w }: { x: number; y: number; w?: number; h?: number }) {
   return (
@@ -258,6 +262,24 @@ const paths: Record<IconName, ReactNode> = {
   ),
   dot: <Cell x={8} y={8} w={8} />,
   square: <path d="M8 8h8v8H8z" />,
+  mic: (
+    <>
+      <path d="M9 3.5h6v10H9zM5.5 11.5a6.5 6.5 0 0013 0M12 18v3M8.5 21h7" />
+      <Cell x={11} y={6.5} w={2} />
+    </>
+  ),
+  image: (
+    <>
+      <path d="M3.5 4.5h17v15h-17zM3.5 16.5l5-5 4 4 2.5-2.5 5.5 5.5" />
+      <Cell x={14.5} y={7.5} w={3} />
+    </>
+  ),
+  speaker: (
+    <>
+      <path d="M4 9h4l5-4.5v15L8 15H4zM16.5 9a4.5 4.5 0 010 6M19 6.5a8 8 0 010 11" />
+    </>
+  ),
+  download: <path d="M12 4.5V15M7.5 10.5L12 15l4.5-4.5M4.5 15.5v4h15v-4" />,
 };
 
 export function Icon({
