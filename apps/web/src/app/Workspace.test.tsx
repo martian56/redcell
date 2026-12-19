@@ -179,6 +179,12 @@ describe('Workspace maximize', () => {
   });
 });
 
+function fakeWindow() {
+  return { closed: false, focus: vi.fn(), location: { pathname: 'blank', replace: vi.fn() } } as unknown as Window & {
+    location: { replace: ReturnType<typeof vi.fn> };
+  };
+}
+
 describe('Workspace pop out', () => {
   beforeEach(() => {
     forgetPanelWindows();
@@ -205,17 +211,14 @@ describe('Workspace pop out', () => {
   });
 
   it('opens the active tab in a named window and hides it in this console', () => {
-    const w = { closed: false, focus: vi.fn() } as unknown as Window;
+    const w = fakeWindow();
     const open = vi.spyOn(window, 'open').mockReturnValue(w);
     const id = tileOf('loot');
     useWorkspace.getState().setActive(id, 'loot');
     render(<Workspace />);
     fireEvent.click(buttonFor(id, 'Open panel in a new window'));
-    expect(open).toHaveBeenCalledWith(
-      '/sessions/ses-1/panel/loot',
-      'redcell-panel-ses-1-loot',
-      expect.stringContaining('popup'),
-    );
+    expect(open).toHaveBeenCalledWith('', 'redcell-panel-ses-1-loot', expect.stringContaining('popup'));
+    expect(w.location.replace).toHaveBeenCalledWith('/sessions/ses-1/panel/loot');
     expect(usedPanels(useWorkspace.getState().tiles).has('loot')).toBe(true);
     expect(useWorkspace.getState().popped.loot).toEqual({ sessionId: 'ses-1' });
     expect(screen.queryByTestId('panel-loot')).toBeNull();
@@ -223,13 +226,14 @@ describe('Workspace pop out', () => {
   });
 
   it('always puts the selected run in the window address', () => {
-    const open = vi.spyOn(window, 'open').mockReturnValue({ closed: false, focus: vi.fn() } as unknown as Window);
+    const w = fakeWindow();
+    vi.spyOn(window, 'open').mockReturnValue(w);
     useUI.setState({ activeRunId: 'run-1' });
     sessionData.current = { id: 'ses-1', kind: 'network', activeRunId: 'run-1' };
     render(<Workspace />);
     fireEvent.click(buttonFor(tileOf('chat'), 'Open panel in a new window'));
     sessionData.current = undefined;
-    expect(open.mock.calls[0]![0]).toBe('/sessions/ses-1/panel/chat?run=run-1');
+    expect(w.location.replace).toHaveBeenCalledWith('/sessions/ses-1/panel/chat?run=run-1');
   });
 
   it('keeps the layout and shows a notice when the popup is blocked', () => {
@@ -243,7 +247,7 @@ describe('Workspace pop out', () => {
   });
 
   it('lists a popped out panel in the add menu as its window and focuses it', () => {
-    const w = { closed: false, focus: vi.fn() } as unknown as Window;
+    const w = fakeWindow();
     const open = vi.spyOn(window, 'open').mockReturnValue(w);
     render(<Workspace />);
     fireEvent.click(buttonFor(tileOf('chat'), 'Open panel in a new window'));
@@ -267,7 +271,7 @@ describe('Workspace pop out', () => {
   });
 
   it('hides a group whose tabs are all in windows and shows it again in place', () => {
-    vi.spyOn(window, 'open').mockReturnValue({ closed: false, focus: vi.fn() } as unknown as Window);
+    vi.spyOn(window, 'open').mockReturnValue(fakeWindow());
     render(<Workspace />);
     const groups = document.querySelectorAll('.mosaic-window').length;
     fireEvent.click(buttonFor(tileOf('agents'), 'Open panel in a new window'));
@@ -279,7 +283,7 @@ describe('Workspace pop out', () => {
   });
 
   it('closing a group keeps the tabs that are in windows', () => {
-    vi.spyOn(window, 'open').mockReturnValue({ closed: false, focus: vi.fn() } as unknown as Window);
+    vi.spyOn(window, 'open').mockReturnValue(fakeWindow());
     const id = tileOf('loot');
     useWorkspace.getState().setActive(id, 'loot');
     render(<Workspace />);

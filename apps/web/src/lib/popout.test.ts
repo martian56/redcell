@@ -46,8 +46,10 @@ function shown(panel: string): boolean {
   return usedPanels(useWorkspace.getState().tiles).has(panel as never) && !useWorkspace.getState().popped[panel as never];
 }
 
-function fakeWindow(): Window & { closed: boolean } {
-  return { closed: false, focus: vi.fn() } as unknown as Window & { closed: boolean };
+type FakeWindow = Window & { closed: boolean; location: { pathname: string; replace: ReturnType<typeof vi.fn> } };
+
+function fakeWindow(pathname = 'blank'): FakeWindow {
+  return { closed: false, focus: vi.fn(), location: { pathname, replace: vi.fn() } } as unknown as FakeWindow;
 }
 
 beforeEach(() => {
@@ -89,10 +91,11 @@ describe('openPanelWindow', () => {
     const open = vi.spyOn(window, 'open').mockReturnValue(w);
     expect(openPanelWindow(SID, 'terminals', 'run-1')).toBe(true);
     expect(open).toHaveBeenCalledWith(
-      '/sessions/ses-1/panel/terminals?run=run-1',
+      '',
       'redcell-panel-ses-1-terminals',
       expect.stringMatching(/^popup,width=\d+,height=\d+,left=\d+,top=\d+$/),
     );
+    expect(w.location.replace).toHaveBeenCalledWith('/sessions/ses-1/panel/terminals?run=run-1');
     expect(shown('terminals')).toBe(false);
     expect(useWorkspace.getState().popped.terminals?.sessionId).toBe(SID);
   });
@@ -104,6 +107,38 @@ describe('openPanelWindow', () => {
     openPanelWindow(SID, 'terminals');
     expect(open).toHaveBeenCalledTimes(1);
     expect(w.focus).toHaveBeenCalledTimes(2);
+  });
+
+  it('reuses a live panel window without reloading it after the console lost its handle', () => {
+    const w = fakeWindow('/sessions/ses-1/panel/terminals');
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    const panelSide = new FakeChannel(popoutChannelName(SID));
+    const asked: unknown[] = [];
+    panelSide.onmessage = (e) => asked.push(e.data);
+    openPanelWindow(SID, 'terminals', 'run-1', deps);
+    expect(w.location.replace).not.toHaveBeenCalled();
+    expect(w.focus).toHaveBeenCalled();
+    expect(asked).toEqual([{ type: 'focus', panel: 'terminals' }]);
+  });
+
+  it('loads the panel when the named window shows something else', () => {
+    const w = fakeWindow('/sessions/ses-1/panel/chat');
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    openPanelWindow(SID, 'terminals', null, deps);
+    expect(w.location.replace).toHaveBeenCalledWith('/sessions/ses-1/panel/terminals');
+  });
+
+  it('a panel window focuses itself when asked and the console does not dock it', () => {
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'terminals', deps);
+    const b = startPanelAnnouncer(SID, 'chat', deps);
+    new FakeChannel(popoutChannelName(SID)).postMessage({ type: 'focus', panel: 'terminals' });
+    expect(focus).toHaveBeenCalledTimes(1);
+    expect(shown('terminals')).toBe(false);
+    a.stop();
+    b.stop();
+    stop();
   });
 
   it('leaves the layout alone and says so when the popup is blocked', () => {

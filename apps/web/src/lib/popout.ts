@@ -1,10 +1,10 @@
 import { useCallback } from 'react';
 import { matchPath, useNavigate } from 'react-router-dom';
-import { SWAPPABLE, isPanelWindow, useWorkspace, type PanelId } from '@/store/workspace';
+import { SWAPPABLE, isPanelWindow, matchPanelWindow, useWorkspace, type PanelId } from '@/store/workspace';
 import { toast } from '@/components/ui/toast';
 
 export type PopoutMessage =
-  | { type: 'hello' | 'beat' | 'bye' | 'return'; panel: PanelId }
+  | { type: 'hello' | 'beat' | 'bye' | 'return' | 'focus'; panel: PanelId }
   | { type: 'ping' };
 
 type ChannelLike = Pick<BroadcastChannel, 'postMessage' | 'close'> & {
@@ -37,7 +37,7 @@ export function parsePopoutMessage(data: unknown): PopoutMessage | null {
   if (!data || typeof data !== 'object') return null;
   const { type, panel } = data as { type?: unknown; panel?: unknown };
   if (type === 'ping') return { type };
-  if (type !== 'hello' && type !== 'beat' && type !== 'bye' && type !== 'return') return null;
+  if (type !== 'hello' && type !== 'beat' && type !== 'bye' && type !== 'return' && type !== 'focus') return null;
   if (typeof panel !== 'string' || !SWAPPABLE.includes(panel as PanelId)) return null;
   return { type, panel: panel as PanelId };
 }
@@ -61,19 +61,46 @@ function windowFeatures(): string {
   return `popup,width=${width},height=${height},left=${left},top=${top}`;
 }
 
-export function openPanelWindow(sessionId: string, panel: PanelId, runId?: string | null): boolean {
+function showsPanel(w: Window, sessionId: string, panel: PanelId): boolean {
+  try {
+    const match = matchPanelWindow(w.location.pathname);
+    return match?.params.id === sessionId && match.params.panel === panel;
+  } catch {
+    return false;
+  }
+}
+
+function askToFocus(sessionId: string, panel: PanelId, deps?: PopoutDeps) {
+  const Channel = channelCtor(deps);
+  if (!Channel) return;
+  const channel = new Channel(popoutChannelName(sessionId));
+  channel.postMessage({ type: 'focus', panel } satisfies PopoutMessage);
+  channel.close();
+}
+
+export function openPanelWindow(
+  sessionId: string,
+  panel: PanelId,
+  runId?: string | null,
+  deps?: PopoutDeps,
+): boolean {
   const name = panelWindowName(sessionId, panel);
   const known = handles.get(name);
   if (known && !known.closed) {
     known.focus();
+    askToFocus(sessionId, panel, deps);
     useWorkspace.getState().popOut(sessionId, panel);
     return true;
   }
-  const url = panelWindowPath(sessionId, panel) + (runId ? `?run=${encodeURIComponent(runId)}` : '');
-  const w = window.open(url, name, windowFeatures());
+  const w = window.open('', name, windowFeatures());
   if (!w) {
     toast('The browser blocked the new window. Allow pop-ups for this site and try again.', 'warning');
     return false;
+  }
+  if (showsPanel(w, sessionId, panel)) {
+    askToFocus(sessionId, panel, deps);
+  } else {
+    w.location.replace(panelWindowPath(sessionId, panel) + (runId ? `?run=${encodeURIComponent(runId)}` : ''));
   }
   handles.set(name, w);
   w.focus();
@@ -114,7 +141,7 @@ export function startPopoutHost(sessionId: string, deps?: PopoutDeps): () => voi
         ws.getState().popOut(sessionId, m.panel);
       } else if (m.type === 'bye') {
         left.set(m.panel, t);
-      } else if (ws.getState().popped[m.panel]?.sessionId === sessionId) {
+      } else if (m.type === 'return' && ws.getState().popped[m.panel]?.sessionId === sessionId) {
         dock(m.panel);
       }
     };
@@ -163,7 +190,9 @@ export function startPanelAnnouncer(sessionId: string, panel: PanelId, deps?: Po
   };
   if (channel) {
     channel.onmessage = (e: MessageEvent) => {
-      if (parsePopoutMessage(e.data)?.type === 'ping') send('beat');
+      const m = parsePopoutMessage(e.data);
+      if (m?.type === 'ping') send('beat');
+      else if (m?.type === 'focus' && m.panel === panel) window.focus();
     };
   }
   const onHide = () => send('bye');
