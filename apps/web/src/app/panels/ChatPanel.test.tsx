@@ -1,12 +1,16 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
-  const ui = { activeRunId: 'run-2' as string | null, activeSessionId: 'ses-1' };
+  const ui = {
+    activeRunId: 'run-2' as string | null,
+    activeSessionId: 'ses-1',
+    runReveal: null as { runId: string; n: number } | null,
+  };
   const runs: Run[] = [
     {
       id: 'run-2', sessionId: 'ses-1', name: 'Retest', status: 'running', phase: 'Exploitation',
@@ -186,13 +190,31 @@ describe('session thread', () => {
     expect(screen.getAllByText('Needs your answer')).toHaveLength(1);
   });
 
-  it('shows the empty state only when the session has no messages', async () => {
+  it('shows the empty state only when the session has nothing else to show', async () => {
     h.sessionHistory.mockResolvedValueOnce([]);
-    const runHistory = h.api.chat.history;
-    runHistory.mockResolvedValueOnce([]);
+    h.api.chat.history.mockResolvedValueOnce([]);
+    h.api.runs.list.mockResolvedValueOnce([h.runs[0]!]);
     renderPanel();
     expect(await screen.findByText('The run is live. Where should it go?')).toBeInTheDocument();
-    expect(screen.queryByText(/^Full assessment, /)).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'The run is live. Where should it go?' })).toBeInTheDocument();
+    expect(document.querySelector('[data-run-divider]')).toBeNull();
+  });
+
+  it('keeps older run dividers and reasons when the session has no messages but a live run', async () => {
+    const failed: Run = {
+      id: 'run-x', sessionId: 'ses-1', name: 'Broken', status: 'failed', phase: 'Recon',
+      startedAt: '2026-12-01T12:00:00Z', elapsedSec: 0, tokens: 0, costUsd: 0, model: 'm',
+      failureReason: 'execution backend unavailable: docker is down',
+    };
+    h.sessionHistory.mockResolvedValueOnce([]);
+    h.api.chat.history.mockResolvedValueOnce([]);
+    h.api.runs.list.mockResolvedValueOnce([h.runs[0]!, failed]);
+    renderPanel();
+    expect(await screen.findByText('Execution backend unavailable: docker is down')).toBeInTheDocument();
+    expect(document.querySelector('[data-run-divider="run-x"]')).toHaveTextContent(/^Broken, /);
+    expect(document.querySelector('[data-run-divider="run-2"]')).toHaveTextContent(/^Retest, /);
+    expect(screen.getByText('The run is live. Where should it go?')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'The run is live. Where should it go?' })).toBeNull();
   });
 
   it('shows the no run panel when the session has no run', () => {
@@ -316,6 +338,55 @@ describe('run selection', () => {
     view.rerender(tree());
     await new Promise((r) => setTimeout(r, 20));
     expect(placements()).toHaveLength(2);
+  });
+
+  it('places the selected run once the scroller appears after the run loads late', async () => {
+    const solo: Run = { ...h.runs[1]!, id: 'run-solo', name: 'Solo', status: 'completed' };
+    let release: (r: Run) => void = () => {};
+    h.ui.activeRunId = 'run-solo';
+    h.sessionHistory.mockResolvedValueOnce([]);
+    h.api.chat.history.mockResolvedValueOnce([]);
+    h.api.runs.list.mockImplementation(async () => [solo]);
+    h.api.runs.get.mockImplementationOnce(() => new Promise<Run>((r) => (release = r)) as never);
+    try {
+      renderPanel();
+      expect(await screen.findByRole('heading', { name: 'What should the orchestrator do next?' })).toBeInTheDocument();
+      expect(placements()).toEqual([]);
+      await act(async () => release(solo));
+      expect(await screen.findByText('No messages in this run.')).toBeInTheDocument();
+      await waitFor(() => expect(placements()).toEqual([{ top: 999, behavior: 'auto' }]));
+    } finally {
+      h.api.runs.list.mockImplementation(async () => h.runs);
+    }
+  });
+
+  it('scrolls back to the selected run when it is chosen again', async () => {
+    h.ui.activeRunId = 'run-1';
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ChatPanel />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await waitFor(() => expect(placements()).toEqual([{ top: 184, behavior: 'auto' }]));
+    h.ui.runReveal = { runId: 'run-1', n: 1 };
+    try {
+      view.rerender(tree());
+      await waitFor(() =>
+        expect(placements()).toEqual([
+          { top: 184, behavior: 'auto' },
+          { top: 184, behavior: 'auto' },
+        ]),
+      );
+      view.rerender(tree());
+      await new Promise((r) => setTimeout(r, 20));
+      expect(placements()).toHaveLength(2);
+    } finally {
+      h.ui.runReveal = null;
+    }
   });
 
   it('shows a failed run without messages as a divider and its reason', async () => {
@@ -580,5 +651,47 @@ describe('slash menu', () => {
     reject({ detail: 'nope' });
     await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
     expect(box.value).toBe('second thought');
+  });
+});
+
+describe('viewing an earlier run while another run is live', () => {
+  beforeEach(() => {
+    h.ui.activeRunId = 'run-1';
+  });
+  afterEach(() => {
+    h.ui.activeRunId = 'run-2';
+  });
+
+  it('sends steers to the live run and says so', async () => {
+    renderPanel();
+    await screen.findByText('Check the search box');
+    expect(screen.getByTestId('viewing-older-run')).toHaveTextContent(
+      'You are viewing an earlier run. Messages and run controls go to the live run, Retest.',
+    );
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    expect(box).toHaveAttribute('placeholder', 'Steer the live run...');
+    fireEvent.change(box, { target: { value: 'go deeper on search' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(h.send.mock.calls[0]![0]).toBe('run-2');
+  });
+
+  it('keeps the live run question answerable and the viewed run marked', async () => {
+    renderPanel();
+    await screen.findByText('Web only');
+    expect(screen.getByText('F-1').closest('button')).toBeEnabled();
+    expect(screen.getByText('Web only').closest('button')).toBeDisabled();
+    expect(document.querySelector('[data-run-divider="run-1"]')).toHaveAttribute('aria-current', 'true');
+  });
+
+  it('points the pause and stop commands at the live run', async () => {
+    renderPanel();
+    await screen.findByText('Check the search box');
+    const box = screen.getByRole('textbox', { name: 'Message' }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: '/pause' } });
+    expect(await screen.findByText('Pause the live run')).toBeInTheDocument();
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(h.api.runs.pause).toHaveBeenCalled());
+    expect(h.api.runs.pause.mock.calls[0]![0]).toBe('run-2');
   });
 });

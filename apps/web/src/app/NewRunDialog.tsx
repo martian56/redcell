@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import type { AvailableModel } from '@redcell/api-client';
-import { useUI } from '@/store/ui';
 import { useAvailableModels, useCreateRun, useSettings } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { Dialog } from '@/components/ui/Dialog';
@@ -8,6 +7,7 @@ import { Field, SelectTrigger, TextInput } from '@/components/ui/fields';
 import { Combobox } from '@/components/ui/Combobox';
 import { toast } from '@/components/ui/toast';
 import { runConflictMessage } from '@/lib/errors';
+import { useOpenRun } from './useConsoleRun';
 import { modelMetaText } from '@/lib/modelMeta';
 import { ModelMeta } from '@/components/ui/ModelMeta';
 
@@ -20,7 +20,7 @@ export function NewRunDialog({
   onClose: () => void;
   sessionId: string | null;
 }) {
-  const setActiveRun = useUI((s) => s.setActiveRun);
+  const openRun = useOpenRun();
   const create = useCreateRun();
   const { data: settings } = useSettings();
   const { data: models } = useAvailableModels();
@@ -56,7 +56,7 @@ export function NewRunDialog({
         provider: selected.provider,
         instruction,
       });
-      setActiveRun(run.id);
+      openRun(sessionId, run.id);
       onClose();
       toast('Run started', 'success');
     } catch (err) {

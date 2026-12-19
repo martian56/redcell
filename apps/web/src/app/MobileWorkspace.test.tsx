@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({ session: undefined as undefined | { kind: string; status: string } }));
 
@@ -10,25 +12,49 @@ vi.mock('@/features/hooks', () => ({ useSession: () => ({ data: h.session }) }))
 
 import { MobileWorkspace } from './MobileWorkspace';
 
+function Where() {
+  const location = useLocation();
+  return <div data-testid="where">{location.search}</div>;
+}
+
+function inRouter(ui: ReactElement, url = '/sessions/ses-1') {
+  return (
+    <MemoryRouter initialEntries={[url]}>
+      {ui}
+      <Where />
+    </MemoryRouter>
+  );
+}
+
 describe('MobileWorkspace', () => {
   it('shows the agents panel by default', () => {
     h.session = { kind: 'network', status: 'active' };
-    render(<MobileWorkspace />);
+    render(inRouter(<MobileWorkspace />));
     expect(screen.getByTestId('panel')).toHaveTextContent('agents');
     expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('switches the visible panel when another tab is tapped', () => {
+  it('switches the visible panel when another tab is tapped', async () => {
     h.session = { kind: 'network', status: 'active' };
-    render(<MobileWorkspace />);
+    render(inRouter(<MobileWorkspace />));
     fireEvent.click(screen.getByRole('tab', { name: 'Findings' }));
-    expect(screen.getByTestId('panel')).toHaveTextContent('findings');
+    expect(await screen.findByTestId('panel')).toHaveTextContent('findings');
     expect(screen.getByRole('tab', { name: 'Findings' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByTestId('where')).toHaveTextContent('?tab=findings');
+  });
+
+  it('opens the tab named in the URL and ignores unknown ones', () => {
+    h.session = { kind: 'network', status: 'active' };
+    const { unmount } = render(inRouter(<MobileWorkspace />, '/sessions/ses-1?run=r1&tab=loot'));
+    expect(screen.getByTestId('panel')).toHaveTextContent('loot');
+    unmount();
+    render(inRouter(<MobileWorkspace />, '/sessions/ses-1?tab=nope'));
+    expect(screen.getByTestId('panel')).toHaveTextContent('agents');
   });
 
   it('opens on the chat while planning and offers only the planning panels', () => {
     h.session = { kind: 'general', status: 'planning' };
-    const { rerender } = render(<MobileWorkspace />);
+    const { rerender } = render(inRouter(<MobileWorkspace />));
     expect(screen.getByTestId('panel')).toHaveTextContent('chat');
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
       'Activity',
@@ -37,7 +63,7 @@ describe('MobileWorkspace', () => {
       'Session settings',
     ]);
     h.session = { kind: 'network', status: 'active' };
-    rerender(<MobileWorkspace />);
+    rerender(inRouter(<MobileWorkspace />));
     expect(screen.getByTestId('panel')).toHaveTextContent('chat');
   });
 });

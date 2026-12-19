@@ -7,17 +7,18 @@ import { usePanelHints } from '@/features/panelHints';
 import { startPopoutHost } from '@/lib/popout';
 import { Spinner } from '@/components/ui/primitives';
 import { Workspace } from './Workspace';
+import { useConsoleRun } from './useConsoleRun';
 
 export function ConsolePage() {
   const { id } = useParams();
   const setActiveSession = useUI((s) => s.setActiveSession);
-  const setActiveRun = useUI((s) => s.setActiveRun);
   const applyKind = useWorkspace((s) => s.applyKind);
   const adoptKind = useWorkspace((s) => s.adoptKind);
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const seen = useRef<{ id: string; status: string } | null>(null);
   const activeRunId = useUI((s) => s.activeRunId);
-  const { data: session, isLoading } = useSession(id ?? null);
+  const { data: session, isLoading, isFetching } = useSession(id ?? null);
+  useConsoleRun(id ?? null, session, isFetching);
   usePanelHints(
     session?.id === id && session?.status !== 'planning' ? activeRunId : null,
     session?.status === 'planning' ? undefined : session?.kind,
@@ -34,7 +35,6 @@ export function ConsolePage() {
 
   useEffect(() => {
     if (!session) return;
-    setActiveRun(session.activeRunId ?? null);
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
     if (session.status === 'planning') {
@@ -45,7 +45,7 @@ export function ConsolePage() {
     } else {
       applyKind(session.kind);
     }
-  }, [session, setActiveRun, applyKind, adoptKind, revealPanel]);
+  }, [session, applyKind, adoptKind, revealPanel]);
 
   if (isLoading && !session) {
     return (

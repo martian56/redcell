@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo } from 'react';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useFindings, useReports, useSessions } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
 import { sevVar, timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
+import { useUrlState } from '@/lib/urlState';
 import { FilterMenu } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
@@ -14,20 +14,12 @@ const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low
 export function ReportsPage() {
   const { data: sessions } = useSessions();
   const list = useMemo(() => sessions ?? [], [sessions]);
-  const [params] = useSearchParams();
-  const [sessionId, setSessionId] = useState(() => params.get('session') ?? '');
+  const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
 
-  useEffect(() => {
-    if (!sessionId && list.length) {
-      const fromParam = params.get('session');
-      if (fromParam && list.some((s) => s.id === fromParam)) {
-        setSessionId(fromParam);
-        return;
-      }
-      const best = [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0];
-      if (best) setSessionId(best.id);
-    }
-  }, [list, sessionId, params]);
+  const sessionId = useMemo(() => {
+    if (list.some((s) => s.id === sessionParam)) return sessionParam;
+    return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
+  }, [list, sessionParam]);
 
   const { data: reports } = useReports(sessionId || null);
   const { data: findings } = useFindings(sessionId || null);

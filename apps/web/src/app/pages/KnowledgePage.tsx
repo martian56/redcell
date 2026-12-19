@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EngagementMemory, KnowledgeEntry } from '@redcell/api-client';
 import {
   useCreateKnowledge,
@@ -12,8 +12,10 @@ import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { oneOf, useUrlState } from '@/lib/urlState';
 
-type Tab = 'engagements' | 'knowledge';
+const TAB_IDS = ['engagements', 'knowledge'] as const;
+type Tab = (typeof TAB_IDS)[number];
 
 const CATEGORIES = ['technique', 'vulnerability', 'configuration', 'credential', 'general'];
 
@@ -147,8 +149,9 @@ function KnowledgeDialog({
 }
 
 export function KnowledgePage() {
-  const [tab, setTab] = useState<Tab>('engagements');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [tab, setTab] = useUrlState<Tab>('tab', { default: 'engagements', parse: oneOf(TAB_IDS) });
+  const [submitted, setSubmitted] = useUrlState<string>('q', { default: '' });
+  const [searchQuery, setSearchQuery] = useState(submitted);
   const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
   const [adding, setAdding] = useState(false);
 
@@ -163,10 +166,21 @@ export function KnowledgePage() {
   const isSearching = searchMutation.isPending;
   const hasSearched = !!searchQuery && searchMutation.isSuccess;
 
+  const { mutate: runSearch, reset: resetSearch } = searchMutation;
+  const searched = useRef<string | null>(null);
+  useEffect(() => {
+    if (searched.current === submitted) return;
+    searched.current = submitted;
+    setSearchQuery(submitted);
+    if (submitted) runSearch(submitted);
+    else resetSearch();
+  }, [submitted, runSearch, resetSearch]);
+
   const doSearch = () => {
-    if (searchQuery.trim()) {
-      searchMutation.mutate(searchQuery.trim());
-    }
+    const q = searchQuery.trim();
+    if (!q) return;
+    if (q === submitted) runSearch(q);
+    else setSubmitted(q);
   };
 
   const engList = useMemo(() => engagements ?? [], [engagements]);
@@ -250,7 +264,7 @@ export function KnowledgePage() {
             <button
               type="button"
               className="btn sm"
-              onClick={() => { setSearchQuery(''); searchMutation.reset(); }}
+              onClick={() => setSubmitted('')}
             >
               Clear
             </button>

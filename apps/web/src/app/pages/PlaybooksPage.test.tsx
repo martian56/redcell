@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { Skill, SkillDetail } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -39,7 +40,9 @@ function renderPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <PlaybooksPage />
+      <MemoryRouter initialEntries={['/playbooks']}>
+        <PlaybooksPage />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }

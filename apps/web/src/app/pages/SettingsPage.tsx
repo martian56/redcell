@@ -20,11 +20,13 @@ import { SelectTrigger } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { HelperModels } from './HelperModels';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { modelMetaText } from '@/lib/modelMeta';
 
-type Tab = 'providers' | 'execution' | 'scope' | 'branding' | 'notifications' | 'integrations';
+const TAB_IDS = ['providers', 'execution', 'scope', 'branding', 'notifications', 'integrations'] as const;
+type Tab = (typeof TAB_IDS)[number];
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'providers', label: 'Providers & keys' },
@@ -63,7 +65,7 @@ export function SettingsPage() {
   const autoOpenPanels = useUI((s) => s.autoOpenPanels);
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
 
-  const [tab, setTab] = useState<Tab>('providers');
+  const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
   const [draft, setDraft] = useState<Settings | null>(null);
   const [keyFor, setKeyFor] = useState<ProviderCatalogEntry | null>(null);
   const [keyInput, setKeyInput] = useState('');

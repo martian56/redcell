@@ -98,10 +98,13 @@ export function useRecentRuns(limit: number) {
   });
 }
 
+export const SET_ACTIVE_RUN_KEY = ['set-active-run'];
+
 export function useSetActiveRun() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    mutationKey: SET_ACTIVE_RUN_KEY,
     mutationFn: ({ sessionId, runId }: { sessionId: string; runId: string }) =>
       api.sessions.setActiveRun(sessionId, runId),
     onSuccess: (session, { sessionId }) => {

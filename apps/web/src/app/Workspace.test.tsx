@@ -17,6 +17,7 @@ const sessionData = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('@/features/hooks', () => ({
   useSession: () => ({ data: sessionData.current }),
   useRun: () => ({ data: run }),
+  useRuns: () => ({ data: undefined }),
   useElapsed: () => 0,
   useModelFacts: () => undefined,
   useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
@@ -268,7 +269,11 @@ describe('Workspace pop out', () => {
       (q: string) =>
         ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList,
     );
-    render(<Workspace />);
+    render(
+      <MemoryRouter>
+        <Workspace />
+      </MemoryRouter>,
+    );
     expect(screen.queryByRole('button', { name: 'Open panel in a new window' })).toBeNull();
   });
 

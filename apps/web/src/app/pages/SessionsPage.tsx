@@ -1,13 +1,16 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useSessions } from '@/features/hooks';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { SessionRow, FilterMenu } from './shared';
+
+const STATUSES = ['all', 'planning', 'active', 'archived'] as const;
+const KINDS = ['all', 'general', 'network', 'osint', 'mobile', 'code'] as const;
 
 export function SessionsPage() {
   const nav = useNavigate();
   const { data: sessions, isLoading } = useSessions();
-  const [status, setStatus] = useState('all');
-  const [kind, setKind] = useState('all');
+  const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
+  const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
 
   const rows = (sessions ?? []).filter(
     (s) => (status === 'all' || s.status === status) && (kind === 'all' || s.kind === kind),

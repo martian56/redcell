@@ -8,6 +8,7 @@ const idle = { mutate: vi.fn(), isPending: false };
 vi.mock('@/features/hooks', () => ({
   useSession: () => ({ data: { id: 'ses-1', name: 'Acme', client: '', kind: 'general', status: h.status, servers: [] } }),
   useRun: () => ({ data: { id: 'run-1', kind: 'planning', status: 'planning', phase: 'Planning', model: 'm', tokens: 10, costUsd: 0.04 } }),
+  useRuns: () => ({ data: undefined }),
   useElapsed: () => 0,
   useModelFacts: () => undefined,
   useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
