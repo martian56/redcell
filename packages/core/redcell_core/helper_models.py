@@ -37,6 +37,7 @@ NOUNS = {
 _INPUT = {"see_image": "image", "read_file": "file", "hear_audio": "audio", "watch_video": "video"}
 _SPECIALIST_TAG = {"hear_audio": "speech_to_text", "speak": "text_to_speech", "draw": "image_generation"}
 KEYLESS = frozenset({"ollama", "custom"})
+ROUTERS = ("openrouter/",)
 
 
 @dataclass(frozen=True)
@@ -99,7 +100,7 @@ def candidates(task: str, providers: list[ProviderInfo]) -> list[model_caps.Mode
                 out.append(spec)
                 seen.add(spec.model)
         for mid in p.models:
-            if mid in seen:
+            if mid in seen or mid.startswith(ROUTERS):
                 continue
             caps = model_caps.caps(p.id, mid)
             if can_do(caps, task):

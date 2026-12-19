@@ -1,6 +1,7 @@
 """The helper resolver: explicit choice, then the main model natively, then the best keyed model."""
 
 from redcell_core import helper_models as hm
+from redcell_core import model_caps
 
 PROVIDERS = [
     hm.ProviderInfo("anthropic", "Anthropic", ("claude-opus-5-5", "claude-haiku-5-5")),
@@ -99,8 +100,14 @@ def test_cheaper_capable_model_wins_on_synced_prices():
 
 
 def test_a_model_without_a_price_ranks_after_priced_ones():
-    ranked = hm.rank("see_image", hm.candidates("see_image", OPENROUTER), "openrouter")
-    assert [c.model for c in ranked][-1] == "openrouter/auto"
+    unpriced = model_caps.ModelCaps(provider="openrouter", model="acme/new-vision", input=("text", "image"))
+    priced = hm.candidates("see_image", OPENROUTER)
+    ranked = hm.rank("see_image", [unpriced, *priced], "openrouter")
+    assert ranked[-1].model == "acme/new-vision" and ranked[0].model == "meta/muse-ember"
+
+
+def test_routers_are_never_picked_automatically():
+    assert all(not c.model.startswith("openrouter/") for c in hm.candidates("see_image", OPENROUTER))
 
 
 def test_muse_ember_reads_everything_itself():
