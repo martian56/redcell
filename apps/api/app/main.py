@@ -16,6 +16,7 @@ from sqlalchemy import text
 from . import background
 from .routers import (
     auth,
+    chat_media,
     files,
     infra,
     interceptions,
@@ -81,7 +82,7 @@ def create_app() -> FastAPI:
     for r in (auth.router, planning.router, resources.router, settings_router.router, infra.router,
               files.router, reports.router, system.router,
               notifications.router, interceptions.router, memory.router, skills.router, vpn.router,
-              ws.router):
+              chat_media.router, ws.router):
         app.include_router(r, prefix=prefix)
 
     @app.get("/health")

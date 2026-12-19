@@ -10,41 +10,59 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+_DATA = Path(__file__).resolve().parents[1] / "data"
 
-def _load_synced() -> dict[str, dict[str, tuple[float, float]]]:
-    path = Path(__file__).resolve().parents[1] / "data" / "provider_prices.json"
+
+def _read(name: str) -> dict:
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads((_DATA / name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {
-        provider: {mid.lower(): (float(v[0]), float(v[1])) for mid, v in table.items()}
-        for provider, table in raw.items()
-    }
+    return raw if isinstance(raw, dict) else {}
+
+
+def _pair(v) -> tuple[float, float] | None:
+    try:
+        if isinstance(v, dict):
+            return float(v["input"]), float(v["output"])
+        return float(v[0]), float(v[1])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+
+def _load_synced() -> dict[str, dict[str, tuple[float, float]]]:
+    out: dict[str, dict[str, tuple[float, float]]] = {}
+    for raw in (_read("provider_prices.json"), _read("openrouter_prices.json")):
+        for provider, table in raw.items():
+            for mid, v in (table or {}).items():
+                pair = _pair(v)
+                if pair is not None:
+                    out.setdefault(provider, {})[mid.lower()] = pair
+    return out
 
 
 SYNCED = _load_synced()
 
 PRICES: dict[str, tuple[float, float]] = {
-    "gpt-5.6": (5.0, 15.0),
-    "gpt-5.5": (3.0, 10.0),
-    "gpt-5.4": (2.5, 8.0),
-    "gpt-5.4-mini": (0.4, 1.6),
+    "gpt-5.6": (5.0, 30.0),
+    "gpt-5.5": (5.0, 30.0),
+    "gpt-5.4": (2.5, 15.0),
+    "gpt-5.4-mini": (0.75, 4.5),
     "o4-mini": (1.1, 4.4),
-    "claude-opus-5": (15.0, 75.0),
-    "claude-sonnet-5": (3.0, 15.0),
+    "claude-opus-5": (5.0, 25.0),
+    "claude-sonnet-5": (2.0, 10.0),
     "claude-haiku-4-5": (0.8, 4.0),
     "gemini-3.1-pro": (2.5, 10.0),
-    "gemini-3.6-flash": (0.3, 2.5),
-    "gemini-3.1-flash-lite": (0.1, 0.4),
-    "deepseek-v4-pro": (0.6, 1.7),
-    "deepseek-v4-flash": (0.3, 0.9),
-    "deepseek-v4.1-flash": (0.3, 0.9),
+    "gemini-3.6-flash": (1.5, 7.5),
+    "gemini-3.1-flash-lite": (0.25, 1.5),
+    "deepseek-v4-pro": (0.66, 1.98),
+    "deepseek-v4-flash": (0.09, 0.18),
+    "deepseek-v4.1-flash": (0.14, 0.42),
     "deepseek-r2": (0.7, 2.4),
-    "kimi-k3": (0.6, 2.5),
-    "kimi-k2.7-code": (0.5, 2.0),
-    "glm-5.3": (0.6, 2.2),
-    "glm-5.2": (0.5, 1.8),
+    "kimi-k3": (3.0, 15.0),
+    "kimi-k2.7-code": (0.63, 3.5),
+    "glm-5.3": (1.19516, 4.18306),
+    "glm-5.2": (1.19516, 4.18306),
     "glm-4.6": (0.4, 1.6),
     "glm-4.5-air": (0.2, 1.1),
     "llama-4-70b": (0.6, 0.9),
@@ -75,6 +93,15 @@ def price_for(model: str, provider: str | None = None) -> tuple[float, float] | 
         if key.split("-")[0] == fam:
             return val
     return None
+
+
+def exact_price(model: str, provider: str | None = None) -> tuple[float, float] | None:
+    """The synced price for exactly this model, or the table entry with exactly its name. No
+    family guess, so a model nobody priced stays unknown."""
+    found = SYNCED.get(provider or "", {}).get(model.strip().lower())
+    if found is not None:
+        return found
+    return PRICES.get(_norm(model))
 
 
 def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int, provider: str | None = None) -> float:

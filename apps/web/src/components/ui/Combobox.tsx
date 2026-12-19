@@ -11,24 +11,28 @@ export function Combobox<T>({
   getKey,
   getLabel,
   getSublabel,
+  getMeta,
   onSelect,
   trigger,
   placeholder = 'Search…',
   pageSize = 6,
   width = 280,
   block = false,
+  minWidth = 0,
 }: {
   items: T[];
   current?: T;
   getKey: (t: T) => string;
   getLabel: (t: T) => string;
   getSublabel?: (t: T) => string;
+  getMeta?: (t: T) => string;
   onSelect: (t: T) => void;
   trigger: ReactNode;
   placeholder?: string;
   pageSize?: number;
   width?: number;
   block?: boolean;
+  minWidth?: number;
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -41,12 +45,13 @@ export function Combobox<T>({
     const el = wrapRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const w = block ? r.width : width;
+    const w = Math.min(Math.max(block ? r.width : width, minWidth), window.innerWidth - 16);
+    const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
     const belowSpace = window.innerHeight - r.bottom;
     if (belowSpace < 300 && r.top > belowSpace) {
-      setPos({ left: r.left, width: w, bottom: window.innerHeight - r.top + 4 });
+      setPos({ left, width: w, bottom: window.innerHeight - r.top + 4 });
     } else {
-      setPos({ left: r.left, width: w, top: r.bottom + 4 });
+      setPos({ left, width: w, top: r.bottom + 4 });
     }
   };
 
@@ -73,7 +78,7 @@ export function Combobox<T>({
       window.removeEventListener('scroll', reposition, true);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, block, width]);
+  }, [open, block, width, minWidth]);
 
   useEffect(() => {
     setPage(0);
@@ -142,7 +147,12 @@ export function Combobox<T>({
                         <span className={cn('text-xs', active ? 'text-accent-ink' : 'text-text')}>
                           {getLabel(i)}
                         </span>
-                        {getSublabel ? <span className="text-[10px] text-faint">{getSublabel(i)}</span> : null}
+                        {getSublabel || getMeta ? (
+                          <span className="flex flex-wrap justify-between gap-x-3 text-[10px] text-faint">
+                            {getSublabel ? <span>{getSublabel(i)}</span> : null}
+                            {getMeta ? <span data-meta>{getMeta(i)}</span> : null}
+                          </span>
+                        ) : null}
                       </button>
                     );
                   })

@@ -244,3 +244,51 @@ describe('planning retry', () => {
     await expect(client.runs.retryPlanning('run-lame-plan')).rejects.toMatchObject({ status: 409 });
   });
 });
+
+describe('chat media', () => {
+  it('seeds a demo with an operator image, a voice message and an agent screenshot', async () => {
+    const chat = await client.chat.history('run-acme-1');
+    const withMedia = chat.filter((m) => m.attachments?.length);
+    expect(withMedia.some((m) => m.role === 'operator' && m.attachments![0]!.kind === 'image')).toBe(true);
+    const voice = withMedia.find((m) => m.attachments![0]!.voice);
+    expect(voice?.attachments![0]!.transcript).toBe(voice?.text);
+    const agent = withMedia.find((m) => m.role === 'assistant');
+    expect(agent?.attachments?.[0]?.kind).toBe('image');
+    expect(client.files.thumbUrl(agent!.attachments![0]!.fileId)).toMatch(/^data:image\/png;base64,/);
+    expect(client.files.viewUrl(voice!.attachments![0]!.fileId)).toMatch(/^data:audio\/wav;base64,/);
+  });
+
+  it('attaches a file as an image or a voice recording', async () => {
+    const image = await client.files.attach('ses-acme', new Blob(['x'], { type: 'image/png' }), 'a.png');
+    expect(image).toMatchObject({ filename: 'a.png', kind: 'image', inline: true });
+    const rec = await client.files.attach('ses-acme', new Blob(['x'], { type: 'audio/webm' }), 'v.webm', { voice: true });
+    expect(rec).toMatchObject({ kind: 'audio', voice: true });
+  });
+
+  it('reports helper models and follows the keys', async () => {
+    const before = await client.settings.helpers();
+    expect(before.find((x) => x.task === 'hear_audio')?.available).toBe(true);
+    await client.settings.removeProviderKey('openai');
+    const after = await client.settings.helpers();
+    const hear = after.find((x) => x.task === 'hear_audio')!;
+    expect(hear.available).toBe(false);
+    expect(hear.reason).toMatch(/transcribe audio/);
+    await expect(client.chat.transcribe('run-acme-1', 'f')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('transcribes and reads aloud when the helpers exist', async () => {
+    const said = await client.chat.transcribe('run-acme-1', 'f');
+    expect(said.text.length).toBeGreaterThan(0);
+    expect(said.model).toContain('/');
+    const audio = await client.chat.speech('c4');
+    expect(audio.type).toBe('audio/wav');
+  });
+
+  it('keeps helper choices in settings', async () => {
+    const s = await client.settings.get();
+    await client.settings.save({ ...s, llm: { ...s.llm, helpers: { see_image: { provider: 'openai', model: 'gpt-5.6' } } } });
+    const img = (await client.settings.helpers()).find((x) => x.task === 'see_image')!;
+    expect(img.configured).toEqual({ provider: 'openai', model: 'gpt-5.6' });
+    expect(img.reason).toContain('Chosen in Settings');
+  });
+});

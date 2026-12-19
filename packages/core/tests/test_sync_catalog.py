@@ -49,3 +49,47 @@ def test_non_tool_and_media_and_free_dropped():
 
 def test_stale_model_dropped():
     assert sync.keep(_model("openai/gpt-old", age_days=sync.RECENT_DAYS + 30), CUTOFF) is False
+
+
+def test_prices_are_kept_per_million_tokens_with_image_and_audio():
+    live = [{"id": "google/g", "pricing": {"prompt": "0.00000025", "completion": "0.0000015",
+                                           "image": "0.00000025", "audio": "0.0000005"}},
+            {"id": "meta/m", "pricing": {"prompt": "0.0000001", "completion": "0.0000005"}},
+            {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}}]
+    table = sync.prices(live, ["google/g", "meta/m", "openrouter/auto", "gone/x"], {"gone/x": {"input": 1, "output": 2}})
+    assert table["google/g"] == {"input": 0.25, "output": 1.5, "image": 0.25, "audio": 0.5}
+    assert table["meta/m"] == {"input": 0.1, "output": 0.5}
+    assert "openrouter/auto" not in table and table["gone/x"] == {"input": 1, "output": 2}
+
+
+def test_specialist_prices_keep_the_source_unit():
+    assert sync.specialist_price("speech", {"prompt": "0.000015", "completion": "0"}) == {"per_million_chars": 15.0}
+    assert sync.specialist_price("speech", {"prompt": "0", "completion": "0.0025"}) == {"per_second": 0.0025}
+    assert sync.specialist_price("speech", {"prompt": "0.0000005", "completion": "0.00001"}) == {
+        "per_million_tokens": [0.5, 10.0]}
+    assert sync.specialist_price("transcription", {"prompt": "0.0001", "completion": "0"}) == {"per_minute": 0.006}
+    assert sync.specialist_price("transcription", {"prompt": "0.00000125", "completion": "0.000005"}) == {
+        "per_million_tokens": [1.25, 5.0]}
+    assert sync.specialist_price("image", {"image": "0.003", "image_output": "0.000004"}) == {
+        "per_image": 0.003, "per_million_image_tokens": 4.0}
+    assert sync.specialist_price("speech", {}) == {"free": True}
+
+
+def test_specialists_come_from_the_full_list_with_voices():
+    live = [
+        {"id": "acme/tts", "architecture": {"output_modalities": ["speech"]}, "pricing": {"prompt": "0.00001"}},
+        {"id": "acme/stt", "architecture": {"output_modalities": ["transcription"]}, "pricing": {"prompt": "0.0001"}},
+        {"id": "acme/stt:batch", "architecture": {"output_modalities": ["transcription"]}, "pricing": {}},
+        {"id": "acme/img", "architecture": {"output_modalities": ["image"]}, "pricing": {"image": "0.01"}},
+        {"id": "acme/embed", "architecture": {"output_modalities": ["embeddings"]}, "pricing": {}},
+        {"id": "acme/chat", "architecture": {"output_modalities": ["text"]}, "pricing": {}},
+        {"id": "acme/music", "architecture": {"output_modalities": ["audio", "text"]}, "pricing": {}},
+    ]
+    speech = [{"id": "acme/tts", "output_modalities": [{"type": "speech", "supported_parameters": {
+        "voice": {"type": "enum", "values": ["nova", "echo"]},
+        "response_format": {"type": "enum", "values": ["mp3", "pcm"]}}}]}]
+    table = sync.specialists(live, speech)
+    assert set(table) == {"acme/tts", "acme/stt", "acme/img"}
+    assert table["acme/tts"] == {"kind": "speech", "price": {"per_million_chars": 10.0}, "voices": ["nova", "echo"],
+                                 "formats": ["mp3", "pcm"]}
+    assert table["acme/stt"]["kind"] == "transcription" and table["acme/img"]["price"] == {"per_image": 0.01}

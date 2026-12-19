@@ -3,6 +3,7 @@ import type { ProviderCatalogEntry, Settings } from '@redcell/api-client';
 import {
   useCapabilities,
   useClearNgrokToken,
+  useModelCatalog,
   useNgrokStatus,
   useProviderKeys,
   useProviders,
@@ -19,6 +20,9 @@ import { SelectTrigger } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
+import { HelperModels } from './HelperModels';
+import { ModelFactsLine } from '@/features/ModelFacts';
+import { modelMetaText } from '@/lib/modelMeta';
 
 type Tab = 'providers' | 'execution' | 'scope' | 'branding' | 'notifications' | 'integrations';
 
@@ -47,6 +51,9 @@ export function SettingsPage() {
   const { data: initial } = useSettings();
   const { data: providers } = useProviders();
   const { data: keys } = useProviderKeys();
+  const { data: catalog } = useModelCatalog();
+  const factsOf = (providerId: string, model: string) =>
+    catalog?.find((m) => m.provider === providerId && m.model === model);
   const setKey = useSetProviderKey();
   const removeKey = useRemoveProviderKey();
   const save = useSaveSettings();
@@ -174,6 +181,8 @@ export function SettingsPage() {
                           current={draft.llm.model}
                           getKey={(m) => m}
                           getLabel={(m) => m}
+                          getMeta={(m) => modelMetaText(factsOf(draft.llm.provider, m))}
+                          minWidth={320}
                           onSelect={(m) => setLLM({ model: m })}
                           placeholder="Search models…"
                           trigger={<SelectTrigger>{draft.llm.model || 'select model'}</SelectTrigger>}
@@ -181,6 +190,7 @@ export function SettingsPage() {
                       ) : (
                         <input className="input mono" value={draft.llm.model} onChange={(e) => setLLM({ model: e.target.value })} />
                       )}
+                      <ModelFactsLine provider={draft.llm.provider} model={draft.llm.model} className="mt-1 block" />
                     </div>
                   </div>
                   <div className="field" style={{ margin: 0 }}>
@@ -198,6 +208,12 @@ export function SettingsPage() {
                   </button>
                 </div>
               </div>
+              <HelperModels
+                helpers={draft.llm.helpers}
+                onChange={(helpers) => setLLM({ helpers })}
+                saving={save.isPending}
+                onSave={onSave}
+              />
               <div className="card" style={{ marginTop: 16 }}>
                 <div className="card-h">
                   <h3>Model providers</h3>
@@ -211,7 +227,14 @@ export function SettingsPage() {
                         <span className="plogo">{p.label[0]}</span>
                         <div style={{ flex: 1 }}>
                           <div className="pn">{p.label}</div>
-                          <div className="pm">{p.models.slice(0, 4).join(', ') || 'no key needed'}</div>
+                          <div className="pm">
+                            {p.models.length
+                              ? p.models
+                                  .slice(0, 3)
+                                  .map((m) => `${m} (${modelMetaText(factsOf(p.id, m))})`)
+                                  .join(', ')
+                              : 'no key needed'}
+                          </div>
                         </div>
                         {has ? (
                           <span className="badge ok">

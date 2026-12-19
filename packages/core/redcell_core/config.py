@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     worker_max_jobs: int = 10
     planning_footprint_calls: int = 20
     planning_cost_cap_usd: float = 0.5
+    attachment_image_max_mb: float = 10
+    attachment_file_max_mb: float = 25
+    attachment_audio_max_mb: float = 25
+    attachment_video_max_mb: float = 25
 
     admin_username: str = "admin"
     admin_password: str = ""

@@ -30,7 +30,7 @@ from ..repositories import skills as skills_repo
 from ..repositories import vpn_profiles as vpn_repo
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
-from . import pivot
+from . import media, pivot
 from .browser import BrowserManager
 from .engagement import FULL, clear_run_mode, detect_engagement_mode
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
@@ -69,6 +69,7 @@ from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
+from .run.operator_media import OperatorMediaMixin
 from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, plan_context
@@ -115,6 +116,7 @@ class LiveRunner(
     WorkspaceMixin,
     EngagementMixin,
     VpnMixin,
+    OperatorMediaMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -382,6 +384,7 @@ class LiveRunner(
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
+            afiles += await files_repo.list_for_session(s, session.id, kind="chat")
             self.assessment_files = []
             self._assessment_meta = [(f.bucket, f.object_key, f.filename) for f in afiles]
             base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
@@ -604,15 +607,9 @@ class LiveRunner(
             parts = [f"{prefix} {text}"]
             if attached:
                 parts.append(operator_playbooks_note(attached))
-            for att in att_list:
-                fname = att.get("filename", "file")
-                fsize = att.get("size", 0)
-                human_size = f"{fsize / 1024:.1f}KB" if fsize < 1024 * 1024 else f"{fsize / (1024 * 1024):.1f}MB"
-                parts.append(f"[Operator attached: {fname} ({human_size})]")
-                content_snippet = att.get("text_content")
-                if content_snippet:
-                    parts.append(f"File contents of {fname}:\n{content_snippet[:2000]}")
-            messages_in = messages_in + [{"role": "user", "content": "\n".join(parts)}]
+            prepared = await self._read_operator_attachments(
+                att_list, d.get("message_id") if isinstance(d, dict) else None)
+            messages_in = messages_in + [media.message("\n".join(parts), prepared)]
             await self._event("orchestrator", "steer", f"operator: {text[:80]}")
         for rep in self._drain_reports():
             body = rep["report"]
@@ -734,6 +731,8 @@ class LiveRunner(
             return await self._close_pivot()
         if name == "message_operator":
             return await self._message_operator(str(args.get("text", "")))
+        if name == "show_to_operator":
+            return await self._show_to_operator(args)
         if name == "ask_operator":
             return {"operator_reply": await self._ask_operator(args.get("question", ""), args.get("options"))}
         if name == "update_plan":
@@ -789,7 +788,7 @@ class LiveRunner(
                         source: str = "orchestrator") -> dict[str, Any]:
         """LLM call that books token/cost usage onto the run and surfaces the model's reasoning."""
         client = _executor_llm.get() or self.llm
-        out = await client.complete(messages, tools=tools)
+        out = await client.complete(await self._hydrate(messages, client), tools=tools)
         failover = out.get("failover")
         if failover:
             label = f"{failover['provider']}/{failover['model']}"

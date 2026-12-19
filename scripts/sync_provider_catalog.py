@@ -11,6 +11,7 @@ Prices (USD per 1M input and output tokens) are written next to the model lists.
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import re
 import sys
@@ -18,9 +19,18 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-_DATA = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core" / "data"
+_CORE = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core"
+_DATA = _CORE / "data"
 CATALOG = _DATA / "provider_models.json"
 PRICES = _DATA / "provider_prices.json"
+CAPABILITIES = _DATA / "model_capabilities.json"
+SPECIALISTS = _DATA / "specialists.json"
+
+_spec = importlib.util.spec_from_file_location("model_caps", _CORE / "model_caps.py")
+assert _spec and _spec.loader
+model_caps = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("model_caps", model_caps)
+_spec.loader.exec_module(model_caps)
 
 SOURCES = {
     "openai": "openai",
@@ -130,11 +140,84 @@ def prices(payload: dict, catalog: dict, old: dict) -> dict:
     return out
 
 
+def capabilities(payload: dict, catalog: dict, old: dict) -> dict:
+    """Normalised modalities per provider model: from models.dev, else the entry already on file,
+    else the family rules."""
+    out: dict[str, dict[str, dict]] = {}
+    for provider, ids in catalog.items():
+        models = (payload.get(SOURCES[provider]) or {}).get("models") or {}
+        before = old.get(provider) or {}
+        table: dict[str, dict] = {}
+        for mid in ids:
+            source = models.get(mid) or {}
+            entry = model_caps.from_models_dev(source)
+            entry = entry or before.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN)
+            table[mid] = model_caps.with_limits(entry, model_caps.limits_from_models_dev(source))
+        out[provider] = dict(sorted(table.items()))
+    return out
+
+
+def specialist_kind(model: dict) -> str | None:
+    mods = model.get("modalities") or {}
+    inp, out = list(mods.get("input") or []), list(mods.get("output") or [])
+    if out == ["audio"]:
+        return "speech"
+    if out == ["image"]:
+        return "image"
+    if inp == ["audio"] and out == ["text"]:
+        return "transcription"
+    return None
+
+
+def specialists(payload: dict) -> dict:
+    """Speech, transcription and image generation models models.dev lists for each provider."""
+    out: dict[str, dict[str, dict]] = {}
+    for provider, source in SOURCES.items():
+        models = (payload.get(source) or {}).get("models") or {}
+        table: dict[str, dict] = {}
+        for mid, model in models.items():
+            if not isinstance(model, dict) or model.get("status") == "deprecated":
+                continue
+            kind = specialist_kind(model)
+            if kind is None:
+                continue
+            cost = model.get("cost") or {}
+            inp, outp = cost.get("input"), cost.get("output")
+            price = ({"per_million_tokens": [float(inp), float(outp)]}
+                     if isinstance(inp, (int, float)) and isinstance(outp, (int, float)) else {})
+            table[mid] = {"kind": kind, "price": price}
+        out[provider] = dict(sorted(table.items()))
+    return out
+
+
+def write_specialists(tables: dict) -> None:
+    current = json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+    current.update(tables)
+    SPECIALISTS.write_text(model_caps.dump(dict(sorted(current.items()))), encoding="utf-8")
+
+
+def write_capabilities(tables: dict) -> None:
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    current.update(tables)
+    CAPABILITIES.write_text(model_caps.dump(current), encoding="utf-8")
+
+
+def offline() -> int:
+    """Rebuild the capability entries for the models already in the catalog without a fetch."""
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else {}
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(model_caps.backfill(catalog, current))
+    print(f"capabilities: {sum(len(v) for v in catalog.values())} provider models (offline)")
+    return 0
+
+
 def serialize(catalog: dict) -> str:
     return json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
 
 
 def main() -> int:
+    if "--offline" in sys.argv[1:]:
+        return offline()
     try:
         payload = fetch()
     except (urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
@@ -150,6 +233,11 @@ def main() -> int:
     CATALOG.write_text(serialize(new), encoding="utf-8")
     old_prices = json.loads(PRICES.read_text(encoding="utf-8")) if PRICES.exists() else {}
     PRICES.write_text(serialize(prices(payload, new, old_prices)), encoding="utf-8")
+    old_caps = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(capabilities(payload, new, old_caps))
+    special = specialists(payload)
+    write_specialists(special)
+    print("specialists: " + ", ".join(f"{p} {len(t)}" for p, t in special.items() if t))
 
     for provider, models in new.items():
         before = old.get(provider) or []

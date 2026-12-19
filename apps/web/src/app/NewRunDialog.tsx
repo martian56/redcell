@@ -8,6 +8,8 @@ import { Field, SelectTrigger, TextInput } from '@/components/ui/fields';
 import { Combobox } from '@/components/ui/Combobox';
 import { toast } from '@/components/ui/toast';
 import { runConflictMessage } from '@/lib/errors';
+import { modelMetaText } from '@/lib/modelMeta';
+import { ModelMeta } from '@/components/ui/ModelMeta';
 
 export function NewRunDialog({
   open,
@@ -95,11 +97,14 @@ export function NewRunDialog({
               getKey={(m) => `${m.provider}:${m.model}`}
               getLabel={(m) => m.model}
               getSublabel={(m) => m.providerLabel}
+              getMeta={modelMetaText}
+              minWidth={320}
               placeholder="Search models…"
               onSelect={setSelected}
               trigger={<SelectTrigger>{selected ? selected.model : 'select model'}</SelectTrigger>}
             />
           )}
+          {selected && !noModels ? <ModelMeta facts={selected} /> : null}
         </Field>
         <Field label="Instruction" hint="Optional. Scope focus, exclusions, objectives.">
           <textarea

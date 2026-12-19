@@ -60,7 +60,11 @@ flowchart LR
    tools (scoped and shell-quoted) inside the container and record findings, loot,
    and hosts. Every tool command is cancellable.
 4. Output streams to Redis; the API relays it to the console over WebSockets. The
-   operator can steer the live run through chat, or stop it.
+   operator can steer the live run through chat, or stop it. Attachments on an
+   operator message go to the orchestrator's model natively when it accepts that
+   content, or through a helper model (`engine/media.py`, resolved by
+   `redcell_core/helper_models.py`); agents post screenshots and files back with
+   `show_to_operator`. See [Chat attachments and helper models](CHAT-MEDIA.md).
 5. Every step checkpoints (SQLite), so a crash or restart resumes via
    `resume_running`.
 

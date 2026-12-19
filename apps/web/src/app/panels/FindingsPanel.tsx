@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { Finding, FindingStatus } from '@redcell/api-client';
+import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
@@ -7,6 +7,7 @@ import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, 
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
+import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -73,16 +74,27 @@ function duplicateGroups(findings: Finding[]) {
 function FindingFilesSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
   const api = useApi();
   const { data, isLoading } = useFindingFiles(sessionId, findingId);
+  const [viewing, setViewing] = useState<ChatAttachment | null>(null);
 
   if (isLoading) return null;
   if (!data || data.length === 0) return null;
+  const images = data.map(fromFile).filter(showsInline);
+  const others = data.filter((f) => !images.some((i) => i.fileId === f.id));
 
   return (
     <div className="mb-3">
       <div className="mb-2 font-mono text-[9.5px] font-bold uppercase tracking-wider text-accent">
         Files ({data.length})
       </div>
-      {data.map((f) => (
+      {images.length ? (
+        <div className="mb-2 flex flex-wrap gap-2">
+          {images.map((att) => (
+            <ImageThumb key={att.fileId} att={att} onOpen={setViewing} />
+          ))}
+        </div>
+      ) : null}
+      <Lightbox att={viewing} onClose={() => setViewing(null)} />
+      {others.map((f) => (
         <a
           key={f.id}
           href={api.files.downloadUrl(f.id)}

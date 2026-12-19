@@ -6,6 +6,7 @@ import asyncio
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from redcell_core import attachments as attachment_files
 from redcell_core import queue, steer
 from redcell_core.bus import (
     browser_channel,
@@ -25,7 +26,6 @@ from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
-from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
@@ -733,7 +733,7 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
         from .planning import planning_chat
         return await planning_chat(s, run, body)
     playbooks = await _resolve_playbooks(s, run, body.playbooks)
-    att_dicts = [a.model_dump() for a in body.attachments] if body.attachments else None
+    att_dicts = await chat_attachments(s, run.session_id, body.attachments)
     awaiting = await steer.is_awaiting(rid)
     queued = not awaiting and (run.status in _LIVE_STATUSES or run.status == "paused" or bool(playbooks))
     msg = await chat_repo.create(s, rid, "operator", body.text,
@@ -741,7 +741,8 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                                  playbooks=playbooks)
     schema = ChatMessage.model_validate(msg)
     if queued and not await _queue_directive(rid, body.text, attachments=att_dicts,
-                                             priority=body.priority, playbooks=playbooks):
+                                             priority=body.priority, playbooks=playbooks,
+                                             message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
     await s.commit()
     await bus.publish_json(chat_channel(rid), {
@@ -753,41 +754,20 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
     if awaiting:
         return schema
     background.spawn(_answer_chat(rid, body.text, attachments=att_dicts,
-                                  priority=body.priority, playbooks=playbooks, queued=queued))
+                                  priority=body.priority, playbooks=playbooks, queued=queued,
+                                  message_id=msg.id))
     return schema
 
 
-_TEXT_TYPES = frozenset({
-    "text/plain", "text/csv", "text/html", "text/xml", "text/markdown",
-    "application/json", "application/xml", "application/javascript",
-    "application/x-python", "application/x-sh", "application/x-yaml",
-})
-
-
-def _is_text_content(ct: str) -> bool:
-    return ct in _TEXT_TYPES or ct.startswith("text/")
-
-
-async def _enrich_attachments(attachments: list[dict] | None) -> list[dict]:
-    if not attachments:
-        return []
-    from redcell_core.storage import storage
-    enriched = []
-    for att in attachments:
-        att = dict(att)
-        if _is_text_content(att.get("content_type", att.get("contentType", ""))):
-            file_id = att.get("file_id", att.get("fileId", ""))
-            if file_id:
-                try:
-                    async with session_scope() as s:
-                        row = await files_repo.get(s, file_id)
-                    if row:
-                        data = await storage.get_bytes(row.bucket, row.object_key)
-                        att["text_content"] = data.decode("utf-8", errors="replace")[:2000]
-                except Exception:
-                    pass
-        enriched.append(att)
-    return enriched
+async def chat_attachments(s: AsyncSession, session_id: str, items) -> list[dict] | None:
+    """The attachments of an operator message, rebuilt from this session's file rows."""
+    if not items:
+        return None
+    raw = [a.model_dump(by_alias=True) if hasattr(a, "model_dump") else dict(a) for a in items]
+    try:
+        return await attachment_files.for_message(s, session_id, raw) or None
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
 
 
 async def _post_assistant_line(rid: str, text: str) -> None:
@@ -803,10 +783,9 @@ _STEER_LOST = "The message could not be queued for the run. Please send it again
 
 
 async def _queue_directive(rid: str, text: str, *, attachments: list[dict] | None,
-                           priority: bool, playbooks: list[str] | None) -> bool:
-    enriched = await _enrich_attachments(attachments)
-    return await steer.push_steer(rid, text, attachments=enriched or None, priority=priority,
-                                  playbooks=playbooks)
+                           priority: bool, playbooks: list[str] | None, message_id: str | None = None) -> bool:
+    return await steer.push_steer(rid, text, attachments=attachments or None, priority=priority,
+                                  playbooks=playbooks, message_id=message_id)
 
 
 def _reopen_line(playbooks: list[str]) -> str:
@@ -818,7 +797,8 @@ async def _answer_chat(rid: str, text: str, *,
                        attachments: list[dict] | None = None,
                        priority: bool = False,
                        playbooks: list[str] | None = None,
-                       queued: bool = False) -> None:
+                       queued: bool = False,
+                       message_id: str | None = None) -> None:
     """Route an operator message by run state. A live run gets the message as a steer and is
     woken so the orchestrator answers through message_operator without losing running commands
     (a priority message interrupts them); a paused run
@@ -838,7 +818,7 @@ async def _answer_chat(rid: str, text: str, *,
             if queued:
                 return True
             if await _queue_directive(rid, directive, attachments=attachments,
-                                      priority=priority, playbooks=playbooks):
+                                      priority=priority, playbooks=playbooks, message_id=message_id):
                 return True
             await _post_assistant_line(rid, _STEER_LOST)
             return False

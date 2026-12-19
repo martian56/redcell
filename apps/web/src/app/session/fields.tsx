@@ -10,7 +10,9 @@ import type {
   SettingsField,
   UpdateSessionInput,
 } from '@redcell/api-client';
-import { useAvailableModels, useCapabilities, useProxies, useServers, useVpnProfiles } from '@/features/hooks';
+import { useAvailableModels, useCapabilities, useProxies, useServers, useSettings, useVpnProfiles } from '@/features/hooks';
+import { ModelFactsLine } from '@/features/ModelFacts';
+import { modelMetaText } from '@/lib/modelMeta';
 import { Select } from '@/components/ui/Dropdown';
 import { Combobox } from '@/components/ui/Combobox';
 import { Icon } from '@/components/ui/Icon';
@@ -218,6 +220,7 @@ export function ModelSelect({
   onChange: (provider: string, model: string) => void;
   lookups: SettingsLookups;
 }) {
+  const { data: settings } = useSettings();
   const items = [DEFAULT_MODEL, ...lookups.models];
   const current = model
     ? (lookups.models.find((m) => m.model === model && (!provider || m.provider === provider)) ?? {
@@ -226,22 +229,30 @@ export function ModelSelect({
         model,
       })
     : DEFAULT_MODEL;
+  const shown = model
+    ? { provider: provider || current.provider, model }
+    : { provider: settings?.llm.provider ?? '', model: settings?.llm.model ?? '' };
   return (
-    <Combobox
-      block
-      items={items}
-      current={current}
-      getKey={(m) => `${m.provider}:${m.model}`}
-      getLabel={(m) => (m.model ? m.model : 'Default (from Settings)')}
-      getSublabel={(m) => m.providerLabel}
-      placeholder="Search models…"
-      onSelect={(m) => onChange(m.provider, m.model)}
-      trigger={
-        <span className="selectn flex items-center text-left">
-          <span className="min-w-0 flex-1 truncate">{model ? model : 'Default (from Settings)'}</span>
-        </span>
-      }
-    />
+    <div className="flex flex-col gap-1">
+      <Combobox
+        block
+        items={items}
+        current={current}
+        getKey={(m) => `${m.provider}:${m.model}`}
+        getLabel={(m) => (m.model ? m.model : 'Default (from Settings)')}
+        getSublabel={(m) => (m.model ? m.providerLabel : settings?.llm.model ? `${m.providerLabel}: ${settings.llm.model}` : m.providerLabel)}
+        getMeta={(m) => (m.model ? modelMetaText(m) : '')}
+        minWidth={320}
+        placeholder="Search models…"
+        onSelect={(m) => onChange(m.provider, m.model)}
+        trigger={
+          <span className="selectn flex items-center text-left">
+            <span className="min-w-0 flex-1 truncate">{model ? model : 'Default (from Settings)'}</span>
+          </span>
+        }
+      />
+      <ModelFactsLine provider={shown.provider} model={shown.model} />
+    </div>
   );
 }
 
