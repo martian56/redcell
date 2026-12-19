@@ -104,9 +104,7 @@ export interface UpdateSessionInput {
   status?: 'active' | 'archived';
   noiseProfile?: NoiseProfile;
   interceptionMode?: InterceptionMode;
-  /** null clears the proxy. Setting a proxy and a VPN together is rejected. */
   proxyId?: ID | null;
-  /** null clears the VPN. */
   vpnProfileId?: ID | null;
 }
 

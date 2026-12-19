@@ -64,9 +64,7 @@ export interface Session {
   serverId?: ID;
   /** Saved proxy runs egress through (undefined = direct). */
   proxyId?: ID;
-  /** Saved VPN profile runs connect through. A session has a proxy or a VPN, never both. */
   vpnProfileId?: ID;
-  /** Live tunnel state for the session's current or last run. */
   vpnState?: VpnState;
   /** Default LLM provider/model for runs in this session. */
   provider?: string;
@@ -533,7 +531,6 @@ export interface Server {
   latencyMs?: number;
   lastCheck?: ISODate;
   lastError?: string;
-  /** Whether the last connection test found a tun device for VPN sessions. */
   vpnReady?: boolean;
   createdAt: ISODate;
 }
@@ -593,7 +590,6 @@ export type VpnKind = 'openvpn' | 'wireguard';
 export type VpnHealth = 'connected' | 'failed' | 'unchecked';
 export type VpnTunnelStatus = 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'disconnected';
 
-/** What REDCELL read from an uploaded VPN config. Never contains keys, certificates or passwords. */
 export interface VpnSummary {
   remoteHost?: string;
   remotePort?: number;
@@ -626,7 +622,6 @@ export interface VpnProfile {
   lastError?: string;
   tunnelIp?: string;
   routes: string[];
-  /** Sessions that use this profile. */
   sessions: number;
   createdAt: ISODate;
 }
