@@ -122,3 +122,28 @@ describe('read aloud', () => {
     expect(buttons[0]!.getAttribute('data-tip')).toMatch(/read text aloud/);
   });
 });
+
+describe('image previews', () => {
+  it('releases a preview when its chip is removed and when the message is sent', async () => {
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview');
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    try {
+      renderPanel();
+      const box = await screen.findByRole('textbox', { name: 'Message' });
+      fireEvent.paste(box, { clipboardData: { files: [png()] } });
+      await screen.findByRole('button', { name: 'Remove shot.png' });
+      fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+      expect(revoke).toHaveBeenCalledTimes(1);
+      fireEvent.paste(box, { clipboardData: { files: [png()] } });
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+      const send = vi.spyOn(h.client.chat, 'send');
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(send).toHaveBeenCalled());
+      await waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
+      expect(create).toHaveBeenCalled();
+    } finally {
+      create.mockRestore();
+      revoke.mockRestore();
+    }
+  });
+});

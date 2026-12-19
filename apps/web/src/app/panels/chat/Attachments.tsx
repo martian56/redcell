@@ -306,3 +306,28 @@ export function MessageAttachments({
     </div>
   );
 }
+
+export function PendingRows({
+  files,
+  onRemove,
+}: {
+  files: { id: string; file: File; status: string; error?: string; preview?: string }[];
+  onRemove: (id: string) => void;
+}) {
+  return (
+    <>
+      {files.map((pf) => (
+        <FileRow
+          key={pf.id}
+          name={pf.file.name}
+          kind={fileKind(pf.file.name, pf.file.type)}
+          size={pf.file.size}
+          thumb={pf.preview}
+          busy={pf.status === 'uploading'}
+          error={pf.status === 'error' ? pf.error : undefined}
+          onRemove={() => onRemove(pf.id)}
+        />
+      ))}
+    </>
+  );
+}

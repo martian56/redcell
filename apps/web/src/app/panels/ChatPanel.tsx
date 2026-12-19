@@ -41,43 +41,16 @@ import { useStartRun } from '../session/useStartRun';
 import { useWorkspace } from '@/store/workspace';
 import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
 import {
-  FileRow,
   ImageThumb,
   Lightbox,
   MessageAttachments,
-  fileKind,
+  PendingRows,
   referencedIds,
   showsInline,
 } from './chat/Attachments';
+import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
-
-interface PendingFile {
-  file: File;
-  id: string;
-  status: 'uploading' | 'ready' | 'error';
-  att?: ChatAttachment;
-  error?: string;
-  preview?: string;
-}
-
-let fileSeq = 0;
-
-function localPreview(file: File): string | undefined {
-  try {
-    return URL.createObjectURL(file);
-  } catch {
-    return undefined;
-  }
-}
-
-function dropPreview(url: string): void {
-  try {
-    URL.revokeObjectURL(url);
-  } catch {
-    return;
-  }
-}
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
   thought: 'Thinking',
@@ -414,7 +387,6 @@ export function ChatPanel() {
   const [retrying, setRetrying] = useState(false);
   const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [files, setFiles] = useState<PendingFile[]>([]);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -510,43 +482,15 @@ export function ChatPanel() {
   const speaking = helpers?.find((x) => x.task === 'speak');
   const recordable = useMemo(() => canRecord(), []);
 
-  const addFiles = useCallback(
-    (incoming: File[]) => {
-      if (!sessionId || !incoming.length) return;
-      const added = incoming.map((file) => ({
-        file,
-        id: `pf-${++fileSeq}`,
-        status: 'uploading' as const,
-        preview: file.type.startsWith('image/') ? localPreview(file) : undefined,
-      }));
-      setFiles((prev) => [...prev, ...added]);
-      added.forEach((pf) => {
-        api.files
-          .attach(sessionId, pf.file, pf.file.name)
-          .then((att) =>
-            setFiles((prev) => prev.map((f) => (f.id === pf.id ? { ...f, status: 'ready', att } : f))),
-          )
-          .catch((err: unknown) =>
-            setFiles((prev) =>
-              prev.map((f) =>
-                f.id === pf.id
-                  ? { ...f, status: 'error', error: errorDetail(err) ?? 'This file could not be attached.' }
-                  : f,
-              ),
-            ),
-          );
-      });
+  const upload = useCallback(
+    (file: File) => {
+      if (!sessionId) return Promise.reject(new Error('This chat has no session yet.'));
+      return api.files.attach(sessionId, file, file.name);
     },
     [api, sessionId],
   );
-
-  const removeFile = useCallback((id: string) => {
-    setFiles((prev) => {
-      const gone = prev.find((f) => f.id === id);
-      if (gone?.preview) dropPreview(gone.preview);
-      return prev.filter((f) => f.id !== id);
-    });
-  }, []);
+  const pendingFiles = usePendingFiles(upload);
+  const { files, add: addFiles, remove: removeFile } = pendingFiles;
 
   const sendVoice = useCallback(
     async (said: string, att: ChatAttachment) => {
@@ -740,14 +684,13 @@ export function ChatPanel() {
     const attached = fromComposer ? playbooks : [];
     const draftText = text;
     const draftPriority = priority;
-    const ready = fromComposer ? files.filter((f) => f.status === 'ready' && f.att) : [];
-    if (!t && !ready.length && !attached.length) return;
+    if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
+    const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
       setText('');
       setCaret(0);
       setPlaybooks([]);
       setDismissedAt(null);
-      if (ready.length) setFiles((prev) => prev.filter((f) => !ready.includes(f)));
     }
     const attachments: ChatAttachment[] | undefined = ready.length ? ready.map((f) => f.att!) : undefined;
 
@@ -757,7 +700,7 @@ export function ChatPanel() {
       ...(attachments ? { attachments } : {}),
       ...(priority ? { priority: true } : {}),
       ...(attached.length ? { playbooks: attached } : {}),
-    }).catch((err: unknown) => {
+    }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
       const now = draft.current;
@@ -767,7 +710,7 @@ export function ChatPanel() {
         setPlaybooks(attached);
         if (draftPriority) setPriority(true);
       }
-      if (ready.length) setFiles((prev) => [...ready, ...prev]);
+      pendingFiles.restore(ready);
     });
     setPriority(false);
   };
@@ -853,8 +796,8 @@ export function ChatPanel() {
           onPasteFiles={addFiles}
           placeholder={planning ? 'Reply to the planner...' : live ? 'Steer the run...' : 'Message the orchestrator...'}
           sendDisabled={
-            (!text.trim() && !files.some((f) => f.status === 'ready') && !playbooks.length) ||
-            files.some((f) => f.status === 'uploading') ||
+            (!text.trim() && !pendingFiles.ready && !playbooks.length) ||
+            pendingFiles.uploading ||
             voice.state !== 'idle'
           }
           textareaRef={inputRef}
@@ -880,18 +823,7 @@ export function ChatPanel() {
                         onRemove={() => setPlaybooks((prev) => prev.filter((p) => p !== name))}
                       />
                     ))}
-                    {files.map((pf) => (
-                      <FileRow
-                        key={pf.id}
-                        name={pf.file.name}
-                        kind={fileKind(pf.file.name, pf.file.type)}
-                        size={pf.file.size}
-                        thumb={pf.preview}
-                        busy={pf.status === 'uploading'}
-                        error={pf.status === 'error' ? pf.error : undefined}
-                        onRemove={() => removeFile(pf.id)}
-                      />
-                    ))}
+                    <PendingRows files={files} onRemove={removeFile} />
                   </div>
                 ) : null}
               </>
