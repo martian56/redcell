@@ -77,7 +77,7 @@ function trackCloses() {
   stopTracking = useWorkspace.subscribe((s, prev) => {
     if (s.tiles === prev.tiles || s.kind !== prev.kind) return;
     const now = usedPanels(s.tiles);
-    for (const p of usedPanels(prev.tiles)) if (!now.has(p)) closed.add(p);
+    for (const p of usedPanels(prev.tiles)) if (!now.has(p) && !s.popped[p]) closed.add(p);
   });
 }
 
@@ -112,6 +112,7 @@ export function applyPanelHint(e: EventMsg, runId: string, kind: string | undefi
   if (!hint) return false;
   const ws = useWorkspace.getState();
   if (!kind || ws.kind !== kind || !KIND_PANELS[kind]?.includes(hint.panel)) return false;
+  if (ws.popped[hint.panel]) return false;
   const key = `${runId}:${hint.panel}`;
   if (handled.has(key)) return false;
   handled.add(key);
