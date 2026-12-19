@@ -12,11 +12,11 @@ export const HELPER_ROWS: { task: HelperTask; label: string; desc: string }[] = 
 ];
 
 const AUTO: AvailableModel = { provider: '', providerLabel: 'Picked from your keys', model: '' };
+const MAIN: AvailableModel = { provider: '@main', providerLabel: "Send it to the run's own model", model: '' };
 
 export function helperNote(status: HelperStatus | undefined, chosen: boolean): string {
   if (!status) return '';
-  if (chosen) return status.reason;
-  if (!status.available) return status.reason;
+  if (chosen || status.mainUnknown || !status.available) return status.reason;
   if (status.native) return `${status.effective?.model} handles this itself, so no helper is needed.`;
   return `Automatic uses ${status.effective?.model}.`;
 }
@@ -49,8 +49,9 @@ export function HelperModels({
           const status = statuses?.find((s) => s.task === row.task);
           const choice = current[row.task];
           const options = status?.options ?? [];
-          const picked =
-            choice &&
+          const picked = choice?.main
+            ? MAIN
+            : choice &&
             (options.find((o) => o.provider === choice.provider && o.model === choice.model) ?? {
               provider: choice.provider,
               providerLabel: choice.provider,
@@ -63,7 +64,10 @@ export function HelperModels({
                 <div className="ft">{row.label}</div>
                 <div className="fd">{row.desc}</div>
                 {status ? (
-                  <div className="fd" style={{ color: status.available ? undefined : 'var(--color-med)' }}>
+                  <div
+                    className="fd"
+                    style={{ color: status.available && !status.mainUnknown ? undefined : 'var(--color-med)' }}
+                  >
                     {helperNote(status, !!choice)}
                   </div>
                 ) : null}
@@ -71,19 +75,20 @@ export function HelperModels({
               <div className="w-full md:w-72">
                 <Combobox
                   block
-                  items={[AUTO, ...options]}
+                  items={[AUTO, MAIN, ...options]}
                   current={picked || AUTO}
                   getKey={(m) => `${m.provider}:${m.model}`}
-                  getLabel={(m) => (m.model ? m.model : 'Automatic')}
+                  getLabel={(m) => (m.model ? m.model : m === MAIN ? 'Main model' : 'Automatic')}
                   getSublabel={(m) => m.providerLabel}
                   placeholder="Search models…"
                   onSelect={(m) => {
                     const next = { ...current };
-                    if (m.model) next[row.task] = { provider: m.provider, model: m.model };
+                    if (m === MAIN) next[row.task] = { provider: '', model: '', main: true };
+                    else if (m.model) next[row.task] = { provider: m.provider, model: m.model };
                     else delete next[row.task];
                     onChange(next);
                   }}
-                  trigger={<SelectTrigger>{choice ? choice.model : auto}</SelectTrigger>}
+                  trigger={<SelectTrigger>{choice?.main ? 'Main model' : choice ? choice.model : auto}</SelectTrigger>}
                 />
               </div>
             </div>

@@ -366,6 +366,7 @@ export type HelperTask = 'see_image' | 'read_file' | 'hear_audio' | 'watch_video
 export interface HelperModelRef {
   provider: string;
   model: string;
+  main?: boolean;
 }
 
 export interface HelperStatus {
@@ -375,6 +376,7 @@ export interface HelperStatus {
   effective: HelperModelRef | null;
   native: boolean;
   available: boolean;
+  mainUnknown?: boolean;
   reason: string;
   enableWith: string[];
   options: AvailableModel[];

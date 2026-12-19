@@ -49,6 +49,30 @@ describe('Helper models settings', () => {
     expect(onChange).toHaveBeenCalledWith({ see_image: { provider: 'openai', model: 'gpt-5.6' } });
   });
 
+  it('offers Main model to send the content to the run model itself', async () => {
+    const onChange = renderCard();
+    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
+    await waitFor(() => expect(within(images).getByText('Automatic (gpt-5.6)')).toBeInTheDocument());
+    fireEvent.click(within(images).getByText('Automatic (gpt-5.6)'));
+    fireEvent.click(await screen.findByText('Main model', { selector: 'button *, button' }));
+    expect(onChange).toHaveBeenCalledWith({ see_image: { provider: '', model: '', main: true } });
+  });
+
+  it('shows Main model when it is chosen', async () => {
+    renderCard({ see_image: { provider: '', model: '', main: true } });
+    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
+    expect(within(images).getByText('Main model')).toBeInTheDocument();
+  });
+
+  it('says when the capabilities of the main model are not known', () => {
+    const status: HelperStatus = {
+      task: 'see_image', label: 'Images', configured: null, effective: { provider: 'openai', model: 'gpt-5.6' },
+      native: false, available: true, mainUnknown: true, enableWith: [], options: [],
+      reason: 'REDCELL does not know what my-model can read. Pick Main model if it can read images itself. Automatic: gpt-5.6.',
+    };
+    expect(helperNote(status, false)).toMatch(/does not know what my-model can read/);
+  });
+
   it('shows a chosen model in its row', async () => {
     renderCard({ hear_audio: { provider: 'openai', model: 'whisper-1' } });
     const voice = (await screen.findByText('Voice and audio')).closest('[data-helper]') as HTMLElement;

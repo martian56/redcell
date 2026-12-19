@@ -345,7 +345,10 @@ export function createMockClient(): ApiClient {
         .filter((m) => mockKeys.includes(m.provider))
         .map((m) => ({ ...m, providerLabel: providerLabel(m.provider) }));
       const configured = settings.llm.helpers?.[task] ?? null;
-      const base = { task, label: HELPER_LABELS[task], configured, options };
+      const base = { task, label: HELPER_LABELS[task], configured, options, mainUnknown: false };
+      if (configured?.main) {
+        return { ...base, effective: { provider, model }, native: true, available: true, reason: `Sent to ${model} itself, as chosen in Settings.`, enableWith: [] };
+      }
       if (configured && mockKeys.includes(configured.provider)) {
         return { ...base, effective: configured, native: false, available: true, reason: `Chosen in Settings: ${configured.model}.`, enableWith: [] };
       }
