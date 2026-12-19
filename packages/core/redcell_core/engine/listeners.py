@@ -19,7 +19,14 @@ class ListenerManager:
     def __init__(self, bus: Bus) -> None:
         self.bus = bus
         self._servers: dict[str, asyncio.AbstractServer] = {}
+        self._live_shells: set[str] = set()
         self._hinted_runs: set[str] = set()
+
+    def live_listener_ids(self) -> set[str]:
+        return set(self._servers)
+
+    def live_shell_ids(self) -> set[str]:
+        return set(self._live_shells)
 
     async def start(self, listener_id: str) -> str:
         async with session_scope() as s:
@@ -73,6 +80,7 @@ class ListenerManager:
             if listener:
                 listener.sessions_count += 1
             shell_id = shell.id
+        self._live_shells.add(shell_id)
         await self._announce(session_id, f"caught reverse shell {shell_id} from {remote}")
 
         outbound = asyncio.create_task(self._pump_out(shell_id, reader))
@@ -82,6 +90,7 @@ class ListenerManager:
         finally:
             outbound.cancel()
             inbound.cancel()
+            self._live_shells.discard(shell_id)
             async with session_scope() as s:
                 await shells_repo.set_status(s, shell_id, "closed")
             writer.close()
