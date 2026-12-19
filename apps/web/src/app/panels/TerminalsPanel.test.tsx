@@ -1,0 +1,96 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import type { Shell } from '@redcell/api-client';
+
+const h = vi.hoisted(() => {
+  const ui = { activeSessionId: 'ses-1' as string | null };
+  const shellsStore = { active: null as string | null, setActive: (id: string | null) => { shellsStore.active = id; } };
+  const state = { shells: [] as Shell[] };
+  return { ui, shellsStore, state };
+});
+
+vi.mock('@/store/ui', () => ({
+  useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
+}));
+vi.mock('@/store/shells', () => ({
+  useShells: (sel: (s: typeof h.shellsStore) => unknown) => sel(h.shellsStore),
+}));
+vi.mock('@/features/hooks', () => ({
+  useShellList: () => ({ data: h.state.shells, isLoading: false }),
+  useOpenShell: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useCloseShell: () => ({ mutateAsync: vi.fn() }),
+}));
+vi.mock('@/lib/terminals', () => ({
+  disposeTerminal: vi.fn(),
+  reapTerminals: vi.fn(),
+}));
+vi.mock('./Terminal', () => ({
+  Terminal: ({ shellId, closed }: { shellId: string; closed?: boolean }) => (
+    <div data-testid="terminal" data-shell={shellId} data-closed={String(!!closed)} />
+  ),
+}));
+
+import { TerminalsPanel } from './TerminalsPanel';
+
+const CLOSED_LINE = 'This shell is closed. Its output is kept for reference.';
+
+function shell(id: string, over: Partial<Shell>): Shell {
+  return { id, sessionId: 'ses-1', kind: 'reverse', label: id, status: 'running', pty: true, buffer: '', ...over };
+}
+
+beforeEach(() => {
+  h.shellsStore.active = null;
+  h.state.shells = [];
+});
+
+describe('TerminalsPanel', () => {
+  it('lists running shells first and opens the first running one', () => {
+    h.state.shells = [
+      shell('rev-old', { status: 'closed' }),
+      shell('op-1', { kind: 'interactive', status: 'running' }),
+    ];
+    const { rerender } = render(<TerminalsPanel />);
+    rerender(<TerminalsPanel />);
+
+    const tabs = screen.getAllByRole('button').filter((b) => b.textContent?.startsWith('rev-old') || b.textContent?.startsWith('op-1'));
+    expect(tabs.map((t) => t.textContent)).toEqual(['op-1', 'rev-oldclosed']);
+    expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'op-1');
+    expect(screen.getByTestId('terminal')).toHaveAttribute('data-closed', 'false');
+    expect(screen.queryByText(CLOSED_LINE)).not.toBeInTheDocument();
+  });
+
+  it('shows a closed reverse shell as closed when it is the only one', () => {
+    h.state.shells = [shell('rev-old', { status: 'closed', buffer: 'uid=0(root)\r\n' })];
+    const { rerender } = render(<TerminalsPanel />);
+    rerender(<TerminalsPanel />);
+
+    expect(screen.getByText('closed')).toBeInTheDocument();
+    expect(screen.getByText(CLOSED_LINE)).toBeInTheDocument();
+    expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'rev-old');
+    expect(screen.getByTestId('terminal')).toHaveAttribute('data-closed', 'true');
+  });
+
+  it('switches an open shell to closed when its status changes', () => {
+    h.state.shells = [shell('rev-1', { status: 'running' })];
+    const { rerender } = render(<TerminalsPanel />);
+    rerender(<TerminalsPanel />);
+    const before = screen.getByTestId('terminal');
+    expect(before).toHaveAttribute('data-closed', 'false');
+
+    h.state.shells = [shell('rev-1', { status: 'closed' })];
+    rerender(<TerminalsPanel />);
+
+    expect(screen.getByTestId('terminal')).toBe(before);
+    expect(screen.getByTestId('terminal')).toHaveAttribute('data-closed', 'true');
+    expect(screen.getByText(CLOSED_LINE)).toBeInTheDocument();
+  });
+
+  it('leaves idle tool shells as they are', () => {
+    h.state.shells = [shell('tool-1', { kind: 'tool', status: 'idle' })];
+    render(<TerminalsPanel />);
+
+    expect(screen.queryByText('closed')).not.toBeInTheDocument();
+    expect(screen.queryByText(CLOSED_LINE)).not.toBeInTheDocument();
+    expect(screen.getByTestId('terminal')).toHaveAttribute('data-closed', 'false');
+  });
+});
