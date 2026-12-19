@@ -1,6 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useCoverageStats, useElapsed, useEngagementMemories, useRun, useRunControls, useSession } from '@/features/hooks';
+import {
+  useCoverageStats,
+  useElapsed,
+  useEngagementMemories,
+  useReconnectVpn,
+  useRun,
+  useRunControls,
+  useSession,
+  useSessionVpnWatch,
+  useVpnProfile,
+} from '@/features/hooks';
 import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { openPanelWindow } from '@/lib/popout';
 import { useUI } from '@/store/ui';
@@ -9,6 +19,113 @@ import { Dropdown } from '@/components/ui/Dropdown';
 import { NewRunDialog } from './NewRunDialog';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
 import { Icon } from '@/components/ui/Icon';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
+import type { Session, VpnTunnelStatus } from '@redcell/api-client';
+
+const VPN_WORD: Record<VpnTunnelStatus, string> = {
+  connecting: 'Connecting',
+  connected: 'Connected',
+  reconnecting: 'Reconnecting',
+  failed: 'Failed',
+  disconnected: 'Off',
+};
+
+function useDismiss(open: boolean, close: () => void, ref: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) close();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open, close, ref]);
+}
+
+export function VpnStatus({ session, live }: { session: Session; live: boolean }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const { data: watched } = useSessionVpnWatch(session.id, live);
+  const { data: profile } = useVpnProfile(session.vpnProfileId ?? null);
+  const reconnect = useReconnectVpn();
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(open, close, wrapRef);
+
+  const state = (watched ?? session).vpnState;
+  const current = state && state.profileId === session.vpnProfileId ? state : undefined;
+  const status: VpnTunnelStatus = current?.status ?? 'disconnected';
+  const dot = status === 'connected' ? 'ok' : status === 'failed' ? 'bad' : 'un';
+  const summary = status === 'connected' && current?.tunnelIp ? current.tunnelIp : VPN_WORD[status];
+  const rows: [string, string][] = [
+    ['Profile', profile?.name ?? 'VPN'],
+    ['Status', VPN_WORD[status]],
+    ...(current?.interface ? ([['Interface', current.interface]] as [string, string][]) : []),
+    ...(current?.tunnelIp ? ([['Tunnel IP', current.tunnelIp]] as [string, string][]) : []),
+    ...(current?.routes?.length ? ([['Routes', current.routes.join(', ')]] as [string, string][]) : []),
+  ];
+
+  const doReconnect = async () => {
+    try {
+      await reconnect.mutateAsync(session.id);
+      toast('Reconnecting the VPN', 'success');
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not reconnect the VPN', 'error');
+    }
+  };
+
+  return (
+    <span className="menu-wrap mobile-hide" ref={wrapRef}>
+      <button
+        type="button"
+        className="chip tab"
+        aria-expanded={open}
+        aria-label="VPN status"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className={`hd ${dot}`} />
+        VPN {summary}
+        <Icon name="chevronDown" className="caret" />
+      </button>
+      <div
+        className="menu right"
+        role="dialog"
+        aria-label="VPN status"
+        style={{ display: open ? 'block' : 'none', width: 270, padding: '8px 12px' }}
+      >
+        <dl className="m-0 flex flex-col gap-1.5 text-[12.5px]">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex items-baseline justify-between gap-4">
+              <dt className="text-faint">{k}</dt>
+              <dd className="m-0 truncate text-right text-text tab">{v}</dd>
+            </div>
+          ))}
+        </dl>
+        {status === 'failed' && current?.error ? (
+          <p className="mt-2 mb-0 text-[11.5px] text-crit">{current.error}</p>
+        ) : null}
+        {!live ? (
+          <p className="mt-2 mb-0 text-[11.5px] text-faint">The VPN connects when a run starts.</p>
+        ) : null}
+        <button
+          type="button"
+          className="btn sm"
+          style={{ marginTop: 8, width: '100%', justifyContent: 'center' }}
+          disabled={!live || reconnect.isPending}
+          onClick={() => void doReconnect()}
+        >
+          Reconnect
+        </button>
+      </div>
+    </span>
+  );
+}
 
 function RunDetails({ summary, rows }: { summary: string; rows: [string, string][] }) {
   const [open, setOpen] = useState(false);
@@ -114,6 +231,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         </span>
       )}
       <div className="grow" />
+      {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (
         <RunDetails
           summary={`${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
