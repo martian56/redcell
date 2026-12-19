@@ -69,6 +69,7 @@ from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
+from .run.objective import ObjectiveMixin
 from .run.operator_media import OperatorMediaMixin
 from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
@@ -89,6 +90,9 @@ from .vpn import VpnError, VpnSpec
 MAX_ORCH_STEPS = 100
 
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
+_AFTER_OBJECTIVE_TOOLS = {"record_finding", "record_loot", "record_host", "record_entity", "save_file",
+                          "message_operator", "run_facts"}
+_AFTER_OBJECTIVE_NOTE = "not run: the objective is met and the run is ending"
 
 
 class _State(TypedDict, total=False):
@@ -117,6 +121,7 @@ class LiveRunner(
     EngagementMixin,
     VpnMixin,
     OperatorMediaMixin,
+    ObjectiveMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -176,6 +181,9 @@ class LiveRunner(
         self._vpn_missing: str | None = None
         self._vpn_skipped = False
         self._vpn_shell_tasks: list[asyncio.Task] = []
+        self._objective_stored: dict[str, Any] | None = None
+        self._objective_met = False
+        self._end_reason: str | None = None
 
     def _untrusted_directive(self) -> str:
         return (
@@ -231,6 +239,7 @@ class LiveRunner(
             await self._seed_targets()
         adopted = await self._adopt_kept_vpn()
         try:
+            await self._decide_objective()
             try:
                 if not adopted:
                     await self.backend.start(on_status=self._status)
@@ -251,6 +260,7 @@ class LiveRunner(
             elif self._kindspec.seeds_hosts:
                 await self._seed_hosts()
             await self._orchestrate()
+            await self._objective_closing(self._end_reason)
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
                 completing = not self._stop_requested and run is not None and run.status != "stopped"
@@ -348,6 +358,11 @@ class LiveRunner(
                                                 self.run_id, detail[:300])
         return info.summary()
 
+    def _stop_reason(self) -> str:
+        if self._budget_exhausted:
+            return f"the token budget ran out ({self.budget_tokens:,} tokens)"
+        return "the operator stopped the run"
+
     async def _book_elapsed(self, started: float) -> None:
         elapsed = int(time.monotonic() - started)
         if elapsed <= 0:
@@ -379,6 +394,8 @@ class LiveRunner(
             self.source = session.source
             self.brief = session.brief
             self.instruction = run.instruction
+            planner = getattr(run, "planner", None)
+            self._objective_stored = planner.get("objective") if isinstance(planner, dict) else None
             self._apply_engagement(detect_engagement_mode(self.instruction, self.roe))
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
@@ -583,19 +600,27 @@ class LiveRunner(
         vpn_note = self._vpn_note()
         if vpn_note:
             messages.append({"role": "system", "content": vpn_note})
+        objective = self._objective_preamble()
+        if objective:
+            messages.append({"role": "system", "content": objective})
         return messages
 
     async def _plan(self, state: _State) -> _State:
         await self._gate()
         if await self._stopped():
+            self._end_reason = self._stop_reason()
             return {**state, "done": True}
         if state.get("steps", 0) >= MAX_ORCH_STEPS:
             await self._event("orchestrator", "steer",
                               f"reached the {MAX_ORCH_STEPS}-step budget; concluding the run")
+            self._end_reason = f"the orchestrator reached its {MAX_ORCH_STEPS}-step limit"
             return {**state, "done": True}
         directives = await steer.drain_steer(self.run_id)
         self._wake_event().clear()
         messages_in = state["messages"]
+        reopened = self._objective_reopened_note()
+        if reopened:
+            messages_in = messages_in + [{"role": "user", "content": reopened}]
         attached_pending = list(state.get("operator_playbooks") or [])
         for d in directives:
             text = d.get("text", "") if isinstance(d, dict) else str(d)
@@ -620,6 +645,7 @@ class LiveRunner(
             text = f"[Executor {rep['agent']} finished] {summary}"
             if command_record:
                 text += "\n\n" + command_record
+            self._objective_watch(text)
             messages_in = messages_in + [{"role": "user", "content": text}]
             reminder = self._access_reminder(text)
             if reminder:
@@ -627,8 +653,12 @@ class LiveRunner(
         nudge = await self._stall_nudge()
         if nudge:
             messages_in = messages_in + [{"role": "user", "content": nudge}]
+        check = self._objective_reminder()
+        if check:
+            messages_in = messages_in + [{"role": "user", "content": check}]
         plan_msg = {"role": "user", "content": plan_context(self._plan_state())}
-        msg = await self._complete(messages_in + [plan_msg], self._orchestrator_tools(ORCHESTRATOR_TOOLS))
+        tools = self._objective_tools(self._orchestrator_tools(ORCHESTRATOR_TOOLS))
+        msg = await self._complete(messages_in + [plan_msg], tools)
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
                 "operator_playbooks": attached_pending}
@@ -652,6 +682,10 @@ class LiveRunner(
         for idx, call in enumerate(msg["tool_calls"]):
             name = call["name"]
             args = _parse_args(call["arguments"])
+            if self._objective_met and name not in _AFTER_OBJECTIVE_TOOLS:
+                messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
+                                        "content": json.dumps({"skipped": True, "note": _AFTER_OBJECTIVE_NOTE})}]
+                continue
             dec_id = await self._decision_open(
                 "orchestrator", name, args,
                 rationale=thought or str(args.get("rationale") or "").strip(),
@@ -677,6 +711,9 @@ class LiveRunner(
                                     "content": content}]
             if name == "finish" and not result.get("finish_deferred"):
                 done = True
+                self._end_reason = None
+            if name == "objective_met" and result.get("ok"):
+                done = True
         remaining = [n for n in attached if n.lower() not in carried]
         return {**state, "messages": messages, "done": done, "operator_playbooks": remaining}
 
@@ -689,10 +726,14 @@ class LiveRunner(
             return await self._run_facts()
         if name == "request_mode_change":
             return await self._request_mode_change(args)
+        if name == "objective_met":
+            return await self._declare_objective_met(args)
         blocked = await self._intercept_tool(name, args, agent_id=self.orch_id)
         if blocked is not None:
             return blocked
         if name == "delegate":
+            if self._objective_met:
+                return {"skipped": True, "note": _AFTER_OBJECTIVE_NOTE}
             return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""),
                                          max_steps=args.get("max_steps"), skills=args.get("skills"),
                                          operator_playbooks=operator_playbooks)
@@ -707,8 +748,10 @@ class LiveRunner(
                 out["engagement_reminder"] = reminder
             return out
         if name == "record_finding":
+            self._objective_watch(json.dumps(args, default=str))
             return await self._record_finding(args)
         if name == "record_loot":
+            self._objective_watch(json.dumps(args, default=str))
             return await self._record_loot(args)
         if name == "record_host":
             return await self._record_host(args)
