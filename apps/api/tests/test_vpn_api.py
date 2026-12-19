@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import secrets
 
 from app.main import app  # noqa: E402
 from fastapi.testclient import TestClient
@@ -9,7 +10,8 @@ from redcell_core.db import engine, session_scope
 from redcell_core.engine import vpn as vpn_engine
 from redcell_core.repositories import vpn_profiles as vpn_repo
 
-PASSWORD = "Pa55-for-the-lab"
+PASSWORD = secrets.token_hex(12)
+NEW_PASSWORD = secrets.token_hex(12)
 CA = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmgAwIBAgIUQ\n-----END CERTIFICATE-----"
 OVPN = (f"client\ndev tun\nproto udp\nremote 10.20.30.40 1194\nauth-user-pass\nscript-security 2\n"
         f"up /etc/openvpn/update-resolv-conf\n<ca>\n{CA}\n</ca>\n")
@@ -68,16 +70,16 @@ def test_vpn_profile_crud_encrypts_and_never_returns_secrets():
 
         r = c.patch(f"/api/v1/vpn-profiles/{vid}", json={"name": "HTB EU"})
         assert r.status_code == 200 and r.json()["name"] == "HTB EU"
-        r = c.patch(f"/api/v1/vpn-profiles/{vid}", json={"password": "new-pass-1"})
+        r = c.patch(f"/api/v1/vpn-profiles/{vid}", json={"password": NEW_PASSWORD})
         assert r.status_code == 200 and r.json()["status"] == "unchecked"
-        assert c.portal.call(_stored, vid)[3] == "new-pass-1"
+        assert c.portal.call(_stored, vid)[3] == NEW_PASSWORD
         r = c.patch(f"/api/v1/vpn-profiles/{vid}", json={"username": ""})
         assert r.status_code == 422
         r = c.patch(f"/api/v1/vpn-profiles/{vid}", json={"config": OVPN + "plugin /x.so\n"})
         assert r.status_code == 422 and "plugin" in r.json()["detail"]
         r = c.patch(f"/api/v1/vpn-profiles/{vid}", json={"config": OVPN.replace("10.20.30.40", "10.9.9.9")})
         assert r.status_code == 200 and r.json()["summary"]["remoteHost"] == "10.9.9.9"
-        assert c.portal.call(_stored, vid)[3] == "new-pass-1"
+        assert c.portal.call(_stored, vid)[3] == NEW_PASSWORD
 
         r = c.post("/api/v1/vpn-profiles", json={"name": "wg", "config": WG})
         assert r.status_code == 200 and r.json()["kind"] == "wireguard"
