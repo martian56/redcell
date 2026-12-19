@@ -1,4 +1,6 @@
-import { SWAPPABLE, useWorkspace, type PanelId } from '@/store/workspace';
+import { useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { SWAPPABLE, isPanelWindow, useWorkspace, type PanelId } from '@/store/workspace';
 import { toast } from '@/components/ui/toast';
 
 export type PopoutMessage =
@@ -178,10 +180,32 @@ export function startPanelAnnouncer(sessionId: string, panel: PanelId, deps?: Po
       leaving = true;
     },
     stop: () => {
+      send('bye');
       clearInterval(timer);
       window.removeEventListener('pagehide', onHide);
       window.removeEventListener('pageshow', onShow);
       channel?.close();
     },
   };
+}
+
+export function openInNewTab(to: string): boolean {
+  const w = window.open(to, '_blank');
+  if (!w) {
+    toast('The browser blocked the new window. Allow pop-ups for this site and try again.', 'warning');
+    return false;
+  }
+  w.opener = null;
+  return true;
+}
+
+export function useConsoleNavigate(): (to: string) => void {
+  const navigate = useNavigate();
+  return useCallback(
+    (to: string) => {
+      if (isPanelWindow()) openInNewTab(to);
+      else navigate(to);
+    },
+    [navigate],
+  );
 }

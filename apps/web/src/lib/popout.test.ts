@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWorkspace, usedPanels } from '@/store/workspace';
 import { useToasts } from '@/components/ui/toast';
+import { createElement, type ReactNode } from 'react';
+import { renderHook } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import {
   BEAT_MS,
   CHECK_MS,
@@ -13,6 +16,7 @@ import {
   popoutChannelName,
   startPanelAnnouncer,
   startPopoutHost,
+  useConsoleNavigate,
 } from './popout';
 
 class FakeChannel {
@@ -239,5 +243,55 @@ describe('popout host and announcer', () => {
     expect(shown('chat')).toBe(true);
     a.stop();
     stop();
+  });
+});
+
+describe('leaving the panel route', () => {
+  it('docks the panel when the panel page goes away without a new hello', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    expect(shown('chat')).toBe(false);
+    a.stop();
+    vi.advanceTimersByTime(GRACE_MS + CHECK_MS);
+    expect(shown('chat')).toBe(true);
+    stop();
+  });
+
+  it('keeps the panel out when a new panel page replaces the old one', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    a.stop();
+    const b = startPanelAnnouncer(SID, 'chat', deps);
+    vi.advanceTimersByTime(GRACE_MS * 3);
+    expect(shown('chat')).toBe(false);
+    b.stop();
+    stop();
+  });
+
+  it('opens console pages in a new tab from a panel window and keeps the panel', () => {
+    window.history.replaceState(null, '', '/sessions/ses-1/panel/chat');
+    const tab = { opener: {} } as unknown as Window;
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab);
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(MemoryRouter, { initialEntries: ['/sessions/ses-1/panel/chat'] }, children);
+    const { result } = renderHook(() => ({ go: useConsoleNavigate(), at: useLocation().pathname }), { wrapper });
+    result.current.go('/playbooks');
+    expect(open).toHaveBeenCalledWith('/playbooks', '_blank');
+    expect(tab.opener).toBeNull();
+    expect(result.current.at).toBe('/sessions/ses-1/panel/chat');
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('navigates in place from the console', () => {
+    const open = vi.spyOn(window, 'open');
+    const wrapper = ({ children }: { children: ReactNode }) =>
+      createElement(MemoryRouter, { initialEntries: ['/sessions/ses-1'] }, children);
+    const { result, rerender } = renderHook(() => ({ go: useConsoleNavigate(), at: useLocation().pathname }), {
+      wrapper,
+    });
+    result.current.go('/playbooks');
+    rerender();
+    expect(open).not.toHaveBeenCalled();
+    expect(result.current.at).toBe('/playbooks');
   });
 });
