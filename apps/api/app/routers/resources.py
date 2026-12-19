@@ -539,11 +539,12 @@ async def write_shell(shell_id: str, body: ShellWriteInput, s: AsyncSession = De
         raise HTTPException(404, "shell not found")
     if sh.kind == "reverse" and sh.status == "closed":
         raise HTTPException(409, "this reverse shell is closed; its connection is gone and it cannot take input")
-    await bus.publish(shell_input_channel(shell_id), body.data)
-    if sh.kind != "reverse":
-        # Line-mode echo for non-PTY shells (reverse shells echo remotely).
+    if sh.kind not in ("reverse", "interactive"):
+        # Line-mode echo for non-PTY shells (reverse shells echo remotely, the
+        # operator shell echoes as it consumes input).
         # DEL translated to backspace-space-backspace to erase.
         await bus.publish(shell_channel(shell_id), body.data.replace("\x7f", "\b \b"))
+    await bus.publish(shell_input_channel(shell_id), body.data)
     return {"ok": True}
 
 
