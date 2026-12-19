@@ -1,4 +1,4 @@
-import { useContext } from 'react';
+import { useContext, useEffect } from 'react';
 import {
   Mosaic,
   MosaicContext,
@@ -23,12 +23,40 @@ import { useSession } from '@/features/hooks';
 import { PanelView } from './panels/PanelView';
 import { MobileWorkspace } from './MobileWorkspace';
 
+const TYPING_TARGET =
+  'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm';
+const OPEN_POPUP = '[role="dialog"], [role="menu"], [role="listbox"]';
+
+function isTyping(el: Element | null): boolean {
+  return !!el?.closest(TYPING_TARGET);
+}
+
+function popupOpen(): boolean {
+  return Array.from(document.querySelectorAll(OPEN_POPUP)).some((el) => el.getClientRects().length > 0);
+}
+
+function useEscapeRestores(active: boolean, restore: () => void) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (isTyping(e.target instanceof Element ? e.target : null) || isTyping(document.activeElement)) return;
+      if (popupOpen()) return;
+      restore();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [active, restore]);
+}
+
 function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const { mosaicActions } = useContext(MosaicContext);
   const tiles = useWorkspace((s) => s.tiles);
   const setActive = useWorkspace((s) => s.setActive);
   const closeTab = useWorkspace((s) => s.closeTab);
   const addTab = useWorkspace((s) => s.addTab);
+  const maximized = useWorkspace((s) => s.maximized === tileId);
+  const toggleMaximize = useWorkspace((s) => s.toggleMaximize);
   const sessionId = useUI((s) => s.activeSessionId);
   const { data: session } = useSession(sessionId);
   const deviceAvailable = session?.kind === 'mobile';
@@ -46,7 +74,12 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
 
   return (
     <div className="tiletb">
-      <div className="ptabs">
+      <div
+        className="ptabs"
+        onDoubleClick={(e) => {
+          if (e.target === e.currentTarget) toggleMaximize(tileId);
+        }}
+      >
         {tile.panels.map((p) => (
           <span key={p} className={`ptab${p === tile.active ? ' on' : ''}`}>
             <button type="button"
@@ -74,6 +107,16 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
         ))}
       </div>
       <div className="tiletb-ctl" onMouseDown={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className="tiletb-btn"
+          data-tip={maximized ? 'Restore panel' : 'Maximize panel'}
+          aria-label={maximized ? 'Restore panel' : 'Maximize panel'}
+          aria-pressed={maximized}
+          onClick={() => toggleMaximize(tileId)}
+        >
+          <Icon name={maximized ? 'restore' : 'maximize'} size={13} />
+        </button>
         {addable.length > 0 && (
           <Dropdown
             align="right"
@@ -100,6 +143,10 @@ export function Workspace() {
   const layout = useWorkspace((s) => s.layout);
   const tiles = useWorkspace((s) => s.tiles);
   const setLayout = useWorkspace((s) => s.setLayout);
+  const maximized = useWorkspace((s) => s.maximized);
+  const restore = useWorkspace((s) => s.restore);
+
+  useEscapeRestores(!isMobile && maximized != null, restore);
 
   if (isMobile) return <MobileWorkspace />;
 
@@ -107,7 +154,7 @@ export function Workspace() {
     <div className="relative h-full">
       {layout ? (
         <Mosaic<TileId>
-          className="mosaic-steel"
+          className={maximized ? 'mosaic-steel is-maxed' : 'mosaic-steel'}
           value={layout}
           onChange={(n) => setLayout(n)}
           renderTile={(tileId, path) => {
@@ -116,6 +163,8 @@ export function Workspace() {
             return (
               <MosaicWindow<TileId>
                 path={path}
+                className={tileId === maximized ? 'tile-max' : undefined}
+                draggable={maximized == null}
                 title={PANEL_LABELS[active]}
                 renderToolbar={() => (
                   <div style={{ display: 'flex', width: '100%', height: '100%' }}>
