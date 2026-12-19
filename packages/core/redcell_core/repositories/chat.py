@@ -37,6 +37,12 @@ async def last_for_run(s: AsyncSession, run_id: str, role: str) -> ChatMessage |
     return (await s.scalars(stmt)).first()
 
 
+async def operator_count(s: AsyncSession, run_id: str) -> int:
+    stmt = select(func.count()).select_from(ChatMessage).where(
+        ChatMessage.run_id == run_id, ChatMessage.role == "operator")
+    return int(await s.scalar(stmt) or 0)
+
+
 async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
     if not run_ids:
         return {}
@@ -49,10 +55,11 @@ async def create(s: AsyncSession, run_id: str, role: str, text: str,
                  options: list[str] | None = None,
                  attachments: list[dict] | None = None,
                  priority: bool = False,
-                 playbooks: list[str] | None = None) -> ChatMessage:
+                 playbooks: list[str] | None = None,
+                 card: dict | None = None) -> ChatMessage:
     row = ChatMessage(id=ids.new_id("msg"), run_id=run_id, role=role, text=text,
                       options=options, attachments=attachments, priority=priority,
-                      playbooks=playbooks or None, ts=ids.now_iso())
+                      playbooks=playbooks or None, card=card, ts=ids.now_iso())
     s.add(row)
     await s.flush()
     return row

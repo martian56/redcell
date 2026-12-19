@@ -22,3 +22,5 @@ class Run(Base):
     budget_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     plan: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
+    kind: Mapped[str] = mapped_column(String, default="engagement", server_default="engagement")
+    planner: Mapped[dict | None] = mapped_column(JSONB, nullable=True)

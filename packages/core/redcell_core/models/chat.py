@@ -15,4 +15,5 @@ class ChatMessage(Base):
     attachments: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     priority: Mapped[bool] = mapped_column(default=False)
     playbooks: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    card: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     ts: Mapped[str] = mapped_column(String)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from sqlalchemy import Numeric, case, cast, func, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Event, Run, Session
@@ -9,6 +10,7 @@ from . import ids
 PHASES = ["Reconnaissance", "Exploitation", "Post-Exploitation", "Reporting"]
 _PHASE_RANK = {p: i for i, p in enumerate(PHASES)}
 LIVE_STATUSES = ("queued", "running", "paused")
+PLANNING = "planning"
 FAILURE_REASON_LIMIT = 400
 
 
@@ -30,6 +32,7 @@ async def recent(s: AsyncSession, limit: int) -> list[tuple[Run, str, str]]:
     live_first = case((Run.status.in_(LIVE_STATUSES), 0), else_=1)
     stmt = (select(Run, Session.name, activity)
             .join(Session, Session.id == Run.session_id)
+            .where(Run.kind != PLANNING)
             .order_by(live_first, activity.desc(), Run.id.desc())
             .limit(limit))
     return [(r, name, at) for r, name, at in (await s.execute(stmt)).all()]
@@ -130,6 +133,30 @@ async def previous_in_session(s: AsyncSession, rid: str) -> Run | None:
             .order_by(Run.started_at.desc(), Run.id.desc())
             .limit(1))
     return (await s.scalars(stmt)).first()
+
+
+async def planning_for_session(s: AsyncSession, sid: str) -> Run | None:
+    stmt = (select(Run).where(Run.session_id == sid, Run.kind == PLANNING)
+            .order_by(Run.started_at.desc(), Run.id.desc()).limit(1))
+    return (await s.scalars(stmt)).first()
+
+
+async def has_engagement_run(s: AsyncSession, sid: str) -> bool:
+    stmt = select(func.count()).select_from(Run).where(Run.session_id == sid, Run.kind != PLANNING)
+    return int(await s.scalar(stmt) or 0) > 0
+
+
+async def merge_planner(s: AsyncSession, rid: str, patch: dict) -> None:
+    current = func.coalesce(Run.planner, cast({}, JSONB))
+    await s.execute(update(Run).where(Run.id == rid).values(planner=current.op("||")(cast(patch, JSONB))))
+    await s.flush()
+
+
+async def drop_planner_key(s: AsyncSession, rid: str, key: str) -> bool:
+    result = await s.execute(
+        update(Run).where(Run.id == rid, Run.planner.has_key(key)).values(planner=Run.planner.op("-")(key)))
+    await s.flush()
+    return (result.rowcount or 0) > 0
 
 
 async def list_by_status(s: AsyncSession, status: str) -> list[Run]:
