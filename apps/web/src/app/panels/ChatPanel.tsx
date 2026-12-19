@@ -6,6 +6,7 @@ import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import {
   useFindings,
+  useHelpers,
   useLoot,
   useRun,
   useRunControls,
@@ -39,13 +40,44 @@ import { QUICK_STARTS } from '../session/quickStarts';
 import { useStartRun } from '../session/useStartRun';
 import { useWorkspace } from '@/store/workspace';
 import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
+import {
+  FileRow,
+  ImageThumb,
+  Lightbox,
+  MessageAttachments,
+  fileKind,
+  referencedIds,
+  showsInline,
+} from './chat/Attachments';
+import { SpeakButton } from './chat/speak';
+import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 interface PendingFile {
   file: File;
   id: string;
+  status: 'uploading' | 'ready' | 'error';
+  att?: ChatAttachment;
+  error?: string;
+  preview?: string;
 }
 
 let fileSeq = 0;
+
+function localPreview(file: File): string | undefined {
+  try {
+    return URL.createObjectURL(file);
+  } catch {
+    return undefined;
+  }
+}
+
+function dropPreview(url: string): void {
+  try {
+    URL.revokeObjectURL(url);
+  } catch {
+    return;
+  }
+}
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
   thought: 'Thinking',
@@ -68,13 +100,6 @@ export function liveStatus(events: EventMsg[], since: number): { label: string; 
     bestTs = ts;
   }
   return best ?? { label: 'Thinking' };
-}
-
-function formatBytes(n: number): string {
-  if (!n) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
 export function isImageType(ct: string | undefined): boolean {
@@ -180,66 +205,6 @@ function RunDivider({ label, runId, current }: { label: string; runId: string; c
   );
 }
 
-function fileKind(name: string, contentType?: string): string {
-  const ext = name.includes('.') ? name.split('.').pop() : '';
-  if (ext && ext.length <= 5) return ext.toUpperCase();
-  return isImageType(contentType) ? 'Image' : 'File';
-}
-
-function FileCard({
-  name,
-  kind,
-  size,
-  thumb,
-  href,
-  onRemove,
-}: {
-  name: string;
-  kind: string;
-  size: number;
-  thumb?: string;
-  href?: string;
-  onRemove?: () => void;
-}) {
-  const body = (
-    <>
-      <span className="grid h-9 w-9 flex-none place-items-center overflow-hidden rounded-lg bg-elev text-muted">
-        {thumb ? <img src={thumb} alt="" className="h-full w-full object-cover" /> : <Icon name="file" size={16} />}
-      </span>
-      <span className="min-w-0 flex-1 text-left">
-        <span className="block truncate text-[13px] leading-tight text-text">{name}</span>
-        <span className="mt-0.5 flex gap-2 text-[11px] leading-tight text-faint">
-          <span>{kind}</span>
-          <span>{formatBytes(size)}</span>
-        </span>
-      </span>
-    </>
-  );
-  const cls = 'flex w-56 max-w-full items-center gap-2.5 rounded-xl border border-border bg-panel2 p-2 transition-colors';
-  if (href) {
-    return (
-      <a href={href} className={cn(cls, 'hover:bg-elev')}>
-        {body}
-      </a>
-    );
-  }
-  return (
-    <div className={cls}>
-      {body}
-      {onRemove ? (
-        <button
-          type="button"
-          aria-label={`Remove ${name}`}
-          className="grid h-6 w-6 flex-none place-items-center rounded-md text-faint hover:bg-elev hover:text-text"
-          onClick={onRemove}
-        >
-          <Icon name="close" size={12} />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
 export function QuickStarts({ onPick }: { onPick: (value: string) => void }) {
   return (
     <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2">
@@ -326,8 +291,8 @@ function PlusMenu({
               className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
               onClick={() => { onUpload(); onClose(); }}
             >
-              <Icon name="upload" className="h-4 w-4 text-muted" />
-              Upload a file
+              <Icon name="image" className="h-4 w-4 text-muted" />
+              Add image or file
             </button>
             <button
               type="button"
@@ -450,7 +415,7 @@ export function ChatPanel() {
   const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
-  const [uploading, setUploading] = useState(false);
+  const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
@@ -540,16 +505,63 @@ export function ChatPanel() {
     return () => document.removeEventListener('mousedown', onDown);
   }, [tokenStart, dismissedAt]);
 
-  const addFiles = useCallback((incoming: File[]) => {
-    setFiles((prev) => [
-      ...prev,
-      ...incoming.map((file) => ({ file, id: `pf-${++fileSeq}` })),
-    ]);
-  }, []);
+  const { data: helpers } = useHelpers(runId);
+  const hearing = helpers?.find((x) => x.task === 'hear_audio');
+  const speaking = helpers?.find((x) => x.task === 'speak');
+  const recordable = useMemo(() => canRecord(), []);
+
+  const addFiles = useCallback(
+    (incoming: File[]) => {
+      if (!sessionId || !incoming.length) return;
+      const added = incoming.map((file) => ({
+        file,
+        id: `pf-${++fileSeq}`,
+        status: 'uploading' as const,
+        preview: file.type.startsWith('image/') ? localPreview(file) : undefined,
+      }));
+      setFiles((prev) => [...prev, ...added]);
+      added.forEach((pf) => {
+        api.files
+          .attach(sessionId, pf.file, pf.file.name)
+          .then((att) =>
+            setFiles((prev) => prev.map((f) => (f.id === pf.id ? { ...f, status: 'ready', att } : f))),
+          )
+          .catch((err: unknown) =>
+            setFiles((prev) =>
+              prev.map((f) =>
+                f.id === pf.id
+                  ? { ...f, status: 'error', error: errorDetail(err) ?? 'This file could not be attached.' }
+                  : f,
+              ),
+            ),
+          );
+      });
+    },
+    [api, sessionId],
+  );
 
   const removeFile = useCallback((id: string) => {
-    setFiles((prev) => prev.filter((f) => f.id !== id));
+    setFiles((prev) => {
+      const gone = prev.find((f) => f.id === id);
+      if (gone?.preview) dropPreview(gone.preview);
+      return prev.filter((f) => f.id !== id);
+    });
   }, []);
+
+  const sendVoice = useCallback(
+    async (said: string, att: ChatAttachment) => {
+      stick.current = true;
+      setPending(true);
+      try {
+        await send(said, { attachments: [att] });
+      } catch (err) {
+        setPending(false);
+        throw err;
+      }
+    },
+    [send],
+  );
+  const voice = useVoiceMessage({ sessionId, runId, onSend: sendVoice });
 
   const onDragOver = useCallback((e: React.DragEvent) => {
     if (!Array.from(e.dataTransfer.types).includes('Files')) return;
@@ -728,35 +740,16 @@ export function ChatPanel() {
     const attached = fromComposer ? playbooks : [];
     const draftText = text;
     const draftPriority = priority;
-    if (!t && !files.length && !attached.length) return;
+    const ready = fromComposer ? files.filter((f) => f.status === 'ready' && f.att) : [];
+    if (!t && !ready.length && !attached.length) return;
     if (fromComposer) {
       setText('');
       setCaret(0);
       setPlaybooks([]);
       setDismissedAt(null);
+      if (ready.length) setFiles((prev) => prev.filter((f) => !ready.includes(f)));
     }
-
-    let attachments: ChatAttachment[] | undefined;
-    if (files.length && sessionId) {
-      setUploading(true);
-      const uploaded: ChatAttachment[] = [];
-      for (const pf of files) {
-        try {
-          const meta = await api.files.upload(sessionId, pf.file, 'chat');
-          uploaded.push({
-            fileId: meta.id,
-            filename: meta.filename,
-            contentType: meta.contentType,
-            size: meta.size,
-          });
-        } catch {
-          continue;
-        }
-      }
-      setUploading(false);
-      setFiles([]);
-      if (uploaded.length) attachments = uploaded;
-    }
+    const attachments: ChatAttachment[] | undefined = ready.length ? ready.map((f) => f.att!) : undefined;
 
     stick.current = true;
     setPending(true);
@@ -774,6 +767,7 @@ export function ChatPanel() {
         setPlaybooks(attached);
         if (draftPriority) setPriority(true);
       }
+      if (ready.length) setFiles((prev) => [...ready, ...prev]);
     });
     setPriority(false);
   };
@@ -858,7 +852,11 @@ export function ChatPanel() {
           onSubmit={() => void submit()}
           onPasteFiles={addFiles}
           placeholder={planning ? 'Reply to the planner...' : live ? 'Steer the run...' : 'Message the orchestrator...'}
-          sendDisabled={(!text.trim() && !files.length && !playbooks.length) || uploading}
+          sendDisabled={
+            (!text.trim() && !files.some((f) => f.status === 'ready') && !playbooks.length) ||
+            files.some((f) => f.status === 'uploading') ||
+            voice.state !== 'idle'
+          }
           textareaRef={inputRef}
           highlight={priority ? 'orange' : null}
           onKeyDown={onComposerKey}
@@ -870,25 +868,33 @@ export function ChatPanel() {
             onSelect: (e) => setCaret(e.currentTarget.selectionStart ?? 0),
           }}
           topSlot={
-            files.length > 0 || playbooks.length > 0 ? (
-              <div className="flex flex-wrap gap-2 px-1 pb-2 pt-1">
-                {playbooks.map((name) => (
-                  <PlaybookChip
-                    key={name}
-                    name={name}
-                    onRemove={() => setPlaybooks((prev) => prev.filter((p) => p !== name))}
-                  />
-                ))}
-                {files.map((pf) => (
-                  <FileCard
-                    key={pf.id}
-                    name={pf.file.name}
-                    kind={fileKind(pf.file.name, pf.file.type)}
-                    size={pf.file.size}
-                    onRemove={() => removeFile(pf.id)}
-                  />
-                ))}
-              </div>
+            files.length > 0 || playbooks.length > 0 || voice.state !== 'idle' ? (
+              <>
+                <VoiceBar voice={voice} />
+                {files.length > 0 || playbooks.length > 0 ? (
+                  <div className="flex flex-wrap gap-2 px-1 pb-2 pt-1">
+                    {playbooks.map((name) => (
+                      <PlaybookChip
+                        key={name}
+                        name={name}
+                        onRemove={() => setPlaybooks((prev) => prev.filter((p) => p !== name))}
+                      />
+                    ))}
+                    {files.map((pf) => (
+                      <FileRow
+                        key={pf.id}
+                        name={pf.file.name}
+                        kind={fileKind(pf.file.name, pf.file.type)}
+                        size={pf.file.size}
+                        thumb={pf.preview}
+                        busy={pf.status === 'uploading'}
+                        error={pf.status === 'error' ? pf.error : undefined}
+                        onRemove={() => removeFile(pf.id)}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </>
             ) : null
           }
           leftSlot={
@@ -919,23 +925,30 @@ export function ChatPanel() {
             </div>
           }
           rightSlot={
-            planning ? null : (
-            <button
-              type="button"
-              onClick={() => setPriority((p) => !p)}
-              aria-label="Priority message"
-              aria-pressed={priority}
-              className={cn(
-                'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
-                priority
-                  ? 'bg-orange-500/15 text-orange-400'
-                  : 'text-faint hover:bg-elev hover:text-text',
+            <>
+              {recordable ? (
+                <MicButton
+                  voice={voice}
+                  available={!!hearing?.available && !!sessionId}
+                  reason={hearing ? hearing.reason : 'Checking for a transcription model'}
+                />
+              ) : null}
+              {planning ? null : (
+                <button
+                  type="button"
+                  onClick={() => setPriority((p) => !p)}
+                  aria-label="Priority message"
+                  aria-pressed={priority}
+                  className={cn(
+                    'flex h-8 w-8 flex-none items-center justify-center rounded-lg text-sm font-bold transition-colors',
+                    priority ? 'bg-orange-500/15 text-orange-400' : 'text-faint hover:bg-elev hover:text-text',
+                  )}
+                  data-tip="Priority: interrupts the current step"
+                >
+                  !
+                </button>
               )}
-              data-tip="Priority: interrupts the current step"
-            >
-              !
-            </button>
-            )
+            </>
           }
         />
       </div>
@@ -1045,6 +1058,14 @@ export function ChatPanel() {
                 const prev = messages[i - 1];
                 const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
                 const newRun = row.divider;
+                const refs = !isUser && m.attachments?.length ? referencedIds(m.text) : null;
+                const drawn = refs?.size ? (m.attachments ?? []).filter((a) => refs.has(a.fileId) && showsInline(a)) : [];
+                const embedded = drawn.length ? new Set(drawn.map((a) => a.fileId)) : undefined;
+                const inlineImages = drawn.length
+                  ? Object.fromEntries(
+                      drawn.map((a) => [a.fileId, { render: () => <ImageThumb att={a} onOpen={setViewing} large /> }]),
+                    )
+                  : undefined;
                 return (
                   <div key={m.id} className="flex flex-col gap-7">
                     {newRun ? (
@@ -1099,18 +1120,12 @@ export function ChatPanel() {
                         </div>
                       ) : null}
                       {m.attachments?.length ? (
-                        <div className={cn('mb-2 flex flex-wrap gap-2', isUser && 'justify-end')}>
-                          {m.attachments.map((att) => (
-                            <FileCard
-                              key={att.fileId}
-                              name={att.filename}
-                              kind={fileKind(att.filename, att.contentType)}
-                              size={att.size}
-                              href={api.files.downloadUrl(att.fileId)}
-                              thumb={isImageType(att.contentType) ? api.files.downloadUrl(att.fileId) : undefined}
-                            />
-                          ))}
-                        </div>
+                        <MessageAttachments
+                          attachments={m.attachments}
+                          mine={isUser}
+                          hidden={embedded}
+                          onOpen={setViewing}
+                        />
                       ) : null}
                       {m.text ? (
                         <div
@@ -1124,7 +1139,7 @@ export function ChatPanel() {
                           {isUser ? (
                             <div className="whitespace-pre-wrap break-words">{m.text}</div>
                           ) : (
-                            <Markdown className="md-chat">{m.text}</Markdown>
+                            <Markdown className="md-chat" images={inlineImages}>{m.text}</Markdown>
                           )}
                         </div>
                       ) : null}
@@ -1168,6 +1183,9 @@ export function ChatPanel() {
                         )}
                       >
                         <CopyButton text={m.text} />
+                        {!isUser && m.text.trim() && speaking ? (
+                          <SpeakButton messageId={m.id} available={speaking.available} reason={speaking.reason} />
+                        ) : null}
                         <span className="text-[11px] text-faint">{formatStamp(m.ts)}</span>
                       </div>
                     </div>
@@ -1196,6 +1214,7 @@ export function ChatPanel() {
           </div>
         </>
       )}
+      <Lightbox att={viewing} onClose={() => setViewing(null)} />
       {dragOver ? (
         <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-dim/80">
           <div className="text-[14px] font-medium text-text">Drop files to attach</div>

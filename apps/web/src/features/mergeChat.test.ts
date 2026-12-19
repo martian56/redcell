@@ -15,4 +15,18 @@ describe('mergeChat', () => {
     const history = [msg('a', 'run-1', '2026-12-01T09:00:00Z')];
     expect(mergeChat(history, [history[0]!])).toBe(history);
   });
+
+  it('replaces a message whose attachments gained a helper reading', () => {
+    const before: ChatMessage = {
+      ...msg('a', 'run-1', '2026-12-01T09:00:00Z'),
+      attachments: [{ fileId: 'f1', filename: 'a.png', contentType: 'image/png', size: 1 }],
+    };
+    const after: ChatMessage = {
+      ...before,
+      attachments: [{ ...before.attachments![0]!, derivedText: 'a login form', derivedBy: 'google/gemini-3.6-flash' }],
+    };
+    const merged = mergeChat([before], [after]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]!.attachments![0]!.derivedBy).toBe('google/gemini-3.6-flash');
+  });
 });

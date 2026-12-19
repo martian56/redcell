@@ -367,6 +367,15 @@ export function useAvailableModels() {
   return useQuery({ queryKey: ['available-models'], queryFn: () => api.settings.availableModels() });
 }
 
+export function useHelpers(runId?: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['helpers', runId ?? null],
+    queryFn: () => api.settings.helpers(runId ? { runId } : undefined),
+    staleTime: 30_000,
+  });
+}
+
 export function useSetProviderKey() {
   const api = useApi();
   const qc = useQueryClient();
@@ -375,6 +384,7 @@ export function useSetProviderKey() {
       api.settings.setProviderKey(input),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
+      qc.invalidateQueries({ queryKey: ['helpers'] });
       qc.invalidateQueries({ queryKey: ['available-models'] });
     },
   });
@@ -387,6 +397,7 @@ export function useRemoveProviderKey() {
     mutationFn: (providerId: string) => api.settings.removeProviderKey(providerId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
+      qc.invalidateQueries({ queryKey: ['helpers'] });
       qc.invalidateQueries({ queryKey: ['available-models'] });
     },
   });
@@ -439,7 +450,10 @@ export function useSaveSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (next: Settings) => api.settings.save(next),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['settings'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['settings'] });
+      qc.invalidateQueries({ queryKey: ['helpers'] });
+    },
   });
 }
 
@@ -722,11 +736,19 @@ export function useChat(runId: string | null) {
   return { messages, send, loaded };
 }
 
+function sameAttachments(a: ChatMessage, b: ChatMessage): boolean {
+  return JSON.stringify(a.attachments ?? null) === JSON.stringify(b.attachments ?? null);
+}
+
 export function mergeChat(prev: ChatMessage[], incoming: ChatMessage[]): ChatMessage[] {
-  const seen = new Set(prev.map((m) => m.id));
-  const fresh = incoming.filter((m) => !seen.has(m.id));
-  if (!fresh.length) return prev;
-  return [...prev, ...fresh]
+  const byId = new Map(prev.map((m) => [m.id, m]));
+  const updates = new Map(
+    incoming.filter((m) => byId.has(m.id) && !sameAttachments(byId.get(m.id)!, m)).map((m) => [m.id, m]),
+  );
+  const base = updates.size ? prev.map((m) => updates.get(m.id) ?? m) : prev;
+  const fresh = incoming.filter((m) => !byId.has(m.id));
+  if (!fresh.length) return base;
+  return [...base, ...fresh]
     .map((m, i) => {
       const t = Date.parse(m.ts);
       return { m, i, t: Number.isNaN(t) ? Number.POSITIVE_INFINITY : t };
