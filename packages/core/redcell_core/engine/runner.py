@@ -261,6 +261,7 @@ class LiveRunner(
                 await self._seed_hosts()
             await self._orchestrate()
             await self._objective_closing(self._end_reason)
+            await self._close_objective()
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
                 completing = not self._stop_requested and run is not None and run.status != "stopped"
@@ -645,7 +646,6 @@ class LiveRunner(
             text = f"[Executor {rep['agent']} finished] {summary}"
             if command_record:
                 text += "\n\n" + command_record
-            self._objective_watch(text)
             messages_in = messages_in + [{"role": "user", "content": text}]
             reminder = self._access_reminder(text)
             if reminder:

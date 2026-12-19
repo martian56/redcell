@@ -96,6 +96,10 @@ _HEURISTICS = [
     re.compile(r"\b(?:only|single|one)\s+(?:goal|objective|task)\b", re.I),
     re.compile(r"\bstop\s+(?:when|once|as\s+soon\s+as)\b", re.I),
 ]
+_FULL_ASSESSMENT_RE = re.compile(
+    r"\b(?:full|complete|comprehensive|broad|thorough|whole|entire|general)\b[^.\n]{0,40}?"
+    r"\b(?:assessment|pentest|penetration\s+test|security\s+test|test(?:ing)?|review|audit)\b"
+    r"|\b(?:assess|test|review|audit)\s+(?:everything|all\s+of\s+it|the\s+whole)\b", re.I)
 _SENTENCE_RE = re.compile(r"(?:[^.!?\n]|[.!?](?=\S))+[.!?]?")
 
 
@@ -107,6 +111,8 @@ class ObjectiveState:
     met: bool = False
     result: str = ""
     steps: list[str] = field(default_factory=list)
+    delivered: bool = False
+    closed: bool = False
 
     @property
     def active(self) -> bool:
@@ -117,6 +123,8 @@ class ObjectiveState:
         if self.met:
             out["result"] = self.result
             out["steps"] = list(self.steps)
+            out["delivered"] = self.delivered
+            out["closed"] = self.closed
         return out
 
     @classmethod
@@ -126,7 +134,8 @@ class ObjectiveState:
         steps = raw.get("steps") if isinstance(raw.get("steps"), list) else []
         return cls(mode=raw["mode"], text=str(raw.get("text") or ""), source=str(raw.get("source") or ""),
                    met=bool(raw.get("met")), result=str(raw.get("result") or ""),
-                   steps=[str(s) for s in steps])
+                   steps=[str(s) for s in steps], delivered=bool(raw.get("delivered")),
+                   closed=bool(raw.get("closed")))
 
 
 def _clean(text: Any, limit: int) -> str:
@@ -134,7 +143,10 @@ def _clean(text: Any, limit: int) -> str:
 
 
 def heuristic_objective(instruction: str | None, brief: str | None) -> str | None:
-    """The sentence that states a concrete end condition, from the instruction first and then the brief."""
+    """The sentence that states a concrete end condition, from the instruction first and then the brief.
+    An instruction that asks for a full assessment wins over an objective found only in the brief."""
+    if _FULL_ASSESSMENT_RE.search(instruction or ""):
+        return None
     for text in (instruction or "", brief or ""):
         for pattern in _HEURISTICS:
             m = pattern.search(text)
@@ -299,8 +311,12 @@ class ObjectiveMixin:
         stored = ObjectiveState.from_json(getattr(self, "_objective_stored", None))
         if stored is not None:
             self._objective = stored
-            if stored.mode == OBJECTIVE and stored.met:
+            if stored.mode == OBJECTIVE and stored.met and stored.closed:
                 self._objective_reopened = True
+            elif stored.mode == OBJECTIVE and stored.met:
+                self._objective_met = True
+                await self._event("orchestrator", "steer", "finishing an objective run that was met before a restart")
+                await self._deliver_objective_result()
             return
         notes = await self._objective_planning_notes()
         if not ((self.instruction or "").strip() or (self.brief or "").strip() or notes):
@@ -404,10 +420,31 @@ class ObjectiveMixin:
             await self._save_objective()
         except Exception:
             _log.warning("could not store the met objective for run %s", self.run_id, exc_info=True)
-        await self._message_operator(result_message(state.text, result, steps))
+        await self._deliver_objective_result()
         await self._wind_down_executors()
         await self._close_open_tasks("not needed, the objective was met")
         return {"ok": True, "note": "The objective is recorded and the operator has the result. The run is ending."}
+
+    async def _deliver_objective_result(self) -> None:
+        state = self._objective_state()
+        if not state.met or state.delivered:
+            return
+        await self._message_operator(result_message(state.text, state.result, state.steps))
+        state.delivered = True
+        try:
+            await self._save_objective()
+        except Exception:
+            _log.warning("could not store the delivered objective for run %s", self.run_id, exc_info=True)
+
+    async def _close_objective(self) -> None:
+        state = self._objective_state()
+        if state.mode != OBJECTIVE or not state.met or state.closed:
+            return
+        state.closed = True
+        try:
+            await self._save_objective()
+        except Exception:
+            _log.warning("could not close the objective for run %s", self.run_id, exc_info=True)
 
     async def _wind_down_executors(self) -> None:
         for task in list(getattr(self, "_cmd_tasks", ()) or ()):
