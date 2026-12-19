@@ -1,0 +1,243 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWorkspace, usedPanels } from '@/store/workspace';
+import { useToasts } from '@/components/ui/toast';
+import {
+  BEAT_MS,
+  CHECK_MS,
+  GRACE_MS,
+  forgetPanelWindows,
+  openPanelWindow,
+  panelWindowName,
+  panelWindowPath,
+  parsePopoutMessage,
+  popoutChannelName,
+  startPanelAnnouncer,
+  startPopoutHost,
+} from './popout';
+
+class FakeChannel {
+  static all: FakeChannel[] = [];
+  static sent: { name: string; data: unknown }[] = [];
+  onmessage: ((e: MessageEvent) => void) | null = null;
+  closed = false;
+  constructor(public name: string) {
+    FakeChannel.all.push(this);
+  }
+  postMessage(data: unknown) {
+    FakeChannel.sent.push({ name: this.name, data });
+    for (const c of FakeChannel.all) {
+      if (c !== this && !c.closed && c.name === this.name) c.onmessage?.({ data } as MessageEvent);
+    }
+  }
+  close() {
+    this.closed = true;
+  }
+}
+
+const SID = 'ses-1';
+const deps = { Channel: FakeChannel };
+
+function inLayout(panel: string): boolean {
+  return usedPanels(useWorkspace.getState().tiles).has(panel as never);
+}
+
+function fakeWindow(): Window & { closed: boolean } {
+  return { closed: false, focus: vi.fn() } as unknown as Window & { closed: boolean };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  FakeChannel.all = [];
+  FakeChannel.sent = [];
+  forgetPanelWindows();
+  useWorkspace.setState({ popped: {} });
+  useWorkspace.getState().applyKind('network');
+  useWorkspace.getState().reset();
+  useToasts.setState({ toasts: [] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('popout naming', () => {
+  it('uses a stable path, window name and channel per session and panel', () => {
+    expect(panelWindowPath(SID, 'terminals')).toBe('/sessions/ses-1/panel/terminals');
+    expect(panelWindowName(SID, 'terminals')).toBe('redcell-panel-ses-1-terminals');
+    expect(panelWindowName('a b', 'chat')).toBe('redcell-panel-a_b-chat');
+    expect(popoutChannelName(SID)).toBe('redcell.popout.ses-1');
+  });
+
+  it('parses only known messages', () => {
+    expect(parsePopoutMessage({ type: 'beat', panel: 'chat' })).toEqual({ type: 'beat', panel: 'chat' });
+    expect(parsePopoutMessage({ type: 'ping' })).toEqual({ type: 'ping' });
+    expect(parsePopoutMessage({ type: 'beat', panel: 'nope' })).toBeNull();
+    expect(parsePopoutMessage({ type: 'other', panel: 'chat' })).toBeNull();
+    expect(parsePopoutMessage('beat')).toBeNull();
+  });
+});
+
+describe('openPanelWindow', () => {
+  it('opens a named popup and pops the panel out', () => {
+    const w = fakeWindow();
+    const open = vi.spyOn(window, 'open').mockReturnValue(w);
+    expect(openPanelWindow(SID, 'terminals', 'run-1')).toBe(true);
+    expect(open).toHaveBeenCalledWith(
+      '/sessions/ses-1/panel/terminals?run=run-1',
+      'redcell-panel-ses-1-terminals',
+      expect.stringMatching(/^popup,width=\d+,height=\d+,left=\d+,top=\d+$/),
+    );
+    expect(inLayout('terminals')).toBe(false);
+    expect(useWorkspace.getState().popped.terminals?.sessionId).toBe(SID);
+  });
+
+  it('focuses the open window instead of opening a second one', () => {
+    const w = fakeWindow();
+    const open = vi.spyOn(window, 'open').mockReturnValue(w);
+    openPanelWindow(SID, 'terminals');
+    openPanelWindow(SID, 'terminals');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(w.focus).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the layout alone and says so when the popup is blocked', () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    const before = useWorkspace.getState().tiles;
+    expect(openPanelWindow(SID, 'terminals')).toBe(false);
+    expect(useWorkspace.getState().tiles).toBe(before);
+    expect(useWorkspace.getState().popped).toEqual({});
+    expect(useToasts.getState().toasts[0]?.title).toBe(
+      'The browser blocked the new window. Allow pop-ups for this site and try again.',
+    );
+  });
+});
+
+describe('popout host and announcer', () => {
+  it('adopts a panel window that announces itself', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    expect(inLayout('chat')).toBe(false);
+    expect(useWorkspace.getState().popped.chat?.sessionId).toBe(SID);
+    a.stop();
+    stop();
+  });
+
+  it('ignores windows of other sessions', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer('ses-2', 'chat', deps);
+    expect(inLayout('chat')).toBe(true);
+    a.stop();
+    stop();
+  });
+
+  it('beats on an interval and answers pings', () => {
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    const probe = new FakeChannel(popoutChannelName(SID));
+    const got: unknown[] = [];
+    probe.onmessage = (e) => got.push(e.data);
+    vi.advanceTimersByTime(BEAT_MS);
+    expect(got).toEqual([{ type: 'beat', panel: 'chat' }]);
+    probe.postMessage({ type: 'ping' });
+    expect(got).toEqual([
+      { type: 'beat', panel: 'chat' },
+      { type: 'beat', panel: 'chat' },
+    ]);
+    a.stop();
+  });
+
+  it('docks back when the window says it is returning', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    a.leave();
+    expect(inLayout('chat')).toBe(true);
+    expect(useWorkspace.getState().popped.chat).toBeUndefined();
+    vi.advanceTimersByTime(BEAT_MS * 3);
+    expect(inLayout('chat')).toBe(true);
+    a.stop();
+    stop();
+  });
+
+  it('docks back when the window handle reports it closed', () => {
+    const w = fakeWindow();
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    const stop = startPopoutHost(SID, deps);
+    openPanelWindow(SID, 'terminals');
+    vi.advanceTimersByTime(CHECK_MS * 10);
+    expect(inLayout('terminals')).toBe(false);
+    w.closed = true;
+    vi.advanceTimersByTime(CHECK_MS);
+    expect(inLayout('terminals')).toBe(true);
+    stop();
+  });
+
+  it('keeps the panel out when the window reloads', () => {
+    const w = fakeWindow();
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    const stop = startPopoutHost(SID, deps);
+    openPanelWindow(SID, 'terminals');
+    const first = startPanelAnnouncer(SID, 'terminals', deps);
+    window.dispatchEvent(new Event('pagehide'));
+    first.stop();
+    vi.advanceTimersByTime(CHECK_MS);
+    const second = startPanelAnnouncer(SID, 'terminals', deps);
+    vi.advanceTimersByTime(GRACE_MS * 2);
+    expect(inLayout('terminals')).toBe(false);
+    second.stop();
+    stop();
+  });
+
+  it('docks back after a goodbye with no new hello', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    window.dispatchEvent(new Event('pagehide'));
+    a.stop();
+    vi.advanceTimersByTime(GRACE_MS - CHECK_MS);
+    expect(inLayout('chat')).toBe(false);
+    vi.advanceTimersByTime(CHECK_MS * 2);
+    expect(inLayout('chat')).toBe(true);
+    stop();
+  });
+
+  it('clears a stale flag on load when no window answers', () => {
+    useWorkspace.getState().popOut(SID, 'chat');
+    const stop = startPopoutHost(SID, deps);
+    expect(FakeChannel.sent.at(-1)?.data).toEqual({ type: 'ping' });
+    vi.advanceTimersByTime(GRACE_MS - CHECK_MS);
+    expect(inLayout('chat')).toBe(false);
+    vi.advanceTimersByTime(CHECK_MS);
+    expect(inLayout('chat')).toBe(true);
+    stop();
+  });
+
+  it('keeps a flag on load when the window answers the ping', () => {
+    useWorkspace.getState().popOut(SID, 'chat');
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    const stop = startPopoutHost(SID, deps);
+    vi.advanceTimersByTime(GRACE_MS * 3);
+    expect(inLayout('chat')).toBe(false);
+    a.stop();
+    stop();
+  });
+
+  it('docks panels of another session when the console switches session', () => {
+    const w = fakeWindow();
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    openPanelWindow(SID, 'terminals');
+    const stop = startPopoutHost('ses-2', deps);
+    expect(inLayout('terminals')).toBe(true);
+    expect(w.closed).toBe(false);
+    stop();
+  });
+
+  it('does not re-adopt a closing window from a late beat', () => {
+    const stop = startPopoutHost(SID, deps);
+    const a = startPanelAnnouncer(SID, 'chat', deps);
+    const other = new FakeChannel(popoutChannelName(SID));
+    a.leave();
+    other.postMessage({ type: 'beat', panel: 'chat' });
+    expect(inLayout('chat')).toBe(true);
+    a.stop();
+    stop();
+  });
+});
