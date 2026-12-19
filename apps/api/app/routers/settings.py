@@ -137,9 +137,11 @@ async def helper_capabilities(provider: str | None = Query(None), model: str | N
         options = helper_models.rank(task, helper_models.candidates(task, usable), main[0])
         out.append(HelperStatus(
             task=task, label=helper_models.LABELS[task],
-            configured=HelperModelRef(**choice) if choice and choice.get("provider") and choice.get("model") else None,
+            configured=(HelperModelRef(**choice) if choice and (choice.get("main") or (choice.get("provider")
+                        and choice.get("model"))) else None),
             effective=HelperModelRef(provider=r.provider, model=r.model) if r.available else None,
-            native=r.native, available=r.available, reason=r.reason, enable_with=list(r.enable_with),
+            native=r.native, available=r.available, main_unknown=r.main_unknown, reason=r.reason,
+            enable_with=list(r.enable_with),
             options=[AvailableModel(provider=c.provider, provider_label=labels.get(c.provider, c.provider),
                                     model=c.model) for c in options],
         ))

@@ -12,7 +12,7 @@ import math
 from dataclasses import dataclass, field
 
 from . import model_caps
-from .engine.pricing import price_for
+from .engine.pricing import exact_price
 
 TASKS = ("see_image", "read_file", "hear_audio", "watch_video", "speak", "draw")
 
@@ -57,6 +57,7 @@ class Resolution:
     source: str = "none"
     reason: str = ""
     enable_with: tuple[str, ...] = field(default=())
+    main_unknown: bool = False
 
     @property
     def available(self) -> bool:
@@ -82,7 +83,7 @@ def _estimate(caps: model_caps.ModelCaps) -> float:
             if isinstance(price.get(key), (int, float)):
                 return float(price[key]) * scale
         return math.inf
-    found = price_for(caps.model, caps.provider)
+    found = exact_price(caps.model, caps.provider)
     if found is None:
         return math.inf
     inp, out = found
@@ -124,14 +125,21 @@ def resolve_helper(task: str, *, main: tuple[str, str], providers: list[Provider
                    choice: dict | None = None) -> Resolution:
     main_provider, main_model = main
     note = ""
+    main_caps = model_caps.caps(main_provider, main_model)
+    unknown = bool(_INPUT.get(task)) and not main_caps.known
+    if choice and choice.get("main"):
+        return Resolution(task, main_provider, main_model, kind="chat", native=True, source="explicit",
+                          reason=f"Sent to {main_model} itself, as chosen in Settings.", main_unknown=unknown)
     if choice and choice.get("provider") and choice.get("model"):
         cp, cm = str(choice["provider"]), str(choice["model"])
         caps = model_caps.caps(cp, cm)
         if cp in keyed or cp in KEYLESS:
             return Resolution(task, cp, cm, kind=caps.kind, native=(cp, cm) == (main_provider, main_model),
-                              source="explicit", reason=f"Chosen in Settings: {cm}.")
+                              source="explicit", reason=f"Chosen in Settings: {cm}.", main_unknown=unknown)
         note = f"The model chosen in Settings, {cm}, has no API key, so REDCELL picks one. "
-    main_caps = model_caps.caps(main_provider, main_model)
+    if unknown:
+        note += (f"REDCELL does not know what {main_model} can read. Pick Main model if it can "
+                 f"{NOUNS[task]} itself. ")
     if _INPUT.get(task) and can_do(main_caps, task):
         return Resolution(task, main_provider, main_model, kind="chat", native=True, source="native",
                           reason=f"{note}{main_model} handles this itself.")
@@ -139,10 +147,10 @@ def resolve_helper(task: str, *, main: tuple[str, str], providers: list[Provider
     if ranked:
         best = ranked[0]
         return Resolution(task, best.provider, best.model, kind=best.kind, source="automatic",
-                          reason=f"{note}Automatic: {best.model}.")
+                          reason=f"{note}Automatic: {best.model}.", main_unknown=unknown)
     enable = _enable_with(task, providers, keyed)
     hint = f" A key for {_join(enable)} would enable it." if enable else ""
-    return Resolution(task, source="none", enable_with=enable,
+    return Resolution(task, source="none", enable_with=enable, main_unknown=unknown,
                       reason=f"{note}No model you have a key for can {NOUNS[task]}.{hint}")
 
 

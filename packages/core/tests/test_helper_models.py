@@ -83,3 +83,42 @@ def test_specialists_never_join_the_chat_candidates_of_other_tasks():
     options = hm.candidates("see_image", PROVIDERS)
     assert all(o.kind == "chat" for o in options)
     assert any(o.model == "whisper-1" for o in hm.candidates("hear_audio", PROVIDERS))
+
+
+OPENROUTER = [hm.ProviderInfo("openrouter", "OpenRouter", ("deepseek/deepseek-v4-pro", "google/gemini-3.1-flash-lite",
+                                                          "meta/muse-ember", "openrouter/auto"))]
+
+
+def test_cheaper_capable_model_wins_on_synced_prices():
+    from redcell_core.engine.pricing import exact_price
+    assert exact_price("meta/muse-ember", "openrouter") == (0.1, 0.5)
+    assert exact_price("google/gemini-3.1-flash-lite", "openrouter") == (0.25, 1.5)
+    r = hm.resolve_helper("see_image", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=OPENROUTER,
+                          keyed={"openrouter"})
+    assert (r.provider, r.model) == ("openrouter", "meta/muse-ember")
+
+
+def test_a_model_without_a_price_ranks_after_priced_ones():
+    ranked = hm.rank("see_image", hm.candidates("see_image", OPENROUTER), "openrouter")
+    assert [c.model for c in ranked][-1] == "openrouter/auto"
+
+
+def test_muse_ember_reads_everything_itself():
+    r = hm.resolve_helper("hear_audio", main=("openrouter", "meta/muse-ember"), providers=OPENROUTER,
+                          keyed={"openrouter"})
+    assert r.native and r.source == "native"
+
+
+def test_a_main_model_with_unknown_capabilities_is_reported_as_unknown():
+    r = hm.resolve_helper("see_image", main=("custom", "my-model"), providers=PROVIDERS, keyed={"openai"})
+    assert r.main_unknown and r.source == "automatic"
+    assert "does not know what my-model can read" in r.reason and "Main model" in r.reason
+    known = hm.resolve_helper("see_image", main=("deepseek", "deepseek-v4-pro"), providers=PROVIDERS,
+                              keyed={"openai"})
+    assert not known.main_unknown
+
+
+def test_forcing_main_model_sends_it_natively():
+    r = hm.resolve_helper("see_image", main=("custom", "my-model"), providers=PROVIDERS, keyed={"openai"},
+                          choice={"main": True})
+    assert r.native and r.source == "explicit" and (r.provider, r.model) == ("custom", "my-model")

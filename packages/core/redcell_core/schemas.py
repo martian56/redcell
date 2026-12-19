@@ -447,8 +447,9 @@ class AvailableModel(Camel):
 
 
 class HelperModelRef(Camel):
-    provider: str
-    model: str
+    provider: str = ""
+    model: str = ""
+    main: bool = False
 
 
 HelperTask = Literal["see_image", "read_file", "hear_audio", "watch_video", "speak", "draw"]
@@ -472,6 +473,7 @@ class HelperStatus(Camel):
     effective: HelperModelRef | None = None
     native: bool = False
     available: bool = False
+    main_unknown: bool = False
     reason: str = ""
     enable_with: list[str] = []
     options: list[AvailableModel] = []

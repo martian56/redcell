@@ -147,7 +147,7 @@ def test_helper_status_reports_choice_effective_and_reason(client):
     client.portal.call(lambda: _set_keys({"deepseek", "openai"}, choice))
     rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
     assert set(rows) == {"see_image", "read_file", "hear_audio", "watch_video", "speak", "draw"}
-    assert rows["see_image"]["configured"] == {"provider": "openai", "model": "gpt-5.4-mini"}
+    assert rows["see_image"]["configured"] == {"provider": "openai", "model": "gpt-5.4-mini", "main": False}
     assert rows["see_image"]["effective"]["model"] == "gpt-5.4-mini"
     assert rows["hear_audio"]["available"] and rows["hear_audio"]["effective"]["provider"] == "openai"
     assert any(o["model"] == "whisper-1" for o in rows["hear_audio"]["options"])
@@ -246,3 +246,16 @@ def test_inline_files_carry_a_resource_policy_for_the_deployment(client, monkeyp
     r = client.get(f"/api/v1/files/{att['fileId']}/view")
     assert r.headers["cross-origin-resource-policy"] == "cross-origin"
     assert r.headers["x-content-type-options"] == "nosniff" and "sandbox" in r.headers["content-security-policy"]
+
+
+def test_unknown_main_model_is_reported_and_main_model_can_be_forced(client):
+    client.portal.call(lambda: _set_keys({"openai"}, provider="custom", model="my-model"))
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert rows["see_image"]["mainUnknown"] is True and "does not know what my-model" in rows["see_image"]["reason"]
+    assert rows["speak"]["mainUnknown"] is False
+    client.portal.call(lambda: _set_keys({"openai"}, {"see_image": {"main": True}}, provider="custom",
+                                         model="my-model"))
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert rows["see_image"]["configured"]["main"] is True
+    assert rows["see_image"]["native"] is True and rows["see_image"]["effective"]["model"] == "my-model"
+    client.portal.call(lambda: _set_keys(set()))

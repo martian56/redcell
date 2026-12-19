@@ -290,20 +290,33 @@ async def _helper(out: Prepared, i: int, name: str, task: str, what: str, resolv
     out.lines.append(_label(name, result.model, what) + where + "\n" + wrap(text))
 
 
+def _native(out: Prepared, fid: str, ct: str, name: str, kind: str, noun: str, where: str,
+                  forced: bool) -> None:
+    item = {"kind": kind, "fileId": fid, "mime": ct, "name": name}
+    if forced:
+        item["forced"] = True
+    out.media.append(item)
+    out.lines.append(f"[Operator attached the {noun} {name}; it is included with this message.]{where}")
+
+
 async def _one(out: Prepared, i: int, name: str, fid: str, ct: str, kind: str, data: bytes, att: dict,
                main_caps: model_caps.ModelCaps, resolve: Resolver, wrap: Wrap, where: str) -> None:
+    async def route(task: str, modality: str) -> bool:
+        if main_caps.takes(modality):
+            return True
+        resolution = await resolve(task)
+        return resolution.native and resolution.source == "explicit"
+
     if kind == "image":
-        if main_caps.takes("image"):
-            out.media.append({"kind": "image", "fileId": fid, "mime": ct, "name": name})
-            out.lines.append(f"[Operator attached the image {name}; it is included with this message.]{where}")
+        if await route("see_image", "image"):
+            _native(out, fid, ct, name, "image", "image", where, not main_caps.takes("image"))
             return
         await _helper(out, i, name, "see_image", "image", resolve, wrap, where,
                       lambda r: describe_image(r, data, ct))
         return
     if ct == "application/pdf":
-        if main_caps.takes("file"):
-            out.media.append({"kind": "file", "fileId": fid, "mime": ct, "name": name})
-            out.lines.append(f"[Operator attached the PDF {name}; it is included with this message.]{where}")
+        if await route("read_file", "file"):
+            _native(out, fid, ct, name, "file", "PDF", where, not main_caps.takes("file"))
             return
         await _helper(out, i, name, "read_file", "document", resolve, wrap, where,
                       lambda r: read_document(r, data, ct, name))
@@ -314,9 +327,8 @@ async def _one(out: Prepared, i: int, name: str, fid: str, ct: str, kind: str, d
                       lambda r: transcribe(r, data, ct, name, duration if isinstance(duration, int) else None))
         return
     if kind == "video":
-        if main_caps.takes("video"):
-            out.media.append({"kind": "file", "fileId": fid, "mime": ct, "name": name})
-            out.lines.append(f"[Operator attached the video {name}; it is included with this message.]{where}")
+        if await route("watch_video", "video"):
+            _native(out, fid, ct, name, "file", "video", where, not main_caps.takes("video"))
             return
         await _helper(out, i, name, "watch_video", "video", resolve, wrap, where,
                       lambda r: watch_video(r, data, ct, name))
@@ -368,6 +380,7 @@ async def hydrate(messages: list[dict[str, Any]], *, main: tuple[str, str], load
             wanted = item.get("kind") == "image" and caps.takes("image")
             if item.get("kind") == "file":
                 wanted = caps.takes("video" if str(item.get("mime", "")).startswith("video/") else "file")
+            wanted = wanted or bool(item.get("forced"))
             send = wanted and budget > 0
             if send:
                 budget -= 1

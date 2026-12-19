@@ -198,3 +198,20 @@ async def test_hydrate_drops_media_a_text_model_cannot_take():
 async def test_hydrate_is_a_no_op_without_media():
     msgs = [{"role": "user", "content": "x"}]
     assert await media.hydrate(msgs, main=("a", "b")) is msgs
+
+
+async def test_forced_main_model_gets_the_image_natively(fakes):
+    fakes["f1"] = PNG
+
+    async def forced(task):
+        return hm.Resolution(task, "custom", "my-model", native=True, source="explicit")
+
+    out = await media.prepare([att("f1", "login.png", "image/png")], main=("custom", "my-model"), resolver=forced)
+    assert out.media == [{"kind": "image", "fileId": "f1", "mime": "image/png", "name": "login.png", "forced": True}]
+    assert not FakeClient.calls
+
+    async def loader(fid):
+        return PNG
+
+    sent = await media.hydrate([media.message("look", out)], main=("custom", "my-model"), loader=loader)
+    assert sent[0]["content"][1]["type"] == "image_url"
