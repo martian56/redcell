@@ -3,6 +3,13 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.17.1] - 2026-12-19
+
+- One-line install for self-hosting: `curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash`. The deploy script can also be answered through the environment and prints the admin password when it finishes (#428)
+- `shell_exec` keeps its output on interactive reverse shells that echo the command (#430)
+- A command that names the callback address of a listener the run opened is no longer refused as out of scope (#430)
+- The caught-shell event includes the shell id (#430)
+
 ## [0.17.0] - 2026-12-19
 
 - Engagement modes: "read-only" or "no exploitation" in the run instruction or rules of engagement holds the run to that limit at the tool gate; blocked actions are logged and only the operator can lift the limit (#415, #422)
