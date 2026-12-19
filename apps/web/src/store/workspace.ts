@@ -210,20 +210,13 @@ function consistent(layout: Node | null, tiles: Record<TileId, Tile>): boolean {
 export interface SplitSpot {
   direction: 'row' | 'column';
   index: number;
-  percentages: number[] | null;
+  share: number | null;
   rest: TileId[];
   restCount: number;
 }
 
-export interface PopPlace {
-  tileId: TileId;
-  index: number;
-  split: SplitSpot | null;
-}
-
 export interface PoppedPanel {
   sessionId: string;
-  place: PopPlace | null;
 }
 
 export type Popped = Partial<Record<PanelId, PoppedPanel>>;
@@ -282,7 +275,7 @@ function removeLeaf(layout: Node | null, tileId: TileId): { layout: Node | null;
     spot: {
       direction: parent.direction,
       index,
-      percentages: parent.splitPercentages ? [...parent.splitPercentages] : null,
+      share: parent.splitPercentages?.[index] ?? null,
       rest: getLeaves(parent).filter((id) => id !== tileId),
       restCount: parent.children.length - 1,
     },
@@ -313,118 +306,74 @@ function insertLeaf(layout: Node, tileId: TileId, spot: SplitSpot): Node | null 
   const path = findNodeWithLeaves(layout, new Set(spot.rest));
   if (!path) return null;
   const target = nodeAt(layout, path)!;
-  const sizes = (n: number) => (spot.percentages?.length === n ? spot.percentages : evenSplit(n));
   if (spot.restCount > 1) {
     if (!isSplitNode(target) || target.direction !== spot.direction || target.children.length !== spot.restCount) {
       return null;
     }
+    const share = spot.share ?? 100 / (spot.restCount + 1);
+    const sizes = (target.splitPercentages ?? evenSplit(target.children.length)).map((p) => (p * (100 - share)) / 100);
     const children = [...target.children];
-    children.splice(Math.min(spot.index, children.length), 0, tileId);
-    return replaceAt(layout, path, { ...target, children, splitPercentages: sizes(children.length) });
+    const at = Math.min(spot.index, children.length);
+    children.splice(at, 0, tileId);
+    sizes.splice(at, 0, share);
+    return replaceAt(layout, path, { ...target, children, splitPercentages: sizes });
   }
-  const children = spot.index === 0 ? [tileId, target] : [target, tileId];
+  const share = spot.share ?? 50;
+  const first = spot.index === 0;
   return replaceAt(layout, path, {
     type: 'split',
     direction: spot.direction,
-    children,
-    splitPercentages: sizes(2),
+    children: first ? [tileId, target] : [target, tileId],
+    splitPercentages: first ? [share, 100 - share] : [100 - share, share],
   });
-}
-
-type LayoutSlice = { layout: Node | null; tiles: Record<TileId, Tile>; maximized: TileId | null; popped: Popped };
-
-function detach(s: LayoutSlice, sessionId: string, panel: PanelId): LayoutSlice {
-  const existing = s.popped[panel];
-  if (existing && !usedPanelSet(s.tiles).has(panel)) {
-    return existing.sessionId === sessionId ? s : { ...s, popped: { ...s.popped, [panel]: { ...existing, sessionId } } };
-  }
-  const holder = Object.entries(s.tiles).find(([, t]) => t.panels.includes(panel));
-  if (!holder) return { ...s, popped: { ...s.popped, [panel]: { sessionId, place: null } } };
-  const [tileId, tile] = holder;
-  const index = tile.panels.indexOf(panel);
-  const maximized = s.maximized === tileId ? null : s.maximized;
-  if (tile.panels.length > 1) {
-    const panels = tile.panels.filter((p) => p !== panel);
-    const active = tile.active === panel ? panels[Math.min(index, panels.length - 1)]! : tile.active;
-    return {
-      ...s,
-      tiles: { ...s.tiles, [tileId]: { panels, active } },
-      maximized,
-      popped: { ...s.popped, [panel]: { sessionId, place: { tileId, index, split: null } } },
-    };
-  }
-  const { layout, spot } = removeLeaf(s.layout, tileId);
-  const tiles = { ...s.tiles };
-  delete tiles[tileId];
-  return {
-    layout,
-    tiles,
-    maximized: keepMaximized(maximized, layout),
-    popped: { ...s.popped, [panel]: { sessionId, place: { tileId, index: 0, split: spot } } },
-  };
-}
-
-function attach(s: LayoutSlice, panel: PanelId): LayoutSlice {
-  const entry = s.popped[panel];
-  if (!entry) return s;
-  const popped = { ...s.popped };
-  delete popped[panel];
-  if (usedPanelSet(s.tiles).has(panel)) return { ...s, popped };
-  const place = entry.place;
-  const leaves = s.layout ? getLeaves(s.layout) : [];
-  if (place) {
-    const tile = s.tiles[place.tileId];
-    if (tile && leaves.includes(place.tileId)) {
-      const panels = [...tile.panels];
-      panels.splice(Math.min(place.index, panels.length), 0, panel);
-      return {
-        ...s,
-        tiles: { ...s.tiles, [place.tileId]: { panels, active: panel } },
-        maximized: s.maximized === place.tileId ? s.maximized : null,
-        popped,
-      };
-    }
-    if (place.split && s.layout && !s.tiles[place.tileId]) {
-      const layout = insertLeaf(s.layout, place.tileId, place.split);
-      if (layout) {
-        return {
-          layout,
-          tiles: { ...s.tiles, [place.tileId]: { panels: [panel], active: panel } },
-          maximized: null,
-          popped,
-        };
-      }
-    }
-  }
-  const tid = newTileId();
-  return {
-    tiles: { ...s.tiles, [tid]: { panels: [panel], active: panel } },
-    layout: s.layout ? split('row', s.layout, tid, 74) : tid,
-    maximized: null,
-    popped,
-  };
-}
-
-function slice(s: LayoutSlice): LayoutSlice {
-  return { layout: s.layout, tiles: s.tiles, maximized: s.maximized, popped: s.popped };
-}
-
-function cleanPopped(raw: unknown, tiles: Record<TileId, Tile>): Popped {
-  if (!raw || typeof raw !== 'object') return {};
-  const used = usedPanelSet(tiles);
-  const out: Popped = {};
-  for (const [panel, entry] of Object.entries(raw as Record<string, unknown>)) {
-    if (!SWAPPABLE.includes(panel as PanelId) || used.has(panel as PanelId)) continue;
-    const e = entry as Partial<PoppedPanel> | null;
-    if (!e || typeof e.sessionId !== 'string') continue;
-    out[panel as PanelId] = { sessionId: e.sessionId, place: e.place ?? null };
-  }
-  return out;
 }
 
 export function poppedFor(popped: Popped, sessionId: string | null): PanelId[] {
   if (!sessionId) return [];
   return SWAPPABLE.filter((id) => popped[id]?.sessionId === sessionId);
+}
+
+export function visiblePanels(tile: Tile, popped: Popped, sessionId: string | null): PanelId[] {
+  return tile.panels.filter((p) => sessionId == null || popped[p]?.sessionId !== sessionId);
+}
+
+export interface HiddenTile {
+  tileId: TileId;
+  spot: SplitSpot | null;
+}
+
+export interface WorkspaceView {
+  layout: Node | null;
+  hidden: HiddenTile[];
+}
+
+export function viewOf(
+  layout: Node | null,
+  tiles: Record<TileId, Tile>,
+  popped: Popped,
+  sessionId: string | null,
+): WorkspaceView {
+  const hidden: HiddenTile[] = [];
+  if (layout == null) return { layout, hidden };
+  let view: Node | null = layout;
+  for (const tileId of getLeaves(layout)) {
+    const tile = tiles[tileId];
+    if (!tile || visiblePanels(tile, popped, sessionId).length > 0) continue;
+    const removed = removeLeaf(view, tileId);
+    view = removed.layout;
+    hidden.push({ tileId, spot: removed.spot });
+  }
+  return { layout: view, hidden };
+}
+
+export function withHidden(view: Node | null, hidden: HiddenTile[]): Node | null {
+  let out = view;
+  for (const { tileId, spot } of [...hidden].reverse()) {
+    if (out != null && getLeaves(out).includes(tileId)) continue;
+    const placed = out != null && spot ? insertLeaf(out, tileId, spot) : null;
+    out = placed ?? (out != null ? split('row', out, tileId, 74) : tileId);
+  }
+  return out;
 }
 
 function panelWindowSafeStorage(): Storage {
@@ -495,15 +444,35 @@ export const useWorkspace = create<WorkspaceState>()(
       popped: {},
       popOut: (sessionId, id) =>
         set((s) => {
-          const next = detach(slice(s), sessionId, id);
-          return next.popped === s.popped && next.tiles === s.tiles ? {} : next;
+          if (s.popped[id]?.sessionId === sessionId) return {};
+          const holder = holderOf(s.tiles, id);
+          return {
+            popped: { ...s.popped, [id]: { sessionId } },
+            maximized: holder != null && s.maximized === holder ? null : s.maximized,
+          };
         }),
-      dock: (id) => set((s) => (s.popped[id] ? attach(slice(s), id) : {})),
+      dock: (id) =>
+        set((s) => {
+          if (!s.popped[id]) return {};
+          const popped = { ...s.popped };
+          delete popped[id];
+          const holder = holderOf(s.tiles, id);
+          if (holder) return { popped, maximized: s.maximized != null && s.maximized !== holder ? null : s.maximized };
+          const tid = newTileId();
+          return {
+            popped,
+            tiles: { ...s.tiles, [tid]: { panels: [id], active: id } },
+            layout: s.layout ? split('row', s.layout, tid, 74) : tid,
+            maximized: null,
+          };
+        }),
       dockAway: (sessionId) =>
         set((s) => {
           const away = SWAPPABLE.filter((id) => s.popped[id] && s.popped[id]!.sessionId !== sessionId);
           if (away.length === 0) return {};
-          return away.reduce((acc, id) => attach(acc, id), slice(s));
+          const popped = { ...s.popped };
+          for (const id of away) delete popped[id];
+          return { popped };
         }),
       setLayout: (layout) =>
         set((s) => {
@@ -514,16 +483,9 @@ export const useWorkspace = create<WorkspaceState>()(
             maximized: keepMaximized(s.maximized, next),
           };
         }),
-      reset: () =>
-        set((s) => {
-          const fresh: LayoutSlice = { ...defaultsForKind(s.kind), maximized: null, popped: {} };
-          return SWAPPABLE.reduce(
-            (acc, id) => (s.popped[id] ? detach(acc, s.popped[id]!.sessionId, id) : acc),
-            fresh,
-          );
-        }),
+      reset: () => set((s) => ({ ...defaultsForKind(s.kind), maximized: null })),
       applyKind: (kind) =>
-        set((s) => (kind === s.kind ? {} : { kind, ...defaultsForKind(kind), maximized: null, popped: {} })),
+        set((s) => (kind === s.kind ? {} : { kind, ...defaultsForKind(kind), maximized: null })),
       addPanelAsTile: (id) =>
         set((s) => {
           if (usedPanelSet(s.tiles).has(id) || s.popped[id]) return {};
@@ -606,18 +568,17 @@ export const useWorkspace = create<WorkspaceState>()(
     {
       name: 'redcell.workspace.v7',
       storage: dedupedJSONStorage(panelWindowSafeStorage),
-      partialize: (s) => ({ kind: s.kind, layout: s.layout, tiles: s.tiles, popped: s.popped }),
+      partialize: (s) => ({ kind: s.kind, layout: s.layout, tiles: s.tiles }),
       merge: (persisted, current) => {
-        const { maximized: _dropped, ...p } = (persisted ?? {}) as Partial<WorkspaceState>;
+        const { maximized: _dropped, popped: _local, ...p } = (persisted ?? {}) as Partial<WorkspaceState>;
         const kind = p.kind ?? current.kind;
         const layout = p.layout !== undefined ? p.layout : current.layout;
         const tiles = p.tiles ?? current.tiles;
         if (!consistent(layout ?? null, tiles ?? {})) {
-          return { ...current, ...p, kind, ...defaultsForKind(kind), maximized: null, popped: {} };
+          return { ...current, ...p, kind, ...defaultsForKind(kind), maximized: null };
         }
         const maximized = keepMaximized(current.maximized, layout ?? null);
-        const popped = cleanPopped(p.popped, tiles);
-        return { ...current, ...p, kind, layout: layout ?? null, tiles, maximized, popped };
+        return { ...current, ...p, kind, layout: layout ?? null, tiles, maximized };
       },
     },
   ),

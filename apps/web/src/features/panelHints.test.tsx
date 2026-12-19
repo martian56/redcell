@@ -238,9 +238,10 @@ describe('usePanelHints', () => {
 
   it('leaves a popped out panel in its window and says nothing', () => {
     render(<Probe runId="run-1" kind="network" />);
+    const before = useWorkspace.getState().tiles;
     useWorkspace.getState().popOut('ses-1', 'browser');
     emit(hint('browser'));
-    expect(tileOf('browser')).toBeUndefined();
+    expect(useWorkspace.getState().tiles).toBe(before);
     expect(toasts()).toEqual([]);
   });
 

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useWorkspace, usedPanels } from '@/store/workspace';
 import { useUI } from '@/store/ui';
 import { useToasts } from '@/components/ui/toast';
@@ -202,7 +202,7 @@ describe('Workspace pop out', () => {
     expect(buttons[0]!.nextElementSibling).toHaveAttribute('aria-label', 'Maximize panel');
   });
 
-  it('opens the active tab in a named window and takes it out of the layout', () => {
+  it('opens the active tab in a named window and hides it in this console', () => {
     const w = { closed: false, focus: vi.fn() } as unknown as Window;
     const open = vi.spyOn(window, 'open').mockReturnValue(w);
     const id = tileOf('loot');
@@ -214,8 +214,10 @@ describe('Workspace pop out', () => {
       'redcell-panel-ses-1-loot',
       expect.stringContaining('popup'),
     );
-    expect(usedPanels(useWorkspace.getState().tiles).has('loot')).toBe(false);
+    expect(usedPanels(useWorkspace.getState().tiles).has('loot')).toBe(true);
+    expect(useWorkspace.getState().popped.loot).toEqual({ sessionId: 'ses-1' });
     expect(screen.queryByTestId('panel-loot')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Close Loot & creds' })).toBeNull();
   });
 
   it('keeps the layout and shows a notice when the popup is blocked', () => {
@@ -250,5 +252,28 @@ describe('Workspace pop out', () => {
     );
     render(<Workspace />);
     expect(screen.queryByRole('button', { name: 'Open panel in a new window' })).toBeNull();
+  });
+
+  it('hides a group whose tabs are all in windows and shows it again in place', () => {
+    vi.spyOn(window, 'open').mockReturnValue({ closed: false, focus: vi.fn() } as unknown as Window);
+    render(<Workspace />);
+    const groups = document.querySelectorAll('.mosaic-window').length;
+    fireEvent.click(buttonFor(tileOf('agents'), 'Open panel in a new window'));
+    expect(document.querySelectorAll('.mosaic-window').length).toBe(groups - 1);
+    expect(screen.queryByTestId('panel-agents')).toBeNull();
+    act(() => useWorkspace.getState().dock('agents'));
+    expect(document.querySelectorAll('.mosaic-window').length).toBe(groups);
+    expect(screen.getByTestId('panel-agents')).toBeInTheDocument();
+  });
+
+  it('closing a group keeps the tabs that are in windows', () => {
+    vi.spyOn(window, 'open').mockReturnValue({ closed: false, focus: vi.fn() } as unknown as Window);
+    const id = tileOf('loot');
+    useWorkspace.getState().setActive(id, 'loot');
+    render(<Workspace />);
+    fireEvent.click(buttonFor(id, 'Open panel in a new window'));
+    const win = screen.getByTestId('panel-surface').closest('.mosaic-window') as HTMLElement;
+    fireEvent.click(win.querySelector('[data-tip="Close panel"]')!);
+    expect(useWorkspace.getState().tiles[id]!.panels).toEqual(['loot']);
   });
 });

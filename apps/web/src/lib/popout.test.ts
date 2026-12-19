@@ -37,8 +37,8 @@ class FakeChannel {
 const SID = 'ses-1';
 const deps = { Channel: FakeChannel };
 
-function inLayout(panel: string): boolean {
-  return usedPanels(useWorkspace.getState().tiles).has(panel as never);
+function shown(panel: string): boolean {
+  return usedPanels(useWorkspace.getState().tiles).has(panel as never) && !useWorkspace.getState().popped[panel as never];
 }
 
 function fakeWindow(): Window & { closed: boolean } {
@@ -88,7 +88,7 @@ describe('openPanelWindow', () => {
       'redcell-panel-ses-1-terminals',
       expect.stringMatching(/^popup,width=\d+,height=\d+,left=\d+,top=\d+$/),
     );
-    expect(inLayout('terminals')).toBe(false);
+    expect(shown('terminals')).toBe(false);
     expect(useWorkspace.getState().popped.terminals?.sessionId).toBe(SID);
   });
 
@@ -117,7 +117,7 @@ describe('popout host and announcer', () => {
   it('adopts a panel window that announces itself', () => {
     const stop = startPopoutHost(SID, deps);
     const a = startPanelAnnouncer(SID, 'chat', deps);
-    expect(inLayout('chat')).toBe(false);
+    expect(shown('chat')).toBe(false);
     expect(useWorkspace.getState().popped.chat?.sessionId).toBe(SID);
     a.stop();
     stop();
@@ -126,7 +126,7 @@ describe('popout host and announcer', () => {
   it('ignores windows of other sessions', () => {
     const stop = startPopoutHost(SID, deps);
     const a = startPanelAnnouncer('ses-2', 'chat', deps);
-    expect(inLayout('chat')).toBe(true);
+    expect(shown('chat')).toBe(true);
     a.stop();
     stop();
   });
@@ -150,10 +150,10 @@ describe('popout host and announcer', () => {
     const stop = startPopoutHost(SID, deps);
     const a = startPanelAnnouncer(SID, 'chat', deps);
     a.leave();
-    expect(inLayout('chat')).toBe(true);
+    expect(shown('chat')).toBe(true);
     expect(useWorkspace.getState().popped.chat).toBeUndefined();
     vi.advanceTimersByTime(BEAT_MS * 3);
-    expect(inLayout('chat')).toBe(true);
+    expect(shown('chat')).toBe(true);
     a.stop();
     stop();
   });
@@ -164,10 +164,10 @@ describe('popout host and announcer', () => {
     const stop = startPopoutHost(SID, deps);
     openPanelWindow(SID, 'terminals');
     vi.advanceTimersByTime(CHECK_MS * 10);
-    expect(inLayout('terminals')).toBe(false);
+    expect(shown('terminals')).toBe(false);
     w.closed = true;
     vi.advanceTimersByTime(CHECK_MS);
-    expect(inLayout('terminals')).toBe(true);
+    expect(shown('terminals')).toBe(true);
     stop();
   });
 
@@ -182,7 +182,7 @@ describe('popout host and announcer', () => {
     vi.advanceTimersByTime(CHECK_MS);
     const second = startPanelAnnouncer(SID, 'terminals', deps);
     vi.advanceTimersByTime(GRACE_MS * 2);
-    expect(inLayout('terminals')).toBe(false);
+    expect(shown('terminals')).toBe(false);
     second.stop();
     stop();
   });
@@ -193,9 +193,9 @@ describe('popout host and announcer', () => {
     window.dispatchEvent(new Event('pagehide'));
     a.stop();
     vi.advanceTimersByTime(GRACE_MS - CHECK_MS);
-    expect(inLayout('chat')).toBe(false);
+    expect(shown('chat')).toBe(false);
     vi.advanceTimersByTime(CHECK_MS * 2);
-    expect(inLayout('chat')).toBe(true);
+    expect(shown('chat')).toBe(true);
     stop();
   });
 
@@ -204,9 +204,9 @@ describe('popout host and announcer', () => {
     const stop = startPopoutHost(SID, deps);
     expect(FakeChannel.sent.at(-1)?.data).toEqual({ type: 'ping' });
     vi.advanceTimersByTime(GRACE_MS - CHECK_MS);
-    expect(inLayout('chat')).toBe(false);
+    expect(shown('chat')).toBe(false);
     vi.advanceTimersByTime(CHECK_MS);
-    expect(inLayout('chat')).toBe(true);
+    expect(shown('chat')).toBe(true);
     stop();
   });
 
@@ -215,7 +215,7 @@ describe('popout host and announcer', () => {
     const a = startPanelAnnouncer(SID, 'chat', deps);
     const stop = startPopoutHost(SID, deps);
     vi.advanceTimersByTime(GRACE_MS * 3);
-    expect(inLayout('chat')).toBe(false);
+    expect(shown('chat')).toBe(false);
     a.stop();
     stop();
   });
@@ -225,7 +225,7 @@ describe('popout host and announcer', () => {
     vi.spyOn(window, 'open').mockReturnValue(w);
     openPanelWindow(SID, 'terminals');
     const stop = startPopoutHost('ses-2', deps);
-    expect(inLayout('terminals')).toBe(true);
+    expect(shown('terminals')).toBe(true);
     expect(w.closed).toBe(false);
     stop();
   });
@@ -236,7 +236,7 @@ describe('popout host and announcer', () => {
     const other = new FakeChannel(popoutChannelName(SID));
     a.leave();
     other.postMessage({ type: 'beat', panel: 'chat' });
-    expect(inLayout('chat')).toBe(true);
+    expect(shown('chat')).toBe(true);
     a.stop();
     stop();
   });

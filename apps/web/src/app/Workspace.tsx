@@ -1,4 +1,4 @@
-import { useContext, useEffect } from 'react';
+import { useContext, useEffect, useMemo } from 'react';
 import {
   Mosaic,
   MosaicContext,
@@ -12,6 +12,9 @@ import {
   poppedFor,
   useWorkspace,
   usedPanels,
+  viewOf,
+  visiblePanels,
+  withHidden,
   type PanelId,
   type TileId,
 } from '@/store/workspace';
@@ -70,6 +73,9 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const kindPanels = (session && KIND_PANELS[session.kind]) || null;
   const tile = tiles[tileId];
   if (!tile) return <div className="tiletb" />;
+  const shown = visiblePanels(tile, popped, sessionId);
+  const current = shown.includes(tile.active) ? tile.active : shown[0] ?? tile.active;
+  const hasHidden = shown.length < tile.panels.length;
 
   const addable = SWAPPABLE.filter(
     (id) =>
@@ -87,7 +93,13 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const openWindow = (id: PanelId) => {
     if (sessionId) openPanelWindow(sessionId, id, windowRun);
   };
-  const closeTile = () => mosaicActions.remove(path);
+  const closeTile = () => {
+    if (!hasHidden) {
+      mosaicActions.remove(path);
+      return;
+    }
+    for (const p of shown) closeTab(tileId, p);
+  };
 
   return (
     <div className="tiletb">
@@ -97,8 +109,8 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
           if (e.target === e.currentTarget) toggleMaximize(tileId);
         }}
       >
-        {tile.panels.map((p) => (
-          <span key={p} className={`ptab${p === tile.active ? ' on' : ''}`}>
+        {shown.map((p) => (
+          <span key={p} className={`ptab${p === current ? ' on' : ''}`}>
             <button type="button"
 
               className="ptab-label"
@@ -130,7 +142,7 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
             className="tiletb-btn"
             data-tip="Open panel in a new window"
             aria-label="Open panel in a new window"
-            onClick={() => openWindow(tile.active)}
+            onClick={() => openWindow(current)}
           >
             <Icon name="popout" size={13} />
           </button>
@@ -174,8 +186,12 @@ export function Workspace() {
   const layout = useWorkspace((s) => s.layout);
   const tiles = useWorkspace((s) => s.tiles);
   const setLayout = useWorkspace((s) => s.setLayout);
-  const maximized = useWorkspace((s) => s.maximized);
+  const storedMax = useWorkspace((s) => s.maximized);
+  const popped = useWorkspace((s) => s.popped);
   const restore = useWorkspace((s) => s.restore);
+  const sessionId = useUI((s) => s.activeSessionId);
+  const view = useMemo(() => viewOf(layout, tiles, popped, sessionId), [layout, tiles, popped, sessionId]);
+  const maximized = storedMax != null && view.hidden.some((h) => h.tileId === storedMax) ? null : storedMax;
 
   useEscapeRestores(!isMobile && maximized != null, restore);
 
@@ -183,14 +199,15 @@ export function Workspace() {
 
   return (
     <div className="relative h-full">
-      {layout ? (
+      {view.layout ? (
         <Mosaic<TileId>
           className={maximized ? 'mosaic-steel is-maxed' : 'mosaic-steel'}
-          value={layout}
-          onChange={(n) => setLayout(n)}
+          value={view.layout}
+          onChange={(n) => setLayout(withHidden(n, view.hidden))}
           renderTile={(tileId, path) => {
             const tile = tiles[tileId];
-            const active = tile?.active ?? 'agents';
+            const shown = tile ? visiblePanels(tile, popped, sessionId) : [];
+            const active = tile && shown.includes(tile.active) ? tile.active : (shown[0] ?? tile?.active ?? 'agents');
             return (
               <MosaicWindow<TileId>
                 path={path}
