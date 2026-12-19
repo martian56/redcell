@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Finding, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { FilterMenu, onActivate } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -14,22 +15,22 @@ const SEV_LABEL: Record<Severity, string> = {
 };
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const shortId = (id: string) => id.replace(/^find-|^f-/, '').slice(0, 6);
+const SEV_FILTER = ['all', ...SEVERITIES] as const;
+const STATUS_FILTER = ['all', 'verified', 'candidate', 'dismissed'] as const;
 
 export function FindingsPage() {
   const { data: sessions } = useSessions();
   const list = useMemo(() => sessions ?? [], [sessions]);
 
-  const [sessionId, setSessionId] = useState('');
-  const [sev, setSev] = useState('all');
-  const [status, setStatus] = useState('all');
-  const [selId, setSelId] = useState<string | null>(null);
+  const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
+  const [sev, setSev] = useUrlState<string>('severity', { default: 'all', parse: oneOf(SEV_FILTER), history: 'replace' });
+  const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUS_FILTER), history: 'replace' });
+  const [selParam, setSelId] = useUrlState<string>('finding', { default: '' });
 
-  useEffect(() => {
-    if (!sessionId && list.length) {
-      const best = [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0];
-      if (best) setSessionId(best.id);
-    }
-  }, [list, sessionId]);
+  const sessionId = useMemo(() => {
+    if (list.some((s) => s.id === sessionParam)) return sessionParam;
+    return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
+  }, [list, sessionParam]);
 
   const { data: findings, isLoading: findingsLoading } = useFindings(sessionId || null);
   const setStatusM = useSetFindingStatus();
@@ -40,9 +41,7 @@ export function FindingsPage() {
       .sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || b.cvss - a.cvss);
   }, [findings, sev, status]);
 
-  useEffect(() => {
-    if (filtered.length && !filtered.some((f) => f.id === selId)) setSelId(filtered[0]!.id);
-  }, [filtered, selId]);
+  const selId = filtered.some((f) => f.id === selParam) ? selParam : (filtered[0]?.id ?? null);
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
 
@@ -69,7 +68,10 @@ export function FindingsPage() {
         <FilterMenu
           prefix="Session: "
           value={sessionId}
-          onChange={setSessionId}
+          onChange={(v) => {
+            setSessionId(v);
+            setSelId('', 'replace');
+          }}
           icon
           options={list.map((s) => ({ value: s.id, label: s.name }))}
         />

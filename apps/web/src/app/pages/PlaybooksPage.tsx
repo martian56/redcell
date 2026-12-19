@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Skill } from '@redcell/api-client';
 import { useRemoveSkill, useSaveSkill, useSetSkillEnabled, useSkill, useSkills } from '@/features/hooks';
 import { errorStatus } from '@/lib/errors';
@@ -19,12 +19,14 @@ import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
 import { Switch } from '@/components/ui/Switch';
 import { toast } from '@/components/ui/toast';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { FilterMenu } from './shared';
 
 type EditorState = { mode: 'new' } | { mode: 'edit'; name: string };
 type ConfirmState = { skill: Skill; action: 'delete' | 'reset' };
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const KIND_FILTER = ['all', ...PLAYBOOK_KINDS.map((k) => k.value)];
 
 function focusLater(el: HTMLElement | null, fallback?: () => HTMLElement | null) {
   requestAnimationFrame(() => {
@@ -330,9 +332,9 @@ export function PlaybooksPage() {
   const setEnabled = useSetSkillEnabled();
   const remove = useRemoveSkill();
 
-  const [query, setQuery] = useState('');
-  const [kind, setKind] = useState('all');
-  const [selName, setSelName] = useState<string | null>(null);
+  const [query, setQuery] = useUrlState<string>('q', { default: '', debounce: 250 });
+  const [kind, setKind] = useUrlState<string>('kind', { default: 'all', parse: oneOf(KIND_FILTER), history: 'replace' });
+  const [selParam, setSelName] = useUrlState<string>('playbook', { default: '' });
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [confirming, setConfirming] = useState<ConfirmState | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -355,12 +357,7 @@ export function PlaybooksPage() {
     });
   }, [list, query, kind]);
 
-  useEffect(() => {
-    if (!filtered.length) return;
-    if (!selName || !filtered.some((s) => sameName(s.name, selName))) setSelName(filtered[0]!.name);
-  }, [filtered, selName]);
-
-  const sel = filtered.find((s) => selName && sameName(s.name, selName)) ?? null;
+  const sel = filtered.find((s) => sameName(s.name, selParam)) ?? filtered[0] ?? null;
 
   const firstRow = () => tbody.current?.querySelector<HTMLElement>('tr[data-name]') ?? newBtn.current;
 
@@ -428,7 +425,7 @@ export function PlaybooksPage() {
       const next = rows[at + (e.key === 'ArrowDown' ? 1 : -1)];
       if (next) {
         next.focus();
-        setSelName(next.dataset.name ?? null);
+        setSelName(next.dataset.name ?? '', 'replace');
       }
     }
   };
