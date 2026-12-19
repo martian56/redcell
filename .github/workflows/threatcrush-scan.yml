@@ -27,7 +27,7 @@ jobs:
       # this job runs a scanner installed from the network over the contents of
       # a pull request. A token no step needs should not be sitting in
       # .git/config while that happens.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           # Two commits, so the merge ref's own parents are present and the
@@ -62,7 +62,7 @@ jobs:
             echo "::notice::No merge ref (conflicted pull request?) — reporting every finding, unscoped."
           fi
 
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
 
@@ -270,7 +270,7 @@ jobs:
       # honest outcome rather than a reason to invent one.
       - name: Upload SARIF artifact
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: threatcrush-sarif
           path: threatcrush.sarif
@@ -288,7 +288,7 @@ jobs:
           && (steps.scan.outputs.status == 'clean' || steps.scan.outputs.status == 'findings')
           && hashFiles('threatcrush.sarif') != ''
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@f3712979fa5f215279b101dd0a2e3bdfb4353324 # v3
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v3
         with:
           sarif_file: threatcrush.sarif
           category: threatcrush
@@ -305,7 +305,7 @@ jobs:
           && github.event.pull_request.head.repo.full_name == github.repository
           && github.actor != 'dependabot[bot]'
         continue-on-error: true
-        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const fs = require('fs');
