@@ -1,0 +1,178 @@
+"""New sessions start as a planning chat. Drafts, the settings they carry, and the start gate."""
+
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+from redcell_core import queue, seed
+from redcell_core.db import engine, session_scope
+from redcell_core.engine.planning import settings as draft
+from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import runs as runs_repo
+
+
+async def _boot():
+    await seed.bootstrap()
+    await engine.dispose()
+
+
+from app.main import app  # noqa: E402
+
+
+@pytest.fixture
+def enqueued(monkeypatch):
+    jobs = []
+
+    async def fake_enqueue(func, *args, job_id=None):
+        jobs.append((func, *args))
+
+    monkeypatch.setattr(queue, "enqueue", fake_enqueue)
+    return jobs
+
+
+@pytest.fixture
+def startable(monkeypatch):
+    real = draft.start_problems
+
+    def without_keys(snap, catalog, *, has_app_file):
+        return [p for p in real(snap, catalog, has_app_file=has_app_file) if "API key" not in p]
+
+    monkeypatch.setattr(draft, "start_problems", without_keys)
+
+
+def _login(c):
+    assert c.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"}).status_code == 200
+
+
+async def _pend_confirm(rid):
+    async with session_scope() as s:
+        await runs_repo.merge_planner(s, rid, {"confirm": {"messageId": "msg-x"}})
+
+
+async def _planner(rid):
+    async with session_scope() as s:
+        return dict((await runs_repo.get(s, rid)).planner or {})
+
+
+async def _assistant_lines(rid):
+    async with session_scope() as s:
+        return [m.text for m in await chat_repo.list_for_run(s, rid) if m.role == "assistant"]
+
+
+def _ready(c, sid):
+    r = c.patch(f"/api/v1/sessions/{sid}", json={"kind": "network", "scope": ["app.acme.com"],
+                                                 "targets": ["https://app.acme.com"]})
+    assert r.status_code == 200, r.text
+
+
+def test_first_message_creates_a_planning_draft(enqueued):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        r = c.post("/api/v1/sessions/draft", json={"text": "Pentest https://app.acme.com, we own it"})
+        assert r.status_code == 200, r.text
+        session = r.json()
+        assert session["status"] == "planning" and session["name"] == "Acme assessment"
+        rid = session["activeRunId"]
+        run = c.get(f"/api/v1/runs/{rid}").json()
+        assert run["kind"] == "planning" and run["status"] == "planning" and run["name"] == "Planning"
+        chat = c.get(f"/api/v1/sessions/{session['id']}/chat").json()
+        assert [(m["role"], m["text"]) for m in chat] == [("operator", "Pentest https://app.acme.com, we own it")]
+        assert ("plan_turn", rid) in enqueued
+        listed = c.get("/api/v1/sessions?status=planning").json()
+        assert session["id"] in [x["id"] for x in listed]
+        assert rid not in [x["id"] for x in c.get("/api/v1/runs/recent?limit=50").json()]
+
+        empty = c.post("/api/v1/sessions/draft", json={}).json()
+        assert empty["name"] == "New session" and empty["status"] == "planning"
+        assert c.get(f"/api/v1/sessions/{empty['id']}/chat").json() == []
+        assert c.delete(f"/api/v1/sessions/{empty['id']}").status_code == 204
+        assert c.delete(f"/api/v1/sessions/{session['id']}").status_code == 204
+
+
+def test_settings_change_through_patch_with_reasons(enqueued):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        sid = c.post("/api/v1/sessions/draft", json={"text": "hi"}).json()["id"]
+        r = c.patch(f"/api/v1/sessions/{sid}", json={"kind": "osint", "targets": ["Jane Doe"], "client": "Acme",
+                                                     "noiseProfile": "quiet", "interceptionMode": "supervised",
+                                                     "source": "", "serverId": None, "model": ""})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["kind"] == "osint" and body["targets"] == ["Jane Doe"] and body["noiseProfile"] == "quiet"
+        for bad, needle in (({"kind": "web"}, "Type must be"), ({"serverId": "srv-missing"}, "no execution server"),
+                            ({"model": "no-such-model"}, "not available"), ({"noiseProfile": "loud"}, "noise"),
+                            ({"servers": [{"serverId": "srv-missing", "role": "pivot"}]}, "no server"),
+                            ({"status": "active"}, "still planning")):
+            r = c.patch(f"/api/v1/sessions/{sid}", json=bad)
+            assert r.status_code == 422 and needle in r.json()["detail"], (bad, r.text)
+        assert c.patch(f"/api/v1/sessions/{sid}", json={"kind": "network", "targets": ["not a host!"]}).status_code == 422
+        assert c.patch(f"/api/v1/sessions/{sid}", json={"status": "archived"}).json()["status"] == "archived"
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_start_validates_then_starts_once(enqueued, startable):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "go"}).json()
+        sid, planning_id = session["id"], session["activeRunId"]
+        r = c.post(f"/api/v1/sessions/{sid}/start")
+        assert r.status_code == 422 and "scope" in r.json()["detail"] and "target" in r.json()["detail"]
+        assert c.post(f"/api/v1/sessions/{sid}/runs", json={"name": "x", "model": "kimi-k3"}).status_code == 409
+
+        _ready(c, sid)
+        r = c.post(f"/api/v1/sessions/{sid}/start")
+        assert r.status_code == 200, r.text
+        out = r.json()
+        assert out["session"]["status"] == "active" and out["run"]["kind"] == "engagement"
+        assert out["session"]["activeRunId"] == out["run"]["id"] and out["run"]["name"] == "Full assessment"
+        assert ("run_engagement", out["run"]["id"]) in enqueued
+        assert c.get(f"/api/v1/runs/{planning_id}").json()["status"] == "completed"
+        assert c.post(f"/api/v1/sessions/{sid}/start").status_code == 409
+        recent = [x["id"] for x in c.get("/api/v1/runs/recent?limit=50").json()]
+        assert out["run"]["id"] in recent and planning_id not in recent
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_only_an_operator_confirmation_of_a_pending_card_starts_from_chat(enqueued, startable):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "plan it"}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        _ready(c, sid)
+
+        assert c.post(f"/api/v1/runs/{rid}/chat", json={"text": "yes"}).status_code == 200
+        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
+        assert enqueued[-1] == ("plan_turn", rid)
+
+        c.portal.call(_pend_confirm, rid)
+        c.post(f"/api/v1/runs/{rid}/chat", json={"text": "Wait, add the API host first"})
+        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
+        assert "confirm" not in c.portal.call(_planner, rid)
+        assert c.post(f"/api/v1/runs/{rid}/chat", json={"text": "/start"}).status_code == 200
+        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
+
+        c.portal.call(_pend_confirm, rid)
+        c.patch(f"/api/v1/sessions/{sid}", json={"targets": []})
+        c.post(f"/api/v1/runs/{rid}/chat", json={"text": "yes, start it"})
+        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
+        assert any("cannot start yet" in t and "target" in t for t in c.portal.call(_assistant_lines, rid))
+
+        _ready(c, sid)
+        c.portal.call(_pend_confirm, rid)
+        assert c.post(f"/api/v1/runs/{rid}/chat", json={"text": "Yes, start it."}).status_code == 200
+        after = c.get(f"/api/v1/sessions/{sid}").json()
+        assert after["status"] == "active" and after["activeRunId"] != rid
+        assert enqueued[-1] == ("run_engagement", after["activeRunId"])
+        assert c.post(f"/api/v1/runs/{rid}/chat", json={"playbooks": ["x"], "text": "a"}).status_code == 422
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_old_planner_route_is_gone():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        assert c.post("/api/v1/sessions/draft/chat", json={"messages": []}).status_code in (404, 405)
