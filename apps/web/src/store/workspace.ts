@@ -212,8 +212,19 @@ interface WorkspaceState {
   addTab: (tileId: TileId, id: PanelId) => void;
   closeTab: (tileId: TileId, id: PanelId) => void;
   setActive: (tileId: TileId, id: PanelId) => void;
+  revealPanel: (id: PanelId, hostTileId?: TileId) => void;
   toggleMaximize: (tileId: TileId) => void;
   restore: () => void;
+}
+
+function holderOf(tiles: Record<TileId, Tile>, id: PanelId): TileId | undefined {
+  return Object.keys(tiles).find((k) => tiles[k]!.panels.includes(id));
+}
+
+export function hiddenByMaximize(state: Pick<WorkspaceState, 'tiles' | 'maximized'>, id: PanelId): boolean {
+  if (state.maximized == null) return false;
+  const holder = holderOf(state.tiles, id);
+  return holder != null && holder !== state.maximized;
 }
 
 function keepMaximized(maximized: TileId | null, layout: Node | null): TileId | null {
@@ -285,6 +296,31 @@ export const useWorkspace = create<WorkspaceState>()(
           if (!t) return {};
           return { tiles: { ...s.tiles, [tileId]: { ...t, active: id } } };
         }),
+      revealPanel: (id, hostTileId) =>
+        set((s) => {
+          const unhide = (tileId: TileId) => (s.maximized != null && s.maximized !== tileId ? null : s.maximized);
+          const holder = holderOf(s.tiles, id);
+          if (holder) {
+            const t = s.tiles[holder]!;
+            const maximized = unhide(holder);
+            if (t.active === id && maximized === s.maximized) return {};
+            const tiles = t.active === id ? s.tiles : { ...s.tiles, [holder]: { ...t, active: id } };
+            return { tiles, maximized };
+          }
+          const host = hostTileId ? s.tiles[hostTileId] : undefined;
+          if (hostTileId && host) {
+            return {
+              tiles: { ...s.tiles, [hostTileId]: { panels: [...host.panels, id], active: id } },
+              maximized: unhide(hostTileId),
+            };
+          }
+          const tid = newTileId();
+          return {
+            tiles: { ...s.tiles, [tid]: { panels: [id], active: id } },
+            layout: s.layout ? split('row', s.layout, tid, 72) : tid,
+            maximized: null,
+          };
+        }),
       toggleMaximize: (tileId) =>
         set((s) => {
           if (s.maximized === tileId) return { maximized: null };
@@ -295,15 +331,16 @@ export const useWorkspace = create<WorkspaceState>()(
     {
       name: 'redcell.workspace.v7',
       storage: dedupedJSONStorage(),
+      partialize: (s) => ({ kind: s.kind, layout: s.layout, tiles: s.tiles }),
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<WorkspaceState>;
+        const { maximized: _dropped, ...p } = (persisted ?? {}) as Partial<WorkspaceState>;
         const kind = p.kind ?? current.kind;
         const layout = p.layout !== undefined ? p.layout : current.layout;
         const tiles = p.tiles ?? current.tiles;
         if (!consistent(layout ?? null, tiles ?? {})) {
           return { ...current, ...p, kind, ...defaultsForKind(kind), maximized: null };
         }
-        const maximized = keepMaximized(p.maximized ?? null, layout ?? null);
+        const maximized = keepMaximized(current.maximized, layout ?? null);
         return { ...current, ...p, kind, layout: layout ?? null, tiles, maximized };
       },
     },
