@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import json
+
 _DOCKER_SOCK = "/var/run/docker.sock"
 
 
-async def _docker_info() -> dict | None:
+async def _docker_info_socket() -> dict | None:
     try:
         import httpx
 
@@ -14,6 +17,29 @@ async def _docker_info() -> dict | None:
             return r.json()
     except Exception:
         return None
+
+
+async def _docker_info_cli() -> dict | None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "info", "--format", "{{json .}}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        info = json.loads(out.decode(errors="replace").strip() or "null")
+    except ValueError:
+        return None
+    if not isinstance(info, dict) or not info.get("OSType"):
+        return None
+    return info
+
+
+async def _docker_info() -> dict | None:
+    return await _docker_info_socket() or await _docker_info_cli()
 
 
 def _feature(available: bool, reason: str) -> dict:
