@@ -16,12 +16,13 @@ The foothold is driven over the reverse shell's bus channels (shellin/shell)
 with a unique sentinel to capture command output and exit codes, since a raw
 shell has no request/response API of its own.
 
-Topology: this assumes the reverse shell and the exec container share a
-reachable host network, which is the remote/VPS backend where a --network host
-Kali container both catches the shell and runs the tools. On local Docker
-Desktop the listener (worker host) and the container (VM network) live on
-different networks, so the callback is not reachable and pivoting does not apply
-there, the same limitation the remote listener already documents.
+Topology: the foothold must reach the exec container at the callback host. That
+holds on the remote/VPS backend, where a --network host Kali container both
+catches the shell and runs the tools, and in any session with a VPN, where the
+shell is caught inside the container and the callback host is the tunnel address,
+local Docker Desktop included. Without a VPN on local Docker Desktop the listener
+(worker host) and the container (VM network) live on different networks, so the
+callback is not reachable and pivoting does not apply there.
 """
 
 from __future__ import annotations

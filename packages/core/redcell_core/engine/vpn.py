@@ -1,0 +1,509 @@
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import re
+import time
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..vpn import OPENVPN, WIREGUARD
+
+VPN_DIR = "/run/rcvpn"
+INTERFACES = {OPENVPN: "rcvpn0", WIREGUARD: "rcwg0"}
+CLIENT_LABEL = {OPENVPN: "OpenVPN", WIREGUARD: "WireGuard"}
+KILL_METRIC = 4095
+PIN_METRIC = 4094
+STALE_HANDSHAKE_SEC = 330
+DEFAULT_KEEPALIVE = 25
+IMAGE_HINT = "Update the Kali execution image (ghcr.io/martian56/redcell-kali) to 1.3.0 or later."
+
+_TS_PREFIX = re.compile(r"^(?:\w{3} \w{3}\s+\d+ [\d:]+ \d{4}|\d{4}-\d{2}-\d{2} [\d:]+)\s+")
+_PEM = re.compile(r"-----BEGIN [^-]+-----.*?-----END [^-]+-----", re.S)
+_LONG_B64 = re.compile(r"[A-Za-z0-9+/]{32,}={0,2}")
+_ERROR_HINTS = ("error", "fail", "fatal", "cannot", "can't", "refused", "unreachable", "timed out",
+                "timeout", "exiting", "resolve", "denied", "invalid", "unknown", "unrecognized",
+                "not found", "no such", "missing", "unable")
+_NOISE = ("note: --", "deprecated", "warning: file", "warning: --", "--cipher is not set",
+          "ovpn-dco", "data channel offload", "wg-quick(8)")
+_ENDPOINT_LOG = re.compile(r"(?:Peer Connection Initiated with|link remote:)\s*\[AF_INET6?\]([0-9A-Fa-f.:]+?):(\d+)")
+
+
+class VpnError(RuntimeError):
+    pass
+
+
+@dataclass
+class VpnSpec:
+    profile_id: str
+    name: str
+    kind: str
+    config: str
+    username: str | None = None
+    password: str | None = None
+    summary: dict = field(default_factory=dict)
+
+    @property
+    def interface(self) -> str:
+        return INTERFACES[self.kind]
+
+    @property
+    def label(self) -> str:
+        return CLIENT_LABEL[self.kind]
+
+    @property
+    def uses_credentials(self) -> bool:
+        has = bool(self.username and self.password)
+        return has and bool(self.summary.get("needs_credentials", has))
+
+    def secrets(self) -> list[str]:
+        out = [x for x in (self.username, self.password) if x and len(x) >= 3]
+        for line in self.config.splitlines():
+            key, _, value = line.partition("=")
+            if key.strip().lower() in ("privatekey", "presharedkey") and value.strip():
+                out.append(value.strip())
+        return out
+
+
+def redact(text: str, secrets: list[str]) -> str:
+    out = _PEM.sub("[redacted]", text or "")
+    for secret in sorted({s for s in secrets if s}, key=len, reverse=True):
+        out = out.replace(secret, "[redacted]")
+    return _LONG_B64.sub("[redacted]", out)
+
+
+def last_useful_line(log: str, secrets: list[str]) -> str:
+    lines = []
+    for raw in (log or "").splitlines():
+        line = _TS_PREFIX.sub("", raw.strip()).strip()
+        if not line or line.startswith(("EXIT=", "@@", "ADDR ", "HS ", "NOW ", "ALIVE")):
+            continue
+        if line.startswith("[#]"):
+            continue
+        lines.append(line)
+    useful = [ln for ln in lines if not any(n in ln.lower() for n in _NOISE)]
+    pick = next((ln for ln in reversed(useful) if any(h in ln.lower() for h in _ERROR_HINTS)), None)
+    if pick is None and useful:
+        pick = useful[-1]
+    if pick is None and lines:
+        pick = lines[-1]
+    return redact(pick or "", secrets)[:300]
+
+
+def _shq(s: str) -> str:
+    return "'" + s.replace("'", "'\\''") + "'"
+
+
+def parse_routes(output: str) -> list[dict[str, str]]:
+    routes = []
+    for raw in (output or "").splitlines():
+        parts = raw.split()
+        if not parts or parts[0] in ("local", "broadcast", "multicast", "anycast", "unreachable",
+                                     "blackhole", "prohibit", "throw"):
+            continue
+        dst = parts[0]
+        if dst == "default":
+            dst = "0.0.0.0/0"
+        try:
+            net = ipaddress.ip_network(dst if "/" in dst else f"{dst}/32", strict=False)
+        except ValueError:
+            continue
+        if net.version != 4:
+            continue
+        table = "main"
+        if "table" in parts:
+            idx = parts.index("table")
+            if idx + 1 < len(parts):
+                table = parts[idx + 1]
+        if table in ("local",):
+            continue
+        routes.append({"dst": str(net), "table": table})
+    seen = set()
+    out = []
+    for r in routes:
+        key = (r["dst"], r["table"])
+        if key not in seen:
+            seen.add(key)
+            out.append(r)
+    return out
+
+
+def parse_addr(output: str) -> str | None:
+    m = re.search(r"\binet\s+(\d+\.\d+\.\d+\.\d+)/\d+", output or "")
+    if m:
+        return m.group(1)
+    m = re.search(r"^ADDR\s+(\d+\.\d+\.\d+\.\d+)/\d+", output or "", re.M)
+    return m.group(1) if m else None
+
+
+def wireguard_ipv4_only(config: str) -> str:
+    out = []
+    for line in config.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip().lower() in ("address", "allowedips"):
+            kept = []
+            for part in (p.strip() for p in value.split(",")):
+                if not part:
+                    continue
+                try:
+                    if ipaddress.ip_interface(part).version == 4:
+                        kept.append(part)
+                except ValueError:
+                    kept.append(part)
+            if not kept:
+                continue
+            line = f"{key.strip()} = {', '.join(kept)}"
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
+def wireguard_peers_without_keepalive(config: str) -> list[str]:
+    peers: list[dict[str, str]] = []
+    current: dict[str, str] | None = None
+    for line in config.splitlines():
+        s = line.strip()
+        if s.lower() == "[peer]":
+            current = {}
+            peers.append(current)
+            continue
+        if s.startswith("["):
+            current = None
+            continue
+        if current is not None and "=" in s:
+            k, v = (x.strip() for x in s.split("=", 1))
+            current[k.lower()] = v
+    return [p["publickey"] for p in peers if "publickey" in p
+            and p.get("persistentkeepalive", "off").lower() in ("off", "0")]
+
+
+Sleep = Callable[[float], Awaitable[Any]]
+
+
+class VpnTunnel:
+    def __init__(self, backend, spec: VpnSpec, *, connect_timeout: float = 45.0, poll: float = 1.0,
+                 sleep: Sleep | None = None, clock: Callable[[], float] | None = None) -> None:
+        self.backend = backend
+        self.spec = spec
+        self.connect_timeout = connect_timeout
+        self.poll = poll
+        self._sleep = sleep or asyncio.sleep
+        self._clock = clock or time.monotonic
+        self.interface = spec.interface
+        self.status = "disconnected"
+        self.tunnel_ip: str | None = None
+        self.routes: list[str] = []
+        self.endpoint_ip: str | None = None
+        self.error: str | None = None
+        self.notes: list[str] = []
+        self.output = ""
+        self._gateway: tuple[str, str] | None = None
+        self._ipv6 = True
+        self._killswitch: list[dict[str, str]] = []
+
+    @property
+    def secrets(self) -> list[str]:
+        return self.spec.secrets()
+
+    async def _sh(self, script: str) -> tuple[int, str]:
+        res = await self.backend.run(script)
+        return int(getattr(res, "exit_code", 0) or 0), str(getattr(res, "output", "") or "")
+
+    def state(self) -> dict[str, Any]:
+        from ..repositories import ids
+        return {"status": self.status, "profile_id": self.spec.profile_id, "kind": self.spec.kind,
+                "interface": self.interface, "tunnel_ip": self.tunnel_ip, "routes": list(self.routes),
+                "error": self.error, "updated_at": ids.now_iso()}
+
+    def _fail(self, message: str) -> VpnError:
+        self.status = "failed"
+        self.error = redact(message, self.secrets)
+        return VpnError(self.error)
+
+    async def preflight(self) -> None:
+        binary = "openvpn" if self.spec.kind == OPENVPN else "wg-quick"
+        extra = "" if self.spec.kind == OPENVPN else "command -v wg >/dev/null 2>&1 || echo NO_CLIENT; "
+        script = (
+            f"command -v {binary} >/dev/null 2>&1 || echo NO_CLIENT; {extra}"
+            "if [ -c /dev/net/tun ]; then "
+            "ip tuntap add dev rcprobe0 mode tun >/dev/null 2>&1 "
+            "&& ip tuntap del dev rcprobe0 mode tun >/dev/null 2>&1 || echo NO_NET_ADMIN; "
+            "else echo NO_TUN; fi; "
+            "ip -4 route show default 2>/dev/null | head -n 1 | sed 's/^/GW /'; "
+            "echo \"V6 $(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null || echo 1)\"; "
+            "echo PREFLIGHT_DONE"
+        )
+        _, out = await self._sh(script)
+        if "PREFLIGHT_DONE" not in out:
+            raise self._fail("Could not run the VPN preflight inside the Kali container: "
+                             + (last_useful_line(out, self.secrets) or "no output"))
+        if "NO_CLIENT" in out:
+            raise self._fail(f"The Kali image for this session does not include the {self.spec.label} "
+                             f"client. {IMAGE_HINT}")
+        if "NO_TUN" in out:
+            raise self._fail("The session container has no /dev/net/tun, so the tunnel cannot start. The "
+                             "execution host must provide the tun device (on Linux: modprobe tun).")
+        if "NO_NET_ADMIN" in out:
+            raise self._fail("The session container may not create network interfaces (NET_ADMIN was not "
+                             "granted), so the tunnel cannot start.")
+        for line in out.splitlines():
+            if line.startswith("GW "):
+                parts = line[3:].split()
+                gw = parts[parts.index("via") + 1] if "via" in parts else None
+                dev = parts[parts.index("dev") + 1] if "dev" in parts else None
+                if gw and dev:
+                    self._gateway = (gw, dev)
+            elif line.startswith("V6 "):
+                self._ipv6 = line[3:].strip() == "0"
+
+    async def connect(self) -> None:
+        self.status = "connecting"
+        self.error = None
+        await self.preflight()
+        await self._write_files()
+        if self.spec.kind == OPENVPN:
+            await self._connect_openvpn()
+        else:
+            await self._connect_wireguard()
+        await self._read_facts()
+        await self._apply_killswitch()
+        await self._sh(f"rm -f {VPN_DIR}/client.ovpn {VPN_DIR}/auth {self._wg_conf()}")
+        self.status = "connected"
+
+    async def _write_files(self) -> None:
+        await self._sh(f"mkdir -p {VPN_DIR} && chmod 700 {VPN_DIR}")
+        if self.spec.kind == OPENVPN:
+            await self.backend.write_secret(f"{VPN_DIR}/client.ovpn", self.spec.config.encode())
+            if self.spec.uses_credentials:
+                creds = f"{self.spec.username}\n{self.spec.password}\n".encode()
+                await self.backend.write_secret(f"{VPN_DIR}/auth", creds)
+        else:
+            config = self.spec.config if self._ipv6 else wireguard_ipv4_only(self.spec.config)
+            if not self._ipv6 and config != self.spec.config:
+                self.notes.append("IPv6 is off in the container, so the IPv6 parts of the config were skipped.")
+            await self.backend.write_secret(f"{VPN_DIR}/{self.interface}.conf", config.encode())
+
+    def _openvpn_command(self) -> str:
+        auth = f"--auth-user-pass {VPN_DIR}/auth " if self.spec.uses_credentials else ""
+        return (f"openvpn --config {VPN_DIR}/client.ovpn --dev {self.interface} --dev-type tun "
+                f"--script-security 1 {auth}--auth-retry none --connect-retry-max 2 "
+                f"--daemon rcvpn --log {VPN_DIR}/openvpn.log --writepid {VPN_DIR}/openvpn.pid")
+
+    async def _connect_openvpn(self) -> None:
+        script = (
+            f"{self._stop_openvpn_script()} rm -f {VPN_DIR}/openvpn.log {VPN_DIR}/openvpn.pid; "
+            f"{self._openvpn_command()} 2>&1; echo EXIT=$?"
+        )
+        _, out = await self._sh(script)
+        self.output = out
+        m = re.search(r"EXIT=(\d+)", out)
+        if not m or m.group(1) != "0":
+            raise self._fail("The OpenVPN client did not start: "
+                             + (last_useful_line(out, self.secrets) or "no output"))
+        deadline = self._clock() + self.connect_timeout
+        status = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null; echo @@PID; "
+                  f"p=$(cat {VPN_DIR}/openvpn.pid 2>/dev/null); "
+                  "[ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo ALIVE; "
+                  f"echo @@LOG; tail -n 80 {VPN_DIR}/openvpn.log 2>/dev/null")
+        polls = 0
+        while True:
+            _, out = await self._sh(status)
+            polls += 1
+            log = out.split("@@LOG", 1)[1] if "@@LOG" in out else ""
+            self.output = log
+            if "AUTH_FAILED" in log:
+                await self._sh(self._stop_openvpn_script())
+                raise self._fail("The VPN server rejected the username or password (AUTH_FAILED).")
+            if "Initialization Sequence Completed" in log and parse_addr(out):
+                for m in _ENDPOINT_LOG.finditer(log):
+                    self.endpoint_ip = m.group(1)
+                return
+            alive = "ALIVE" in out.split("@@LOG", 1)[0]
+            if not alive and polls > 1:
+                raise self._fail("The OpenVPN client exited before the tunnel came up. Last client log line: "
+                                 + (last_useful_line(log, self.secrets) or "none"))
+            if self._clock() >= deadline:
+                await self._sh(self._stop_openvpn_script())
+                raise self._fail(f"The tunnel did not come up within {int(self.connect_timeout)} seconds. "
+                                 "Last client log line: " + (last_useful_line(log, self.secrets) or "none"))
+            await self._sleep(self.poll)
+
+    def _stop_openvpn_script(self) -> str:
+        return (f"p=$(cat {VPN_DIR}/openvpn.pid 2>/dev/null); [ -n \"$p\" ] && kill \"$p\" 2>/dev/null; "
+                "pkill -x openvpn 2>/dev/null; "
+                "for i in $(seq 1 25); do pgrep -x openvpn >/dev/null 2>&1 || break; sleep 0.2; done; "
+                "pkill -9 -x openvpn 2>/dev/null; "
+                f"ip link del {self.interface} 2>/dev/null; true;")
+
+    def _wg_conf(self) -> str:
+        return f"{VPN_DIR}/{self.interface}.conf"
+
+    async def _connect_wireguard(self) -> None:
+        conf = self._wg_conf()
+        script = (f"wg-quick down {conf} >/dev/null 2>&1; ip link del {self.interface} 2>/dev/null; "
+                  f"wg-quick up {conf} > {VPN_DIR}/wg.log 2>&1; echo EXIT=$?; cat {VPN_DIR}/wg.log")
+        _, out = await self._sh(script)
+        self.output = out
+        m = re.search(r"EXIT=(\d+)", out)
+        if not m or m.group(1) != "0":
+            raise self._fail("wg-quick could not bring up the WireGuard interface: "
+                             + (last_useful_line(out, self.secrets) or "no output"))
+        for pub in wireguard_peers_without_keepalive(self.spec.config):
+            await self._sh(f"wg set {self.interface} peer {_shq(pub)} persistent-keepalive {DEFAULT_KEEPALIVE}")
+        await self._apply_dns()
+        deadline = self._clock() + self.connect_timeout
+        while True:
+            _, out = await self._sh(f"wg show {self.interface} latest-handshakes 2>/dev/null")
+            if any(int(p[-1]) > 0 for p in (ln.split() for ln in out.splitlines()) if p and p[-1].isdigit()):
+                _, eps = await self._sh(f"wg show {self.interface} endpoints 2>/dev/null")
+                m = re.search(r"\s\[?([0-9A-Fa-f.:]+?)\]?:(\d+)\s*$", eps.splitlines()[0] if eps.strip() else "")
+                if m:
+                    self.endpoint_ip = m.group(1)
+                return
+            if self._clock() >= deadline:
+                host = self.spec.summary.get("remote_host") or "the endpoint"
+                port = self.spec.summary.get("remote_port")
+                where = f"{host}:{port}" if port else host
+                await self._sh(f"wg-quick down {conf} >/dev/null 2>&1; ip link del {self.interface} 2>/dev/null")
+                raise self._fail(f"WireGuard did not complete a handshake with {where} within "
+                                 f"{int(self.connect_timeout)} seconds. Check the endpoint address, the keys, "
+                                 "and that the UDP port is reachable from the execution host.")
+            await self._sleep(self.poll)
+
+    async def _apply_dns(self) -> None:
+        dns = [d for d in (self.spec.summary.get("dns") or []) if isinstance(d, str)]
+        if not dns:
+            return
+        servers = [d for d in dns if _is_ip(d) and (self._ipv6 or ":" not in d)]
+        search = [d for d in dns if not _is_ip(d)]
+        lines = [f"nameserver {d}" for d in servers]
+        if search:
+            lines.append("search " + " ".join(search))
+        body = "\\n".join(lines)
+        await self._sh(f"[ -f {VPN_DIR}/resolv.conf.orig ] || cp /etc/resolv.conf {VPN_DIR}/resolv.conf.orig "
+                       f"2>/dev/null; printf '{body}\\n' > /etc/resolv.conf")
+
+    async def _read_facts(self) -> None:
+        _, out = await self._sh(f"ip -4 -o addr show dev {self.interface} 2>/dev/null; echo @@ROUTES; "
+                                f"ip -4 route show table all dev {self.interface} 2>/dev/null")
+        head, _, tail = out.partition("@@ROUTES")
+        self.tunnel_ip = parse_addr(head)
+        if not self.tunnel_ip:
+            raise self._fail(f"The {self.spec.label} client reported success, but {self.interface} has no "
+                             "IPv4 address.")
+        self._killswitch = parse_routes(tail)
+        self.routes = [r["dst"] for r in self._killswitch]
+
+    async def _apply_killswitch(self) -> None:
+        cmds = []
+        if self.endpoint_ip and self._gateway and _is_ip(self.endpoint_ip) and ":" not in self.endpoint_ip:
+            gw, dev = self._gateway
+            cmds.append(f"ip route replace {self.endpoint_ip}/32 via {gw} dev {dev} metric {PIN_METRIC}")
+        for r in self._killswitch:
+            dst = "default" if r["dst"] == "0.0.0.0/0" else r["dst"]
+            table = "" if r["table"] == "main" else f" table {r['table']}"
+            cmds.append(f"ip route replace unreachable {dst} metric {KILL_METRIC}{table}")
+        if cmds:
+            await self._sh("; ".join(f"{c} 2>/dev/null" for c in cmds) + "; true")
+
+    async def healthy(self) -> tuple[bool, str]:
+        if self.spec.kind == OPENVPN:
+            script = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null | awk '{{print \"ADDR \" $4}}'; "
+                      f"p=$(cat {VPN_DIR}/openvpn.pid 2>/dev/null); "
+                      "[ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo ALIVE; true")
+        else:
+            script = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null | awk '{{print \"ADDR \" $4}}'; "
+                      f"wg show {self.interface} latest-handshakes 2>/dev/null | awk '{{print \"HS \" $2}}'; "
+                      "echo \"NOW $(date +%s)\"")
+        _, out = await self._sh(script)
+        if not re.search(r"^ADDR\s+\d", out, re.M):
+            return False, f"{self.interface} is gone"
+        if self.spec.kind == OPENVPN:
+            if "ALIVE" not in out:
+                return False, "the OpenVPN client stopped"
+            return True, ""
+        now = re.search(r"^NOW\s+(\d+)", out, re.M)
+        stamps = [int(x) for x in re.findall(r"^HS\s+(\d+)", out, re.M)]
+        latest = max(stamps) if stamps else 0
+        if now and latest and int(now.group(1)) - latest > STALE_HANDSHAKE_SEC:
+            return False, f"no WireGuard handshake for {int(now.group(1)) - latest} seconds"
+        if not latest:
+            return False, "WireGuard has no handshake with the server"
+        return True, ""
+
+    async def stop(self) -> None:
+        if self.spec.kind == OPENVPN:
+            await self._sh(self._stop_openvpn_script())
+        else:
+            await self._sh(f"wg-quick down {self._wg_conf()} >/dev/null 2>&1; "
+                           f"ip link del {self.interface} 2>/dev/null; true")
+
+    async def reconnect(self) -> None:
+        await self.stop()
+        await self.connect()
+
+    async def disconnect(self) -> None:
+        try:
+            await self.stop()
+        finally:
+            await self._sh(f"[ -f {VPN_DIR}/resolv.conf.orig ] && cat {VPN_DIR}/resolv.conf.orig > /etc/resolv.conf; "
+                           f"rm -rf {VPN_DIR}; true")
+            self.status = "disconnected"
+
+
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+        return True
+    except ValueError:
+        return False
+
+
+async def test_profile(spec: VpnSpec, *, image: str, server=None, server_secret: str | None = None,
+                       timeout: float = 45.0) -> dict[str, Any]:
+    from ..config import settings
+    from ..schemas import ExecutionSettings
+    from .execution import build_backend
+
+    if settings.run_mode != "live":
+        return {"ok": False, "status": "failed", "output": "",
+                "error": "Live execution is off (run mode sim), so no tunnel was started."}
+    name = f"redcell-vpntest-{uuid.uuid4().hex[:10]}"
+    backend = build_backend(ExecutionSettings(docker_image=image), server=server, server_secret=server_secret,
+                            name=name, vpn=spec.kind)
+    tunnel = VpnTunnel(backend, spec, connect_timeout=timeout)
+    started = False
+    try:
+        try:
+            await backend.start()
+            started = True
+        except Exception as exc:
+            return {"ok": False, "status": "failed", "output": "",
+                    "error": redact(f"The test container could not start: {exc}", spec.secrets())[:400]}
+        try:
+            await tunnel.connect()
+        except VpnError as exc:
+            return {"ok": False, "status": "failed", "error": str(exc),
+                    "output": _tail(tunnel.output, spec.secrets())}
+        lines = [f"{spec.label} connected on {tunnel.interface}", f"tunnel address {tunnel.tunnel_ip}"]
+        if tunnel.routes:
+            lines.append("routes " + ", ".join(tunnel.routes))
+        lines.extend(tunnel.notes)
+        return {"ok": True, "status": "connected", "interface": tunnel.interface,
+                "tunnel_ip": tunnel.tunnel_ip, "routes": tunnel.routes, "output": "\n".join(lines)}
+    finally:
+        if started:
+            try:
+                await tunnel.disconnect()
+            except Exception:
+                pass
+        try:
+            await backend.destroy()
+        except Exception:
+            pass
+
+
+def _tail(text: str, secrets: list[str], lines: int = 20) -> str:
+    body = [ln for ln in (text or "").splitlines() if ln.strip() and not ln.startswith(("EXIT=", "@@"))]
+    return redact("\n".join(body[-lines:]), secrets)[:3000]

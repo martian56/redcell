@@ -266,6 +266,9 @@ class ExecutorMixin:
         constraints = self._engagement_constraints("executor")
         if constraints:
             messages.append({"role": "system", "content": constraints})
+        vpn_note = self._vpn_note() if hasattr(self, "_vpn_note") else None
+        if vpn_note:
+            messages.append({"role": "system", "content": vpn_note})
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
             "(do not wait for the final report). Then call report with a concise summary. Start.")})

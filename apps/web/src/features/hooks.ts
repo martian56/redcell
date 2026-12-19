@@ -537,6 +537,101 @@ export function useRemoveProxy() {
   });
 }
 
+export function useVpnProfiles() {
+  const api = useApi();
+  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list() });
+}
+
+export function useVpnProfile(id: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['vpn-profile', id],
+    queryFn: () => api.vpn.get(id as string),
+    enabled: !!id,
+  });
+}
+
+export function useCreateVpnProfile() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: Parameters<typeof api.vpn.create>[0]) => api.vpn.create(input),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['vpn-profiles'] }),
+  });
+}
+
+export function useUpdateVpnProfile() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.vpn.update>[1] }) =>
+      api.vpn.update(id, input),
+    onSuccess: (_r, { id }) => {
+      void qc.invalidateQueries({ queryKey: ['vpn-profiles'] });
+      void qc.invalidateQueries({ queryKey: ['vpn-profile', id] });
+    },
+  });
+}
+
+export function useTestVpnProfile() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, serverId }: { id: string; serverId?: string }) => api.vpn.test(id, serverId),
+    onSuccess: (_r, { id }) => {
+      void qc.invalidateQueries({ queryKey: ['vpn-profiles'] });
+      void qc.invalidateQueries({ queryKey: ['vpn-profile', id] });
+    },
+  });
+}
+
+export function useRemoveVpnProfile() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.vpn.remove(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['vpn-profiles'] }),
+  });
+}
+
+export function useSessionVpnWatch(id: string | null, live: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['session', id],
+    queryFn: () => api.sessions.get(id as string),
+    enabled: !!id,
+    refetchInterval: (query) => {
+      const state = query.state.data?.vpnState;
+      return live || state?.kept || state?.status === 'connecting' || state?.status === 'reconnecting'
+        ? 5_000
+        : 20_000;
+    },
+  });
+}
+
+export function useDisconnectVpn() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => api.vpn.disconnect(sessionId),
+    onSuccess: (session, sessionId) => {
+      qc.setQueryData(['session', sessionId], session);
+      void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+    },
+  });
+}
+
+export function useReconnectVpn() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => api.vpn.reconnect(sessionId),
+    onSuccess: (session, sessionId) => {
+      qc.setQueryData(['session', sessionId], session);
+    },
+  });
+}
+
 export function useReports(sessionId: string | null) {
   const api = useApi();
   return useQuery({

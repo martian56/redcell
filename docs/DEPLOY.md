@@ -130,6 +130,30 @@ REDCELL can catch a reverse shell from a compromised target in two ways.
 
 The direct path is opt-in on purpose: the default stack publishes only 80 and 443, and Docker's published ports bypass host firewalls such as `ufw`, so the range is exposed only when you add the override file. If you are behind Cloudflare, prefer the ngrok path; opening a callback range on the origin widens what is reachable past the proxy.
 
+## Lab VPNs (HackTheBox, TryHackMe)
+
+CTF platforms such as HackTheBox and TryHackMe put their machines on a private network that you reach over a VPN. REDCELL connects that VPN inside the session's own Kali container, so only that session's traffic uses it and the host network is left alone.
+
+1. Download the connection file from the platform: on HackTheBox, the `.ovpn` file from the Connect to HTB menu; on TryHackMe, the `.ovpn` file from the Access page. WireGuard `.conf` files work the same way.
+2. In REDCELL, open **VPN** under Infrastructure, choose **Add VPN**, and upload the file or paste its text. Add a username and password only if the file asks for them (it has an `auth-user-pass` line); HackTheBox and TryHackMe files use certificates and need none.
+3. Open the profile and press **Test connection**. REDCELL starts a short lived Kali container, brings the tunnel up, and shows the tunnel address and the routes the platform pushed.
+4. On **New session**, pick the profile under **VPN**. A session uses a VPN or an egress proxy, never both, so picking one turns the other off.
+
+When a run starts, the tunnel comes up before any tool runs. If it cannot connect, the run stops and the chat says why, with the client's last log line. The session header shows the VPN state and the tunnel address, and has a **Reconnect** button.
+
+How it behaves:
+
+- **Routes.** Only what the VPN config routes goes through the tunnel. Lab files push the lab ranges, so the agent reaches the targets through the VPN and everything else as before. Model calls run in the worker, not in the container, so they never use the lab VPN.
+- **Reverse shells.** Listeners for a VPN session run inside the container, and the callback address handed to payloads is the tunnel address, so shells from lab machines come straight back through the VPN without ngrok or open ports.
+- **Drops.** REDCELL checks the tunnel every 15 seconds. If it drops, tool commands wait while it reconnects, and traffic for the VPN's ranges is blocked rather than sent out the normal route. If it cannot reconnect, the chat says so and commands stay blocked until you press Reconnect or stop the run.
+- **After the run.** When the run ends with no shell or listener open on the tunnel, the container and the tunnel are closed, so a platform that allows one connection at a time is free again. When a caught shell or a listener is still open, the container and the tunnel stay up with the same checks, so you can keep working in the shell from Terminals, and the next run or Resume reuses them. They close when the last shell or listener closes, when you press **Disconnect** next to the VPN status, or when the session is archived or deleted. The operator terminal of a VPN session opens inside that container while the tunnel is up, so it reaches the lab too.
+- **What is removed from the file.** Scripts never run: `up`, `down`, `route-up` and the other hook directives, and WireGuard `PreUp`, `PostUp`, `PreDown` and `PostDown`, are removed when the file is saved, and the profile page lists what was removed. Files that load plugins or engines, include other files, or point at certificates outside the file are refused; embed the certificates inline, the way platform downloads already do.
+- **Secrets.** The config, private keys and password are encrypted at rest with the same key as provider keys and are never shown again. They are written only inside the session container, with 0600 permissions, and deleted as soon as the tunnel is up.
+- **Remote servers.** A session on a remote execution server runs its VPN in the Kali container on that server. The server needs a tun device (`/dev/net/tun`); **Test** on the Servers page reports whether it has one, and the New session page warns when the chosen server does not.
+- **Container access.** A VPN session's container gets the `NET_ADMIN` capability and `/dev/net/tun`, and its own network namespace instead of the host network, so the tunnel cannot change the host's routes. `NET_ADMIN` lets code in that container change its own interfaces and routes, which is what a VPN client needs; sessions without a VPN do not get it.
+- **Mobile sessions** cannot use a VPN.
+- The Kali image includes OpenVPN, WireGuard tools and wireguard-go from version 1.3.0. On an older image the run stops with a message asking you to update it.
+
 ## Dynamic mobile device host
 
 A mobile session can run the app *live* (install it, drive it, instrument it with Frida) instead of only reviewing it statically. This needs an Android device, which REDCELL provides with [redroid](https://github.com/remote-android/redroid-doc) (Android in a container). redroid needs a **Linux host with the `binder` kernel module** - it cannot run on macOS or Windows.

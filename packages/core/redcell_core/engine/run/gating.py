@@ -72,6 +72,9 @@ class GatingMixin:
         """Hosts of this run's open listeners. A payload has to name its own
         callback address, so those hosts are not scope violations."""
         hosts = set()
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        if vpn_host:
+            hosts.add(vpn_host.lower())
         for entry in getattr(self, "_listener_callbacks", {}).values():
             host = str(entry.get("callback", "")).rsplit(":", 1)[0].strip("[]").lower()
             if host:

@@ -15,11 +15,47 @@ from ..schemas import ExecutionSettings
 _PROMPT = "\x1b[38;5;43moperator@kali\x1b[0m:~$ "
 
 
-async def _make_backend():
+async def _vpn_session_backend(shell_id: str | None, exec_cfg: ExecutionSettings):
+    if not shell_id or settings.run_mode != "live":
+        return None
+    from ..repositories import servers as servers_repo
+    from ..repositories import session_servers as session_servers_repo
+    from ..repositories import sessions as sessions_repo
+    from .execution import build_backend
+
+    async with session_scope() as s:
+        shell = await shells_repo.get(s, shell_id)
+        session = await sessions_repo.get(s, shell.session_id) if shell else None
+        state = (session.vpn_state or {}) if session else {}
+        if session is None or not session.vpn_profile_id or state.get("status") not in ("connected", "reconnecting"):
+            return None
+        attached = await session_servers_repo.list_for_session(s, session.id)
+        server_id = next((a.server_id for a in attached if a.role == "execution"), None) or session.server_id
+        server = await servers_repo.get(s, server_id) if server_id else None
+        secret = await servers_repo.get_secret(s, server_id) if server is not None else None
+        name = f"redcell-exec-{session.id[:12]}"
+        kind = state.get("kind")
+    backend = build_backend(exec_cfg, server=server, server_secret=secret, name=name, vpn=kind)
+    try:
+        probe = await backend.run("echo rc-vpn-shell")
+    except Exception:
+        return None
+    if "rc-vpn-shell" not in (probe.output or ""):
+        if server is not None:
+            await backend.close()
+        return None
+    return backend
+
+
+async def _make_backend(shell_id: str | None = None):
     async with session_scope() as s:
         cfg = await settings_repo.get(s)
     exec_cfg = ExecutionSettings(**cfg.execution) if cfg.execution else ExecutionSettings()
     from .execution import LocalDockerBackend, SimBackend, SSHBackend
+
+    vpn_backend = await _vpn_session_backend(shell_id, exec_cfg)
+    if vpn_backend is not None:
+        return vpn_backend
 
     if settings.run_mode == "live" and exec_cfg.backend == "local-docker":
         b = LocalDockerBackend(exec_cfg.docker_image, name="redcell-opsh")
@@ -34,9 +70,10 @@ async def _make_backend():
 
 
 async def run_operator_shell(bus: Bus, shell_id: str) -> None:
-    backend = await _make_backend()
+    backend = await _make_backend(shell_id)
+    where = "session VPN container" if getattr(backend, "vpn", None) else backend.kind
     await bus.publish(shell_channel(shell_id),
-                      f"\x1b[38;5;43m# {backend.kind} terminal ready\x1b[0m\r\n{_PROMPT}")
+                      f"\x1b[38;5;43m# {where} terminal ready\x1b[0m\r\n{_PROMPT}")
     buf = ""
     async for chunk in bus.subscribe(shell_input_channel(shell_id)):
         echo = ""

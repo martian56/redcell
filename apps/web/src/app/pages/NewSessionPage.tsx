@@ -6,6 +6,7 @@ import {
   useCreateSession,
   useProxies,
   useServers,
+  useVpnProfiles,
 } from '@/features/hooks';
 import { useApi } from '@/lib/api';
 import { Markdown } from '@/components/ui/Markdown';
@@ -13,8 +14,9 @@ import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
-import type { InterceptionMode, NoiseProfile, SessionKind } from '@redcell/api-client';
+import type { InterceptionMode, NoiseProfile, Server, SessionKind } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
+import { errorDetail } from '@/lib/errors';
 
 type Msg = { id: string; role: 'operator' | 'assistant'; text: string };
 type Draft = {
@@ -28,6 +30,7 @@ type Draft = {
   source: string;
   serverId: string;
   proxyId: string;
+  vpnProfileId: string;
   provider: string;
   model: string;
   noiseProfile: NoiseProfile;
@@ -46,6 +49,7 @@ export function NewSessionPage() {
   const create = useCreateSession();
   const { data: servers } = useServers();
   const { data: proxies } = useProxies();
+  const { data: vpnProfiles } = useVpnProfiles();
   const { data: models } = useAvailableModels();
 
   const [draft, setDraft] = useState<Draft>({
@@ -59,6 +63,7 @@ export function NewSessionPage() {
     source: '',
     serverId: '',
     proxyId: '',
+    vpnProfileId: '',
     provider: '',
     model: '',
     noiseProfile: 'balanced',
@@ -150,7 +155,9 @@ export function NewSessionPage() {
 
   const onCreate = async () => {
     if (!canCreate) return;
-    const created = await create.mutateAsync({
+    let created;
+    try {
+      created = await create.mutateAsync({
       name: draft.name.trim(),
       client: draft.client.trim() || 'Unknown',
       kind: draft.kind,
@@ -161,12 +168,17 @@ export function NewSessionPage() {
       brief: draft.brief.trim() || undefined,
       serverId: draft.serverId || undefined,
       proxyId: draft.proxyId || undefined,
+      vpnProfileId: !isMobile && draft.vpnProfileId ? draft.vpnProfileId : undefined,
       provider: draft.provider || undefined,
       model: draft.model || undefined,
       noiseProfile: draft.noiseProfile,
       interceptionMode: draft.interceptionMode,
       servers: draft.extraServers.length ? draft.extraServers : undefined,
-    });
+      });
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not create the session', 'error');
+      return;
+    }
     for (const f of files) {
       const fd = new FormData();
       fd.append('file', f);
@@ -251,7 +263,7 @@ export function NewSessionPage() {
                   <button type="button" className={draft.kind === 'code' ? 'on' : ''} onClick={() => patch({ kind: 'code' })}>
                     Code
                   </button>
-                  <button type="button" className={draft.kind === 'mobile' ? 'on' : ''} onClick={() => patch({ kind: 'mobile' })}>
+                  <button type="button" className={draft.kind === 'mobile' ? 'on' : ''} onClick={() => patch({ kind: 'mobile', vpnProfileId: '' })}>
                     Mobile
                   </button>
                 </div>
@@ -287,32 +299,54 @@ export function NewSessionPage() {
               </>
             )}
 
+            <div className="field">
+              <span className="label">Execution server</span>
+              <Select
+                value={draft.serverId}
+                onChange={(v) => patch({ serverId: v })}
+                options={[
+                  { value: '', label: 'Local (this host)' },
+                  ...(servers ?? []).map((s) => ({ value: s.id, label: s.name })),
+                ]}
+              />
+            </div>
             <div className="grid2">
-              <label className="field">
-                <span className="label">Execution server</span>
-                <Select
-                  value={draft.serverId}
-                  onChange={(v) => patch({ serverId: v })}
-                  options={[
-                    { value: '', label: 'Local (this host)' },
-                    ...(servers ?? []).map((s) => ({ value: s.id, label: s.name })),
-                  ]}
-                />
-              </label>
-              <label className="field">
+              <div className="field">
                 <span className="label">
                   Egress proxy <span className="opt">(optional)</span>
                 </span>
                 <Select
                   value={draft.proxyId}
-                  onChange={(v) => patch({ proxyId: v })}
+                  disabled={!!draft.vpnProfileId}
+                  onChange={(v) => patch({ proxyId: v, vpnProfileId: v ? '' : draft.vpnProfileId })}
                   options={[
                     { value: '', label: 'Direct (no proxy)' },
                     ...(proxies ?? []).map((p) => ({ value: p.id, label: p.label })),
                   ]}
                 />
-              </label>
+              </div>
+              <div className="field">
+                <span className="label">
+                  VPN <span className="opt">(optional)</span>
+                </span>
+                <Select
+                  value={draft.vpnProfileId}
+                  disabled={!!draft.proxyId || isMobile}
+                  onChange={(v) => patch({ vpnProfileId: v, proxyId: v ? '' : draft.proxyId })}
+                  options={[
+                    { value: '', label: 'No VPN' },
+                    ...(vpnProfiles ?? []).map((v) => ({ value: v.id, label: v.name })),
+                  ]}
+                />
+              </div>
             </div>
+            <EgressNote
+              proxyId={draft.proxyId}
+              vpnProfileId={draft.vpnProfileId}
+              mobile={isMobile}
+              server={(servers ?? []).find((s) => s.id === draft.serverId)}
+              local={!draft.serverId}
+            />
 
             <div className="field">
               <span className="label">
@@ -464,6 +498,47 @@ export function NewSessionPage() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function EgressNote({
+  proxyId,
+  vpnProfileId,
+  mobile,
+  server,
+  local,
+}: {
+  proxyId: string;
+  vpnProfileId: string;
+  mobile: boolean;
+  server?: Server;
+  local: boolean;
+}) {
+  const { data: caps } = useCapabilities();
+  const notes: { text: string; warn?: boolean }[] = [];
+  if (mobile) notes.push({ text: 'A VPN is not available for mobile sessions.' });
+  else if (vpnProfileId) {
+    notes.push({ text: "The VPN carries this session's traffic, so the egress proxy is off. Set VPN to No VPN to pick a proxy." });
+    const localVpn = caps?.features?.vpn_client;
+    if (local && caps?.host?.dockerReachable && localVpn && !localVpn.available) {
+      notes.push({ text: `This host cannot run the VPN: ${localVpn.reason}.`, warn: true });
+    } else if (server && server.vpnReady === false) {
+      notes.push({ text: `${server.name} has no tun device, so the VPN cannot start there.`, warn: true });
+    } else if (server && server.vpnReady == null) {
+      notes.push({ text: `Test ${server.name} on the Servers page to check that it can run a VPN.` });
+    }
+  } else if (proxyId) {
+    notes.push({ text: 'The egress proxy carries this session\'s traffic, so the VPN is off. Set the proxy to Direct to pick a VPN.' });
+  }
+  if (!notes.length) return null;
+  return (
+    <div className="-mt-1 mb-1 grid gap-0.5">
+      {notes.map((n) => (
+        <p key={n.text} className={`text-[11px] ${n.warn ? 'text-crit' : 'text-faint'}`}>
+          {n.text}
+        </p>
+      ))}
     </div>
   );
 }

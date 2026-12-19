@@ -33,6 +33,7 @@ from .settings import AppSettings  # noqa: E402
 from .shell import Shell  # noqa: E402
 from .skill import SkillRecord  # noqa: E402
 from .user import User  # noqa: E402
+from .vpn_profile import VpnProfile  # noqa: E402
 
 __all__ = [
     "Base", "User", "Provider", "AppSettings", "Session", "Run", "Agent",
@@ -40,5 +41,5 @@ __all__ = [
     "ChatMessage", "CoverageEntry", "Event", "Server", "Proxy", "File", "Report",
     "ProviderCredential", "Notification", "Secret", "SessionServer", "IntelEntity",
     "IntelRelation", "InterceptionRule", "InterceptionEvent",
-    "EngagementMemory", "KnowledgeEntry", "Decision", "SkillRecord",
+    "EngagementMemory", "KnowledgeEntry", "Decision", "SkillRecord", "VpnProfile",
 ]

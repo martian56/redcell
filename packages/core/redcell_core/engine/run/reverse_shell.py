@@ -16,8 +16,21 @@ from .support import _REMOTE_LISTENER_PY, in_callback_range
 
 
 class ReverseShellMixin:
+    def _listener_where(self) -> str:
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        if vpn_host:
+            return vpn_host
+        return self.server.host if self.server is not None else "the Kali container"
+
     async def _start_listener(self, port: int, method: str = "auto") -> dict[str, Any]:
-        remote = self.server is not None and getattr(self.backend, "kind", "") == "remote-docker"
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        if vpn_host and not 1 <= port <= 65535:
+            return {"error": f"port {port} is not a valid TCP port"}
+        if vpn_host and method == "ngrok":
+            return {"error": "this session runs through a VPN, so callbacks use the tunnel address "
+                    f"{vpn_host}; retry start_listener with method 'auto' or 'direct'."}
+        remote = vpn_host is not None or (
+            self.server is not None and getattr(self.backend, "kind", "") == "remote-docker")
         if not remote and not in_callback_range(port):
             return {"error": f"port {port} is outside the reachable callback range "
                     f"{settings.callback_port_min}-{settings.callback_port_max}; "
@@ -35,7 +48,7 @@ class ReverseShellMixin:
             lid = listener.id
         if remote:
             await self._open_remote_listener(port, lid)
-            callback = f"{self.server.host}:{port}"
+            callback = f"{vpn_host or self.server.host}:{port}"
             status = "listening"
         else:
             from ..live import get_listener_manager, get_ngrok_manager
@@ -57,21 +70,29 @@ class ReverseShellMixin:
     async def _open_remote_listener(self, port: int, listener_id: str) -> None:
         async with session_scope() as s:
             await listeners_repo.set_status(s, listener_id, "listening")
+            where = self._listener_where()
             shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "reverse",
-                                                 "label": f"revsh :{port} @ {self.server.host}",
-                                                 "status": "running", "host": self.server.host, "pty": True})
+                                                 "label": f"revsh :{port} @ {where}",
+                                                 "status": "running", "host": where, "pty": True})
             shell_id = shell.id
-        self._listener_tasks.append(
-            asyncio.create_task(self._remote_listener_bridge(port, listener_id, shell_id)))
+        task = asyncio.create_task(self._remote_listener_bridge(port, listener_id, shell_id))
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        if vpn_host:
+            self._vpn_tasks().append(task)
+        else:
+            self._listener_tasks.append(task)
 
     async def _remote_listener_bridge(self, port: int, listener_id: str, shell_id: str) -> None:
         try:
-            conn = await self.backend.connection()
             b64 = base64.b64encode(_REMOTE_LISTENER_PY.encode()).decode()
             inner = f"import base64;exec(base64.b64decode('{b64}'))"
-            from ..execution import _shq
-            cmd = f"docker exec -i {self.backend.name} python3 -c {_shq(inner)} {int(port)}"
-            proc = await conn.create_process(cmd, encoding=None)
+            if hasattr(self.backend, "open_stream"):
+                proc = await self.backend.open_stream(["python3", "-c", inner, str(int(port))])
+            else:
+                conn = await self.backend.connection()
+                from ..execution import _shq
+                cmd = f"docker exec -i {self.backend.name} python3 -c {_shq(inner)} {int(port)}"
+                proc = await conn.create_process(cmd, encoding=None)
         except Exception as exc:
             await self._event("listener", "steer", f"remote listener failed: {exc}")
             async with session_scope() as s:
@@ -123,7 +144,8 @@ class ReverseShellMixin:
                         from .. import caught
                         caught.record(self.session_id, shell_id, remote)
                         await self._event("listener", "net",
-                                          f"caught reverse shell {shell_id} from {remote} on {self.server.host}:{port}")
+                                          f"caught reverse shell {shell_id} from {remote} on "
+                                          f"{self._listener_where()}:{port}")
                         await self._hint_panel("terminals", "the agent caught a reverse shell")
                         await self._advance_phase("Post-Exploitation")
 

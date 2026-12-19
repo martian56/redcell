@@ -8,6 +8,7 @@ import type {
   Listener,
   LootItem,
   Proxy,
+  VpnProfile,
   ProxyEntry,
   Report,
   Run,
@@ -30,6 +31,7 @@ export interface Fixtures {
   chat: ChatMessage[];
   servers: Server[];
   proxies: Proxy[];
+  vpnProfiles: VpnProfile[];
   reports: Report[];
   files: FileMeta[];
 }
@@ -228,7 +230,64 @@ export function makeFixtures(): Fixtures {
       createdAt: minutesAgo(175),
     },
   ];
-  return { sessions, runs, agents, edges, findings, shells, listeners, proxy, hosts, loot, chat, servers, proxies, reports: [], files };
+  const emptySummary = {
+    inline: [],
+    hasInlineCerts: false,
+    needsCredentials: false,
+    redirectGateway: false,
+    fullTunnel: false,
+    routes: [],
+    addresses: [],
+    allowedIps: [],
+    dns: [],
+    hasPresharedKey: false,
+    keepalive: false,
+    warnings: [],
+  };
+  const vpnProfiles: VpnProfile[] = [
+    {
+      id: 'vpn-1',
+      name: 'HackTheBox EU',
+      kind: 'openvpn',
+      hasPassword: false,
+      summary: {
+        ...emptySummary,
+        remoteHost: 'edge-eu-free-1.hackthebox.eu',
+        remotePort: 1337,
+        protocol: 'udp',
+        remotes: 1,
+        inline: ['ca', 'cert', 'key', 'tls-auth'],
+        hasInlineCerts: true,
+      },
+      status: 'connected',
+      lastCheck: minutesAgo(30),
+      tunnelIp: '10.10.14.7',
+      routes: ['10.10.10.0/23', '10.129.0.0/16'],
+      sessions: 0,
+      createdAt: minutesAgo(3000),
+    },
+    {
+      id: 'vpn-2',
+      name: 'Lab WireGuard',
+      kind: 'wireguard',
+      hasPassword: false,
+      summary: {
+        ...emptySummary,
+        remoteHost: '198.51.100.7',
+        remotePort: 51820,
+        protocol: 'udp',
+        peers: 1,
+        addresses: ['10.66.0.2/32'],
+        allowedIps: ['10.66.0.0/24'],
+        warnings: ["Removed 'PostUp': commands never run."],
+      },
+      status: 'unchecked',
+      routes: [],
+      sessions: 0,
+      createdAt: minutesAgo(900),
+    },
+  ];
+  return { sessions, runs, agents, edges, findings, shells, listeners, proxy, hosts, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
 }
 
 /** Terminal output lines for the mock shell stream, by shell kind. */

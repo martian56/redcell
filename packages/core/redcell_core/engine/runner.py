@@ -27,6 +27,7 @@ from ..repositories import session_servers as session_servers_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..repositories import skills as skills_repo
+from ..repositories import vpn_profiles as vpn_repo
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
 from . import pivot
@@ -79,8 +80,10 @@ from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
 from .run.support import safe_source as _safe_source  # noqa: F401
 from .run.support import summarize_progress as summarize_progress
 from .run.toolset import ToolsetMixin
+from .run.vpn import VpnMixin
 from .run.workspace import WorkspaceMixin
 from .tools import ORCHESTRATOR_TOOLS
+from .vpn import VpnError, VpnSpec
 
 MAX_ORCH_STEPS = 100
 
@@ -111,6 +114,7 @@ class LiveRunner(
     PanelHintMixin,
     WorkspaceMixin,
     EngagementMixin,
+    VpnMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -165,6 +169,11 @@ class LiveRunner(
         self._blocked_actions = 0
         self._last_chat_text: str | None = None
         self._reported_caught_shells: set[str] = set()
+        self._vpn = None
+        self._vpn_spec: VpnSpec | None = None
+        self._vpn_missing: str | None = None
+        self._vpn_skipped = False
+        self._vpn_shell_tasks: list[asyncio.Task] = []
 
     def _untrusted_directive(self) -> str:
         return (
@@ -218,9 +227,11 @@ class LiveRunner(
             self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
         if self._kindspec.seeds_hosts:
             await self._seed_targets()
+        adopted = await self._adopt_kept_vpn()
         try:
             try:
-                await self.backend.start(on_status=self._status)
+                if not adopted:
+                    await self.backend.start(on_status=self._status)
             except Exception as exc:
                 await self._event("orchestrator", "steer",
                                   f"execution backend failed to start: {exc}. Not producing simulated "
@@ -228,6 +239,8 @@ class LiveRunner(
                                   "for a dry run.")
                 raise RuntimeError(f"execution backend unavailable: {exc}") from exc
             self._listener_tasks.append(asyncio.create_task(self._watch_control()))
+            if not adopted:
+                await self._connect_vpn()
             if self._assessment_meta:
                 await self._stage_assessment_files()
             await self._stage_artifacts()
@@ -279,6 +292,16 @@ class LiveRunner(
                 t.cancel()
             for t in list(self._executor_tasks):
                 t.cancel()
+            handed_over = False
+            try:
+                handed_over = await self._hand_over_vpn()
+            except Exception:
+                get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
+            if not handed_over:
+                try:
+                    await self._disconnect_vpn()
+                except Exception:
+                    pass
             if self._pivot is not None:
                 try:
                     await self._pivot.close()
@@ -289,7 +312,7 @@ class LiveRunner(
                     await self._browser.stop()
                 except Exception:
                     pass
-            if self.backend is not None:
+            if self.backend is not None and not handed_over:
                 await self.backend.close()
         return outcome
 
@@ -300,6 +323,16 @@ class LiveRunner(
 
     async def _report_failure(self, exc: Exception) -> str:
         """Log why the run failed and, for a model provider error, tell the operator in the chat."""
+        if isinstance(exc, VpnError):
+            await self._event("vpn", "steer", f"VPN failed: {exc}")
+            try:
+                await self._message_operator(
+                    f"The run stopped before any tool ran because the VPN did not connect. {exc} "
+                    "Fix or test the profile on the VPN page, then Resume.")
+            except Exception:
+                get_logger("engine.runner").warning("could not post the VPN failure to chat for run %s",
+                                                    self.run_id)
+            return f"VPN did not connect: {exc}"
         info = describe_provider_error(exc, secrets=self._llm_secrets())
         if not info.from_provider:
             await self._event("orchestrator", "steer", f"engine error: {exc}")
@@ -400,6 +433,7 @@ class LiveRunner(
                 if proxy is not None:
                     secret = await proxies_repo.get_secret(s, session.proxy_id)
                     proxy_url = _proxy_url_with_creds(proxy, secret)
+            await self._load_vpn(s, session, proxy_url)
             self.governor = NoiseGovernor(session.noise_profile or "balanced")
             self.orch_id = await self._ensure_orchestrator(s)
         # A code scan against a local folder mounts it read-only at /src.
@@ -420,10 +454,31 @@ class LiveRunner(
                 self.backend = build_local_device_backend(exec_cfg, proxy_url=proxy_url,
                                                           name=exec_name, mounts=mounts)
             else:
+                vpn_kind = self._vpn_spec.kind if self._vpn_spec else None
                 self.backend = build_backend(exec_cfg, server=server, server_secret=server_secret,
-                                             proxy_url=proxy_url, name=exec_name, mounts=mounts)
+                                             proxy_url=proxy_url, name=exec_name, mounts=mounts, vpn=vpn_kind)
         if self._browser is None and self._kindspec.uses_browser:
             self._browser = BrowserManager(self.backend, self.session_id, self.bus)
+
+    async def _load_vpn(self, s, session, proxy_url: str | None) -> None:
+        vid = getattr(session, "vpn_profile_id", None)
+        if not vid:
+            return
+        if proxy_url:
+            self._vpn_missing = "This session has both an egress proxy and a VPN. Pick one of them, then Resume."
+            return
+        if self.kind == "mobile":
+            self._vpn_missing = "A VPN is not available for mobile sessions. Clear the VPN, then Resume."
+            return
+        profile = await vpn_repo.get(s, vid)
+        if profile is None:
+            self._vpn_missing = ("The VPN profile picked for this session no longer exists. Pick another VPN "
+                                 "or clear it, then Resume.")
+            return
+        config, password = await vpn_repo.secrets(s, vid)
+        self._vpn_spec = VpnSpec(profile_id=profile.id, name=profile.name, kind=profile.kind, config=config,
+                                 username=profile.username, password=password or None,
+                                 summary=dict(profile.summary or {}))
 
     async def _can_run_local_device(self) -> bool:
         try:
@@ -522,6 +577,9 @@ class LiveRunner(
         constraints = self._engagement_constraints("orchestrator")
         if constraints:
             messages.append({"role": "system", "content": constraints})
+        vpn_note = self._vpn_note()
+        if vpn_note:
+            messages.append({"role": "system", "content": vpn_note})
         return messages
 
     async def _plan(self, state: _State) -> _State:
@@ -693,6 +751,11 @@ class LiveRunner(
     _INTERRUPT_MARK = "[interrupted by operator]"
 
     async def _exec(self, command: str, on_output=None) -> ExecResult:
+        held = await self._vpn_gate(command)
+        if held is not None:
+            if on_output:
+                await on_output(held.output + "\r\n")
+            return held
         task = asyncio.create_task(self.backend.run(command, on_output=on_output))
         self._cmd_tasks.add(task)
         try:

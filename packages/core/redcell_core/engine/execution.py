@@ -54,6 +54,7 @@ def _kill_script(tag: str, setsid: bool) -> str:
 
 class ExecutionBackend:
     kind = "base"
+    supports_vpn = False
 
     async def start(self, on_status: OnOutput | None = None) -> None:
         return None
@@ -75,6 +76,35 @@ class ExecutionBackend:
 
     async def close(self) -> None:
         return None
+
+    async def destroy(self) -> None:
+        await self.close()
+
+
+def vpn_run_args(vpn: str | None) -> list[str]:
+    if not vpn:
+        return ["--network", "host"]
+    args = ["--cap-add", "NET_ADMIN", "--device", "/dev/net/tun"]
+    if vpn == "wireguard":
+        args += ["--sysctl", "net.ipv4.conf.all.src_valid_mark=1"]
+    return args
+
+
+class _LocalStream:
+    def __init__(self, proc) -> None:
+        self._proc = proc
+        self.stdin = proc.stdin
+        self.stdout = proc.stdout
+        self.stderr = proc.stderr
+
+    async def wait(self) -> int:
+        return await self._proc.wait()
+
+    def close(self) -> None:
+        try:
+            self._proc.kill()
+        except ProcessLookupError:
+            pass
 
 
 class SimBackend(ExecutionBackend):
@@ -102,12 +132,15 @@ class LocalDockerBackend(ExecutionBackend):
 
     def __init__(self, image: str, name: str = "redcell-exec",
                  proxy_env: dict[str, str] | None = None,
-                 mounts: list[str] | None = None) -> None:
+                 mounts: list[str] | None = None, vpn: str | None = None) -> None:
         self.image = image
         self.name = name
         self.proxy_env = proxy_env or {}
         self.mounts = mounts or []  # entries like "/host/path:/src:ro"
+        self.vpn = vpn
         self._setsid: bool | None = None  # probed once: can we group-kill via setsid?
+
+    supports_vpn = True
 
     async def start(self, on_status: OnOutput | None = None) -> None:
         await self._docker("rm", "-f", self.name, check=False)
@@ -117,7 +150,7 @@ class LocalDockerBackend(ExecutionBackend):
             await self._pull()
             if on_status:
                 await on_status(f"image {self.image} ready")
-        args = ["run", "-d", "--name", self.name, "--network", "host"]
+        args = ["run", "-d", "--name", self.name, *vpn_run_args(self.vpn)]
         for m in self.mounts:
             args += ["-v", m]
         args += [self.image, "sleep", "infinity"]
@@ -212,6 +245,25 @@ class LocalDockerBackend(ExecutionBackend):
                 os.unlink(tmp)
             except OSError:
                 pass
+
+    async def write_secret(self, path: str, data: bytes) -> None:
+        directory = path.rsplit("/", 1)[0] or "/"
+        script = f"umask 077; mkdir -p {_shq(directory)} && cat > {_shq(path)} && chmod 600 {_shq(path)}"
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "exec", "-i", self.name, "sh", "-c", script,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.PIPE)
+        _, err = await proc.communicate(data)
+        if proc.returncode != 0:
+            raise RuntimeError(f"could not write {path} in the container: "
+                               f"{err.decode(errors='replace').strip()[-200:]}")
+
+    async def open_stream(self, argv: list[str]) -> _LocalStream:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "exec", "-i", self.name, *argv,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE)
+        return _LocalStream(proc)
 
     async def file_exists(self, path: str) -> bool:
         return await self._check(f"test -f {_shq(path)}")
@@ -357,9 +409,12 @@ class RemoteDockerBackend(ExecutionBackend):
 
     kind = "remote-docker"
 
+    supports_vpn = True
+
     def __init__(self, host: str, user: str, password: str | None = None, private_key: str | None = None,
                  image: str = "redcell/kali:latest", name: str = "redcell-exec",
-                 proxy_env: dict[str, str] | None = None, mounts: list[str] | None = None) -> None:
+                 proxy_env: dict[str, str] | None = None, mounts: list[str] | None = None,
+                 vpn: str | None = None) -> None:
         self.host = host
         self.user = user or "root"
         self.password = password
@@ -368,6 +423,7 @@ class RemoteDockerBackend(ExecutionBackend):
         self.name = name
         self.proxy_env = proxy_env or {}
         self.mounts = mounts or []
+        self.vpn = vpn
         self._conn = None
         self._setsid: bool | None = None
 
@@ -406,15 +462,17 @@ class RemoteDockerBackend(ExecutionBackend):
         await self._ensure_image(on_status)
         await self._sh(f"docker rm -f {self.name} >/dev/null 2>&1")
         mounts = "".join(f"-v {_shq(m)} " for m in self.mounts)
+        net = " ".join(_shq(a) for a in vpn_run_args(self.vpn))
         code, out = await self._sh(
-            f"docker run -d --name {self.name} --network host {mounts}{self.image} sleep infinity")
+            f"docker run -d --name {self.name} {net} {mounts}{self.image} sleep infinity")
         if code != 0:
             raise RuntimeError(f"remote docker run failed: {out.strip()[-200:]}")
         # The listener/catcher needs python3; a slim base image may lack it.
         await self._sh(f"docker exec {self.name} sh -c 'command -v python3 >/dev/null 2>&1 || "
                        f"(apt-get update && apt-get install -y --no-install-recommends python3) >/dev/null 2>&1 || true'")
         if on_status:
-            await on_status(f"Kali container running on {self.host} ({self.name}, host network)")
+            where = "own network namespace for the VPN" if self.vpn else "host network"
+            await on_status(f"Kali container running on {self.host} ({self.name}, {where})")
 
     async def _ensure_image(self, on_status: OnOutput | None) -> None:
         if (await self._sh(f"docker image inspect {self.image} >/dev/null 2>&1"))[0] == 0:
@@ -516,6 +574,28 @@ class RemoteDockerBackend(ExecutionBackend):
         result = await proc.wait()
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed on remote ({result.exit_status})")
+
+    async def write_secret(self, path: str, data: bytes) -> None:
+        conn = await self.connection()
+        directory = path.rsplit("/", 1)[0] or "/"
+        inner = f"umask 077; mkdir -p {_shq(directory)} && cat > {_shq(path)} && chmod 600 {_shq(path)}"
+        proc = await conn.create_process(f"docker exec -i {self.name} sh -c {_shq(inner)}", encoding=None)
+        proc.stdin.write(data)
+        proc.stdin.write_eof()
+        result = await proc.wait()
+        if result.exit_status not in (0, None):
+            raise RuntimeError(f"could not write {path} in the remote container ({result.exit_status})")
+
+    async def open_stream(self, argv: list[str]):
+        conn = await self.connection()
+        cmd = f"docker exec -i {self.name} " + " ".join(_shq(a) for a in argv)
+        return await conn.create_process(cmd, encoding=None)
+
+    async def destroy(self) -> None:
+        try:
+            await self._sh(f"docker rm -f {self.name} >/dev/null 2>&1")
+        finally:
+            await self.close()
 
     async def file_exists(self, path: str) -> bool:
         code, _ = await self._sh(f"docker exec {self.name} test -f {_shq(path)}")
@@ -734,7 +814,7 @@ def make_backend(cfg: ExecutionSettings | None = None) -> ExecutionBackend:
 
 def build_backend(cfg: ExecutionSettings | None = None, *, server=None, server_secret: str | None = None,
                   proxy_url: str | None = None, name: str = "redcell-exec",
-                  mounts: list[str] | None = None) -> ExecutionBackend:
+                  mounts: list[str] | None = None, vpn: str | None = None) -> ExecutionBackend:
     """Backend for one run, honoring a session's chosen server + proxy.
 
     - server given  -> SSH onto that saved host (credentials from server_secret).
@@ -750,10 +830,10 @@ def build_backend(cfg: ExecutionSettings | None = None, *, server=None, server_s
         pw = None if pk else (server_secret or None)
         return RemoteDockerBackend(server.host, getattr(server, "username", None) or "root",
                                    password=pw, private_key=pk, image=cfg.docker_image,
-                                   name=name, proxy_env=penv, mounts=mounts)
+                                   name=name, proxy_env=penv, mounts=mounts, vpn=vpn)
     # No server chosen: local execution on this host (execution host is a
     # per-session choice, not a global backend switch).
-    return LocalDockerBackend(cfg.docker_image, name=name, proxy_env=penv, mounts=mounts)
+    return LocalDockerBackend(cfg.docker_image, name=name, proxy_env=penv, mounts=mounts, vpn=vpn)
 
 
 def build_device_backend(cfg: ExecutionSettings | None = None, *, server, server_secret: str | None = None,

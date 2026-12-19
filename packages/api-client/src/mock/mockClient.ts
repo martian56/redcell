@@ -19,6 +19,8 @@ import type {
   Settings,
   Skill,
   SkillDetail,
+  VpnKind,
+  VpnProfile,
 } from '../types';
 import { makeFixtures, shellLines } from './fixtures';
 
@@ -231,6 +233,28 @@ export function createMockClient(): ApiClient {
     return found;
   };
 
+  const requireVpn = (id: string): VpnProfile => {
+    const found = db.vpnProfiles.find((p) => p.id === id);
+    if (!found) throw Object.assign(new Error('404 VPN profile not found'), { status: 404 });
+    return found;
+  };
+
+  const vpnView = (p: VpnProfile): VpnProfile =>
+    structuredClone({ ...p, sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length });
+
+  const checkEgress = (kind: SessionKind, proxyId?: string, vpnProfileId?: string) => {
+    const reject = (detail: string) => {
+      throw Object.assign(new Error('422 Unprocessable Entity'), { status: 422, detail });
+    };
+    if (proxyId && vpnProfileId) {
+      reject(
+        "Choose either an egress proxy or a VPN, not both. A VPN already carries the session's traffic, so a proxy on top of it would not be used.",
+      );
+    }
+    if (vpnProfileId && kind === 'mobile') reject('A VPN is not available for mobile sessions.');
+    if (vpnProfileId && !db.vpnProfiles.some((p) => p.id === vpnProfileId)) reject('That VPN profile does not exist.');
+  };
+
   let qi = 0;
   const QUESTIONS: Array<{ text: string; options: string[] }> = [
     {
@@ -282,6 +306,7 @@ export function createMockClient(): ApiClient {
       },
       async create(input) {
         await delay(200);
+        checkEgress(input.kind ?? 'network', input.proxyId, input.vpnProfileId);
         const session: Session = {
           id: nid('ses'),
           name: input.name,
@@ -295,6 +320,7 @@ export function createMockClient(): ApiClient {
           createdAt: now(),
           serverId: input.serverId,
           proxyId: input.proxyId,
+          vpnProfileId: input.vpnProfileId,
           provider: input.provider,
           model: input.model,
           noiseProfile: input.noiseProfile ?? 'balanced',
@@ -312,7 +338,11 @@ export function createMockClient(): ApiClient {
       async update(id, input) {
         await delay(100);
         const session = requireSession(id);
-        Object.assign(session, input);
+        const { proxyId, vpnProfileId, ...rest } = input;
+        const nextProxy = proxyId === undefined ? session.proxyId : (proxyId ?? undefined);
+        const nextVpn = vpnProfileId === undefined ? session.vpnProfileId : (vpnProfileId ?? undefined);
+        checkEgress(session.kind, nextProxy, nextVpn);
+        Object.assign(session, rest, { proxyId: nextProxy, vpnProfileId: nextVpn });
         return structuredClone(session);
       },
       async remove(id) {
@@ -863,6 +893,149 @@ export function createMockClient(): ApiClient {
         await delay();
         const i = db.proxies.findIndex((p) => p.id === id);
         if (i >= 0) db.proxies.splice(i, 1);
+      },
+    },
+
+    vpn: {
+      async list() {
+        await delay();
+        return db.vpnProfiles.map(vpnView);
+      },
+      async get(id) {
+        await delay();
+        return vpnView(requireVpn(id));
+      },
+      async create(input) {
+        await delay(160);
+        const kind: VpnKind = input.kind ?? (/^\s*\[interface\]/im.test(input.config) ? 'wireguard' : 'openvpn');
+        const remote =
+          kind === 'wireguard'
+            ? /endpoint\s*=\s*([^\s:]+):(\d+)/i.exec(input.config)
+            : /^\s*remote\s+(\S+)(?:\s+(\d+))?/im.exec(input.config);
+        if (!remote) {
+          throw Object.assign(new Error('422 Unprocessable Entity'), {
+            status: 422,
+            detail:
+              kind === 'wireguard'
+                ? 'A [Peer] section has no Endpoint, so there is no server to connect to.'
+                : "This is not an OpenVPN client config: it has no 'remote' server line.",
+          });
+        }
+        const needsCredentials = kind === 'openvpn' && /^\s*auth-user-pass/im.test(input.config);
+        if (needsCredentials && !(input.username && input.password)) {
+          throw Object.assign(new Error('422 Unprocessable Entity'), {
+            status: 422,
+            detail: 'This config asks for a username and password. Add them with the profile.',
+          });
+        }
+        const profile: VpnProfile = {
+          id: nid('vpn'),
+          name: input.name,
+          kind,
+          username: kind === 'openvpn' ? input.username : undefined,
+          hasPassword: kind === 'openvpn' && !!input.password,
+          summary: {
+            remoteHost: remote[1],
+            remotePort: remote[2] ? Number(remote[2]) : kind === 'openvpn' ? 1194 : undefined,
+            protocol: kind === 'wireguard' || !/proto\s+tcp/i.test(input.config) ? 'udp' : 'tcp',
+            inline: ['ca', 'cert', 'key', 'tls-auth'].filter((t) => input.config.includes(`<${t}>`)),
+            hasInlineCerts: input.config.includes('<ca>'),
+            needsCredentials,
+            redirectGateway: /redirect-gateway/i.test(input.config),
+            fullTunnel: /0\.0\.0\.0\/0/.test(input.config),
+            routes: [],
+            addresses: [],
+            allowedIps: [],
+            dns: [],
+            hasPresharedKey: /presharedkey/i.test(input.config),
+            keepalive: /persistentkeepalive/i.test(input.config),
+            warnings: [],
+          },
+          status: 'unchecked',
+          routes: [],
+          sessions: 0,
+          createdAt: now(),
+        };
+        db.vpnProfiles.unshift(profile);
+        return vpnView(profile);
+      },
+      async update(id, input) {
+        await delay();
+        const profile = requireVpn(id);
+        if (input.name !== undefined) profile.name = input.name;
+        if (input.username !== undefined && profile.kind === 'openvpn') profile.username = input.username;
+        if (input.password) profile.hasPassword = true;
+        if (input.config !== undefined || input.username !== undefined || input.password) {
+          Object.assign(profile, { status: 'unchecked' as const, tunnelIp: undefined, lastError: undefined, routes: [] });
+        }
+        return vpnView(profile);
+      },
+      async test(id) {
+        await delay(900);
+        const profile = requireVpn(id);
+        const ok = !/unreachable|192\.0\.2\./.test(`${profile.name} ${profile.summary.remoteHost ?? ''}`);
+        const tunnelIp = profile.kind === 'wireguard' ? '10.66.0.2' : '10.10.14.7';
+        const routes = profile.kind === 'wireguard' ? ['10.66.0.0/24'] : ['10.10.10.0/23', '10.129.0.0/16'];
+        const iface = profile.kind === 'wireguard' ? 'rcwg0' : 'rcvpn0';
+        const label = profile.kind === 'wireguard' ? 'WireGuard' : 'OpenVPN';
+        Object.assign(profile, {
+          status: ok ? ('connected' as const) : ('failed' as const),
+          lastCheck: now(),
+          tunnelIp: ok ? tunnelIp : undefined,
+          routes: ok ? routes : [],
+          lastError: ok ? undefined : 'The tunnel did not come up within 45 seconds. Last client log line: UDPv4 link remote',
+        });
+        return ok
+          ? {
+              ok,
+              status: 'connected' as const,
+              interface: iface,
+              tunnelIp,
+              routes,
+              output: `${label} connected on ${iface}\ntunnel address ${tunnelIp}\nroutes ${routes.join(', ')}`,
+            }
+          : { ok, status: 'failed' as const, routes: [], output: '', error: profile.lastError };
+      },
+      async remove(id) {
+        await delay();
+        const used = db.sessions.filter((s) => s.vpnProfileId === id).length;
+        if (used) {
+          throw Object.assign(new Error('409 Conflict'), {
+            status: 409,
+            detail: `${used} ${used === 1 ? 'session uses' : 'sessions use'} this VPN profile. Pick another VPN for them first.`,
+          });
+        }
+        const i = db.vpnProfiles.findIndex((p) => p.id === id);
+        if (i >= 0) db.vpnProfiles.splice(i, 1);
+      },
+      async reconnect(sessionId) {
+        await delay();
+        const session = requireSession(sessionId);
+        if (!session.vpnProfileId) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session does not use a VPN.' });
+        }
+        session.vpnState = {
+          ...(session.vpnState ?? { routes: [] }),
+          status: 'connected',
+          profileId: session.vpnProfileId,
+          updatedAt: now(),
+        };
+        return structuredClone(session);
+      },
+      async disconnect(sessionId) {
+        await delay();
+        const session = requireSession(sessionId);
+        if (!session.vpnProfileId) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session does not use a VPN.' });
+        }
+        session.vpnState = {
+          ...(session.vpnState ?? { routes: [] }),
+          status: 'disconnected',
+          kept: false,
+          profileId: session.vpnProfileId,
+          updatedAt: now(),
+        };
+        return structuredClone(session);
       },
     },
 

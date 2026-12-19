@@ -25,6 +25,7 @@ const TITLES: Record<string, [string, string]> = {
   '/reports': ['Reports', '· export & hand off'],
   '/servers': ['Servers', '· execution hosts'],
   '/proxies': ['Proxies', '· egress'],
+  '/vpn': ['VPN', ''],
   '/settings': ['Settings', ''],
   '/knowledge': ['Knowledge', '· engagement memory'],
   '/playbooks': ['Playbooks', ''],
@@ -114,7 +115,9 @@ export function DashboardShell() {
     ? ['Server', '· execution host']
     : pathname.startsWith('/proxies/')
       ? ['Proxy', '· egress']
-      : ['REDCELL', ''];
+      : pathname.startsWith('/vpn/')
+        ? ['VPN profile', '']
+        : ['REDCELL', ''];
   const [title, sub] = TITLES[pathname] ?? fallbackTitle;
   const showNew = pathname === '/overview' || pathname === '/sessions';
 

@@ -1,4 +1,4 @@
-from sqlalchemy import Integer, String, Text
+from sqlalchemy import Boolean, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from . import Base
@@ -22,4 +22,5 @@ class Server(Base):
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     last_check: Mapped[str | None] = mapped_column(String, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    vpn_ready: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     created_at: Mapped[str] = mapped_column(String)

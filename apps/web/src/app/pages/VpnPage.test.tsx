@@ -1,0 +1,151 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { createMockClient, type ApiClient } from '@redcell/api-client';
+
+const h = vi.hoisted(() => ({ client: null as unknown as ApiClient, toast: vi.fn() }));
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.client }));
+vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
+
+import { VpnPage } from './VpnPage';
+import { VpnDetailPage } from './VpnDetailPage';
+
+const WG = `[Interface]
+PrivateKey = BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=
+Address = 10.66.0.2/32
+
+[Peer]
+PublicKey = CAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAg=
+AllowedIPs = 10.66.0.0/24
+Endpoint = 198.51.100.9:51820
+`;
+
+function renderAt(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/vpn" element={<VpnPage />} />
+          <Route path="/vpn/:id" element={<VpnDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+const rowFor = (name: string) => screen.getByText(name, { selector: '.nn' }).closest('tr') as HTMLElement;
+
+describe('VpnPage', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+    h.toast.mockReset();
+  });
+
+  it('lists profiles with type, endpoint, status and tunnel address', async () => {
+    renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    const htb = rowFor('HackTheBox EU');
+    expect(within(htb).getByText('edge-eu-free-1.hackthebox.eu:1337')).toBeInTheDocument();
+    expect(within(htb).getByText('OpenVPN')).toBeInTheDocument();
+    expect(within(htb).getByText('Connected')).toBeInTheDocument();
+    expect(within(htb).getByText('10.10.14.7')).toBeInTheDocument();
+    const wg = rowFor('Lab WireGuard');
+    expect(within(wg).getByText('WireGuard')).toBeInTheDocument();
+    expect(within(wg).getByText('Not tested')).toBeInTheDocument();
+  });
+
+  it('adds a WireGuard profile from pasted text and switches the type on its own', async () => {
+    renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    fireEvent.click(screen.getByRole('button', { name: /add vpn/i }));
+    fireEvent.change(screen.getByPlaceholderText('HackTheBox EU'), { target: { value: 'Office lab' } });
+    expect(screen.getByText('Username')).toBeInTheDocument();
+    fireEvent.change(screen.getByPlaceholderText(/paste the \.ovpn/i), { target: { value: WG } });
+    expect(screen.getByRole('button', { name: 'WireGuard' }).className).toContain('bg-accent');
+    expect(screen.queryByText('Username')).toBeNull();
+    const create = vi.spyOn(h.client.vpn, 'create');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await screen.findByText('Office lab', { selector: '.nn' });
+    expect(create).toHaveBeenCalledWith({ name: 'Office lab', kind: 'wireguard', config: WG, username: undefined, password: undefined });
+    expect(h.toast).toHaveBeenCalledWith('VPN profile added', 'success');
+    expect(within(rowFor('Office lab')).getByText('198.51.100.9:51820')).toBeInTheDocument();
+  });
+
+  it('shows the server reason when a config is refused', async () => {
+    renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    fireEvent.click(screen.getByRole('button', { name: /add vpn/i }));
+    fireEvent.change(screen.getByPlaceholderText('HackTheBox EU'), { target: { value: 'THM' } });
+    fireEvent.change(screen.getByPlaceholderText(/paste the \.ovpn/i), {
+      target: { value: 'client\nremote 10.0.0.1 1194\nauth-user-pass\n' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() =>
+      expect(h.toast).toHaveBeenCalledWith('This config asks for a username and password. Add them with the profile.', 'error'),
+    );
+    expect(screen.getByText('Username')).toBeInTheDocument();
+  });
+
+  it('loads a config from an uploaded file and names the profile after it', async () => {
+    renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    fireEvent.click(screen.getByRole('button', { name: /add vpn/i }));
+    const file = new File([WG], 'lab-wg0.conf', { type: 'text/plain' });
+    fireEvent.change(screen.getByLabelText('VPN config file'), { target: { files: [file] } });
+    await waitFor(() => expect((screen.getByPlaceholderText('HackTheBox EU') as HTMLInputElement).value).toBe('lab-wg0'));
+    expect((screen.getByPlaceholderText(/paste the \.ovpn/i) as HTMLTextAreaElement).value).toBe(WG);
+  });
+
+  it('tests a profile from the list', async () => {
+    renderAt('/vpn');
+    await screen.findByText('Lab WireGuard', { selector: '.nn' });
+    fireEvent.click(within(rowFor('Lab WireGuard')).getByRole('button', { name: 'Test' }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Connected (tunnel address 10.66.0.2)', 'success'));
+    await waitFor(() => expect(within(rowFor('Lab WireGuard')).getByText('Connected')).toBeInTheDocument());
+  });
+});
+
+describe('VpnDetailPage', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+    h.toast.mockReset();
+  });
+
+  it('shows the redacted summary and runs a connection test', async () => {
+    renderAt('/vpn/vpn-1');
+    await screen.findByText('Connection');
+    expect(screen.getByText('ca, cert, key, tls-auth')).toBeInTheDocument();
+    expect(screen.getByText('UDP')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText(/tunnel address 10\.10\.14\.7/)).toBeInTheDocument();
+  });
+
+  it('lists what was removed from the uploaded file', async () => {
+    renderAt('/vpn/vpn-2');
+    expect(await screen.findByText("Removed 'PostUp': commands never run.")).toBeInTheDocument();
+  });
+
+  it('refuses to delete a profile a session still uses', async () => {
+    await h.client.sessions.create({ name: 'HTB box', client: 'HTB', scope: [], targets: ['10.10.10.40'], vpnProfileId: 'vpn-1' });
+    renderAt('/vpn/vpn-1');
+    await screen.findByText('Connection');
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() =>
+      expect(h.toast).toHaveBeenCalledWith('1 session uses this VPN profile. Pick another VPN for them first.', 'error'),
+    );
+  });
+
+  it('renames a profile', async () => {
+    renderAt('/vpn/vpn-2');
+    await screen.findByText('Configuration');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const name = screen.getByDisplayValue('Lab WireGuard');
+    fireEvent.change(name, { target: { value: 'Lab WG' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('VPN profile updated', 'success'));
+    expect((await h.client.vpn.get('vpn-2')).name).toBe('Lab WG');
+  });
+});

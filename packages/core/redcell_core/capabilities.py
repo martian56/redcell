@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import asyncio
+import json
+
 _DOCKER_SOCK = "/var/run/docker.sock"
 
 
-async def _docker_info() -> dict | None:
+async def _docker_info_socket() -> dict | None:
     try:
         import httpx
 
@@ -14,6 +17,29 @@ async def _docker_info() -> dict | None:
             return r.json()
     except Exception:
         return None
+
+
+async def _docker_info_cli() -> dict | None:
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "docker", "info", "--format", "{{json .}}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+    except Exception:
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        info = json.loads(out.decode(errors="replace").strip() or "null")
+    except ValueError:
+        return None
+    if not isinstance(info, dict) or not info.get("OSType"):
+        return None
+    return info
+
+
+async def _docker_info() -> dict | None:
+    return await _docker_info_socket() or await _docker_info_cli()
 
 
 def _feature(available: bool, reason: str) -> dict:
@@ -32,6 +58,8 @@ def derive_capabilities(info: dict | None) -> dict:
     ram_gb = round(mem / (1024 ** 3), 1) if mem else 0.0
     is_desktop = "Docker Desktop" in os_name
     linux_native = reachable and os_type == "linux" and not is_desktop
+    rootless = any("rootless" in str(opt) for opt in (info.get("SecurityOptions") or []))
+    vpn_ok = reachable and os_type == "linux" and not rootless
 
     host = {
         "docker_reachable": reachable, "os": os_name, "os_type": os_type,
@@ -51,6 +79,11 @@ def derive_capabilities(info: dict | None) -> dict:
             linux_native,
             "native Linux Docker host" if linux_native
             else "needs a native Linux Docker host; not available on Docker Desktop (network split)"),
+        "vpn_client": _feature(
+            vpn_ok,
+            "session containers can get NET_ADMIN and /dev/net/tun to run OpenVPN or WireGuard" if vpn_ok
+            else "rootless Docker cannot hand session containers NET_ADMIN and /dev/net/tun" if rootless
+            else "Docker is not reachable, so no session container can run a VPN client"),
         "dynamic_mobile": _feature(
             linux_native,
             "runs the app live on this host with redroid (requires the binder kernel module on the host)"

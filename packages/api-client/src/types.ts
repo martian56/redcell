@@ -64,6 +64,8 @@ export interface Session {
   serverId?: ID;
   /** Saved proxy runs egress through (undefined = direct). */
   proxyId?: ID;
+  vpnProfileId?: ID;
+  vpnState?: VpnState;
   /** Default LLM provider/model for runs in this session. */
   provider?: string;
   model?: string;
@@ -535,6 +537,7 @@ export interface Server {
   latencyMs?: number;
   lastCheck?: ISODate;
   lastError?: string;
+  vpnReady?: boolean;
   createdAt: ISODate;
 }
 
@@ -557,6 +560,7 @@ export interface ServerTestResult {
   cpu?: number;
   ramGb?: number;
   ip?: string;
+  vpnReady?: boolean;
   output: string;
   error?: string;
 }
@@ -586,6 +590,84 @@ export interface UpdateProxyInput {
   auth?: 'open' | 'credentials';
   username?: string;
   password?: string;
+}
+
+export type VpnKind = 'openvpn' | 'wireguard';
+export type VpnHealth = 'connected' | 'failed' | 'unchecked';
+export type VpnTunnelStatus = 'connecting' | 'connected' | 'reconnecting' | 'failed' | 'disconnected';
+
+export interface VpnSummary {
+  remoteHost?: string;
+  remotePort?: number;
+  protocol?: string;
+  remotes?: number;
+  peers?: number;
+  inline: string[];
+  hasInlineCerts: boolean;
+  needsCredentials: boolean;
+  redirectGateway: boolean;
+  fullTunnel: boolean;
+  routes: string[];
+  addresses: string[];
+  allowedIps: string[];
+  dns: string[];
+  hasPresharedKey: boolean;
+  keepalive: boolean;
+  warnings: string[];
+}
+
+export interface VpnProfile {
+  id: ID;
+  name: string;
+  kind: VpnKind;
+  username?: string;
+  hasPassword: boolean;
+  summary: VpnSummary;
+  status: VpnHealth;
+  lastCheck?: ISODate;
+  lastError?: string;
+  tunnelIp?: string;
+  routes: string[];
+  sessions: number;
+  createdAt: ISODate;
+}
+
+export interface CreateVpnProfileInput {
+  name: string;
+  kind?: VpnKind;
+  config: string;
+  username?: string;
+  password?: string;
+}
+
+export interface UpdateVpnProfileInput {
+  name?: string;
+  config?: string;
+  username?: string;
+  password?: string;
+}
+
+export interface VpnTestResult {
+  ok: boolean;
+  status: 'connected' | 'failed';
+  interface?: string;
+  tunnelIp?: string;
+  routes: string[];
+  output: string;
+  error?: string;
+}
+
+export interface VpnState {
+  status: VpnTunnelStatus;
+  profileId?: ID;
+  kind?: VpnKind;
+  interface?: string;
+  tunnelIp?: string;
+  routes: string[];
+  error?: string;
+  runId?: ID;
+  kept?: boolean;
+  updatedAt?: ISODate;
 }
 
 export interface ProxyTestResult {

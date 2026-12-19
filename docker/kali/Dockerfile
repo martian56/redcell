@@ -17,6 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 python3-pip python3-venv \
       # network / recon
       nmap masscan iproute2 \
+      openvpn wireguard-tools wireguard-go iptables \
       subfinder amass dnsrecon whatweb \
       # service enumeration (SMB, RPC, LDAP, Redis)
       smbclient smbmap enum4linux ldap-utils redis-tools \

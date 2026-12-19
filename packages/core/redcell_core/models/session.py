@@ -1,4 +1,4 @@
-from sqlalchemy import String, Text
+from sqlalchemy import CheckConstraint, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -7,6 +7,9 @@ from . import Base
 
 class Session(Base):
     __tablename__ = "sessions"
+    __table_args__ = (
+        CheckConstraint("proxy_id IS NULL OR vpn_profile_id IS NULL", name="ck_sessions_proxy_or_vpn"),
+    )
     id: Mapped[str] = mapped_column(String, primary_key=True)
     name: Mapped[str] = mapped_column(String)
     client: Mapped[str] = mapped_column(String, default="")
@@ -24,6 +27,8 @@ class Session(Base):
     # Null server_id => local execution; null proxy_id => direct (no proxy).
     server_id: Mapped[str | None] = mapped_column(String, nullable=True)
     proxy_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    vpn_profile_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    vpn_state: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     # Default model/provider for runs created in this session.
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)

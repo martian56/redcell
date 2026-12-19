@@ -13,6 +13,7 @@ _PROBE = "; ".join([
     'echo "C:$(nproc 2>/dev/null)"',
     "echo \"M:$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo 2>/dev/null)\"",
     'echo "I:$(hostname -I 2>/dev/null)"',
+    '[ -c /dev/net/tun ] && echo "T:yes" || echo "T:no"',
 ])
 
 
@@ -82,6 +83,8 @@ def _parse(output: str) -> dict:
                 out["ram_gb"] = max(1, round(mb / 1024))
             except ValueError:
                 pass
+        elif line.startswith("T:"):
+            out["vpn_ready"] = line[2:].strip() == "yes"
         elif line.startswith("I:"):
             ips = line[2:].strip().split()
             out["ip"] = ips[0] if ips else None

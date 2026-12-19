@@ -12,17 +12,20 @@ export function Select<T extends string>({
   onChange,
   placeholder = 'Select…',
   className,
+  disabled = false,
 }: {
   value: T | '';
   options: DropdownOption<T>[];
   onChange: (value: T) => void;
   placeholder?: ReactNode;
   className?: string;
+  disabled?: boolean;
 }) {
   const current = options.find((o) => o.value === value);
   return (
     <Dropdown
       block
+      disabled={disabled}
       value={value || undefined}
       options={options}
       onChange={onChange}
@@ -46,6 +49,7 @@ export function Dropdown<T extends string>({
   align = 'left',
   width = 190,
   block = false,
+  disabled = false,
 }: {
   value?: T;
   options: DropdownOption<T>[];
@@ -54,6 +58,7 @@ export function Dropdown<T extends string>({
   align?: 'left' | 'right';
   width?: number;
   block?: boolean;
+  disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -80,8 +85,9 @@ export function Dropdown<T extends string>({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => setOpen((o) => !o)}
-        className={cn('flex items-center', block && 'w-full')}
+        className={cn('flex items-center', block && 'w-full', disabled && 'cursor-not-allowed opacity-50')}
       >
         {trigger}
       </button>

@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useProxies, useServers, useSessions } from '@/features/hooks';
+import { useProxies, useServers, useSessions, useVpnProfiles } from '@/features/hooks';
 import { Icon, type IconName } from '@/components/ui/Icon';
 
-type Group = 'Actions' | 'Pages' | 'Sessions' | 'Servers' | 'Proxies';
+type Group = 'Actions' | 'Pages' | 'Sessions' | 'Servers' | 'Proxies' | 'VPN';
 type IconKey = IconName;
 
 interface Item {
@@ -27,6 +27,7 @@ const PAGES: Item[] = [
   { id: 'p-reports', group: 'Pages', label: 'Reports', to: '/reports', icon: 'reports' },
   { id: 'p-servers', group: 'Pages', label: 'Servers', to: '/servers', icon: 'servers' },
   { id: 'p-proxies', group: 'Pages', label: 'Proxies', to: '/proxies', icon: 'proxies' },
+  { id: 'p-vpn', group: 'Pages', label: 'VPN', to: '/vpn', icon: 'vpn', keywords: 'openvpn wireguard hackthebox tryhackme' },
   { id: 'p-knowledge', group: 'Pages', label: 'Knowledge', to: '/knowledge', icon: 'knowledge', keywords: 'memory engagement' },
   { id: 'p-playbooks', group: 'Pages', label: 'Playbooks', to: '/playbooks', icon: 'playbooks', keywords: 'skills techniques' },
   { id: 'p-settings', group: 'Pages', label: 'Settings', to: '/settings', icon: 'settings' },
@@ -37,6 +38,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const { data: sessions } = useSessions();
   const { data: servers } = useServers();
   const { data: proxies } = useProxies();
+  const { data: vpnProfiles } = useVpnProfiles();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,8 +58,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         id: `px-${p.id}`, group: 'Proxies' as const, label: p.label, sub: p.url,
         to: `/proxies/${p.id}`, icon: 'proxy' as const, keywords: p.url,
       })),
+      ...(vpnProfiles ?? []).map((v) => ({
+        id: `vpn-${v.id}`, group: 'VPN' as const, label: v.name, sub: v.summary.remoteHost ?? v.kind,
+        to: `/vpn/${v.id}`, icon: 'vpn' as const, keywords: `${v.kind} ${v.summary.remoteHost ?? ''}`,
+      })),
     ],
-    [sessions, servers, proxies],
+    [sessions, servers, proxies, vpnProfiles],
   );
 
   const items = useMemo(() => {

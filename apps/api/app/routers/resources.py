@@ -14,6 +14,7 @@ from redcell_core.bus import (
     control_channel,
     shell_channel,
     shell_input_channel,
+    vpn_control_channel,
 )
 from redcell_core.db import session_scope
 from redcell_core.logs import get_logger
@@ -35,6 +36,7 @@ from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import shells as shells_repo
 from redcell_core.repositories import skills as skills_repo
+from redcell_core.repositories import vpn_profiles as vpn_repo
 from redcell_core.schemas import (
     Agent,
     AgentEdge,
@@ -139,12 +141,28 @@ async def get_session(sid: str, s: AsyncSession = Depends(db)) -> Session:
     return await _session_schema(s, await _get_session(s, sid))
 
 
+PROXY_OR_VPN = ("Choose either an egress proxy or a VPN, not both. A VPN already carries the session's "
+                "traffic, so a proxy on top of it would not be used.")
+
+
+async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_profile_id: str | None) -> None:
+    if proxy_id and vpn_profile_id:
+        raise HTTPException(422, PROXY_OR_VPN)
+    if vpn_profile_id:
+        if kind == "mobile":
+            raise HTTPException(422, "A VPN is not available for mobile sessions.")
+        if await vpn_repo.get(s, vpn_profile_id) is None:
+            raise HTTPException(422, "That VPN profile does not exist.")
+
+
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
+    await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
     row = await sessions_repo.create(s, {
         "name": body.name, "client": body.client, "kind": body.kind, "source": body.source,
         "scope": body.scope, "targets": body.targets, "roe": body.roe, "brief": body.brief,
-        "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id,
+        "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id or None,
+        "vpn_profile_id": body.vpn_profile_id or None,
         "provider": body.provider, "model": body.model,
         "interception_mode": body.interception_mode,
     })
@@ -157,9 +175,55 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
 
 @router.patch("/sessions/{sid}", response_model=Session)
 async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = Depends(db)) -> Session:
-    await _get_session(s, sid)
-    data = {k: v for k, v in body.model_dump().items() if v is not None}
+    current = await _get_session(s, sid)
+    current_vpn = current.vpn_profile_id
+    egress = {"proxy_id", "vpn_profile_id"}
+    data = {k: v for k, v in body.model_dump().items() if v is not None and k not in egress}
+    for key in egress & body.model_fields_set:
+        data[key] = getattr(body, key) or None
+    if egress & body.model_fields_set:
+        proxy_id = data.get("proxy_id", current.proxy_id)
+        vpn_id = data.get("vpn_profile_id", current.vpn_profile_id)
+        await _check_egress(s, current.kind, proxy_id, vpn_id)
     row = await sessions_repo.update(s, sid, data)
+    if data.get("status") == "archived":
+        await _release_kept_vpn(sid, "the session was archived")
+    elif "vpn_profile_id" in data and data["vpn_profile_id"] != current_vpn:
+        await _release_kept_vpn(sid, "the session's VPN changed")
+    return await _session_schema(s, row)
+
+
+@router.post("/sessions/{sid}/vpn/reconnect", response_model=Session)
+async def reconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
+    row = await _get_session(s, sid)
+    if not row.vpn_profile_id:
+        raise HTTPException(409, "This session does not use a VPN.")
+    live = await runs_repo.live_for_session(s, sid)
+    running = [r for r in live if r.status in ("running", "paused")]
+    if running:
+        await bus.publish_json(control_channel(running[0].id), {"action": "vpn_reconnect"})
+    elif (row.vpn_state or {}).get("kept"):
+        await bus.publish_json(vpn_control_channel(), {"sessionId": sid, "action": "reconnect"})
+    else:
+        raise HTTPException(409, "The VPN connects when a run starts. Start or resume a run first.")
+    return await _session_schema(s, row)
+
+
+async def _release_kept_vpn(sid: str, reason: str) -> None:
+    try:
+        await bus.publish_json(vpn_control_channel(), {"sessionId": sid, "action": "disconnect", "reason": reason})
+    except Exception:
+        pass
+
+
+@router.post("/sessions/{sid}/vpn/disconnect", response_model=Session)
+async def disconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
+    row = await _get_session(s, sid)
+    if not row.vpn_profile_id:
+        raise HTTPException(409, "This session does not use a VPN.")
+    for run in await runs_repo.live_for_session(s, sid):
+        await bus.publish_json(control_channel(run.id), {"action": "vpn_disconnect"})
+    await _release_kept_vpn(sid, "the operator disconnected it")
     return await _session_schema(s, row)
 
 
@@ -167,6 +231,7 @@ async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = D
 async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
     if not await sessions_repo.delete(s, sid):
         raise HTTPException(404, "session not found")
+    await _release_kept_vpn(sid, "the session was deleted")
 
 
 # ---- session servers (multi-server per session) ----

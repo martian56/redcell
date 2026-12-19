@@ -11,6 +11,7 @@ export type IconName =
   | 'server'
   | 'proxies'
   | 'proxy'
+  | 'vpn'
   | 'settings'
   | 'more'
   | 'agents'
@@ -121,6 +122,12 @@ const paths: Record<IconName, ReactNode> = {
   server: rack,
   proxies: relay,
   proxy: relay,
+  vpn: (
+    <>
+      <path d="M3.5 20.5V11a8.5 8.5 0 0117 0v9.5M2 20.5h20" />
+      <Cell x={10} y={13} />
+    </>
+  ),
   settings: (
     <>
       <path d="M3.5 7.5h9M19.5 7.5h1M3.5 16.5h1M11.5 16.5h9M6 14.5h4v4H6z" />

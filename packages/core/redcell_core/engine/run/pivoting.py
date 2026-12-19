@@ -72,9 +72,10 @@ class PivotMixin:
             return {"error": "pivot target must be a running reverse shell"}
         if self._pivot is not None and self._pivot.active:
             return {"error": f"a pivot is already active through {self._pivot.shell_id}; close it first"}
-        callback = (self.server.host if self.server is not None
-                    and getattr(self.backend, "kind", "") == "remote-docker"
-                    else settings.callback_host)
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        callback = vpn_host or (self.server.host if self.server is not None
+                                and getattr(self.backend, "kind", "") == "remote-docker"
+                                else settings.callback_host)
         pm = pivot.PivotManager(self.backend, self.bus, callback)
         result = await pm.open(shell_id)
         if result.get("ok"):
