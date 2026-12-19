@@ -19,6 +19,7 @@ import { SelectTrigger } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
+import { HelperModels } from './HelperModels';
 
 type Tab = 'providers' | 'execution' | 'scope' | 'branding' | 'notifications' | 'integrations';
 
@@ -198,6 +199,12 @@ export function SettingsPage() {
                   </button>
                 </div>
               </div>
+              <HelperModels
+                helpers={draft.llm.helpers}
+                onChange={(helpers) => setLLM({ helpers })}
+                saving={save.isPending}
+                onSave={onSave}
+              />
               <div className="card" style={{ marginTop: 16 }}>
                 <div className="card-h">
                   <h3>Model providers</h3>
