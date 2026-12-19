@@ -61,7 +61,9 @@ def test_caps_prefers_synced_data_then_family_then_text():
     fam = model_caps.caps("anthropic", "claude-opus-9")
     assert fam.source == "family" and fam.takes("file")
     plain = model_caps.caps("deepseek", "deepseek-v4-pro")
-    assert plain.input == ("text",) and not plain.takes("image")
+    assert plain.input == ("text",) and not plain.takes("image") and plain.known
+    guess = model_caps.caps("acme", "mystery-9")
+    assert guess.source == "unknown" and not guess.known
 
 
 def test_specialists_are_not_chat_models():
@@ -91,7 +93,7 @@ def test_backfill_keeps_synced_entries_and_fills_the_rest():
     out = model_caps.backfill({"openai": ["gpt-6-sol", "gpt-5.5", "mystery-1"]}, existing)
     assert out["openai"]["gpt-6-sol"]["input"] == ["text", "audio"]
     assert out["openai"]["gpt-5.5"]["input"] == ["text", "image", "file"]
-    assert out["openai"]["mystery-1"] == {"input": ["text"], "output": ["text"]}
+    assert out["openai"]["mystery-1"] == {"input": ["text"], "output": ["text"], "unknown": True}
 
 
 def test_dump_is_valid_json_one_model_per_line():
@@ -109,7 +111,7 @@ def test_openrouter_sync_takes_modalities_from_the_source():
             {"id": "deepseek/deepseek-x", "architecture": {}}]
     table = sync.capabilities(live, ["anthropic/claude-x", "deepseek/deepseek-x"], {})
     assert table["anthropic/claude-x"]["input"] == ["text", "image"]
-    assert table["deepseek/deepseek-x"] == {"input": ["text"], "output": ["text"]}
+    assert table["deepseek/deepseek-x"] == {"input": ["text"], "output": ["text"], "unknown": True}
 
 
 def test_provider_sync_takes_modalities_from_models_dev():

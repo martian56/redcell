@@ -49,3 +49,14 @@ def test_non_tool_and_media_and_free_dropped():
 
 def test_stale_model_dropped():
     assert sync.keep(_model("openai/gpt-old", age_days=sync.RECENT_DAYS + 30), CUTOFF) is False
+
+
+def test_prices_are_kept_per_million_tokens_with_image_and_audio():
+    live = [{"id": "google/g", "pricing": {"prompt": "0.00000025", "completion": "0.0000015",
+                                           "image": "0.00000025", "audio": "0.0000005"}},
+            {"id": "meta/m", "pricing": {"prompt": "0.0000001", "completion": "0.0000005"}},
+            {"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}}]
+    table = sync.prices(live, ["google/g", "meta/m", "openrouter/auto", "gone/x"], {"gone/x": {"input": 1, "output": 2}})
+    assert table["google/g"] == {"input": 0.25, "output": 1.5, "image": 0.25, "audio": 0.5}
+    assert table["meta/m"] == {"input": 0.1, "output": 0.5}
+    assert "openrouter/auto" not in table and table["gone/x"] == {"input": 1, "output": 2}

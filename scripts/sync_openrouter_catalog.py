@@ -22,6 +22,7 @@ from pathlib import Path
 _CORE = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core"
 CATALOG = _CORE / "data" / "openrouter_models.json"
 CAPABILITIES = _CORE / "data" / "model_capabilities.json"
+PRICES = _CORE / "data" / "openrouter_prices.json"
 PROVIDER = "openrouter"
 
 _spec = importlib.util.spec_from_file_location("model_caps", _CORE / "model_caps.py")
@@ -133,7 +134,36 @@ def capabilities(live: list[dict], kept: list[str], old: dict) -> dict:
     table: dict[str, dict] = {}
     for mid in kept:
         entry = model_caps.from_openrouter(by_id.get(mid) or {})
-        table[mid] = entry or (old.get(mid) or model_caps.family(mid) or {"input": ["text"], "output": ["text"]})
+        table[mid] = entry or (old.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN))
+    return dict(sorted(table.items()))
+
+
+def _per_million(value) -> float | None:
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(price * 1_000_000, 6) if price >= 0 else None
+
+
+def prices(live: list[dict], kept: list[str], old: dict) -> dict:
+    """USD per million tokens for each kept model: prompt and completion, plus image and audio input
+    where OpenRouter prices them separately. A model missing from the response keeps its old entry."""
+    by_id = {m["id"]: m for m in live}
+    table: dict[str, dict] = {}
+    for mid in kept:
+        pricing = (by_id.get(mid) or {}).get("pricing") or {}
+        inp, out = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
+        if inp is None or out is None:
+            if mid in old:
+                table[mid] = old[mid]
+            continue
+        entry = {"input": inp, "output": out}
+        for key in ("image", "audio"):
+            extra = _per_million(pricing.get(key))
+            if extra:
+                entry[key] = extra
+        table[mid] = entry
     return dict(sorted(table.items()))
 
 
@@ -174,6 +204,9 @@ def main() -> int:
     CATALOG.write_text(serialize(kept), encoding="utf-8")
     current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
     write_capabilities(capabilities(live, kept, current.get(PROVIDER) or {}))
+    old_prices = json.loads(PRICES.read_text(encoding="utf-8")) if PRICES.exists() else {}
+    PRICES.write_text(model_caps.dump({PROVIDER: prices(live, kept, old_prices.get(PROVIDER) or {})}),
+                      encoding="utf-8")
 
     print(f"catalog: {len(kept)} models ({len(added)} added, {len(removed)} removed)")
     for m in added:

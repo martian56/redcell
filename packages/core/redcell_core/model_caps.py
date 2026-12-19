@@ -23,6 +23,8 @@ _DATA = Path(__file__).parent / "data"
 CAPABILITIES_FILE = _DATA / "model_capabilities.json"
 FAMILIES_FILE = _DATA / "model_families.json"
 
+UNKNOWN = {"input": ["text"], "output": ["text"], "unknown": True}
+
 _ALIASES = {
     "text": "text", "image": "image", "images": "image", "file": "file", "files": "file", "pdf": "file",
     "document": "file", "audio": "audio", "speech": "audio", "video": "video",
@@ -39,6 +41,10 @@ class ModelCaps:
     tasks: tuple[str, ...] = ()
     price: dict = field(default_factory=dict, hash=False, compare=False)
     source: str = "default"
+
+    @property
+    def known(self) -> bool:
+        return self.source not in ("unknown", "default")
 
     def takes(self, modality: str) -> bool:
         return modality in self.input
@@ -207,7 +213,9 @@ def caps(provider: str, model: str) -> ModelCaps:
         entry = family(model)
         source = "family"
     if entry is None:
-        return ModelCaps(provider=provider, model=model)
+        return ModelCaps(provider=provider, model=model, source="unknown")
+    if entry.get("unknown"):
+        source = "unknown"
     inp = tuple(normalise(entry.get("input"), INPUTS) or ["text"])
     out = tuple(normalise(entry.get("output"), OUTPUTS) or ["text"])
     tags = tuple(t for t in entry.get("tasks") or [] if t in TASK_TAGS)
@@ -237,7 +245,9 @@ def backfill(catalog: dict[str, list[str]], existing: dict[str, dict]) -> dict[s
         known = {k.lower(): v for k, v in (existing.get(provider) or {}).items()}
         table: dict[str, dict] = {}
         for mid in ids:
-            entry = known.get(mid.lower()) or family(mid) or {"input": ["text"], "output": ["text"]}
+            entry = known.get(mid.lower())
+            if entry is None or (entry.get("unknown") and family(mid)):
+                entry = family(mid) or dict(UNKNOWN)
             table[mid] = entry
         out[provider] = dict(sorted(table.items()))
     return out
