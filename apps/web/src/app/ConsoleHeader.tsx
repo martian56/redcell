@@ -8,6 +8,7 @@ import {
   useReconnectVpn,
   useRun,
   useRunControls,
+  useRuns,
   useSession,
   useSessionVpnWatch,
   useVpnProfile,
@@ -21,6 +22,7 @@ import { ModelFactsLine } from '@/features/ModelFacts';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
+import { liveRunOf } from './useConsoleRun';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
@@ -212,14 +214,21 @@ function RunDetails({ summary, rows, model }: { summary: string; rows: [string, 
 export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const nav = useNavigate();
   const { data: session } = useSession(sessionId);
-  const runId = session?.activeRunId ?? null;
+  const { data: runs } = useRuns(sessionId);
+  const activeRunId = useUI((s) => s.activeRunId);
+  const runId =
+    activeRunId && runs?.some((r) => r.id === activeRunId) ? activeRunId : (session?.activeRunId ?? null);
   const { data: run } = useRun(runId);
+  const liveRun = liveRunOf(runs);
+  const otherLive = liveRun && liveRun.id !== runId && session?.status !== 'planning' ? liveRun : null;
+  const { data: liveFresh } = useRun(otherLive?.id ?? null);
+  const controlRun = otherLive ? (liveFresh ?? otherLive) : run;
+  const controlRunId = controlRun?.id ?? null;
   const elapsed = useElapsed(run);
   const controls = useRunControls();
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
   const popped = useWorkspace((s) => s.popped);
-  const activeRunId = useUI((s) => s.activeRunId);
   const addPanelAsTile = useWorkspace((s) => s.addPanelAsTile);
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const { start: startRun, pending: starting } = useStartRun(sessionId);
@@ -239,13 +248,15 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       (!kindPanels || kindPanels.includes(id)),
   );
 
-  const status = run?.status ?? 'queued';
+  const shownStatus = run?.status ?? 'queued';
+  const status = controlRun?.status ?? 'queued';
   const isRunning = status === 'running';
   const canResume = ['paused', 'failed', 'stopped'].includes(status);
   const canStop = status === 'running' || status === 'paused';
   const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
-  const pillCls = isRunning ? '' : status === 'paused' ? 'paused' : 'stopped';
-  const pillTxt = isRunning ? (run?.phase ?? 'Live') : runStatusWord(status);
+  const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
+  const pillTxt = shownStatus === 'running' ? (run?.phase ?? 'Live') : runStatusWord(shownStatus);
+  const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
 
   return (
     <>
@@ -285,18 +296,27 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           ]}
         />
       )}
-      {run && !planning && (
+      {controlRun && !planning && (
         <button type="button"
           className="btn"
-          disabled={busy || (!isRunning && !canResume) || !runId}
-          onClick={() => runId && (isRunning ? controls.pause.mutate(runId) : controls.resume.mutate(runId))}
+          data-tip={liveTip}
+          disabled={busy || (!isRunning && !canResume) || !controlRunId}
+          onClick={() =>
+            controlRunId && (isRunning ? controls.pause.mutate(controlRunId) : controls.resume.mutate(controlRunId))
+          }
         >
-          {isRunning ? 'Pause' : 'Resume'}
+          {isRunning ? (otherLive ? 'Pause live run' : 'Pause') : otherLive ? 'Resume live run' : 'Resume'}
         </button>
       )}
-      {run && canStop && (
-        <button type="button" className="btn danger" disabled={busy || !canStop || !runId} onClick={() => runId && controls.stop.mutate(runId)}>
-          Stop
+      {controlRun && canStop && (
+        <button
+          type="button"
+          className="btn danger"
+          data-tip={liveTip}
+          disabled={busy || !canStop || !controlRunId}
+          onClick={() => controlRunId && controls.stop.mutate(controlRunId)}
+        >
+          {otherLive ? 'Stop live run' : 'Stop'}
         </button>
       )}
       {planning ? (

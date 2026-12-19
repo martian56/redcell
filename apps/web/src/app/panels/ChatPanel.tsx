@@ -38,6 +38,7 @@ import { SettingsCard, StartCard } from '../session/SettingsCard';
 import { useAssessmentUpload } from '../session/AssessmentFiles';
 import { QUICK_STARTS } from '../session/quickStarts';
 import { useStartRun } from '../session/useStartRun';
+import { liveRunOf } from '../useConsoleRun';
 import { useWorkspace } from '@/store/workspace';
 import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
 import {
@@ -357,10 +358,14 @@ function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
-  const { messages, send, loaded } = useSessionChat(sessionId, runId);
   const { data: runs } = useRuns(sessionId);
-  const events = useRunEvents(runId, 12);
   const { data: run } = useRun(runId);
+  const liveRun = liveRunOf(runs);
+  const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
+  const chatRunId = otherLive?.id ?? runId;
+  const { messages, send, loaded } = useSessionChat(sessionId, chatRunId);
+  const events = useRunEvents(chatRunId, 12);
+  const runReveal = useUI((s) => s.runReveal);
   const { data: findings } = useFindings(sessionId);
   const { data: loot } = useLoot(sessionId);
   const { data: session } = useSession(sessionId);
@@ -390,7 +395,12 @@ export function ChatPanel() {
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement | null>(null);
+  const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null);
+  const attachScroller = useCallback((el: HTMLDivElement | null) => {
+    scroller.current = el;
+    setScrollerEl(el);
+  }, []);
   const fileRef = useRef<HTMLInputElement>(null);
   const assessmentRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -406,24 +416,27 @@ export function ChatPanel() {
   }, [messages.length, pending, toBottom]);
 
   const placedFor = useRef<string | null>(null);
+  const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;
   useEffect(() => {
-    if (!runId || !loaded || !runs || placedFor.current === runId) return;
+    const key = `${runId}:${revealN}`;
+    if (!runId || !loaded || !runs || placedFor.current === key) return;
     const el = scroller.current;
-    if (!el) return;
+    if (!el || !scrollerEl) return;
     if (runId === newestRunId(runs)) {
-      placedFor.current = runId;
+      placedFor.current = key;
       stick.current = true;
+      setAtBottom(true);
       toBottom(false);
       return;
     }
     const divider = el.querySelector<HTMLElement>(`[data-run-divider="${CSS.escape(runId)}"]`);
     if (!divider) return;
-    placedFor.current = runId;
+    placedFor.current = key;
     stick.current = false;
     setAtBottom(false);
     const top = divider.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
-  }, [runId, loaded, runs, messages.length, toBottom]);
+  }, [runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -477,7 +490,7 @@ export function ChatPanel() {
     return () => document.removeEventListener('mousedown', onDown);
   }, [tokenStart, dismissedAt]);
 
-  const { data: helpers } = useHelpers(runId);
+  const { data: helpers } = useHelpers(chatRunId);
   const hearing = helpers?.find((x) => x.task === 'hear_audio');
   const speaking = helpers?.find((x) => x.task === 'speak');
   const recordable = useMemo(() => canRecord(), []);
@@ -505,7 +518,7 @@ export function ChatPanel() {
     },
     [send],
   );
-  const voice = useVoiceMessage({ sessionId, runId, onSend: sendVoice });
+  const voice = useVoiceMessage({ sessionId, runId: chatRunId, onSend: sendVoice });
 
   const onDragOver = useCallback((e: React.DragEvent) => {
     if (!Array.from(e.dataTransfer.types).includes('Files')) return;
@@ -549,7 +562,8 @@ export function ChatPanel() {
     [pending, events, lastOperatorTs],
   );
 
-  const runStatus = run?.status;
+  const controlRunId = chatRunId;
+  const runStatus = otherLive ? otherLive.status : run?.status;
   const pauseRun = controls.pause.mutate;
   const resumeRun = controls.resume.mutate;
   const stopRun = controls.stop.mutate;
@@ -597,15 +611,16 @@ export function ChatPanel() {
       () => navigate(sessionId ? `/reports?session=${sessionId}` : '/reports'),
       true,
     );
-    if (runId && runStatus === 'running') cmd('pause', 'Pause the run', () => pauseRun(runId));
-    if (runId && runStatus && ['paused', 'failed', 'stopped'].includes(runStatus)) {
-      cmd('resume', 'Resume the run', () => resumeRun(runId));
+    const which = otherLive ? 'the live run' : 'the run';
+    if (controlRunId && runStatus === 'running') cmd('pause', `Pause ${which}`, () => pauseRun(controlRunId));
+    if (controlRunId && runStatus && ['paused', 'failed', 'stopped'].includes(runStatus)) {
+      cmd('resume', `Resume ${which}`, () => resumeRun(controlRunId));
     }
-    if (runId && (runStatus === 'running' || runStatus === 'paused')) {
-      cmd('stop', 'Stop the run', () => stopRun(runId));
+    if (controlRunId && (runStatus === 'running' || runStatus === 'paused')) {
+      cmd('stop', `Stop ${which}`, () => stopRun(controlRunId));
     }
     return out;
-  }, [runId, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
+  }, [controlRunId, otherLive, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
 
   const slashItems = useMemo(
     () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
@@ -727,8 +742,12 @@ export function ChatPanel() {
   };
 
   const rows = threadRows(messages, runs);
+  const onlySelectedRun = rows.every((r) => r.kind === 'empty' && r.run.id === runId);
   const empty =
-    loaded && messages.length === 0 && !pending && (planning || !(run && !LIVE_RUN.has(run.status)));
+    loaded &&
+    messages.length === 0 &&
+    !pending &&
+    (planning || (onlySelectedRun && !(run && !LIVE_RUN.has(run.status))));
   const live = run?.status === 'running' || run?.status === 'paused';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
   const latestSettingsId = planning
@@ -785,6 +804,11 @@ export function ChatPanel() {
           if (assessmentRef.current) assessmentRef.current.value = '';
         }}
       />
+      {otherLive ? (
+        <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
+          You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
+        </div>
+      ) : null}
       <div ref={composerRef} className="relative">
         {slashOpen ? (
           <SlashMenu listId={listId} items={slashItems} active={slashActive} onPick={acceptSlash} onHover={setSlashIndex} />
@@ -794,7 +818,15 @@ export function ChatPanel() {
           onChange={(v) => changeText(v, inputRef.current?.selectionStart ?? v.length)}
           onSubmit={() => void submit()}
           onPasteFiles={addFiles}
-          placeholder={planning ? 'Reply to the planner...' : live ? 'Steer the run...' : 'Message the orchestrator...'}
+          placeholder={
+            planning
+              ? 'Reply to the planner...'
+              : otherLive
+                ? 'Steer the live run...'
+                : live
+                  ? 'Steer the run...'
+                  : 'Message the orchestrator...'
+          }
           sendDisabled={
             (!text.trim() && !pendingFiles.ready && !playbooks.length) ||
             pendingFiles.uploading ||
@@ -937,7 +969,7 @@ export function ChatPanel() {
         </div>
       ) : (
         <>
-          <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges]">
+          <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges]">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
               {rows.map((row) => {
                 if (row.kind === 'empty') {
@@ -950,7 +982,8 @@ export function ChatPanel() {
                         current={row.run.id === runId}
                       />
                       {line ? <div className="text-center text-[12.5px] text-faint">{line}</div> : null}
-                      {row.run.id === runId && LIVE_RUN.has((run ?? row.run).status) ? (
+                      {row.run.id === chatRunId &&
+                      LIVE_RUN.has((row.run.id === runId && run ? run : row.run).status) ? (
                         <div className="flex flex-col gap-4 pt-2" data-run-start={row.run.id}>
                           <div className="text-center">
                             <div className="text-[15px] font-medium text-text">The run is live. Where should it go?</div>
@@ -982,7 +1015,7 @@ export function ChatPanel() {
                 const i = row.index;
                 const isQuestion = m.role === 'assistant' && !!m.options?.length;
                 const answered = isQuestion && answeredBefore(i);
-                const inert = m.runId !== runId;
+                const inert = m.runId !== chatRunId;
                 const closed = answered || inert;
                 const isPriority = m.role === 'operator' && m.priority;
                 const isUser = m.role === 'operator';

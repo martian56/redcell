@@ -75,7 +75,7 @@ export function RunSwitcher({ sessionId, currentRunId }: { sessionId: string | n
 
   const choose = (run: Run) => {
     close();
-    if (run.id === currentRunId || switching) return;
+    if (switching) return;
     openRun(sessionId, run.id);
   };
 

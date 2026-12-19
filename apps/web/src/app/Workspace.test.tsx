@@ -17,6 +17,7 @@ const sessionData = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock('@/features/hooks', () => ({
   useSession: () => ({ data: sessionData.current }),
   useRun: () => ({ data: run }),
+  useRuns: () => ({ data: undefined }),
   useElapsed: () => 0,
   useModelFacts: () => undefined,
   useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),

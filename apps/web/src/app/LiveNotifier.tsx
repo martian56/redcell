@@ -3,11 +3,11 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
 import { useUI } from '@/store/ui';
-import { useRun } from '@/features/hooks';
+import { useRun, useRuns } from '@/features/hooks';
 import { notifyToast } from '@/components/ui/toast';
 import { browserNotify, requestNotifyPermission } from '@/lib/notify';
 import type { ChatMessage, EventMsg, Notification } from '@redcell/api-client';
-import { runPath, sessionPath } from './useConsoleRun';
+import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
@@ -19,8 +19,10 @@ function severityFromText(text: string): string | null {
 
 export function LiveNotifier() {
   const api = useApi();
-  const runId = useUI((s) => s.activeRunId);
+  const shownRunId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
+  const { data: runs } = useRuns(sessionId);
+  const runId = liveRunOf(runs)?.id ?? shownRunId;
   const { data: run } = useRun(runId);
   const navigate = useNavigate();
   const lastStatus = useRef<string | null>(null);

@@ -9,6 +9,8 @@ interface UIState {
   setActiveSession: (id: string | null) => void;
   activeRunId: string | null;
   setActiveRun: (id: string | null) => void;
+  runReveal: { runId: string; n: number } | null;
+  revealRun: (runId: string) => void;
   selection: Selection;
   select: (s: Selection) => void;
   autoOpenPanels: boolean;
@@ -22,6 +24,8 @@ export const useUI = create<UIState>()(
       setActiveSession: (activeSessionId) => set({ activeSessionId }),
       activeRunId: null,
       setActiveRun: (activeRunId) => set({ activeRunId }),
+      runReveal: null,
+      revealRun: (runId) => set((s) => ({ runReveal: { runId, n: (s.runReveal?.n ?? 0) + 1 } })),
       selection: null,
       select: (selection) => set({ selection }),
       autoOpenPanels: true,

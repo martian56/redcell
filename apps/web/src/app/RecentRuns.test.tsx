@@ -140,6 +140,28 @@ describe('RecentRuns', () => {
     );
   });
 
+  it('asks the chat to scroll back when the run already on screen is clicked again', async () => {
+    useUI.setState({ activeRunId: 'run-live', runReveal: null });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/sessions/ses-a?run=run-live']}>
+          <RecentRuns consoleSessionId="ses-a" />
+          <Routes>
+            <Route path="*" element={<Where />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const current = await screen.findByRole('button', { name: /^Full web assessment/ });
+    fireEvent.click(current);
+    expect(useUI.getState().runReveal).toEqual({ runId: 'run-live', n: 1 });
+    fireEvent.click(current);
+    expect(useUI.getState().runReveal).toEqual({ runId: 'run-live', n: 2 });
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a?run=run-live');
+    expect(h.setActiveRun).not.toHaveBeenCalled();
+  });
+
   it('renders nothing when there are no runs', async () => {
     h.state.runs = [];
     renderRuns();
