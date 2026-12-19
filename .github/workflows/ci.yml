@@ -17,7 +17,7 @@ jobs:
     name: Lint (ruff + eslint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -42,7 +42,7 @@ jobs:
     name: Backend (pytest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Start infrastructure (Postgres, Redis, SeaweedFS)
         run: docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
@@ -79,7 +79,7 @@ jobs:
     name: Frontend (typecheck + build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
 
       - name: Install bun
         uses: oven-sh/setup-bun@v2
