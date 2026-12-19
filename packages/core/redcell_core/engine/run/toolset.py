@@ -271,6 +271,9 @@ class ToolsetMixin:
             host, _, cport = str(entry["callback"]).rpartition(":")
             if host:
                 return host, (cport or str(port))
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        if vpn_host:
+            return vpn_host, str(port)
         remote = self.server is not None and getattr(self.backend, "kind", "") == "remote-docker"
         host = self.server.host if remote else settings.callback_host
         return host, str(port)

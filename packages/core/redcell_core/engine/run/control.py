@@ -75,6 +75,9 @@ class ControlMixin:
                 action = msg.get("action")
                 if action in ("stop", "interrupt", "wake"):
                     self._wake_event().set()
+                if action == "vpn_reconnect" and hasattr(self, "_vpn_recover"):
+                    task = asyncio.create_task(self._vpn_recover("operator asked to reconnect", manual=True))
+                    self._listener_tasks.append(task)
                 if action in ("stop", "interrupt"):
                     if action == "stop":
                         self._stop_requested = True

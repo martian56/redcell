@@ -144,6 +144,7 @@ class EngagementMixin:
             "findings_this_run": {"total": len(run_findings), "by_severity": by_severity},
             "findings_this_session": len(findings),
             "blocked_actions": self._blocked_actions,
+            **({"vpn": vpn} if (vpn := (self._vpn_facts() if hasattr(self, "_vpn_facts") else None)) else {}),
             "note": ("This is REDCELL's own record (shells and listeners cover the whole session). Base "
                      "anything you tell the operator about what did or did not happen on it."),
         }
