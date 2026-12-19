@@ -118,3 +118,14 @@ async def test_steer_round_trip_keeps_playbooks():
     await steer.push_steer(r.run_id, "go", playbooks=[SQLI])
     drained = await steer.drain_steer(r.run_id)
     assert drained and drained[0]["playbooks"] == [SQLI]
+
+
+class _BrokenRedis:
+    async def rpush(self, *args, **kwargs):
+        raise ConnectionError("redis is down")
+
+
+@pytest.mark.asyncio
+async def test_push_steer_reports_when_redis_drops_the_directive(monkeypatch):
+    monkeypatch.setattr(steer, "_r", _BrokenRedis())
+    assert await steer.push_steer("run-x", "go") is False
