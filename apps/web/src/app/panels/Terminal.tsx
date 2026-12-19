@@ -1,7 +1,17 @@
 import { useEffect, useRef } from 'react';
-import { acquireTerminal } from '@/lib/terminals';
+import { acquireTerminal, setTerminalInput } from '@/lib/terminals';
 
-export function Terminal({ shellId, prompt = 'operator@kali', buffer }: { shellId: string; prompt?: string; buffer?: string }) {
+export function Terminal({
+  shellId,
+  prompt = 'operator@kali',
+  buffer,
+  closed = false,
+}: {
+  shellId: string;
+  prompt?: string;
+  buffer?: string;
+  closed?: boolean;
+}) {
   const ref = useRef<HTMLDivElement>(null);
   const bufferRef = useRef(buffer);
   bufferRef.current = buffer;
@@ -25,6 +35,10 @@ export function Terminal({ shellId, prompt = 'operator@kali', buffer }: { shellI
       if (el.parentNode === host) host.removeChild(el);
     };
   }, [shellId, prompt]);
+
+  useEffect(() => {
+    setTerminalInput(shellId, !closed);
+  }, [shellId, closed]);
 
   return <div ref={ref} className="h-full w-full bg-black p-1.5" />;
 }
