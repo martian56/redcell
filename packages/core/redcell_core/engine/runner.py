@@ -37,6 +37,7 @@ from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .kinds.base import DELEGATION
 from .llm import LlmClient
+from .provider_errors import describe_provider_error
 from .run import ReverseShellMixin
 from .run.browser_mobile import BrowserMobileMixin
 from .run.context import _PROBE_TOOLS as _PROBE_TOOLS
@@ -258,7 +259,7 @@ class LiveRunner(
             raise
         except Exception as exc:
             outcome = "failed"
-            await self._event("orchestrator", "steer", f"engine error: {exc}")
+            note = await self._report_failure(exc)
             async with session_scope() as s:
                 await runs_repo.set_status(s, self.run_id, "failed")
                 session = await sessions_repo.get(s, self.session_id)
@@ -267,7 +268,7 @@ class LiveRunner(
                     s,
                     kind="run_failed",
                     title="Run failed",
-                    body=f"{label} run failed: {str(exc)[:160]}",
+                    body=f"{label} run failed: {note[:160]}",
                     link=f"sessions/{self.session_id}",
                 )
         finally:
@@ -290,6 +291,25 @@ class LiveRunner(
             if self.backend is not None:
                 await self.backend.close()
         return outcome
+
+    def _llm_secrets(self) -> list[str]:
+        clients = [self.llm, *(getattr(self.llm, "fallbacks", None) or [])]
+        keys = [getattr(getattr(c, "cfg", None), "api_key", None) for c in clients]
+        return [k for k in keys if isinstance(k, str) and k]
+
+    async def _report_failure(self, exc: Exception) -> str:
+        """Log why the run failed and, for a model provider error, tell the operator in the chat."""
+        info = describe_provider_error(exc, secrets=self._llm_secrets())
+        if not info.from_provider:
+            await self._event("orchestrator", "steer", f"engine error: {exc}")
+            return str(exc)
+        await self._event("orchestrator", "steer", info.activity_line())
+        try:
+            await self._message_operator(info.chat_message())
+        except Exception:
+            get_logger("engine.runner").warning("could not post the failure to chat for run %s",
+                                                self.run_id, exc_info=True)
+        return info.summary()
 
     async def _book_elapsed(self, started: float) -> None:
         elapsed = int(time.monotonic() - started)
