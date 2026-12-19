@@ -26,11 +26,13 @@ def _awaiting_key(run_id: str) -> str:
 async def push_steer(run_id: str, text: str, *,
                      attachments: list[dict] | None = None,
                      priority: bool = False,
-                     playbooks: list[str] | None = None) -> bool:
+                     playbooks: list[str] | None = None,
+                     message_id: str | None = None) -> bool:
     """Queue an operator directive; False when Redis did not keep it."""
     try:
         payload = json.dumps({"text": text, "attachments": attachments or [],
-                              "priority": priority, "playbooks": playbooks or []})
+                              "priority": priority, "playbooks": playbooks or [],
+                              "message_id": message_id})
         await _r.rpush(_steer_key(run_id), payload)
         return True
     except Exception:

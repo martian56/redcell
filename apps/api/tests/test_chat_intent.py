@@ -30,7 +30,7 @@ def test_message_to_running_run_steers_and_interrupts(monkeypatch):
         calls["answer"] += 1
         return {"kind": "reply", "text": "should not be called"}
 
-    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         calls["steers"].append({"text": text, "priority": priority})
         return True
 
@@ -55,7 +55,7 @@ def test_message_to_running_run_steers_and_interrupts(monkeypatch):
 def test_plain_message_to_running_run_wakes_without_interrupting(monkeypatch):
     calls = {"steers": [], "controls": []}
 
-    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         calls["steers"].append(text)
         return True
 
@@ -82,7 +82,7 @@ def test_message_to_paused_run_gets_paused_notice(monkeypatch):
         calls["answer"] += 1
         return {"kind": "reply", "text": "should not be called"}
 
-    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         calls["steers"].append(text)
         return True
 
