@@ -253,3 +253,17 @@ async def test_an_older_flush_read_cannot_overwrite_a_newer_close_save(redis_bus
     await asyncio.wait_for(closing, timeout=5)
     assert await _stored(shell_id) == "old new"
 
+
+async def test_a_cancelled_flush_puts_its_shells_back(redis_bus):
+    shell_id = await _shell("cancelled")
+    await redis_bus.publish(shell_channel(shell_id), "output")
+    stuck = _PausingBus(redis_bus, block_forever=True)
+    flush = asyncio.create_task(shell_output.flush_changed(stuck, limit=10_000))
+    await asyncio.wait_for(stuck.read_done.wait(), timeout=5)
+    flush.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await flush
+
+    assert await redis_bus._redis.sismember("shelldirty", shell_id)
+    await shell_output.flush_pending(redis_bus)
+    assert await _stored(shell_id) == "output"

@@ -55,8 +55,8 @@ async def flush_changed(bus: Bus, limit: int = FLUSH_BATCH) -> list[str]:
             rows = (await s.scalars(stmt)).all()
             for row in rows:
                 await _sync(bus, row)
-    except Exception:
-        await bus.mark_shells_dirty(ids)
+    except BaseException:
+        await asyncio.shield(bus.mark_shells_dirty(ids))
         raise
     for orphan in set(ids) - {row.id for row in rows}:
         await bus.clear_shell_buffer(orphan)
