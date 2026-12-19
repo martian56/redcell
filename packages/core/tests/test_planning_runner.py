@@ -326,8 +326,12 @@ async def test_planner_gets_a_helper_reading_of_an_image_it_cannot_see(monkeypat
 
     monkeypatch.setattr(helper_models, "resolve", resolve)
     monkeypatch.setattr(media, "describe_image", describe)
-    sid, rid, mid = await _draft_with_image()
-    r, _ = await _turn(rid, [_say("Got it.")], monkeypatch)
+    sid, rid, mid = await _draft_with_image(model="deepseek-v4-pro", provider="deepseek")
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = _FakeLlm([_say("Got it.")])
+    r.llm.cfg = LlmSettings(provider="deepseek", model="deepseek-v4-pro", api_key="sk-test")
+    await r.turn()
     first = [m for m in r.llm.seen[0][0] if m.get("role") == "user"][0]
     assert "The operator attached the image scope.png" in first["content"]
     assert "app.acme.com as in scope" in first["content"] and "[REDCELL:UNTRUSTED" not in first["content"]
