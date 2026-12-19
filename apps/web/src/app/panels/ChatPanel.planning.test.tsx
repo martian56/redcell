@@ -157,3 +157,56 @@ describe('planning in the session chat', () => {
     await waitFor(() => expect(upload).toHaveBeenCalledWith('ses-lame', file, 'assessment'));
   });
 });
+
+describe('planning follow ups', () => {
+  it('offers Try again and Session settings on a planner failure line', async () => {
+    const original = h.client.chat.sessionHistory.bind(h.client.chat);
+    vi.spyOn(h.client.chat, 'sessionHistory').mockImplementation(async (id) => [
+      ...(await original(id)),
+      {
+        id: 'fail-1', runId: 'run-lame-plan', role: 'assistant', card: { type: 'retry' }, ts: new Date().toISOString(),
+        text: 'The model moonshot/kimi-k3 failed: Rate limited. Pick another model in Session settings, then press Try again to send your message again.',
+      },
+    ]);
+    const retry = vi.spyOn(h.client.runs, 'retryPlanning');
+    renderPanel();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(retry).toHaveBeenCalledWith('run-lame-plan'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Session settings' }));
+    expect(Object.values(useWorkspace.getState().tiles).flatMap((t) => t.panels)).toContain('settings');
+    expect(screen.queryByText(/Resume/)).toBeNull();
+  });
+
+  it('clamps a long brief in the card and opens the full text to edit', async () => {
+    const long = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of a long brief for the agents.`).join('\n');
+    const original = h.client.sessions.get.bind(h.client.sessions);
+    vi.spyOn(h.client.sessions, 'get').mockImplementation(async (id) => ({ ...(await original(id)), brief: long }));
+    renderPanel();
+    const card = await latestCard();
+    const text = await within(card).findByText(/Line 1 of a long brief/);
+    expect(text).toHaveClass('line-clamp-4');
+    fireEvent.click(within(card).getByRole('button', { name: 'Show more' }));
+    expect(text).not.toHaveClass('line-clamp-4');
+    fireEvent.click(within(card).getByRole('button', { name: 'Show less' }));
+    expect(text).toHaveClass('line-clamp-4');
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit engagement brief' }));
+    expect((within(card).getByRole('textbox', { name: 'Engagement brief' }) as HTMLTextAreaElement).value).toBe(long);
+  });
+
+  it('shows the live starting state under the first run divider', async () => {
+    const view = renderPanel();
+    const card = await latestCard();
+    fireEvent.click(within(card).getByRole('button', { name: 'Start run' }));
+    await waitFor(() => expect(h.ui.activeRunId).not.toBe('run-lame-plan'));
+    view.rerender(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <ChatPanel />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('The run is live. Where should it go?')).toBeInTheDocument();
+    expect(screen.getByText(/^Full assessment, /)).toBeInTheDocument();
+    expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
+  });
+});
