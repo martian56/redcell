@@ -15,6 +15,7 @@ const DOT_CLASS: Record<RunStatus, string> = {
   completed: 'completed',
   failed: 'failed',
   stopped: 'stopped',
+  planning: 'paused',
 };
 
 export function RecentRuns({ consoleSessionId }: { consoleSessionId: string | null }) {
