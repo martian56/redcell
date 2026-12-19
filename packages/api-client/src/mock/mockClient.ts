@@ -2,8 +2,13 @@
 
 import type { ApiClient, Unsubscribe } from '../client';
 import type {
+  AttachmentKind,
+  AvailableModel,
+  ChatAttachment,
   ChatCard,
   ChatMessage,
+  HelperStatus,
+  HelperTask,
   EventMsg,
   Host,
   InterceptionEvent,
@@ -24,6 +29,7 @@ import type {
   VpnKind,
   VpnProfile,
 } from '../types';
+import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
 
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
@@ -94,6 +100,76 @@ const PROVIDERS: ProviderCatalogEntry[] = [
   { id: 'ollama', label: 'Ollama (local)', models: ['qwen3', 'llama3.3'], needsKey: false },
   { id: 'custom', label: 'Custom (OpenAI-compatible)', models: [], needsKey: true },
 ];
+
+const DEMO_URLS: Record<string, string> = {
+  'file-op-shot': DEMO_SCREENSHOT,
+  'file-agent-shot': DEMO_SCREENSHOT,
+  'file-op-voice': DEMO_VOICE,
+};
+
+const HELPER_LABELS: Record<HelperTask, string> = {
+  see_image: 'Images',
+  read_file: 'Documents and PDFs',
+  hear_audio: 'Voice and audio',
+  watch_video: 'Video',
+  speak: 'Read aloud',
+  draw: 'Image generation',
+};
+
+const HELPER_NOUNS: Record<HelperTask, string> = {
+  see_image: 'read images',
+  read_file: 'read PDFs and documents',
+  hear_audio: 'transcribe audio',
+  watch_video: 'watch video',
+  speak: 'read text aloud',
+  draw: 'draw images',
+};
+
+const HELPER_MODELS: Record<HelperTask, { provider: string; model: string }[]> = {
+  see_image: [
+    { provider: 'anthropic', model: 'claude-haiku-5-5' },
+    { provider: 'openai', model: 'gpt-5.6' },
+    { provider: 'google', model: 'gemini-3.8-flash' },
+  ],
+  read_file: [
+    { provider: 'anthropic', model: 'claude-haiku-5-5' },
+    { provider: 'openai', model: 'gpt-5.6' },
+    { provider: 'google', model: 'gemini-3.8-flash' },
+  ],
+  hear_audio: [
+    { provider: 'openai', model: 'gpt-4o-mini-transcribe' },
+    { provider: 'openai', model: 'whisper-1' },
+    { provider: 'google', model: 'gemini-3.8-flash' },
+  ],
+  watch_video: [{ provider: 'google', model: 'gemini-3.8-flash' }],
+  speak: [
+    { provider: 'openai', model: 'gpt-4o-mini-tts' },
+    { provider: 'google', model: 'gemini-3.8-flash-lite-tts' },
+  ],
+  draw: [{ provider: 'openai', model: 'gpt-image-1' }],
+};
+
+const NATIVE: Record<string, HelperTask[]> = {
+  anthropic: ['see_image', 'read_file'],
+  openai: ['see_image', 'read_file'],
+  google: ['see_image', 'read_file', 'hear_audio', 'watch_video'],
+};
+
+function kindOf(type: string): AttachmentKind {
+  if (/^image\/(png|jpeg|gif|webp)$/.test(type)) return 'image';
+  if (type.startsWith('audio/')) return 'audio';
+  if (type.startsWith('video/')) return 'video';
+  return 'file';
+}
+
+function dataUrlBlob(url: string): Blob {
+  const [head, body] = url.split(',');
+  const type = /data:([^;]+)/.exec(head ?? '')?.[1] ?? 'application/octet-stream';
+  const bin = atob(body ?? '');
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
 
 const DEFAULT_SETTINGS: Settings = {
   llm: { provider: 'moonshot', model: 'kimi-k3', apiKey: '', apiBase: '', reasoningEffort: 'high' },
@@ -257,7 +333,40 @@ function createSkillsMock(): ApiClient['skills'] {
 export function createMockClient(): ApiClient {
   const db = makeFixtures();
   let settings = structuredClone(DEFAULT_SETTINGS);
-  let mockKeys: string[] = [settings.llm.provider];
+  let mockKeys: string[] = [settings.llm.provider, 'openai'];
+  const objectUrls = new Map<string, string>();
+  const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
+  const helperStatus = (main?: { runId?: string; provider?: string; model?: string }): HelperStatus[] => {
+    const run = main?.runId ? db.runs.find((r) => r.id === main.runId) : undefined;
+    const model = main?.model ?? run?.model ?? settings.llm.model;
+    const provider = main?.provider ?? PROVIDERS.find((p) => p.models.includes(model))?.id ?? settings.llm.provider;
+    return (Object.keys(HELPER_LABELS) as HelperTask[]).map((task) => {
+      const options: AvailableModel[] = HELPER_MODELS[task]
+        .filter((m) => mockKeys.includes(m.provider))
+        .map((m) => ({ ...m, providerLabel: providerLabel(m.provider) }));
+      const configured = settings.llm.helpers?.[task] ?? null;
+      const base = { task, label: HELPER_LABELS[task], configured, options };
+      if (configured && mockKeys.includes(configured.provider)) {
+        return { ...base, effective: configured, native: false, available: true, reason: `Chosen in Settings: ${configured.model}.`, enableWith: [] };
+      }
+      if (NATIVE[provider]?.includes(task)) {
+        return { ...base, effective: { provider, model }, native: true, available: true, reason: `${model} handles this itself.`, enableWith: [] };
+      }
+      const best = options[0];
+      if (best) {
+        return { ...base, effective: { provider: best.provider, model: best.model }, native: false, available: true, reason: `Automatic: ${best.model}.`, enableWith: [] };
+      }
+      const enableWith = [...new Set(HELPER_MODELS[task].map((m) => providerLabel(m.provider)))];
+      return {
+        ...base,
+        effective: null,
+        native: false,
+        available: false,
+        reason: `No model you have a key for can ${HELPER_NOUNS[task]}. A key for ${enableWith.join(' or ')} would enable it.`,
+        enableWith,
+      };
+    });
+  };
   let mockNgrok = false;
   const mockDismissed: string[] = [];
   const chatSubs = new Map<string, Set<(m: ChatMessage) => void>>();
@@ -607,8 +716,46 @@ export function createMockClient(): ApiClient {
         const i = db.files.findIndex((f) => f.id === fileId);
         if (i >= 0) db.files.splice(i, 1);
       },
+      async attach(sessionId, file, name, opts) {
+        await delay(150);
+        const type = file.type || 'application/octet-stream';
+        const kind = opts?.voice ? 'audio' : kindOf(type);
+        const meta = {
+          id: nid('file'),
+          sessionId,
+          filename: name,
+          kind: opts?.voice ? 'voice' : 'chat',
+          contentType: type,
+          size: file.size,
+          visibility: 'private',
+          source: 'operator',
+          createdAt: now(),
+        };
+        db.files.unshift(meta);
+        try {
+          objectUrls.set(meta.id, URL.createObjectURL(file));
+        } catch {
+          objectUrls.delete(meta.id);
+        }
+        const att: ChatAttachment = {
+          fileId: meta.id,
+          filename: name,
+          contentType: type,
+          size: file.size,
+          kind,
+          inline: kind !== 'file',
+          ...(opts?.voice ? { voice: true } : {}),
+        };
+        return att;
+      },
       downloadUrl(fileId) {
-        return `/mock/files/${fileId}`;
+        return DEMO_URLS[fileId] ?? objectUrls.get(fileId) ?? `/mock/files/${fileId}`;
+      },
+      viewUrl(fileId) {
+        return DEMO_URLS[fileId] ?? objectUrls.get(fileId) ?? `/mock/files/${fileId}/view`;
+      },
+      thumbUrl(fileId) {
+        return DEMO_URLS[fileId] ?? objectUrls.get(fileId) ?? `/mock/files/${fileId}/thumb`;
       },
     },
 
@@ -923,6 +1070,10 @@ export function createMockClient(): ApiClient {
         return PROVIDERS.filter((p) => !p.needsKey || mockKeys.includes(p.id)).flatMap((p) =>
           p.models.map((model) => ({ provider: p.id, providerLabel: p.label, model })),
         );
+      },
+      async helpers(main) {
+        await delay();
+        return structuredClone(helperStatus(main));
       },
       async ngrokStatus() {
         await delay();
@@ -1276,6 +1427,27 @@ export function createMockClient(): ApiClient {
           chatSubs.get(runId)?.forEach((cb) => cb(structuredClone(reply)));
         }, 950);
         return structuredClone(msg);
+      },
+      async transcribe(runId) {
+        await delay(400);
+        const hear = helperStatus({ runId }).find((h) => h.task === 'hear_audio');
+        if (!hear?.available || !hear.effective) {
+          throw Object.assign(new Error('409 transcribe'), { status: 409, detail: hear?.reason ?? 'No transcription model.' });
+        }
+        return {
+          text: 'Check the admin login for default credentials before anything else.',
+          model: `${hear.effective.provider}/${hear.effective.model}`,
+          costUsd: 0.0004,
+        };
+      },
+      async speech(messageId) {
+        await delay(300);
+        const msg = db.chat.find((m) => m.id === messageId);
+        const speak = helperStatus(msg ? { runId: msg.runId } : undefined).find((h) => h.task === 'speak');
+        if (!speak?.available) {
+          throw Object.assign(new Error('409 speech'), { status: 409, detail: speak?.reason ?? 'No speech model.' });
+        }
+        return dataUrlBlob(DEMO_VOICE);
       },
       subscribe(runId, cb): Unsubscribe {
         const set = chatSubs.get(runId) ?? new Set<(m: ChatMessage) => void>();

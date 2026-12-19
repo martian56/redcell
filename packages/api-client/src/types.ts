@@ -337,11 +337,47 @@ export interface ListQuery {
   [key: string]: string | number | boolean | undefined;
 }
 
+export type AttachmentKind = 'image' | 'file' | 'audio' | 'video';
+
 export interface ChatAttachment {
   fileId: string;
   filename: string;
   contentType: string;
   size: number;
+  kind?: AttachmentKind | null;
+  inline?: boolean;
+  voice?: boolean;
+  durationMs?: number | null;
+  transcript?: string | null;
+  transcribedBy?: string | null;
+  derivedText?: string | null;
+  derivedBy?: string | null;
+  unreadable?: string | null;
+}
+
+export interface Transcription {
+  text: string;
+  model: string;
+  costUsd: number;
+}
+
+export type HelperTask = 'see_image' | 'read_file' | 'hear_audio' | 'watch_video' | 'speak' | 'draw';
+
+export interface HelperModelRef {
+  provider: string;
+  model: string;
+}
+
+export interface HelperStatus {
+  task: HelperTask;
+  label: string;
+  configured: HelperModelRef | null;
+  effective: HelperModelRef | null;
+  native: boolean;
+  available: boolean;
+  reason: string;
+  enableWith: string[];
+  options: AvailableModel[];
 }
 
 export interface ChatSendOptions {
@@ -472,6 +508,7 @@ export interface Settings {
     reasoningEffort: ReasoningEffort;
     fallbacks?: { provider: string; model: string }[];
     rotation?: 'off' | 'executors';
+    helpers?: Partial<Record<HelperTask, HelperModelRef>>;
   };
   execution: {
     backend: ExecutionBackendKind;

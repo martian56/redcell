@@ -265,6 +265,55 @@ export function makeFixtures(): Fixtures {
     { id: 'cp6', runId: 'run-lame-plan', role: 'assistant', text: 'Scope is limited to 10.10.10.3. Start the run when you are ready.', ts: minutesAgo(4) },
     { id: 'c1', runId, role: 'operator', text: 'Focus on the auth surface first.', ts: minutesAgo(40) },
     { id: 'c2', runId, role: 'assistant', text: 'Understood. auth-tester is probing /oauth/token for alg-confusion, and recon handed off 6 auth-gated endpoints.', ts: minutesAgo(39) },
+    {
+      id: 'c3',
+      runId,
+      role: 'operator',
+      text: 'This is the admin login the client sent us. Does the build number tell you anything?',
+      attachments: [
+        { fileId: 'file-op-shot', filename: 'admin-login.png', contentType: 'image/png', size: 5351, kind: 'image', inline: true },
+      ],
+      ts: minutesAgo(30),
+    },
+    {
+      id: 'c4',
+      runId,
+      role: 'assistant',
+      text: 'Build 1187 is the release before the session fixation fix, and debug mode is on. auth-tester will try the default admin credentials first.',
+      ts: minutesAgo(29),
+    },
+    {
+      id: 'c5',
+      runId,
+      role: 'operator',
+      text: 'Skip the password spraying for now, the client asked us not to lock accounts.',
+      attachments: [
+        {
+          fileId: 'file-op-voice',
+          filename: 'voice-message.wav',
+          contentType: 'audio/wav',
+          size: 12844,
+          kind: 'audio',
+          inline: true,
+          voice: true,
+          durationMs: 1600,
+          transcript: 'Skip the password spraying for now, the client asked us not to lock accounts.',
+          transcribedBy: 'openai/gpt-4o-mini-transcribe',
+        },
+      ],
+      ts: minutesAgo(25),
+    },
+    {
+      id: 'c6',
+      runId,
+      role: 'assistant',
+      text: 'The admin console accepts admin with the default password. This is the page after signing in.',
+      attachments: [
+        { fileId: 'file-agent-shot', filename: 'shot-8f2c1a.png', contentType: 'image/png', size: 5351, kind: 'image', inline: true },
+        { fileId: 'file-agent-dump', filename: 'users.sql', contentType: 'application/sql', size: 48213, kind: 'file', inline: false },
+      ],
+      ts: minutesAgo(20),
+    },
   ];
 
   const servers: Server[] = [
@@ -291,6 +340,10 @@ export function makeFixtures(): Fixtures {
       source: 'operator',
       createdAt: minutesAgo(175),
     },
+    { id: 'file-op-shot', sessionId: s1, filename: 'admin-login.png', kind: 'chat', contentType: 'image/png', size: 5351, visibility: 'private', source: 'operator', createdAt: minutesAgo(30) },
+    { id: 'file-op-voice', sessionId: s1, filename: 'voice-message.wav', kind: 'voice', contentType: 'audio/wav', size: 12844, visibility: 'private', source: 'operator', createdAt: minutesAgo(25) },
+    { id: 'file-agent-shot', sessionId: s1, filename: 'shot-8f2c1a.png', kind: 'screenshot', contentType: 'image/png', size: 5351, visibility: 'private', source: 'agent', findingId: 'RC-001', createdAt: minutesAgo(20) },
+    { id: 'file-agent-dump', sessionId: s1, filename: 'users.sql', kind: 'artifact', contentType: 'application/sql', size: 48213, visibility: 'private', source: 'agent', findingId: 'RC-001', createdAt: minutesAgo(20) },
   ];
   const emptySummary = {
     inline: [],
