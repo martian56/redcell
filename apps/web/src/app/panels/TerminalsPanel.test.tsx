@@ -32,7 +32,7 @@ vi.mock('./Terminal', () => ({
 
 import { TerminalsPanel } from './TerminalsPanel';
 
-const CLOSED_LINE = 'This shell is closed. Its output is kept for reference.';
+const CLOSED_LINE = 'This shell is closed and no longer takes input.';
 
 function shell(id: string, over: Partial<Shell>): Shell {
   return { id, sessionId: 'ses-1', kind: 'reverse', label: id, status: 'running', pty: true, buffer: '', ...over };

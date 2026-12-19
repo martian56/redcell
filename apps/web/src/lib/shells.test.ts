@@ -18,7 +18,7 @@ describe('isShellUsable', () => {
 });
 
 describe('orderShells', () => {
-  it('puts running shells first and keeps the rest in order', () => {
+  it('puts running shells first, then open ones, then closed ones', () => {
     const list = [
       shell('a', 'closed'),
       shell('b', 'running'),
@@ -26,7 +26,7 @@ describe('orderShells', () => {
       shell('d', 'running'),
       shell('e', 'closed'),
     ];
-    expect(orderShells(list).map((s) => s.id)).toEqual(['b', 'd', 'a', 'c', 'e']);
+    expect(orderShells(list).map((s) => s.id)).toEqual(['b', 'd', 'c', 'a', 'e']);
   });
 
   it('does not mutate its input', () => {
@@ -41,8 +41,12 @@ describe('defaultShell', () => {
     expect(defaultShell([shell('a', 'closed'), shell('b', 'idle'), shell('c', 'running')])?.id).toBe('c');
   });
 
-  it('falls back to the first shell when none is running', () => {
-    expect(defaultShell([shell('a', 'closed'), shell('b', 'idle')])?.id).toBe('a');
+  it('falls back to the first open shell when none is running', () => {
+    expect(defaultShell([shell('a', 'closed'), shell('b', 'idle')])?.id).toBe('b');
+  });
+
+  it('falls back to the first shell when every shell is closed', () => {
+    expect(defaultShell([shell('a', 'closed'), shell('b', 'closed')])?.id).toBe('a');
   });
 
   it('returns undefined for an empty list', () => {
