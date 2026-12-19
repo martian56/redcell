@@ -1246,7 +1246,8 @@ export function createMockClient(): ApiClient {
         if (planning) {
           if (opts?.playbooks?.length) throw unprocessable('Playbooks apply once the run starts. Start the run, then attach them.');
           const pending = pendingStart.delete(runId);
-          if (pending && CONFIRM.test(text)) {
+          const lastSaid = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'assistant');
+          if (pending && lastSaid?.card?.type === 'start' && CONFIRM.test(text)) {
             const problem = startProblem(planning);
             if (problem) postAssistant(runId, `The run cannot start yet. ${problem}`);
             else beginRun(planning);
