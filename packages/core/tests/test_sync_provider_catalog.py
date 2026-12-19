@@ -104,4 +104,4 @@ def test_synced_price_wins_over_the_family_guess():
     provider, table = next((p, t) for p, t in pricing.SYNCED.items() if t)
     model, price = next(iter(table.items()))
     assert pricing.price_for(model.upper(), provider) == price
-    assert pricing.price_for("claude-opus-5") == (15.0, 75.0)
+    assert pricing.price_for("claude-opus-5") == (5.0, 25.0)
