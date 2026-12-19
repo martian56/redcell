@@ -4,6 +4,15 @@ import { useSession } from '@/store/session';
 import { Button, Spinner } from '@/components/ui/primitives';
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
 
+export function isSessionRejected(err: unknown): boolean {
+  const status = (err as { status?: unknown } | null)?.status;
+  return status === 401 || status === 403;
+}
+
+export function retryDelayMs(attempt: number): number {
+  return Math.min(1000 * 2 ** attempt, 8000);
+}
+
 export function AuthGate({ children }: { children: ReactNode }) {
   const api = useApi();
   const authed = useSession((s) => s.authed);
@@ -29,13 +38,29 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return;
     }
     let cancelled = false;
-    api.auth
-      .me()
-      .then(() => !cancelled && markAuthed())
-      .catch(() => !cancelled && signOut())
-      .finally(() => !cancelled && setChecking(false));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = (attempt: number) => {
+      api.auth
+        .me()
+        .then(() => {
+          if (cancelled) return;
+          markAuthed();
+          setChecking(false);
+        })
+        .catch((err: unknown) => {
+          if (cancelled) return;
+          if (isSessionRejected(err)) {
+            signOut();
+            setChecking(false);
+            return;
+          }
+          timer = setTimeout(() => check(attempt + 1), retryDelayMs(attempt));
+        });
+    };
+    check(0);
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [api, markAuthed, signOut]);
 
