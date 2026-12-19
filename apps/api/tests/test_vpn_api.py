@@ -174,3 +174,48 @@ def test_test_connection_in_sim_mode_says_why_nothing_ran():
         r = c.post(f"/api/v1/vpn-profiles/{vid}/test")
         assert r.json()["ok"] is False and "Live execution is off" in r.json()["error"]
         c.delete(f"/api/v1/vpn-profiles/{vid}")
+
+
+async def _set_vpn_state(sid, state):
+    from redcell_core.repositories import sessions as sessions_repo
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"vpn_state": state})
+
+
+def test_disconnect_reconnect_and_release_of_a_kept_tunnel(monkeypatch):
+    from app.routers import resources
+    sent = []
+
+    async def capture(channel, payload):
+        sent.append((channel, payload))
+
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        monkeypatch.setattr(resources.bus, "publish_json", capture)
+        _login(c)
+        vid = c.post("/api/v1/vpn-profiles", json={"name": "wg", "config": WG}).json()["id"]
+        base = {"name": "S", "client": "C", "scope": ["10.66.0.0/24"], "targets": ["10.66.0.1"]}
+        plain = c.post("/api/v1/sessions", json=base).json()["id"]
+        assert c.post(f"/api/v1/sessions/{plain}/vpn/disconnect").status_code == 409
+        sid = c.post("/api/v1/sessions", json={**base, "vpnProfileId": vid}).json()["id"]
+
+        r = c.post(f"/api/v1/sessions/{sid}/vpn/disconnect")
+        assert r.status_code == 200
+        assert ("vpn:control", {"sessionId": sid, "action": "disconnect",
+                                "reason": "the operator disconnected it"}) in sent
+
+        assert c.post(f"/api/v1/sessions/{sid}/vpn/reconnect").status_code == 409
+        c.portal.call(_set_vpn_state, sid, {"status": "connected", "profile_id": vid, "kept": True,
+                                            "tunnel_ip": "10.66.0.2", "routes": []})
+        r = c.post(f"/api/v1/sessions/{sid}/vpn/reconnect")
+        assert r.status_code == 200 and r.json()["vpnState"]["kept"] is True
+        assert ("vpn:control", {"sessionId": sid, "action": "reconnect"}) in sent
+
+        sent.clear()
+        c.patch(f"/api/v1/sessions/{sid}", json={"status": "archived"})
+        assert sent and sent[-1][1]["action"] == "disconnect" and "archived" in sent[-1][1]["reason"]
+        sent.clear()
+        c.delete(f"/api/v1/sessions/{sid}")
+        assert sent and sent[-1][1]["reason"] == "the session was deleted"
+        c.delete(f"/api/v1/sessions/{plain}")
+        c.delete(f"/api/v1/vpn-profiles/{vid}")

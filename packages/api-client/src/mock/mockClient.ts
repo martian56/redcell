@@ -1022,6 +1022,21 @@ export function createMockClient(): ApiClient {
         };
         return structuredClone(session);
       },
+      async disconnect(sessionId) {
+        await delay();
+        const session = requireSession(sessionId);
+        if (!session.vpnProfileId) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session does not use a VPN.' });
+        }
+        session.vpnState = {
+          ...(session.vpnState ?? { routes: [] }),
+          status: 'disconnected',
+          kept: false,
+          profileId: session.vpnProfileId,
+          updatedAt: now(),
+        };
+        return structuredClone(session);
+      },
     },
 
     chat: {

@@ -195,6 +195,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       test: (id, serverId) => req(`/vpn-profiles/${id}/test`, json(serverId ? { serverId } : {})),
       remove: (id) => req(`/vpn-profiles/${id}`, { method: 'DELETE' }),
       reconnect: (sessionId) => req(`/sessions/${sessionId}/vpn/reconnect`, { method: 'POST' }),
+      disconnect: (sessionId) => req(`/sessions/${sessionId}/vpn/disconnect`, { method: 'POST' }),
     },
     chat: {
       history: (runId, params) => req(`/runs/${runId}/chat${qs(params)}`),

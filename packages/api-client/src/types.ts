@@ -666,6 +666,7 @@ export interface VpnState {
   routes: string[];
   error?: string;
   runId?: ID;
+  kept?: boolean;
   updatedAt?: ISODate;
 }
 

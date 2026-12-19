@@ -270,6 +270,7 @@ export interface ApiClient {
     test(id: string, serverId?: string): Promise<VpnTestResult>;
     remove(id: string): Promise<void>;
     reconnect(sessionId: string): Promise<Session>;
+    disconnect(sessionId: string): Promise<Session>;
   };
   chat: {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
