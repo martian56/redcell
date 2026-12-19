@@ -39,11 +39,13 @@ async def run_operator_shell(bus: Bus, shell_id: str) -> None:
                       f"\x1b[38;5;43m# {backend.kind} terminal ready\x1b[0m\r\n{_PROMPT}")
     buf = ""
     async for chunk in bus.subscribe(shell_input_channel(shell_id)):
+        echo = ""
         for ch in chunk:
             if ch in ("\r", "\n"):
                 cmd = buf.strip()
                 buf = ""
-                await bus.publish(shell_channel(shell_id), "\r\n")
+                await bus.publish(shell_channel(shell_id), echo + "\r\n")
+                echo = ""
                 # stop if the operator closed the terminal
                 async with session_scope() as s:
                     if await shells_repo.get(s, shell_id) is None:
@@ -57,5 +59,9 @@ async def run_operator_shell(bus: Bus, shell_id: str) -> None:
             elif ch == "\x7f":  # backspace
                 if buf:
                     buf = buf[:-1]
+                    echo += "\b \b"
             else:
                 buf += ch
+                echo += ch
+        if echo:
+            await bus.publish(shell_channel(shell_id), echo)
