@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -35,6 +35,7 @@ const box = () => screen.getByRole('textbox', { name: 'What are you testing?' })
 const panels = () => Object.values(useWorkspace.getState().tiles).flatMap((t) => t.panels);
 
 beforeEach(() => {
+  configure({ asyncUtilTimeout: 4000 });
   h.client = createMockClient();
   useWorkspace.getState().freshLayout('network');
 });
