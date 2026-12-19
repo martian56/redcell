@@ -12,6 +12,7 @@ from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import agents as agents_repo
 from ...repositories import shells as shells_repo
+from ...repositories import skills as skills_repo
 from ...shell_output import persist as persist_shell_output
 from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
@@ -76,6 +77,22 @@ def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> s
     return out
 
 
+def merge_playbook_names(current: list[str], extra: list[str]) -> list[str]:
+    out = list(current)
+    seen = {n.lower() for n in out}
+    for name in extra:
+        if name.lower() not in seen:
+            seen.add(name.lower())
+            out.append(name)
+    return out
+
+
+def operator_playbooks_note(names: list[str]) -> str:
+    noun = "playbook" if len(names) == 1 else "playbooks"
+    return (f"[Operator attached the {noun}: {', '.join(names)}. They load automatically into the "
+            "next executor you delegate to, so carry out this instruction with delegate.]")
+
+
 class ExecutorMixin:
     def _run_playbooks(self) -> list:
         """Enabled playbooks for this run, as loaded at run start, else the file-based set."""
@@ -106,6 +123,24 @@ class ExecutorMixin:
                 chosen.append(skill)
         return chosen, unknown
 
+    async def _accept_operator_playbooks(self, names: Any) -> list[str]:
+        """Clean the playbook names attached to an operator message, reloading the run's playbooks
+        when one was turned on after the run started."""
+        if not isinstance(names, (list, tuple)):
+            return []
+        wanted = merge_playbook_names([], [str(n).strip() for n in names if str(n).strip()])
+        known = {s.name.lower() for s in self._run_playbooks()}
+        if any(n.lower() not in known for n in wanted):
+            async with session_scope() as s:
+                self._playbooks = await skills_repo.effective(s)
+        return wanted
+
+    def _take_answered_playbooks(self) -> list[str]:
+        """Playbooks that came with an ask_operator answer during the current step."""
+        names = list(getattr(self, "_answered_playbooks", None) or [])
+        self._answered_playbooks = []
+        return names
+
     def _list_skills(self) -> dict[str, Any]:
         """Skill index filtered to this session's kind, for the orchestrator to choose from."""
         kind = self.kind
@@ -127,13 +162,16 @@ class ExecutorMixin:
         return None if client is llm else client
 
     def _launch_executor(self, agent_name: str, objective: str, max_steps: Any = None,
-                         skills: Any = None) -> dict[str, Any]:
+                         skills: Any = None, operator_playbooks: list[str] | None = None) -> dict[str, Any]:
         running = [t for t in self._executor_tasks if not t.done()]
         if len(running) >= MAX_CONCURRENT_EXECUTORS:
             return {"at_capacity": True,
                     "note": f"{len(running)} executors already running (max {MAX_CONCURRENT_EXECUTORS}); "
                             "wait for one to finish (call await_executors) before delegating more"}
         budget = _clamp_exec_steps(max_steps)
+        if operator_playbooks:
+            named = list(skills) if isinstance(skills, (list, tuple)) else []
+            skills = [*operator_playbooks, *named]
         chosen, unknown = self._select_playbooks(objective, skills)
         assigned = self._assign_executor_llm()
         task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen, assigned),

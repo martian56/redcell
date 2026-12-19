@@ -48,10 +48,11 @@ async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
 async def create(s: AsyncSession, run_id: str, role: str, text: str,
                  options: list[str] | None = None,
                  attachments: list[dict] | None = None,
-                 priority: bool = False) -> ChatMessage:
+                 priority: bool = False,
+                 playbooks: list[str] | None = None) -> ChatMessage:
     row = ChatMessage(id=ids.new_id("msg"), run_id=run_id, role=role, text=text,
                       options=options, attachments=attachments, priority=priority,
-                      ts=ids.now_iso())
+                      playbooks=playbooks or None, ts=ids.now_iso())
     s.add(row)
     await s.flush()
     return row

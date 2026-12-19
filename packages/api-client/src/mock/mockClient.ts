@@ -877,6 +877,7 @@ export function createMockClient(): ApiClient {
           id: nid('msg'), runId, role: 'operator', text, ts: now(),
           ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
           ...(opts?.priority ? { priority: true } : {}),
+          ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
         };
         db.chat.push(msg);
         setTimeout(() => {

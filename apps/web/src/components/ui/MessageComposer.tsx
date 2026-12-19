@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { KeyboardEvent, ReactNode, RefObject, TextareaHTMLAttributes } from 'react';
 import { cn } from '@/lib/cn';
 import { Icon } from '@/components/ui/Icon';
 
@@ -16,6 +16,8 @@ export function MessageComposer({
   rightSlot,
   topSlot,
   highlight,
+  onKeyDown,
+  textareaProps,
 }: {
   value: string;
   onChange: (v: string) => void;
@@ -29,6 +31,11 @@ export function MessageComposer({
   rightSlot?: ReactNode;
   topSlot?: ReactNode;
   highlight?: 'orange' | null;
+  onKeyDown?: (e: KeyboardEvent<HTMLTextAreaElement>) => void;
+  textareaProps?: Omit<
+    TextareaHTMLAttributes<HTMLTextAreaElement>,
+    'value' | 'onChange' | 'onKeyDown' | 'onPaste' | 'className' | 'placeholder' | 'rows' | 'autoFocus'
+  >;
 }) {
   const internalRef = useRef<HTMLTextAreaElement>(null);
   const ref = textareaRef ?? internalRef;
@@ -51,10 +58,13 @@ export function MessageComposer({
       <div className="flex items-end gap-1.5">
         {leftSlot}
         <textarea
+          {...textareaProps}
           ref={ref}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
+            onKeyDown?.(e);
+            if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit(); }
           }}
           rows={1}

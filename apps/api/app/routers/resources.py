@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import queue, steer
@@ -33,6 +34,7 @@ from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import shells as shells_repo
+from redcell_core.repositories import skills as skills_repo
 from redcell_core.schemas import (
     Agent,
     AgentEdge,
@@ -604,23 +606,61 @@ async def run_decisions(rid: str, s: AsyncSession = Depends(db),
     return [Decision.model_validate(d) for d in rows]
 
 
+def _playbook_slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) -> list[str]:
+    """Canonical names of the playbooks attached to a message, or a 422 naming the first that
+    is unknown, turned off, or not meant for this session's kind."""
+    if not requested:
+        return []
+    session = await sessions_repo.get(s, run.session_id)
+    kind = (session.kind if session is not None else None) or "general"
+    available = {}
+    for skill in await skills_repo.effective(s):
+        available.setdefault(_playbook_slug(skill.name), skill)
+        available[skill.name.lower()] = skill
+    names: list[str] = []
+    for raw in requested:
+        key = str(raw).strip().lstrip("/").lower()
+        if not key:
+            continue
+        skill = available.get(key)
+        if skill is None:
+            raise HTTPException(422, f"Unknown playbook: {str(raw).strip()}")
+        if skill.kinds and kind not in skill.kinds:
+            raise HTTPException(422, f"The {skill.name} playbook does not apply to {kind} sessions")
+        if skill.name not in names:
+            names.append(skill.name)
+    return names
+
+
 @router.post("/runs/{rid}/chat", response_model=ChatMessage)
 async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)) -> ChatMessage:
-    await _get_run(s, rid)
+    run = await _get_run(s, rid)
+    playbooks = await _resolve_playbooks(s, run, body.playbooks)
     att_dicts = [a.model_dump() for a in body.attachments] if body.attachments else None
+    awaiting = await steer.is_awaiting(rid)
+    queued = not awaiting and (run.status in _LIVE_STATUSES or run.status == "paused" or bool(playbooks))
     msg = await chat_repo.create(s, rid, "operator", body.text,
-                                 attachments=att_dicts, priority=body.priority)
+                                 attachments=att_dicts, priority=body.priority,
+                                 playbooks=playbooks)
     schema = ChatMessage.model_validate(msg)
+    if queued and not await _queue_directive(rid, body.text, attachments=att_dicts,
+                                             priority=body.priority, playbooks=playbooks):
+        raise HTTPException(503, _STEER_LOST)
     await s.commit()
     await bus.publish_json(chat_channel(rid), {
         "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
-        "options": None, "attachments": att_dicts, "priority": body.priority, "ts": msg.ts,
+        "options": None, "attachments": att_dicts, "priority": body.priority,
+        "playbooks": playbooks or None, "ts": msg.ts,
     })
 
-    if await steer.is_awaiting(rid):
+    if awaiting:
         return schema
     background.spawn(_answer_chat(rid, body.text, attachments=att_dicts,
-                                  priority=body.priority))
+                                  priority=body.priority, playbooks=playbooks, queued=queued))
     return schema
 
 
@@ -666,16 +706,33 @@ async def _post_assistant_line(rid: str, text: str) -> None:
 
 
 _LIVE_STATUSES = frozenset({"running", "queued"})
+_STEER_LOST = "The message could not be queued for the run. Please send it again."
+
+
+async def _queue_directive(rid: str, text: str, *, attachments: list[dict] | None,
+                           priority: bool, playbooks: list[str] | None) -> bool:
+    enriched = await _enrich_attachments(attachments)
+    return await steer.push_steer(rid, text, attachments=enriched or None, priority=priority,
+                                  playbooks=playbooks)
+
+
+def _reopen_line(playbooks: list[str]) -> str:
+    noun = "playbook" if len(playbooks) == 1 else "playbooks"
+    return f"Reopening the run with the {', '.join(playbooks)} {noun}."
 
 
 async def _answer_chat(rid: str, text: str, *,
                        attachments: list[dict] | None = None,
-                       priority: bool = False) -> None:
+                       priority: bool = False,
+                       playbooks: list[str] | None = None,
+                       queued: bool = False) -> None:
     """Route an operator message by run state. A live run gets the message as a steer and is
     woken so the orchestrator answers through message_operator without losing running commands
     (a priority message interrupts them); a paused run
     keeps the steer for resume; a run that is not live is answered from the orchestrator's
-    own saved conversation."""
+    own saved conversation. Attached playbooks always reopen a finished run, since they only
+    mean something when the next executor loads them. `queued` means the send already kept
+    the directive; otherwise a directive Redis did not keep is reported and nothing starts."""
     from redcell_core.engine.assistant import answer_run
     try:
         async with session_scope() as s:
@@ -684,25 +741,37 @@ async def _answer_chat(rid: str, text: str, *,
             return
         status = run.status
 
+        async def keep(directive: str) -> bool:
+            if queued:
+                return True
+            if await _queue_directive(rid, directive, attachments=attachments,
+                                      priority=priority, playbooks=playbooks):
+                return True
+            await _post_assistant_line(rid, _STEER_LOST)
+            return False
+
         if status in _LIVE_STATUSES:
-            enriched = await _enrich_attachments(attachments)
-            await steer.push_steer(rid, text, attachments=enriched or None, priority=priority)
-            await bus.publish_json(control_channel(rid), {"action": "interrupt" if priority else "wake"})
+            if await keep(text):
+                await bus.publish_json(control_channel(rid), {"action": "interrupt" if priority else "wake"})
             return
 
         if status == "paused":
-            enriched = await _enrich_attachments(attachments)
-            await steer.push_steer(rid, text, attachments=enriched or None, priority=priority)
-            await _post_assistant_line(
-                rid, "The run is paused. I will pick up your message when it resumes.")
+            if await keep(text):
+                await _post_assistant_line(
+                    rid, "The run is paused. I will pick up your message when it resumes.")
             return
 
-        result = await answer_run(rid, text)
+        if playbooks:
+            result = {"kind": "continue", "instruction": text, "text": _reopen_line(playbooks)}
+        elif queued:
+            result = {"kind": "continue", "instruction": text, "text": "Reopening the run to carry that out."}
+        else:
+            result = await answer_run(rid, text)
+        continuing = result.get("kind") == "continue"
+        if continuing and not await keep(result.get("instruction") or text):
+            return
         await _post_assistant_line(rid, result.get("text") or "(no response)")
-        if result.get("kind") == "continue":
-            enriched = await _enrich_attachments(attachments)
-            await steer.push_steer(rid, result.get("instruction") or text,
-                                   attachments=enriched or None, priority=priority)
+        if continuing:
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
             if transitioned:

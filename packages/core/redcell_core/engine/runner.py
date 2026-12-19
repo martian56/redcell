@@ -61,7 +61,7 @@ from .run.engagement import EngagementMixin
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
-from .run.executor import ExecutorMixin, _executor_llm
+from .run.executor import ExecutorMixin, _executor_llm, merge_playbook_names, operator_playbooks_note
 from .run.executor import _dedupe_command_output as _dedupe_command_output
 from .run.gating import _IP_RE as _IP_RE
 from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
@@ -92,6 +92,7 @@ class _State(TypedDict, total=False):
     steps: int
     done: bool
     pending: dict[str, Any] | None
+    operator_playbooks: list[str]
 
 
 class LiveRunner(
@@ -534,12 +535,17 @@ class LiveRunner(
         directives = await steer.drain_steer(self.run_id)
         self._wake_event().clear()
         messages_in = state["messages"]
+        attached_pending = list(state.get("operator_playbooks") or [])
         for d in directives:
             text = d.get("text", "") if isinstance(d, dict) else str(d)
             is_priority = d.get("priority", False) if isinstance(d, dict) else False
             att_list = d.get("attachments", []) if isinstance(d, dict) else []
+            attached = await self._accept_operator_playbooks(d.get("playbooks") if isinstance(d, dict) else None)
+            attached_pending = merge_playbook_names(attached_pending, attached)
             prefix = "[URGENT Operator message]" if is_priority else "[Operator message]"
             parts = [f"{prefix} {text}"]
+            if attached:
+                parts.append(operator_playbooks_note(attached))
             for att in att_list:
                 fname = att.get("filename", "file")
                 fsize = att.get("size", 0)
@@ -569,7 +575,8 @@ class LiveRunner(
         plan_msg = {"role": "user", "content": plan_context(self._plan_state())}
         msg = await self._complete(messages_in + [plan_msg], self._orchestrator_tools(ORCHESTRATOR_TOOLS))
         messages = messages_in + [self._assistant_msg(msg)]
-        return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg}
+        return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
+                "operator_playbooks": attached_pending}
 
     async def _act(self, state: _State) -> _State:
         msg = state.get("pending")
@@ -585,6 +592,8 @@ class LiveRunner(
         messages = state["messages"]
         done = False
         thought = str(msg.get("content") or "").strip()
+        attached = list(state.get("operator_playbooks") or [])
+        carried: set[str] = set()
         for idx, call in enumerate(msg["tool_calls"]):
             name = call["name"]
             args = _parse_args(call["arguments"])
@@ -594,13 +603,17 @@ class LiveRunner(
                 tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
             )
             token = _current_decision.set(dec_id)
+            carry = {"operator_playbooks": attached} if name == "delegate" and attached else {}
             try:
-                result = await self._dispatch(name, args)
+                result = await self._dispatch(name, args, **carry)
             except Exception as exc:
                 await self._decision_close(dec_id, {"error": str(exc)})
                 raise
             finally:
                 _current_decision.reset(token)
+            if name == "delegate" and result.get("launched"):
+                carried.update(n.lower() for n in attached)
+            attached = merge_playbook_names(attached, self._take_answered_playbooks())
             await self._decision_close(dec_id, result)
             content = json.dumps(result)
             if name in _UNTRUSTED_ORCH_TOOLS:
@@ -609,9 +622,11 @@ class LiveRunner(
                                     "content": content}]
             if name == "finish" and not result.get("finish_deferred"):
                 done = True
-        return {**state, "messages": messages, "done": done}
+        remaining = [n for n in attached if n.lower() not in carried]
+        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining}
 
-    async def _dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _dispatch(self, name: str, args: dict[str, Any],
+                        operator_playbooks: list[str] | None = None) -> dict[str, Any]:
         refused = await self._foothold_block(name, "orchestrator", "orchestrator")
         if refused is not None:
             return {"error": refused, "blocked": True}
@@ -624,7 +639,8 @@ class LiveRunner(
             return blocked
         if name == "delegate":
             return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""),
-                                         max_steps=args.get("max_steps"), skills=args.get("skills"))
+                                         max_steps=args.get("max_steps"), skills=args.get("skills"),
+                                         operator_playbooks=operator_playbooks)
         if name == "list_skills":
             return self._list_skills()
         if name == "set_phase":

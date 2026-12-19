@@ -5,8 +5,8 @@ import type {
   AgentGraph,
   AvailableModel,
   PlanTask,
-  ChatAttachment,
   ChatMessage,
+  ChatSendOptions,
   CoverageHostEntry,
   CoverageStats,
   CreateInterceptionRuleInput,
@@ -256,7 +256,7 @@ export interface ApiClient {
   chat: {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
     sessionHistory(sessionId: string, params?: ListQuery): Promise<ChatMessage[]>;
-    send(runId: string, text: string, opts?: { attachments?: ChatAttachment[]; priority?: boolean }): Promise<ChatMessage>;
+    send(runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage>;
     subscribe(runId: string, cb: (m: ChatMessage) => void): Unsubscribe;
   };
   events: {

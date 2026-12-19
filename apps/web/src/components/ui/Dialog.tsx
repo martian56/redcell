@@ -1,4 +1,4 @@
-import { useEffect, useId, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { Icon } from './Icon';
 
 export function Dialog({
@@ -16,6 +16,15 @@ export function Dialog({
   footer?: ReactNode;
   width?: number;
 }) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const body = bodyRef.current;
+    if (!body || body.contains(document.activeElement)) return;
+    body.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])')?.focus();
+  }, [open]);
+
   const titleId = useId();
   useEffect(() => {
     if (!open) return;
@@ -46,7 +55,9 @@ export function Dialog({
             <Icon name="close" size={16} />
           </button>
         </div>
-        <div className="p-4">{children}</div>
+        <div ref={bodyRef} className="p-4">
+          {children}
+        </div>
         {footer ? (
           <div className="flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>
         ) : null}

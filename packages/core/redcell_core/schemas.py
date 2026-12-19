@@ -354,6 +354,7 @@ class ChatMessage(Camel):
     options: list[str] | None = None
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
+    playbooks: list[str] | None = None
     ts: str
 
 
@@ -361,6 +362,7 @@ class ChatSendInput(Camel):
     text: str = ""
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
+    playbooks: list[str] | None = Field(default=None, max_length=8)
 
 
 class BrowserControlInput(Camel):
