@@ -64,7 +64,7 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
   const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
 
   const onData = term.onData((data) => {
-    void apiClient.shells.write(shellId, data);
+    apiClient.shells.write(shellId, data).catch(() => undefined);
     if (apiMode !== 'mock') return;
     if (data === '\r') term.write(`\r\n\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
     else if (data === '\x7f') term.write('\b \b');
