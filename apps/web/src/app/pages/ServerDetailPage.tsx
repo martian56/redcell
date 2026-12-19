@@ -109,6 +109,10 @@ export function ServerDetailPage() {
             <Fact label="Last check" value={server.lastCheck ? new Date(server.lastCheck).toLocaleString() : 'never'} />
             <Fact label="Running sessions" value={String(server.runningSessions)} />
             <Fact label="Auth" value="stored (encrypted)" />
+            <Fact
+              label="VPN"
+              value={server.vpnReady == null ? 'not tested' : server.vpnReady ? 'ready (tun device found)' : 'no tun device'}
+            />
           </div>
           {server.status === 'error' && server.lastError ? (
             <div className="mt-3 rounded-[var(--radius)] border border-crit bg-panel2 px-3 py-2 font-mono text-[11px] text-crit">
