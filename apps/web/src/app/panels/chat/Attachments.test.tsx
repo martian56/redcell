@@ -60,6 +60,12 @@ describe('MessageAttachments', () => {
     expect(referencedIds('Here: ![page](attachment:f-shot) and ![x](https://evil.test/p.png)')).toEqual(new Set(['f-shot']));
   });
 
+  it('falls back to a file row when the audio cannot load', () => {
+    render(<MessageAttachments attachments={[voice]} mine onOpen={() => undefined} />);
+    fireEvent.error(screen.getByLabelText('Voice message'));
+    expect(screen.getByRole('link', { name: 'Download voice-message.wav' })).toBeInTheDocument();
+  });
+
   it('falls back to a file row when the thumbnail cannot load', async () => {
     render(<MessageAttachments attachments={[shot]} mine={false} onOpen={() => undefined} />);
     fireEvent.error(screen.getByRole('img', { name: 'login.png' }));
@@ -85,6 +91,13 @@ describe('Lightbox', () => {
     expect(screen.getByRole('link', { name: 'Download' })).toHaveAttribute('href', '/files/f-shot');
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(close).toHaveBeenCalled();
+  });
+
+  it('falls back to a download when the full image cannot load', () => {
+    render(<Lightbox att={shot} onClose={() => undefined} />);
+    fireEvent.error(screen.getByRole('img', { name: 'login.png' }));
+    expect(screen.getByText('This image cannot be shown here. Download it instead.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Download login.png' })).toHaveAttribute('href', '/files/f-shot');
   });
 
   it('renders nothing without an attachment', () => {

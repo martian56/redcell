@@ -119,3 +119,4 @@ def test_provider_sync_takes_modalities_from_models_dev():
     out = sync.capabilities(payload, {"openai": ["gpt-x"]}, {})
     assert out["openai"]["gpt-x"] == {"input": ["text", "image", "file"], "output": ["text"]}
 
+

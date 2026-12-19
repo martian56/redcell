@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from redcell_core import attachments
 from redcell_core.config import settings
@@ -138,26 +138,32 @@ async def _inline_bytes(s: AsyncSession, fid: str):
     return row, data, real
 
 
-def _inline(data: bytes, media_type: str, filename: str) -> Response:
+def own_origin(request: Request) -> str:
+    proto = (request.headers.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+    host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc)
+    return f"{proto}://{host.split(',')[0].strip()}"
+
+
+def _inline(request: Request, data: bytes, media_type: str, filename: str) -> Response:
     return Response(content=data, media_type=media_type, headers={
         "Content-Disposition": _disposition("inline", filename),
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": _LOCKED,
-        "Cross-Origin-Resource-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": attachments.resource_policy(own_origin(request), settings.origins),
         "Cache-Control": "private, max-age=3600",
     })
 
 
 @router.get("/files/{fid}/view")
-async def view(fid: str, s: AsyncSession = Depends(db)) -> Response:
+async def view(fid: str, request: Request, s: AsyncSession = Depends(db)) -> Response:
     """A raster image, audio or video file for the chat to show. Served only after its bytes
     were sniffed as one of those types; anything else is refused and must be downloaded."""
     row, data, real = await _inline_bytes(s, fid)
-    return _inline(data, real, row.filename or fid)
+    return _inline(request, data, real, row.filename or fid)
 
 
 @router.get("/files/{fid}/thumb")
-async def thumb(fid: str, s: AsyncSession = Depends(db)) -> Response:
+async def thumb(fid: str, request: Request, s: AsyncSession = Depends(db)) -> Response:
     row = await files_repo.get(s, fid)
     if row is None:
         raise HTTPException(404, "file not found")
@@ -166,7 +172,7 @@ async def thumb(fid: str, s: AsyncSession = Depends(db)) -> Response:
         cached = await storage.get_bytes(settings.bucket_uploads, key)
         real = attachments.inline_type(cached[:64])
         if real in attachments.RASTER:
-            return _inline(cached, real, row.filename or fid)
+            return _inline(request, cached, real, row.filename or fid)
     except Exception:
         pass
     row, data, real = await _inline_bytes(s, fid)
@@ -174,13 +180,13 @@ async def thumb(fid: str, s: AsyncSession = Depends(db)) -> Response:
         raise HTTPException(415, "Only images have a preview.")
     made = attachments.thumbnail(data)
     if made is None:
-        return _inline(data, real, row.filename or fid)
+        return _inline(request, data, real, row.filename or fid)
     small, small_type = made
     try:
         await storage.put(settings.bucket_uploads, key, small, small_type)
     except Exception:
         pass
-    return _inline(small, small_type, row.filename or fid)
+    return _inline(request, small, small_type, row.filename or fid)
 
 
 @router.delete("/files/{fid}", status_code=204)

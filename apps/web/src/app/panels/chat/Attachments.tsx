@@ -165,7 +165,9 @@ export function ImageThumb({
 export function Lightbox({ att, onClose }: { att: ChatAttachment | null; onClose: () => void }) {
   const api = useApi();
   const [fit, setFit] = useState(true);
+  const [broken, setBroken] = useState<string | null>(null);
   if (!att) return null;
+  const failed = broken === att.fileId;
   return (
     <Dialog
       open
@@ -183,17 +185,26 @@ export function Lightbox({ att, onClose }: { att: ChatAttachment | null; onClose
         </>
       }
     >
+      {failed ? (
+        <div className="flex flex-col items-start gap-2">
+          <p className="text-[12.5px] text-muted">This image cannot be shown here. Download it instead.</p>
+          <FileRow name={att.filename} kind={fileKind(att.filename, att.contentType)} size={att.size}
+            href={api.files.downloadUrl(att.fileId)} />
+        </div>
+      ) : (
       <div className={cn('grid place-items-center', fit ? 'max-h-[70vh]' : 'max-h-[70vh] overflow-auto')}>
         <img
           src={api.files.viewUrl(att.fileId)}
           alt={att.filename}
           onClick={() => setFit((f) => !f)}
+          onError={() => setBroken(att.fileId)}
           className={cn(
             'block rounded-lg',
             fit ? 'max-h-[70vh] max-w-full cursor-zoom-in object-contain' : 'max-w-none cursor-zoom-out',
           )}
         />
       </div>
+      )}
     </Dialog>
   );
 }
@@ -223,8 +234,16 @@ function HelperReading({ att }: { att: ChatAttachment }) {
 
 function VoiceNote({ att }: { att: ChatAttachment }) {
   const api = useApi();
+  const [broken, setBroken] = useState(false);
+  if (broken) {
+    return (
+      <FileRow name={att.filename} kind={fileKind(att.filename, att.contentType)} size={att.size}
+        href={api.files.downloadUrl(att.fileId)} />
+    );
+  }
   return (
     <audio
+      onError={() => setBroken(true)}
       controls
       preload="none"
       src={api.files.viewUrl(att.fileId)}

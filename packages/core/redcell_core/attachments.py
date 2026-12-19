@@ -211,3 +211,46 @@ async def for_message(s, session_id: str, items: list[dict] | None) -> list[dict
             transcribedBy=str(by)[:200] if voice and by else None,
         ))
     return out
+
+
+_SECOND_LEVEL = frozenset({"co", "com", "org", "net", "ac", "gov", "edu"})
+
+
+def _origin(url: str) -> tuple[str, str, int | None] | None:
+    from urllib.parse import urlsplit
+    try:
+        parts = urlsplit(url.strip())
+        port = parts.port
+    except ValueError:
+        return None
+    if not parts.scheme or not parts.hostname:
+        return None
+    scheme = parts.scheme.lower()
+    return scheme, parts.hostname.lower(), port or {"http": 80, "https": 443}.get(scheme)
+
+
+def _site(scheme: str, host: str) -> tuple[str, str]:
+    import ipaddress
+    try:
+        ipaddress.ip_address(host)
+        return scheme, host
+    except ValueError:
+        pass
+    labels = host.split(".")
+    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    return scheme, ".".join(labels[-keep:])
+
+
+def resource_policy(own_origin: str, web_origins: list[str]) -> str:
+    """The Cross-Origin-Resource-Policy for inline files: same-origin when the console is served
+    from the API's origin, same-site when every configured console origin shares the API's site,
+    cross-origin only when one of them is on another site."""
+    own = _origin(own_origin)
+    if own is None:
+        return "same-origin"
+    others = [o for o in (_origin(w) for w in web_origins) if o is not None and o != own]
+    if not others:
+        return "same-origin"
+    if all(_site(o[0], o[1]) == _site(own[0], own[1]) for o in others):
+        return "same-site"
+    return "cross-origin"

@@ -231,3 +231,18 @@ def test_read_aloud_returns_audio_with_safe_headers(client, monkeypatch):
     assert r.headers["x-content-type-options"] == "nosniff"
     assert seen["text"] == "Found SQL injection on /login."
     client.portal.call(lambda: _set_keys(set()))
+
+
+def test_inline_files_carry_a_resource_policy_for_the_deployment(client, monkeypatch):
+    sid, _ = _session(client)
+    att = _upload(client, sid, "shot.png", _png(), "image/png").json()
+    monkeypatch.setattr(settings, "cors_origins", "http://testserver")
+    assert client.get(f"/api/v1/files/{att['fileId']}/view").headers["cross-origin-resource-policy"] == "same-origin"
+    monkeypatch.setattr(settings, "cors_origins", "http://console.testserver.io")
+    r = client.get(f"/api/v1/files/{att['fileId']}/thumb",
+                   headers={"x-forwarded-proto": "http", "x-forwarded-host": "api.testserver.io"})
+    assert r.headers["cross-origin-resource-policy"] == "same-site"
+    monkeypatch.setattr(settings, "cors_origins", "https://elsewhere.example")
+    r = client.get(f"/api/v1/files/{att['fileId']}/view")
+    assert r.headers["cross-origin-resource-policy"] == "cross-origin"
+    assert r.headers["x-content-type-options"] == "nosniff" and "sandbox" in r.headers["content-security-policy"]
