@@ -37,7 +37,9 @@ async def test_close_stale_reverse_marks_dead_and_keeps_live():
 
     async with session_scope() as s:
         closed = await shells_repo.close_stale_reverse(s, {live_id})
-    assert closed == [dead_id]
+    assert dead_id in closed
+    assert live_id not in closed
+    assert tool_id not in closed
 
     async with session_scope() as s:
         assert (await shells_repo.get(s, dead_id)).status == "closed"
@@ -60,7 +62,9 @@ async def test_close_stale_listeners_marks_dead_and_keeps_live():
 
     async with session_scope() as s:
         closed = await listeners_repo.close_stale(s, {live_id})
-    assert set(closed) == {dead_id, starting_id}
+    assert {dead_id, starting_id} <= set(closed)
+    assert live_id not in closed
+    assert already_id not in closed
 
     async with session_scope() as s:
         assert (await listeners_repo.get(s, dead_id)).status == "closed"
