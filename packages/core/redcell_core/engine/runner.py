@@ -173,6 +173,7 @@ class LiveRunner(
         self._vpn_spec: VpnSpec | None = None
         self._vpn_missing: str | None = None
         self._vpn_skipped = False
+        self._vpn_shell_tasks: list[asyncio.Task] = []
 
     def _untrusted_directive(self) -> str:
         return (
@@ -226,9 +227,11 @@ class LiveRunner(
             self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
         if self._kindspec.seeds_hosts:
             await self._seed_targets()
+        adopted = await self._adopt_kept_vpn()
         try:
             try:
-                await self.backend.start(on_status=self._status)
+                if not adopted:
+                    await self.backend.start(on_status=self._status)
             except Exception as exc:
                 await self._event("orchestrator", "steer",
                                   f"execution backend failed to start: {exc}. Not producing simulated "
@@ -236,7 +239,8 @@ class LiveRunner(
                                   "for a dry run.")
                 raise RuntimeError(f"execution backend unavailable: {exc}") from exc
             self._listener_tasks.append(asyncio.create_task(self._watch_control()))
-            await self._connect_vpn()
+            if not adopted:
+                await self._connect_vpn()
             if self._assessment_meta:
                 await self._stage_assessment_files()
             await self._stage_artifacts()
@@ -288,10 +292,16 @@ class LiveRunner(
                 t.cancel()
             for t in list(self._executor_tasks):
                 t.cancel()
+            handed_over = False
             try:
-                await self._disconnect_vpn()
+                handed_over = await self._hand_over_vpn()
             except Exception:
-                pass
+                get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
+            if not handed_over:
+                try:
+                    await self._disconnect_vpn()
+                except Exception:
+                    pass
             if self._pivot is not None:
                 try:
                     await self._pivot.close()
@@ -302,7 +312,7 @@ class LiveRunner(
                     await self._browser.stop()
                 except Exception:
                     pass
-            if self.backend is not None:
+            if self.backend is not None and not handed_over:
                 await self.backend.close()
         return outcome
 

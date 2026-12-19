@@ -30,6 +30,27 @@ def get_ngrok_manager() -> NgrokManager:
     return _ngrok
 
 
+async def _release_orphaned_vpn_states(s) -> int:
+    from sqlalchemy import select
+
+    from ..models import Session
+    from .vpn_keeper import get_vpn_keeper
+
+    live = get_vpn_keeper().kept_session_ids()
+    rows = (await s.scalars(select(Session).where(Session.vpn_state.is_not(None)))).all()
+    count = 0
+    for row in rows:
+        state = dict(row.vpn_state or {})
+        if row.id in live or state.get("status") in (None, "disconnected"):
+            continue
+        state.update({"status": "disconnected", "kept": False})
+        row.vpn_state = state
+        count += 1
+    if count:
+        await s.flush()
+    return count
+
+
 async def reconcile_live_connections() -> dict[str, list[str]]:
     """Mark reverse shells and listeners that no live connection backs as closed, keeping
     the terminal output of each closed shell in the database.
@@ -47,6 +68,10 @@ async def reconcile_live_connections() -> dict[str, list[str]]:
         for shell_id in shells_closed:
             await persist_shell_output(bus, s, shell_id)
         listeners_closed = await listeners_repo.close_stale(s, live_listener_ids)
+        vpn_released = await _release_orphaned_vpn_states(s)
+    if vpn_released:
+        get_logger("engine.live").info("marked %d kept VPN tunnel(s) from the previous worker as disconnected",
+                                       vpn_released)
     if shells_closed or listeners_closed:
         get_logger("engine.live").info(
             "reconciled stale connections at startup: %d shell(s), %d listener(s) marked closed",

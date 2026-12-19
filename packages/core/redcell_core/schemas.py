@@ -72,6 +72,7 @@ class VpnState(Camel):
     routes: list[str] = []
     error: str | None = None
     run_id: str | None = None
+    kept: bool = False
     updated_at: str | None = None
 
 

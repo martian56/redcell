@@ -40,6 +40,10 @@ def notifications_channel() -> str:
     return "notifications"
 
 
+def vpn_control_channel() -> str:
+    return "vpn:control"
+
+
 def browser_channel(session_id: str) -> str:
     """Browser control-owner handoff (operator take/release) from the API to the worker."""
     return f"browser:{session_id}"

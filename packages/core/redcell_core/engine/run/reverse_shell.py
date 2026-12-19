@@ -75,8 +75,12 @@ class ReverseShellMixin:
                                                  "label": f"revsh :{port} @ {where}",
                                                  "status": "running", "host": where, "pty": True})
             shell_id = shell.id
-        self._listener_tasks.append(
-            asyncio.create_task(self._remote_listener_bridge(port, listener_id, shell_id)))
+        task = asyncio.create_task(self._remote_listener_bridge(port, listener_id, shell_id))
+        vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None
+        if vpn_host:
+            self._vpn_tasks().append(task)
+        else:
+            self._listener_tasks.append(task)
 
     async def _remote_listener_bridge(self, port: int, listener_id: str, shell_id: str) -> None:
         try:
