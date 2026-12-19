@@ -3,6 +3,13 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.17.2] - 2026-12-19
+
+- After a worker restart, reverse shells and listeners that died with the old process are marked closed, so runs and the panels no longer offer them, and the API refuses input to a closed reverse shell (#435)
+- Executors are told the id of a reverse shell they caught, in the result of the tool call that caught it, and a new `list_shells` tool lists the live shells of the session (#436)
+- A run that fails because the model provider refused the request says so in Chat in plain words, Activity leads with the provider's reason, and refused keys or blocked accounts are not retried (#439)
+- Reloading the app while the API is unreachable no longer signs you out; only a rejected session does (#441)
+
 ## [0.17.1] - 2026-12-19
 
 - One-line install for self-hosting: `curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash`. The deploy script can also be answered through the environment and prints the admin password when it finishes (#428)
