@@ -77,13 +77,27 @@ def can_do(caps: model_caps.ModelCaps, task: str) -> bool:
     return bool(modality) and caps.takes(modality)
 
 
+def _specialist_estimate(caps: model_caps.ModelCaps) -> float:
+    """Rough cost of one typical job: a minute of audio to transcribe, about a thousand characters
+    (a minute of speech) to read aloud, or one image to draw."""
+    price = caps.price or {}
+    if price.get("free"):
+        return 0.0
+    tokens = price.get("per_million_tokens")
+    if isinstance(tokens, (list, tuple)) and len(tokens) == 2:
+        if caps.kind == "transcription":
+            return (tokens[0] * 1500 + tokens[1] * 200) / 1_000_000
+        return (tokens[0] * 250 + tokens[1] * 1500) / 1_000_000
+    for key, scale in (("per_minute", 1.0), ("per_million_chars", 0.001), ("per_second", 60.0),
+                       ("per_image", 1.0), ("per_million_image_tokens", 0.001)):
+        if isinstance(price.get(key), (int, float)):
+            return float(price[key]) * scale
+    return math.inf
+
+
 def _estimate(caps: model_caps.ModelCaps) -> float:
     if caps.kind != "chat":
-        price = caps.price or {}
-        for key, scale in (("per_minute", 1.0), ("per_million_chars", 0.001), ("per_image", 1.0)):
-            if isinstance(price.get(key), (int, float)):
-                return float(price[key]) * scale
-        return math.inf
+        return _specialist_estimate(caps)
     found = exact_price(caps.model, caps.provider)
     if found is None:
         return math.inf
@@ -96,7 +110,7 @@ def candidates(task: str, providers: list[ProviderInfo]) -> list[model_caps.Mode
     for p in providers:
         seen: set[str] = set()
         for spec in model_caps.specialists(p.id):
-            if can_do(spec, task):
+            if can_do(spec, task) and not _excluded(spec.model):
                 out.append(spec)
                 seen.add(spec.model)
         for mid in p.models:
@@ -106,6 +120,15 @@ def candidates(task: str, providers: list[ProviderInfo]) -> list[model_caps.Mode
             if can_do(caps, task):
                 out.append(caps)
     return out
+
+
+_SKIP = (":free", ":batch")
+_MUSIC = ("lyria",)
+
+
+def _excluded(model: str) -> bool:
+    low = model.lower()
+    return low.endswith(_SKIP) or any(m in low for m in _MUSIC)
 
 
 def usable(providers: list[ProviderInfo], keyed: set[str]) -> list[ProviderInfo]:

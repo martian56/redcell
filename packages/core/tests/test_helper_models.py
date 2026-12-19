@@ -151,3 +151,30 @@ def test_the_run_model_is_not_its_own_helper():
     r = hm.resolve_helper("see_image", main=("deepseek", "deepseek-v4-pro"), providers=PROVIDERS,
                           keyed={"deepseek", "openai"}, default=("deepseek", "deepseek-v4-pro"))
     assert r.provider == "openai"
+
+
+def _openrouter_everything():
+    import json
+    ids = tuple(json.loads((model_caps.CAPABILITIES_FILE.parent / "openrouter_models.json").read_text(encoding="utf-8")))
+    return [hm.ProviderInfo("openrouter", "OpenRouter", ids)]
+
+
+def test_an_openrouter_key_alone_can_read_aloud_and_transcribe():
+    providers = _openrouter_everything()
+    speak = hm.resolve_helper("speak", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=providers,
+                              keyed={"openrouter"})
+    assert speak.available and speak.kind == "speech" and speak.provider == "openrouter"
+    hear = hm.resolve_helper("hear_audio", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=providers,
+                             keyed={"openrouter"})
+    assert hear.available and hear.kind == "transcription"
+    draw = hm.resolve_helper("draw", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=providers,
+                             keyed={"openrouter"})
+    assert draw.available and draw.kind == "image"
+
+
+def test_the_cheapest_priced_speech_model_wins_and_free_or_music_models_are_skipped():
+    providers = _openrouter_everything()
+    ranked = hm.rank("speak", hm.candidates("speak", providers), "openrouter")
+    assert all(not c.model.endswith(":free") and "lyria" not in c.model for c in ranked)
+    assert hm._estimate(ranked[0]) <= hm._estimate(ranked[1])
+    assert ranked[0].voices
