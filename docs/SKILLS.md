@@ -127,7 +127,9 @@ session kind, or the request fails with a 422 that names it. The canonical names
 stored on the chat message and pass with the steer to the engine, which tells the
 orchestrator about them and forces them into every executor launched by its next
 `delegate` turn, through the same path as the `skills` argument of `delegate`. They
-are dropped once a delegation has carried them. A message with playbooks sent to a
+are kept in the run's graph state, so a worker restart does not lose them, and are dropped
+once a delegation has carried them. When the steer queue cannot keep the message, the
+send fails with a 503 and nothing is stored, so the operator can send it again. A message with playbooks sent to a
 finished run reopens the run directly instead of asking the model whether to continue.
 If an attached playbook was enabled after the run started, the run reloads its
 playbooks from the database when the message arrives.
