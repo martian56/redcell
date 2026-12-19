@@ -447,6 +447,8 @@ async def write_shell(shell_id: str, body: ShellWriteInput, s: AsyncSession = De
     sh = await shells_repo.get(s, shell_id)
     if sh is None:
         raise HTTPException(404, "shell not found")
+    if sh.kind == "reverse" and sh.status == "closed":
+        raise HTTPException(409, "this reverse shell is closed; its connection is gone and it cannot take input")
     await bus.publish(shell_input_channel(shell_id), body.data)
     if sh.kind != "reverse":
         # Line-mode echo for non-PTY shells (reverse shells echo remotely).
