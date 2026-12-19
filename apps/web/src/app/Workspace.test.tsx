@@ -267,7 +267,11 @@ describe('Workspace pop out', () => {
       (q: string) =>
         ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList,
     );
-    render(<Workspace />);
+    render(
+      <MemoryRouter>
+        <Workspace />
+      </MemoryRouter>,
+    );
     expect(screen.queryByRole('button', { name: 'Open panel in a new window' })).toBeNull();
   });
 
