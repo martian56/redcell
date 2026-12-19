@@ -193,6 +193,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         text,
         ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}),
         ...(opts?.priority ? { priority: true } : {}),
+        ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
       })),
       subscribe: (runId, cb) => subscribe('chat', runId, (m) => cb(m as never)),
     },

@@ -333,6 +333,12 @@ export interface ChatAttachment {
   size: number;
 }
 
+export interface ChatSendOptions {
+  attachments?: ChatAttachment[];
+  priority?: boolean;
+  playbooks?: string[];
+}
+
 export interface ChatMessage {
   id: ID;
   runId: ID;
@@ -342,6 +348,7 @@ export interface ChatMessage {
   options?: string[];
   attachments?: ChatAttachment[] | null;
   priority?: boolean;
+  playbooks?: string[] | null;
   ts: ISODate;
 }
 
