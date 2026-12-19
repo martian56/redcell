@@ -89,3 +89,36 @@ describe('NewSessionPage egress pickers', () => {
     expect(screen.getByText('A VPN is not available for mobile sessions.')).toBeInTheDocument();
   });
 });
+
+describe('NewSessionPage host VPN note', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+    Element.prototype.scrollTo = vi.fn() as unknown as typeof Element.prototype.scrollTo;
+  });
+
+  const caps = (dockerReachable: boolean, available: boolean, reason: string) => ({
+    host: { dockerReachable, os: '', osType: 'linux', kernel: '', arch: '', cpus: 1, ramGb: 1 },
+    features: { vpn_client: { available, reason } },
+  });
+
+  it('says nothing about the host when the probe could not reach Docker', async () => {
+    vi.spyOn(h.client.system, 'capabilities').mockResolvedValue(
+      caps(false, false, 'Docker is not reachable, so no session container can run a VPN client'),
+    );
+    renderPage();
+    await waitFor(() => expect(trigger('No VPN')).toBeTruthy());
+    await pick('No VPN', 'HackTheBox EU');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByText(/This host cannot run the VPN/)).toBeNull();
+  });
+
+  it('warns when Docker is reachable but cannot give containers a tun device', async () => {
+    vi.spyOn(h.client.system, 'capabilities').mockResolvedValue(
+      caps(true, false, 'rootless Docker cannot hand session containers NET_ADMIN and /dev/net/tun'),
+    );
+    renderPage();
+    await waitFor(() => expect(trigger('No VPN')).toBeTruthy());
+    await pick('No VPN', 'HackTheBox EU');
+    expect(await screen.findByText(/This host cannot run the VPN: rootless Docker/)).toBeInTheDocument();
+  });
+});

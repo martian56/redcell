@@ -521,7 +521,7 @@ function EgressNote({
   else if (vpnProfileId) {
     notes.push({ text: "The VPN carries this session's traffic, so the egress proxy is off. Set VPN to No VPN to pick a proxy." });
     const localVpn = caps?.features?.vpn_client;
-    if (local && localVpn && !localVpn.available) {
+    if (local && caps?.host?.dockerReachable && localVpn && !localVpn.available) {
       notes.push({ text: `This host cannot run the VPN: ${localVpn.reason}.`, warn: true });
     } else if (server && server.vpnReady === false) {
       notes.push({ text: `${server.name} has no tun device, so the VPN cannot start there.`, warn: true });
