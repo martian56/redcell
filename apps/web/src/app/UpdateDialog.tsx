@@ -94,7 +94,7 @@ export function UpdateDialog({ open, onClose, target }: { open: boolean; onClose
 
   return (
     <div className="overlay on" onMouseDown={(e) => e.target === e.currentTarget && onBackdrop()}>
-      <div className="modal updmodal" role="dialog" aria-label="Update" aria-live="polite">
+      <div className="modal updmodal" role="dialog" aria-modal="true" aria-label="Update" aria-live="polite">
         <div className="updmodal-h">
           <h2>{phase === 'done' ? 'Updated' : phase === 'error' ? 'Update failed' : 'Updating REDCELL'}</h2>
           {target && phase !== 'error' ? <span className="updmodal-target">{target}</span> : null}

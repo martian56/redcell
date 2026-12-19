@@ -129,6 +129,8 @@ export function NotificationsBell() {
         ? createPortal(
             <div
               ref={popRef}
+              role="dialog"
+              aria-label="Notifications"
               className="ntf-panel"
               style={{ position: 'fixed', left: pos.left, bottom: pos.bottom, width: WIDTH }}
             >

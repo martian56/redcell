@@ -94,6 +94,7 @@ export function Combobox<T>({
     <div ref={wrapRef} className={cn('relative', block && 'w-full')}>
       <button
         type="button"
+        aria-expanded={open}
         onClick={() => {
           place();
           setOpen((o) => !o);
