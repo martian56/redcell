@@ -63,6 +63,18 @@ class AttachServerInput(Camel):
     role: str = "execution"
 
 
+class VpnState(Camel):
+    status: str = "disconnected"
+    profile_id: str | None = None
+    kind: str | None = None
+    interface: str | None = None
+    tunnel_ip: str | None = None
+    routes: list[str] = []
+    error: str | None = None
+    run_id: str | None = None
+    updated_at: str | None = None
+
+
 class Session(Camel):
     id: str
     name: str
@@ -78,6 +90,8 @@ class Session(Camel):
     active_run_id: str | None = None
     server_id: str | None = None
     proxy_id: str | None = None
+    vpn_profile_id: str | None = None
+    vpn_state: VpnState | None = None
     provider: str | None = None
     model: str | None = None
     noise_profile: str = "balanced"
@@ -97,6 +111,8 @@ class UpdateSessionInput(Camel):
     status: str | None = None
     noise_profile: str | None = None
     interception_mode: str | None = None
+    proxy_id: str | None = None
+    vpn_profile_id: str | None = None
 
 
 class CreateSessionInput(Camel):
@@ -110,6 +126,7 @@ class CreateSessionInput(Camel):
     brief: str | None = None
     server_id: str | None = None
     proxy_id: str | None = None
+    vpn_profile_id: str | None = None
     provider: str | None = None
     model: str | None = None
     interception_mode: str = "autonomous"
@@ -469,6 +486,7 @@ class Server(Camel):
     latency_ms: int | None = None
     last_check: str | None = None
     last_error: str | None = None
+    vpn_ready: bool | None = None
     created_at: str
 
 
@@ -501,6 +519,7 @@ class ServerTestResult(Camel):
     cpu: int | None = None
     ram_gb: int | None = None
     ip: str | None = None
+    vpn_ready: bool | None = None
     output: str = ""
     error: str | None = None
 
@@ -542,6 +561,81 @@ class ProxyTestResult(Camel):
     status: str
     latency_ms: int | None = None
     egress_ip: str | None = None
+    output: str = ""
+    error: str | None = None
+
+
+class VpnSummary(Camel):
+    remote_host: str | None = None
+    remote_port: int | None = None
+    protocol: str | None = None
+    remotes: int | None = None
+    peers: int | None = None
+    inline: list[str] = []
+    has_inline_certs: bool = False
+    needs_credentials: bool = False
+    redirect_gateway: bool = False
+    full_tunnel: bool = False
+    routes: list[str] = []
+    addresses: list[str] = []
+    allowed_ips: list[str] = []
+    dns: list[str] = []
+    has_preshared_key: bool = False
+    keepalive: bool = False
+    warnings: list[str] = []
+
+
+class VpnProfile(Camel):
+    id: str
+    name: str
+    kind: str
+    username: str | None = None
+    has_password: bool = False
+    summary: VpnSummary = VpnSummary()
+    status: str = "unchecked"
+    last_check: str | None = None
+    last_error: str | None = None
+    tunnel_ip: str | None = None
+    routes: list[str] = []
+    sessions: int = 0
+    created_at: str
+
+    @field_validator("routes", mode="before")
+    @classmethod
+    def _routes_or_empty(cls, v):
+        return v or []
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _summary_or_empty(cls, v):
+        return v or {}
+
+
+class CreateVpnProfileInput(Camel):
+    name: str = Field(min_length=1, max_length=120)
+    kind: Literal["openvpn", "wireguard"] | None = None
+    config: str = Field(min_length=1)
+    username: str | None = None
+    password: str | None = None
+
+
+class UpdateVpnProfileInput(Camel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    config: str | None = None
+    username: str | None = None
+    password: str | None = None
+
+
+class VpnTestInput(Camel):
+    server_id: str | None = None
+
+
+class VpnTestResult(Camel):
+    ok: bool
+    status: str
+    interface: str | None = None
+    tunnel_ip: str | None = None
+    routes: list[str] = []
     output: str = ""
     error: str | None = None
 
