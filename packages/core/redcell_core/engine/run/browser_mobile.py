@@ -74,7 +74,8 @@ class BrowserMobileMixin:
                                              "value": key, "source": "browser"})
                 except Exception as exc:
                     return {"ok": False, "error": f"screenshot capture ok but store failed: {exc}"[:200]}
-                return {"ok": True, "captured": True, "artifact": key, "url": res.get("url")}
+                return {"ok": True, "captured": True, "artifact": key, "url": res.get("url"),
+                        "note": "Pass this artifact to show_to_operator to show the operator the screenshot."}
             return res
         return {"error": f"unknown browser tool {name}"}
 

@@ -288,6 +288,28 @@ ORCHESTRATOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "show_to_operator",
+            "description": (
+                "Show files to the operator in the chat, with a short caption. Images appear as pictures, "
+                "other files as rows they can download. Use it when a picture or a file says more than "
+                "words: a screenshot of a login page or an error, an image or document found on the "
+                "target, a dump or PoC you saved. Each item can be the artifact key a browser_screenshot "
+                "or device screencap returned, the id or name of a saved file, or an absolute path in "
+                "the container (the file is saved first). Up to 8 items."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "items": {"type": "array", "items": {"type": "string"},
+                              "description": "Artifact keys, saved file ids or names, or container paths."},
+                    "caption": {"type": "string", "description": "One or two plain sentences on what the operator is looking at."},
+                },
+                "required": ["items"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "ask_operator",
             "description": "Pause and ask the human operator a question before a sensitive or scope-affecting action.",
             "parameters": {
@@ -654,5 +676,5 @@ EXECUTOR_TOOLS = [
 
 _EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_entity",
                     "save_file", "load_file")
-_EXECUTOR_SHARED = (*_EXECUTOR_RECORD, "list_shells")
+_EXECUTOR_SHARED = (*_EXECUTOR_RECORD, "list_shells", "show_to_operator")
 EXECUTOR_TOOLS += [t for t in ORCHESTRATOR_TOOLS if t["function"]["name"] in _EXECUTOR_SHARED]
