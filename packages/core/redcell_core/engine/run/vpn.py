@@ -19,7 +19,8 @@ RECONNECT_BACKOFF = (5.0, 15.0, 30.0)
 _TAMPER = re.compile(
     r"\b(?:pkill|killall)\b[^;&|\n]*\b(?:openvpn|wireguard-go)\b"
     r"|\bwg-quick\s+(?:down|up)\b"
-    r"|\bwg\s+set\b"
+    r"|\bwg\s+(?:set|setconf|addconf|syncconf|showconf)\b"
+    r"|\bwg\s+show\b[^;&|\n]*\b(?:private-key|preshared-keys)\b"
     r"|\bip\s+(?:-\d\s+)?link\s+(?:del|delete|set)\s+(?:dev\s+)?rc(?:vpn|wg)0\b"
     r"|\bip\s+(?:-\d\s+)?route\s+(?:flush|del|delete|replace|change)\b"
     r"|\bip\s+(?:-\d\s+)?rule\s+(?:del|delete|flush)\b"

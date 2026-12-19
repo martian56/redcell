@@ -231,10 +231,11 @@ async def test_commands_that_stop_or_reroute_the_vpn_are_blocked():
     r = _connected_runner()
     seen = _capture(r)
     for cmd in ("pkill openvpn", "killall -9 openvpn", "wg-quick down rcwg0", "ip link del rcvpn0",
-                "ip route flush table main", "ip route del default", "cat /run/rcvpn/auth"):
+                "ip route flush table main", "ip route del default", "cat /run/rcvpn/auth",
+                "wg showconf rcwg0", "wg show rcwg0 private-key"):
         res = await r._exec(cmd)
         assert res.exit_code == 1 and "blocked" in res.output, cmd
-    assert sum(1 for s, _, _ in seen if s == "vpn") == 7
+    assert sum(1 for s, _, _ in seen if s == "vpn") == 9
     ok = await r._exec("nmap -sV 10.10.10.40")
     assert ok.exit_code == 0
 

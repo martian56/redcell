@@ -177,6 +177,7 @@ async def test_openvpn_connects_records_tunnel_and_routes_and_installs_kill_swit
         assert f"ip route replace unreachable {dst} metric {KILL_METRIC}" in ks
     state = t.state()
     assert state["status"] == "connected" and state["tunnel_ip"] == "10.10.14.7"
+    assert any(s.startswith("rm -f /run/rcvpn/client.ovpn /run/rcvpn/auth") for s in c.scripts)
 
 
 async def test_openvpn_without_credentials_does_not_pass_an_auth_file():

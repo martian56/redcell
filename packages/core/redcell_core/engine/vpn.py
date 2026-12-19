@@ -268,6 +268,7 @@ class VpnTunnel:
             await self._connect_wireguard()
         await self._read_facts()
         await self._apply_killswitch()
+        await self._sh(f"rm -f {VPN_DIR}/client.ovpn {VPN_DIR}/auth {self._wg_conf()}")
         self.status = "connected"
 
     async def _write_files(self) -> None:
