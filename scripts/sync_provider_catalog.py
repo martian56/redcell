@@ -148,8 +148,10 @@ def capabilities(payload: dict, catalog: dict, old: dict) -> dict:
         before = old.get(provider) or {}
         table: dict[str, dict] = {}
         for mid in ids:
-            entry = model_caps.from_models_dev(models.get(mid) or {})
-            table[mid] = entry or before.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN)
+            source = models.get(mid) or {}
+            entry = model_caps.from_models_dev(source)
+            entry = entry or before.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN)
+            table[mid] = model_caps.with_limits(entry, model_caps.limits_from_models_dev(source))
         out[provider] = dict(sorted(table.items()))
     return out
 

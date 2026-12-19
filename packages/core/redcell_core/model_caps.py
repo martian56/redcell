@@ -41,6 +41,8 @@ class ModelCaps:
     tasks: tuple[str, ...] = ()
     price: dict = field(default_factory=dict, hash=False, compare=False)
     source: str = "default"
+    context: int | None = None
+    max_output: int | None = None
 
     @property
     def known(self) -> bool:
@@ -62,6 +64,37 @@ class ModelCaps:
 def normalise(values, allowed: tuple[str, ...]) -> list[str]:
     seen = {_ALIASES.get(str(v).strip().lower()) for v in (values or [])}
     return [m for m in allowed if m in seen]
+
+
+def _count(value) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if n > 0 else None
+
+
+def limits(context, max_output) -> dict:
+    out: dict = {}
+    if _count(context):
+        out["context"] = _count(context)
+    if _count(max_output):
+        out["max_output"] = _count(max_output)
+    return out
+
+
+def limits_from_openrouter(model: dict) -> dict:
+    return limits(model.get("context_length"), (model.get("top_provider") or {}).get("max_completion_tokens"))
+
+
+def limits_from_models_dev(model: dict) -> dict:
+    lim = model.get("limit") or {}
+    return limits(lim.get("context"), lim.get("output"))
+
+
+def with_limits(entry: dict, found: dict) -> dict:
+    base = {k: v for k, v in entry.items() if k not in ("context", "max_output")} if found else dict(entry)
+    return {**base, **found}
 
 
 def from_openrouter(model: dict) -> dict | None:
@@ -219,7 +252,8 @@ def caps(provider: str, model: str) -> ModelCaps:
     inp = tuple(normalise(entry.get("input"), INPUTS) or ["text"])
     out = tuple(normalise(entry.get("output"), OUTPUTS) or ["text"])
     tags = tuple(t for t in entry.get("tasks") or [] if t in TASK_TAGS)
-    return ModelCaps(provider=provider, model=model, input=inp, output=out, tasks=tags, source=source)
+    return ModelCaps(provider=provider, model=model, input=inp, output=out, tasks=tags, source=source,
+                     context=_count(entry.get("context")), max_output=_count(entry.get("max_output")))
 
 
 def dump(tables: dict[str, dict]) -> str:

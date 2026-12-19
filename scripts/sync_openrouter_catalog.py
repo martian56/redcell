@@ -133,8 +133,10 @@ def capabilities(live: list[dict], kept: list[str], old: dict) -> dict:
     by_id = {m["id"]: m for m in live}
     table: dict[str, dict] = {}
     for mid in kept:
-        entry = model_caps.from_openrouter(by_id.get(mid) or {})
-        table[mid] = entry or (old.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN))
+        source = by_id.get(mid) or {}
+        entry = model_caps.from_openrouter(source)
+        entry = entry or (old.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN))
+        table[mid] = model_caps.with_limits(entry, model_caps.limits_from_openrouter(source))
     return dict(sorted(table.items()))
 
 

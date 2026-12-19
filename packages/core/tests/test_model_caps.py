@@ -122,3 +122,22 @@ def test_provider_sync_takes_modalities_from_models_dev():
     assert out["openai"]["gpt-x"] == {"input": ["text", "image", "file"], "output": ["text"]}
 
 
+
+
+def test_context_windows_come_from_both_sources():
+    assert model_caps.limits_from_openrouter({"context_length": 1048576,
+                                              "top_provider": {"max_completion_tokens": 65536}}) == {
+        "context": 1048576, "max_output": 65536}
+    assert model_caps.limits_from_models_dev({"limit": {"context": 200000, "output": 0}}) == {"context": 200000}
+    assert model_caps.limits_from_models_dev({}) == {}
+    assert model_caps.with_limits({"input": ["text"], "context": 5}, {}) == {"input": ["text"], "context": 5}
+    sync = _load("sync_openrouter_catalog")
+    table = sync.capabilities([{"id": "a/b", "context_length": 8192, "architecture": {"input_modalities": ["text"]}}],
+                              ["a/b"], {})
+    assert table["a/b"]["context"] == 8192 and "max_output" not in table["a/b"]
+
+
+def test_caps_carry_the_context_window():
+    ember = model_caps.caps("openrouter", "meta/muse-ember")
+    assert ember.context and ember.context >= 1_000_000
+    assert model_caps.caps("acme", "mystery-9").context is None
