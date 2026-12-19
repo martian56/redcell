@@ -4,7 +4,6 @@ restricted tools, and keep the conversation for the next turn and for the run th
 from __future__ import annotations
 
 import re
-from types import SimpleNamespace
 from typing import Any
 
 from ... import steer
@@ -20,6 +19,7 @@ from ...repositories import servers as servers_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...schemas import ExecutionSettings, LlmSettings
+from .. import media
 from ..execution import build_backend
 from ..provider_errors import describe_provider_error
 from ..run.support import _parse_args, proxy_url_with_creds
@@ -55,17 +55,6 @@ def _trim_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     while tail and tail[0].get("role") != "user":
         tail = tail[1:]
     return tail
-
-
-def _operator_line(m) -> str:
-    parts = [f"[Operator] {m.text}".rstrip()]
-    for att in m.attachments or []:
-        name = att.get("filename") or att.get("fileName") or "file"
-        parts.append(f"[Operator attached: {name}]")
-        snippet = att.get("text_content")
-        if snippet:
-            parts.append(f"Contents of {name}:\n{snippet[:2000]}")
-    return "\n".join(parts)
 
 
 def _edit_line(before: dict[str, Any], after: dict[str, Any], keys: list[str]) -> str:
@@ -193,10 +182,11 @@ class PlanningRunner(LiveRunner):
         if edited:
             new_input.append({"role": "user", "content": _edit_line(before, self._snap, edited)})
         for m in fresh:
-            line = _operator_line(await self._with_text(m))
+            line = f"[Operator] {m.text}".rstrip()
             if prompt.is_confirmation(m.text):
                 line += "\n" + prompt.NOT_STARTED_NOTE
-            new_input.append({"role": "user", "content": line})
+            prepared = await self._read_operator_attachments(m.attachments, m.id, stage=False)
+            new_input.append(media.message(line, prepared))
         previous = list(self._state.get("messages") or [])
         transcript = previous + new_input
         try:
@@ -226,25 +216,6 @@ class PlanningRunner(LiveRunner):
     def _has_key(self) -> bool:
         cfg = self.llm.cfg
         return bool(cfg.api_key) or cfg.provider in ("ollama", "custom")
-
-    async def _with_text(self, m):
-        atts = []
-        for att in m.attachments or []:
-            att = dict(att)
-            ct = att.get("contentType") or att.get("content_type") or ""
-            fid = att.get("fileId") or att.get("file_id")
-            if fid and (ct.startswith("text/") or ct in ("application/json", "application/xml")):
-                try:
-                    from ...storage import storage
-                    async with session_scope() as s:
-                        row = await files_repo.get(s, fid)
-                    if row is not None:
-                        data = await storage.get_bytes(row.bucket, row.object_key)
-                        att["text_content"] = data.decode("utf-8", errors="replace")[:2000]
-                except Exception:
-                    pass
-            atts.append(att)
-        return SimpleNamespace(text=m.text, attachments=atts)
 
     async def _save(self, transcript: list[dict[str, Any]], seen: set[str]) -> None:
         patch = {"messages": _trim_transcript(transcript), "seen": sorted(seen),

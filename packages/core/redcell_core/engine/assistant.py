@@ -18,6 +18,7 @@ from ..repositories import runs as runs_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..schemas import LlmSettings
+from . import media
 from .llm import LlmClient
 
 _SYSTEM = (
@@ -193,7 +194,15 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
         system = _SYSTEM + "\n\n" + state
 
     messages = [{"role": "system", "content": system}]
-    for m in history[-12:]:
+    notices: list[str] = []
+    tail = history[-12:]
+    for idx, m in enumerate(tail):
+        if m.role == "operator" and idx == len(tail) - 1 and m.attachments:
+            prepared = await media.prepare(m.attachments, main=(provider, model))
+            messages.append(media.message(m.text, prepared))
+            notices = prepared.notices
+            await _keep_reading(run_id, m.id, prepared)
+            continue
         messages.append({"role": "user" if m.role == "operator" else "assistant", "content": m.text})
     if not history or history[-1].role != "operator":
         messages.append({"role": "user", "content": question})
@@ -201,9 +210,10 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
                                 api_base=api_base or base.api_base, reasoning_effort=base.reasoning_effort))
     try:
-        out = await llm.complete(messages, tools=[_CONTINUE_TOOL])
+        out = await llm.complete(await media.hydrate(messages, main=(provider, model)), tools=[_CONTINUE_TOOL])
     except Exception as exc:
         return {"kind": "reply", "text": f"Chat model call failed: {exc}"}
+    lead = " ".join(notices)
 
     for tc in out.get("tool_calls") or []:
         if tc["name"] == "continue_engagement":
@@ -211,7 +221,20 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
                 args = json.loads(tc["arguments"] or "{}")
             except Exception:
                 args = {}
+            reply = (args.get("reply") or "On it. Reopening the run to carry that out.").strip()
             return {"kind": "continue",
                     "instruction": (args.get("instruction") or question).strip(),
-                    "text": (args.get("reply") or "On it. Reopening the run to carry that out.").strip()}
-    return {"kind": "reply", "text": out.get("content") or "(no response)"}
+                    "text": f"{lead}\n\n{reply}" if lead else reply}
+    reply = out.get("content") or "(no response)"
+    return {"kind": "reply", "text": f"{lead}\n\n{reply}" if lead else reply}
+
+
+async def _keep_reading(run_id: str, message_id: str, prepared: media.Prepared) -> None:
+    """Book a helper's cost to the run and keep its reading on the operator's message."""
+    if prepared.cost or prepared.tokens:
+        async with session_scope() as s:
+            await runs_repo.set_meters(s, run_id, prepared.tokens, prepared.cost, 0)
+    payload = await media.save_derived(message_id, prepared.updates)
+    if payload is not None:
+        from ..bus import bus, chat_channel
+        await bus.publish_json(chat_channel(run_id), payload)
