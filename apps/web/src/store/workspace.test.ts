@@ -241,8 +241,8 @@ describe('useWorkspace across tabs', () => {
   });
 
   function snapshot() {
-    const { kind, layout, tiles } = useWorkspace.getState();
-    return structuredClone({ kind, layout, tiles });
+    const { kind, layout, tiles, popped } = useWorkspace.getState();
+    return structuredClone({ kind, layout, tiles, popped });
   }
 
   function stored() {
