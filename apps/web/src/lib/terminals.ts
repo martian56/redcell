@@ -3,6 +3,7 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
 import { errorStatus } from '@/lib/errors';
 import { queryClient } from '@/lib/query';
+import { createShellInputSender } from '@/lib/shellInput';
 
 export type TerminalEntry = {
   el: HTMLDivElement;
@@ -65,13 +66,18 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
 
   const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
 
-  const onData = term.onData((data) => {
-    if (!entry.inputEnabled) return;
-    apiClient.shells.write(shellId, data).catch((err: unknown) => {
+  const input = createShellInputSender(
+    (data) => apiClient.shells.write(shellId, data),
+    (err) => {
       if (errorStatus(err) === 409) {
         void queryClient.invalidateQueries({ queryKey: ['shells'] });
       }
-    });
+    },
+  );
+
+  const onData = term.onData((data) => {
+    if (!entry.inputEnabled) return;
+    input.push(data);
     if (apiMode !== 'mock') return;
     if (data === '\r') term.write(`\r\n\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
     else if (data === '\x7f') term.write('\b \b');
@@ -85,6 +91,7 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     inputEnabled: true,
     teardown: () => {
       onData.dispose();
+      input.dispose();
       unsub();
       term.dispose();
       el.remove();
