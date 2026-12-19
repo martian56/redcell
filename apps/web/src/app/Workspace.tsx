@@ -9,11 +9,13 @@ import {
   KIND_PANELS,
   PANEL_LABELS,
   SWAPPABLE,
+  poppedFor,
   useWorkspace,
   usedPanels,
   type PanelId,
   type TileId,
 } from '@/store/workspace';
+import { openPanelWindow } from '@/lib/popout';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { Empty } from '@/components/ui/primitives';
@@ -26,6 +28,7 @@ import { MobileWorkspace } from './MobileWorkspace';
 const TYPING_TARGET =
   'input, textarea, select, [contenteditable]:not([contenteditable="false"]), .xterm';
 const OPEN_POPUP = '[role="dialog"], [role="menu"], [role="listbox"]';
+const WINDOW_PREFIX = 'window:';
 
 function isTyping(el: Element | null): boolean {
   return !!el?.closest(TYPING_TARGET);
@@ -58,7 +61,10 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const addTab = useWorkspace((s) => s.addTab);
   const maximized = useWorkspace((s) => s.maximized === tileId);
   const toggleMaximize = useWorkspace((s) => s.toggleMaximize);
+  const popped = useWorkspace((s) => s.popped);
   const sessionId = useUI((s) => s.activeSessionId);
+  const runId = useUI((s) => s.activeRunId);
+  const isMobile = useIsMobile();
   const { data: session } = useSession(sessionId);
   const deviceAvailable = session?.kind === 'mobile';
   const kindPanels = (session && KIND_PANELS[session.kind]) || null;
@@ -68,9 +74,19 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const addable = SWAPPABLE.filter(
     (id) =>
       !usedPanels(tiles).has(id) &&
+      !popped[id] &&
       (id !== 'device' || deviceAvailable) &&
       (!kindPanels || kindPanels.includes(id)),
   );
+  const inWindows = poppedFor(popped, sessionId);
+  const menu = [
+    ...addable.map((id) => ({ value: id as string, label: `Add ${PANEL_LABELS[id]}` })),
+    ...inWindows.map((id) => ({ value: `${WINDOW_PREFIX}${id}`, label: `Go to ${PANEL_LABELS[id]} window` })),
+  ];
+  const windowRun = runId && runId !== session?.activeRunId ? runId : null;
+  const openWindow = (id: PanelId) => {
+    if (sessionId) openPanelWindow(sessionId, id, windowRun);
+  };
   const closeTile = () => mosaicActions.remove(path);
 
   return (
@@ -108,6 +124,17 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
         ))}
       </div>
       <div className="tiletb-ctl" onMouseDown={(e) => e.stopPropagation()}>
+        {!isMobile && sessionId && (
+          <button
+            type="button"
+            className="tiletb-btn"
+            data-tip="Open panel in a new window"
+            aria-label="Open panel in a new window"
+            onClick={() => openWindow(tile.active)}
+          >
+            <Icon name="popout" size={13} />
+          </button>
+        )}
         <button
           type="button"
           className="tiletb-btn"
@@ -118,12 +145,15 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
         >
           <Icon name={maximized ? 'restore' : 'maximize'} size={13} />
         </button>
-        {addable.length > 0 && (
+        {menu.length > 0 && (
           <Dropdown
             align="right"
-            width={190}
-            options={addable.map((id) => ({ value: id, label: `Add ${PANEL_LABELS[id]}` }))}
-            onChange={(v) => addTab(tileId, v as PanelId)}
+            width={210}
+            options={menu}
+            onChange={(v) => {
+              if (v.startsWith(WINDOW_PREFIX)) openWindow(v.slice(WINDOW_PREFIX.length) as PanelId);
+              else addTab(tileId, v as PanelId);
+            }}
             trigger={
               <span className="tiletb-btn" data-tip="Add a tab to this panel">
                 <Icon name="plus" size={13} />

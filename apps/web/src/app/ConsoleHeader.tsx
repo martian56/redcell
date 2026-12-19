@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useCoverageStats, useElapsed, useEngagementMemories, useRun, useRunControls, useSession } from '@/features/hooks';
-import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
+import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
+import { openPanelWindow } from '@/lib/popout';
+import { useUI } from '@/store/ui';
 import { fmtElapsed, fmtTokens } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { NewRunDialog } from './NewRunDialog';
@@ -68,6 +70,8 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const controls = useRunControls();
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
+  const popped = useWorkspace((s) => s.popped);
+  const activeRunId = useUI((s) => s.activeRunId);
   const addPanelAsTile = useWorkspace((s) => s.addPanelAsTile);
   const reset = useWorkspace((s) => s.reset);
   const [newRun, setNewRun] = useState(false);
@@ -78,6 +82,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const addable = SWAPPABLE.filter(
     (id) =>
       !usedPanels(tiles).has(id) &&
+      !popped[id] &&
       (id !== 'device' || deviceAvailable) &&
       (!kindPanels || kindPanels.includes(id)),
   );
@@ -149,13 +154,21 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         width={210}
         options={[
           { value: '__report', label: 'Report' },
-          ...addable.map((id) => ({ value: id, label: `Add ${PANEL_LABELS[id]}` })),
+          ...addable.map((id) => ({ value: id as string, label: `Add ${PANEL_LABELS[id]}` })),
+          ...poppedFor(popped, sessionId).map((id) => ({
+            value: `__window:${id}`,
+            label: `Go to ${PANEL_LABELS[id]} window`,
+          })),
           { value: '__reset', label: 'Reset layout' },
         ]}
         onChange={(v) => {
           if (v === '__report') nav(sessionId ? `/reports?session=${sessionId}` : '/reports');
           else if (v === '__reset') reset();
-          else addPanelAsTile(v as PanelId);
+          else if (!v.startsWith('__window:')) addPanelAsTile(v as PanelId);
+          else if (sessionId) {
+            const run = activeRunId && activeRunId !== runId ? activeRunId : null;
+            openPanelWindow(sessionId, v.slice('__window:'.length) as PanelId, run);
+          }
         }}
         trigger={
           <span className="iconbtn mobile-hide" data-tip="Report, panels and layout">
