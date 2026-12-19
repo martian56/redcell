@@ -1,4 +1,5 @@
 import base64
+import secrets
 
 import pytest
 from redcell_core.engine.execution import ExecResult, vpn_run_args
@@ -14,7 +15,7 @@ from redcell_core.engine.vpn import (
     wireguard_ipv4_only,
 )
 
-PASSWORD = "Sup3rSecretPass"
+PASSWORD = secrets.token_hex(12)
 WG_PRIV = base64.b64encode(b"\x07" * 32).decode()
 WG_PUB = base64.b64encode(b"\x08" * 32).decode()
 
