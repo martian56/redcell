@@ -25,9 +25,11 @@ class ScriptedBus:
 
 class EchoBackend:
     kind = "sim"
+    vpn = None
 
     def __init__(self) -> None:
         self.ran: list[str] = []
+        self.opened_for: list[str | None] = []
 
     async def run(self, cmd: str, on_output) -> None:
         self.ran.append(cmd)
@@ -38,7 +40,8 @@ class EchoBackend:
 def backend(monkeypatch):
     b = EchoBackend()
 
-    async def make():
+    async def make(shell_id=None):
+        b.opened_for.append(shell_id)
         return b
 
     @asynccontextmanager
@@ -93,3 +96,49 @@ async def test_partial_line_is_echoed_without_running(backend):
     await opshell.run_operator_shell(bus, "sh-1")
     assert backend.ran == []
     assert _screen(bus).endswith("ls -la")
+
+
+@pytest.mark.asyncio
+async def test_backend_is_built_for_the_shell_being_opened(backend):
+    bus = ScriptedBus([])
+    await opshell.run_operator_shell(bus, "sh-1")
+    assert backend.opened_for == ["sh-1"]
+    assert "# sim terminal ready" in _screen(bus)
+
+
+@pytest.mark.asyncio
+async def test_vpn_backend_announces_the_session_vpn_container(backend):
+    backend.vpn = "openvpn"
+    bus = ScriptedBus(["id\r"])
+    await opshell.run_operator_shell(bus, "sh-1")
+    screen = _screen(bus)
+    assert "# session VPN container terminal ready" in screen
+    assert backend.ran == ["id"]
+    assert screen.index("id\r\n") < screen.index("OUT[id]")
+
+
+@pytest.mark.asyncio
+async def test_make_backend_prefers_the_session_vpn_container(monkeypatch):
+    vpn_backend = EchoBackend()
+    vpn_backend.vpn = "wireguard"
+    seen: list[str | None] = []
+
+    @asynccontextmanager
+    async def scope():
+        yield None
+
+    async def get_settings(_s):
+        return SimpleNamespace(execution=None)
+
+    async def vpn_session_backend(shell_id, _cfg):
+        seen.append(shell_id)
+        return vpn_backend if shell_id == "sh-vpn" else None
+
+    monkeypatch.setattr(opshell, "session_scope", scope)
+    monkeypatch.setattr(opshell.settings_repo, "get", get_settings)
+    monkeypatch.setattr(opshell, "_vpn_session_backend", vpn_session_backend)
+
+    assert await opshell._make_backend("sh-vpn") is vpn_backend
+    fallback = await opshell._make_backend("sh-plain")
+    assert fallback is not vpn_backend and fallback.kind == "sim"
+    assert seen == ["sh-vpn", "sh-plain"]
