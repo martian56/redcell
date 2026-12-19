@@ -32,6 +32,7 @@ function isTyping(el: Element | null): boolean {
 }
 
 function popupOpen(): boolean {
+  if (document.querySelector('[aria-expanded="true"]')) return true;
   return Array.from(document.querySelectorAll(OPEN_POPUP)).some((el) => el.getClientRects().length > 0);
 }
 
