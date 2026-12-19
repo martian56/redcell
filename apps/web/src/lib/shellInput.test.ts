@@ -95,3 +95,34 @@ describe('createShellInputSender', () => {
     expect(onError).not.toHaveBeenCalled();
   });
 });
+
+describe('createShellInputSender idle tracking', () => {
+  it('reports idle only when nothing is pending or in flight and calls onIdle once drained', async () => {
+    const { send, deferreds } = controlledSend();
+    const onIdle = vi.fn();
+    const sender = createShellInputSender(send, vi.fn(), onIdle);
+    expect(sender.isIdle()).toBe(true);
+    sender.push('a');
+    sender.push('b');
+    expect(sender.isIdle()).toBe(false);
+    deferreds[0]?.resolve();
+    await settle();
+    expect(onIdle).not.toHaveBeenCalled();
+    deferreds[1]?.resolve();
+    await settle();
+    expect(sender.isIdle()).toBe(true);
+    expect(onIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it('clear drops pending input but lets the in-flight request finish', async () => {
+    const { send, calls, deferreds } = controlledSend();
+    const sender = createShellInputSender(send, vi.fn());
+    sender.push('a');
+    sender.push('b');
+    sender.clear();
+    deferreds[0]?.resolve();
+    await settle();
+    expect(calls).toEqual(['a']);
+    expect(sender.isIdle()).toBe(true);
+  });
+});

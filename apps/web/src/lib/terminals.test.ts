@@ -35,7 +35,7 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/lib/query', () => ({ queryClient: { invalidateQueries: h.invalidate } }));
 
-import { acquireTerminal, disposeTerminal, setTerminalInput } from './terminals';
+import { acquireTerminal, disposeTerminal, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
 
 beforeEach(() => {
   disposeTerminal('sh-1');
@@ -123,20 +123,80 @@ describe('terminal input ordering', () => {
     expect(h.write.mock.calls.slice(3)).toEqual([['sh-1', 'b']]);
   });
 
-  it('refreshes shells on a 409 and still sends later input in order', async () => {
+  it('keeps later input in order after a failed request', async () => {
     const { fail } = holdWrites();
     acquireTerminal('sh-1', 'root@target');
     h.handlers[0]?.('a');
     h.handlers[0]?.('b');
     h.handlers[0]?.('c');
 
-    fail[0]?.(Object.assign(new Error('409 closed'), { status: 409 }));
+    fail[0]?.(Object.assign(new Error('500 boom'), { status: 500 }));
     await settle();
-    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: ['shells'] });
+    expect(h.invalidate).not.toHaveBeenCalled();
     expect(h.write.mock.calls).toEqual([
       ['sh-1', 'a'],
       ['sh-1', 'bc'],
     ]);
+  });
+
+  it('refreshes shells on a 409 and drops input the closed shell cannot take', async () => {
+    const { fail } = holdWrites();
+    acquireTerminal('sh-1', 'root@target');
+    h.handlers[0]?.('a');
+    h.handlers[0]?.('b');
+
+    fail[0]?.(Object.assign(new Error('409 closed'), { status: 409 }));
+    await settle();
+    expect(h.invalidate).toHaveBeenCalledWith({ queryKey: ['shells'] });
+    expect(h.write.mock.calls).toEqual([['sh-1', 'a']]);
+  });
+
+  it('keeps flushing typed input after the terminal of a live shell is reaped', async () => {
+    const { release } = holdWrites();
+    acquireTerminal('sh-1', 'root@target');
+    h.handlers[0]?.('a');
+    h.handlers[0]?.('b');
+    reapTerminals([]);
+
+    release[0]?.();
+    await settle();
+    expect(h.write.mock.calls).toEqual([
+      ['sh-1', 'a'],
+      ['sh-1', 'b'],
+    ]);
+    expect(shellInputsInUse()).toEqual(['sh-1']);
+
+    release[1]?.();
+    await settle();
+    expect(shellInputsInUse()).toEqual([]);
+  });
+
+  it('reuses the in-flight sender when a reaped terminal is recreated', async () => {
+    const { release } = holdWrites();
+    acquireTerminal('sh-1', 'root@target');
+    h.handlers[0]?.('a');
+    reapTerminals([]);
+
+    acquireTerminal('sh-1', 'root@target');
+    h.handlers[1]?.('b');
+    expect(h.write.mock.calls).toEqual([['sh-1', 'a']]);
+
+    release[0]?.();
+    await settle();
+    expect(h.write.mock.calls).toEqual([
+      ['sh-1', 'a'],
+      ['sh-1', 'b'],
+    ]);
+    release[1]?.();
+    await settle();
+    expect(shellInputsInUse()).toEqual(['sh-1']);
+  });
+
+  it('forgets an idle sender once its terminal is reaped', () => {
+    acquireTerminal('sh-1', 'root@target');
+    expect(shellInputsInUse()).toEqual(['sh-1']);
+    reapTerminals([]);
+    expect(shellInputsInUse()).toEqual([]);
   });
 
   it('drops queued input when the terminal is disposed', async () => {
@@ -148,5 +208,6 @@ describe('terminal input ordering', () => {
     release[0]?.();
     await settle();
     expect(h.write.mock.calls).toEqual([['sh-1', 'a']]);
+    expect(shellInputsInUse()).toEqual([]);
   });
 });
