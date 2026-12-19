@@ -93,3 +93,46 @@ async def get_browser_owner(session_id: str) -> str:
         return (await _r.get(_browser_owner_key(session_id))) or "agent"
     except Exception:
         return "agent"
+
+
+def _planning_lock_key(run_id: str) -> str:
+    return f"planning-lock:{run_id}"
+
+
+def _planning_dirty_key(run_id: str) -> str:
+    return f"planning-dirty:{run_id}"
+
+
+async def acquire_planning(run_id: str) -> bool:
+    try:
+        return bool(await _r.set(_planning_lock_key(run_id), "1", nx=True, ex=900))
+    except Exception:
+        return True
+
+
+async def release_planning(run_id: str) -> None:
+    try:
+        await _r.delete(_planning_lock_key(run_id))
+    except Exception:
+        pass
+
+
+async def mark_planning_dirty(run_id: str) -> None:
+    try:
+        await _r.set(_planning_dirty_key(run_id), "1", ex=900)
+    except Exception:
+        pass
+
+
+async def clear_planning_dirty(run_id: str) -> None:
+    try:
+        await _r.delete(_planning_dirty_key(run_id))
+    except Exception:
+        pass
+
+
+async def planning_dirty(run_id: str) -> bool:
+    try:
+        return bool(await _r.get(_planning_dirty_key(run_id)))
+    except Exception:
+        return False

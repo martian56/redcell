@@ -1,0 +1,376 @@
+"""The planning gate: the only tools a planning chat may run, and the light footprinting they allow.
+
+Planning happens before the operator has started the run, so nothing here may touch a host the
+operator did not name, and nothing may go beyond looking: no sweeps, fuzzing, brute force,
+exploitation, logins or writes. Every check lives here, not in the prompt."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+import shlex
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from .heuristics import CIDR_RE, URL_RE, domains_in
+
+COMMON_WEB_PORTS = (80, 443, 8000, 8080, 8443, 8888)
+PROBE_PATHS = ("", "/", "/robots.txt", "/sitemap.xml", "/.well-known/security.txt", "/favicon.ico")
+FOOTPRINT_TOOLS = frozenset({"dns_lookup", "whois_lookup", "ct_lookup", "http_probe", "port_check"})
+PLANNING_TOOLS = FOOTPRINT_TOOLS | {"propose_settings", "request_start"}
+DEFAULT_CALL_CAP = 20
+DEFAULT_COST_CAP = 0.5
+OUTPUT_CAP = 6000
+
+_HOST_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_ARGS: dict[str, frozenset[str]] = {
+    "dns_lookup": frozenset({"host"}),
+    "whois_lookup": frozenset({"target"}),
+    "ct_lookup": frozenset({"domain"}),
+    "http_probe": frozenset({"url", "method"}),
+    "port_check": frozenset({"host"}),
+}
+_UA = "Mozilla/5.0 (compatible; REDCELL planning)"
+
+NOT_PLANNING = ("{tool} is not available while planning. Before the operator starts the run you can only "
+                "do light footprinting of hosts they named (dns_lookup, whois_lookup, ct_lookup, http_probe, "
+                "port_check), propose_settings and request_start. Scanning, fuzzing, brute force, exploitation "
+                "and logins wait until the run starts.")
+
+
+def _ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        return ipaddress.ip_address(value.strip("[]"))
+    except ValueError:
+        return None
+
+
+def normalize_host(value: str) -> str | None:
+    host = (value or "").strip().lower().rstrip(".")
+    if not host:
+        return None
+    if _ip(host) is not None:
+        return str(_ip(host))
+    return host if _HOST_RE.match(host) else None
+
+
+def normalize_url(value: str) -> str | None:
+    try:
+        parts = urlsplit((value or "").strip())
+    except ValueError:
+        return None
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    host = normalize_host(parts.hostname)
+    if host is None:
+        return None
+    try:
+        port = parts.port
+    except ValueError:
+        return None
+    netloc = f"[{host}]" if ":" in host else host
+    if port:
+        netloc += f":{port}"
+    return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
+
+
+@dataclass
+class Named:
+    """Hosts, URLs and ranges the operator named in their own words or typed into the settings."""
+
+    hosts: set[str] = field(default_factory=set)
+    urls: set[str] = field(default_factory=set)
+    networks: set[str] = field(default_factory=set)
+
+    @classmethod
+    def from_json(cls, data: Any) -> Named:
+        data = data if isinstance(data, dict) else {}
+        return cls(hosts=set(data.get("hosts") or []), urls=set(data.get("urls") or []),
+                   networks=set(data.get("networks") or []))
+
+    def to_json(self) -> dict[str, list[str]]:
+        return {"hosts": sorted(self.hosts), "urls": sorted(self.urls), "networks": sorted(self.networks)}
+
+    def add_text(self, text: str) -> None:
+        text = text or ""
+        for raw in URL_RE.findall(text):
+            url = normalize_url(raw.rstrip(".,;)"))
+            if url:
+                self.urls.add(url)
+                host = urlsplit(url).hostname
+                if host:
+                    self.hosts.add(host)
+        for raw in CIDR_RE.findall(text):
+            self._add_ip_or_net(raw)
+        for raw in domains_in(text):
+            host = normalize_host(raw.lstrip("*."))
+            if host:
+                self.hosts.add(host)
+
+    def add_values(self, values: Iterable[str]) -> None:
+        for value in values:
+            value = (value or "").strip()
+            if not value:
+                continue
+            if "://" in value:
+                self.add_text(value)
+            elif "/" in value and _ip(value.split("/")[0]) is not None:
+                self._add_ip_or_net(value)
+            else:
+                host = normalize_host(value.lstrip("*.").split(":")[0] if value.count(":") == 1 else value.lstrip("*."))
+                if host:
+                    self.hosts.add(host)
+
+    def _add_ip_or_net(self, raw: str) -> None:
+        if "/" in raw:
+            try:
+                net = ipaddress.ip_network(raw, strict=False)
+            except ValueError:
+                return
+            if net.num_addresses == 1:
+                self.hosts.add(str(net.network_address))
+            else:
+                self.networks.add(str(net))
+            return
+        ip = _ip(raw)
+        if ip is not None:
+            self.hosts.add(str(ip))
+
+    def names_host(self, host: str) -> bool:
+        return host in self.hosts
+
+    def relates_to(self, target: str) -> bool:
+        if target in self.hosts:
+            return True
+        ip = _ip(target)
+        if ip is not None:
+            return any(ip in ipaddress.ip_network(n) for n in self.networks)
+        return any(h.endswith("." + target) and target.count(".") >= 1 for h in self.hosts if _ip(h) is None)
+
+
+@dataclass
+class Budget:
+    calls_used: int = 0
+    calls_cap: int = DEFAULT_CALL_CAP
+    cost_used: float = 0.0
+    cost_cap: float = DEFAULT_COST_CAP
+
+    def exhausted(self) -> str | None:
+        if self.calls_used >= self.calls_cap:
+            return (f"The footprinting budget for planning is used up ({self.calls_cap} lookups). Tell the operator, "
+                    "and plan with what you have. Deeper work starts when they start the run.")
+        if self.cost_cap and self.cost_used >= self.cost_cap:
+            return (f"The planning cost cap (${self.cost_cap:.2f}) is reached, so no more lookups run. Tell the "
+                    "operator, and plan with what you have.")
+        return None
+
+    def left(self) -> int:
+        return max(0, self.calls_cap - self.calls_used)
+
+
+@dataclass
+class Probe:
+    tool: str
+    target: str
+    command: str
+    parse: Callable[[str], dict[str, Any]]
+
+
+def refuse(message: str) -> dict[str, Any]:
+    return {"error": message, "blocked": True}
+
+
+def check(tool: str, args: dict[str, Any], named: Named, budget: Budget) -> Probe | dict[str, Any]:
+    """Turn a planning tool call into a fixed, quoted command, or refuse it with the reason."""
+    if tool not in FOOTPRINT_TOOLS:
+        return refuse(NOT_PLANNING.format(tool=tool or "That tool"))
+    extra = sorted(set(args) - _ARGS[tool])
+    if extra:
+        return refuse(f"{tool} takes only {', '.join(sorted(_ARGS[tool]))}; {', '.join(extra)} is not allowed "
+                      "while planning (no custom ports, headers, bodies, credentials or wordlists).")
+    spent = budget.exhausted()
+    if spent:
+        return refuse(spent)
+    if tool == "http_probe":
+        return _http_probe(args, named)
+    key = next(iter(_ARGS[tool]))
+    raw = str(args.get(key) or "").strip()
+    if "/" in raw or "*" in raw or "," in raw or " " in raw:
+        return refuse(f"{tool} looks at one host at a time; ranges, lists and wildcards are not allowed while "
+                      "planning.")
+    host = normalize_host(raw)
+    if host is None:
+        return refuse(f"{raw or 'An empty value'} is not a valid host name or IP address.")
+    if tool == "port_check":
+        if not named.names_host(host):
+            return _unnamed(host)
+        return Probe(tool, host, port_check_command(host), parse_port_check)
+    if not named.relates_to(host):
+        return _unnamed(host)
+    if tool == "dns_lookup":
+        return Probe(tool, host, dns_command(host), parse_dns)
+    if tool == "whois_lookup":
+        return Probe(tool, host, whois_command(host), parse_whois)
+    if _ip(host) is not None:
+        return refuse("ct_lookup takes a domain name, not an IP address.")
+    return Probe(tool, host, ct_command(host), lambda out, d=host: parse_ct(out, d))
+
+
+def _unnamed(host: str) -> dict[str, Any]:
+    return refuse(f"{host} was not named by the operator, so it is off limits while planning. Ask them whether "
+                  "it belongs in scope before looking at it.")
+
+
+def _http_probe(args: dict[str, Any], named: Named) -> Probe | dict[str, Any]:
+    method = str(args.get("method") or "GET").strip().upper()
+    if method not in ("GET", "HEAD"):
+        return refuse(f"http_probe only sends GET or HEAD while planning, not {method}.")
+    raw = str(args.get("url") or "").strip()
+    if "://" not in raw:
+        raw = f"https://{raw}"
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return refuse(f"{raw} is not a valid URL.")
+    if parts.username or parts.password or "@" in parts.netloc:
+        return refuse("http_probe does not send credentials while planning; remove them from the URL.")
+    url = normalize_url(raw)
+    if url is None:
+        return refuse(f"{raw} is not a valid http or https URL.")
+    host = urlsplit(url).hostname or ""
+    if not named.names_host(host):
+        return _unnamed(host)
+    if url not in named.urls:
+        port = urlsplit(url).port
+        if port and port not in COMMON_WEB_PORTS:
+            return refuse(f"Port {port} was not in a URL the operator gave. While planning, http_probe only "
+                          f"uses the operator's URLs or the common web ports {', '.join(map(str, COMMON_WEB_PORTS))}.")
+        path = urlsplit(url).path
+        if urlsplit(url).query or path not in PROBE_PATHS:
+            return refuse(f"While planning, http_probe only fetches the URLs the operator gave, or "
+                          f"{', '.join(p for p in PROBE_PATHS if p)} on a host they named. {path} is not one of them.")
+    return Probe("http_probe", host, http_command(url, method), parse_http)
+
+
+def dns_command(host: str) -> str:
+    q = shlex.quote(host)
+    if _ip(host) is not None:
+        return f"dig +short +time=3 +tries=1 -x {q} 2>&1 | head -n 20"
+    return ("for t in A AAAA CNAME MX NS TXT; do echo \"== $t\"; "
+            f"dig +short +time=3 +tries=1 -t \"$t\" {q} 2>&1 | head -n 20; done")
+
+
+def whois_command(target: str) -> str:
+    q = shlex.quote(target)
+    kind = "ip" if _ip(target) is not None else "domain"
+    return (f"if command -v whois >/dev/null 2>&1; then timeout 25 whois {q} 2>&1 | head -c {OUTPUT_CAP}; "
+            f"else curl -s -m 20 https://rdap.org/{kind}/{q} | head -c {OUTPUT_CAP}; fi")
+
+
+def ct_command(domain: str) -> str:
+    url = shlex.quote(f"https://crt.sh/?q=%25.{domain}&output=json")
+    return f"curl -s -m 25 {url} | head -c 400000"
+
+
+def http_command(url: str, method: str) -> str:
+    q = shlex.quote(url)
+    ua = shlex.quote(_UA)
+    if method == "HEAD":
+        return f"curl -sS -k -m 15 -I -A {ua} {q} 2>&1 | head -c {OUTPUT_CAP}"
+    body = "/tmp/rc-plan-body"
+    return (f"curl -sS -k -m 15 --max-filesize 2000000 -A {ua} -D - -o {body} {q} 2>&1 | head -c {OUTPUT_CAP}; "
+            f"echo; echo '== body'; head -c 30000 {body} 2>/dev/null; rm -f {body}")
+
+
+def port_check_command(host: str) -> str:
+    ports = " ".join(str(p) for p in COMMON_WEB_PORTS)
+    return (f"h={shlex.quote(host)}; for p in {ports}; do "
+            "if timeout 3 bash -c \"exec 3<>/dev/tcp/$h/$p\" 2>/dev/null; then echo \"$p open\"; "
+            "else echo \"$p closed\"; fi; done")
+
+
+def parse_dns(output: str) -> dict[str, Any]:
+    records: dict[str, list[str]] = {}
+    current = "PTR"
+    for line in (output or "").splitlines():
+        line = line.strip()
+        if line.startswith("== "):
+            current = line[3:].strip()
+            continue
+        if line and not line.startswith(";"):
+            records.setdefault(current, []).append(line[:200])
+    return {"records": {k: v[:10] for k, v in records.items() if v}}
+
+
+def parse_whois(output: str) -> dict[str, Any]:
+    keep = re.compile(r"^\s*(registrar|registrant (?:organization|country)|org(?:name|anization)?|netname|"
+                      r"country|creation date|created|registry expiry date|name server|cidr|netrange|"
+                      r"\"(?:name|handle|startAddress|endAddress|country)\")\s*[:=]", re.I)
+    lines = [ln.strip()[:200] for ln in (output or "").splitlines() if keep.match(ln)]
+    return {"summary": lines[:30] or [(output or "").strip()[:800]]}
+
+
+def parse_ct(output: str, domain: str) -> dict[str, Any]:
+    names: set[str] = set()
+    for match in re.finditer(r'"name_value"\s*:\s*"([^"]+)"', output or ""):
+        for name in match.group(1).replace("\\n", "\n").split("\n"):
+            name = name.strip().lower().lstrip("*.")
+            if name == domain or name.endswith("." + domain):
+                names.add(name)
+    ordered = sorted(names)
+    return {"names": ordered[:80], "total": len(ordered),
+            "note": "These names come from public certificate logs. They are not named by the operator, so "
+                    "ask before treating any of them as a target."}
+
+
+def parse_http(output: str) -> dict[str, Any]:
+    text = output or ""
+    head, _, body = text.partition("\n== body\n")
+    blocks = [b for b in re.split(r"\r?\n\r?\n", head.strip()) if b.strip().upper().startswith("HTTP/")]
+    last = blocks[-1] if blocks else head
+    lines = last.splitlines()
+    status = lines[0].strip() if lines else ""
+    wanted = ("server", "x-powered-by", "location", "content-type", "set-cookie", "strict-transport-security",
+              "content-security-policy", "x-frame-options", "via", "x-generator", "x-aspnet-version")
+    headers: dict[str, str] = {}
+    for ln in lines[1:]:
+        name, sep, value = ln.partition(":")
+        key = name.strip().lower()
+        if sep and key in wanted:
+            headers[key] = (headers.get(key, "") + "; " if key in headers else "") + value.strip()[:200]
+    title = re.search(r"<title[^>]*>(.*?)</title>", body, re.I | re.S)
+    generator = re.search(r"<meta[^>]+name=[\"']generator[\"'][^>]+content=[\"']([^\"']+)", body, re.I)
+    tech: list[str] = []
+    for key in ("server", "x-powered-by", "x-generator"):
+        if headers.get(key):
+            tech.append(headers[key])
+    if generator:
+        tech.append(generator.group(1)[:80])
+    lowered = body.lower()
+    for marker, label in (("wp-content", "WordPress"), ("drupal", "Drupal"), ("joomla", "Joomla"),
+                          ("__next", "Next.js"), ("ng-version", "Angular"), ("data-reactroot", "React"),
+                          ("laravel", "Laravel"), ("csrfmiddlewaretoken", "Django")):
+        if marker in lowered and label not in tech:
+            tech.append(label)
+    out: dict[str, Any] = {"status": status[:120], "headers": headers, "tech": tech[:10]}
+    if title:
+        out["title"] = re.sub(r"\s+", " ", title.group(1)).strip()[:200]
+    if not status:
+        out["error"] = text.strip()[:400]
+    return out
+
+
+def parse_port_check(output: str) -> dict[str, Any]:
+    open_ports = []
+    for line in (output or "").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1] == "open" and parts[0].isdigit():
+            open_ports.append(int(parts[0]))
+    return {"checked": list(COMMON_WEB_PORTS), "open": open_ports}
+
+
+def result_text(result: dict[str, Any]) -> str:
+    return json.dumps(result, default=str)[:OUTPUT_CAP]

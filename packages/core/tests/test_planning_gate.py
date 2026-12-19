@@ -1,0 +1,118 @@
+"""The planning gate lets through only light footprinting of hosts the operator named."""
+
+import pytest
+from redcell_core.engine.planning import gate
+from redcell_core.engine.planning.gate import Budget, Named, Probe, check
+
+
+def _named(text="Test https://app.acme.com/login and 10.10.11.5, scope 10.10.20.0/24") -> Named:
+    n = Named()
+    n.add_text(text)
+    return n
+
+
+def _ok(result) -> Probe:
+    assert isinstance(result, Probe), result
+    return result
+
+
+def _blocked(result) -> str:
+    assert isinstance(result, dict) and result.get("blocked") is True, result
+    return result["error"]
+
+
+def test_named_hosts_come_from_urls_domains_ips_and_ranges():
+    n = _named()
+    assert {"app.acme.com", "10.10.11.5"} <= n.hosts
+    assert "https://app.acme.com/login" in n.urls
+    assert n.networks == {"10.10.20.0/24"}
+    restored = Named.from_json(n.to_json())
+    assert restored.hosts == n.hosts and restored.urls == n.urls
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("dns_lookup", {"host": "app.acme.com"}),
+    ("dns_lookup", {"host": "10.10.11.5"}),
+    ("whois_lookup", {"target": "acme.com"}),
+    ("whois_lookup", {"target": "10.10.20.7"}),
+    ("ct_lookup", {"domain": "acme.com"}),
+    ("http_probe", {"url": "https://app.acme.com/login"}),
+    ("http_probe", {"url": "https://app.acme.com/robots.txt", "method": "HEAD"}),
+    ("http_probe", {"url": "http://10.10.11.5:8080/"}),
+    ("http_probe", {"url": "app.acme.com/sitemap.xml"}),
+    ("port_check", {"host": "10.10.11.5"}),
+])
+def test_each_allowed_footprint_passes(tool, args):
+    probe = _ok(check(tool, args, _named(), Budget()))
+    assert probe.tool == tool
+
+
+@pytest.mark.parametrize("tool", ["shell_exec", "run_command", "nmap_scan", "nuclei_scan", "web_discover",
+                                  "msf_run", "msf_payload", "delegate", "record_finding", "browser_open",
+                                  "start_listener", "start_run", "finish", ""])
+def test_everything_beyond_footprinting_is_refused(tool):
+    assert "not available while planning" in _blocked(check(tool, {"target": "app.acme.com"}, _named(), Budget()))
+
+
+@pytest.mark.parametrize("tool,args,needle", [
+    ("port_check", {"host": "10.10.11.5", "ports": "1-65535"}, "ports"),
+    ("http_probe", {"url": "https://app.acme.com/login", "headers": {"Authorization": "x"}}, "headers"),
+    ("http_probe", {"url": "https://app.acme.com/login", "data": "user=admin&pass=admin"}, "data"),
+    ("http_probe", {"url": "https://app.acme.com/", "wordlist": "common.txt"}, "wordlist"),
+    ("http_probe", {"url": "https://app.acme.com/login", "method": "POST"}, "POST"),
+    ("http_probe", {"url": "https://app.acme.com/login", "method": "PUT"}, "PUT"),
+    ("http_probe", {"url": "https://admin:admin@app.acme.com/"}, "credentials"),
+    ("http_probe", {"url": "https://app.acme.com/admin"}, "/admin"),
+    ("http_probe", {"url": "https://app.acme.com/?id=1'"}, "only fetches"),
+    ("http_probe", {"url": "https://app.acme.com:2222/"}, "2222"),
+    ("http_probe", {"url": "ftp://app.acme.com/"}, "not a valid"),
+    ("port_check", {"host": "10.10.20.0/24"}, "one host at a time"),
+    ("dns_lookup", {"host": "*.acme.com"}, "one host at a time"),
+    ("dns_lookup", {"host": "acme.com; rm -rf /"}, "one host at a time"),
+    ("dns_lookup", {"host": "$(id)"}, "not a valid"),
+    ("ct_lookup", {"domain": "10.10.11.5"}, "domain name"),
+])
+def test_sweeps_fuzzing_writes_and_logins_are_refused(tool, args, needle):
+    assert needle in _blocked(check(tool, args, _named(), Budget()))
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("http_probe", {"url": "https://evil.example.net/"}),
+    ("http_probe", {"url": "https://other.acme.com/"}),
+    ("port_check", {"host": "10.10.20.7"}),
+    ("port_check", {"host": "acme.com"}),
+    ("dns_lookup", {"host": "evil.example.net"}),
+    ("whois_lookup", {"target": "192.168.1.1"}),
+    ("ct_lookup", {"domain": "example.org"}),
+])
+def test_hosts_the_operator_did_not_name_are_refused(tool, args):
+    assert "not named by the operator" in _blocked(check(tool, args, _named(), Budget()))
+
+
+def test_the_call_cap_and_the_cost_cap_stop_lookups():
+    args = {"host": "app.acme.com"}
+    assert "budget" in _blocked(check("dns_lookup", args, _named(), Budget(calls_used=3, calls_cap=3)))
+    assert "cost cap" in _blocked(check("dns_lookup", args, _named(), Budget(cost_used=0.6, cost_cap=0.5)))
+    assert Budget(calls_used=1, calls_cap=3).left() == 2
+
+
+def test_commands_are_fixed_and_quoted():
+    probe = _ok(check("http_probe", {"url": "https://app.acme.com/login"}, _named(), Budget()))
+    assert probe.command.startswith("curl ") and " https://app.acme.com/login " in probe.command
+    assert "-X" not in probe.command and "-d " not in probe.command
+    ports = _ok(check("port_check", {"host": "10.10.11.5"}, _named(), Budget())).command
+    assert "for p in 80 443 8000 8080 8443 8888" in ports
+
+
+def test_parsers_return_compact_facts():
+    http = gate.parse_http("HTTP/1.1 301 Moved\r\nLocation: /x\r\n\r\nHTTP/2 200\r\nServer: nginx\r\n"
+                           "X-Powered-By: PHP/8.1\r\n\r\n\n== body\n<html><title> Acme  Portal </title>"
+                           "<link href=/wp-content/x.css></html>")
+    assert http["status"] == "HTTP/2 200" and http["title"] == "Acme Portal"
+    assert "nginx" in http["tech"] and "WordPress" in http["tech"]
+    assert gate.parse_port_check("80 open\n443 closed\n8080 open\n")["open"] == [80, 8080]
+    dns = gate.parse_dns("== A\n1.2.3.4\n== MX\n10 mx.acme.com.\n")
+    assert dns["records"] == {"A": ["1.2.3.4"], "MX": ["10 mx.acme.com."]}
+    ct = gate.parse_ct('[{"name_value":"a.acme.com\\nwww.acme.com"},{"name_value":"*.acme.com"},'
+                       '{"name_value":"evil.net"}]', "acme.com")
+    assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]

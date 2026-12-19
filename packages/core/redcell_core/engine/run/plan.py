@@ -9,6 +9,7 @@ from ...db import session_scope
 from ...repositories import chat as chat_repo
 from ...repositories import findings as findings_repo
 from ...repositories import runs as runs_repo
+from ..planning.handoff import handoff_for
 
 PLAN_STATUSES = ("pending", "in_progress", "done", "dropped")
 OPEN_STATUSES = ("pending", "in_progress")
@@ -154,6 +155,9 @@ class PlanMixin:
             prev = await runs_repo.previous_in_session(s, self.run_id)
             if prev is None:
                 return None
+            planned = prev.id if prev.kind == runs_repo.PLANNING else None
             closing = await chat_repo.last_for_run(s, prev.id, "assistant")
             plan = list(prev.plan or [])
+        if planned:
+            return await handoff_for(planned)
         return carry_over_text(plan, closing.text if closing else None)
