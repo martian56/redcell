@@ -57,7 +57,7 @@ Use **Add image or file** in the composer's + menu, paste, or drop files on the 
 
 When the message reaches the orchestrator (in planning and in a run):
 
-- An image goes to the main model with the message when it accepts images. Otherwise the image helper writes a faithful description plus the text in the image, and that reading goes in, labelled as another model's reading of your attachment.
+- An image goes to the main model with the message when it accepts images. Otherwise the image helper writes a faithful description plus the text in the image, and that reading goes in as the main model's view of your attachment, naming the model that read it. The main model is told to answer normally and to mention the helper only when the reading is unclear or the question needs exact detail.
 - A PDF works the same way with the documents helper. Text files and Word documents are read locally.
 - Audio is transcribed; video goes to the main model or the video helper.
 - Files are also copied into the run's container at `/root/assessment/<name>` so tools can use them.
@@ -81,4 +81,6 @@ The orchestrator and executors have a `show_to_operator` tool. It takes a browse
 - Thumbnails are re-encoded server side with Pillow (already a dependency through reportlab), with a pixel limit against decompression bombs.
 - A message's attachments are rebuilt from the session's file rows when it is sent, so a client cannot point at another session's files or supply a helper reading of its own.
 - Markdown images in assistant text only render when they point at an attachment of the same message (`![caption](attachment:<file id>)`). Any other image URL shows as text and is never fetched, so a reply cannot carry a tracking pixel or leak data through an image URL.
-- File contents and helper readings reach the model inside the untrusted data markers, like tool output.
+- Your attachments are operator supplied, so their contents and helper readings reach the model as your material, labelled with the model that read them. Output captured from targets (tool results) keeps the untrusted data markers.
+- Inline images are served with a `Cross-Origin-Resource-Policy` that follows the deployment: `same-origin` when the console is served from the API's origin, `same-site` when every origin in `REDCELL_CORS_ORIGINS` shares the API's site (local development on two ports), and `cross-origin` only when one of them is on another site.
+- An agent shows a file in the chat once per run; showing it again returns a note that it is already there.
