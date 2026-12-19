@@ -1,12 +1,14 @@
-import { lazy } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useMatch } from 'react-router-dom';
 import { AuthGate } from '@/app/AuthGate';
 import { DashboardShell } from '@/app/DashboardShell';
 import { Toaster } from '@/components/ui/toast';
 import { LiveNotifier } from '@/app/LiveNotifier';
 import { TooltipLayer } from '@/components/ui/Tooltip';
+import { PANEL_WINDOW_ROUTE } from '@/store/workspace';
 
 const ConsolePage = lazy(() => import('@/app/ConsolePage').then((m) => ({ default: m.ConsolePage })));
+const PanelWindowPage = lazy(() => import('@/app/PanelWindowPage').then((m) => ({ default: m.PanelWindowPage })));
 const OverviewPage = lazy(() => import('@/app/pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const SessionsPage = lazy(() => import('@/app/pages/SessionsPage').then((m) => ({ default: m.SessionsPage })));
 const NewSessionPage = lazy(() => import('@/app/pages/NewSessionPage').then((m) => ({ default: m.NewSessionPage })));
@@ -21,12 +23,25 @@ const NotificationsPage = lazy(() => import('@/app/pages/NotificationsPage').the
 const PlaybooksPage = lazy(() => import('@/app/pages/PlaybooksPage').then((m) => ({ default: m.PlaybooksPage })));
 const KnowledgePage = lazy(() => import('@/app/pages/KnowledgePage').then((m) => ({ default: m.KnowledgePage })));
 
+function ConsoleNotifier() {
+  const inPanelWindow = useMatch(PANEL_WINDOW_ROUTE);
+  return inPanelWindow ? null : <LiveNotifier />;
+}
+
 export function App() {
   return (
     <BrowserRouter>
       <AuthGate>
-        <LiveNotifier />
+        <ConsoleNotifier />
         <Routes>
+          <Route
+            path={PANEL_WINDOW_ROUTE}
+            element={
+              <Suspense fallback={<div className="route-loading" />}>
+                <PanelWindowPage />
+              </Suspense>
+            }
+          />
           <Route element={<DashboardShell />}>
             <Route path="/overview" element={<OverviewPage />} />
             <Route path="/sessions" element={<SessionsPage />} />

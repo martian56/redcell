@@ -4,6 +4,7 @@ import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
 import { usePanelHints } from '@/features/panelHints';
+import { startPopoutHost } from '@/lib/popout';
 import { Spinner } from '@/components/ui/primitives';
 import { Workspace } from './Workspace';
 
@@ -19,6 +20,11 @@ export function ConsolePage() {
   useEffect(() => {
     setActiveSession(id ?? null);
   }, [id, setActiveSession]);
+
+  useEffect(() => {
+    if (!id) return;
+    return startPopoutHost(id);
+  }, [id]);
 
   useEffect(() => {
     if (session) {

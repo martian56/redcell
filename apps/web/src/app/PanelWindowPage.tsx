@@ -1,0 +1,101 @@
+import { useEffect, useRef } from 'react';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { useUI } from '@/store/ui';
+import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, type PanelId } from '@/store/workspace';
+import { useSession } from '@/features/hooks';
+import { openerShowsConsole, startPanelAnnouncer, type PanelAnnouncer } from '@/lib/popout';
+import { Empty, Spinner } from '@/components/ui/primitives';
+import { PanelView } from './panels/PanelView';
+
+export function panelAllowed(panel: PanelId, kind: string): boolean {
+  if (panel === 'device' && kind !== 'mobile') return false;
+  const kindPanels = KIND_PANELS[kind];
+  return !kindPanels || kindPanels.includes(panel);
+}
+
+export function PanelWindowPage() {
+  const { id, panel } = useParams();
+  const [params] = useSearchParams();
+  const runParam = params.get('run');
+  const sessionId = id ?? null;
+  const panelId = panel && SWAPPABLE.includes(panel as PanelId) ? (panel as PanelId) : null;
+  const setActiveSession = useUI((s) => s.setActiveSession);
+  const setActiveRun = useUI((s) => s.setActiveRun);
+  const { data: session, isLoading, isError } = useSession(sessionId);
+  const announcer = useRef<PanelAnnouncer | null>(null);
+  const label = panelId ? PANEL_LABELS[panelId] : '';
+  const allowed = !!session && !!panelId && panelAllowed(panelId, session.kind);
+
+  useEffect(() => {
+    setActiveSession(sessionId);
+  }, [sessionId, setActiveSession]);
+
+  useEffect(() => {
+    if (session) setActiveRun(runParam ?? session.activeRunId ?? null);
+  }, [session, runParam, setActiveRun]);
+
+  useEffect(() => {
+    if (!sessionId || !panelId || !allowed) return;
+    const a = startPanelAnnouncer(sessionId, panelId);
+    announcer.current = a;
+    return () => {
+      a.stop();
+      announcer.current = null;
+    };
+  }, [sessionId, panelId, allowed]);
+
+  useEffect(() => {
+    if (!label) return;
+    const prev = document.title;
+    document.title = session?.name ? `${label}, ${session.name}` : label;
+    return () => {
+      document.title = prev;
+    };
+  }, [label, session?.name]);
+
+  if (!sessionId) return <Navigate to="/sessions" replace />;
+  if (!panelId) return <Navigate to={`/sessions/${encodeURIComponent(sessionId)}`} replace />;
+
+  const onReturn = () => {
+    announcer.current?.leave();
+    const opener = window.opener as Window | null;
+    if (opener && openerShowsConsole(opener, sessionId)) {
+      opener.focus();
+      window.close();
+      return;
+    }
+    window.location.assign(`/sessions/${encodeURIComponent(sessionId)}`);
+  };
+
+  let body;
+  if (isLoading && !session) {
+    body = (
+      <div className="grid h-full place-items-center">
+        <Spinner />
+      </div>
+    );
+  } else if (!session) {
+    body = <Empty>{isError ? 'This session could not be loaded.' : 'This session was not found.'}</Empty>;
+  } else if (!panelAllowed(panelId, session.kind)) {
+    body = <Empty>{`${label} is not part of this session.`}</Empty>;
+  } else {
+    body = <PanelView id={panelId} />;
+  }
+
+  return (
+    <div className="pwin">
+      <header className="pwin-head">
+        <div className="crumb">
+          <b>{session?.name ?? 'Session'}</b>
+          <span className="s">/</span>
+          <span className="cl">{label}</span>
+        </div>
+        <div className="grow" />
+        <button type="button" className="btn" onClick={onReturn}>
+          Return to console
+        </button>
+      </header>
+      <main className="pwin-body">{body}</main>
+    </div>
+  );
+}

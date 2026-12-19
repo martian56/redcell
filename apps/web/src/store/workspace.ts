@@ -1,6 +1,15 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { getLeaves, isSplitNode, isTabsNode, type MosaicNode } from 'react-mosaic-component';
+import {
+  createRemoveUpdate,
+  getLeaves,
+  isSplitNode,
+  isTabsNode,
+  updateTree,
+  type MosaicNode,
+  type MosaicPath,
+} from 'react-mosaic-component';
+import { matchPath } from 'react-router-dom';
 import { dedupedJSONStorage, syncAcrossTabs } from './persistSync';
 
 export type PanelId =
@@ -199,11 +208,209 @@ function consistent(layout: Node | null, tiles: Record<TileId, Tile>): boolean {
   return leaves.every((id) => tiles[id] && tiles[id]!.panels.length > 0);
 }
 
+export interface SplitSpot {
+  direction: 'row' | 'column';
+  index: number;
+  share: number | null;
+  rest: TileId[];
+  restCount: number;
+}
+
+export interface PoppedPanel {
+  sessionId: string;
+}
+
+export type Popped = Partial<Record<PanelId, PoppedPanel>>;
+
+export const PANEL_WINDOW_ROUTE = '/sessions/:id/panel/:panel';
+
+export function matchPanelWindow(pathname: string) {
+  return matchPath({ path: PANEL_WINDOW_ROUTE, caseSensitive: false, end: true }, pathname);
+}
+
+export function isPanelWindow(): boolean {
+  return typeof window !== 'undefined' && matchPanelWindow(window.location.pathname) != null;
+}
+
+function findPath(node: Node | null, leaf: TileId, path: MosaicPath = []): MosaicPath | null {
+  if (node == null) return null;
+  if (isSplitNode(node)) {
+    for (let i = 0; i < node.children.length; i++) {
+      const found = findPath(node.children[i]!, leaf, [...path, i]);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (isTabsNode(node)) {
+    const i = node.tabs.indexOf(leaf);
+    return i >= 0 ? [...path, i] : null;
+  }
+  return node === leaf ? path : null;
+}
+
+function nodeAt(node: Node, path: MosaicPath): Node | null {
+  let cur: Node | null = node;
+  for (const i of path) {
+    if (cur == null) return null;
+    if (isSplitNode(cur)) cur = cur.children[i] ?? null;
+    else if (isTabsNode(cur)) cur = cur.tabs[i] ?? null;
+    else return null;
+  }
+  return cur;
+}
+
+function replaceAt(node: Node, path: MosaicPath, next: Node): Node {
+  if (path.length === 0) return next;
+  const [head, ...tail] = path;
+  if (!isSplitNode(node)) return node;
+  const children = node.children.map((c, i) => (i === head ? replaceAt(c, tail, next) : c));
+  return { ...node, children };
+}
+
+function removeLeaf(layout: Node | null, tileId: TileId): { layout: Node | null; spot: SplitSpot | null } {
+  const path = layout ? findPath(layout, tileId) : null;
+  if (!layout || !path) return { layout, spot: null };
+  if (path.length === 0) return { layout: null, spot: null };
+  const parent = nodeAt(layout, path.slice(0, -1));
+  const index = path[path.length - 1]!;
+  const next = updateTree(layout, [createRemoveUpdate(layout, path)]);
+  if (!parent || !isSplitNode(parent)) return { layout: next, spot: null };
+  return {
+    layout: next,
+    spot: {
+      direction: parent.direction,
+      index,
+      share: parent.splitPercentages?.[index] ?? null,
+      rest: getLeaves(parent).filter((id) => id !== tileId),
+      restCount: parent.children.length - 1,
+    },
+  };
+}
+
+function sameLeaves(node: Node, want: Set<TileId>): boolean {
+  const leaves = getLeaves(node);
+  return leaves.length === want.size && leaves.every((id) => want.has(id));
+}
+
+function findNodeWithLeaves(node: Node, want: Set<TileId>, path: MosaicPath = []): MosaicPath | null {
+  if (sameLeaves(node, want)) return path;
+  if (!isSplitNode(node)) return null;
+  for (let i = 0; i < node.children.length; i++) {
+    const found = findNodeWithLeaves(node.children[i]!, want, [...path, i]);
+    if (found) return found;
+  }
+  return null;
+}
+
+function evenSplit(count: number): number[] {
+  return Array.from({ length: count }, () => 100 / count);
+}
+
+function insertLeaf(layout: Node, tileId: TileId, spot: SplitSpot): Node | null {
+  if (spot.rest.length === 0) return null;
+  const path = findNodeWithLeaves(layout, new Set(spot.rest));
+  if (!path) return null;
+  const target = nodeAt(layout, path)!;
+  if (spot.restCount > 1) {
+    if (!isSplitNode(target) || target.direction !== spot.direction || target.children.length !== spot.restCount) {
+      return null;
+    }
+    const share = spot.share ?? 100 / (spot.restCount + 1);
+    const sizes = (target.splitPercentages ?? evenSplit(target.children.length)).map((p) => (p * (100 - share)) / 100);
+    const children = [...target.children];
+    const at = Math.min(spot.index, children.length);
+    children.splice(at, 0, tileId);
+    sizes.splice(at, 0, share);
+    return replaceAt(layout, path, { ...target, children, splitPercentages: sizes });
+  }
+  const share = spot.share ?? 50;
+  const first = spot.index === 0;
+  return replaceAt(layout, path, {
+    type: 'split',
+    direction: spot.direction,
+    children: first ? [tileId, target] : [target, tileId],
+    splitPercentages: first ? [share, 100 - share] : [100 - share, share],
+  });
+}
+
+export function poppedFor(popped: Popped, sessionId: string | null): PanelId[] {
+  if (!sessionId) return [];
+  return SWAPPABLE.filter((id) => popped[id]?.sessionId === sessionId);
+}
+
+export function visiblePanels(tile: Tile, popped: Popped, sessionId: string | null): PanelId[] {
+  return tile.panels.filter((p) => sessionId == null || popped[p]?.sessionId !== sessionId);
+}
+
+export interface HiddenTile {
+  tileId: TileId;
+  spot: SplitSpot | null;
+}
+
+export interface WorkspaceView {
+  layout: Node | null;
+  hidden: HiddenTile[];
+}
+
+export function viewOf(
+  layout: Node | null,
+  tiles: Record<TileId, Tile>,
+  popped: Popped,
+  sessionId: string | null,
+): WorkspaceView {
+  const hidden: HiddenTile[] = [];
+  if (layout == null) return { layout, hidden };
+  let view: Node | null = layout;
+  for (const tileId of getLeaves(layout)) {
+    const tile = tiles[tileId];
+    if (!tile || visiblePanels(tile, popped, sessionId).length > 0) continue;
+    const removed = removeLeaf(view, tileId);
+    view = removed.layout;
+    hidden.push({ tileId, spot: removed.spot });
+  }
+  return { layout: view, hidden };
+}
+
+export function withHidden(view: Node | null, hidden: HiddenTile[]): Node | null {
+  let out = view;
+  for (const { tileId, spot } of [...hidden].reverse()) {
+    if (out != null && getLeaves(out).includes(tileId)) continue;
+    const placed = out != null && spot ? insertLeaf(out, tileId, spot) : null;
+    out = placed ?? (out != null ? split('row', out, tileId, 74) : tileId);
+  }
+  return out;
+}
+
+function panelWindowSafeStorage(): Storage {
+  const local = window.localStorage;
+  return {
+    get length() {
+      return local.length;
+    },
+    key: (i: number) => local.key(i),
+    clear: () => {
+      if (!isPanelWindow()) local.clear();
+    },
+    getItem: (k: string) => local.getItem(k),
+    setItem: (k: string, v: string) => {
+      if (!isPanelWindow()) local.setItem(k, v);
+    },
+    removeItem: (k: string) => {
+      if (!isPanelWindow()) local.removeItem(k);
+    },
+  };
+}
+
+
 interface WorkspaceState {
   kind: string;
   layout: Node | null;
   tiles: Record<TileId, Tile>;
   maximized: TileId | null;
+  popped: Popped;
+  popOut: (sessionId: string, id: PanelId) => void;
+  dock: (id: PanelId) => void;
+  dockAway: (sessionId: string) => void;
   setLayout: (n: Node | null) => void;
   reset: () => void;
   applyKind: (kind: string) => void;
@@ -239,6 +446,39 @@ export const useWorkspace = create<WorkspaceState>()(
       layout: DEFAULT_LAYOUT,
       tiles: structuredClone(DEFAULT_TILES),
       maximized: null,
+      popped: {},
+      popOut: (sessionId, id) =>
+        set((s) => {
+          if (s.popped[id]?.sessionId === sessionId) return {};
+          const holder = holderOf(s.tiles, id);
+          return {
+            popped: { ...s.popped, [id]: { sessionId } },
+            maximized: holder != null && s.maximized === holder ? null : s.maximized,
+          };
+        }),
+      dock: (id) =>
+        set((s) => {
+          if (!s.popped[id]) return {};
+          const popped = { ...s.popped };
+          delete popped[id];
+          const holder = holderOf(s.tiles, id);
+          if (holder) return { popped, maximized: s.maximized != null && s.maximized !== holder ? null : s.maximized };
+          const tid = newTileId();
+          return {
+            popped,
+            tiles: { ...s.tiles, [tid]: { panels: [id], active: id } },
+            layout: s.layout ? split('row', s.layout, tid, 74) : tid,
+            maximized: null,
+          };
+        }),
+      dockAway: (sessionId) =>
+        set((s) => {
+          const away = SWAPPABLE.filter((id) => s.popped[id] && s.popped[id]!.sessionId !== sessionId);
+          if (away.length === 0) return {};
+          const popped = { ...s.popped };
+          for (const id of away) delete popped[id];
+          return { popped };
+        }),
       setLayout: (layout) =>
         set((s) => {
           const next = hasDuplicateLeaves(layout) ? dedupeLeaves(layout) : layout;
@@ -253,7 +493,7 @@ export const useWorkspace = create<WorkspaceState>()(
         set((s) => (kind === s.kind ? {} : { kind, ...defaultsForKind(kind), maximized: null })),
       addPanelAsTile: (id) =>
         set((s) => {
-          if (usedPanelSet(s.tiles).has(id)) return {};
+          if (usedPanelSet(s.tiles).has(id) || s.popped[id]) return {};
           const tid = newTileId();
           return {
             tiles: { ...s.tiles, [tid]: { panels: [id], active: id } },
@@ -263,6 +503,7 @@ export const useWorkspace = create<WorkspaceState>()(
         }),
       showPanel: (id) =>
         set((s) => {
+          if (s.popped[id]) return {};
           if (usedPanelSet(s.tiles).has(id)) {
             const holder = s.maximized ? s.tiles[s.maximized] : undefined;
             return holder && !holder.panels.includes(id) ? { maximized: null } : {};
@@ -276,7 +517,7 @@ export const useWorkspace = create<WorkspaceState>()(
         }),
       addTab: (tileId, id) =>
         set((s) => {
-          if (usedPanelSet(s.tiles).has(id)) return {};
+          if (usedPanelSet(s.tiles).has(id) || s.popped[id]) return {};
           const t = s.tiles[tileId];
           if (!t) return {};
           return { tiles: { ...s.tiles, [tileId]: { panels: [...t.panels, id], active: id } } };
@@ -298,6 +539,7 @@ export const useWorkspace = create<WorkspaceState>()(
         }),
       revealPanel: (id, hostTileId) =>
         set((s) => {
+          if (s.popped[id]) return {};
           const unhide = (tileId: TileId) => (s.maximized != null && s.maximized !== tileId ? null : s.maximized);
           const holder = holderOf(s.tiles, id);
           if (holder) {
@@ -330,10 +572,10 @@ export const useWorkspace = create<WorkspaceState>()(
     }),
     {
       name: 'redcell.workspace.v7',
-      storage: dedupedJSONStorage(),
+      storage: dedupedJSONStorage(panelWindowSafeStorage),
       partialize: (s) => ({ kind: s.kind, layout: s.layout, tiles: s.tiles }),
       merge: (persisted, current) => {
-        const { maximized: _dropped, ...p } = (persisted ?? {}) as Partial<WorkspaceState>;
+        const { maximized: _dropped, popped: _local, ...p } = (persisted ?? {}) as Partial<WorkspaceState>;
         const kind = p.kind ?? current.kind;
         const layout = p.layout !== undefined ? p.layout : current.layout;
         const tiles = p.tiles ?? current.tiles;
@@ -348,7 +590,8 @@ export const useWorkspace = create<WorkspaceState>()(
 );
 
 syncAcrossTabs(useWorkspace, {
-  accept: (state) => (state as Partial<WorkspaceState> | null)?.kind === useWorkspace.getState().kind,
+  accept: (state) =>
+    !isPanelWindow() && (state as Partial<WorkspaceState> | null)?.kind === useWorkspace.getState().kind,
 });
 
 export function usedPanels(tiles: Record<TileId, Tile>): Set<PanelId> {

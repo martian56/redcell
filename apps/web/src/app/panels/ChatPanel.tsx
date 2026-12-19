@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import {
@@ -424,7 +424,7 @@ export function ChatPanel() {
   const { data: session } = useSession(sessionId);
   const { data: skills } = useSkills();
   const controls = useRunControls();
-  const navigate = useNavigate();
+  const navigate = useConsoleNavigate();
   const api = useApi();
   const [text, setText] = useState('');
   const [caret, setCaret] = useState(0);

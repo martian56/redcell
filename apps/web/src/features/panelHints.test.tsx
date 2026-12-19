@@ -57,6 +57,7 @@ beforeEach(() => {
   resetPanelHints();
   h.listeners.clear();
   h.api.events.history.mockClear();
+  useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
   useUI.setState({ activeRunId: 'run-1', autoOpenPanels: true });
@@ -233,6 +234,26 @@ describe('usePanelHints', () => {
     useWorkspace.getState().closeTab(ctxTile, 'plan');
     emit(hint('plan'));
     expect(tileOf('plan')).toBeUndefined();
+  });
+
+  it('leaves a popped out panel in its window and says nothing', () => {
+    render(<Probe runId="run-1" kind="network" />);
+    const before = useWorkspace.getState().tiles;
+    useWorkspace.getState().popOut('ses-1', 'browser');
+    emit(hint('browser'));
+    expect(useWorkspace.getState().tiles).toBe(before);
+    expect(toasts()).toEqual([]);
+  });
+
+  it('does not count popping out as closing', () => {
+    render(<Probe runId="run-1" kind="network" />);
+    const [ctxTile] = tileOf('context')!;
+    useWorkspace.getState().addTab(ctxTile, 'plan');
+    useWorkspace.getState().popOut('ses-1', 'plan');
+    useWorkspace.getState().dock('plan');
+    useWorkspace.getState().setActive(ctxTile, 'context');
+    emit(hint('plan'));
+    expect(useWorkspace.getState().tiles[ctxTile]!.active).toBe('plan');
   });
 
   it('keeps focus in the composer', async () => {

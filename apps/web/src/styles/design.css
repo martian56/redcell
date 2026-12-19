@@ -321,6 +321,42 @@
   position: relative;
   overflow: hidden;
 }
+.pwin {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.pwin-head {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+.pwin-head .crumb {
+  min-width: 0;
+}
+.pwin-head .crumb b,
+.pwin-head .crumb .cl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pwin-head .btn {
+  flex: none;
+  height: 26px;
+  padding: 0 10px;
+}
+.pwin-body {
+  flex: 1 1 0;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--color-panel);
+}
 .wrap {
   max-width: 1180px;
   margin: 0 auto;
