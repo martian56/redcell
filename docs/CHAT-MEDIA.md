@@ -7,7 +7,8 @@ The session chat takes images, files and voice messages, and shows you what the 
 Every model in the catalog carries the modalities it takes in (text, image, file, audio, video) and gives back (text, image, audio).
 
 - The catalog sync that runs every six hours (`scripts/sync_openrouter_catalog.py`, `scripts/sync_provider_catalog.py`) writes them to `packages/core/redcell_core/data/model_capabilities.json`: OpenRouter's `architecture.input_modalities` and `output_modalities`, and models.dev's `modalities` (its `pdf` counts as file).
-- A model the sources say nothing about falls back to the family rules in `data/model_families.json` (Claude, GPT 5 and later, Gemini, Grok 4 and a few more), and otherwise counts as text only.
+- A model the sources say nothing about falls back to the family rules in `data/model_families.json` (Claude, GPT 5 and later, Gemini, Grok 4, Muse, Kimi K3, recent Qwen and a few more). When no rule matches either, the entry is marked `"unknown": true`: REDCELL treats it as text only but says so in Settings, and you can pick **Main model** for a task to send that content to it anyway.
+- OpenRouter prices (prompt and completion per million tokens, plus image and audio input where OpenRouter prices them) are synced to `data/openrouter_prices.json`; the direct providers' prices come from models.dev into `data/provider_prices.json`. Helper ranking and the fallback cost estimate both read these files. A model with no price ranks after every priced one.
 - Models that are not chat models (speech to text, text to speech, image generation) are listed in `SPECIALISTS` in `redcell_core/model_caps.py`. They never appear in the chat model pickers.
 - `python scripts/sync_openrouter_catalog.py --offline` and `python scripts/sync_provider_catalog.py --offline` rebuild the capability file from the models already in the catalog without fetching anything.
 
@@ -26,7 +27,7 @@ There is one helper per kind of content:
 
 For each task REDCELL picks, in order:
 
-1. The model you chose in **Settings > Providers & keys > Helper models**, when its provider has a key.
+1. The model you chose in **Settings > Providers & keys > Helper models**, when its provider has a key, or **Main model** to always send that content to the run's own model.
 2. The run's own model, when it handles that content itself. Nothing extra is called; the image, PDF or video goes to it directly.
 3. Automatic: a catalog model that can do it, from a provider you have a key for. The main model's provider comes first, then the cheapest by the catalog prices.
 
