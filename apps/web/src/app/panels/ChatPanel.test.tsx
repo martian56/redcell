@@ -1,5 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
@@ -83,7 +83,16 @@ vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
 }));
 
-import { ChatPanel, isImageType, liveStatus, runDividerLabel, startsRun } from './ChatPanel';
+import {
+  ChatPanel,
+  emptyRunLine,
+  isImageType,
+  liveStatus,
+  newestRunId,
+  runDividerLabel,
+  startsRun,
+  threadRows,
+} from './ChatPanel';
 
 beforeAll(() => {
   Element.prototype.scrollTo = () => undefined;
@@ -199,6 +208,35 @@ describe('session thread', () => {
 
 describe('run dividers', () => {
   const msgs = h.thread;
+  const failed: Run = {
+    id: 'run-x', sessionId: 'ses-1', name: 'Broken', status: 'failed', phase: 'Recon',
+    startedAt: '2026-12-01T12:00:00Z', elapsedSec: 0, tokens: 0, costUsd: 0, model: 'm',
+    failureReason: 'execution backend unavailable: docker is down',
+  };
+
+  it('places a run without messages at its chronological spot and restarts the next divider', () => {
+    const rows = threadRows(msgs, [...h.runs, failed]);
+    expect(rows.map((r) => (r.kind === 'empty' ? `empty:${r.run.id}` : `${r.message.id}:${r.divider}`))).toEqual([
+      'm1:true',
+      'm2:false',
+      'empty:run-x',
+      'm4:true',
+      'm3:false',
+    ]);
+    expect(threadRows([], [failed]).map((r) => r.kind)).toEqual(['empty']);
+  });
+
+  it('explains an empty run in one quiet line', () => {
+    expect(emptyRunLine(failed)).toBe('Execution backend unavailable: docker is down');
+    expect(emptyRunLine({ ...failed, failureReason: null })).toBe('No messages in this run.');
+    expect(emptyRunLine({ ...failed, status: 'completed' })).toBe('No messages in this run.');
+    expect(emptyRunLine({ ...failed, status: 'running' })).toBeNull();
+  });
+
+  it('finds the newest run by start time', () => {
+    expect(newestRunId(h.runs)).toBe('run-2');
+    expect(newestRunId([])).toBeNull();
+  });
 
   it('starts a run at the top and wherever the run changes', () => {
     expect(msgs.map((_, i) => startsRun(msgs, i))).toEqual([true, false, true, false]);
@@ -207,6 +245,86 @@ describe('run dividers', () => {
   it('names the run and its date, with a fallback for unknown runs', () => {
     expect(runDividerLabel(h.runs[1], msgs[0]!.ts)).toMatch(/^Full assessment, .+/);
     expect(runDividerLabel(undefined, msgs[0]!.ts)).toMatch(/^Earlier run, .+/);
+  });
+});
+
+describe('run selection', () => {
+  const failed: Run = {
+    id: 'run-x', sessionId: 'ses-1', name: 'Broken', status: 'failed', phase: 'Recon',
+    startedAt: '2026-12-01T12:00:00Z', elapsedSec: 0, tokens: 0, costUsd: 0, model: 'm',
+    failureReason: 'execution backend unavailable: docker is down',
+  };
+  const scrollTo = vi.fn();
+  let origRect = Element.prototype.getBoundingClientRect;
+  let origScrollTo = Element.prototype.scrollTo;
+
+  beforeEach(() => {
+    origRect = Element.prototype.getBoundingClientRect;
+    origScrollTo = Element.prototype.scrollTo;
+    scrollTo.mockClear();
+    Element.prototype.scrollTo = scrollTo as unknown as typeof Element.prototype.scrollTo;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const top = this.hasAttribute('data-run-divider') ? 300 : 100;
+      return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) };
+    };
+    Object.defineProperty(HTMLElement.prototype, 'scrollHeight', { configurable: true, get: () => 999 });
+  });
+
+  afterEach(() => {
+    Element.prototype.getBoundingClientRect = origRect;
+    Element.prototype.scrollTo = origScrollTo;
+    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    h.ui.activeRunId = 'run-2';
+    const i = h.runs.findIndex((r) => r.id === 'run-x');
+    if (i >= 0) h.runs.splice(i, 1);
+  });
+
+  const placements = () => scrollTo.mock.calls.map((c) => c[0]).filter((o) => o?.behavior === 'auto');
+
+  it('lands the newest run at the bottom', async () => {
+    renderPanel();
+    await screen.findByText(/^Retest, /);
+    await waitFor(() => expect(placements()).toEqual([{ top: 999, behavior: 'auto' }]));
+    expect(document.querySelector('[data-run-divider="run-2"]')).toHaveClass('text-text');
+    expect(document.querySelector('[data-run-divider="run-1"]')).toHaveClass('text-faint');
+  });
+
+  it('scrolls an older selected run to its divider and marks it', async () => {
+    h.ui.activeRunId = 'run-1';
+    renderPanel();
+    await screen.findByText(/^Full assessment, /);
+    await waitFor(() => expect(placements()).toEqual([{ top: 184, behavior: 'auto' }]));
+    expect(document.querySelector('[data-run-divider="run-1"]')).toHaveClass('text-text');
+    expect(document.querySelector('[data-run-divider="run-2"]')).toHaveClass('text-faint');
+  });
+
+  it('scrolls only when the selection changes', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ChatPanel />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    await screen.findByText(/^Retest, /);
+    await waitFor(() => expect(placements()).toHaveLength(1));
+    h.ui.activeRunId = 'run-1';
+    view.rerender(tree());
+    await waitFor(() => expect(placements()).toEqual([{ top: 999, behavior: 'auto' }, { top: 184, behavior: 'auto' }]));
+    view.rerender(tree());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(placements()).toHaveLength(2);
+  });
+
+  it('shows a failed run without messages as a divider and its reason', async () => {
+    h.runs.push(failed);
+    h.ui.activeRunId = 'run-x';
+    renderPanel();
+    expect(await screen.findByText('Execution backend unavailable: docker is down')).toBeInTheDocument();
+    expect(document.querySelector('[data-run-divider="run-x"]')).toHaveTextContent(/^Broken, /);
+    await waitFor(() => expect(placements()).toEqual([{ top: 184, behavior: 'auto' }]));
   });
 });
 
