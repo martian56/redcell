@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { SEVERITIES, sevVar } from '@/lib/format';
 import { Pill } from '@/components/ui/primitives';
-import type { ProxyHealth, ServerStatus, Session } from '@redcell/api-client';
+import type { ProxyHealth, ServerStatus, Session, VpnHealth } from '@redcell/api-client';
 
 export function Section({
   title,
@@ -81,6 +81,14 @@ export function proxyTone(status: ProxyHealth): string {
   return status === 'healthy'
     ? 'var(--color-live)'
     : status === 'dead'
+      ? 'var(--color-crit)'
+      : 'var(--color-faint)';
+}
+
+export function vpnTone(status: VpnHealth): string {
+  return status === 'connected'
+    ? 'var(--color-live)'
+    : status === 'failed'
       ? 'var(--color-crit)'
       : 'var(--color-faint)';
 }

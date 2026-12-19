@@ -13,6 +13,7 @@ export const NAV_ICONS = {
   sessions: <Icon name="sessions" />,
   servers: <Icon name="servers" />,
   proxies: <Icon name="proxies" />,
+  vpn: <Icon name="vpn" />,
   settings: <Icon name="settings" />,
   findings: <Icon name="findings" />,
   reports: <Icon name="reports" />,
@@ -36,6 +37,7 @@ export const DRAWER_NAV: NavItem[] = [PLAYBOOKS_NAV];
 export const SECONDARY_NAV: NavItem[] = [
   { to: '/servers', label: 'Servers', icon: NAV_ICONS.servers },
   { to: '/proxies', label: 'Proxies', icon: NAV_ICONS.proxies },
+  { to: '/vpn', label: 'VPN', icon: NAV_ICONS.vpn },
   { to: '/settings', label: 'Settings', icon: NAV_ICONS.settings },
 ];
 

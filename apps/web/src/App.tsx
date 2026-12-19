@@ -18,6 +18,8 @@ const ServersPage = lazy(() => import('@/app/pages/ServersPage').then((m) => ({ 
 const ServerDetailPage = lazy(() => import('@/app/pages/ServerDetailPage').then((m) => ({ default: m.ServerDetailPage })));
 const ProxiesPage = lazy(() => import('@/app/pages/ProxiesPage').then((m) => ({ default: m.ProxiesPage })));
 const ProxyDetailPage = lazy(() => import('@/app/pages/ProxyDetailPage').then((m) => ({ default: m.ProxyDetailPage })));
+const VpnPage = lazy(() => import('@/app/pages/VpnPage').then((m) => ({ default: m.VpnPage })));
+const VpnDetailPage = lazy(() => import('@/app/pages/VpnDetailPage').then((m) => ({ default: m.VpnDetailPage })));
 const SettingsPage = lazy(() => import('@/app/pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 const NotificationsPage = lazy(() => import('@/app/pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage })));
 const PlaybooksPage = lazy(() => import('@/app/pages/PlaybooksPage').then((m) => ({ default: m.PlaybooksPage })));
@@ -53,6 +55,8 @@ export function App() {
             <Route path="/servers/:id" element={<ServerDetailPage />} />
             <Route path="/proxies" element={<ProxiesPage />} />
             <Route path="/proxies/:id" element={<ProxyDetailPage />} />
+            <Route path="/vpn" element={<VpnPage />} />
+            <Route path="/vpn/:id" element={<VpnDetailPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/knowledge" element={<KnowledgePage />} />
             <Route path="/playbooks" element={<PlaybooksPage />} />

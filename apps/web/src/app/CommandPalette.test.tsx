@@ -7,6 +7,9 @@ vi.mock('@/features/hooks', () => ({
   useSessions: () => ({ data: [{ id: 'ses-42', name: 'Acme External', client: 'Acme Corp', targets: ['acme.com'] }] }),
   useServers: () => ({ data: [{ id: 'srv-1', name: 'kali-eu', host: '10.0.0.5' }] }),
   useProxies: () => ({ data: [{ id: 'px-1', label: 'burp', url: 'http://127.0.0.1:8080' }] }),
+  useVpnProfiles: () => ({
+    data: [{ id: 'vpn-1', name: 'HTB EU', kind: 'openvpn', summary: { remoteHost: 'edge.hackthebox.eu' } }],
+  }),
 }));
 
 import { CommandPalette } from './CommandPalette';
