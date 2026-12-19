@@ -28,7 +28,9 @@ describe('Helper models settings', () => {
     renderCard();
     const voice = (await screen.findByText('Voice and audio')).closest('[data-helper]') as HTMLElement;
     await waitFor(() => expect(within(voice).getByText('Automatic (gpt-4o-mini-transcribe)')).toBeInTheDocument());
-    expect(within(voice).getByText('Automatic uses gpt-4o-mini-transcribe.')).toBeInTheDocument();
+    expect(
+      within(voice).getByText('Automatic: gpt-4o-mini-transcribe, the cheapest capable model on OpenAI.'),
+    ).toBeInTheDocument();
     expect(document.querySelector('[data-helper="draw"]')).toBeNull();
   });
 

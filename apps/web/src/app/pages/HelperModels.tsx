@@ -18,7 +18,7 @@ export function helperNote(status: HelperStatus | undefined, chosen: boolean): s
   if (!status) return '';
   if (chosen || status.mainUnknown || !status.available) return status.reason;
   if (status.native) return `${status.effective?.model} handles this itself, so no helper is needed.`;
-  return `Automatic uses ${status.effective?.model}.`;
+  return status.reason;
 }
 
 export function HelperModels({

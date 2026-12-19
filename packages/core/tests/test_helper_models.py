@@ -129,3 +129,25 @@ def test_forcing_main_model_sends_it_natively():
     r = hm.resolve_helper("see_image", main=("custom", "my-model"), providers=PROVIDERS, keyed={"openai"},
                           choice={"main": True})
     assert r.native and r.source == "explicit" and (r.provider, r.model) == ("custom", "my-model")
+
+
+def test_the_default_model_is_preferred_over_the_cheapest():
+    r = hm.resolve_helper("see_image", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=OPENROUTER,
+                          keyed={"openrouter"}, default=("openrouter", "google/gemini-3.1-flash-lite"))
+    assert r.model == "google/gemini-3.1-flash-lite" and r.reason.endswith("your default model.")
+
+
+def test_the_default_model_is_skipped_when_it_cannot_help():
+    r = hm.resolve_helper("see_image", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=OPENROUTER,
+                          keyed={"openrouter"}, default=("deepseek", "deepseek-v4-pro"))
+    assert r.model == "meta/muse-ember"
+    assert r.reason.endswith("the cheapest capable model on OpenRouter.")
+    no_key = hm.resolve_helper("see_image", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=OPENROUTER,
+                               keyed={"openrouter"}, default=("anthropic", "claude-opus-5-5"))
+    assert no_key.model == "meta/muse-ember"
+
+
+def test_the_run_model_is_not_its_own_helper():
+    r = hm.resolve_helper("see_image", main=("deepseek", "deepseek-v4-pro"), providers=PROVIDERS,
+                          keyed={"deepseek", "openai"}, default=("deepseek", "deepseek-v4-pro"))
+    assert r.provider == "openai"

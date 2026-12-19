@@ -357,7 +357,7 @@ export function createMockClient(): ApiClient {
       }
       const best = options[0];
       if (best) {
-        return { ...base, effective: { provider: best.provider, model: best.model }, native: false, available: true, reason: `Automatic: ${best.model}.`, enableWith: [] };
+        return { ...base, effective: { provider: best.provider, model: best.model }, native: false, available: true, reason: `Automatic: ${best.model}, the cheapest capable model on ${providerLabel(best.provider)}.`, enableWith: [] };
       }
       const enableWith = [...new Set(HELPER_MODELS[task].map((m) => providerLabel(m.provider)))];
       return {

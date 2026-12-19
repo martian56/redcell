@@ -29,7 +29,10 @@ For each task REDCELL picks, in order:
 
 1. The model you chose in **Settings > Providers & keys > Helper models**, when its provider has a key, or **Main model** to always send that content to the run's own model.
 2. The run's own model, when it handles that content itself. Nothing extra is called; the image, PDF or video goes to it directly.
-3. Automatic: a catalog model that can do it, from a provider you have a key for. The main model's provider comes first, then the cheapest by the catalog prices.
+3. Your default model from Settings, when it can do it, has a key and is not the run's own model.
+4. Otherwise a catalog model that can do it, from a provider you have a key for: the main model's provider first, then the cheapest by the catalog prices.
+
+The reason shown in Settings names the rule that picked the model ("your default model" or "the cheapest capable model on OpenRouter").
 
 When nothing can do a task, the chat says so and names the providers whose key would enable it. The voice message button is turned off, with that reason in its tooltip, when no model can transcribe audio. `GET /api/v1/capabilities/helpers` (optionally `?runId=` or `?provider=&model=`) returns the choice, the effective model and the reason for every task.
 

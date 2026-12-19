@@ -123,7 +123,7 @@ def _enable_with(task: str, providers: list[ProviderInfo], keyed: set[str]) -> t
 
 
 def resolve_helper(task: str, *, main: tuple[str, str], providers: list[ProviderInfo], keyed: set[str],
-                   choice: dict | None = None) -> Resolution:
+                   choice: dict | None = None, default: tuple[str, str] | None = None) -> Resolution:
     main_provider, main_model = main
     note = ""
     main_caps = model_caps.caps(main_provider, main_model)
@@ -144,11 +144,18 @@ def resolve_helper(task: str, *, main: tuple[str, str], providers: list[Provider
     if _INPUT.get(task) and can_do(main_caps, task):
         return Resolution(task, main_provider, main_model, kind="chat", native=True, source="native",
                           reason=f"{note}{main_model} handles this itself.")
+    if default and tuple(default) != tuple(main) and default[0] in keyed:
+        default_caps = model_caps.caps(*default)
+        if can_do(default_caps, task):
+            return Resolution(task, default[0], default[1], kind=default_caps.kind, source="automatic",
+                              reason=f"{note}Automatic: {default[1]}, your default model.", main_unknown=unknown)
     ranked = rank(task, candidates(task, usable(providers, keyed)), main_provider)
     if ranked:
         best = ranked[0]
+        where = next((p.label for p in providers if p.id == best.provider), best.provider)
         return Resolution(task, best.provider, best.model, kind=best.kind, source="automatic",
-                          reason=f"{note}Automatic: {best.model}.", main_unknown=unknown)
+                          reason=f"{note}Automatic: {best.model}, the cheapest capable model on {where}.",
+                          main_unknown=unknown)
     enable = _enable_with(task, providers, keyed)
     hint = f" A key for {_join(enable)} would enable it." if enable else ""
     return Resolution(task, source="none", enable_with=enable, main_unknown=unknown,
@@ -178,12 +185,14 @@ async def context(s) -> tuple[list[ProviderInfo], set[str], dict, tuple[str, str
 
 async def resolve(s, task: str, main: tuple[str, str] | None = None) -> Resolution:
     providers, keyed, choices, default = await context(s)
-    return resolve_helper(task, main=main or default, providers=providers, keyed=keyed, choice=choices.get(task))
+    return resolve_helper(task, main=main or default, providers=providers, keyed=keyed, choice=choices.get(task),
+                          default=default)
 
 
 async def resolve_all(s, main: tuple[str, str] | None = None) -> tuple[dict[str, Resolution], list[ProviderInfo],
                                                                        set[str], dict]:
     providers, keyed, choices, default = await context(s)
-    out = {t: resolve_helper(t, main=main or default, providers=providers, keyed=keyed, choice=choices.get(t))
+    out = {t: resolve_helper(t, main=main or default, providers=providers, keyed=keyed, choice=choices.get(t),
+                             default=default)
            for t in TASKS}
     return out, providers, keyed, choices
