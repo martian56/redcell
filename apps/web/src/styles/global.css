@@ -157,6 +157,17 @@
   background: transparent;
   z-index: 1;
 }
+.mosaic.is-maxed .mosaic-tile {
+  visibility: hidden;
+}
+.mosaic.is-maxed .mosaic-tile:has(.mosaic-window.tile-max) {
+  visibility: visible;
+  inset: 0 !important;
+  z-index: 2;
+}
+.mosaic.is-maxed .mosaic-split {
+  display: none;
+}
 /* One crisp divider centered on the boundary; turns accent on hover/drag.
    (Filling the whole handle red left the line's shadow bisecting it, which
    read as two red lines.) */

@@ -16,10 +16,7 @@ const th =
 const chip = 'rounded bg-elev px-1.5 py-0.5 text-[10px] text-muted';
 
 function revealFindings() {
-  const ws = useWorkspace.getState();
-  const holder = Object.entries(ws.tiles).find(([, t]) => t.panels.includes('findings'));
-  if (!holder) ws.showPanel('findings');
-  else if (holder[1].active !== 'findings') ws.setActive(holder[0], 'findings');
+  useWorkspace.getState().revealPanel('findings');
 }
 
 function Row({ label, children }: { label: string; children: ReactNode }) {

@@ -89,7 +89,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   return (
     <div className="overlay on" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal palette" role="dialog" aria-label="Command palette">
+      <div className="modal palette" role="dialog" aria-modal="true" aria-label="Command palette">
         <div className="palette-in">
           <Icon name="search" />
           <input

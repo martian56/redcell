@@ -40,7 +40,12 @@ function RunDetails({ summary, rows }: { summary: string; rows: [string, string]
         {summary}
         <Icon name="chevronDown" className="caret" />
       </button>
-      <div className="menu right" style={{ display: open ? 'block' : 'none', width: 250, padding: '8px 12px' }}>
+      <div
+        className="menu right"
+        role="dialog"
+        aria-label="Run details"
+        style={{ display: open ? 'block' : 'none', width: 250, padding: '8px 12px' }}
+      >
         <dl className="m-0 flex flex-col gap-1.5 text-[12.5px]">
           {rows.map(([k, v]) => (
             <div key={k} className="flex items-baseline justify-between gap-4">

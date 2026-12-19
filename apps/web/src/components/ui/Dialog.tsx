@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { Icon } from './Icon';
 
 export function Dialog({
@@ -16,6 +16,7 @@ export function Dialog({
   footer?: ReactNode;
   width?: number;
 }) {
+  const titleId = useId();
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -32,12 +33,15 @@ export function Dialog({
       onMouseDown={onClose}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
         className="rc-modal-panel w-full overflow-hidden rounded-[var(--radius)] border border-border2 bg-panel shadow-[var(--shadow)]"
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-          <h2 className="text-sm font-bold">{title}</h2>
+          <h2 id={titleId} className="text-sm font-bold">{title}</h2>
           <button type="button" className="ml-auto text-faint hover:text-text" onClick={onClose} aria-label="Close">
             <Icon name="close" size={16} />
           </button>

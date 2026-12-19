@@ -78,6 +78,8 @@ export function Dropdown<T extends string>({
     <div ref={ref} className={cn('relative', block && 'w-full')}>
       <button
         type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className={cn('flex items-center', block && 'w-full')}
       >
