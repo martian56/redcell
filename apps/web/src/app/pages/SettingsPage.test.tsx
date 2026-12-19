@@ -1,0 +1,89 @@
+import { describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+
+const h = vi.hoisted(() => {
+  const settings = {
+    llm: { provider: 'openai', model: 'gpt', reasoningEffort: 'medium' },
+    execution: { dockerImage: 'kali', mobileDockerImage: 'mobile' },
+    scope: { allowPrivateTargets: false, requestsPerSecond: 5 },
+    report: { companyName: '', classification: '', contact: '' },
+    notifications: { runFinished: true, runFailed: true, criticalFindings: true, reportReady: true, infra: true },
+  };
+  const mutation = { mutateAsync: async () => undefined, isPending: false };
+  return { settings, mutation };
+});
+
+vi.mock('@/features/hooks', () => ({
+  useSettings: () => ({ data: h.settings }),
+  useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'] }] }),
+  useProviderKeys: () => ({ data: [] }),
+  useCapabilities: () => ({ data: undefined }),
+  useNgrokStatus: () => ({ data: { configured: false } }),
+  useSaveSettings: () => h.mutation,
+  useSetProviderKey: () => h.mutation,
+  useRemoveProviderKey: () => h.mutation,
+  useSetNgrokToken: () => h.mutation,
+  useClearNgrokToken: () => h.mutation,
+}));
+
+import { SettingsPage } from './SettingsPage';
+
+let goBack: () => void = () => {};
+
+function Where() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  goBack = () => navigate(-1);
+  return <div data-testid="where">{location.pathname + location.search}</div>;
+}
+
+function renderPage(url = '/settings') {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <SettingsPage />
+      <Where />
+    </MemoryRouter>,
+  );
+}
+
+const tab = (name: string) => screen.getByRole('button', { name });
+const where = () => screen.getByTestId('where').textContent;
+
+describe('SettingsPage tabs', () => {
+  it('opens Providers when the URL names no tab or an unknown one', () => {
+    const { unmount } = renderPage();
+    expect(tab('Providers & keys')).toHaveClass('on');
+    expect(screen.getByRole('heading', { name: 'Default model' })).toBeInTheDocument();
+    unmount();
+    renderPage('/settings?tab=nonsense');
+    expect(tab('Providers & keys')).toHaveClass('on');
+  });
+
+  it('opens the tab named in the URL', () => {
+    renderPage('/settings?tab=execution');
+    expect(tab('Execution')).toHaveClass('on');
+    expect(tab('Providers & keys')).not.toHaveClass('on');
+    expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
+  });
+
+  it('writes the tab into the URL on click and leaves the default out', () => {
+    renderPage();
+    fireEvent.click(tab('Scope guardrails'));
+    expect(where()).toBe('/settings?tab=scope');
+    expect(screen.getByRole('heading', { name: 'Scope guardrails' })).toBeInTheDocument();
+    fireEvent.click(tab('Providers & keys'));
+    expect(where()).toBe('/settings');
+  });
+
+  it('returns to the previous tab with Back', () => {
+    renderPage('/settings?tab=notifications');
+    fireEvent.click(tab('Integrations'));
+    expect(where()).toBe('/settings?tab=integrations');
+    expect(tab('Integrations')).toHaveClass('on');
+    act(() => goBack());
+    expect(where()).toBe('/settings?tab=notifications');
+    expect(tab('Notifications')).toHaveClass('on');
+    expect(screen.getByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+  });
+});
