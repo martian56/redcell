@@ -11,6 +11,7 @@ Prices (USD per 1M input and output tokens) are written next to the model lists.
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import re
 import sys
@@ -18,9 +19,17 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-_DATA = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core" / "data"
+_CORE = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core"
+_DATA = _CORE / "data"
 CATALOG = _DATA / "provider_models.json"
 PRICES = _DATA / "provider_prices.json"
+CAPABILITIES = _DATA / "model_capabilities.json"
+
+_spec = importlib.util.spec_from_file_location("model_caps", _CORE / "model_caps.py")
+assert _spec and _spec.loader
+model_caps = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("model_caps", model_caps)
+_spec.loader.exec_module(model_caps)
 
 SOURCES = {
     "openai": "openai",
@@ -130,11 +139,43 @@ def prices(payload: dict, catalog: dict, old: dict) -> dict:
     return out
 
 
+def capabilities(payload: dict, catalog: dict, old: dict) -> dict:
+    """Normalised modalities per provider model: from models.dev, else the entry already on file,
+    else the family rules."""
+    out: dict[str, dict[str, dict]] = {}
+    for provider, ids in catalog.items():
+        models = (payload.get(SOURCES[provider]) or {}).get("models") or {}
+        before = old.get(provider) or {}
+        table: dict[str, dict] = {}
+        for mid in ids:
+            entry = model_caps.from_models_dev(models.get(mid) or {})
+            table[mid] = entry or before.get(mid) or model_caps.family(mid) or {"input": ["text"], "output": ["text"]}
+        out[provider] = dict(sorted(table.items()))
+    return out
+
+
+def write_capabilities(tables: dict) -> None:
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    current.update(tables)
+    CAPABILITIES.write_text(model_caps.dump(current), encoding="utf-8")
+
+
+def offline() -> int:
+    """Rebuild the capability entries for the models already in the catalog without a fetch."""
+    catalog = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else {}
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(model_caps.backfill(catalog, current))
+    print(f"capabilities: {sum(len(v) for v in catalog.values())} provider models (offline)")
+    return 0
+
+
 def serialize(catalog: dict) -> str:
     return json.dumps(catalog, indent=2, ensure_ascii=False) + "\n"
 
 
 def main() -> int:
+    if "--offline" in sys.argv[1:]:
+        return offline()
     try:
         payload = fetch()
     except (urllib.error.URLError, ValueError, json.JSONDecodeError) as exc:
@@ -150,6 +191,8 @@ def main() -> int:
     CATALOG.write_text(serialize(new), encoding="utf-8")
     old_prices = json.loads(PRICES.read_text(encoding="utf-8")) if PRICES.exists() else {}
     PRICES.write_text(serialize(prices(payload, new, old_prices)), encoding="utf-8")
+    old_caps = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(capabilities(payload, new, old_caps))
 
     for provider, models in new.items():
         before = old.get(provider) or []

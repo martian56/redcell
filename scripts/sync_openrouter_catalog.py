@@ -11,6 +11,7 @@ catalog changed; a non-zero exit means the fetch or parse failed.
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import re
 import sys
@@ -18,7 +19,16 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CATALOG = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core" / "data" / "openrouter_models.json"
+_CORE = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core"
+CATALOG = _CORE / "data" / "openrouter_models.json"
+CAPABILITIES = _CORE / "data" / "model_capabilities.json"
+PROVIDER = "openrouter"
+
+_spec = importlib.util.spec_from_file_location("model_caps", _CORE / "model_caps.py")
+assert _spec and _spec.loader
+model_caps = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("model_caps", model_caps)
+_spec.loader.exec_module(model_caps)
 
 MODELS_URL = "https://openrouter.ai/api/v1/models"
 
@@ -116,7 +126,35 @@ def serialize(models: list[str]) -> str:
     return json.dumps(sorted(set(models)), indent=2, ensure_ascii=False) + "\n"
 
 
+def capabilities(live: list[dict], kept: list[str], old: dict) -> dict:
+    """Normalised modalities for the kept models: from OpenRouter's architecture fields, else the
+    entry already on file, else the family rules."""
+    by_id = {m["id"]: m for m in live}
+    table: dict[str, dict] = {}
+    for mid in kept:
+        entry = model_caps.from_openrouter(by_id.get(mid) or {})
+        table[mid] = entry or (old.get(mid) or model_caps.family(mid) or {"input": ["text"], "output": ["text"]})
+    return dict(sorted(table.items()))
+
+
+def write_capabilities(table: dict) -> None:
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    current[PROVIDER] = table
+    CAPABILITIES.write_text(model_caps.dump(current), encoding="utf-8")
+
+
+def offline() -> int:
+    """Rebuild the capability entries for the models already in the catalog without a fetch."""
+    kept = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else []
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(model_caps.backfill({PROVIDER: kept}, current)[PROVIDER])
+    print(f"capabilities: {len(kept)} openrouter models (offline)")
+    return 0
+
+
 def main() -> int:
+    if "--offline" in sys.argv[1:]:
+        return offline()
     try:
         live = fetch_models()
     except (urllib.error.URLError, ValueError, KeyError, json.JSONDecodeError) as exc:
@@ -134,6 +172,8 @@ def main() -> int:
     removed = [m for m in old if m not in kept]
 
     CATALOG.write_text(serialize(kept), encoding="utf-8")
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(capabilities(live, kept, current.get(PROVIDER) or {}))
 
     print(f"catalog: {len(kept)} models ({len(added)} added, {len(removed)} removed)")
     for m in added:
