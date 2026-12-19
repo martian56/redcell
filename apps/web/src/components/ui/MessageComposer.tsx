@@ -64,7 +64,7 @@ export function MessageComposer({
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={(e) => {
             onKeyDown?.(e);
-            if (e.defaultPrevented) return;
+            if (e.defaultPrevented || e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit(); }
           }}
           rows={1}
