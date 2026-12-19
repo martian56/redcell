@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Run, RunStatus } from '@redcell/api-client';
-import { useRuns, useSetActiveRun } from '@/features/hooks';
-import { useUI } from '@/store/ui';
+import { useIsMutating } from '@tanstack/react-query';
+import { SET_ACTIVE_RUN_KEY, useRuns } from '@/features/hooks';
 import { Icon } from '@/components/ui/Icon';
-import { toast } from '@/components/ui/toast';
 import { shortDate } from '@/lib/format';
-import { runConflictMessage } from '@/lib/errors';
+import { useOpenRun } from './useConsoleRun';
 
 const STATUS_WORDS: Record<RunStatus, string> = {
   running: 'Live',
@@ -41,8 +40,8 @@ function RunMeta({ run }: { run: Run }) {
 export function RunSwitcher({ sessionId, currentRunId }: { sessionId: string | null; currentRunId: string | null }) {
   const { data: allRuns } = useRuns(sessionId);
   const runs = allRuns?.filter((r) => r.kind !== 'planning');
-  const setActive = useSetActiveRun();
-  const setUiRun = useUI((s) => s.setActiveRun);
+  const switching = useIsMutating({ mutationKey: SET_ACTIVE_RUN_KEY }) > 0;
+  const openRun = useOpenRun();
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -76,14 +75,8 @@ export function RunSwitcher({ sessionId, currentRunId }: { sessionId: string | n
 
   const choose = (run: Run) => {
     close();
-    if (run.id === currentRunId || setActive.isPending) return;
-    setActive.mutate(
-      { sessionId, runId: run.id },
-      {
-        onSuccess: () => setUiRun(run.id),
-        onError: (err) => toast(runConflictMessage(err) ?? 'Could not switch to that run', 'error'),
-      },
-    );
+    if (run.id === currentRunId || switching) return;
+    openRun(sessionId, run.id);
   };
 
   const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -119,7 +112,7 @@ export function RunSwitcher({ sessionId, currentRunId }: { sessionId: string | n
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Run: ${current?.name ?? 'select a run'}`}
-        disabled={setActive.isPending}
+        disabled={switching}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {

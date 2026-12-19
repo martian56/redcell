@@ -33,7 +33,8 @@ function run(id: string, name: string, sessionId: string, sessionName: string, s
 }
 
 function Where() {
-  return <div data-testid="where">{useLocation().pathname}</div>;
+  const location = useLocation();
+  return <div data-testid="where">{location.pathname + location.search}</div>;
 }
 
 function renderRuns(consoleSessionId: string | null = null) {
@@ -112,21 +113,31 @@ describe('RecentRuns', () => {
     expect(screen.getAllByRole('button').filter((b) => b.classList.contains('on'))).toHaveLength(0);
   });
 
-  it('opens the session and selects the clicked run', async () => {
+  it('opens the clicked run through the URL so the console can show it', async () => {
     renderRuns();
     fireEvent.click(await screen.findByRole('button', { name: /^Portal recon/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-b');
-    await waitFor(() => expect(h.setActiveRun).toHaveBeenCalledWith('ses-b', 'run-done'));
-    await waitFor(() => expect(useUI.getState().activeRunId).toBe('run-done'));
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-b?run=run-done');
+    fireEvent.click(screen.getByRole('button', { name: /^Internal sweep/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a?run=run-bad');
+    expect(h.setActiveRun).not.toHaveBeenCalled();
   });
 
-  it('opens the session without switching when the run is already selected there', async () => {
-    renderRuns();
-    await waitFor(() => expect(h.api.sessions.list).toHaveBeenCalled());
-    await new Promise((r) => setTimeout(r, 0));
-    fireEvent.click(await screen.findByRole('button', { name: /^Full web assessment/ }));
-    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a');
-    expect(h.setActiveRun).not.toHaveBeenCalled();
+  it('keeps the other console parameters when the run is in the session on screen', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/sessions/ses-a?run=run-live&tab=findings']}>
+          <RecentRuns consoleSessionId="ses-a" />
+          <Routes>
+            <Route path="*" element={<Where />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /^Smoke/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a?run=run-stop&tab=findings'),
+    );
   });
 
   it('renders nothing when there are no runs', async () => {

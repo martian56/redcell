@@ -7,6 +7,7 @@ import { useRun } from '@/features/hooks';
 import { notifyToast } from '@/components/ui/toast';
 import { browserNotify, requestNotifyPermission } from '@/lib/notify';
 import type { ChatMessage, EventMsg, Notification } from '@redcell/api-client';
+import { runPath, sessionPath } from './useConsoleRun';
 
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
@@ -25,7 +26,7 @@ export function LiveNotifier() {
   const lastStatus = useRef<string | null>(null);
 
   const focusSession = () => {
-    if (sessionId) navigate(`/sessions/${sessionId}`);
+    if (sessionId) navigate(runId ? runPath(sessionId, runId) : sessionPath(sessionId));
   };
 
   const qc = useQueryClient();
