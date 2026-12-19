@@ -5,6 +5,8 @@ import { useApi } from '@/lib/api';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/primitives';
+import { useModelFacts } from '@/features/hooks';
+import { modelMetaText } from '@/lib/modelMeta';
 
 const RASTER = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
@@ -211,6 +213,8 @@ export function Lightbox({ att, onClose }: { att: ChatAttachment | null; onClose
 
 function HelperReading({ att }: { att: ChatAttachment }) {
   const [open, setOpen] = useState(false);
+  const [byProvider, ...rest] = (att.derivedBy ?? '').split('/');
+  const facts = useModelFacts(byProvider, rest.join('/'));
   if (!att.derivedText) return null;
   const by = att.derivedBy?.split('/').pop() ?? 'a helper model';
   return (
@@ -218,6 +222,7 @@ function HelperReading({ att }: { att: ChatAttachment }) {
       <button
         type="button"
         aria-expanded={open}
+        data-tip={facts ? `${att.derivedBy}: ${modelMetaText(facts)}` : undefined}
         className="text-[11px] text-faint transition-colors hover:text-text"
         onClick={() => setOpen((o) => !o)}
       >

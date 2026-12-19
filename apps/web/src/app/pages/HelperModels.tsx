@@ -2,6 +2,8 @@ import type { AvailableModel, HelperStatus, HelperTask, Settings } from '@redcel
 import { useHelpers } from '@/features/hooks';
 import { Combobox } from '@/components/ui/Combobox';
 import { SelectTrigger } from '@/components/ui/fields';
+import { ModelFactsLine } from '@/features/ModelFacts';
+import { modelMetaText } from '@/lib/modelMeta';
 
 export const HELPER_ROWS: { task: HelperTask; label: string; desc: string }[] = [
   { task: 'see_image', label: 'Images', desc: 'Reads screenshots and pictures when the main model cannot.' },
@@ -71,6 +73,13 @@ export function HelperModels({
                     {helperNote(status, !!choice)}
                   </div>
                 ) : null}
+                {status?.effective ? (
+                  <ModelFactsLine
+                    provider={status.effective.provider}
+                    model={status.effective.model}
+                    className="mt-0.5 block"
+                  />
+                ) : null}
               </div>
               <div className="w-full md:w-72">
                 <Combobox
@@ -80,6 +89,8 @@ export function HelperModels({
                   getKey={(m) => `${m.provider}:${m.model}`}
                   getLabel={(m) => (m.model ? m.model : m === MAIN ? 'Main model' : 'Automatic')}
                   getSublabel={(m) => m.providerLabel}
+                  getMeta={(m) => (m.model ? modelMetaText(m) : '')}
+                  minWidth={320}
                   placeholder="Search models…"
                   onSelect={(m) => {
                     const next = { ...current };

@@ -367,6 +367,17 @@ export function useAvailableModels() {
   return useQuery({ queryKey: ['available-models'], queryFn: () => api.settings.availableModels() });
 }
 
+export function useModelCatalog() {
+  const api = useApi();
+  return useQuery({ queryKey: ['model-catalog'], queryFn: () => api.settings.modelCatalog(), staleTime: 300_000 });
+}
+
+export function useModelFacts(provider: string | null | undefined, model: string | null | undefined) {
+  const { data } = useModelCatalog();
+  if (!model || !data) return undefined;
+  return data.find((m) => m.model === model && (!provider || m.provider === provider)) ?? data.find((m) => m.model === model);
+}
+
 export function useHelpers(runId?: string | null) {
   const api = useApi();
   return useQuery({

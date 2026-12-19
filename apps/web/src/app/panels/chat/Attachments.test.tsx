@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { fireEvent, render as baseRender, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ChatAttachment } from '@redcell/api-client';
 import MarkdownBody from '@/components/ui/MarkdownBody';
 
 vi.mock('@/lib/api', () => ({
   useApi: () => ({
+    settings: { modelCatalog: async () => [] },
     files: {
       downloadUrl: (id: string) => `/files/${id}`,
       viewUrl: (id: string) => `/files/${id}/view`,
@@ -14,6 +17,11 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import { Lightbox, MessageAttachments, fromFile, referencedIds, showsInline } from './Attachments';
+
+function render(ui: ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return baseRender(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
 
 const shot: ChatAttachment = {
   fileId: 'f-shot', filename: 'login.png', contentType: 'image/png', size: 2048, kind: 'image', inline: true,
