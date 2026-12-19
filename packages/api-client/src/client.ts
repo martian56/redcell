@@ -53,6 +53,10 @@ import type {
   SetupStatus,
   UpdateKnowledgeInput,
   UpdateProxyInput,
+  CreateVpnProfileInput,
+  UpdateVpnProfileInput,
+  VpnProfile,
+  VpnTestResult,
   UpdateServerInput,
   Settings,
   Shell,
@@ -77,6 +81,7 @@ export interface CreateSessionInput {
   brief?: string;
   serverId?: ID;
   proxyId?: ID;
+  vpnProfileId?: ID;
   provider?: string;
   model?: string;
   noiseProfile?: NoiseProfile;
@@ -99,6 +104,10 @@ export interface UpdateSessionInput {
   status?: 'active' | 'archived';
   noiseProfile?: NoiseProfile;
   interceptionMode?: InterceptionMode;
+  /** null clears the proxy. Setting a proxy and a VPN together is rejected. */
+  proxyId?: ID | null;
+  /** null clears the VPN. */
+  vpnProfileId?: ID | null;
 }
 
 export interface CreateRunInput {
@@ -252,6 +261,15 @@ export interface ApiClient {
     update(id: string, input: UpdateProxyInput): Promise<Proxy>;
     test(id: string): Promise<ProxyTestResult>;
     remove(id: string): Promise<void>;
+  };
+  vpn: {
+    list(params?: ListQuery): Promise<VpnProfile[]>;
+    get(id: string): Promise<VpnProfile>;
+    create(input: CreateVpnProfileInput): Promise<VpnProfile>;
+    update(id: string, input: UpdateVpnProfileInput): Promise<VpnProfile>;
+    test(id: string, serverId?: string): Promise<VpnTestResult>;
+    remove(id: string): Promise<void>;
+    reconnect(sessionId: string): Promise<Session>;
   };
   chat: {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;

@@ -186,6 +186,15 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       test: (id) => req(`/proxies/${id}/test`, { method: 'POST' }),
       remove: (id) => req(`/proxies/${id}`, { method: 'DELETE' }),
     },
+    vpn: {
+      list: (params) => req(`/vpn-profiles${qs(params)}`),
+      get: (id) => req(`/vpn-profiles/${id}`),
+      create: (input) => req('/vpn-profiles', json(input)),
+      update: (id, input) => req(`/vpn-profiles/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+      test: (id, serverId) => req(`/vpn-profiles/${id}/test`, json(serverId ? { serverId } : {})),
+      remove: (id) => req(`/vpn-profiles/${id}`, { method: 'DELETE' }),
+      reconnect: (sessionId) => req(`/sessions/${sessionId}/vpn/reconnect`, { method: 'POST' }),
+    },
     chat: {
       history: (runId, params) => req(`/runs/${runId}/chat${qs(params)}`),
       sessionHistory: (sessionId, params) => req(`/sessions/${sessionId}/chat${qs(params)}`),

@@ -133,3 +133,34 @@ describe('browser', () => {
     expect(client.browser.vncUrl('ses-1')).toContain('/ws/browser/');
   });
 });
+
+describe('vpn profiles', () => {
+  it('keeps a session to a proxy or a VPN, never both', async () => {
+    const base = { name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] };
+    await expect(client.sessions.create({ ...base, proxyId: 'px-1', vpnProfileId: 'vpn-1' })).rejects.toMatchObject({
+      status: 422,
+    });
+    const s = await client.sessions.create({ ...base, vpnProfileId: 'vpn-1' });
+    await expect(client.sessions.update(s.id, { proxyId: 'px-1' })).rejects.toMatchObject({ status: 422 });
+    const swapped = await client.sessions.update(s.id, { proxyId: 'px-1', vpnProfileId: null });
+    expect(swapped.proxyId).toBe('px-1');
+    expect(swapped.vpnProfileId).toBeUndefined();
+  });
+
+  it('refuses to delete a profile in use and counts its sessions', async () => {
+    await client.sessions.create({ name: 'S', client: 'C', scope: [], targets: [], vpnProfileId: 'vpn-2' });
+    expect((await client.vpn.get('vpn-2')).sessions).toBe(1);
+    await expect(client.vpn.remove('vpn-2')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('creates, tests and removes a profile', async () => {
+    const p = await client.vpn.create({ name: 'lab', config: 'client\nremote 10.0.0.1 1194\n<ca>\nx\n</ca>\n' });
+    expect(p.kind).toBe('openvpn');
+    expect(p.summary.hasInlineCerts).toBe(true);
+    const r = await client.vpn.test(p.id);
+    expect(r.ok).toBe(true);
+    expect((await client.vpn.get(p.id)).status).toBe('connected');
+    await client.vpn.remove(p.id);
+    await expect(client.vpn.get(p.id)).rejects.toThrow();
+  });
+});
