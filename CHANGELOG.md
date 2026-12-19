@@ -3,6 +3,19 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.19.0] - 2026-12-20
+
+- VPN profiles: upload an OpenVPN `.ovpn` or a WireGuard `.conf` and attach it to a session, for labs such as HackTheBox and TryHackMe. The tunnel runs inside the session's Kali container, reverse shells use the tunnel address, and a session uses a VPN or an egress proxy, never both. The Kali image is now 1.3.0 (#466)
+- A new session is planned in its own chat. The first message opens a draft session, the planner does light footprinting, proposes the settings as a card and waits for you to start the run. The old planner screen is gone, and session settings have their own panel (#467)
+- Images, files and voice in chat. The run's model stays in charge and hands content it cannot read to a helper model, set per content type in Settings or picked automatically. Agents can show screenshots and found files in the chat, and assistant messages can be read aloud (#468)
+- Model data for every provider now includes input and output types, context window and prices, shown wherever a model is listed or picked. Speech, transcription and image models from OpenRouter and the direct providers are synced too (#468)
+- A run with one stated objective, such as capturing a flag, ends when the objective is met and puts the result first in chat. Full assessments are unchanged (#472)
+- The planner no longer offers to start a run before the session has what it needs, and the settings card says what is missing (#472)
+- Recent runs in the sidebar replace Active runs: the latest runs across all sessions, live ones first, each opening its session on that run (#465)
+- Tabs, filters and selections live in the URL, so they survive a refresh and can be shared as links. An earlier run can be opened while another run is live (#469)
+- Terminal input stays in order when typing fast (#464)
+- Dependency and GitHub Actions updates (#459, #460, #461, #462, #463)
+
 ## [0.18.0] - 2026-12-19
 
 - Slash commands in the run chat: type `/` to pick a playbook or a command. An attached playbook is sent with the message and loaded on the orchestrator's next delegation (#449)
