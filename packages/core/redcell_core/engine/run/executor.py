@@ -12,6 +12,7 @@ from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import agents as agents_repo
 from ...repositories import shells as shells_repo
+from ...shell_output import persist as persist_shell_output
 from ...skills import load_skills, render_skills, select_skills, skill_index
 from .. import scope
 from ..browser import result_limit as browser_result_limit
@@ -473,6 +474,7 @@ class ExecutorMixin:
 
         async with session_scope() as s:
             await agents_repo.update(s, agent_id, status="done")
+            await persist_shell_output(self.bus, s, shell_id)
             await shells_repo.set_status(s, shell_id, "idle")
         summary = report.get("summary") or f"ran {calls} command(s); no explicit summary"
         output_tail = ("\n".join(outputs))[-1800:]

@@ -12,6 +12,7 @@ from ..logs import get_logger
 from ..repositories import listeners as listeners_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import shells as shells_repo
+from ..shell_output import persist as persist_shell_output
 from . import engagement
 
 
@@ -94,6 +95,7 @@ class ListenerManager:
             inbound.cancel()
             self._live_shells.discard(shell_id)
             async with session_scope() as s:
+                await persist_shell_output(self.bus, s, shell_id)
                 await shells_repo.set_status(s, shell_id, "closed")
             writer.close()
 

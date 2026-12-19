@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+
+from redcell_core import shell_output
 from redcell_core.bus import bus
 from redcell_core.config import settings
 from redcell_core.logs import configure as configure_logging
@@ -17,10 +21,19 @@ async def on_startup(ctx) -> None:
     await storage.ensure_buckets()
     from redcell_core.engine.live import reconcile_live_connections
     await reconcile_live_connections()
+    await bus.mark_buffered_shells_dirty()
+    ctx["shell_flush"] = asyncio.create_task(shell_output.flush_forever(bus))
     await ctx["redis"].enqueue_job("resume_running")
 
 
 async def on_shutdown(ctx) -> None:
+    flusher = ctx.pop("shell_flush", None)
+    if flusher is not None:
+        flusher.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await flusher
+    with contextlib.suppress(Exception):
+        await shell_output.flush_pending(bus)
     await bus.close()
 
 

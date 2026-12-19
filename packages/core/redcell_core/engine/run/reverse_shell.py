@@ -10,6 +10,7 @@ from ...db import session_scope
 from ...repositories import listeners as listeners_repo
 from ...repositories import secrets as secrets_repo
 from ...repositories import shells as shells_repo
+from ...shell_output import persist as persist_shell_output
 from ..engagement import is_restricted
 from .support import _REMOTE_LISTENER_PY, in_callback_range
 
@@ -142,4 +143,5 @@ class ReverseShellMixin:
             except Exception:
                 pass
             async with session_scope() as s:
+                await persist_shell_output(self.bus, s, shell_id)
                 await shells_repo.set_status(s, shell_id, "closed")
