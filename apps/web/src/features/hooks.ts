@@ -47,15 +47,35 @@ export function useSession(id: string | null) {
     queryKey: ['session', id],
     queryFn: () => api.sessions.get(id as string),
     enabled: !!id,
+    refetchInterval: (q) => (q.state.data?.status === 'planning' ? 3000 : false),
   });
 }
 
-export function useCreateSession() {
+export function useCreateDraftSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (input: Parameters<typeof api.sessions.create>[0]) => api.sessions.create(input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['sessions'] }),
+    mutationFn: (input: Parameters<typeof api.sessions.createDraft>[0]) => api.sessions.createDraft(input),
+    onSuccess: (session) => {
+      qc.setQueryData(['session', session.id], session);
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+    },
+  });
+}
+
+export function useStartSession() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.sessions.start(id),
+    onSuccess: ({ session, run }) => {
+      qc.setQueryData(['session', session.id], session);
+      qc.setQueryData(['run', run.id], run);
+      void qc.invalidateQueries({ queryKey: ['session', session.id] });
+      void qc.invalidateQueries({ queryKey: ['runs', session.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+    },
   });
 }
 
@@ -884,7 +904,8 @@ export function useUpdateSession() {
   return useMutation({
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.sessions.update>[1] }) =>
       api.sessions.update(id, input),
-    onSuccess: (_r, { id }) => {
+    onSuccess: (session, { id }) => {
+      qc.setQueryData(['session', id], session);
       void qc.invalidateQueries({ queryKey: ['sessions'] });
       void qc.invalidateQueries({ queryKey: ['session', id] });
     },

@@ -1,6 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLeaves } from 'react-mosaic-component';
-import { isPanelWindow, poppedFor, useWorkspace, usedPanels, viewOf, visiblePanels, withHidden } from './workspace';
+import {
+  isPanelWindow,
+  panelsFor,
+  poppedFor,
+  useWorkspace,
+  usedPanels,
+  viewOf,
+  visiblePanels,
+  withHidden,
+} from './workspace';
 
 beforeEach(() => {
   useWorkspace.setState({ popped: {} });
@@ -616,5 +625,31 @@ describe('useWorkspace across tabs', () => {
     otherTabSaves(withoutPanel(code, 'proxy'));
     expect(useWorkspace.getState().kind).toBe('network');
     expect(usedPanels(useWorkspace.getState().tiles).has('proxy')).toBe(true);
+  });
+});
+
+describe('planning layout', () => {
+  it('opens a planning session with only the chat, then keeps that layout when the run starts', () => {
+    const ws = useWorkspace.getState();
+    ws.freshLayout('planning');
+    expect([...usedPanels(useWorkspace.getState().tiles)]).toEqual(['chat']);
+    useWorkspace.getState().adoptKind('network');
+    expect(useWorkspace.getState().kind).toBe('network');
+    expect([...usedPanels(useWorkspace.getState().tiles)]).toEqual(['chat']);
+    useWorkspace.getState().revealPanel('feed');
+    expect([...usedPanels(useWorkspace.getState().tiles)].sort()).toEqual(['chat', 'feed']);
+  });
+
+  it('freshLayout resets even when the kind is unchanged', () => {
+    useWorkspace.getState().freshLayout('planning');
+    useWorkspace.getState().revealPanel('settings');
+    useWorkspace.getState().freshLayout('planning');
+    expect([...usedPanels(useWorkspace.getState().tiles)]).toEqual(['chat']);
+  });
+
+  it('offers the planning panels while planning and the kind panels afterwards', () => {
+    expect(panelsFor({ kind: 'network', status: 'planning' })).toEqual(['chat', 'settings', 'feed', 'files']);
+    expect(panelsFor({ kind: 'code', status: 'active' })).toContain('settings');
+    expect(panelsFor(undefined)).toBeNull();
   });
 });

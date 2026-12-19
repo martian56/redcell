@@ -1,7 +1,7 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { useUI } from '@/store/ui';
-import { useWorkspace } from '@/store/workspace';
+import { PLANNING_KIND, useWorkspace } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
 import { usePanelHints } from '@/features/panelHints';
 import { startPopoutHost } from '@/lib/popout';
@@ -13,9 +13,15 @@ export function ConsolePage() {
   const setActiveSession = useUI((s) => s.setActiveSession);
   const setActiveRun = useUI((s) => s.setActiveRun);
   const applyKind = useWorkspace((s) => s.applyKind);
+  const adoptKind = useWorkspace((s) => s.adoptKind);
+  const revealPanel = useWorkspace((s) => s.revealPanel);
+  const seen = useRef<{ id: string; status: string } | null>(null);
   const activeRunId = useUI((s) => s.activeRunId);
   const { data: session, isLoading } = useSession(id ?? null);
-  usePanelHints(session?.id === id ? activeRunId : null, session?.kind);
+  usePanelHints(
+    session?.id === id && session?.status !== 'planning' ? activeRunId : null,
+    session?.status === 'planning' ? undefined : session?.kind,
+  );
 
   useEffect(() => {
     setActiveSession(id ?? null);
@@ -27,11 +33,19 @@ export function ConsolePage() {
   }, [id]);
 
   useEffect(() => {
-    if (session) {
-      setActiveRun(session.activeRunId ?? null);
+    if (!session) return;
+    setActiveRun(session.activeRunId ?? null);
+    const before = seen.current?.id === session.id ? seen.current.status : null;
+    seen.current = { id: session.id, status: session.status };
+    if (session.status === 'planning') {
+      applyKind(PLANNING_KIND);
+    } else if (before === 'planning') {
+      adoptKind(session.kind);
+      revealPanel('feed');
+    } else {
       applyKind(session.kind);
     }
-  }, [session, setActiveRun, applyKind]);
+  }, [session, setActiveRun, applyKind, adoptKind, revealPanel]);
 
   if (isLoading && !session) {
     return (

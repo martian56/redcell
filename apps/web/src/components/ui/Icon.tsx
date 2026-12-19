@@ -45,6 +45,7 @@ export type IconName =
   | 'chevronLeft'
   | 'chevronRight'
   | 'pause'
+  | 'play'
   | 'stop'
   | 'steer'
   | 'dot'
@@ -247,6 +248,7 @@ const paths: Record<IconName, ReactNode> = {
       <Cell x={14} y={5} w={4} h={14} />
     </>
   ),
+  play: <path d="M8 5.5v13l10-6.5z" strokeLinejoin="round" />,
   stop: <Cell x={6} y={6} w={12} />,
   steer: (
     <>
