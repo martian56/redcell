@@ -11,6 +11,29 @@ from .. import pivot, scope
 
 
 class PivotMixin:
+    async def _list_shells(self, args: dict[str, Any] | None = None) -> dict[str, Any]:
+        async with session_scope() as s:
+            shells = await shells_repo.list_for_session(s, self.session_id, kind="reverse", status="running")
+        return {
+            "count": len(shells),
+            "shells": [{"id": sh.id, "remote": sh.remote_addr or sh.host, "label": sh.label}
+                       for sh in shells],
+            "note": "Live reverse shells in this session. Pass one of these ids as shellId to shell_exec.",
+        }
+
+    def _caught_shells_note(self) -> str:
+        from .. import caught
+        fresh = [c for c in caught.recent(self.session_id)
+                 if c["id"] not in self._reported_caught_shells]
+        if not fresh:
+            return ""
+        for c in fresh:
+            self._reported_caught_shells.add(c["id"])
+        listed = ", ".join(f"{c['id']} ({c['remote']})" for c in fresh)
+        return (f"\n\n[REDCELL] New reverse shell(s) caught: {listed}. "
+                "Run commands on one with shell_exec using its id, or call list_shells to see "
+                "every live shell in this session.")
+
     async def _shell_exec(self, args: dict[str, Any], source: str = "orchestrator") -> dict[str, Any]:
         shell_id = str(args.get("shellId", "")).strip()
         command = str(args.get("command", "")).strip()

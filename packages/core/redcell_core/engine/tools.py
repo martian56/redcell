@@ -202,7 +202,7 @@ ORCHESTRATOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "shell_exec",
-            "description": "Run a shell command on a caught reverse shell (the compromised foothold) and return its output. Use this for post-exploitation: enumerate the box (id, uname -a, sudo -l, SUID binaries, /etc/passwd), read files, hunt for credentials and keys, and set up deeper access. Pass the reverse shell's id (from the Terminals panel or the caught-shell event).",
+            "description": "Run a shell command on a caught reverse shell (the compromised foothold) and return its output. Use this for post-exploitation: enumerate the box (id, uname -a, sudo -l, SUID binaries, /etc/passwd), read files, hunt for credentials and keys, and set up deeper access. Pass the reverse shell's id. After you deliver a payload the id of any shell that lands is added to that tool's result; you can also call list_shells to see every live shell.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -212,6 +212,14 @@ ORCHESTRATOR_TOOLS = [
                 },
                 "required": ["shellId", "command"],
             },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_shells",
+            "description": "List the live reverse shells caught in this session, with the id and remote address of each. Call this after you deliver a reverse-shell payload to find the id of the shell that landed, then drive it with shell_exec. Returns only shells that are still usable.",
+            "parameters": {"type": "object", "properties": {}},
         },
     },
     {
@@ -646,4 +654,5 @@ EXECUTOR_TOOLS = [
 
 _EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_entity",
                     "save_file", "load_file")
-EXECUTOR_TOOLS += [t for t in ORCHESTRATOR_TOOLS if t["function"]["name"] in _EXECUTOR_RECORD]
+_EXECUTOR_SHARED = (*_EXECUTOR_RECORD, "list_shells")
+EXECUTOR_TOOLS += [t for t in ORCHESTRATOR_TOOLS if t["function"]["name"] in _EXECUTOR_SHARED]
