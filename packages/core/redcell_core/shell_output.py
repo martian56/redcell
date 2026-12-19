@@ -33,7 +33,7 @@ async def _sync(bus: Bus, row: Shell) -> None:
 
 
 async def persist(bus: Bus, s: AsyncSession, shell_id: str) -> None:
-    row = await s.get(Shell, shell_id)
+    row = await s.get(Shell, shell_id, with_for_update=True, populate_existing=True)
     if row is None:
         return
     try:
@@ -50,7 +50,9 @@ async def flush_changed(bus: Bus, limit: int = FLUSH_BATCH) -> list[str]:
         return []
     try:
         async with session_scope() as s:
-            rows = (await s.scalars(select(Shell).where(Shell.id.in_(ids)))).all()
+            stmt = (select(Shell).where(Shell.id.in_(ids)).order_by(Shell.id).with_for_update()
+                    .execution_options(populate_existing=True))
+            rows = (await s.scalars(stmt)).all()
             for row in rows:
                 await _sync(bus, row)
     except Exception:

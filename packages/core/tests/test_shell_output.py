@@ -1,5 +1,7 @@
 """Terminal output is kept in the database, not only in the Redis live buffer."""
 
+import asyncio
+
 import pytest
 from redcell_core import shell_output
 from redcell_core.bus import SHELL_BUFFER_MAX, Bus, bus, shell_channel
@@ -162,7 +164,6 @@ def test_pick_buffer_prefers_live_buffer():
 
 
 async def test_background_flush_saves_live_output(redis_bus):
-    import asyncio
     shell_id = await _shell("background")
     await redis_bus.publish(shell_channel(shell_id), "streaming")
     task = asyncio.create_task(shell_output.flush_forever(redis_bus, interval=0.05))
@@ -207,3 +208,48 @@ async def test_memory_backend_catch_up_marks_buffered_shells():
     await mem.take_dirty_shells(10)
     assert await mem.mark_buffered_shells_dirty() == 1
     assert await mem.take_dirty_shells(10) == ["sh-c"]
+
+
+class _PausingBus:
+    def __init__(self, inner, *, block_forever: bool = False) -> None:
+        self._inner = inner
+        self._block_forever = block_forever
+        self.read_done = asyncio.Event()
+        self.release = asyncio.Event()
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    async def shell_buffer_with_history(self, shell_id, stored):
+        if self._block_forever:
+            self.read_done.set()
+            await asyncio.Event().wait()
+        text = await self._inner.shell_buffer_with_history(shell_id, stored)
+        self.read_done.set()
+        await self.release.wait()
+        return text
+
+
+async def test_an_older_flush_read_cannot_overwrite_a_newer_close_save(redis_bus):
+    shell_id = await _shell("race")
+    await redis_bus.publish(shell_channel(shell_id), "old")
+    slow = _PausingBus(redis_bus)
+    flush = asyncio.create_task(shell_output.flush_changed(slow, limit=10_000))
+    await asyncio.wait_for(slow.read_done.wait(), timeout=5)
+
+    await redis_bus.publish(shell_channel(shell_id), " new")
+
+    async def close_save():
+        async with session_scope() as s:
+            await shell_output.persist(redis_bus, s, shell_id)
+            await shells_repo.set_status(s, shell_id, "closed")
+
+    closing = asyncio.create_task(close_save())
+    await asyncio.sleep(0.3)
+    assert not closing.done()
+
+    slow.release.set()
+    await asyncio.wait_for(flush, timeout=5)
+    await asyncio.wait_for(closing, timeout=5)
+    assert await _stored(shell_id) == "old new"
+
