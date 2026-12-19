@@ -9,6 +9,7 @@ from . import ids
 PHASES = ["Reconnaissance", "Exploitation", "Post-Exploitation", "Reporting"]
 _PHASE_RANK = {p: i for i, p in enumerate(PHASES)}
 LIVE_STATUSES = ("queued", "running", "paused")
+FAILURE_REASON_LIMIT = 400
 
 
 async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = None,
@@ -63,6 +64,15 @@ async def set_status(s: AsyncSession, rid: str, status: str) -> Run | None:
     row = await s.get(Run, rid)
     if row:
         row.status = status
+        await s.flush()
+    return row
+
+
+async def set_failed(s: AsyncSession, rid: str, reason: str | None) -> Run | None:
+    row = await s.get(Run, rid)
+    if row:
+        row.status = "failed"
+        row.failure_reason = (reason or "").strip()[:FAILURE_REASON_LIMIT] or None
         await s.flush()
     return row
 

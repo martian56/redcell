@@ -138,6 +138,7 @@ class Run(Camel):
     model: str
     provider: str | None = None
     budget_tokens: int | None = None
+    failure_reason: str | None = None
     plan: list[PlanTask] = []
     finding_count: int = 0
     message_count: int = 0

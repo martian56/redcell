@@ -20,4 +20,5 @@ class Run(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     model: Mapped[str] = mapped_column(String)
     budget_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     plan: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))

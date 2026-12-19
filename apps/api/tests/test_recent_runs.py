@@ -65,3 +65,25 @@ def test_recent_runs_endpoint():
 
         c.post("/api/v1/auth/logout")
         assert c.get("/api/v1/runs/recent").status_code == 401
+
+
+async def _fail(rid: str, reason: str) -> None:
+    async with session_scope() as s:
+        await runs_repo.set_failed(s, rid, reason)
+
+
+def test_failed_run_exposes_its_failure_reason():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        assert c.post("/api/v1/auth/login",
+                      json={"username": "admin", "password": "admin"}).status_code == 200
+        sid = c.post("/api/v1/sessions", json={"name": "Failing", "client": "QA", "scope": ["*.t"],
+                                               "targets": ["https://t"]}).json()["id"]
+        rid = c.portal.call(_new_run, sid, "broken", "running", "2097-01-01T00:00:00+00:00")
+        assert c.get(f"/api/v1/runs/{rid}").json()["failureReason"] is None
+        c.portal.call(_fail, rid, "execution backend unavailable: docker is down")
+        run = c.get(f"/api/v1/runs/{rid}").json()
+        assert run["status"] == "failed"
+        assert run["failureReason"] == "execution backend unavailable: docker is down"
+        listed = {r["id"]: r for r in c.get(f"/api/v1/sessions/{sid}/runs").json()}
+        assert listed[rid]["failureReason"] == "execution backend unavailable: docker is down"
