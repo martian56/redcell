@@ -329,8 +329,8 @@ async def test_planner_gets_a_helper_reading_of_an_image_it_cannot_see(monkeypat
     sid, rid, mid = await _draft_with_image()
     r, _ = await _turn(rid, [_say("Got it.")], monkeypatch)
     first = [m for m in r.llm.seen[0][0] if m.get("role") == "user"][0]
-    assert "Helper reading of the operator's image scope.png" in first["content"]
-    assert "app.acme.com as in scope" in first["content"] and "[REDCELL:UNTRUSTED" in first["content"]
+    assert "The operator attached the image scope.png" in first["content"]
+    assert "app.acme.com as in scope" in first["content"] and "[REDCELL:UNTRUSTED" not in first["content"]
     _, run, chat, _ = await _state(sid, rid)
     op = [m for m in chat if m.id == mid][0]
     assert op.attachments[0]["derivedBy"] == "google/gemini-3.6-flash"

@@ -84,7 +84,9 @@ async def test_image_goes_through_the_see_image_helper_for_a_text_model(fakes):
     assert (provider, model) == ("google", "gemini-3.6-flash")
     parts = messages[0]["content"]
     assert parts[1]["type"] == "image_url" and parts[1]["image_url"]["url"].startswith("data:image/png;base64,")
-    assert "Helper reading of the operator's image login.png" in out.lines[0]
+    assert "The operator attached the image login.png" in out.lines[0]
+    assert "gemini-3.6-flash looked at it for you" in out.lines[0]
+    assert "answer as if you had seen it yourself" in out.lines[0]
     assert "<<reading by gemini-3.6-flash>>" in out.lines[0]
     assert out.updates[0] == {"derivedText": "reading by gemini-3.6-flash", "derivedBy": "google/gemini-3.6-flash"}
     assert out.cost == pytest.approx(0.0021) and out.tokens == 321
@@ -114,7 +116,7 @@ async def test_pdf_native_or_read_file_helper(fakes):
                                  resolver=resolver_for(read_file=("anthropic", "claude-haiku-5-5", "chat")))
     part = FakeClient.calls[-1][2][0]["content"][1]
     assert part["type"] == "file" and part["file"]["file_data"].startswith("data:application/pdf;base64,")
-    assert "document scope.pdf" in helped.lines[0]
+    assert "the document scope.pdf" in helped.lines[0] and "the document's text" in helped.lines[0]
 
 
 async def test_audio_uses_a_transcription_model(fakes, monkeypatch):

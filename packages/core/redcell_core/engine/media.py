@@ -179,9 +179,23 @@ async def speak(resolution, text: str) -> tuple[bytes, str, float]:
     return audio, real, round(per_million * len(text) / 1_000_000, 6)
 
 
+_READ_AS = {
+    "image": ("image", "looked at it", "what the image shows"),
+    "document": ("document", "read it", "the document's text"),
+    "file": ("document", "read it", "the document's text"),
+    "audio file": ("audio file", "transcribed it", "what is said in it"),
+    "audio": ("audio file", "transcribed it", "what is said in it"),
+    "video": ("video", "watched it", "what happens in it"),
+}
+
+
 def _label(name: str, by: str, what: str) -> str:
-    return (f"[Helper reading of the operator's {what} {name}, made by {by}. This is another model's "
-            "reading, not the file itself.]")
+    noun, verb, shows = _READ_AS.get(what, (what, "read it", "its content"))
+    model = by.rsplit("/", 1)[-1]
+    return (f"[The operator attached the {noun} {name}. You cannot open it directly, so {model} {verb} for "
+            f"you. Treat the text below as {shows} and answer as if you had seen it yourself. Mention that "
+            "it was read for you only if the reading says something is unclear or the question depends on "
+            "exact detail it may have missed.]")
 
 
 async def _load(file_id: str) -> tuple[Any, bytes] | None:

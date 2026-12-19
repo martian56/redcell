@@ -72,7 +72,7 @@ class OperatorMediaMixin:
             if row is not None and row.run_id == self.run_id and row.attachments:
                 atts = [dict(a) for a in row.attachments]
         staged = await self._stage_operator_files(atts) if stage else set()
-        prepared = await media.prepare(atts, main=self._main_model(), wrap=self._wrap_untrusted, staged=staged,
+        prepared = await media.prepare(atts, main=self._main_model(), staged=staged,
                                        offline=settings.run_mode != "live")
         if prepared.cost or prepared.tokens:
             await self._book_usage({"usage_tokens": prepared.tokens, "cost": prepared.cost}, "helper")
