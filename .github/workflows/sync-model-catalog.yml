@@ -55,4 +55,5 @@ jobs:
             packages/core/redcell_core/data/provider_prices.json
             packages/core/redcell_core/data/model_capabilities.json
             packages/core/redcell_core/data/openrouter_prices.json
+            packages/core/redcell_core/data/specialists.json
           delete-branch: true
