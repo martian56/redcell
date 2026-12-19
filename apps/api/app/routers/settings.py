@@ -104,16 +104,5 @@ async def dismiss_setup_action(body: DismissActionInput, s: AsyncSession = Depen
 # ---- models available to the operator (keyed + keyless providers) ----
 @router.get("/models/available", response_model=list[AvailableModel])
 async def available_models(s: AsyncSession = Depends(db)) -> list[AvailableModel]:
-    keyed = set(await creds_repo.keyed_ids(s))
-    # legacy single key stored on the default provider in app_settings
-    cfg = await settings_repo.get(s)
-    base = cfg.llm or {}
-    if base.get("api_key") and base.get("provider"):
-        keyed.add(base["provider"])
-    out: list[AvailableModel] = []
-    for p in await providers_repo.list_all(s):
-        if p.needs_key and p.id not in keyed:
-            continue
-        for m in p.models:
-            out.append(AvailableModel(provider=p.id, provider_label=p.label, model=m))
-    return out
+    return [AvailableModel(provider=pid, provider_label=label, model=m)
+            for pid, label, m in await providers_repo.available(s)]

@@ -30,7 +30,8 @@ export type PanelId =
   | 'intel'
   | 'coverage'
   | 'interceptions'
-  | 'plan';
+  | 'plan'
+  | 'settings';
 
 export const PANEL_LABELS: Record<PanelId, string> = {
   agents: 'Agents',
@@ -51,6 +52,7 @@ export const PANEL_LABELS: Record<PanelId, string> = {
   coverage: 'Coverage',
   interceptions: 'Interceptions',
   plan: 'Plan',
+  settings: 'Session settings',
 };
 
 export const SWAPPABLE: PanelId[] = [
@@ -72,6 +74,7 @@ export const SWAPPABLE: PanelId[] = [
   'coverage',
   'interceptions',
   'plan',
+  'settings',
 ];
 
 export type TileId = string;
@@ -107,14 +110,26 @@ export const KIND_LAYOUTS: Record<string, KindLayoutSpec> = {
 };
 KIND_LAYOUTS.general = KIND_LAYOUTS.network!;
 
-const UNIVERSAL_PANELS: PanelId[] = ['reports', 'files', 'plan'];
+export const PLANNING_KIND = 'planning';
 
-export const KIND_PANELS: Record<string, PanelId[]> = Object.fromEntries(
-  Object.entries(KIND_LAYOUTS).map(([k, cols]) => [
-    k,
-    [...new Set([...cols.flat().flat(), ...UNIVERSAL_PANELS])],
-  ]),
-);
+const UNIVERSAL_PANELS: PanelId[] = ['reports', 'files', 'plan', 'settings'];
+
+export const KIND_PANELS: Record<string, PanelId[]> = {
+  ...Object.fromEntries(
+    Object.entries(KIND_LAYOUTS).map(([k, cols]) => [
+      k,
+      [...new Set([...cols.flat().flat(), ...UNIVERSAL_PANELS])],
+    ]),
+  ),
+  [PLANNING_KIND]: ['chat', 'settings', 'feed', 'files'],
+};
+
+KIND_LAYOUTS[PLANNING_KIND] = [[['chat']]];
+
+export function panelsFor(session: { kind: string; status: string } | undefined): PanelId[] | null {
+  if (!session) return null;
+  return KIND_PANELS[session.status === PLANNING_KIND ? PLANNING_KIND : session.kind] ?? null;
+}
 
 function split(direction: 'row' | 'column', first: Node, second: Node, firstPct: number): Node {
   return { type: 'split', direction, children: [first, second], splitPercentages: [firstPct, 100 - firstPct] };
@@ -414,6 +429,8 @@ interface WorkspaceState {
   setLayout: (n: Node | null) => void;
   reset: () => void;
   applyKind: (kind: string) => void;
+  adoptKind: (kind: string) => void;
+  freshLayout: (kind: string) => void;
   addPanelAsTile: (id: PanelId) => void;
   showPanel: (id: PanelId) => void;
   addTab: (tileId: TileId, id: PanelId) => void;
@@ -491,6 +508,8 @@ export const useWorkspace = create<WorkspaceState>()(
       reset: () => set((s) => ({ ...defaultsForKind(s.kind), maximized: null })),
       applyKind: (kind) =>
         set((s) => (kind === s.kind ? {} : { kind, ...defaultsForKind(kind), maximized: null })),
+      adoptKind: (kind) => set((s) => (kind === s.kind ? {} : { kind })),
+      freshLayout: (kind) => set({ kind, ...defaultsForKind(kind), maximized: null }),
       addPanelAsTile: (id) =>
         set((s) => {
           if (usedPanelSet(s.tiles).has(id) || s.popped[id]) return {};

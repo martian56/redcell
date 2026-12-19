@@ -17,7 +17,7 @@ interface Item {
 }
 
 const ACTIONS: Item[] = [
-  { id: 'a-new', group: 'Actions', label: 'New session', sub: 'Plan a new engagement', to: '/sessions/new', icon: 'plus' },
+  { id: 'a-new', group: 'Actions', label: 'New session', sub: 'Plan a new engagement in chat', to: '/new', icon: 'plus' },
 ];
 
 const PAGES: Item[] = [

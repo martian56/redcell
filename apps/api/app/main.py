@@ -15,13 +15,13 @@ from sqlalchemy import text
 
 from . import background
 from .routers import (
-    ai,
     auth,
     files,
     infra,
     interceptions,
     memory,
     notifications,
+    planning,
     reports,
     resources,
     skills,
@@ -78,8 +78,8 @@ def create_app() -> FastAPI:
     )
 
     prefix = settings.api_prefix
-    for r in (auth.router, resources.router, settings_router.router, infra.router,
-              files.router, reports.router, ai.router, system.router,
+    for r in (auth.router, planning.router, resources.router, settings_router.router, infra.router,
+              files.router, reports.router, system.router,
               notifications.router, interceptions.router, memory.router, skills.router, vpn.router,
               ws.router):
         app.include_router(r, prefix=prefix)

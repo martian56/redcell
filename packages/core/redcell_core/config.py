@@ -62,6 +62,8 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 120.0
     rate_limit_enabled: bool = True
     worker_max_jobs: int = 10
+    planning_footprint_calls: int = 20
+    planning_cost_cap_usd: float = 0.5
 
     admin_username: str = "admin"
     admin_password: str = ""

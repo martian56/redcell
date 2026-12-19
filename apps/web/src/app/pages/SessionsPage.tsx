@@ -23,6 +23,7 @@ export function SessionsPage() {
           icon
           options={[
             { value: 'all', label: 'All' },
+            { value: 'planning', label: 'Planning' },
             { value: 'active', label: 'Active' },
             { value: 'archived', label: 'Archived' },
           ]}

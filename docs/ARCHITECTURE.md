@@ -42,9 +42,18 @@ flowchart LR
 
 ## How a run flows
 
-1. The operator creates a session (scope, targets, ROE, an engagement brief, and
-   optional assessment files) and a run. The API persists it and enqueues
-   `run_engagement`.
+1. The operator opens a new session with a first chat message. The API creates a
+   draft session in `planning` with a planning run, and enqueues `plan_turn`. The
+   worker's `PlanningRunner` (engine/planning) answers as the orchestrator with a
+   planning prompt and only the planning tools: light footprinting of hosts the
+   operator named, `propose_settings` and `request_start`, all checked in
+   `engine/planning/gate.py`. Proposals fill the draft (scope, targets, ROE, brief,
+   server, proxy or VPN, model) and appear as settings cards in the chat.
+   The run starts only from the operator: the start route (the card's Start run,
+   `/start`, the Session settings panel) or an operator message that confirms a start
+   card the planner showed. The API then marks the session active, creates the
+   first run and enqueues `run_engagement`. The planning conversation is handed to
+   that run as notes, and its messages and cost stay in the session history.
 2. The worker's `LiveRunner` loads the run, starts the execution backend (a Kali
    container), stages any assessment files into it, and runs the orchestrator loop.
 3. The orchestrator plans and delegates objectives to executor agents, which run

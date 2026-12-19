@@ -12,12 +12,13 @@ import {
   useSessionVpnWatch,
   useVpnProfile,
 } from '@/features/hooks';
-import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
+import { PANEL_LABELS, SWAPPABLE, panelsFor, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { openPanelWindow } from '@/lib/popout';
 import { useUI } from '@/store/ui';
 import { fmtElapsed, fmtTokens } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { NewRunDialog } from './NewRunDialog';
+import { useStartRun } from './session/useStartRun';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
@@ -216,14 +217,18 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const popped = useWorkspace((s) => s.popped);
   const activeRunId = useUI((s) => s.activeRunId);
   const addPanelAsTile = useWorkspace((s) => s.addPanelAsTile);
+  const revealPanel = useWorkspace((s) => s.revealPanel);
+  const { start: startRun, pending: starting } = useStartRun(sessionId);
+  const planning = session?.status === 'planning';
   const reset = useWorkspace((s) => s.reset);
   const [newRun, setNewRun] = useState(false);
   const { data: memories } = useEngagementMemories(sessionId ?? undefined);
 
   const deviceAvailable = session?.kind === 'mobile';
-  const kindPanels = (session && KIND_PANELS[session.kind]) || null;
+  const kindPanels = panelsFor(session);
   const addable = SWAPPABLE.filter(
     (id) =>
+      id !== 'settings' &&
       !usedPanels(tiles).has(id) &&
       !popped[id] &&
       (id !== 'device' || deviceAvailable) &&
@@ -260,10 +265,10 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (
         <RunDetails
-          summary={`${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
+          summary={planning ? `$${run.costUsd.toFixed(2)}` : `${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
           rows={[
             ['Model', run.model],
-            ['Elapsed', fmtElapsed(elapsed)],
+            ...(planning ? [] : ([['Elapsed', fmtElapsed(elapsed)]] as [string, string][])),
             ['Tokens', fmtTokens(run.tokens)],
             ['Cost', `$${run.costUsd.toFixed(2)}`],
             ...(coverage != null && coverage.totalHosts > 0
@@ -275,7 +280,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           ]}
         />
       )}
-      {run && (
+      {run && !planning && (
         <button type="button"
           className="btn"
           disabled={busy || (!isRunning && !canResume) || !runId}
@@ -289,14 +294,22 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           Stop
         </button>
       )}
-      <button type="button" className="btn pri" onClick={() => setNewRun(true)}>
-        <Icon name="plus" />
-        <span className="btn-lbl">New run</span>
-      </button>
+      {planning ? (
+        <button type="button" className="btn pri" disabled={starting} onClick={() => void startRun()}>
+          <Icon name="play" />
+          <span className="btn-lbl">Start run</span>
+        </button>
+      ) : (
+        <button type="button" className="btn pri" onClick={() => setNewRun(true)}>
+          <Icon name="plus" />
+          <span className="btn-lbl">New run</span>
+        </button>
+      )}
       <Dropdown
         align="right"
         width={210}
         options={[
+          { value: '__settings', label: 'Session settings' },
           { value: '__report', label: 'Report' },
           ...addable.map((id) => ({ value: id as string, label: `Add ${PANEL_LABELS[id]}` })),
           ...poppedFor(popped, sessionId).map((id) => ({
@@ -306,7 +319,8 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           { value: '__reset', label: 'Reset layout' },
         ]}
         onChange={(v) => {
-          if (v === '__report') nav(sessionId ? `/reports?session=${sessionId}` : '/reports');
+          if (v === '__settings') revealPanel('settings');
+          else if (v === '__report') nav(sessionId ? `/reports?session=${sessionId}` : '/reports');
           else if (v === '__reset') reset();
           else if (!v.startsWith('__window:')) addPanelAsTile(v as PanelId);
           else if (sessionId) {

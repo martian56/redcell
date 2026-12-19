@@ -11,7 +11,7 @@ const ConsolePage = lazy(() => import('@/app/ConsolePage').then((m) => ({ defaul
 const PanelWindowPage = lazy(() => import('@/app/PanelWindowPage').then((m) => ({ default: m.PanelWindowPage })));
 const OverviewPage = lazy(() => import('@/app/pages/OverviewPage').then((m) => ({ default: m.OverviewPage })));
 const SessionsPage = lazy(() => import('@/app/pages/SessionsPage').then((m) => ({ default: m.SessionsPage })));
-const NewSessionPage = lazy(() => import('@/app/pages/NewSessionPage').then((m) => ({ default: m.NewSessionPage })));
+const StartPage = lazy(() => import('@/app/pages/StartPage').then((m) => ({ default: m.StartPage })));
 const FindingsPage = lazy(() => import('@/app/pages/FindingsPage').then((m) => ({ default: m.FindingsPage })));
 const ReportsPage = lazy(() => import('@/app/pages/ReportsPage').then((m) => ({ default: m.ReportsPage })));
 const ServersPage = lazy(() => import('@/app/pages/ServersPage').then((m) => ({ default: m.ServersPage })));
@@ -47,7 +47,8 @@ export function App() {
           <Route element={<DashboardShell />}>
             <Route path="/overview" element={<OverviewPage />} />
             <Route path="/sessions" element={<SessionsPage />} />
-            <Route path="/sessions/new" element={<NewSessionPage />} />
+            <Route path="/new" element={<StartPage />} />
+            <Route path="/sessions/new" element={<Navigate to="/new" replace />} />
             <Route path="/sessions/:id" element={<ConsolePage />} />
             <Route path="/findings" element={<FindingsPage />} />
             <Route path="/reports" element={<ReportsPage />} />

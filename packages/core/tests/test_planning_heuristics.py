@@ -1,6 +1,6 @@
 """The planner fallback fills draft fields from the operator's text."""
 
-from app.routers.ai import enrich_proposal
+from redcell_core.engine.planning.heuristics import enrich_proposal, provisional_name
 from redcell_core.schemas import SessionProposal
 
 
@@ -74,3 +74,16 @@ def test_mobile_kind_is_preserved():
     p = enrich_proposal(model, "pentest my android app, I'll upload the APK")
     assert p is not None
     assert p.kind == "mobile"
+
+
+def test_provisional_name_follows_the_target_or_the_first_words():
+    assert provisional_name("pentest https://shop.acme.io please") == "Acme assessment"
+    assert provisional_name("HTB box at 10.10.11.5") == "10.10.11.5 assessment"
+    assert provisional_name("look into the phishing campaign against our finance team now") == (
+        "Look into the phishing campaign against...")
+    assert provisional_name("") == "New session"
+
+
+def test_a_bare_ip_becomes_the_target():
+    p = enrich_proposal(None, "solve the CTF machine at 10.10.11.5")
+    assert p.targets == ["10.10.11.5"] and p.scope == ["10.10.11.5"] and p.kind == "network"

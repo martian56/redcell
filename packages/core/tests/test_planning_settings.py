@@ -1,0 +1,88 @@
+"""Settings proposed by the planner or changed by the operator are checked the same way."""
+
+from redcell_core.engine.planning import settings as draft
+from redcell_core.engine.planning.settings import Catalog, start_problems, validate
+
+CAT = Catalog(
+    servers={"srv-1": {"name": "edge", "status": "connected", "vpn_ready": True},
+             "srv-2": {"name": "broken", "status": "error", "vpn_ready": None},
+             "srv-3": {"name": "pivot", "status": "unchecked", "vpn_ready": None}},
+    proxies={"prx-1": "Tor"},
+    vpns={"vpn-1": {"name": "htb", "kind": "openvpn"}},
+    models=[("moonshot", "kimi-k3"), ("anthropic", "claude-opus-5-5")],
+    default_model=("moonshot", "kimi-k3"),
+)
+
+BASE = {"name": "Acme", "client": "", "kind": "network", "source": "", "scope": ["acme.com"],
+        "targets": ["https://acme.com"], "server_id": "", "proxy_id": "", "vpn_profile_id": "", "servers": [],
+        "provider": "", "model": "", "noise_profile": "balanced", "interception_mode": "autonomous",
+        "roe": "", "brief": ""}
+
+
+def test_valid_changes_are_normalized():
+    clean, errors = validate({"name": "  HTB Box ", "scope": "10.10.11.0/24\n10.10.11.5", "targets": ["10.10.11.5"],
+                              "vpn_profile_id": "vpn-1", "model": "claude-opus-5-5", "noise_profile": "aggressive",
+                              "servers": [{"server_id": "srv-3", "role": "pivot"}]}, BASE, CAT)
+    assert errors == []
+    assert clean["name"] == "HTB Box" and clean["scope"] == ["10.10.11.0/24", "10.10.11.5"]
+    assert (clean["provider"], clean["model"]) == ("anthropic", "claude-opus-5-5")
+    assert clean["servers"] == [{"server_id": "srv-3", "role": "pivot"}]
+
+
+def test_unknown_and_invalid_values_are_refused_with_reasons():
+    clean, errors = validate({"color": "red", "kind": "web", "noise_profile": "loud", "server_id": "srv-9",
+                              "proxy_id": "prx-9", "vpn_profile_id": "vpn-9", "model": "gpt-99",
+                              "interception_mode": "manual", "name": ""}, BASE, CAT)
+    assert clean == {}
+    text = " ".join(errors)
+    for needle in ("Unknown setting color", "Type must be one of", "noise_profile", "no execution server",
+                   "no proxy", "no VPN profile", "gpt-99 is not available", "interception_mode", "needs a name"):
+        assert needle in text, needle
+
+
+def test_a_failed_server_and_bad_hosts_are_refused():
+    _, errors = validate({"server_id": "srv-2"}, BASE, CAT)
+    assert "failed its last connection test" in errors[0]
+    _, errors = validate({"servers": [{"server_id": "srv-1", "role": "execution"}]}, BASE, CAT)
+    assert "pivot or a mobile device" in errors[0]
+    _, errors = validate({"server_id": "srv-1", "servers": [{"server_id": "srv-1", "role": "pivot"}]}, BASE, CAT)
+    assert "already the execution server" in errors[0]
+    _, errors = validate({"targets": ["not a host!", "https://ok.acme.com"]}, BASE, CAT)
+    assert "not a domain" in errors[0]
+
+
+def test_free_text_targets_are_fine_outside_network_sessions():
+    clean, errors = validate({"kind": "osint", "targets": ["Jane Doe", "@janedoe"]}, BASE, CAT)
+    assert errors == [] and clean["targets"] == ["Jane Doe", "@janedoe"]
+
+
+def test_proxy_and_vpn_exclude_each_other():
+    _, errors = validate({"proxy_id": "prx-1", "vpn_profile_id": "vpn-1"}, BASE, CAT)
+    assert errors[0].startswith("Choose either an egress proxy or a VPN")
+    _, errors = validate({"vpn_profile_id": "vpn-1"}, {**BASE, "proxy_id": "prx-1"}, CAT)
+    assert errors[0].startswith("Choose either")
+    clean, errors = validate({"vpn_profile_id": "vpn-1", "proxy_id": ""}, {**BASE, "proxy_id": "prx-1"}, CAT)
+    assert errors == [] and clean["proxy_id"] == "" and clean["vpn_profile_id"] == "vpn-1"
+    _, errors = validate({"kind": "mobile", "vpn_profile_id": "vpn-1"}, BASE, CAT)
+    assert "mobile" in errors[0]
+
+
+def test_start_needs_scope_targets_and_usable_settings():
+    assert start_problems(BASE, CAT, has_app_file=False) == []
+    problems = start_problems({**BASE, "scope": [], "targets": []}, CAT, has_app_file=False)
+    assert len(problems) == 2 and "scope" in problems[0] and "target" in problems[1]
+    assert "repository" in start_problems({**BASE, "kind": "code"}, CAT, has_app_file=False)[0]
+    assert "app binary" in start_problems({**BASE, "kind": "mobile"}, CAT, has_app_file=False)[0]
+    assert start_problems({**BASE, "kind": "mobile"}, CAT, has_app_file=True) == []
+    assert "Choose either" in start_problems({**BASE, "proxy_id": "prx-1", "vpn_profile_id": "vpn-1"}, CAT,
+                                             has_app_file=False)[0]
+    assert "failed" in start_problems({**BASE, "server_id": "srv-2"}, CAT, has_app_file=False)[0]
+    no_keys = Catalog(default_model=("moonshot", "kimi-k3"))
+    assert "no API key" in start_problems(BASE, no_keys, has_app_file=False)[0]
+
+
+def test_card_values_are_camel_case_and_changes_are_listed():
+    after = {**BASE, "targets": ["https://acme.com", "https://api.acme.com"], "vpn_profile_id": "vpn-1"}
+    assert draft.changed_fields(BASE, after) == ["targets", "vpn_profile_id"]
+    values = draft.camel_values({**after, "servers": [{"server_id": "srv-3", "role": "pivot"}]})
+    assert values["vpnProfileId"] == "vpn-1" and values["servers"] == [{"serverId": "srv-3", "role": "pivot"}]

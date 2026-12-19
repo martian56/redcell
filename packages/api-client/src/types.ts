@@ -4,7 +4,9 @@ export type ID = string;
 export type ISODate = string;
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'info';
-export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped';
+export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed' | 'stopped' | 'planning';
+export type RunKind = 'engagement' | 'planning';
+export type SessionStatus = 'planning' | 'active' | 'archived';
 export type AgentStatus = 'running' | 'waiting' | 'done' | 'idle' | 'failed';
 export type FindingStatus = 'candidate' | 'verified' | 'dismissed' | 'inconclusive';
 export type ShellKind = 'tool' | 'interactive' | 'reverse';
@@ -54,7 +56,7 @@ export interface Session {
   source?: string;
   scope: string[];
   targets: string[];
-  status: 'active' | 'archived';
+  status: SessionStatus;
   /** Rules of engagement. */
   roe?: string;
   brief?: string;
@@ -127,6 +129,7 @@ export interface Run {
   id: ID;
   sessionId: ID;
   name: string;
+  kind?: RunKind;
   instruction?: string;
   status: RunStatus;
   phase: string;
@@ -357,7 +360,39 @@ export interface ChatMessage {
   attachments?: ChatAttachment[] | null;
   priority?: boolean;
   playbooks?: string[] | null;
+  card?: ChatCard | null;
   ts: ISODate;
+}
+
+export interface SessionSettingsValues {
+  name: string;
+  client: string;
+  kind: SessionKind;
+  source: string;
+  scope: string[];
+  targets: string[];
+  serverId: string;
+  proxyId: string;
+  vpnProfileId: string;
+  servers: { serverId: ID; role: 'pivot' | 'mobile' }[];
+  provider: string;
+  model: string;
+  noiseProfile: NoiseProfile;
+  interceptionMode: InterceptionMode;
+  roe: string;
+  brief: string;
+}
+
+export type SettingsField = keyof SessionSettingsValues;
+
+export type ChatCard =
+  | { type: 'settings'; values: SessionSettingsValues; changed: SettingsField[] }
+  | { type: 'start'; summary: string; values: SessionSettingsValues }
+  | { type: 'retry' };
+
+export interface StartSessionResult {
+  session: Session;
+  run: Run;
 }
 
 export interface HostPort {
@@ -423,34 +458,6 @@ export interface SetupStatus {
   hasAiKey: boolean;
   hasNgrok: boolean;
   dismissed: string[];
-}
-
-/** New-session chat with the model to scope an engagement. */
-export interface DraftMessage {
-  role: string;
-  content: string;
-}
-
-export interface SessionProposal {
-  name?: string;
-  client?: string;
-  kind?: SessionKind;
-  source?: string;
-  scope: string[];
-  targets: string[];
-  roe?: string;
-  brief?: string;
-}
-
-export interface DraftChatInput {
-  messages: DraftMessage[];
-  provider?: string;
-  model?: string;
-}
-
-export interface DraftChatOutput {
-  reply: string;
-  proposal?: SessionProposal | null;
 }
 
 export type ExecutionBackendKind = 'local-docker' | 'ssh-vps';

@@ -6,7 +6,7 @@ import {
   type MosaicPath,
 } from 'react-mosaic-component';
 import {
-  KIND_PANELS,
+  panelsFor,
   PANEL_LABELS,
   SWAPPABLE,
   poppedFor,
@@ -70,7 +70,7 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const isMobile = useIsMobile();
   const { data: session } = useSession(sessionId);
   const deviceAvailable = session?.kind === 'mobile';
-  const kindPanels = (session && KIND_PANELS[session.kind]) || null;
+  const kindPanels = panelsFor(session);
   const tile = tiles[tileId];
   if (!tile) return <div className="tiletb" />;
   const shown = visiblePanels(tile, popped, sessionId);

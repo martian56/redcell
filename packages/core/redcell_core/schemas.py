@@ -105,6 +105,8 @@ class Session(Camel):
 class UpdateSessionInput(Camel):
     name: str | None = None
     client: str | None = None
+    kind: str | None = None
+    source: str | None = None
     scope: list[str] | None = None
     targets: list[str] | None = None
     roe: str | None = None
@@ -112,8 +114,12 @@ class UpdateSessionInput(Camel):
     status: str | None = None
     noise_profile: str | None = None
     interception_mode: str | None = None
+    server_id: str | None = None
     proxy_id: str | None = None
     vpn_profile_id: str | None = None
+    provider: str | None = None
+    model: str | None = None
+    servers: list[AttachServerInput] | None = None
 
 
 class CreateSessionInput(Camel):
@@ -146,6 +152,7 @@ class Run(Camel):
     id: str
     session_id: str
     name: str
+    kind: str = "engagement"
     instruction: str | None = None
     status: str
     phase: str
@@ -165,6 +172,11 @@ class Run(Camel):
     @classmethod
     def _plan_or_empty(cls, v):
         return v or []
+
+
+class StartSessionOutput(Camel):
+    session: Session
+    run: Run
 
 
 class RecentRun(Run):
@@ -379,6 +391,7 @@ class ChatMessage(Camel):
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
     playbooks: list[str] | None = None
+    card: dict | None = None
     ts: str
 
 
@@ -387,6 +400,12 @@ class ChatSendInput(Camel):
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
     playbooks: list[str] | None = Field(default=None, max_length=8)
+
+
+class CreateDraftSessionInput(Camel):
+    text: str = Field(default="", max_length=20000)
+    attachments: list[ChatAttachment] | None = None
+
 
 
 class BrowserControlInput(Camel):
@@ -717,12 +736,7 @@ class DismissActionInput(Camel):
     action: str
 
 
-# ---- draft (new-session) chat ----
-class DraftMessage(Camel):
-    role: str
-    content: str
-
-
+# ---- session planning ----
 class SessionProposal(Camel):
     name: str | None = None
     client: str | None = None
@@ -733,16 +747,6 @@ class SessionProposal(Camel):
     roe: str | None = None
     brief: str | None = None
 
-
-class DraftChatInput(Camel):
-    messages: list[DraftMessage] = []
-    provider: str | None = None
-    model: str | None = None
-
-
-class DraftChatOutput(Camel):
-    reply: str
-    proposal: SessionProposal | None = None
 
 
 class CoverageEntry(Camel):

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
@@ -24,14 +25,19 @@ import {
   playbooksForKind,
   removeToken,
   slashToken,
-  type SlashItem,
 } from '@/lib/slashCommands';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
 import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
+import { SlashMenu, type ChatCommand } from '@/components/ui/SlashMenu';
 import { toast } from '@/components/ui/toast';
 import { NewRunDialog } from '../NewRunDialog';
+import { SettingsCard, StartCard } from '../session/SettingsCard';
+import { useAssessmentUpload } from '../session/AssessmentFiles';
+import { QUICK_STARTS } from '../session/quickStarts';
+import { useStartRun } from '../session/useStartRun';
+import { useWorkspace } from '@/store/workspace';
 import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
 
 interface PendingFile {
@@ -234,6 +240,23 @@ function FileCard({
   );
 }
 
+export function QuickStarts({ onPick }: { onPick: (value: string) => void }) {
+  return (
+    <div className="mt-4 flex flex-wrap justify-center gap-x-5 gap-y-2">
+      {QUICK_STARTS.map((q) => (
+        <button
+          type="button"
+          key={q.label}
+          className="text-[12.5px] text-faint transition-colors hover:text-text"
+          onClick={() => onPick(q.value)}
+        >
+          {q.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 const STARTERS_ACTIVE = [
   'Explain your current plan',
   'Summarize what you have found so far',
@@ -262,12 +285,14 @@ function PlusMenu({
   findings,
   loot,
   onUpload,
+  onAssessment,
   onInsert,
   onClose,
 }: {
   findings: Finding[];
   loot: LootItem[];
   onUpload: () => void;
+  onAssessment: () => void;
   onInsert: (ref: string) => void;
   onClose: () => void;
 }) {
@@ -303,6 +328,14 @@ function PlusMenu({
             >
               <Icon name="upload" className="h-4 w-4 text-muted" />
               Upload a file
+            </button>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
+              onClick={() => { onAssessment(); onClose(); }}
+            >
+              <Icon name="file" className="h-4 w-4 text-muted" />
+              Add an assessment file
             </button>
             <button
               type="button"
@@ -367,78 +400,6 @@ function PlusMenu({
   );
 }
 
-interface ChatCommand extends SlashItem {
-  run: () => void;
-  leavesComposer?: boolean;
-}
-
-function SlashMenu({
-  listId,
-  items,
-  active,
-  onPick,
-  onHover,
-}: {
-  listId: string;
-  items: ChatCommand[];
-  active: number;
-  onPick: (item: ChatCommand) => void;
-  onHover: (index: number) => void;
-}) {
-  const listRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
-    row?.scrollIntoView?.({ block: 'nearest' });
-  }, [active]);
-
-  const groups: { group: string; rows: { item: ChatCommand; index: number }[] }[] = [];
-  items.forEach((item, index) => {
-    const last = groups[groups.length - 1];
-    if (last && last.group === item.group) last.rows.push({ item, index });
-    else groups.push({ group: item.group, rows: [{ item, index }] });
-  });
-
-  return (
-    <div className="absolute bottom-full left-0 right-0 z-20 mb-2 overflow-hidden rounded-xl border border-border2 bg-panel shadow-lg">
-      <div
-        ref={listRef}
-        id={listId}
-        role="listbox"
-        aria-label="Commands and playbooks"
-        className="max-h-64 overflow-auto py-1"
-      >
-        {groups.map((g) => (
-          <div key={g.group} role="group" aria-labelledby={`${listId}-${g.group}`}>
-            <div id={`${listId}-${g.group}`} className="px-3 pb-1 pt-2 text-[11px] text-faint">
-              {g.group}
-            </div>
-            {g.rows.map(({ item, index }) => (
-              <div
-                key={item.id}
-                id={`${listId}-${index}`}
-                role="option"
-                aria-selected={index === active}
-                data-index={index}
-                className={cn(
-                  'flex w-full cursor-pointer items-baseline gap-3 px-3 py-1.5 text-left hover:bg-elev',
-                  index === active && 'bg-elev',
-                )}
-                onMouseDown={(e) => e.preventDefault()}
-                onMouseEnter={() => onHover(index)}
-                onClick={() => onPick(item)}
-              >
-                <span className="flex-none font-mono text-[12px] text-text">/{item.name}</span>
-                <span className="min-w-0 truncate text-[12px] text-muted">{item.description}</span>
-              </div>
-            ))}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }) {
   return (
     <span className="flex max-w-full items-center gap-1 rounded-full border border-border bg-panel2 py-0.5 pl-2.5 pr-1 text-[12px] text-text">
@@ -469,6 +430,11 @@ export function ChatPanel() {
   const controls = useRunControls();
   const navigate = useConsoleNavigate();
   const api = useApi();
+  const qc = useQueryClient();
+  const revealPanel = useWorkspace((s) => s.revealPanel);
+  const { start: startRun, pending: starting } = useStartRun(sessionId);
+  const addAssessment = useAssessmentUpload(sessionId ?? '');
+  const planning = session?.status === 'planning' && run?.kind === 'planning';
   const [text, setText] = useState('');
   const [caret, setCaret] = useState(0);
   const [playbooks, setPlaybooks] = useState<string[]>([]);
@@ -480,6 +446,7 @@ export function ChatPanel() {
   const nextCaret = useRef<number | null>(null);
   const draft = useRef({ text: '', playbooks: [] as string[] });
   const [pending, setPending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -488,6 +455,7 @@ export function ChatPanel() {
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const assessmentRef = useRef<HTMLInputElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
 
@@ -524,6 +492,12 @@ export function ChatPanel() {
     const last = messages[messages.length - 1];
     if (last && last.role === 'assistant') setPending(false);
   }, [messages]);
+
+  const cardCount = messages.filter((m) => m.card).length;
+  useEffect(() => {
+    if (!sessionId || cardCount === 0) return;
+    void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+  }, [cardCount, sessionId, qc]);
   useEffect(() => {
     if (!pending) return;
     const t = setTimeout(() => setPending(false), 120000);
@@ -627,6 +601,13 @@ export function ChatPanel() {
 
   const commands = useMemo<ChatCommand[]>(() => {
     const out: ChatCommand[] = [];
+    const cmd = (name: string, description: string, act: () => void, leavesComposer = false) =>
+      out.push({ id: `command:${name}`, name, description, group: 'Commands', run: act, leavesComposer });
+    if (planning) {
+      cmd('start', 'Start the run with the current settings', () => void startRun(), true);
+      cmd('settings', 'Open the session settings', () => revealPanel('settings'), true);
+      return out;
+    }
     const items = playbookItems(available);
     available.forEach((s) => {
       const item = items.find((it) => it.id === `playbook:${s.name}`);
@@ -646,14 +627,13 @@ export function ChatPanel() {
         },
       });
     });
-    const cmd = (name: string, description: string, act: () => void, leavesComposer = false) =>
-      out.push({ id: `command:${name}`, name, description, group: 'Commands', run: act, leavesComposer });
     if (sessionId) cmd('new-run', 'Start a new run in this session', () => setNewRunOpen(true), true);
     cmd(
       'priority',
       priority ? 'Send this message without priority' : 'Send this message as a priority interrupt',
       () => setPriority((p) => !p),
     );
+    cmd('settings', 'Open the session settings', () => revealPanel('settings'), true);
     cmd('playbooks', 'Open the playbooks page', () => navigate('/playbooks'), true);
     cmd(
       'report',
@@ -669,7 +649,7 @@ export function ChatPanel() {
       cmd('stop', 'Stop the run', () => stopRun(runId));
     }
     return out;
-  }, [runId, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate]);
+  }, [runId, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
 
   const slashItems = useMemo(
     () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
@@ -810,9 +790,38 @@ export function ChatPanel() {
   };
 
   const rows = threadRows(messages, runs);
-  const empty = loaded && messages.length === 0 && !pending && !(run && !LIVE_RUN.has(run.status));
+  const empty =
+    loaded && messages.length === 0 && !pending && (planning || !(run && !LIVE_RUN.has(run.status)));
   const live = run?.status === 'running' || run?.status === 'paused';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  const latestSettingsId = planning
+    ? [...messages].reverse().find((m) => m.runId === runId && m.card?.type === 'settings')?.id
+    : undefined;
+  const pendingStartId = (() => {
+    if (!planning) return undefined;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (m.runId !== runId) continue;
+      if (m.role === 'operator') return undefined;
+      if (m.card?.type === 'start') return m.id;
+    }
+    return undefined;
+  })();
+  const keepPlanning = () => inputRef.current?.focus();
+  const lastRunMessageId = [...messages].reverse().find((m) => m.runId === runId)?.id;
+  const retry = async () => {
+    if (!runId) return;
+    setRetrying(true);
+    stick.current = true;
+    try {
+      await api.runs.retryPlanning(runId);
+      setPending(true);
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not try again.', 'error');
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const composer = (
     <>
@@ -827,6 +836,18 @@ export function ChatPanel() {
           if (fileRef.current) fileRef.current.value = '';
         }}
       />
+      <input
+        ref={assessmentRef}
+        type="file"
+        multiple
+        aria-label="Add assessment files"
+        className="hidden"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files ?? []);
+          if (picked.length && sessionId) void addAssessment(picked);
+          if (assessmentRef.current) assessmentRef.current.value = '';
+        }}
+      />
       <div ref={composerRef} className="relative">
         {slashOpen ? (
           <SlashMenu listId={listId} items={slashItems} active={slashActive} onPick={acceptSlash} onHover={setSlashIndex} />
@@ -836,7 +857,7 @@ export function ChatPanel() {
           onChange={(v) => changeText(v, inputRef.current?.selectionStart ?? v.length)}
           onSubmit={() => void submit()}
           onPasteFiles={addFiles}
-          placeholder={live ? 'Steer the run...' : 'Message the orchestrator...'}
+          placeholder={planning ? 'Reply to the planner...' : live ? 'Steer the run...' : 'Message the orchestrator...'}
           sendDisabled={(!text.trim() && !files.length && !playbooks.length) || uploading}
           textareaRef={inputRef}
           highlight={priority ? 'orange' : null}
@@ -890,6 +911,7 @@ export function ChatPanel() {
                   findings={findings ?? []}
                   loot={loot ?? []}
                   onUpload={() => fileRef.current?.click()}
+                  onAssessment={() => assessmentRef.current?.click()}
                   onInsert={insertRef}
                   onClose={() => setMenuOpen(false)}
                 />
@@ -897,6 +919,7 @@ export function ChatPanel() {
             </div>
           }
           rightSlot={
+            planning ? null : (
             <button
               type="button"
               onClick={() => setPriority((p) => !p)}
@@ -912,6 +935,7 @@ export function ChatPanel() {
             >
               !
             </button>
+            )
           }
         />
       </div>
@@ -932,9 +956,22 @@ export function ChatPanel() {
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8">
           <div className="w-full max-w-3xl">
             <h2 className="mb-6 text-center text-[24px] font-semibold leading-tight tracking-[-0.01em] text-text">
-              {live ? 'The run is live. Where should it go?' : 'What should the orchestrator do next?'}
+              {planning
+                ? 'What are you testing?'
+                : live
+                  ? 'The run is live. Where should it go?'
+                  : 'What should the orchestrator do next?'}
             </h2>
             {composer}
+            {planning ? (
+              <QuickStarts
+                onPick={(value) => {
+                  setText(value);
+                  setCaret(value.length);
+                  nextCaret.current = value.length;
+                }}
+              />
+            ) : (
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               {(live ? STARTERS_ACTIVE : STARTERS_DONE).map((s) => (
                 <button
@@ -950,6 +987,7 @@ export function ChatPanel() {
                 </button>
               ))}
             </div>
+            )}
           </div>
         </div>
       ) : (
@@ -967,6 +1005,31 @@ export function ChatPanel() {
                         current={row.run.id === runId}
                       />
                       {line ? <div className="text-center text-[12.5px] text-faint">{line}</div> : null}
+                      {row.run.id === runId && LIVE_RUN.has((run ?? row.run).status) ? (
+                        <div className="flex flex-col gap-4 pt-2" data-run-start={row.run.id}>
+                          <div className="text-center">
+                            <div className="text-[15px] font-medium text-text">The run is live. Where should it go?</div>
+                            <div className="mt-3 flex flex-wrap justify-center gap-2">
+                              {STARTERS_ACTIVE.map((s) => (
+                                <button
+                                  type="button"
+                                  key={s}
+                                  className="rounded-full border border-border bg-panel px-3 py-1.5 text-[12.5px] text-muted transition-colors hover:bg-elev hover:text-text"
+                                  onClick={() => {
+                                    setText(s);
+                                    inputRef.current?.focus();
+                                  }}
+                                >
+                                  {s}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {status ? null : (
+                            <Thinking {...liveStatus(events, Date.parse(row.run.startedAt))} />
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 }
@@ -993,6 +1056,28 @@ export function ChatPanel() {
                     ) : newDay && dayLabel(m.ts) ? (
                       <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
                     ) : null}
+                    {m.card && m.card.type !== 'retry' ? (
+                      <div className="msg-in flex flex-col items-start">
+                        {m.card.type === 'settings' ? (
+                          <SettingsCard
+                            card={m.card}
+                            session={session}
+                            latest={m.id === latestSettingsId}
+                            starting={starting}
+                            onStart={() => void startRun()}
+                            onKeepPlanning={keepPlanning}
+                          />
+                        ) : (
+                          <StartCard
+                            card={m.card as Extract<NonNullable<ChatMessage['card']>, { type: 'start' }>}
+                            active={m.id === pendingStartId}
+                            starting={starting}
+                            onStart={() => void startRun()}
+                            onKeepPlanning={keepPlanning}
+                          />
+                        )}
+                      </div>
+                    ) : (
                     <div className={cn('msg-in group relative flex flex-col', isUser ? 'items-end' : 'items-start')}>
                       {isPriority || usedPlaybooks.length > 0 || (isQuestion && !closed) ? (
                         <div className="mb-1.5 flex items-center gap-2">
@@ -1043,6 +1128,16 @@ export function ChatPanel() {
                           )}
                         </div>
                       ) : null}
+                      {m.card?.type === 'retry' && planning && m.id === lastRunMessageId ? (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" className="btn" onClick={() => revealPanel('settings')}>
+                            Open Session settings
+                          </button>
+                          <button type="button" className="btn pri" disabled={retrying} onClick={() => void retry()}>
+                            Try again
+                          </button>
+                        </div>
+                      ) : null}
                       {m.options?.length ? (
                         <div className="mt-3 flex flex-wrap gap-2">
                           {m.options.map((opt) => (
@@ -1076,6 +1171,7 @@ export function ChatPanel() {
                         <span className="text-[11px] text-faint">{formatStamp(m.ts)}</span>
                       </div>
                     </div>
+                    )}
                   </div>
                 );
               })}

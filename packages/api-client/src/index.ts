@@ -4,6 +4,7 @@ export type {
   Unsubscribe,
   CreateSessionInput,
   UpdateSessionInput,
+  CreateDraftSessionInput,
   AttachServerInput,
   CreateRunInput,
   OpenShellInput,

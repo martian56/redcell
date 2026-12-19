@@ -21,6 +21,7 @@ vi.mock('@/features/hooks', () => ({
   useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
   useCoverageStats: () => ({ data: undefined }),
   useEngagementMemories: () => ({ data: undefined }),
+  useStartSession: () => ({ mutateAsync: async () => undefined, isPending: false }),
 }));
 
 vi.mock('./RunSwitcher', () => ({ RunSwitcher: () => null, runStatusWord: (s: string) => s }));

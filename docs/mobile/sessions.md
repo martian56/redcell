@@ -9,9 +9,9 @@ Notes on the mobile card list and the stacked New Session layout.
 - r6: Each remaining cell shows its label on the left and value on the right.
 - r7: The card layout overrides the horizontal scroll fallback.
 - r8: The filter row wraps when it runs out of width.
-- r9: New Session stacks the planner and the form to one column.
+- r9: New session opens the start view, one centered composer at full width.
 - r10: Paired form rows collapse from two columns to one on mobile.
-- r11: The planner chat card takes a shorter height on mobile.
+- r11: A planning session opens on the Chat tab, with Session settings as its own tab.
 - r12: Form fields span the full width with comfortable spacing.
 - r13: The desktop tables and two column form are unchanged.
 - r14: All Sessions rules are scoped to the 768px media query.
@@ -25,9 +25,9 @@ Notes on the mobile card list and the stacked New Session layout.
 - r22: Each remaining cell shows its label on the left and value on the right.
 - r23: The card layout overrides the horizontal scroll fallback.
 - r24: The filter row wraps when it runs out of width.
-- r25: New Session stacks the planner and the form to one column.
+- r25: New session opens the start view, one centered composer at full width.
 - r26: Paired form rows collapse from two columns to one on mobile.
-- r27: The planner chat card takes a shorter height on mobile.
+- r27: A planning session opens on the Chat tab, with Session settings as its own tab.
 - r28: Form fields span the full width with comfortable spacing.
 - r29: The desktop tables and two column form are unchanged.
 - r30: All Sessions rules are scoped to the 768px media query.
@@ -41,9 +41,9 @@ Notes on the mobile card list and the stacked New Session layout.
 - r38: Each remaining cell shows its label on the left and value on the right.
 - r39: The card layout overrides the horizontal scroll fallback.
 - r40: The filter row wraps when it runs out of width.
-- r41: New Session stacks the planner and the form to one column.
+- r41: New session opens the start view, one centered composer at full width.
 - r42: Paired form rows collapse from two columns to one on mobile.
-- r43: The planner chat card takes a shorter height on mobile.
+- r43: A planning session opens on the Chat tab, with Session settings as its own tab.
 - r44: Form fields span the full width with comfortable spacing.
 - r45: The desktop tables and two column form are unchanged.
 - r46: All Sessions rules are scoped to the 768px media query.
@@ -57,9 +57,9 @@ Notes on the mobile card list and the stacked New Session layout.
 - r54: Each remaining cell shows its label on the left and value on the right.
 - r55: The card layout overrides the horizontal scroll fallback.
 - r56: The filter row wraps when it runs out of width.
-- r57: New Session stacks the planner and the form to one column.
+- r57: New session opens the start view, one centered composer at full width.
 - r58: Paired form rows collapse from two columns to one on mobile.
-- r59: The planner chat card takes a shorter height on mobile.
+- r59: A planning session opens on the Chat tab, with Session settings as its own tab.
 - r60: Form fields span the full width with comfortable spacing.
 - r61: The desktop tables and two column form are unchanged.
 - r62: All Sessions rules are scoped to the 768px media query.
@@ -73,9 +73,9 @@ Notes on the mobile card list and the stacked New Session layout.
 - r70: Each remaining cell shows its label on the left and value on the right.
 - r71: The card layout overrides the horizontal scroll fallback.
 - r72: The filter row wraps when it runs out of width.
-- r73: New Session stacks the planner and the form to one column.
+- r73: New session opens the start view, one centered composer at full width.
 - r74: Paired form rows collapse from two columns to one on mobile.
-- r75: The planner chat card takes a shorter height on mobile.
+- r75: A planning session opens on the Chat tab, with Session settings as its own tab.
 - r76: Form fields span the full width with comfortable spacing.
 - r77: The desktop tables and two column form are unchanged.
 - r78: All Sessions rules are scoped to the 768px media query.
@@ -89,9 +89,9 @@ Notes on the mobile card list and the stacked New Session layout.
 - r86: Each remaining cell shows its label on the left and value on the right.
 - r87: The card layout overrides the horizontal scroll fallback.
 - r88: The filter row wraps when it runs out of width.
-- r89: New Session stacks the planner and the form to one column.
+- r89: New session opens the start view, one centered composer at full width.
 - r90: Paired form rows collapse from two columns to one on mobile.
-- r91: The planner chat card takes a shorter height on mobile.
+- r91: A planning session opens on the Chat tab, with Session settings as its own tab.
 - r92: Form fields span the full width with comfortable spacing.
 - r93: The desktop tables and two column form are unchanged.
 - r94: All Sessions rules are scoped to the 768px media query.

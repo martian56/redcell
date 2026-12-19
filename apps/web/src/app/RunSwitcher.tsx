@@ -14,6 +14,7 @@ const STATUS_WORDS: Record<RunStatus, string> = {
   failed: 'Failed',
   stopped: 'Stopped',
   queued: 'Queued',
+  planning: 'Planning',
 };
 
 export function runStatusWord(status: RunStatus | undefined): string {
@@ -38,7 +39,8 @@ function RunMeta({ run }: { run: Run }) {
 }
 
 export function RunSwitcher({ sessionId, currentRunId }: { sessionId: string | null; currentRunId: string | null }) {
-  const { data: runs } = useRuns(sessionId);
+  const { data: allRuns } = useRuns(sessionId);
+  const runs = allRuns?.filter((r) => r.kind !== 'planning');
   const setActive = useSetActiveRun();
   const setUiRun = useUI((s) => s.setActiveRun);
   const [open, setOpen] = useState(false);

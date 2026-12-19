@@ -27,13 +27,15 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
   const update = useUpdateSession();
   const remove = useDeleteSession();
   const archived = s.status === 'archived';
+  const planning = s.status === 'planning';
   return (
     <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
       <td>
         <div className="name">
           <span className={`sd ${dot}`} />
           <span>
-            <span className="nn">{s.name}</span> <span className="cl">/ {s.client}</span>
+            <span className="nn">{s.name}</span>
+            {s.client ? <span className="cl"> / {s.client}</span> : null}
           </span>
         </div>
       </td>
@@ -61,6 +63,7 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
       </td>
       <td className="tright" data-label="Actions">
         <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
+          {planning ? null : (
           <button
             type="button"
             className="font-mono text-[11px] text-faint hover:text-text"
@@ -72,6 +75,7 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
           >
             {archived ? 'Restore' : 'Archive'}
           </button>
+          )}
           <button
             type="button"
             className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"

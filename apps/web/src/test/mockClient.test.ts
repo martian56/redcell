@@ -181,3 +181,66 @@ describe('vpn profiles', () => {
     await expect(client.vpn.get(p.id)).rejects.toThrow();
   });
 });
+
+describe('planning sessions', () => {
+  it('starts a draft from the first message and answers with a settings card', async () => {
+    const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
+    expect(session.status).toBe('planning');
+    const runId = session.activeRunId!;
+    expect((await client.runs.get(runId)).kind).toBe('planning');
+    const cards: string[] = [];
+    const unsub = client.chat.subscribe(runId, (m) => m.card && cards.push(m.card.type));
+    await new Promise((r) => setTimeout(r, 1200));
+    unsub();
+    expect(cards).toEqual(['settings']);
+    const drafted = await client.sessions.get(session.id);
+    expect(drafted.targets).toEqual(['https://shop.acme.io']);
+    expect((await client.runs.recent(50)).some((r) => r.id === runId)).toBe(false);
+  });
+
+  it('refuses to start without targets and blocks a new run while planning', async () => {
+    const session = await client.sessions.createDraft({});
+    await expect(client.sessions.start(session.id)).rejects.toMatchObject({ status: 422 });
+    await expect(client.runs.create(session.id, { name: 'r', model: 'm' })).rejects.toMatchObject({ status: 409 });
+    await expect(client.sessions.update(session.id, { status: 'active' })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('starts once, from the start route or a confirmed start card', async () => {
+    const first = await client.sessions.start('ses-lame');
+    expect(first.session.status).toBe('active');
+    expect(first.run.kind).toBe('engagement');
+    expect((await client.runs.get('run-lame-plan')).status).toBe('completed');
+    await expect(client.sessions.start('ses-lame')).rejects.toMatchObject({ status: 409 });
+
+    const other = await client.sessions.createDraft({});
+    await client.sessions.update(other.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
+    await client.chat.send(other.activeRunId!, 'yes');
+    expect((await client.sessions.get(other.id)).status).toBe('planning');
+    await client.chat.send(other.activeRunId!, 'start it');
+    await new Promise((r) => setTimeout(r, 1000));
+    await client.chat.send(other.activeRunId!, 'yes');
+    expect((await client.sessions.get(other.id)).status).toBe('active');
+  });
+
+  it('keeps proxy and VPN exclusive when settings change', async () => {
+    const session = await client.sessions.createDraft({});
+    await client.sessions.update(session.id, { proxyId: 'px-1' });
+    await expect(client.sessions.update(session.id, { vpnProfileId: 'vpn-1' })).rejects.toMatchObject({ status: 422 });
+    const after = await client.sessions.update(session.id, { vpnProfileId: 'vpn-1', proxyId: null, serverId: 'srv-1' });
+    expect(after.proxyId).toBeUndefined();
+    expect(after.servers).toEqual([{ serverId: 'srv-1', role: 'execution' }]);
+  });
+});
+
+describe('planning retry', () => {
+  it('answers the last operator message again and refuses once the run started', async () => {
+    const replies: string[] = [];
+    const unsub = client.chat.subscribe('run-lame-plan', (m) => m.role === 'assistant' && !m.options && replies.push(m.id));
+    await client.runs.retryPlanning('run-lame-plan');
+    await new Promise((r) => setTimeout(r, 1200));
+    unsub();
+    expect(replies.length).toBeGreaterThan(0);
+    await client.sessions.start('ses-lame');
+    await expect(client.runs.retryPlanning('run-lame-plan')).rejects.toMatchObject({ status: 409 });
+  });
+});

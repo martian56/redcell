@@ -20,7 +20,7 @@ import { Icon } from '@/components/ui/Icon';
 const TITLES: Record<string, [string, string]> = {
   '/overview': ['Overview', '· all engagements'],
   '/sessions': ['Sessions', '· engagements'],
-  '/sessions/new': ['New session', '· plan an assessment'],
+  '/new': ['New session', ''],
   '/findings': ['Findings', '· triage'],
   '/reports': ['Reports', '· export & hand off'],
   '/servers': ['Servers', '· execution hosts'],
@@ -237,7 +237,7 @@ export function DashboardShell() {
               {sub && <span className="sub">{sub}</span>}
               <div className="grow" />
               {showNew && (
-                <button type="button" className="btn pri" onClick={() => navigate('/sessions/new')}>
+                <button type="button" className="btn pri" onClick={() => navigate('/new')}>
                   <Icon name="plus" />
                   <span className="btn-lbl">New session</span>
                 </button>

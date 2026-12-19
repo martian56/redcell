@@ -129,8 +129,8 @@ describe('VpnDetailPage', () => {
   });
 
   it('refuses to delete a profile a session still uses', async () => {
-    await h.client.sessions.create({ name: 'HTB box', client: 'HTB', scope: [], targets: ['10.10.10.40'], vpnProfileId: 'vpn-1' });
-    renderAt('/vpn/vpn-1');
+    await h.client.sessions.create({ name: 'Lab box', client: 'Lab', scope: [], targets: ['10.66.0.5'], vpnProfileId: 'vpn-2' });
+    renderAt('/vpn/vpn-2');
     await screen.findByText('Connection');
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
     await waitFor(() =>

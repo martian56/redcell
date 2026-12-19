@@ -8,7 +8,7 @@ screen exposes a single New session entry point.
 - r4: The Sessions page keeps its Status and Type filters as its own local controls.
 - r5: Filters are page-scoped state; the primary action is shell-scoped.
 - r6: Removing the in-content button leaves the filter row left aligned by default.
-- r7: The header button and the command palette both route to /sessions/new.
+- r7: The header button and the command palette both route to /new; /sessions/new redirects there.
 - r8: Keeping one entry point simplifies future mobile layouts.
 - r9: On mobile the primary action moves into the compact top bar.
 - r10: A single source of truth for the New session action reduces drift.
@@ -24,7 +24,7 @@ screen exposes a single New session entry point.
 - r20: The Sessions page keeps its Status and Type filters as its own local controls.
 - r21: Filters are page-scoped state; the primary action is shell-scoped.
 - r22: Removing the in-content button leaves the filter row left aligned by default.
-- r23: The header button and the command palette both route to /sessions/new.
+- r23: The header button and the command palette both route to /new; /sessions/new redirects there.
 - r24: Keeping one entry point simplifies future mobile layouts.
 - r25: On mobile the primary action moves into the compact top bar.
 - r26: A single source of truth for the New session action reduces drift.
@@ -40,7 +40,7 @@ screen exposes a single New session entry point.
 - r36: The Sessions page keeps its Status and Type filters as its own local controls.
 - r37: Filters are page-scoped state; the primary action is shell-scoped.
 - r38: Removing the in-content button leaves the filter row left aligned by default.
-- r39: The header button and the command palette both route to /sessions/new.
+- r39: The header button and the command palette both route to /new; /sessions/new redirects there.
 - r40: Keeping one entry point simplifies future mobile layouts.
 - r41: On mobile the primary action moves into the compact top bar.
 - r42: A single source of truth for the New session action reduces drift.
@@ -56,7 +56,7 @@ screen exposes a single New session entry point.
 - r52: The Sessions page keeps its Status and Type filters as its own local controls.
 - r53: Filters are page-scoped state; the primary action is shell-scoped.
 - r54: Removing the in-content button leaves the filter row left aligned by default.
-- r55: The header button and the command palette both route to /sessions/new.
+- r55: The header button and the command palette both route to /new; /sessions/new redirects there.
 - r56: Keeping one entry point simplifies future mobile layouts.
 - r57: On mobile the primary action moves into the compact top bar.
 - r58: A single source of truth for the New session action reduces drift.
@@ -72,7 +72,7 @@ screen exposes a single New session entry point.
 - r68: The Sessions page keeps its Status and Type filters as its own local controls.
 - r69: Filters are page-scoped state; the primary action is shell-scoped.
 - r70: Removing the in-content button leaves the filter row left aligned by default.
-- r71: The header button and the command palette both route to /sessions/new.
+- r71: The header button and the command palette both route to /new; /sessions/new redirects there.
 - r72: Keeping one entry point simplifies future mobile layouts.
 - r73: On mobile the primary action moves into the compact top bar.
 - r74: A single source of truth for the New session action reduces drift.
@@ -88,7 +88,7 @@ screen exposes a single New session entry point.
 - r84: The Sessions page keeps its Status and Type filters as its own local controls.
 - r85: Filters are page-scoped state; the primary action is shell-scoped.
 - r86: Removing the in-content button leaves the filter row left aligned by default.
-- r87: The header button and the command palette both route to /sessions/new.
+- r87: The header button and the command palette both route to /new; /sessions/new redirects there.
 - r88: Keeping one entry point simplifies future mobile layouts.
 - r89: On mobile the primary action moves into the compact top bar.
 - r90: A single source of truth for the New session action reduces drift.

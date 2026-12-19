@@ -21,3 +21,19 @@ async def upsert_many(s: AsyncSession, entries: list[dict]) -> None:
         row.models = e.get("models", [])
         row.needs_key = e.get("needs_key", True)
     await s.flush()
+
+
+async def available(s: AsyncSession) -> list[tuple[str, str, str]]:
+    from . import provider_credentials as creds_repo
+    from . import settings as settings_repo
+    keyed = set(await creds_repo.keyed_ids(s))
+    base = (await settings_repo.get(s)).llm or {}
+    if base.get("api_key") and base.get("provider"):
+        keyed.add(base["provider"])
+    out: list[tuple[str, str, str]] = []
+    for p in await list_all(s):
+        if p.needs_key and p.id not in keyed:
+            continue
+        for m in p.models:
+            out.append((p.id, p.label, m))
+    return out

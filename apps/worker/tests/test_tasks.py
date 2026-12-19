@@ -37,3 +37,30 @@ async def test_run_engagement_sim_publishes(monkeypatch):
         await runs_repo.set_status(s, rid, "stopped")
     await asyncio.wait_for(task, timeout=10)
     assert got and got[0]["runId"] == rid
+
+
+@pytest.mark.asyncio
+async def test_plan_turn_answers_a_planning_chat_and_never_runs_it(monkeypatch):
+    from redcell_core.repositories import chat as chat_repo
+    from worker.settings import WorkerSettings
+    from worker.tasks import plan_turn
+
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    await bus.connect()
+    async with session_scope() as s:
+        ses = await sessions_repo.create(s, {"name": "P", "client": "", "kind": "general", "status": "planning",
+                                             "scope": [], "targets": []})
+        run = await runs_repo.create(s, {"session_id": ses.id, "name": "Planning", "kind": "planning",
+                                         "status": "planning", "phase": "Planning", "model": "kimi-k3"})
+        await chat_repo.create(s, run.id, "operator", "Test https://shop.acme.io")
+        rid, sid = run.id, ses.id
+
+    await plan_turn({}, rid)
+    await run_engagement({}, rid)
+    async with session_scope() as s:
+        chat = await chat_repo.list_for_run(s, rid)
+        ses = await sessions_repo.get(s, sid)
+        run = await runs_repo.get(s, rid)
+    assert any(m.card and m.card["type"] == "settings" for m in chat)
+    assert ses.targets == ["https://shop.acme.io"] and run.status == "planning"
+    assert plan_turn in WorkerSettings.functions

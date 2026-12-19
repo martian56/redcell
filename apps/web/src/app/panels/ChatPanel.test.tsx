@@ -374,6 +374,7 @@ describe('slash menu', () => {
     expect(optionNames()).toEqual([
       '/sql-injection-testing',
       '/cross-site-scripting-testing',
+      '/settings',
       '/stop',
       '/playbooks',
       '/pause',

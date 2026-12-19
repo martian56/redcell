@@ -17,6 +17,7 @@ from redcell_core.bus import (
     vpn_control_channel,
 )
 from redcell_core.db import session_scope
+from redcell_core.engine.planning import settings as draft
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
@@ -141,13 +142,9 @@ async def get_session(sid: str, s: AsyncSession = Depends(db)) -> Session:
     return await _session_schema(s, await _get_session(s, sid))
 
 
-PROXY_OR_VPN = ("Choose either an egress proxy or a VPN, not both. A VPN already carries the session's "
-                "traffic, so a proxy on top of it would not be used.")
-
-
 async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_profile_id: str | None) -> None:
     if proxy_id and vpn_profile_id:
-        raise HTTPException(422, PROXY_OR_VPN)
+        raise HTTPException(422, draft.PROXY_OR_VPN)
     if vpn_profile_id:
         if kind == "mobile":
             raise HTTPException(422, "A VPN is not available for mobile sessions.")
@@ -173,22 +170,37 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
     return await _session_schema(s, row)
 
 
+_KEEP_ON_NULL = frozenset({"name", "client", "kind", "scope", "targets", "noise_profile", "interception_mode"})
+
+
 @router.patch("/sessions/{sid}", response_model=Session)
 async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     current = await _get_session(s, sid)
     current_vpn = current.vpn_profile_id
-    egress = {"proxy_id", "vpn_profile_id"}
-    data = {k: v for k, v in body.model_dump().items() if v is not None and k not in egress}
-    for key in egress & body.model_fields_set:
-        data[key] = getattr(body, key) or None
-    if egress & body.model_fields_set:
-        proxy_id = data.get("proxy_id", current.proxy_id)
-        vpn_id = data.get("vpn_profile_id", current.vpn_profile_id)
-        await _check_egress(s, current.kind, proxy_id, vpn_id)
-    row = await sessions_repo.update(s, sid, data)
-    if data.get("status") == "archived":
+    sent = body.model_fields_set
+    values = body.model_dump()
+    changes = {k: values[k] for k in draft.FIELDS
+               if k in sent and not (values[k] is None and k in _KEEP_ON_NULL)}
+    if "servers" in changes:
+        changes["servers"] = [x.model_dump() for x in body.servers or []]
+    status = body.status if "status" in sent else None
+    if status is not None:
+        if status not in ("active", "archived"):
+            raise HTTPException(422, "A session is either active or archived.")
+        if current.status == "planning" and status == "active":
+            raise HTTPException(422, "This session is still planning. Start the run to make it active.")
+    if changes:
+        catalog = await draft.load_catalog(s)
+        clean, errors = draft.validate(changes, await draft.snapshot(s, current), catalog)
+        if errors:
+            raise HTTPException(422, " ".join(errors))
+        await draft.apply(s, sid, clean)
+    if status is not None:
+        await sessions_repo.update(s, sid, {"status": status})
+    row = await _get_session(s, sid)
+    if status == "archived":
         await _release_kept_vpn(sid, "the session was archived")
-    elif "vpn_profile_id" in data and data["vpn_profile_id"] != current_vpn:
+    elif row.vpn_profile_id != current_vpn:
         await _release_kept_vpn(sid, "the session's VPN changed")
     return await _session_schema(s, row)
 
@@ -309,7 +321,9 @@ async def set_active_run(sid: str, body: SetActiveRunInput, s: AsyncSession = De
 
 @router.post("/sessions/{sid}/runs", response_model=Run)
 async def create_run(sid: str, body: CreateRunInput, s: AsyncSession = Depends(db)) -> Run:
-    await _get_session(s, sid)
+    session = await _get_session(s, sid)
+    if session.status == "planning":
+        raise HTTPException(409, "This session is still planning. Start the run from the chat or Session settings.")
     await _ensure_no_other_live_run(s, sid)
     run = await runs_repo.create(s, {"session_id": sid, "name": body.name, "status": "queued",
                                      "phase": "Reconnaissance", "model": body.model,
@@ -715,6 +729,9 @@ async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) 
 @router.post("/runs/{rid}/chat", response_model=ChatMessage)
 async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)) -> ChatMessage:
     run = await _get_run(s, rid)
+    if run.kind == runs_repo.PLANNING:
+        from .planning import planning_chat
+        return await planning_chat(s, run, body)
     playbooks = await _resolve_playbooks(s, run, body.playbooks)
     att_dicts = [a.model_dump() for a in body.attachments] if body.attachments else None
     awaiting = await steer.is_awaiting(rid)
