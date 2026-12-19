@@ -356,3 +356,45 @@ async def test_planner_with_a_vision_model_sees_the_image_itself(monkeypatch):
     saved = [m for m in run.planner["messages"] if m.get("role") == "user"][0]
     assert saved["rc_media"][0]["name"] == "scope.png"
     assert "base64" not in json.dumps(run.planner["messages"])
+
+
+async def test_no_target_means_no_start_card_and_the_planner_is_told(monkeypatch):
+    sid, rid = await _draft("Check that the VPN tunnel works before I start the lab machine.")
+    r, _ = await _turn(rid, [
+        _call("propose_settings", name="Tunnel check", kind="network", scope=["10.10.0.0/16"]),
+        _call("request_start", summary="Check the tunnel."),
+        _say("Which machine should the run target?"),
+    ], monkeypatch)
+    session, run, chat, _ = await _state(sid, rid)
+    assert session.targets == [] and session.status == "planning"
+    assert not [m for m in chat if m.card and m.card["type"] == "start"]
+    assert "confirm" not in (run.planner or {})
+    results = {m["name"]: json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"}
+    assert "Add at least one target." in results["propose_settings"]["start_blockers"]
+    assert results["request_start"]["ok"] is False
+    assert "Add at least one target." in results["request_start"]["problems"]
+    context = [m["content"] for m in r.llm.seen[-1][0] if m.get("role") == "system"]
+    assert any("Missing before the run can start: " in c and "Add at least one target." in c for c in context)
+    assert any("do not call request_start" in c and "code needs the repository source" in c for c in context)
+
+
+async def test_an_app_uploaded_during_the_model_call_counts_for_start_blockers(monkeypatch):
+    from redcell_core.repositories import files as files_repo
+    sid, rid = await _draft("Review the Android app I am uploading.")
+
+    class UploadingLlm(_FakeLlm):
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            if not self.seen:
+                async with session_scope() as s:
+                    await files_repo.create(s, {"session_id": sid, "bucket": "b", "object_key": "k",
+                                                "filename": "app.apk", "kind": "assessment"})
+            return await super().complete(messages, tools, tool_choice)
+
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = UploadingLlm([_call("propose_settings", name="App review", kind="mobile"), _say("Ready when you are.")])
+    await r.turn()
+    _, run, _, _ = await _state(sid, rid)
+    results = {m["name"]: json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"}
+    assert not any("app binary" in p for p in results["propose_settings"].get("start_blockers", []))
+    assert r._files == ["app.apk"]

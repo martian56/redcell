@@ -107,7 +107,7 @@ class ControlMixin:
             await asyncio.sleep(0.5)
 
     async def _stopped(self) -> bool:
-        if self._stop_requested or self._budget_exhausted:
+        if self._stop_requested or self._budget_exhausted or getattr(self, "_objective_met", False):
             return True
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)

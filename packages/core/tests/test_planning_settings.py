@@ -86,3 +86,10 @@ def test_card_values_are_camel_case_and_changes_are_listed():
     assert draft.changed_fields(BASE, after) == ["targets", "vpn_profile_id"]
     values = draft.camel_values({**after, "servers": [{"server_id": "srv-3", "role": "pivot"}]})
     assert values["vpnProfileId"] == "vpn-1" and values["servers"] == [{"serverId": "srv-3", "role": "pivot"}]
+
+
+def test_planner_prompt_asks_for_a_single_objective_in_the_brief_and_a_target_first():
+    from redcell_core.engine.planning import prompt
+    assert "start the brief with that objective" in prompt.SYSTEM
+    assert "do not call request_start" in prompt.SYSTEM
+    assert "\u2014" not in prompt.SYSTEM and "\u2013" not in prompt.SYSTEM

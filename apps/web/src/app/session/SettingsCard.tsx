@@ -18,6 +18,7 @@ import {
   egressText,
   lines,
   modelText,
+  startBlocker,
   summaryLine,
   toUpdate,
   useSettingsLookups,
@@ -347,6 +348,7 @@ export function SettingsCard({
   onKeepPlanning: () => void;
 }) {
   const lookups = useSettingsLookups();
+  const { data: files } = useFiles(session?.id ?? null);
   if (!latest || !session) {
     return (
       <div className="text-[12.5px] text-faint">
@@ -354,16 +356,19 @@ export function SettingsCard({
       </div>
     );
   }
+  const values = valuesOf(session);
+  const blocker = startBlocker(values, files ? files.some((f) => f.kind === 'assessment') : null);
   return (
     <div className="w-full rounded-xl border border-border bg-panel2 p-4" data-card="settings">
-      <CardRows session={session} values={valuesOf(session)} changed={card.changed} lookups={lookups} />
-      <div className="mt-4 flex flex-wrap gap-2">
-        <button type="button" className="btn pri" disabled={starting} onClick={onStart}>
+      <CardRows session={session} values={values} changed={card.changed} lookups={lookups} />
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" className="btn pri" disabled={starting || !!blocker} onClick={onStart}>
           Start run
         </button>
         <button type="button" className="btn" onClick={onKeepPlanning}>
           Keep planning
         </button>
+        {blocker ? <span className="text-[12px] text-faint">{blocker}</span> : null}
       </div>
     </div>
   );

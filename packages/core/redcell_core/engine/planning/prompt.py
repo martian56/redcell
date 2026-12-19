@@ -33,6 +33,16 @@ SYSTEM = (
     "use private 10.x addresses). A session uses either an egress proxy or a VPN, never both.\n"
     "- The brief is a few sentences of objectives, constraints and specifics for the agents that run the "
     "engagement. Rules of engagement hold the testing window, exclusions and limits.\n"
+    "- When the operator wants one specific result rather than a broad assessment (capture a flag, prove one "
+    "named issue, get access to one host, answer one question), start the brief with that objective in plain "
+    "words and say the run should stop and report once it is reached, for example: Objective: buy the hidden "
+    "item in the shop and report the flag. Stop when the flag is found. The first run reads this to know when "
+    "it is done.\n"
+    "- A run can start only when the draft has what its type needs: network and general need a scope and at "
+    "least one target, osint needs a target or a scope, code needs the repository source, and mobile needs the "
+    "uploaded app. The draft settings below list what is still missing. While anything is listed there, do not "
+    "call request_start, do not offer to start, and do not describe the settings as ready. Fill in what is "
+    "missing from what the operator said, or ask them for it.\n"
     "- Never state or imply that a third party (a client, a hosting provider, an MSP) knows about or approved the "
     "engagement unless the operator said so. Write any approval still needed as an open to-do in the rules of "
     "engagement.\n"
@@ -139,7 +149,7 @@ def _line(label: str, value: Any) -> str:
 
 
 def context(snap: dict[str, Any], catalog: Catalog, named: Named, budget: Budget, *,
-            files: list[str], confirm_pending: bool) -> str:
+            files: list[str], confirm_pending: bool, start_problems: list[str] | None = None) -> str:
     servers = catalog.servers
     server = snap.get("server_id") or ""
     model = (f"{snap['provider']}/{snap['model']}" if snap.get("model")
@@ -164,6 +174,8 @@ def context(snap: dict[str, Any], catalog: Catalog, named: Named, budget: Budget
         _line("rules of engagement", snap.get("roe")),
         _line("brief", snap.get("brief")),
         _line("assessment files", files),
+        ("Missing before the run can start: " + " ".join(start_problems)) if start_problems
+        else "Nothing is missing to start the run.",
         "",
         "Execution servers you may propose (id: name, status):",
         *([f"- {sid}: {v['name']}, {v['status']}{', VPN ready' if v.get('vpn_ready') else ''}"
