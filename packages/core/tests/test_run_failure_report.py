@@ -114,3 +114,39 @@ async def test_other_failures_keep_the_plain_engine_error_and_stay_out_of_chat()
         assert await _engine_errors(rid) == ["engine error: execution backend unavailable: docker is down"]
     finally:
         await _cleanup(sid, rid)
+
+
+class _Log:
+    def __init__(self):
+        self.records = []
+
+    def _keep(self, msg, *args, **kwargs):
+        self.records.append((msg % args if args else msg, kwargs))
+
+    warning = exception = error = info = debug = _keep
+
+
+@pytest.mark.asyncio
+async def test_failed_chat_post_logs_a_redacted_line_without_the_exception_chain(monkeypatch):
+    from redcell_core.engine import runner as runner_mod
+    log = _Log()
+    monkeypatch.setattr(runner_mod, "get_logger", lambda _name: log)
+
+    async def broken_post(self, text):
+        raise RuntimeError("chat store down while sending " + FAKE_OR_KEY)
+
+    monkeypatch.setattr(LiveRunner, "_message_operator", broken_post)
+    sid, rid = await _seed("ProviderBlockedChatDown")
+    try:
+        await _run_live(rid, BlockedLLM(), SimBackend())
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert run.status == "failed"
+        chat_lines = [(m, kw) for m, kw in log.records if "could not post the failure" in m]
+        assert chat_lines
+        for message, kwargs in chat_lines:
+            assert not kwargs.get("exc_info")
+            assert FAKE_OR_KEY not in message
+            assert "RuntimeError" in message
+    finally:
+        await _cleanup(sid, rid)

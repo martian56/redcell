@@ -37,7 +37,7 @@ from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .kinds.base import DELEGATION
 from .llm import LlmClient
-from .provider_errors import describe_provider_error
+from .provider_errors import describe_provider_error, redact
 from .run import ReverseShellMixin
 from .run.browser_mobile import BrowserMobileMixin
 from .run.context import _PROBE_TOOLS as _PROBE_TOOLS
@@ -306,9 +306,10 @@ class LiveRunner(
         await self._event("orchestrator", "steer", info.activity_line())
         try:
             await self._message_operator(info.chat_message())
-        except Exception:
-            get_logger("engine.runner").warning("could not post the failure to chat for run %s",
-                                                self.run_id, exc_info=True)
+        except Exception as post_exc:
+            detail = redact(f"{type(post_exc).__name__}: {post_exc}", self._llm_secrets())
+            get_logger("engine.runner").warning("could not post the failure to chat for run %s: %s",
+                                                self.run_id, detail[:300])
         return info.summary()
 
     async def _book_elapsed(self, started: float) -> None:
