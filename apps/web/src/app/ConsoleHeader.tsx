@@ -265,10 +265,10 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (
         <RunDetails
-          summary={`${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
+          summary={planning ? `$${run.costUsd.toFixed(2)}` : `${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
           rows={[
             ['Model', run.model],
-            ['Elapsed', fmtElapsed(elapsed)],
+            ...(planning ? [] : ([['Elapsed', fmtElapsed(elapsed)]] as [string, string][])),
             ['Tokens', fmtTokens(run.tokens)],
             ['Cost', `$${run.costUsd.toFixed(2)}`],
             ...(coverage != null && coverage.totalHosts > 0
