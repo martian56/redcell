@@ -46,6 +46,19 @@ async def list_running(s: AsyncSession) -> list[Shell]:
     return list((await s.scalars(select(Shell).where(Shell.status == "running"))).all())
 
 
+async def close_stale_reverse(s: AsyncSession, live_ids: set[str]) -> list[str]:
+    rows = (await s.scalars(
+        select(Shell).where(Shell.kind == "reverse", Shell.status == "running"))).all()
+    closed: list[str] = []
+    for row in rows:
+        if row.id in live_ids:
+            continue
+        row.status = "closed"
+        closed.append(row.id)
+    await s.flush()
+    return closed
+
+
 async def set_status(s: AsyncSession, shell_id: str, status: str) -> None:
     row = await s.get(Shell, shell_id)
     if row:

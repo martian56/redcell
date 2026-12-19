@@ -35,3 +35,19 @@ async def set_status(s: AsyncSession, lid: str, status: str) -> None:
     if row:
         row.status = status
         await s.flush()
+
+
+LIVE_STATUSES = ("starting", "listening")
+
+
+async def close_stale(s: AsyncSession, live_ids: set[str]) -> list[str]:
+    rows = (await s.scalars(
+        select(Listener).where(Listener.status.in_(LIVE_STATUSES)))).all()
+    closed: list[str] = []
+    for row in rows:
+        if row.id in live_ids:
+            continue
+        row.status = "closed"
+        closed.append(row.id)
+    await s.flush()
+    return closed

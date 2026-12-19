@@ -15,6 +15,8 @@ async def on_startup(ctx) -> None:
     configure_logging()
     await bus.connect()
     await storage.ensure_buckets()
+    from redcell_core.engine.live import reconcile_live_connections
+    await reconcile_live_connections()
     await ctx["redis"].enqueue_job("resume_running")
 
 
