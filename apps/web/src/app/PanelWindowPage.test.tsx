@@ -94,10 +94,29 @@ describe('PanelWindowPage', () => {
     expect(screen.getByTestId('console')).toBeInTheDocument();
   });
 
-  it('says so when the panel is not part of the session', () => {
+  it('says so when the panel is not part of the session and never announces it', () => {
     renderAt('/sessions/ses-1/panel/device');
     expect(screen.getByText('Device is not part of this session.')).toBeInTheDocument();
     expect(screen.queryByTestId('panel-device')).toBeNull();
+    expect(h.start).not.toHaveBeenCalled();
+    vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Return to console' }));
+    expect(h.leave).not.toHaveBeenCalled();
+  });
+
+  it('waits for the session before announcing', () => {
+    h.session = { data: undefined, isLoading: true, isError: false };
+    const view = renderAt('/sessions/ses-1/panel/chat');
+    expect(h.start).not.toHaveBeenCalled();
+    h.session = { data: SESSION, isLoading: false, isError: false };
+    view.rerender(
+      <MemoryRouter initialEntries={['/sessions/ses-1/panel/chat']}>
+        <Routes>
+          <Route path="/sessions/:id/panel/:panel" element={<PanelWindowPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(h.start).toHaveBeenCalledWith('ses-1', 'chat');
   });
 
   it('says so when the session cannot be loaded', () => {

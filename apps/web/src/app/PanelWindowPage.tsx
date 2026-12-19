@@ -24,6 +24,7 @@ export function PanelWindowPage() {
   const { data: session, isLoading, isError } = useSession(sessionId);
   const announcer = useRef<PanelAnnouncer | null>(null);
   const label = panelId ? PANEL_LABELS[panelId] : '';
+  const allowed = !!session && !!panelId && panelAllowed(panelId, session.kind);
 
   useEffect(() => {
     setActiveSession(sessionId);
@@ -34,14 +35,14 @@ export function PanelWindowPage() {
   }, [session, runParam, setActiveRun]);
 
   useEffect(() => {
-    if (!sessionId || !panelId) return;
+    if (!sessionId || !panelId || !allowed) return;
     const a = startPanelAnnouncer(sessionId, panelId);
     announcer.current = a;
     return () => {
       a.stop();
       announcer.current = null;
     };
-  }, [sessionId, panelId]);
+  }, [sessionId, panelId, allowed]);
 
   useEffect(() => {
     if (!label) return;
