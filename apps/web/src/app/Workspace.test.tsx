@@ -1,6 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
-import { useWorkspace } from '@/store/workspace';
+import { useWorkspace, usedPanels } from '@/store/workspace';
+import { useUI } from '@/store/ui';
+import { useToasts } from '@/components/ui/toast';
+import { forgetPanelWindows } from '@/lib/popout';
 
 vi.mock('./panels/PanelView', () => ({
   PanelView: ({ id }: { id: string }) => <textarea data-testid={`panel-${id}`} aria-label={id} />,
@@ -39,6 +42,7 @@ function buttonFor(tileId: string, name: string): HTMLElement {
 }
 
 beforeEach(() => {
+  useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
 });
@@ -170,5 +174,81 @@ describe('Workspace maximize', () => {
     expect(useWorkspace.getState().maximized).toBe(id);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(useWorkspace.getState().maximized).toBeNull();
+  });
+});
+
+describe('Workspace pop out', () => {
+  beforeEach(() => {
+    forgetPanelWindows();
+    useUI.setState({ activeSessionId: 'ses-1', activeRunId: null });
+    useToasts.setState({ toasts: [] });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    useUI.setState({ activeSessionId: null });
+  });
+
+  function tileOf(panel: string): string {
+    return Object.entries(useWorkspace.getState().tiles).find(([, t]) => t.panels.includes(panel as never))![0];
+  }
+
+  it('renders a pop out button right before maximize in every group', () => {
+    render(<Workspace />);
+    const buttons = screen.getAllByRole('button', { name: 'Open panel in a new window' });
+    expect(buttons.length).toBe(Object.keys(useWorkspace.getState().tiles).length);
+    expect(buttons[0]).toHaveAttribute('data-tip', 'Open panel in a new window');
+    expect(buttons[0]).toHaveClass('tiletb-btn');
+    expect(buttons[0]!.nextElementSibling).toHaveAttribute('aria-label', 'Maximize panel');
+  });
+
+  it('opens the active tab in a named window and takes it out of the layout', () => {
+    const w = { closed: false, focus: vi.fn() } as unknown as Window;
+    const open = vi.spyOn(window, 'open').mockReturnValue(w);
+    const id = tileOf('loot');
+    useWorkspace.getState().setActive(id, 'loot');
+    render(<Workspace />);
+    fireEvent.click(buttonFor(id, 'Open panel in a new window'));
+    expect(open).toHaveBeenCalledWith(
+      '/sessions/ses-1/panel/loot',
+      'redcell-panel-ses-1-loot',
+      expect.stringContaining('popup'),
+    );
+    expect(usedPanels(useWorkspace.getState().tiles).has('loot')).toBe(false);
+    expect(screen.queryByTestId('panel-loot')).toBeNull();
+  });
+
+  it('keeps the layout and shows a notice when the popup is blocked', () => {
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    render(<Workspace />);
+    const id = tileOf('chat');
+    const before = useWorkspace.getState().tiles;
+    fireEvent.click(buttonFor(id, 'Open panel in a new window'));
+    expect(useWorkspace.getState().tiles).toBe(before);
+    expect(useToasts.getState().toasts).toHaveLength(1);
+  });
+
+  it('lists a popped out panel in the add menu as its window and focuses it', () => {
+    const w = { closed: false, focus: vi.fn() } as unknown as Window;
+    const open = vi.spyOn(window, 'open').mockReturnValue(w);
+    render(<Workspace />);
+    fireEvent.click(buttonFor(tileOf('chat'), 'Open panel in a new window'));
+    const add = document.querySelector('[data-tip="Add a tab to this panel"]') as HTMLElement;
+    fireEvent.click(add.closest('button')!);
+    const listbox = screen.getByRole('listbox');
+    expect(listbox).toHaveTextContent('Go to Chat window');
+    expect(listbox).not.toHaveTextContent('Add Chat');
+    fireEvent.click(screen.getByText('Go to Chat window'));
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(w.focus).toHaveBeenCalledTimes(2);
+  });
+
+  it('has no pop out button on mobile', () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (q: string) =>
+        ({ matches: true, media: q, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList,
+    );
+    render(<Workspace />);
+    expect(screen.queryByRole('button', { name: 'Open panel in a new window' })).toBeNull();
   });
 });
