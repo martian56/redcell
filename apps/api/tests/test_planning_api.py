@@ -46,7 +46,13 @@ def _login(c):
 
 async def _pend_confirm(rid):
     async with session_scope() as s:
-        await runs_repo.merge_planner(s, rid, {"confirm": {"messageId": "msg-x"}})
+        card = await chat_repo.create(s, rid, "assistant", "", card={"type": "start", "summary": "Go", "values": {}})
+        await runs_repo.merge_planner(s, rid, {"confirm": {"messageId": card.id}})
+
+
+async def _planner_says(rid, text):
+    async with session_scope() as s:
+        await chat_repo.create(s, rid, "assistant", text)
 
 
 async def _planner(rid):
@@ -162,6 +168,11 @@ def test_only_an_operator_confirmation_of_a_pending_card_starts_from_chat(enqueu
         assert any("cannot start yet" in t and "target" in t for t in c.portal.call(_assistant_lines, rid))
 
         _ready(c, sid)
+        c.portal.call(_pend_confirm, rid)
+        c.portal.call(_planner_says, rid, "Before that, are you authorized to test it?")
+        c.post(f"/api/v1/runs/{rid}/chat", json={"text": "yes"})
+        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
+
         c.portal.call(_pend_confirm, rid)
         assert c.post(f"/api/v1/runs/{rid}/chat", json={"text": "Yes, start it."}).status_code == 200
         after = c.get(f"/api/v1/sessions/{sid}").json()

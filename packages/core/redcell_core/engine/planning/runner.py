@@ -94,6 +94,10 @@ class PlanningRunner(LiveRunner):
     async def _ensure_orchestrator(self, s) -> str:
         return "planner"
 
+    async def _book_usage(self, out: dict[str, Any], source: str) -> None:
+        await super()._book_usage(out, source)
+        self._budget.cost_used += float(out.get("cost") or 0.0)
+
     async def _still_planning(self) -> bool:
         async with session_scope() as s:
             session = await sessions_repo.get(s, self.session_id)
