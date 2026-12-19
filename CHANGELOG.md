@@ -3,6 +3,16 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.18.0] - 2026-12-19
+
+- Slash commands in the run chat: type `/` to pick a playbook or a command. An attached playbook is sent with the message and loaded on the orchestrator's next delegation (#449)
+- A panel can be opened in its own browser window, for a second monitor, and docks back where it was when that window closes (#450)
+- Every panel group has a maximize button; Escape or the same button restores the layout (#448)
+- Terminal output is stored in the database as well as the live buffer, so shell history survives a cache restart (#444)
+- The Terminals panel shows closed shells as closed, lists them last and no longer sends them input (#447)
+- Console tabs on the same session keep their layout in step instead of overwriting each other (#446)
+- The model catalog sync runs only in the main repository, not in forks (#443)
+
 ## [0.17.2] - 2026-12-19
 
 - After a worker restart, reverse shells and listeners that died with the old process are marked closed, so runs and the panels no longer offer them, and the API refuses input to a closed reverse shell (#435)
