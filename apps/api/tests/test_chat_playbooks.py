@@ -114,7 +114,7 @@ def test_disabled_playbook_is_rejected(monkeypatch):
 def test_live_run_steer_carries_playbooks(monkeypatch):
     steers: list[dict] = []
 
-    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         steers.append({"text": text, "playbooks": playbooks})
         return True
 
@@ -140,7 +140,7 @@ def test_finished_run_reopens_with_playbooks_without_asking_the_model(monkeypatc
         calls["answer"] += 1
         return {"kind": "reply", "text": "should not be called"}
 
-    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         calls["steers"].append({"text": text, "playbooks": playbooks})
         return True
 
@@ -173,7 +173,7 @@ def test_finished_run_reopens_with_playbooks_without_asking_the_model(monkeypatc
 def test_send_fails_with_503_when_the_steer_is_not_kept(monkeypatch):
     rid, spawned = _client_with_run(monkeypatch, "running")
 
-    async def lost_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def lost_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         return False
 
     monkeypatch.setattr(resources.steer, "push_steer", lost_push)
@@ -198,7 +198,7 @@ def test_send_to_a_finished_run_with_playbooks_queues_before_answering(monkeypat
 def _lost_steer_setup(monkeypatch, answer_kind: str = "continue"):
     calls = {"enqueued": [], "controls": []}
 
-    async def lost_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def lost_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         return False
 
     async def fake_answer(rid, text):
@@ -256,7 +256,7 @@ def test_lost_steer_does_not_wake_a_live_run_or_promise_a_paused_one(monkeypatch
 def test_queued_message_is_not_queued_twice(monkeypatch):
     pushes: list[str] = []
 
-    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None) -> bool:
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
         pushes.append(text)
         return True
 

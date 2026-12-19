@@ -94,8 +94,31 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         if (!res.ok) throw new Error(`${res.status} ${res.statusText} on upload`);
         return res.json();
       },
+      attach: async (sessionId, file, name, opts) => {
+        const fd = new FormData();
+        fd.append('file', file, name);
+        if (opts?.voice) fd.append('voice', 'true');
+        const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
+          method: 'POST',
+          credentials: 'include',
+          body: fd,
+        });
+        if (!res.ok) {
+          let detail: string | undefined;
+          try {
+            const body = (await res.json()) as { detail?: unknown };
+            if (typeof body?.detail === 'string') detail = body.detail;
+          } catch {
+            detail = undefined;
+          }
+          throw Object.assign(new Error(`${res.status} ${res.statusText} on attach`), { status: res.status, detail });
+        }
+        return res.json();
+      },
       remove: (fileId) => req(`/files/${fileId}`, { method: 'DELETE' }),
       downloadUrl: (fileId) => `${baseUrl}/files/${encodeURIComponent(fileId)}`,
+      viewUrl: (fileId) => `${baseUrl}/files/${encodeURIComponent(fileId)}/view`,
+      thumbUrl: (fileId) => `${baseUrl}/files/${encodeURIComponent(fileId)}/thumb`,
     },
     intel: {
       get: (sessionId) => req(`/sessions/${sessionId}/intel`),
@@ -165,6 +188,8 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       removeProviderKey: (providerId) =>
         req(`/provider-keys/${encodeURIComponent(providerId)}`, { method: 'DELETE' }),
       availableModels: () => req('/models/available'),
+      modelCatalog: () => req('/models/catalog'),
+      helpers: (main) => req(`/capabilities/helpers${qs(main)}`),
       ngrokStatus: () => req('/integrations/ngrok'),
       setNgrokToken: (token) => req('/integrations/ngrok', json({ token })),
       clearNgrokToken: () => req('/integrations/ngrok', { method: 'DELETE' }),
@@ -206,6 +231,24 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         ...(opts?.priority ? { priority: true } : {}),
         ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
       })),
+      transcribe: (runId, fileId) => req(`/runs/${runId}/chat/transcribe`, json({ fileId })),
+      speech: async (messageId) => {
+        const res = await fetch(`${baseUrl}/chat/${encodeURIComponent(messageId)}/speech`, {
+          method: 'POST',
+          credentials: 'include',
+        });
+        if (!res.ok) {
+          let detail: string | undefined;
+          try {
+            const body = (await res.json()) as { detail?: unknown };
+            if (typeof body?.detail === 'string') detail = body.detail;
+          } catch {
+            detail = undefined;
+          }
+          throw Object.assign(new Error(`${res.status} ${res.statusText} on speech`), { status: res.status, detail });
+        }
+        return res.blob();
+      },
       subscribe: (runId, cb) => subscribe('chat', runId, (m) => cb(m as never)),
     },
     events: {

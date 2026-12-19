@@ -18,6 +18,7 @@ vi.mock('@/features/hooks', () => ({
   useSession: () => ({ data: sessionData.current }),
   useRun: () => ({ data: run }),
   useElapsed: () => 0,
+  useModelFacts: () => undefined,
   useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
   useCoverageStats: () => ({ data: undefined }),
   useEngagementMemories: () => ({ data: undefined }),

@@ -1,0 +1,26 @@
+{
+  "note": "Hand maintained capability rules for model families. Used when the synced sources say nothing about a model. First match wins; patterns are regular expressions matched against the lowercased model id without its vendor prefix.",
+  "families": [
+    {"match": "^gpt-oss", "input": ["text"], "output": ["text"]},
+    {"match": "^(gpt-4o|gpt-4\\.1|gpt-5|gpt-6|o3|o4)", "input": ["text", "image", "file"], "output": ["text"]},
+    {"match": "^claude-", "input": ["text", "image", "file"], "output": ["text"]},
+    {"match": "^gemini-.*-(tts|image)", "input": ["text"], "output": ["text"]},
+    {"match": "^gemini-", "input": ["text", "image", "file", "audio", "video"], "output": ["text"]},
+    {"match": "^gemma-[34]", "input": ["text", "image"], "output": ["text"]},
+    {"match": "^grok-4", "input": ["text", "image"], "output": ["text"]},
+    {"match": "^glm-[0-9.]+v", "input": ["text", "image"], "output": ["text"]},
+    {"match": "(^|-)vl(-|$)|-omni", "input": ["text", "image"], "output": ["text"]},
+    {"match": "^(pixtral|mistral-(small|medium|large)-(3|4|latest))", "input": ["text", "image"], "output": ["text"]},
+    {"match": "^llama-4", "input": ["text", "image"], "output": ["text"]},
+    {"match": "^nova-(lite|pro|premier)", "input": ["text", "image", "file", "video"], "output": ["text"]},
+    {"match": "^muse-glimmer", "input": ["text", "image", "file"], "output": ["text"]},
+    {"match": "^muse-", "input": ["text", "image", "file", "audio", "video"], "output": ["text"]},
+    {"match": "^kimi-k(2\\.[5-9]|3)", "input": ["text", "image", "file", "video"], "output": ["text"]},
+    {"match": "^qwen(3\\.[5-9]|4)", "input": ["text", "image", "file", "video"], "output": ["text"]},
+    {"match": "^minimax-m[34]", "input": ["text", "image", "video"], "output": ["text"]},
+    {"match": "^mistral-5", "input": ["text", "image", "file"], "output": ["text"]},
+    {"match": "^deepseek-v4\\.1-flash", "input": ["text", "image", "file"], "output": ["text"]},
+    {"match": "^(glm-5\\.3-flash|mimo-v2\\.6)", "input": ["text", "image", "file", "video"], "output": ["text"]},
+    {"match": "^(inkling|hy4|ling-3)", "input": ["text", "image", "file"], "output": ["text"]}
+  ]
+}

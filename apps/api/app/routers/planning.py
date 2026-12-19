@@ -34,7 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db
 from ..ratelimit import rate_limit
-from .resources import _get_session, _session_schema
+from .resources import _get_session, _session_schema, chat_attachments
 
 router = APIRouter(tags=["planning"], dependencies=[Depends(current_user)])
 
@@ -74,7 +74,7 @@ async def create_draft(body: CreateDraftSessionInput, s: AsyncSession = Depends(
     await sessions_repo.set_active_run(s, row.id, run.id)
     msg = None
     if text or body.attachments:
-        attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
+        attachments = await chat_attachments(s, row.id, body.attachments)
         msg = await chat_repo.create(s, run.id, "operator", text, attachments=attachments)
     schema = await _session_schema(s, row)
     await s.commit()
@@ -135,7 +135,7 @@ async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessag
         raise HTTPException(422, "Playbooks apply once the run starts. Start the run, then attach them.")
     rid, sid = run.id, run.session_id
     text = body.text.strip()
-    attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
+    attachments = await chat_attachments(s, sid, body.attachments)
     msg = await chat_repo.create(s, rid, "operator", text, attachments=attachments)
     schema = ChatMessage.model_validate(msg)
     session = await sessions_repo.get(s, sid)
@@ -145,7 +145,8 @@ async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessag
     await _publish(msg)
     if not planning:
         return schema
-    if claimed and not attachments and is_confirmation(text):
+    files = [a for a in attachments or [] if not a.get("voice")]
+    if claimed and not files and is_confirmation(text):
         try:
             _, started = await begin_run(s, sid)
             started_id = started.id

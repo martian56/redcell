@@ -11,6 +11,7 @@ catalog changed; a non-zero exit means the fetch or parse failed.
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import re
 import sys
@@ -18,9 +19,21 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-CATALOG = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core" / "data" / "openrouter_models.json"
+_CORE = Path(__file__).resolve().parents[1] / "packages" / "core" / "redcell_core"
+CATALOG = _CORE / "data" / "openrouter_models.json"
+CAPABILITIES = _CORE / "data" / "model_capabilities.json"
+PRICES = _CORE / "data" / "openrouter_prices.json"
+PROVIDER = "openrouter"
 
-MODELS_URL = "https://openrouter.ai/api/v1/models"
+_spec = importlib.util.spec_from_file_location("model_caps", _CORE / "model_caps.py")
+assert _spec and _spec.loader
+model_caps = importlib.util.module_from_spec(_spec)
+sys.modules.setdefault("model_caps", model_caps)
+_spec.loader.exec_module(model_caps)
+
+MODELS_URL = "https://openrouter.ai/api/v1/models?output_modalities=all"
+SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech/models"
+SPECIALISTS = _CORE / "data" / "specialists.json"
 
 # Vendors whose models belong in the catalog. OpenRouter lists hundreds of
 # models; keeping the ones under these prefixes is what makes a new frontier
@@ -82,10 +95,22 @@ DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2}
 RECENT_DAYS = 365
 
 
-def fetch_models() -> list[dict]:
-    req = urllib.request.Request(MODELS_URL, headers={"User-Agent": "redcell-catalog-sync"})
+def _get(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "redcell-catalog-sync"})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_speech_models() -> list[dict]:
+    try:
+        data = _get(SPEECH_URL).get("data")
+    except (urllib.error.URLError, ValueError, json.JSONDecodeError):
+        return []
+    return [m for m in data or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+
+
+def fetch_models() -> list[dict]:
+    payload = _get(MODELS_URL)
     data = payload.get("data")
     if not isinstance(data, list) or not data:
         raise ValueError("OpenRouter returned no model data")
@@ -116,7 +141,136 @@ def serialize(models: list[str]) -> str:
     return json.dumps(sorted(set(models)), indent=2, ensure_ascii=False) + "\n"
 
 
+def capabilities(live: list[dict], kept: list[str], old: dict) -> dict:
+    """Normalised modalities for the kept models: from OpenRouter's architecture fields, else the
+    entry already on file, else the family rules."""
+    by_id = {m["id"]: m for m in live}
+    table: dict[str, dict] = {}
+    for mid in kept:
+        source = by_id.get(mid) or {}
+        entry = model_caps.from_openrouter(source)
+        entry = entry or (old.get(mid) or model_caps.family(mid) or dict(model_caps.UNKNOWN))
+        table[mid] = model_caps.with_limits(entry, model_caps.limits_from_openrouter(source))
+    return dict(sorted(table.items()))
+
+
+def _per_million(value) -> float | None:
+    try:
+        price = float(value)
+    except (TypeError, ValueError):
+        return None
+    return round(price * 1_000_000, 6) if price >= 0 else None
+
+
+def prices(live: list[dict], kept: list[str], old: dict) -> dict:
+    """USD per million tokens for each kept model: prompt and completion, plus image and audio input
+    where OpenRouter prices them separately. A model missing from the response keeps its old entry."""
+    by_id = {m["id"]: m for m in live}
+    table: dict[str, dict] = {}
+    for mid in kept:
+        pricing = (by_id.get(mid) or {}).get("pricing") or {}
+        inp, out = _per_million(pricing.get("prompt")), _per_million(pricing.get("completion"))
+        if inp is None or out is None:
+            if mid in old:
+                table[mid] = old[mid]
+            continue
+        entry = {"input": inp, "output": out}
+        for key in ("image", "audio"):
+            extra = _per_million(pricing.get(key))
+            if extra:
+                entry[key] = extra
+        table[mid] = entry
+    return dict(sorted(table.items()))
+
+
+def write_capabilities(table: dict) -> None:
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    current[PROVIDER] = table
+    CAPABILITIES.write_text(model_caps.dump(current), encoding="utf-8")
+
+
+def offline() -> int:
+    """Rebuild the capability entries for the models already in the catalog without a fetch."""
+    kept = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else []
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(model_caps.backfill({PROVIDER: kept}, current)[PROVIDER])
+    print(f"capabilities: {len(kept)} openrouter models (offline)")
+    return 0
+
+
+def _per(value) -> float:
+    try:
+        return max(0.0, float(value or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def specialist_price(kind: str, pricing: dict) -> dict:
+    """The price of a model that is not a chat model, in the unit the source bills it in. Speech is
+    billed per input character, per generated second, or per token; transcription per second of
+    audio or per token; image generation per image or per image token."""
+    prompt, completion = _per(pricing.get("prompt")), _per(pricing.get("completion"))
+    if kind == "speech":
+        if prompt and completion:
+            return {"per_million_tokens": [round(prompt * 1e6, 6), round(completion * 1e6, 6)]}
+        if prompt:
+            return {"per_million_chars": round(prompt * 1e6, 6)}
+        if completion:
+            return {"per_second": round(completion, 6)}
+        return {"free": True}
+    if kind == "transcription":
+        if completion:
+            return {"per_million_tokens": [round(prompt * 1e6, 6), round(completion * 1e6, 6)]}
+        if prompt:
+            return {"per_minute": round(prompt * 60, 6)}
+        return {"free": True}
+    image, token = _per(pricing.get("image")), _per(pricing.get("image_output") or pricing.get("image_token"))
+    out: dict = {}
+    if image:
+        out["per_image"] = round(image, 6)
+    if token:
+        out["per_million_image_tokens"] = round(token * 1e6, 6)
+    return out or {"free": True}
+
+
+_KINDS = {"speech": "speech", "transcription": "transcription", "image": "image"}
+
+
+def specialists(live: list[dict], speech: list[dict]) -> dict:
+    """OpenRouter's speech, transcription and image generation models, with prices, and for speech
+    the voices and audio formats the speech models API publishes."""
+    voices = {}
+    for m in speech:
+        for out in m.get("output_modalities") or []:
+            params = (out or {}).get("supported_parameters") or {}
+            voice = params.get("voice") or {}
+            fmt = params.get("response_format") or {}
+            voices[m["id"]] = {
+                "voices": list(voice.get("values") or []) if voice.get("type") == "enum" else [],
+                "formats": list(fmt.get("values") or []),
+            }
+    table: dict[str, dict] = {}
+    for m in live:
+        outs = (m.get("architecture") or {}).get("output_modalities") or []
+        if len(outs) != 1 or outs[0] not in _KINDS or ":batch" in m["id"]:
+            continue
+        kind = _KINDS[outs[0]]
+        entry = {"kind": kind, "price": specialist_price(kind, m.get("pricing") or {})}
+        if kind == "speech":
+            entry.update(voices.get(m["id"]) or {"voices": [], "formats": []})
+        table[m["id"]] = entry
+    return dict(sorted(table.items()))
+
+
+def write_specialists(provider: str, table: dict) -> None:
+    current = json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+    current[provider] = table
+    SPECIALISTS.write_text(model_caps.dump(current), encoding="utf-8")
+
+
 def main() -> int:
+    if "--offline" in sys.argv[1:]:
+        return offline()
     try:
         live = fetch_models()
     except (urllib.error.URLError, ValueError, KeyError, json.JSONDecodeError) as exc:
@@ -134,6 +288,16 @@ def main() -> int:
     removed = [m for m in old if m not in kept]
 
     CATALOG.write_text(serialize(kept), encoding="utf-8")
+    current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
+    write_capabilities(capabilities(live, kept, current.get(PROVIDER) or {}))
+    old_prices = json.loads(PRICES.read_text(encoding="utf-8")) if PRICES.exists() else {}
+    PRICES.write_text(model_caps.dump({PROVIDER: prices(live, kept, old_prices.get(PROVIDER) or {})}),
+                      encoding="utf-8")
+    special = specialists(live, fetch_speech_models())
+    if special:
+        write_specialists(PROVIDER, special)
+    kinds = {k: sum(1 for v in special.values() if v["kind"] == k) for k in _KINDS.values()}
+    print(f"specialists: {kinds}")
 
     print(f"catalog: {len(kept)} models ({len(added)} added, {len(removed)} removed)")
     for m in added:

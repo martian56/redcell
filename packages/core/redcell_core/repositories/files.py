@@ -59,3 +59,8 @@ async def delete(s: AsyncSession, fid: str) -> bool:
     await s.delete(row)
     await s.flush()
     return True
+
+
+async def find_by_key(s: AsyncSession, sid: str, bucket: str, key: str) -> File | None:
+    stmt = select(File).where(File.session_id == sid, File.bucket == bucket, File.object_key == key)
+    return (await s.scalars(stmt)).first()

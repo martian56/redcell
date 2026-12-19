@@ -3,6 +3,7 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
 import { errorStatus } from '@/lib/errors';
 import { queryClient } from '@/lib/query';
+import { createShellInputSender, type ShellInputSender } from '@/lib/shellInput';
 
 export type TerminalEntry = {
   el: HTMLDivElement;
@@ -10,9 +11,49 @@ export type TerminalEntry = {
   fit: FitAddon;
 };
 
-type InternalEntry = TerminalEntry & { inputEnabled: boolean; teardown: () => void };
+type InternalEntry = TerminalEntry & { inputEnabled: boolean; teardown: (keepInput: boolean) => void };
 
 const registry = new Map<string, InternalEntry>();
+
+type InputSlot = { sender: ShellInputSender; attached: boolean };
+
+const inputs = new Map<string, InputSlot>();
+
+function attachInput(shellId: string): ShellInputSender {
+  const existing = inputs.get(shellId);
+  if (existing) {
+    existing.attached = true;
+    return existing.sender;
+  }
+  const slot: InputSlot = {
+    attached: true,
+    sender: createShellInputSender(
+      (data) => apiClient.shells.write(shellId, data),
+      (err) => {
+        const status = errorStatus(err);
+        if (status === 404 || status === 409) slot.sender.clear();
+        if (status === 409) void queryClient.invalidateQueries({ queryKey: ['shells'] });
+      },
+      () => {
+        if (!slot.attached && inputs.get(shellId) === slot) inputs.delete(shellId);
+      },
+    ),
+  };
+  inputs.set(shellId, slot);
+  return slot.sender;
+}
+
+function detachInput(shellId: string, dropPending: boolean): void {
+  const slot = inputs.get(shellId);
+  if (!slot) return;
+  slot.attached = false;
+  if (dropPending) slot.sender.dispose();
+  if (dropPending || slot.sender.isIdle()) inputs.delete(shellId);
+}
+
+export function shellInputsInUse(): string[] {
+  return [...inputs.keys()];
+}
 
 const THEME = {
   background: '#000000',
@@ -65,13 +106,11 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
 
   const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
 
+  const input = attachInput(shellId);
+
   const onData = term.onData((data) => {
     if (!entry.inputEnabled) return;
-    apiClient.shells.write(shellId, data).catch((err: unknown) => {
-      if (errorStatus(err) === 409) {
-        void queryClient.invalidateQueries({ queryKey: ['shells'] });
-      }
-    });
+    input.push(data);
     if (apiMode !== 'mock') return;
     if (data === '\r') term.write(`\r\n\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
     else if (data === '\x7f') term.write('\b \b');
@@ -83,8 +122,9 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     term,
     fit,
     inputEnabled: true,
-    teardown: () => {
+    teardown: (keepInput) => {
       onData.dispose();
+      detachInput(shellId, !keepInput);
       unsub();
       term.dispose();
       el.remove();
@@ -102,16 +142,19 @@ export function setTerminalInput(shellId: string, enabled: boolean): void {
   entry.term.options.cursorBlink = enabled;
 }
 
-export function disposeTerminal(shellId: string): void {
+export function disposeTerminal(shellId: string, { keepInput = false }: { keepInput?: boolean } = {}): void {
   const entry = registry.get(shellId);
-  if (!entry) return;
-  entry.teardown();
+  if (!entry) {
+    if (!keepInput) detachInput(shellId, true);
+    return;
+  }
+  entry.teardown(keepInput);
   registry.delete(shellId);
 }
 
 export function reapTerminals(keep: Iterable<string>): void {
   const alive = new Set(keep);
   for (const id of [...registry.keys()]) {
-    if (!alive.has(id)) disposeTerminal(id);
+    if (!alive.has(id)) disposeTerminal(id, { keepInput: true });
   }
 }

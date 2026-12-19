@@ -61,6 +61,7 @@ Models are pluggable through LiteLLM, so you can point it at OpenAI, Anthropic, 
 - **Reverse shells.** An agent opens a listener, catches the shell, and gives you an interactive terminal on it. You can also open your own terminals and run commands yourself.
 - **Network pivoting.** Route tool traffic through a caught reverse shell to reach hosts that are only visible from the compromised machine. A chisel reverse SOCKS tunnel carries it, and nmap runs through the tunnel automatically.
 - **Plan in the chat.** A new session opens on its chat. Say what you are testing and the orchestrator, in a planning state, does light footprinting of the hosts you named (DNS, WHOIS, certificate logs, a look at your URLs and the common web ports), then fills in the session settings and shows them as a card you can edit in place. Nothing beyond that runs until you press Start run or confirm its start card. The same settings live in the Session settings panel at any time.
+- **Images, files and voice in the chat.** Attach screenshots, PDFs and files, or send a voice message. The run's model reads them itself when it can; otherwise a helper model from a provider you have a key for reads them and passes on what it found. The agent shows you what it finds the same way: browser screenshots, images and files from the target, dumps it saved.
 - **Chat drives the run.** The orchestrator is in the chat. Ask it what it is doing and it answers while the executors keep working, steer it and it changes course, and when the run ends it leaves a summary. A session keeps one continuous thread across its runs.
 - **Limits the agent cannot talk its way past.** Write "read-only" or "no exploitation" in the run instruction or the rules of engagement and the run is held to it at the tool gate, not only in the prompt. Blocked actions are logged, and only you can lift the limit.
 - **A plan you can read.** The orchestrator keeps a task list, updates it as it goes, and carries unfinished tasks into the next run of the session.
@@ -202,6 +203,7 @@ Backend config is one root `.env` (see `.env.example`), read by both the API and
 - `REDCELL_RUN_MODE`: `live` (default) or `sim`.
 - `REDCELL_DATABASE_URL`, `REDCELL_REDIS_URL`, `REDCELL_S3_*`: infrastructure.
 - `REDCELL_SECRET_KEY`: Fernet key for encrypting stored credentials. Set a real one before you go to production.
+- `REDCELL_ATTACHMENT_IMAGE_MAX_MB`, `REDCELL_ATTACHMENT_FILE_MAX_MB`, `REDCELL_ATTACHMENT_AUDIO_MAX_MB`, `REDCELL_ATTACHMENT_VIDEO_MAX_MB`: size limits for chat attachments (10, 25, 25 and 25 MB).
 
 Provider API keys, the execution image, scope guardrails, and report branding live in the Settings page and are stored in the database, encrypted where they need to be.
 
@@ -228,6 +230,7 @@ deploy.sh                    self-host deploy, interactive or answered through t
 - [How it compares](docs/COMPARISON.md) - what REDCELL does differently from a single-agent loop, advisory assistants, and scripted scanners, and where it is weaker.
 - [Knowledge corpus](docs/KNOWLEDGE.md) - load MITRE ATT&CK, OWASP WSTG, ASVS or your own JSONL into the knowledge store the planner retrieves from.
 - [Skills](docs/SKILLS.md) - composable per-technique playbooks the agent can select by objective, and how to add your own.
+- [Chat attachments and helper models](docs/CHAT-MEDIA.md) - images, files and voice in the chat, which model reads them, and how they are served safely.
 - [Architecture](docs/ARCHITECTURE.md) - the components, how a run flows, cross-process coordination.
 - [Hardening & threat model](docs/HARDENING.md) - deploy safely, secrets, scope, and data retention. Read this before running REDCELL anywhere but your own machine.
 - [Pre-authentication surface](docs/PRE-AUTH-SURFACE.md) - what an unauthenticated client can observe, and how to keep that minimal.

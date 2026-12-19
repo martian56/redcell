@@ -1,6 +1,6 @@
 import { Children, isValidElement, useState } from 'react';
 import type { ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 
 function CodeBlock({ children }: { children?: ReactNode }) {
@@ -32,13 +32,34 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   );
 }
 
-export default function MarkdownBody({ children }: { children: string }) {
+export interface MarkdownImage {
+  render: (alt: string) => ReactNode;
+}
+
+export function attachmentRef(src: string | undefined): string {
+  const raw = (src ?? '').trim();
+  return raw.startsWith('attachment:') ? raw.slice('attachment:'.length) : raw;
+}
+
+export default function MarkdownBody({
+  children,
+  images,
+}: {
+  children: string;
+  images?: Record<string, MarkdownImage>;
+}) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
+      urlTransform={(url) => (url.startsWith('attachment:') ? url : defaultUrlTransform(url))}
       components={{
         a: ({ node: _node, ...props }) => <a target="_blank" rel="noopener noreferrer" {...props} />,
         pre: ({ node: _node, children: kids }) => <CodeBlock>{kids}</CodeBlock>,
+        img: ({ node: _node, src, alt }) => {
+          const own = images?.[attachmentRef(typeof src === 'string' ? src : undefined)];
+          if (own) return <>{own.render(alt ?? '')}</>;
+          return <span className="text-faint">{alt ? `[image: ${alt}]` : '[image]'}</span>;
+        },
       }}
     >
       {children}

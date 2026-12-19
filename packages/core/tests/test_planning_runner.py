@@ -290,3 +290,69 @@ async def test_a_provider_failure_offers_try_again_and_keeps_the_message_unanswe
     assert any(m.get("content", "").startswith("[Operator] Test https://app.acme.com") for m in r2.llm.seen[0][0])
     _, run, chat, _ = await _state(sid, rid)
     assert chat[-1].text == "Back. Planning now." and chat[0].id in run.planner["seen"]
+
+
+async def _draft_with_image(model="kimi-k3", provider="moonshot"):
+    from redcell_core.repositories import files as files_repo
+    from redcell_core.storage import storage
+    await storage.ensure_buckets()
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
+    async with session_scope() as s:
+        ses = await sessions_repo.create(s, {"name": "Draft", "client": "", "kind": "general", "status": "planning",
+                                             "scope": [], "targets": []})
+        run = await runs_repo.create(s, {"session_id": ses.id, "name": "Planning", "kind": "planning",
+                                         "status": "planning", "phase": "Planning", "model": model,
+                                         "provider": provider, "planner": {"snapshot": await draft.snapshot(s, ses)}})
+        await sessions_repo.set_active_run(s, ses.id, run.id)
+        key = f"{ses.id}/chat/x/scope.png"
+        row = await files_repo.create(s, {"session_id": ses.id, "bucket": settings.bucket_uploads, "object_key": key,
+                                          "filename": "scope.png", "kind": "chat", "content_type": "image/png",
+                                          "size": len(png)})
+        msg = await chat_repo.create(s, run.id, "operator", "This is our scope, plan from it.", attachments=[
+            {"fileId": row.id, "filename": "scope.png", "contentType": "image/png", "size": len(png), "kind": "image"}])
+    await storage.put(settings.bucket_uploads, key, png, "image/png")
+    return ses.id, run.id, msg.id
+
+
+async def test_planner_gets_a_helper_reading_of_an_image_it_cannot_see(monkeypatch):
+    from redcell_core import helper_models
+    from redcell_core.engine import media
+
+    async def resolve(s, task, main=None):
+        return helper_models.Resolution(task, "google", "gemini-3.6-flash", source="automatic")
+
+    async def describe(resolution, data, mime):
+        return media.HelperOut("A table listing app.acme.com as in scope.", resolution.label, 0.002, 50)
+
+    monkeypatch.setattr(helper_models, "resolve", resolve)
+    monkeypatch.setattr(media, "describe_image", describe)
+    sid, rid, mid = await _draft_with_image(model="deepseek-v4-pro", provider="deepseek")
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = _FakeLlm([_say("Got it.")])
+    r.llm.cfg = LlmSettings(provider="deepseek", model="deepseek-v4-pro", api_key="sk-test")
+    await r.turn()
+    first = [m for m in r.llm.seen[0][0] if m.get("role") == "user"][0]
+    assert "The operator attached the image scope.png" in first["content"]
+    assert "app.acme.com as in scope" in first["content"] and "[REDCELL:UNTRUSTED" not in first["content"]
+    _, run, chat, _ = await _state(sid, rid)
+    op = [m for m in chat if m.id == mid][0]
+    assert op.attachments[0]["derivedBy"] == "google/gemini-3.6-flash"
+    assert float(run.cost_usd) >= 0.002
+
+
+async def test_planner_with_a_vision_model_sees_the_image_itself(monkeypatch):
+    sid, rid, _ = await _draft_with_image(model="claude-opus-5-5", provider="anthropic")
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = _FakeLlm([_say("Got it.")])
+    r.llm.cfg = LlmSettings(provider="anthropic", model="claude-opus-5-5", api_key="sk-test")
+    await r.turn()
+    sent = [m for m in r.llm.seen[0][0] if m.get("role") == "user"][0]
+    assert "rc_media" not in sent
+    assert sent["content"][1]["type"] == "image_url"
+    assert sent["content"][1]["image_url"]["url"].startswith("data:image/png;base64,")
+    _, run, _, _ = await _state(sid, rid)
+    saved = [m for m in run.planner["messages"] if m.get("role") == "user"][0]
+    assert saved["rc_media"][0]["name"] == "scope.png"
+    assert "base64" not in json.dumps(run.planner["messages"])

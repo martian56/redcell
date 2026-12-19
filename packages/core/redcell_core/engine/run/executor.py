@@ -473,7 +473,7 @@ class ExecutorMixin:
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": self._wrap_untrusted(json.dumps(res)[:4000])})
                     elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
-                                   "save_file", "load_file", "list_shells"):
+                                   "save_file", "load_file", "list_shells", "show_to_operator"):
                         res = await self._dispatch(cname, cargs)
                         if cname == "record_finding" and cargs.get("title"):
                             findings_here.append(cargs["title"])

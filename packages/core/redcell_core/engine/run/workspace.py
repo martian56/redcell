@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from ... import attachments
 from ...config import settings
 from ...db import session_scope
 from ...repositories import files as files_repo
@@ -69,8 +70,7 @@ class WorkspaceMixin:
             return {"saved": False, "error": f"file not found in container: {path}"}
         if len(data) > self._ARTIFACT_MAX_BYTES:
             return {"saved": False, "error": f"file too large ({len(data)} bytes, max {self._ARTIFACT_MAX_BYTES})"}
-        import mimetypes
-        ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
+        ctype = attachments.content_type_for(name, None, data[:64])
         key = f"artifacts/{self.session_id}/{name}"
         finding_id = str(args.get("findingId") or args.get("finding_id") or "").strip() or None
         try:

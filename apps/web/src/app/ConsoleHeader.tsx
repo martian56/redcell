@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   useCoverageStats,
@@ -17,6 +17,7 @@ import { openPanelWindow } from '@/lib/popout';
 import { useUI } from '@/store/ui';
 import { fmtElapsed, fmtTokens } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
+import { ModelFactsLine } from '@/features/ModelFacts';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
@@ -154,7 +155,7 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
   );
 }
 
-function RunDetails({ summary, rows }: { summary: string; rows: [string, string][] }) {
+function RunDetails({ summary, rows, model }: { summary: string; rows: [string, string][]; model?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
 
@@ -194,10 +195,13 @@ function RunDetails({ summary, rows }: { summary: string; rows: [string, string]
       >
         <dl className="m-0 flex flex-col gap-1.5 text-[12.5px]">
           {rows.map(([k, v]) => (
-            <div key={k} className="flex items-baseline justify-between gap-4">
-              <dt className="text-faint">{k}</dt>
-              <dd className="m-0 truncate text-right text-text tab">{v}</dd>
-            </div>
+            <Fragment key={k}>
+              <div className="flex items-baseline justify-between gap-4">
+                <dt className="text-faint">{k}</dt>
+                <dd className="m-0 truncate text-right text-text tab">{v}</dd>
+              </div>
+              {k === 'Model' && model ? <dd className="m-0 -mt-1 text-right">{model}</dd> : null}
+            </Fragment>
           ))}
         </dl>
       </div>
@@ -266,6 +270,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       {run && (
         <RunDetails
           summary={planning ? `$${run.costUsd.toFixed(2)}` : `${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
+          model={<ModelFactsLine model={run.model} />}
           rows={[
             ['Model', run.model],
             ...(planning ? [] : ([['Elapsed', fmtElapsed(elapsed)]] as [string, string][])),

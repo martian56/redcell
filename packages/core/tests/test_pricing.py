@@ -7,11 +7,11 @@ from redcell_core.schemas import LlmSettings
 
 
 def test_price_exact():
-    assert price_for("claude-opus-5") == (15.0, 75.0)
+    assert price_for("claude-opus-5") == (5.0, 25.0)
 
 
 def test_price_strips_vendor_prefix():
-    assert price_for("z-ai/glm-5.2") == (0.5, 1.8)
+    assert price_for("z-ai/glm-5.2") == (1.19516, 4.18306)
 
 
 def test_price_family_fallback_for_unknown_variant():
@@ -19,7 +19,7 @@ def test_price_family_fallback_for_unknown_variant():
 
 
 def test_estimate_cost_math():
-    assert estimate_cost("claude-opus-5", 1_000_000, 1_000_000) == 90.0
+    assert estimate_cost("claude-opus-5", 1_000_000, 1_000_000) == 30.0
 
 
 def test_estimate_cost_is_zero_for_local_provider():
@@ -53,7 +53,7 @@ def test_cost_falls_back_to_table(monkeypatch):
     monkeypatch.setattr(litellm, "completion_cost", lambda **_: 0.0)
     client = LlmClient(LlmSettings(provider="custom", model="claude-opus-5"))
     resp = {"usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0, "total_tokens": 1_000_000}}
-    assert client._cost(resp, 1_000_000, 0) == 15.0
+    assert client._cost(resp, 1_000_000, 0) == 5.0
 
 
 def test_cost_prefers_the_synced_provider_price(monkeypatch):
@@ -64,3 +64,8 @@ def test_cost_prefers_the_synced_provider_price(monkeypatch):
     client = LlmClient(LlmSettings(provider="anthropic", model="claude-opus-5"))
     resp = {"usage": {"prompt_tokens": 1_000_000, "completion_tokens": 0, "total_tokens": 1_000_000}}
     assert client._cost(resp, 1_000_000, 0) == 5.0
+
+
+def test_openrouter_models_use_the_synced_openrouter_prices():
+    assert price_for("meta/muse-ember", "openrouter") == (0.1, 0.5)
+    assert estimate_cost("meta/muse-ember", 1_000_000, 1_000_000, provider="openrouter") == 0.6

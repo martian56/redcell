@@ -83,4 +83,46 @@ describe('StartPage', () => {
     fireEvent.keyDown(box(), { key: 'Enter' });
     await waitFor(() => expect(createDraft).not.toHaveBeenCalled());
   });
+
+  it('starts a session from an attached screenshot and sends it with the first message', async () => {
+    const createDraft = vi.spyOn(h.client.sessions, 'createDraft');
+    const attach = vi.spyOn(h.client.files, 'attach');
+    renderPage();
+    const input = screen.getByLabelText('Choose images or files') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['x'], 'scope.png', { type: 'image/png' })] } });
+    await waitFor(() => expect(attach).toHaveBeenCalled());
+    expect(createDraft).toHaveBeenCalledWith({});
+    expect(await screen.findByRole('button', { name: 'Remove scope.png' })).toBeInTheDocument();
+    fireEvent.change(box(), { target: { value: 'Here is the scope' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    const landed = await screen.findByText(/^session ses-/);
+    const id = landed.textContent!.replace('session ', '');
+    const chat = await h.client.chat.sessionHistory(id);
+    expect(chat[0]!.text).toBe('Here is the scope');
+    expect(chat[0]!.attachments?.[0]?.filename).toBe('scope.png');
+    expect(createDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes pasted files and can send them without text', async () => {
+    renderPage();
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } });
+    expect(await screen.findByRole('button', { name: 'Remove shot.png' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    const landed = await screen.findByText(/^session ses-/);
+    const chat = await h.client.chat.sessionHistory(landed.textContent!.replace('session ', ''));
+    expect(chat[0]!.attachments?.[0]?.filename).toBe('shot.png');
+  });
+
+  it('removes the draft it made for an attachment when the page is left without sending', async () => {
+    const remove = vi.spyOn(h.client.sessions, 'remove');
+    const { unmount } = renderPage();
+    fireEvent.drop(box().closest('.relative.flex.h-full') as HTMLElement, {
+      dataTransfer: { types: ['Files'], files: [new File(['a'], 'notes.txt', { type: 'text/plain' })] },
+    });
+    expect(await screen.findByRole('button', { name: 'Remove notes.txt' })).toBeInTheDocument();
+    unmount();
+    await waitFor(() => expect(remove).toHaveBeenCalled());
+  });
 });

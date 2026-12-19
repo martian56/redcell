@@ -8,6 +8,8 @@ import type {
   ChatAttachment,
   ChatMessage,
   ChatSendOptions,
+  HelperStatus,
+  Transcription,
   CoverageHostEntry,
   CoverageStats,
   CreateInterceptionRuleInput,
@@ -182,8 +184,11 @@ export interface ApiClient {
     list(sessionId: string): Promise<FileMeta[]>;
     forFinding(sessionId: string, findingId: string): Promise<FileMeta[]>;
     upload(sessionId: string, file: File, kind?: string): Promise<FileMeta>;
+    attach(sessionId: string, file: Blob, name: string, opts?: { voice?: boolean }): Promise<ChatAttachment>;
     remove(fileId: string): Promise<void>;
     downloadUrl(fileId: string): string;
+    viewUrl(fileId: string): string;
+    thumbUrl(fileId: string): string;
   };
   intel: {
     get(sessionId: string): Promise<IntelGraph>;
@@ -251,6 +256,8 @@ export interface ApiClient {
     setProviderKey(input: SetProviderKeyInput): Promise<ProviderKeyStatus>;
     removeProviderKey(providerId: string): Promise<void>;
     availableModels(): Promise<AvailableModel[]>;
+    modelCatalog(): Promise<AvailableModel[]>;
+    helpers(main?: { runId?: string; provider?: string; model?: string }): Promise<HelperStatus[]>;
     ngrokStatus(): Promise<NgrokStatus>;
     setNgrokToken(token: string): Promise<NgrokStatus>;
     clearNgrokToken(): Promise<void>;
@@ -287,6 +294,8 @@ export interface ApiClient {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
     sessionHistory(sessionId: string, params?: ListQuery): Promise<ChatMessage[]>;
     send(runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage>;
+    transcribe(runId: string, fileId: string): Promise<Transcription>;
+    speech(messageId: string): Promise<Blob>;
     subscribe(runId: string, cb: (m: ChatMessage) => void): Unsubscribe;
   };
   events: {

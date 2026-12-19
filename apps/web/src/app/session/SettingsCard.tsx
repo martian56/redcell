@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { ChatCard, Session, SessionSettingsValues, SettingsField } from '@redcell/api-client';
 import { useFiles, useUpdateSession } from '@/features/hooks';
+import { ModelFactsLine } from '@/features/ModelFacts';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
@@ -308,7 +309,10 @@ function CardRows({
       <Group title="How it runs">
         {row(
           'model',
-          modelText(values),
+          <span className="flex flex-col">
+            <span>{modelText(values)}</span>
+            <ModelFactsLine provider={values.provider} model={values.model} />
+          </span>,
           <ModelSelect
             provider={values.provider}
             model={values.model}
