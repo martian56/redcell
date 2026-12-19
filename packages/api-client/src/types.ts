@@ -134,6 +134,7 @@ export interface Run {
   costUsd: number;
   model: string;
   budgetTokens?: number;
+  failureReason?: string | null;
   findingCount?: number;
   messageCount?: number;
   plan?: PlanTask[];
