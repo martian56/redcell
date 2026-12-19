@@ -111,6 +111,24 @@ describe('syncAcrossTabs', () => {
     expect(b.store.getState().items).toEqual(['net']);
   });
 
+  it('writes over a rejected layout on the next harmless action', () => {
+    const b = openTab((s) => (s as { kind?: string }).kind === 'network');
+    b.store.getState().add('net');
+    localStorage.setItem(KEY, JSON.stringify({ state: { kind: 'code', items: ['code'] }, version: 0 }));
+    deliver(b);
+    b.store.getState().touch();
+    expect(JSON.parse(localStorage.getItem(KEY)!).state).toEqual({ kind: 'network', items: ['net'] });
+  });
+
+  it('judges the value in storage now, not the one in the event', () => {
+    const b = openTab((s) => (s as { kind?: string }).kind === 'network');
+    const stale = JSON.stringify({ state: { kind: 'network', items: ['net'] }, version: 0 });
+    localStorage.setItem(KEY, JSON.stringify({ state: { kind: 'code', items: ['code'] }, version: 0 }));
+    b.target.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: stale, storageArea: localStorage }));
+    expect(b.store.getState().items).toEqual([]);
+    expect(b.store.getState().kind).toBe('network');
+  });
+
   it('stops listening after cleanup', () => {
     const a = openTab();
     const b = openTab();
