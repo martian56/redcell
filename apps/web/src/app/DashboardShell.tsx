@@ -1,10 +1,9 @@
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useQueries, useQueryClient } from '@tanstack/react-query';
-import type { Session } from '@redcell/api-client';
+import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import { useMe, useNotifications, useSessions, useVersion } from '@/features/hooks';
+import { useMe, useNotifications, useVersion } from '@/features/hooks';
 import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
 import { CommandPalette } from './CommandPalette';
@@ -13,20 +12,10 @@ import { UpdateDialog } from './UpdateDialog';
 import { MobileNav } from './MobileNav';
 import { MobileDrawer } from './MobileDrawer';
 import { NotificationsBell } from './NotificationsBell';
+import { RecentRuns } from './RecentRuns';
 import { PullToRefresh } from './PullToRefresh';
 import { SIDEBAR_GROUPS } from './nav';
 import { Icon } from '@/components/ui/Icon';
-
-function ActiveRunRow({ session, onClick }: { session: Session; onClick: () => void }) {
-  return (
-    <button type="button" className="run live" onClick={onClick} data-tip={`${session.name} · ${session.client}`}>
-      <span className="d" />
-      <span className="rt">
-        {session.name} <span style={{ color: 'var(--tx-4)' }}>· {session.client}</span>
-      </span>
-    </button>
-  );
-}
 
 const TITLES: Record<string, [string, string]> = {
   '/overview': ['Overview', '· all engagements'],
@@ -61,21 +50,10 @@ export function DashboardShell() {
   const signOut = useSession((s) => s.signOut);
   const navigate = useNavigate();
   const { pathname } = useLocation();
-  const { data: sessions } = useSessions();
   const { data: version } = useVersion();
   const { data: me } = useMe();
   const { data: notifFeed } = useNotifications();
   const notifUnread = notifFeed?.unread ?? 0;
-  const candidates = (sessions ?? []).filter((s) => s.status === 'active' && s.activeRunId);
-  const runQueries = useQueries({
-    queries: candidates.map((s) => ({
-      queryKey: ['run', s.activeRunId],
-      queryFn: () => api.runs.get(s.activeRunId as string),
-      enabled: !!s.activeRunId,
-      refetchInterval: 5000,
-    })),
-  });
-  const activeRuns = candidates.filter((_, i) => runQueries[i]?.data?.status === 'running').slice(0, 8);
 
   const [collapsed, setCollapsed] = useState(() => {
     try {
@@ -183,14 +161,7 @@ export function DashboardShell() {
               ))}
             </div>
           ))}
-          {activeRuns.length > 0 && (
-            <div className="nav">
-              <div className="sec-h">Active runs</div>
-              {activeRuns.map((s) => (
-                <ActiveRunRow key={s.id} session={s} onClick={() => navigate(`/sessions/${s.id}`)} />
-              ))}
-            </div>
-          )}
+          <RecentRuns consoleSessionId={consoleId ?? null} />
         </div>
         <div className="side-foot">
           <span className="menu-wrap" style={{ flex: 1, minWidth: 0 }} ref={userRef}>

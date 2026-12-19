@@ -63,6 +63,7 @@ from redcell_core.schemas import (
     OpenShellInput,
     PlanTask,
     ProxyEntry,
+    RecentRun,
     Run,
     Session,
     SessionServer,
@@ -245,6 +246,15 @@ async def list_runs(sid: str, s: AsyncSession = Depends(db), p: ListParams = Dep
     await _get_session(s, sid)
     rows = await runs_repo.list_for_session(s, sid, status=status, q=p.q, limit=p.limit, offset=p.offset)
     return await _run_schemas(s, rows)
+
+
+@router.get("/runs/recent", response_model=list[RecentRun])
+async def recent_runs(s: AsyncSession = Depends(db),
+                      limit: int = Query(8, ge=1, le=50)) -> list[RecentRun]:
+    rows = await runs_repo.recent(s, limit)
+    schemas = await _run_schemas(s, [r for r, _, _ in rows])
+    return [RecentRun(**sch.model_dump(), session_name=name, last_activity_at=at)
+            for sch, (_, name, at) in zip(schemas, rows, strict=True)]
 
 
 @router.get("/runs/{rid}", response_model=Run)

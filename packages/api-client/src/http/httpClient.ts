@@ -100,6 +100,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     runs: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/runs${qs(params)}`),
+      recent: (limit) => req(`/runs/recent${qs({ limit })}`),
       get: (id) => req(`/runs/${id}`),
       create: (sessionId, input) => req(`/sessions/${sessionId}/runs`, json(input)),
       pause: (id) => req(`/runs/${id}/pause`, { method: 'POST' }),

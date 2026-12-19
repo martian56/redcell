@@ -42,6 +42,23 @@ describe('runs', () => {
     expect((await client.runs.resume(run.id)).status).toBe('running');
     expect((await client.runs.stop(run.id)).status).toBe('stopped');
   });
+
+  it('lists recent runs across sessions with live runs first, then newest activity', async () => {
+    const recent = await client.runs.recent();
+    expect(recent.map((r) => r.id)).toEqual(['run-globex-1', 'run-acme-1', 'run-initech-1']);
+    expect(recent[0]!.sessionName).toBe('Globex Internal Netpen');
+    expect(recent[2]!.sessionName).toBe('Initech Bug Bounty');
+
+    await client.runs.stop('run-globex-1');
+    expect((await client.runs.recent()).map((r) => r.id)).toEqual(['run-acme-1', 'run-globex-1', 'run-initech-1']);
+  });
+
+  it('limits recent runs', async () => {
+    const [session] = await client.sessions.list();
+    for (let i = 0; i < 10; i++) await client.runs.create(session!.id, { name: `r${i}`, model: 'kimi-k3' });
+    expect(await client.runs.recent(8)).toHaveLength(8);
+    expect(await client.runs.recent(2)).toHaveLength(2);
+  });
 });
 
 describe('findings', () => {

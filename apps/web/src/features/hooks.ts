@@ -69,6 +69,15 @@ export function useRuns(sessionId: string | null) {
   });
 }
 
+export function useRecentRuns(limit: number) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['recent-runs', limit],
+    queryFn: () => api.runs.recent(limit),
+    refetchInterval: 5000,
+  });
+}
+
 export function useSetActiveRun() {
   const api = useApi();
   const qc = useQueryClient();

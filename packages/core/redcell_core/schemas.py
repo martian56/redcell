@@ -155,6 +155,7 @@ class Run(Camel):
     model: str
     provider: str | None = None
     budget_tokens: int | None = None
+    failure_reason: str | None = None
     plan: list[PlanTask] = []
     finding_count: int = 0
     message_count: int = 0
@@ -163,6 +164,11 @@ class Run(Camel):
     @classmethod
     def _plan_or_empty(cls, v):
         return v or []
+
+
+class RecentRun(Run):
+    session_name: str
+    last_activity_at: str
 
 
 class SetActiveRunInput(Camel):

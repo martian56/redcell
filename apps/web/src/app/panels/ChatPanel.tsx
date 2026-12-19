@@ -121,9 +121,52 @@ export function startsRun(messages: ChatMessage[], i: number): boolean {
   return !!m && (!prev || prev.runId !== m.runId);
 }
 
-function RunDivider({ label }: { label: string }) {
+export type ThreadRow =
+  | { kind: 'message'; message: ChatMessage; index: number; divider: boolean }
+  | { kind: 'empty'; run: Run };
+
+const LIVE_RUN = new Set<Run['status']>(['queued', 'running', 'paused']);
+
+export function threadRows(messages: ChatMessage[], runs: Run[] | undefined): ThreadRow[] {
+  const withMessages = new Set(messages.map((m) => m.runId));
+  const quiet = (runs ?? [])
+    .filter((r) => !withMessages.has(r.id))
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  const rows: ThreadRow[] = [];
+  let q = 0;
+  let prevRun: string | null = null;
+  messages.forEach((message, index) => {
+    while (q < quiet.length && Date.parse(quiet[q]!.startedAt) <= Date.parse(message.ts)) {
+      rows.push({ kind: 'empty', run: quiet[q++]! });
+      prevRun = null;
+    }
+    rows.push({ kind: 'message', message, index, divider: prevRun !== message.runId });
+    prevRun = message.runId;
+  });
+  while (q < quiet.length) rows.push({ kind: 'empty', run: quiet[q++]! });
+  return rows;
+}
+
+export function emptyRunLine(run: Run): string | null {
+  if (LIVE_RUN.has(run.status)) return null;
+  const reason = run.status === 'failed' ? run.failureReason?.trim() : '';
+  if (!reason) return 'No messages in this run.';
+  return reason[0]!.toUpperCase() + reason.slice(1);
+}
+
+export function newestRunId(runs: Run[] | undefined): string | null {
+  let newest: Run | null = null;
+  for (const r of runs ?? []) if (!newest || Date.parse(r.startedAt) > Date.parse(newest.startedAt)) newest = r;
+  return newest?.id ?? null;
+}
+
+function RunDivider({ label, runId, current }: { label: string; runId: string; current: boolean }) {
   return (
-    <div className="flex items-center gap-3 text-[11.5px] text-faint">
+    <div
+      data-run-divider={runId}
+      aria-current={current ? 'true' : undefined}
+      className={cn('flex items-center gap-3 text-[11.5px]', current ? 'text-text' : 'text-faint')}
+    >
       <span className="h-px flex-1 bg-border" />
       <span className="min-w-0 truncate">{label}</span>
       <span className="h-px flex-1 bg-border" />
@@ -457,6 +500,26 @@ export function ChatPanel() {
     if (stick.current) toBottom(true);
   }, [messages.length, pending, toBottom]);
 
+  const placedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!runId || !loaded || !runs || placedFor.current === runId) return;
+    const el = scroller.current;
+    if (!el) return;
+    if (runId === newestRunId(runs)) {
+      placedFor.current = runId;
+      stick.current = true;
+      toBottom(false);
+      return;
+    }
+    const divider = el.querySelector<HTMLElement>(`[data-run-divider="${CSS.escape(runId)}"]`);
+    if (!divider) return;
+    placedFor.current = runId;
+    stick.current = false;
+    setAtBottom(false);
+    const top = divider.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
+    el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
+  }, [runId, loaded, runs, messages.length, toBottom]);
+
   useEffect(() => {
     const last = messages[messages.length - 1];
     if (last && last.role === 'assistant') setPending(false);
@@ -746,7 +809,8 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
 
-  const empty = loaded && messages.length === 0 && !pending;
+  const rows = threadRows(messages, runs);
+  const empty = loaded && messages.length === 0 && !pending && !(run && !LIVE_RUN.has(run.status));
   const live = run?.status === 'running' || run?.status === 'paused';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
 
@@ -892,7 +956,22 @@ export function ChatPanel() {
         <>
           <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges]">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-              {messages.map((m, i) => {
+              {rows.map((row) => {
+                if (row.kind === 'empty') {
+                  const line = emptyRunLine(row.run);
+                  return (
+                    <div key={`empty-${row.run.id}`} className="flex flex-col gap-3">
+                      <RunDivider
+                        label={runDividerLabel(row.run, row.run.startedAt)}
+                        runId={row.run.id}
+                        current={row.run.id === runId}
+                      />
+                      {line ? <div className="text-center text-[12.5px] text-faint">{line}</div> : null}
+                    </div>
+                  );
+                }
+                const m = row.message;
+                const i = row.index;
                 const isQuestion = m.role === 'assistant' && !!m.options?.length;
                 const answered = isQuestion && answeredBefore(i);
                 const inert = m.runId !== runId;
@@ -902,11 +981,15 @@ export function ChatPanel() {
                 const usedPlaybooks = isUser ? (m.playbooks ?? []) : [];
                 const prev = messages[i - 1];
                 const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
-                const newRun = startsRun(messages, i);
+                const newRun = row.divider;
                 return (
                   <div key={m.id} className="flex flex-col gap-7">
                     {newRun ? (
-                      <RunDivider label={runDividerLabel(runById.get(m.runId), m.ts)} />
+                      <RunDivider
+                        label={runDividerLabel(runById.get(m.runId), m.ts)}
+                        runId={m.runId}
+                        current={m.runId === runId}
+                      />
                     ) : newDay && dayLabel(m.ts) ? (
                       <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
                     ) : null}

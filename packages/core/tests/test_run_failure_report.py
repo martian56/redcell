@@ -86,6 +86,8 @@ async def test_provider_failure_posts_to_chat_and_reads_well_in_activity():
             run = await runs_repo.get(s, rid)
             chat = await chat_repo.list_for_run(s, rid)
         assert run.status == "failed"
+        assert run.failure_reason.startswith("The model provider refused the request")
+        assert FAKE_OR_KEY not in run.failure_reason
         assert [m.role for m in chat] == ["assistant"]
         assert chat[0].text == (
             "The run stopped because the model provider refused the request (Google AI Studio, HTTP 403). "
@@ -110,7 +112,9 @@ async def test_other_failures_keep_the_plain_engine_error_and_stay_out_of_chat()
         await _run_live(rid, BlockedLLM(), BrokenBackend())
         async with session_scope() as s:
             chat = await chat_repo.list_for_run(s, rid)
+            run = await runs_repo.get(s, rid)
         assert chat == []
+        assert run.failure_reason == "execution backend unavailable: docker is down"
         assert await _engine_errors(rid) == ["engine error: execution backend unavailable: docker is down"]
     finally:
         await _cleanup(sid, rid)

@@ -136,9 +136,15 @@ export interface Run {
   costUsd: number;
   model: string;
   budgetTokens?: number;
+  failureReason?: string | null;
   findingCount?: number;
   messageCount?: number;
   plan?: PlanTask[];
+}
+
+export interface RecentRun extends Run {
+  sessionName: string;
+  lastActivityAt: ISODate;
 }
 
 export type PlanTaskStatus = 'pending' | 'in_progress' | 'done' | 'dropped';

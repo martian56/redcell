@@ -11,8 +11,7 @@ import type {
   Notification,
   Proxy,
   ProviderCatalogEntry,
-  VpnKind,
-  VpnProfile,
+  RecentRun,
   Run,
   Server,
   Session,
@@ -20,6 +19,8 @@ import type {
   Settings,
   Skill,
   SkillDetail,
+  VpnKind,
+  VpnProfile,
 } from '../types';
 import { makeFixtures, shellLines } from './fixtures';
 
@@ -447,6 +448,10 @@ export function createMockClient(): ApiClient {
       async list(sessionId) {
         await delay();
         return structuredClone(db.runs.filter((r) => r.sessionId === sessionId));
+      },
+      async recent(limit = 8) {
+        await delay();
+        return recentRuns(db, limit);
       },
       async get(id) {
         await delay();
@@ -1270,6 +1275,26 @@ export function createMockClient(): ApiClient {
     },
     skills: createSkillsMock(),
   };
+}
+
+const LIVE_RUN_STATUSES: Run['status'][] = ['queued', 'running', 'paused'];
+
+function recentRuns(db: ReturnType<typeof makeFixtures>, limit: number): RecentRun[] {
+  const rows: RecentRun[] = [];
+  for (const run of db.runs) {
+    const session = db.sessions.find((s) => s.id === run.sessionId);
+    if (!session) continue;
+    const at = new Date(new Date(run.startedAt).getTime() + run.elapsedSec * 1000).toISOString();
+    rows.push({ ...structuredClone(run), sessionName: session.name, lastActivityAt: at });
+  }
+  const live = (r: Run) => (LIVE_RUN_STATUSES.includes(r.status) ? 0 : 1);
+  rows.sort(
+    (a, b) =>
+      live(a) - live(b) ||
+      b.lastActivityAt.localeCompare(a.lastActivityAt) ||
+      b.startedAt.localeCompare(a.startedAt),
+  );
+  return rows.slice(0, limit);
 }
 
 async function setRunStatus(
