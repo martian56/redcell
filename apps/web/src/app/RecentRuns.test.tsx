@@ -1,0 +1,139 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import type { RecentRun, Session } from '@redcell/api-client';
+
+const h = vi.hoisted(() => {
+  const base = { elapsedSec: 0, tokens: 0, costUsd: 0, model: 'm', phase: 'Recon', startedAt: '2026-12-01T09:00:00Z' };
+  const state: { runs: RecentRun[] } = { runs: [] };
+  const sessions = [
+    { id: 'ses-a', name: 'Acme external', activeRunId: 'run-live' },
+    { id: 'ses-b', name: 'Globex internal', activeRunId: 'run-other' },
+  ] as Session[];
+  const recent = vi.fn(async (limit?: number) => state.runs.slice(0, limit));
+  const setActiveRun = vi.fn(async (sessionId: string, runId: string) => ({ id: sessionId, activeRunId: runId }));
+  return {
+    base,
+    state,
+    recent,
+    setActiveRun,
+    api: { runs: { recent }, sessions: { list: vi.fn(async () => sessions), setActiveRun } },
+  };
+});
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+vi.mock('@/components/ui/toast', () => ({ toast: vi.fn() }));
+
+import { useUI } from '@/store/ui';
+import { RECENT_RUNS_LIMIT, RecentRuns } from './RecentRuns';
+
+function run(id: string, name: string, sessionId: string, sessionName: string, status: RecentRun['status']): RecentRun {
+  return { ...h.base, id, name, sessionId, sessionName, status, lastActivityAt: '2026-12-01T10:00:00Z' };
+}
+
+function Where() {
+  return <div data-testid="where">{useLocation().pathname}</div>;
+}
+
+function renderRuns(consoleSessionId: string | null = null) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/overview']}>
+        <RecentRuns consoleSessionId={consoleSessionId} />
+        <Routes>
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('RecentRuns', () => {
+  beforeEach(() => {
+    h.recent.mockClear();
+    h.setActiveRun.mockClear();
+    useUI.setState({ activeRunId: null });
+    h.state.runs = [
+      run('run-live', 'Full web assessment', 'ses-a', 'Acme external', 'running'),
+      run('run-wait', 'Auth retest', 'ses-b', 'Globex internal', 'paused'),
+      run('run-done', 'Portal recon', 'ses-b', 'Globex internal', 'completed'),
+      run('run-bad', 'Internal sweep', 'ses-a', 'Acme external', 'failed'),
+      run('run-stop', 'Smoke', 'ses-a', 'Acme external', 'stopped'),
+    ];
+  });
+
+  it('renders the rows in the order the server returns, with run and session names and status dots', async () => {
+    renderRuns();
+    expect(await screen.findByText('Recent runs')).toBeInTheDocument();
+    const rows = screen.getAllByRole('button');
+    expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Full web assessment, Acme external, Live',
+      'Auth retest, Globex internal, Paused',
+      'Portal recon, Globex internal, Completed',
+      'Internal sweep, Acme external, Failed',
+      'Smoke, Acme external, Stopped',
+    ]);
+    expect(rows.map((r) => r.className)).toEqual([
+      'run live',
+      'run paused',
+      'run completed',
+      'run failed',
+      'run stopped',
+    ]);
+    expect(rows[0]).toHaveTextContent('Full web assessment Acme external');
+    expect(rows[0]).toHaveAttribute('data-tip', 'Full web assessment in Acme external');
+  });
+
+  it('asks the server for the sidebar limit and never shows more', async () => {
+    h.state.runs = Array.from({ length: 12 }, (_, i) => run(`run-${i}`, `Run ${i}`, 'ses-a', 'Acme external', 'completed'));
+    h.recent.mockImplementation(async () => h.state.runs);
+    renderRuns();
+    await screen.findByText('Recent runs');
+    expect(h.recent).toHaveBeenCalledWith(RECENT_RUNS_LIMIT);
+    expect(screen.getAllByRole('button')).toHaveLength(RECENT_RUNS_LIMIT);
+    h.recent.mockImplementation(async (limit?: number) => h.state.runs.slice(0, limit));
+  });
+
+  it('marks the run the console is showing as current', async () => {
+    useUI.setState({ activeRunId: 'run-done' });
+    renderRuns('ses-b');
+    const current = await screen.findByRole('button', { name: /^Portal recon/ });
+    expect(current).toHaveClass('on');
+    expect(current).toHaveAttribute('aria-current', 'page');
+    expect(screen.getAllByRole('button').filter((b) => b.classList.contains('on'))).toHaveLength(1);
+  });
+
+  it('does not mark a run when the console shows another session', async () => {
+    useUI.setState({ activeRunId: 'run-done' });
+    renderRuns('ses-a');
+    await screen.findByText('Recent runs');
+    expect(screen.getAllByRole('button').filter((b) => b.classList.contains('on'))).toHaveLength(0);
+  });
+
+  it('opens the session and selects the clicked run', async () => {
+    renderRuns();
+    fireEvent.click(await screen.findByRole('button', { name: /^Portal recon/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-b');
+    await waitFor(() => expect(h.setActiveRun).toHaveBeenCalledWith('ses-b', 'run-done'));
+    await waitFor(() => expect(useUI.getState().activeRunId).toBe('run-done'));
+  });
+
+  it('opens the session without switching when the run is already selected there', async () => {
+    renderRuns();
+    await waitFor(() => expect(h.api.sessions.list).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
+    fireEvent.click(await screen.findByRole('button', { name: /^Full web assessment/ }));
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a');
+    expect(h.setActiveRun).not.toHaveBeenCalled();
+  });
+
+  it('renders nothing when there are no runs', async () => {
+    h.state.runs = [];
+    renderRuns();
+    await waitFor(() => expect(h.recent).toHaveBeenCalled());
+    expect(screen.queryByText('Recent runs')).not.toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+  });
+});
