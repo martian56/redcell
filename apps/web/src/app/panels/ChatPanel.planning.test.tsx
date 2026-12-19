@@ -107,6 +107,14 @@ describe('planning in the session chat', () => {
     expect((await h.client.sessions.get('ses-lame')).status).toBe('active');
   });
 
+  it('keeps Start run disabled with the reason while the draft has no target', async () => {
+    await h.client.sessions.update('ses-lame', { targets: [] });
+    renderPanel();
+    const card = await latestCard();
+    expect(within(card).getByRole('button', { name: 'Start run' })).toBeDisabled();
+    expect(within(card).getByText('Add at least one target first.')).toBeInTheDocument();
+  });
+
   it('offers /start and /settings while planning and nothing that needs a run', async () => {
     const start = vi.spyOn(h.client.sessions, 'start');
     renderPanel();
