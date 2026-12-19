@@ -175,7 +175,7 @@ async def test_a_stored_decision_is_reused_and_a_met_objective_reopens_as_broade
 
     monkeypatch.setattr(r, "_complete", complete)
     r._objective_stored = {"mode": "objective", "text": "Capture the flag.", "source": "model", "met": True,
-                           "result": FLAG, "steps": ["a"]}
+                           "result": FLAG, "steps": ["a"], "delivered": True, "closed": True}
     await r._decide_objective()
     assert not r._objective_active() and r._objective_tools([]) == []
     note = r._objective_reopened_note()
@@ -379,5 +379,148 @@ async def test_an_objective_run_out_of_budget_explains_itself():
         last = [m.text for m in chat if m.role == "assistant"][-1]
         assert last.startswith("Objective not met: Capture the Valenflag flag.")
         assert "token budget ran out" in last and "Map the shop API" in last
+    finally:
+        await _cleanup(sid)
+
+
+def test_an_explicit_full_assessment_instruction_wins_over_an_objective_in_the_brief():
+    assert obj.heuristic_objective("Run a full web application assessment.", "Capture the flag.") is None
+    assert obj.heuristic_objective("Test everything in scope.", "Get root.txt from the box.") is None
+    assert obj.heuristic_objective("Look at the shop.", "Capture the flag.") == "Capture the flag."
+
+
+async def test_restart_after_met_finishes_delivery_once_instead_of_reopening(monkeypatch):
+    r = _runner(instruction=VALENFLAG)
+    posted = []
+    await _quiet(r, monkeypatch, posted)
+    r._objective_stored = {"mode": "objective", "text": "Capture the flag.", "source": "model", "met": True,
+                           "result": FLAG, "steps": ["Bought item 13"], "delivered": False, "closed": False}
+    await r._decide_objective()
+    assert r._objective_met and await r._stopped()
+    assert r._objective_reopened_note() is None
+    assert len(posted) == 1 and posted[0].startswith(f"Result: {FLAG}")
+    assert r._objective_state().delivered
+    await r._deliver_objective_result()
+    assert len(posted) == 1
+
+    again = _runner(instruction=VALENFLAG)
+    reposted = []
+    await _quiet(again, monkeypatch, reposted)
+    again._objective_stored = {**r._objective_state().to_json()}
+    await again._decide_objective()
+    assert again._objective_met and reposted == []
+
+
+async def test_a_closed_met_objective_is_an_operator_reopen(monkeypatch):
+    r = _runner(instruction=VALENFLAG)
+    posted = []
+    await _quiet(r, monkeypatch, posted)
+    r._objective_stored = {"mode": "objective", "text": "Capture the flag.", "source": "model", "met": True,
+                           "result": FLAG, "steps": ["a"], "delivered": True, "closed": True}
+    await r._decide_objective()
+    assert not r._objective_met and posted == []
+    assert "no longer limited" in r._objective_reopened_note()
+
+
+async def test_reports_returned_by_await_executors_are_watched_too():
+    r = _runner(instruction=VALENFLAG)
+    r._objective = obj.ObjectiveState(mode=obj.OBJECTIVE, text="Capture the flag.", source="model")
+    r._executor_reports.append({"agent": "web", "report": {"summary": f"bought it, page shows {FLAG}"}})
+    out = await r._await_executors()
+    assert out["executor_reports"]
+    assert FLAG in r._objective_reminder()
+
+
+async def test_a_recovered_met_run_completes_with_the_result_posted_once():
+    sid, rid = await _session_run(VALENFLAG)
+    async with session_scope() as s:
+        await runs_repo.merge_planner(s, rid, {"objective": {
+            "mode": "objective", "text": "Capture the flag.", "source": "model", "met": True,
+            "result": FLAG, "steps": ["Bought item 13"], "delivered": False, "closed": False}})
+    llm = ScriptLLM([])
+    try:
+        run, chat = await _drive(rid, llm)
+        assert run.status == "completed" and llm.seen == []
+        results = [m.text for m in chat if m.role == "assistant" and m.text.startswith("Result: ")]
+        assert len(results) == 1 and FLAG in results[0]
+        assert run.planner["objective"]["delivered"] is True and run.planner["objective"]["closed"] is True
+    finally:
+        await _cleanup(sid)
+
+
+async def _executor_runner(monkeypatch, sid, rid):
+    from redcell_core.repositories import agents as agents_repo
+    bus = Bus("redis://127.0.0.1:1")
+    await bus.connect()
+    r = LiveRunner(bus, rid)
+    r.session_id = sid
+    async with session_scope() as s:
+        root = await agents_repo.add(s, {"run_id": rid, "name": "orchestrator", "role": "root",
+                                         "status": "running", "action": "", "calls": 0})
+    r.orch_id = root.id
+
+    async def nothing(*a, **k):
+        return None
+
+    async def preamble(*a, **k):
+        return [{"role": "user", "content": "go"}]
+
+    async def not_stopped():
+        return False
+
+    for name in ("_event", "_gate", "_decision_close", "_record_coverage_for_command", "_capture_traffic"):
+        monkeypatch.setattr(r, name, nothing)
+    monkeypatch.setattr(r, "_decision_open", nothing)
+    monkeypatch.setattr(r, "_executor_preamble", preamble)
+    monkeypatch.setattr(r, "_stopped", not_stopped)
+    return r
+
+
+async def _tool_shells(sid):
+    from redcell_core.repositories import shells as shells_repo
+    async with session_scope() as s:
+        return [sh for sh in await shells_repo.list_for_session(s, sid) if sh.kind == "tool"]
+
+
+async def test_an_executor_starts_nothing_new_once_the_objective_is_met(monkeypatch):
+    sid, rid = await _session_run(VALENFLAG)
+    try:
+        r = await _executor_runner(monkeypatch, sid, rid)
+        ran = []
+
+        async def complete(messages, tools, source="orchestrator"):
+            r._objective_met = True
+            return _msg(_call("run_command", "c1", command="curl http://10.0.0.5:5000/admin"),
+                        _call("report", "c2", summary=f"got {FLAG}"))
+
+        async def exec_(command, on_output=None):
+            ran.append(command)
+
+        monkeypatch.setattr(r, "_complete", complete)
+        monkeypatch.setattr(r, "_exec", exec_)
+        out = await r._delegate("web", "buy the item", budget=5)
+        assert ran == [] and FLAG in out["summary"]
+        assert [sh.status for sh in await _tool_shells(sid)] == ["idle"]
+    finally:
+        await _cleanup(sid)
+
+
+async def test_a_cancelled_executor_still_closes_its_tool_shell(monkeypatch):
+    sid, rid = await _session_run(VALENFLAG)
+    try:
+        r = await _executor_runner(monkeypatch, sid, rid)
+        waiting = asyncio.Event()
+
+        async def complete(messages, tools, source="orchestrator"):
+            waiting.set()
+            await asyncio.sleep(60)
+
+        monkeypatch.setattr(r, "_complete", complete)
+        task = asyncio.create_task(r._delegate("web", "buy the item", budget=5))
+        await asyncio.wait_for(waiting.wait(), timeout=10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert [sh.status for sh in await _tool_shells(sid)] == ["idle"]
     finally:
         await _cleanup(sid)
