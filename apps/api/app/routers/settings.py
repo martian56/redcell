@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
+from redcell_core import helper_models
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import providers as providers_repo
+from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import secrets as secrets_repo
 from redcell_core.repositories import settings as settings_repo
 from redcell_core.schemas import (
     AvailableModel,
     DismissActionInput,
+    HelperModelRef,
+    HelperStatus,
     NgrokStatus,
     NgrokTokenInput,
     ProviderCatalogEntry,
@@ -106,3 +110,37 @@ async def dismiss_setup_action(body: DismissActionInput, s: AsyncSession = Depen
 async def available_models(s: AsyncSession = Depends(db)) -> list[AvailableModel]:
     return [AvailableModel(provider=pid, provider_label=label, model=m)
             for pid, label, m in await providers_repo.available(s)]
+
+
+# ---- helper models: who reads images, documents, audio and video for the main model ----
+@router.get("/capabilities/helpers", response_model=list[HelperStatus])
+async def helper_capabilities(provider: str | None = Query(None), model: str | None = Query(None),
+                              run_id: str | None = Query(None, alias="runId"),
+                              s: AsyncSession = Depends(db)) -> list[HelperStatus]:
+    """For each helper task: the operator's choice, the model that would do it now, and why.
+    The main model is the run's when a run is named, else the one given, else the default."""
+    _, _, _, main = await helper_models.context(s)
+    if run_id:
+        run = await runs_repo.get(s, run_id)
+        if run is None:
+            raise HTTPException(404, "run not found")
+        main = (run.provider or main[0], run.model or main[1])
+    elif provider and model:
+        main = (provider, model)
+    resolved, providers, keyed, choices = await helper_models.resolve_all(s, main)
+    labels = {p.id: p.label for p in providers}
+    usable = helper_models.usable(providers, keyed)
+    out: list[HelperStatus] = []
+    for task in helper_models.TASKS:
+        r = resolved[task]
+        choice = choices.get(task) or None
+        options = helper_models.rank(task, helper_models.candidates(task, usable), main[0])
+        out.append(HelperStatus(
+            task=task, label=helper_models.LABELS[task],
+            configured=HelperModelRef(**choice) if choice and choice.get("provider") and choice.get("model") else None,
+            effective=HelperModelRef(provider=r.provider, model=r.model) if r.available else None,
+            native=r.native, available=r.available, reason=r.reason, enable_with=list(r.enable_with),
+            options=[AvailableModel(provider=c.provider, provider_label=labels.get(c.provider, c.provider),
+                                    model=c.model) for c in options],
+        ))
+    return out

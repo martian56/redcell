@@ -1,0 +1,85 @@
+"""The helper resolver: explicit choice, then the main model natively, then the best keyed model."""
+
+from redcell_core import helper_models as hm
+
+PROVIDERS = [
+    hm.ProviderInfo("anthropic", "Anthropic", ("claude-opus-5-5", "claude-haiku-5-5")),
+    hm.ProviderInfo("openai", "OpenAI", ("gpt-5.5", "gpt-5.4-mini")),
+    hm.ProviderInfo("google", "Google Gemini", ("gemini-3.6-flash", "gemini-3.1-flash-lite")),
+    hm.ProviderInfo("deepseek", "DeepSeek", ("deepseek-v4-pro",)),
+    hm.ProviderInfo("groq", "Groq (fast)", ("openai/gpt-oss-20b",)),
+    hm.ProviderInfo("ollama", "Ollama (local)", ("gemma-4-31b-it",), needs_key=False),
+]
+
+
+def resolve(task, main, keyed, choice=None):
+    return hm.resolve_helper(task, main=main, providers=PROVIDERS, keyed=set(keyed), choice=choice)
+
+
+def test_explicit_choice_wins_when_its_provider_has_a_key():
+    r = resolve("see_image", ("deepseek", "deepseek-v4-pro"), {"deepseek", "openai", "google"},
+                {"provider": "openai", "model": "gpt-5.5"})
+    assert (r.provider, r.model, r.source, r.native) == ("openai", "gpt-5.5", "explicit", False)
+
+
+def test_explicit_choice_without_a_key_falls_back_and_says_so():
+    r = resolve("see_image", ("deepseek", "deepseek-v4-pro"), {"deepseek", "google"},
+                {"provider": "openai", "model": "gpt-5.5"})
+    assert r.source == "automatic" and r.provider == "google"
+    assert "has no API key" in r.reason
+
+
+def test_native_main_model_needs_no_helper():
+    r = resolve("see_image", ("anthropic", "claude-opus-5-5"), {"anthropic", "google"})
+    assert r.native and r.source == "native" and r.model == "claude-opus-5-5"
+    r = resolve("read_file", ("anthropic", "claude-opus-5-5"), {"anthropic"})
+    assert r.native
+
+
+def test_same_provider_as_the_main_model_comes_first():
+    r = resolve("hear_audio", ("openai", "gpt-5.5"), {"openai", "google", "groq"})
+    assert r.provider == "openai" and r.kind == "transcription"
+
+
+def test_cheapest_capable_model_otherwise():
+    r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"deepseek", "openai", "groq"})
+    assert (r.provider, r.model) == ("groq", "whisper-large-v3-turbo")
+
+
+def test_resolution_is_deterministic():
+    a = resolve("see_image", ("deepseek", "deepseek-v4-pro"), {"deepseek", "openai", "google", "anthropic"})
+    b = resolve("see_image", ("deepseek", "deepseek-v4-pro"), {"anthropic", "google", "openai", "deepseek"})
+    assert (a.provider, a.model) == (b.provider, b.model)
+
+
+def test_nothing_available_names_providers_that_would_help():
+    r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"deepseek"})
+    assert not r.available and r.source == "none"
+    assert "transcribe audio" in r.reason
+    assert "OpenAI" in r.enable_with and "DeepSeek" not in r.enable_with
+    assert "Ollama (local)" not in r.enable_with
+
+
+def test_keyless_local_providers_are_not_picked_automatically():
+    r = resolve("see_image", ("deepseek", "deepseek-v4-pro"), {"deepseek"})
+    assert not r.available
+
+
+def test_speak_and_draw_use_specialists():
+    speak = resolve("speak", ("deepseek", "deepseek-v4-pro"), {"deepseek", "openai"})
+    assert speak.provider == "openai" and speak.kind == "speech"
+    draw = resolve("draw", ("deepseek", "deepseek-v4-pro"), {"deepseek", "openai"})
+    assert draw.model == "gpt-image-1" and draw.kind == "image"
+
+
+def test_video_needs_a_video_model():
+    r = resolve("watch_video", ("openai", "gpt-5.5"), {"openai"})
+    assert not r.available
+    r = resolve("watch_video", ("openai", "gpt-5.5"), {"openai", "google"})
+    assert r.provider == "google"
+
+
+def test_specialists_never_join_the_chat_candidates_of_other_tasks():
+    options = hm.candidates("see_image", PROVIDERS)
+    assert all(o.kind == "chat" for o in options)
+    assert any(o.model == "whisper-1" for o in hm.candidates("hear_audio", PROVIDERS))

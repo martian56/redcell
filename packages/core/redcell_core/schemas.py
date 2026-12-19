@@ -375,11 +375,33 @@ class Decision(Camel):
     ts: str
 
 
+AttachmentKind = Literal["image", "file", "audio", "video"]
+
+
 class ChatAttachment(Camel):
     file_id: str
     filename: str
     content_type: str = "application/octet-stream"
     size: int = 0
+    kind: AttachmentKind | None = None
+    inline: bool = False
+    voice: bool = False
+    duration_ms: int | None = None
+    transcript: str | None = None
+    transcribed_by: str | None = None
+    derived_text: str | None = None
+    derived_by: str | None = None
+    unreadable: str | None = None
+
+
+class TranscribeInput(Camel):
+    file_id: str
+
+
+class Transcription(Camel):
+    text: str
+    model: str
+    cost_usd: float = 0.0
 
 
 class ChatMessage(Camel):
@@ -418,6 +440,20 @@ class LlmFallback(Camel):
     model: str
 
 
+class AvailableModel(Camel):
+    provider: str
+    provider_label: str
+    model: str
+
+
+class HelperModelRef(Camel):
+    provider: str
+    model: str
+
+
+HelperTask = Literal["see_image", "read_file", "hear_audio", "watch_video", "speak", "draw"]
+
+
 class LlmSettings(Camel):
     provider: str = "moonshot"
     model: str = "kimi-k3"
@@ -426,6 +462,19 @@ class LlmSettings(Camel):
     reasoning_effort: str = "high"
     fallbacks: list[LlmFallback] = []
     rotation: Literal["off", "executors"] = "off"
+    helpers: dict[HelperTask, HelperModelRef] = {}
+
+
+class HelperStatus(Camel):
+    task: HelperTask
+    label: str
+    configured: HelperModelRef | None = None
+    effective: HelperModelRef | None = None
+    native: bool = False
+    available: bool = False
+    reason: str = ""
+    enable_with: list[str] = []
+    options: list[AvailableModel] = []
 
 
 class ExecutionSettings(Camel):
@@ -710,12 +759,6 @@ class ProviderKeyInput(Camel):
     provider_id: str
     api_key: str = ""
     api_base: str | None = None
-
-
-class AvailableModel(Camel):
-    provider: str
-    provider_label: str
-    model: str
 
 
 class NgrokStatus(Camel):
