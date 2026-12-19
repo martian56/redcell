@@ -3,12 +3,14 @@ message with any tool calls."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
 from ..config import settings
 from ..schemas import LlmSettings
 from .pricing import estimate_cost
+from .provider_errors import is_fatal_provider_error
 
 # provider id -> LiteLLM model prefix. Providers LiteLLM does not route natively
 # fall back to an OpenAI-compatible base URL from settings.
@@ -74,7 +76,7 @@ class LlmClient:
             kw["api_base"] = "http://localhost:11434"
         if self.cfg.reasoning_effort and self.cfg.provider in ("openai", "anthropic", "openrouter"):
             kw["reasoning_effort"] = self.cfg.reasoning_effort
-        kw["num_retries"] = settings.llm_num_retries
+        kw["num_retries"] = 0
         kw["timeout"] = settings.llm_timeout_seconds
         # Unsupported params (e.g. reasoning on a non-reasoning model) are dropped, not errored.
         kw["drop_params"] = True
@@ -131,7 +133,7 @@ class LlmClient:
             eb["usage"] = {"include": True}
             if self.cfg.reasoning_effort:
                 eb["reasoning"] = {"effort": self.cfg.reasoning_effort}
-        resp = await litellm.acompletion(model=self._model(), messages=messages, **kwargs)
+        resp = await self._acompletion(litellm, messages, kwargs)
         choice = resp["choices"][0]["message"]
         out: dict[str, Any] = {"role": "assistant", "content": choice.get("content") or ""}
         reasoning = _reasoning(choice)
@@ -147,6 +149,23 @@ class LlmClient:
         out["usage_tokens"] = total
         out["cost"] = self._cost(resp, prompt, completion)
         return out
+
+    async def _acompletion(self, litellm: Any, messages: list[dict[str, Any]], kwargs: dict[str, Any]) -> Any:
+        """One completion with LiteLLM's retry pattern (one call plus `llm_num_retries` more, backing off
+        on rate limits), except that a refused key or account fails at once instead of being retried."""
+        retries = max(0, int(settings.llm_num_retries or 0))
+        backoff = False
+        for attempt in range(retries + 1):
+            call_kwargs = kwargs if attempt == 0 else {**kwargs, "max_retries": 0}
+            try:
+                return await litellm.acompletion(model=self._model(), messages=messages, **call_kwargs)
+            except Exception as exc:
+                if attempt == retries or is_fatal_provider_error(exc):
+                    raise
+                if attempt == 0:
+                    backoff = isinstance(exc, getattr(litellm, "RateLimitError", ()))
+            if backoff and attempt > 0:
+                await asyncio.sleep(min(2 ** (attempt - 1), 10))
 
     def _cost(self, resp: Any, prompt_tokens: int, completion_tokens: int) -> float:
         # 1. OpenRouter reports the real charge in usage.cost when include is set.
