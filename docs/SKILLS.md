@@ -112,3 +112,22 @@ When playbooks load, the engine emits an executor event naming them, so they app
 in the activity feed. The orchestrator discovers what is available with the
 `list_skills` tool, which returns the skill index (name, description, kinds) filtered
 to the session kind.
+
+## Attaching playbooks from the chat
+
+Typing `/` at the start of a line in the run chat opens a menu of the playbooks that
+are enabled for the session kind (each named by its slug, such as
+`/sql-injection-testing`) and a few run commands (`/new-run`, `/priority`,
+`/playbooks`, `/report`, and `/pause`, `/resume` or `/stop` when they apply). Picking a
+playbook attaches it to the message as a chip; more than one can be attached.
+
+`POST /runs/{id}/chat` takes the names in an optional `playbooks` list (names or slugs,
+case-insensitive, at most 8). Each must be an enabled playbook that applies to the
+session kind, or the request fails with a 422 that names it. The canonical names are
+stored on the chat message and pass with the steer to the engine, which tells the
+orchestrator about them and forces them into every executor launched by its next
+`delegate` turn, through the same path as the `skills` argument of `delegate`. They
+are dropped once a delegation has carried them. A message with playbooks sent to a
+finished run reopens the run directly instead of asking the model whether to continue.
+If an attached playbook was enabled after the run started, the run reloads its
+playbooks from the database when the message arrives.
