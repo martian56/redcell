@@ -14,12 +14,20 @@ _log = get_logger("worker.tasks")
 
 async def run_engagement(ctx, run_id: str) -> None:
     async with session_scope() as s:
+        run = await runs_repo.get(s, run_id)
+        if run is None or run.kind == runs_repo.PLANNING:
+            return
         await runs_repo.set_status(s, run_id, "running")
     if settings.run_mode == "live":
         from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
         await LiveRunner(bus, run_id).run()
     else:
         await Simulator(bus).run_one(run_id)
+
+
+async def plan_turn(ctx, run_id: str) -> None:
+    from redcell_core.engine.planning.runner import run_planning_turn
+    await run_planning_turn(bus, run_id)
 
 
 async def resume_running(ctx) -> None:
