@@ -18,6 +18,7 @@ RAW_LIMIT = 300
 _REASON_LIMIT = 300
 _SCAN_LIMIT = 20000
 _MAX_DEPTH = 6
+_MAX_NESTING = 64
 
 _HEADLINES = {
     PERMISSION: "the model provider refused the request",
@@ -70,10 +71,22 @@ _PREFIX_RE = re.compile(r"^(?:\s*(?:litellm\.)?[A-Za-z_]*(?:Error|Exception)\s*(
 _ERROR_CODE_RE = re.compile(r"^(?:Error code:\s*\d{3}\s*-\s*)")
 
 
+def _escaped_forms(secret: str) -> set[str]:
+    forms = {secret}
+    layer = {secret}
+    for _ in range(3):
+        layer = {f for v in layer for f in (json.dumps(v)[1:-1], json.dumps(v)[1:-1].replace("/", "\\/"))}
+        forms |= layer
+    return forms
+
+
 def redact(text: str, secrets: Iterable[str] = ()) -> str:
+    forms: set[str] = set()
     for secret in secrets or ():
         if isinstance(secret, str) and len(secret) >= 6:
-            text = text.replace(secret, "[redacted]")
+            forms |= _escaped_forms(secret)
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "[redacted]")
     text = _BEARER_RE.sub("Bearer [redacted]", text)
     text = _KEYVAL_RE.sub(r"\1[redacted]", text)
     for pattern in _TOKEN_RES:
@@ -102,7 +115,7 @@ def _loads(value: str) -> Any:
         return None
     try:
         return json.loads(value)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
 
 
@@ -115,7 +128,7 @@ def _objects(text: str) -> list[Any]:
         tries += 1
         try:
             obj, end = decoder.raw_decode(text, index)
-        except ValueError:
+        except (ValueError, RecursionError):
             index = text.find("{", index + 1)
             continue
         found.append(obj)
@@ -123,23 +136,23 @@ def _objects(text: str) -> list[Any]:
     return found
 
 
-def _walk(node: Any, depth: int, out: list[tuple[int, str, Any]]) -> None:
-    if depth > _MAX_DEPTH:
+def _walk(node: Any, depth: int, out: list[tuple[int, str, Any]], nesting: int = 0) -> None:
+    if depth > _MAX_DEPTH or nesting > _MAX_NESTING:
         return
     if isinstance(node, dict):
         for key, value in node.items():
             if isinstance(value, str):
                 nested = _loads(value)
                 if nested is not None:
-                    _walk(nested, depth + 1, out)
+                    _walk(nested, depth + 1, out, nesting + 1)
                     continue
             if isinstance(value, (dict, list)):
-                _walk(value, depth, out)
+                _walk(value, depth, out, nesting + 1)
             else:
                 out.append((depth, str(key).lower(), value))
     elif isinstance(node, list):
         for item in node[:20]:
-            _walk(item, depth, out)
+            _walk(item, depth, out, nesting + 1)
 
 
 def _pick_message(candidates: list[tuple[int, str]]) -> str:
@@ -180,8 +193,8 @@ def _json_unquote(value: str) -> str:
 
 def _codes(text: str, exc: Any) -> list[int]:
     codes: list[int] = []
-    status = getattr(exc, "status_code", None)
-    if isinstance(status, int) and 100 <= status <= 599:
+    status = _status(exc)
+    if status is not None:
         codes.append(status)
     for layer in _unescape_levels(text):
         for pattern in _CODE_RES:
@@ -206,7 +219,9 @@ def _class_names(exc: Any) -> str:
     return " ".join(cls.__name__ for cls in type(exc).__mro__).lower()
 
 
-def _kind(haystack: str, codes: list[int]) -> tuple[str, int | None]:
+def _kind(haystack: str, codes: list[int], status: int | None = None) -> tuple[str, int | None]:
+    if status == 429:
+        return RATE_LIMITED, status
     by_code = {PERMISSION: (403,), AUTH: (401,), RATE_LIMITED: (429,)}
     for kind, markers in _MARKERS:
         wanted = by_code.get(kind, ())
@@ -297,7 +312,25 @@ def describe_provider_error(exc: Any, secrets: Iterable[str] = ()) -> ProviderEr
     try:
         return _describe(exc, secrets)
     except Exception:
-        return ProviderError(kind=OTHER, reason="", code=None, provider=None, raw="", from_provider=False)
+        return _fallback(exc)
+
+
+def _fallback(exc: Any) -> ProviderError:
+    status = _status(exc)
+    kind = {401: AUTH, 403: PERMISSION, 429: RATE_LIMITED}.get(status or 0, OTHER)
+    try:
+        from_provider = _from_provider(exc, "", None)
+    except Exception:
+        from_provider = False
+    return ProviderError(kind=kind, reason="", code=status, provider=None, raw="", from_provider=from_provider)
+
+
+def _status(exc: Any) -> int | None:
+    try:
+        status = getattr(exc, "status_code", None)
+    except Exception:
+        return None
+    return status if type(status) is int and 100 <= status <= 599 else None
 
 
 def _describe(exc: Any, secrets: Iterable[str]) -> ProviderError:
@@ -307,7 +340,7 @@ def _describe(exc: Any, secrets: Iterable[str]) -> ProviderError:
     codes = _codes(text, exc)
     provider = _provider(text)
     haystack = " ".join(layer.lower() for layer in _unescape_levels(text)) + " " + _class_names(exc)
-    kind, code = _kind(haystack, codes)
+    kind, code = _kind(haystack, codes, _status(exc))
     return ProviderError(kind=kind, reason=reason, code=code, provider=provider, raw=text,
                          from_provider=_from_provider(exc, text, provider))
 

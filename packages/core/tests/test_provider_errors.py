@@ -154,3 +154,49 @@ def test_explicit_secrets_are_redacted():
     info = describe_provider_error(f"upstream echoed {FAKE_SECRET} back", secrets=[FAKE_SECRET, ""])
     assert FAKE_SECRET not in info.activity_line()
     assert FAKE_SECRET not in info.reason
+
+
+class RateLimitError(Exception):
+    __module__ = "litellm.exceptions"
+
+    def __init__(self, message, status_code=429):
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def test_own_429_status_wins_over_nested_permission_markers():
+    exc = RateLimitError('litellm.RateLimitError: {"error":{"message":"Slow down","code":403,'
+                         '"metadata":{"raw":"permission_error forbidden"}}}')
+    info = describe_provider_error(exc)
+    assert info.kind == RATE_LIMITED
+    assert info.code == 429
+    assert not info.fatal
+    assert not is_fatal_provider_error(exc)
+
+
+def test_deeply_nested_json_keeps_an_explicit_refusal_fatal():
+    for status, kind in ((401, AUTH), (403, PERMISSION)):
+        exc = AuthenticationError("litellm.AuthenticationError: " + '{"a":' * 4000 + "1" + "}" * 4000, status_code=status)
+        info = describe_provider_error(exc)
+        assert info.kind == kind
+        assert info.code == status
+        assert info.fatal
+        assert info.from_provider
+
+
+def test_deeply_nested_json_does_not_defeat_the_message():
+    text = '{"error":{"message":"Invalid API key","code":401,"x":' + "[" * 900 + "]" * 900 + "}}"
+    info = describe_provider_error(text)
+    assert info.kind == AUTH
+    assert info.reason == "Invalid API key"
+
+
+def test_json_escaped_forms_of_a_configured_key_are_redacted():
+    key = "CUSTOM" + "/" + "KEY123"
+    escaped = key.replace("/", "\\/")
+    nested = escaped.replace("\\", "\\\\")
+    text = ('litellm.APIError: {"error":{"message":"bad key ' + escaped + '","metadata":{"raw":"{\\"key\\":\\"'
+            + nested + '\\"}"},"code":401}}')
+    info = describe_provider_error(text, secrets=[key])
+    for out in (info.raw, info.reason, info.activity_line(), info.chat_message()):
+        assert "KEY123" not in out

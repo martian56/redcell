@@ -113,3 +113,13 @@ async def test_retry_stops_when_a_later_attempt_is_refused(calls):
     with pytest.raises(litellm.AuthenticationError):
         await _client().complete([])
     assert len(_attempts(seen)) == 2
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_mentioning_a_refusal_is_still_retried(calls):
+    seen, plan = calls
+    plan.append(litellm.RateLimitError(message='{"error":{"message":"slow down","code":403,"type":"permission_error"}}',
+                                       llm_provider="openrouter", model="m"))
+    out = await _client().complete([])
+    assert out["content"] == "ok"
+    assert len(_attempts(seen)) == 2
