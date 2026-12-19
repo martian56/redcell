@@ -26,6 +26,8 @@ import {
 
 type EditKey = SettingsField | 'egress';
 
+const LONG_TEXT = 280;
+
 function listText(items: string[]): string {
   if (!items.length) return 'Not set';
   if (items.length <= 3) return items.join(', ');
@@ -79,6 +81,7 @@ function Row({
   onEdit,
   editor,
   readOnly,
+  after,
 }: {
   label: string;
   changed: boolean;
@@ -87,6 +90,7 @@ function Row({
   onEdit: () => void;
   editor: ReactNode;
   readOnly?: boolean;
+  after?: ReactNode;
 }) {
   return (
     <div className="grid grid-cols-[132px_minmax(0,1fr)] items-start gap-3 py-1.5 max-md:grid-cols-1 max-md:gap-1">
@@ -99,14 +103,17 @@ function Row({
       ) : readOnly ? (
         <span className="min-w-0 break-words text-[13px] text-text">{display}</span>
       ) : (
-        <button
-          type="button"
-          aria-label={`Edit ${label.toLowerCase()}`}
-          className="min-w-0 rounded-md px-1.5 py-0.5 -mx-1.5 text-left text-[13px] text-text transition-colors hover:bg-elev"
-          onClick={onEdit}
-        >
-          <span className="break-words">{display}</span>
-        </button>
+        <div className="min-w-0">
+          <button
+            type="button"
+            aria-label={`Edit ${label.toLowerCase()}`}
+            className="block w-full min-w-0 rounded-md px-1.5 py-0.5 -mx-1.5 text-left text-[13px] text-text transition-colors hover:bg-elev"
+            onClick={onEdit}
+          >
+            <span className="break-words">{display}</span>
+          </button>
+          {after}
+        </div>
       )}
     </div>
   );
@@ -145,7 +152,8 @@ function CardRows({
     );
   };
 
-  const row = (key: SettingsField, display: ReactNode, editor: ReactNode, readOnly = false) => (
+  const [expanded, setExpanded] = useState<SettingsField[]>([]);
+  const row = (key: SettingsField, display: ReactNode, editor: ReactNode, readOnly = false, after?: ReactNode) => (
     <Row
       key={key}
       label={FIELD_LABELS[key]}
@@ -155,12 +163,20 @@ function CardRows({
       onEdit={() => setEditing(key)}
       editor={editor}
       readOnly={readOnly}
+      after={after}
     />
   );
-  const text = (key: 'name' | 'client' | 'source' | 'roe' | 'brief', multiline = false, mono = false) =>
-    row(
+  const text = (key: 'name' | 'client' | 'source' | 'roe' | 'brief', multiline = false, mono = false) => {
+    const value = values[key];
+    const long = multiline && (value.length > LONG_TEXT || value.split('\n').length > 4);
+    const open = expanded.includes(key);
+    return row(
       key,
-      values[key] || 'Not set',
+      long ? (
+        <span className={cn('block whitespace-pre-wrap', !open && 'line-clamp-4')}>{value}</span>
+      ) : (
+        value || 'Not set'
+      ),
       <TextEditor
         label={FIELD_LABELS[key]}
         value={values[key]}
@@ -169,7 +185,18 @@ function CardRows({
         onCancel={() => setEditing(null)}
         onCommit={(v) => commit({ [key]: v.trim() })}
       />,
+      false,
+      long ? (
+        <button
+          type="button"
+          className="mt-1 text-[12px] text-faint transition-colors hover:text-text"
+          onClick={() => setExpanded((xs) => (open ? xs.filter((x) => x !== key) : [...xs, key]))}
+        >
+          {open ? 'Show less' : 'Show more'}
+        </button>
+      ) : undefined,
     );
+  };
   const list = (key: 'scope' | 'targets') =>
     row(
       key,
