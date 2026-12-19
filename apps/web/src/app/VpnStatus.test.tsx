@@ -60,7 +60,9 @@ describe('VpnStatus', () => {
     });
     const reconnect = vi.spyOn(h.client.vpn, 'reconnect');
     renderStatus(session, true);
-    expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN Failed');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN HackTheBox EU failed'),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'VPN status' }));
     expect(screen.getByText(/AUTH_FAILED/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }));
@@ -71,15 +73,57 @@ describe('VpnStatus', () => {
   it('explains that the tunnel waits for a run when nothing is running', async () => {
     const session = await vpnSession(undefined);
     renderStatus(session, false);
-    expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN Off');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN HackTheBox EU not connected'),
+    );
     fireEvent.click(screen.getByRole('button', { name: 'VPN status' }));
     expect(screen.getByText('The VPN connects when a run starts.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeDisabled();
   });
 
   it('ignores a stale state left by a different profile', async () => {
     const session = await vpnSession({ status: 'connected', profileId: 'vpn-2', tunnelIp: '10.66.0.2', routes: [] });
+    renderStatus(session, true);
+    expect(screen.getByRole('button', { name: 'VPN status' })).not.toHaveTextContent('10.66.0.2');
+    expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('not connected');
+  });
+
+  it('shows not connected once the run is over even if the last state said connected', async () => {
+    const session = await vpnSession({
+      status: 'connected',
+      profileId: 'vpn-1',
+      interface: 'rcwg0',
+      tunnelIp: '10.66.0.2',
+      routes: ['10.66.0.0/24'],
+    });
     renderStatus(session, false);
-    expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN Off');
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN HackTheBox EU not connected'),
+    );
+    expect(screen.getByRole('button', { name: 'VPN status' })).not.toHaveTextContent('10.66.0.2');
+    expect(screen.getByRole('button', { name: 'VPN status' }).querySelector('.hd')?.className).toContain('un');
+    fireEvent.click(screen.getByRole('button', { name: 'VPN status' }));
+    expect(screen.queryByText('rcwg0')).toBeNull();
+  });
+
+  it('keeps showing the tunnel after the run while it is kept for open shells, and disconnects it', async () => {
+    const session = await vpnSession({
+      status: 'connected',
+      profileId: 'vpn-1',
+      interface: 'rcwg0',
+      tunnelIp: '10.66.0.2',
+      routes: [],
+      kept: true,
+    });
+    const disconnect = vi.spyOn(h.client.vpn, 'disconnect');
+    renderStatus(session, false);
+    expect(screen.getByRole('button', { name: 'VPN status' })).toHaveTextContent('VPN 10.66.0.2');
+    fireEvent.click(screen.getByRole('button', { name: 'VPN status' }));
+    expect(screen.getByText(/Kept up after the run/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reconnect' })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(disconnect).toHaveBeenCalledWith(session.id));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Disconnecting the VPN', 'success'));
   });
 });

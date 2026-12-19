@@ -600,7 +600,24 @@ export function useSessionVpnWatch(id: string | null, live: boolean) {
     queryKey: ['session', id],
     queryFn: () => api.sessions.get(id as string),
     enabled: !!id,
-    refetchInterval: live ? 5_000 : false,
+    refetchInterval: (query) => {
+      const state = query.state.data?.vpnState;
+      return live || state?.kept || state?.status === 'connecting' || state?.status === 'reconnecting'
+        ? 5_000
+        : 20_000;
+    },
+  });
+}
+
+export function useDisconnectVpn() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (sessionId: string) => api.vpn.disconnect(sessionId),
+    onSuccess: (session, sessionId) => {
+      qc.setQueryData(['session', sessionId], session);
+      void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+    },
   });
 }
 

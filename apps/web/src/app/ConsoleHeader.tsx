@@ -4,6 +4,7 @@ import {
   useCoverageStats,
   useElapsed,
   useEngagementMemories,
+  useDisconnectVpn,
   useReconnectVpn,
   useRun,
   useRunControls,
@@ -55,28 +56,39 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
   const { data: watched } = useSessionVpnWatch(session.id, live);
   const { data: profile } = useVpnProfile(session.vpnProfileId ?? null);
   const reconnect = useReconnectVpn();
+  const disconnect = useDisconnectVpn();
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, close, wrapRef);
 
   const state = (watched ?? session).vpnState;
   const current = state && state.profileId === session.vpnProfileId ? state : undefined;
-  const status: VpnTunnelStatus = current?.status ?? 'disconnected';
+  const kept = !!current?.kept;
+  const active = (live || kept) && !!current && current.status !== 'disconnected';
+  const status: VpnTunnelStatus = active && current ? current.status : 'disconnected';
+  const name = profile?.name ?? 'VPN';
   const dot = status === 'connected' ? 'ok' : status === 'failed' ? 'bad' : 'un';
-  const summary = status === 'connected' && current?.tunnelIp ? current.tunnelIp : VPN_WORD[status];
+  const summary =
+    status === 'connected' && current?.tunnelIp
+      ? current.tunnelIp
+      : status === 'disconnected'
+        ? `${name} not connected`
+        : `${name} ${VPN_WORD[status].toLowerCase()}`;
   const rows: [string, string][] = [
-    ['Profile', profile?.name ?? 'VPN'],
+    ['Profile', name],
     ['Status', VPN_WORD[status]],
-    ...(current?.interface ? ([['Interface', current.interface]] as [string, string][]) : []),
-    ...(current?.tunnelIp ? ([['Tunnel IP', current.tunnelIp]] as [string, string][]) : []),
-    ...(current?.routes?.length ? ([['Routes', current.routes.join(', ')]] as [string, string][]) : []),
+    ...(active && current?.interface ? ([['Interface', current.interface]] as [string, string][]) : []),
+    ...(active && current?.tunnelIp ? ([['Tunnel IP', current.tunnelIp]] as [string, string][]) : []),
+    ...(active && current?.routes?.length ? ([['Routes', current.routes.join(', ')]] as [string, string][]) : []),
   ];
+  const lastError = current?.status === 'failed' ? current.error : undefined;
 
-  const doReconnect = async () => {
+  const run = async (action: 'reconnect' | 'disconnect') => {
+    const m = action === 'reconnect' ? reconnect : disconnect;
     try {
-      await reconnect.mutateAsync(session.id);
-      toast('Reconnecting the VPN', 'success');
+      await m.mutateAsync(session.id);
+      toast(action === 'reconnect' ? 'Reconnecting the VPN' : 'Disconnecting the VPN', 'success');
     } catch (err) {
-      toast(errorDetail(err) ?? 'Could not reconnect the VPN', 'error');
+      toast(errorDetail(err) ?? `Could not ${action} the VPN`, 'error');
     }
   };
 
@@ -107,21 +119,35 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
             </div>
           ))}
         </dl>
-        {status === 'failed' && current?.error ? (
-          <p className="mt-2 mb-0 text-[11.5px] text-crit">{current.error}</p>
+        {lastError ? <p className="mt-2 mb-0 text-[11.5px] text-crit">{lastError}</p> : null}
+        {kept && active ? (
+          <p className="mt-2 mb-0 text-[11.5px] text-faint">
+            Kept up after the run while shells or listeners are open on the tunnel.
+          </p>
         ) : null}
-        {!live ? (
+        {!live && !kept ? (
           <p className="mt-2 mb-0 text-[11.5px] text-faint">The VPN connects when a run starts.</p>
         ) : null}
-        <button
-          type="button"
-          className="btn sm"
-          style={{ marginTop: 8, width: '100%', justifyContent: 'center' }}
-          disabled={!live || reconnect.isPending}
-          onClick={() => void doReconnect()}
-        >
-          Reconnect
-        </button>
+        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+          <button
+            type="button"
+            className="btn sm"
+            style={{ flex: 1, justifyContent: 'center' }}
+            disabled={!(live || kept) || reconnect.isPending}
+            onClick={() => void run('reconnect')}
+          >
+            Reconnect
+          </button>
+          <button
+            type="button"
+            className="btn sm"
+            style={{ flex: 1, justifyContent: 'center' }}
+            disabled={!active || disconnect.isPending}
+            onClick={() => void run('disconnect')}
+          >
+            Disconnect
+          </button>
+        </div>
       </div>
     </span>
   );
