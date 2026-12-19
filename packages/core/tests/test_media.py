@@ -215,3 +215,112 @@ async def test_forced_main_model_gets_the_image_natively(fakes):
 
     sent = await media.hydrate([media.message("look", out)], main=("custom", "my-model"), loader=loader)
     assert sent[0]["content"][1]["type"] == "image_url"
+
+
+class _Resp:
+    def __init__(self, status=200, payload=None, content=b"", ctype="audio/mpeg"):
+        self.status_code = status
+        self._payload = payload
+        self.content = content
+        self.headers = {"content-type": ctype}
+        self.text = str(payload)
+
+    def json(self):
+        return self._payload
+
+
+class _Http:
+    calls: list = []
+    reply: _Resp = _Resp()
+
+    def __init__(self, *a, **k):
+        pass
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def post(self, url, json=None, headers=None):
+        _Http.calls.append((url, json, headers))
+        return _Http.reply
+
+
+@pytest.fixture
+def http(monkeypatch):
+    import httpx
+    _Http.calls = []
+    monkeypatch.setattr(httpx, "AsyncClient", _Http)
+
+    async def fake_settings(provider, model):
+        return media.LlmSettings(provider=provider, model=model, api_key="sk-or-test")
+
+    monkeypatch.setattr(media, "llm_settings", fake_settings)
+    return _Http
+
+
+async def test_openrouter_transcription_posts_base64_and_books_the_reported_cost(http):
+    http.reply = _Resp(payload={"text": "scan the admin panel", "usage": {"seconds": 4, "cost": 0.0004}})
+    r = hm.Resolution("hear_audio", "openrouter", "openai/whisper-1", kind="transcription", source="automatic")
+    out = await media.transcribe(r, WAV, "audio/wav", "v.wav")
+    url, body, headers = http.calls[0]
+    assert url == "https://openrouter.ai/api/v1/audio/transcriptions"
+    assert body["model"] == "openai/whisper-1" and body["input_audio"]["format"] == "wav"
+    assert headers == {"Authorization": "Bearer sk-or-test"}
+    assert out.text == "scan the admin panel" and out.cost == 0.0004
+
+
+async def test_openrouter_transcription_error_is_reported(http):
+    http.reply = _Resp(status=400, payload={"error": {"message": "unsupported format"}})
+    r = hm.Resolution("hear_audio", "openrouter", "openai/whisper-1", kind="transcription", source="automatic")
+    with pytest.raises(media.HelperError, match="unsupported format"):
+        await media.transcribe(r, WAV, "audio/webm", "v.webm")
+    assert http.calls[0][1]["input_audio"]["format"] == "webm"
+
+
+async def test_openrouter_speech_uses_the_model_voice_and_format(http):
+    http.reply = _Resp(content=b"ID3" + b"\x00" * 40)
+    r = hm.Resolution("speak", "openrouter", "hexgrad/kokoro-82m", kind="speech", source="automatic")
+    audio, mime, cost = await media.speak(r, "a" * 1000)
+    url, body, _ = http.calls[0]
+    assert url == "https://openrouter.ai/api/v1/audio/speech"
+    assert body["voice"] == "af_alloy" and body["response_format"] == "mp3"
+    assert mime == "audio/mpeg" and cost == pytest.approx(0.00099)
+
+
+async def test_openrouter_speech_without_mp3_is_wrapped_as_wav(http):
+    http.reply = _Resp(content=b"\x00\x01" * 100, ctype="audio/pcm")
+    r = hm.Resolution("speak", "openrouter", "heygen/heygen-voice-1-turbo", kind="speech", source="automatic")
+    audio, mime, _ = await media.speak(r, "hello")
+    assert http.calls[0][1]["response_format"] == "pcm"
+    assert audio.startswith(b"RIFF") and mime == "audio/wav"
+
+
+async def test_speech_without_a_published_voice_sends_none(http):
+    http.reply = _Resp(content=b"ID3" + b"\x00" * 40)
+    r = hm.Resolution("speak", "openrouter", "qwen/qwen-audio-3.1-tts-next", kind="speech", source="automatic")
+    await media.speak(r, "hello")
+    assert "voice" not in http.calls[0][1]
+
+
+async def test_direct_speech_uses_the_model_voice_not_alloy(monkeypatch):
+    seen = {}
+
+    async def aspeech(model, input, **kwargs):
+        seen.update(kwargs, model=model)
+        return types.SimpleNamespace(content=b"ID3" + b"\x00" * 40)
+
+    async def fake_settings(provider, model):
+        return media.LlmSettings(provider=provider, model=model, api_key="k")
+
+    monkeypatch.setitem(sys.modules, "litellm", types.SimpleNamespace(aspeech=aspeech))
+    monkeypatch.setattr(media, "llm_settings", fake_settings)
+    from redcell_core import model_caps
+    from redcell_core.engine.llm import LlmClient
+
+    monkeypatch.setattr(media, "LlmClient", LlmClient)
+    monkeypatch.setattr(model_caps, "_litellm_names", lambda: None)
+    r = hm.Resolution("speak", "groq", "canopylabs/orpheus-v1-english", kind="speech", source="automatic")
+    await media.speak(r, "hello")
+    assert seen["voice"] == "troy" and seen["model"] == "groq/canopylabs/orpheus-v1-english"

@@ -275,3 +275,12 @@ def test_model_catalog_describes_prices_context_and_modalities(client):
     available = client.get("/api/v1/models/available").json()
     assert any(m["model"] == "meta/muse-ember" and m["context"] for m in available)
     client.portal.call(lambda: _set_keys(set()))
+
+
+def test_an_openrouter_key_enables_read_aloud_and_voice(client):
+    client.portal.call(lambda: _set_keys({"openrouter"}, provider="openrouter", model="deepseek/deepseek-v4-pro"))
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert rows["speak"]["available"] and rows["speak"]["effective"]["provider"] == "openrouter"
+    assert rows["hear_audio"]["available"] and rows["hear_audio"]["effective"]["provider"] == "openrouter"
+    assert any(o["priceNote"] and "per million characters" in o["priceNote"] for o in rows["speak"]["options"])
+    client.portal.call(lambda: _set_keys(set()))

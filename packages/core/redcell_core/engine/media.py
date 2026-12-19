@@ -149,34 +149,136 @@ def _minutes(duration_ms: int | None, size: int, mime: str, resp: Any) -> float:
     return max(1.0, size / per_sec) / 60
 
 
+OPENROUTER_BASE = "https://openrouter.ai/api/v1"
+_FORMAT_OF = {"audio/wav": "wav", "audio/mpeg": "mp3", "audio/ogg": "ogg", "audio/flac": "flac",
+              "audio/mp4": "m4a", "audio/webm": "webm", "audio/aac": "aac"}
+SPEECH_SECONDS_PER_CHAR = 1 / 15
+AUDIO_TOKENS_PER_SECOND = 25
+
+
+def _base(cfg) -> str:
+    return (cfg.api_base or OPENROUTER_BASE).rstrip("/")
+
+
+def _headers(cfg) -> dict:
+    return {"Authorization": f"Bearer {cfg.api_key}"}
+
+
+def _http_error(resp) -> HelperError:
+    try:
+        detail = resp.json().get("error") or resp.json()
+    except Exception:
+        detail = resp.text[:300]
+    message = detail.get("message") if isinstance(detail, dict) else detail
+    return HelperError(f"OpenRouter returned {resp.status_code}: {str(message)[:300]}")
+
+
+async def _openrouter_transcribe(cfg, model: str, data: bytes, mime: str) -> tuple[str, float, float]:
+    import httpx
+    body = {"model": model, "input_audio": {"data": base64.b64encode(data).decode(),
+                                            "format": _FORMAT_OF.get(mime, "wav")}}
+    async with httpx.AsyncClient(timeout=120) as http:
+        resp = await http.post(f"{_base(cfg)}/audio/transcriptions", json=body, headers=_headers(cfg))
+    if resp.status_code >= 400:
+        raise _http_error(resp)
+    out = resp.json()
+    usage = out.get("usage") or {}
+    return (str(out.get("text") or "").strip(), float(usage.get("cost") or 0.0), float(usage.get("seconds") or 0.0))
+
+
+def pick_voice(caps: model_caps.ModelCaps | None) -> str | None:
+    return caps.voices[0] if caps and caps.voices else None
+
+
+def pick_format(caps: model_caps.ModelCaps | None) -> str:
+    formats = list(caps.formats) if caps and caps.formats else []
+    for fmt in ("mp3", "wav", "pcm"):
+        if not formats or fmt in formats:
+            return fmt
+    return formats[0]
+
+
+def pcm_to_wav(pcm: bytes, rate: int = 24000) -> bytes:
+    import struct
+    header = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack(
+        "<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16) + b"data" + struct.pack("<I", len(pcm))
+    return header + pcm
+
+
+async def _openrouter_speak(cfg, caps: model_caps.ModelCaps | None, model: str, text: str) -> bytes:
+    import httpx
+    fmt = pick_format(caps)
+    body: dict[str, Any] = {"model": model, "input": text, "response_format": fmt}
+    voice = pick_voice(caps)
+    if voice:
+        body["voice"] = voice
+    async with httpx.AsyncClient(timeout=120) as http:
+        resp = await http.post(f"{_base(cfg)}/audio/speech", json=body, headers=_headers(cfg))
+    if resp.status_code >= 400:
+        raise _http_error(resp)
+    audio = resp.content
+    if fmt == "pcm" or (resp.headers.get("content-type") or "").startswith("audio/pcm"):
+        rate = 44100 if model.startswith("heygen/") else 24000
+        audio = pcm_to_wav(audio, rate)
+    return audio
+
+
+def speech_cost(caps: model_caps.ModelCaps | None, text: str) -> float:
+    price = (caps.price if caps else {}) or {}
+    chars = len(text)
+    seconds = chars * SPEECH_SECONDS_PER_CHAR
+    if isinstance(price.get("per_million_chars"), (int, float)):
+        return round(price["per_million_chars"] * chars / 1_000_000, 6)
+    if isinstance(price.get("per_second"), (int, float)):
+        return round(price["per_second"] * seconds, 6)
+    tokens = price.get("per_million_tokens")
+    if isinstance(tokens, (list, tuple)) and len(tokens) == 2:
+        return round((tokens[0] * chars / 4 + tokens[1] * seconds * AUDIO_TOKENS_PER_SECOND) / 1_000_000, 6)
+    return 0.0
+
+
 async def transcribe(resolution, data: bytes, mime: str, name: str, duration_ms: int | None = None) -> HelperOut:
     if resolution.kind != "transcription":
         return await _chat(resolution, HEAR, audio_part(data, mime))
-    import litellm
     cfg = await llm_settings(resolution.provider or "", resolution.model or "")
+    spec = model_caps.specialist(resolution.provider or "", resolution.model or "")
+    if resolution.provider == "openrouter":
+        text, cost, seconds = await _openrouter_transcribe(cfg, resolution.model or "", data, mime)
+        if not text:
+            raise HelperError("the transcription came back empty")
+        if not cost and spec is not None:
+            per_minute = float((spec.price or {}).get("per_minute") or 0.0)
+            minutes = seconds / 60 if seconds else _minutes(duration_ms, len(data), mime, None)
+            cost = round(per_minute * minutes, 6)
+        return HelperOut(text, resolution.label, cost, 0)
+    import litellm
     client = LlmClient(cfg)
     kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
     resp = await litellm.atranscription(model=client._model(), file=(name, data, mime), **kwargs)
     text = (getattr(resp, "text", None) or (resp.get("text") if isinstance(resp, dict) else "") or "").strip()
     if not text:
         raise HelperError("the transcription came back empty")
-    spec = model_caps.specialist(resolution.provider or "", resolution.model or "")
     per_minute = float((spec.price if spec else {}).get("per_minute") or 0.0)
     cost = round(per_minute * _minutes(duration_ms, len(data), mime, resp), 6)
     return HelperOut(text, resolution.label, cost, 0)
 
 
 async def speak(resolution, text: str) -> tuple[bytes, str, float]:
-    import litellm
     cfg = await llm_settings(resolution.provider or "", resolution.model or "")
-    client = LlmClient(cfg)
-    kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
-    resp = await litellm.aspeech(model=client._model(), input=text, voice="alloy", **kwargs)
-    audio = resp.content if hasattr(resp, "content") else bytes(resp)
     spec = model_caps.specialist(resolution.provider or "", resolution.model or "")
-    per_million = float((spec.price if spec else {}).get("per_million_chars") or 0.0)
+    if resolution.provider == "openrouter":
+        audio = await _openrouter_speak(cfg, spec, resolution.model or "", text)
+    else:
+        import litellm
+        client = LlmClient(cfg)
+        kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
+        voice = pick_voice(spec)
+        if voice:
+            kwargs["voice"] = voice
+        resp = await litellm.aspeech(model=client._model(), input=text, **kwargs)
+        audio = resp.content if hasattr(resp, "content") else bytes(resp)
     real = att_mod.sniff(audio[:64]) or "audio/mpeg"
-    return audio, real, round(per_million * len(text) / 1_000_000, 6)
+    return audio, real, speech_cost(spec, text)
 
 
 _READ_AS = {
