@@ -26,6 +26,8 @@ The model catalog uses names like `glm-5.3`, `claude-opus-5`, and `deepseek-v4-p
 
 Each metered call adds its tokens and cost onto the run via `runs.set_meters`. The run's `tokens` and `cost_usd` grow as the engagement proceeds.
 
+Helper model calls count too: an image, PDF, audio or video file read for the main model, a voice message transcription and a Read aloud. Chat model helpers are priced like any completion. Transcription is priced per minute of audio and speech per character, from the prices next to each model in `SPECIALISTS` (`redcell_core/model_caps.py`). See [Chat attachments and helper models](CHAT-MEDIA.md).
+
 The console header shows the running totals next to Elapsed and Model.
 
 ## The price table

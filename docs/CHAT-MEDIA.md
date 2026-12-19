@@ -1,0 +1,84 @@
+# Chat attachments and helper models
+
+The session chat takes images, files and voice messages, and shows you what the agent finds: screenshots from its browser, images and files from the target, dumps it saved. The run's model stays in charge. When it cannot read something itself, a helper model reads it and passes on what it found.
+
+## What each model can do
+
+Every model in the catalog carries the modalities it takes in (text, image, file, audio, video) and gives back (text, image, audio).
+
+- The catalog sync that runs every six hours (`scripts/sync_openrouter_catalog.py`, `scripts/sync_provider_catalog.py`) writes them to `packages/core/redcell_core/data/model_capabilities.json`: OpenRouter's `architecture.input_modalities` and `output_modalities`, and models.dev's `modalities` (its `pdf` counts as file).
+- A model the sources say nothing about falls back to the family rules in `data/model_families.json` (Claude, GPT 5 and later, Gemini, Grok 4 and a few more), and otherwise counts as text only.
+- Models that are not chat models (speech to text, text to speech, image generation) are listed in `SPECIALISTS` in `redcell_core/model_caps.py`. They never appear in the chat model pickers.
+- `python scripts/sync_openrouter_catalog.py --offline` and `python scripts/sync_provider_catalog.py --offline` rebuild the capability file from the models already in the catalog without fetching anything.
+
+## Helper models
+
+There is one helper per kind of content:
+
+| Task | Used for |
+| --- | --- |
+| Images (`see_image`) | Screenshots and pictures the operator attaches |
+| Documents and PDFs (`read_file`) | PDFs the main model cannot read |
+| Voice and audio (`hear_audio`) | Voice messages and audio files |
+| Video (`watch_video`) | Video files |
+| Read aloud (`speak`) | The Read aloud button on assistant messages |
+| Image generation (`draw`) | Resolved and reported, not used in the chat yet |
+
+For each task REDCELL picks, in order:
+
+1. The model you chose in **Settings > Providers & keys > Helper models**, when its provider has a key.
+2. The run's own model, when it handles that content itself. Nothing extra is called; the image, PDF or video goes to it directly.
+3. Automatic: a catalog model that can do it, from a provider you have a key for. The main model's provider comes first, then the cheapest by the catalog prices.
+
+When nothing can do a task, the chat says so and names the providers whose key would enable it. The voice message button is turned off, with that reason in its tooltip, when no model can transcribe audio. `GET /api/v1/capabilities/helpers` (optionally `?runId=` or `?provider=&model=`) returns the choice, the effective model and the reason for every task.
+
+Which keys enable what, with the built in catalog:
+
+- **OpenAI**: images and PDFs (GPT 5 and later), voice (gpt-4o-mini-transcribe, gpt-4o-transcribe, whisper-1), read aloud (gpt-4o-mini-tts, tts-1), image generation (gpt-image-1).
+- **Anthropic**: images and PDFs.
+- **Google Gemini**: images, PDFs, voice and audio, video, read aloud (gemini-3.8-flash-lite-tts).
+- **Groq**: voice (whisper-large-v3-turbo, whisper-large-v3), read aloud.
+- **Mistral**: voice (voxtral-mini-latest), read aloud.
+- **Together**: voice (whisper-large-v3). **Alibaba Qwen**: read aloud. **xAI**: images (Grok 4), image generation.
+- **OpenRouter**: whatever the synced modalities say for each model.
+
+Helper calls are booked to the run like any other model call, so they show in the run's tokens and cost.
+
+## Attachments from you
+
+Use **Add image or file** in the composer's + menu, paste, or drop files on the chat. Each file uploads as soon as you add it to `POST /api/v1/sessions/{id}/attachments`, which checks its size against the limit for its kind and takes its type from its bytes, not from what the browser said. The limits are set in the environment:
+
+| Setting | Default |
+| --- | --- |
+| `REDCELL_ATTACHMENT_IMAGE_MAX_MB` | 10 |
+| `REDCELL_ATTACHMENT_FILE_MAX_MB` | 25 |
+| `REDCELL_ATTACHMENT_AUDIO_MAX_MB` | 25 |
+| `REDCELL_ATTACHMENT_VIDEO_MAX_MB` | 25 |
+
+When the message reaches the orchestrator (in planning and in a run):
+
+- An image goes to the main model with the message when it accepts images. Otherwise the image helper writes a faithful description plus the text in the image, and that reading goes in, labelled as another model's reading of your attachment.
+- A PDF works the same way with the documents helper. Text files and Word documents are read locally.
+- Audio is transcribed; video goes to the main model or the video helper.
+- Files are also copied into the run's container at `/root/assessment/<name>` so tools can use them.
+- A helper's reading is kept on the message (shown under it as "Read by ..."), so it is paid for once.
+
+Only the newest three images or files are sent to the model again on later steps; older ones are named in a short note. Saved transcripts hold references, never the file bytes.
+
+## Voice messages
+
+The microphone button records with the browser's MediaRecorder: click to start and again to send, or hold it and let go to send. The bar above the input shows the elapsed time, Cancel and Send. Recordings stop at ten minutes. The recording is converted to 16 kHz WAV in the browser when it can be, uploaded, transcribed by the voice helper (`POST /api/v1/runs/{id}/chat/transcribe`), and sent as your message with the recording above it. If transcription fails, the recording is kept and you can try again or discard it. The button is hidden when the browser cannot record or the page is not served over HTTPS (or localhost).
+
+## What the agent shows you
+
+The orchestrator and executors have a `show_to_operator` tool. It takes a browser or device screenshot key, a saved file's id or name, or a path in the container (saved first), and posts the files to the chat with a caption. Images show as pictures you can open in a viewer with fit, actual size and download; anything else shows as a row you can download. Image evidence on findings opens in the same viewer.
+
+## Safety
+
+- Only bytes that sniff as PNG, JPEG, GIF or WebP are shown as images, and only plain audio and video formats play inline. `GET /files/{id}/view` and `/thumb` refuse anything else.
+- SVG, HTML and every other type are served from `GET /files/{id}` as downloads with `Content-Disposition: attachment`, and risky types as `application/octet-stream`.
+- Every file response carries `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`.
+- Thumbnails are re-encoded server side with Pillow (already a dependency through reportlab), with a pixel limit against decompression bombs.
+- A message's attachments are rebuilt from the session's file rows when it is sent, so a client cannot point at another session's files or supply a helper reading of its own.
+- Markdown images in assistant text only render when they point at an attachment of the same message (`![caption](attachment:<file id>)`). Any other image URL shows as text and is never fetched, so a reply cannot carry a tracking pixel or leak data through an image URL.
+- File contents and helper readings reach the model inside the untrusted data markers, like tool output.
