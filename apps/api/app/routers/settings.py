@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from redcell_core import helper_models
+from redcell_core import helper_models, model_caps, model_info
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import providers as providers_repo
 from redcell_core.repositories import runs as runs_repo
@@ -108,8 +108,18 @@ async def dismiss_setup_action(body: DismissActionInput, s: AsyncSession = Depen
 # ---- models available to the operator (keyed + keyless providers) ----
 @router.get("/models/available", response_model=list[AvailableModel])
 async def available_models(s: AsyncSession = Depends(db)) -> list[AvailableModel]:
-    return [AvailableModel(provider=pid, provider_label=label, model=m)
-            for pid, label, m in await providers_repo.available(s)]
+    return [AvailableModel(**model_info.describe(pid, label, m)) for pid, label, m in await providers_repo.available(s)]
+
+
+@router.get("/models/catalog", response_model=list[AvailableModel])
+async def model_catalog(s: AsyncSession = Depends(db)) -> list[AvailableModel]:
+    """Every catalog model of every provider, with its prices, context window and modalities,
+    so the console can describe any model it shows, keyed or not."""
+    out: list[AvailableModel] = []
+    for p in await providers_repo.list_all(s):
+        out += [AvailableModel(**model_info.describe(p.id, p.label, m)) for m in p.models or []]
+        out += [AvailableModel(**model_info.describe(p.id, p.label, c.model)) for c in model_caps.specialists(p.id)]
+    return out
 
 
 # ---- helper models: who reads images, documents, audio and video for the main model ----
@@ -142,7 +152,7 @@ async def helper_capabilities(provider: str | None = Query(None), model: str | N
             effective=HelperModelRef(provider=r.provider, model=r.model) if r.available else None,
             native=r.native, available=r.available, main_unknown=r.main_unknown, reason=r.reason,
             enable_with=list(r.enable_with),
-            options=[AvailableModel(provider=c.provider, provider_label=labels.get(c.provider, c.provider),
-                                    model=c.model) for c in options],
+            options=[AvailableModel(**model_info.describe(c.provider, labels.get(c.provider, c.provider), c.model))
+                     for c in options],
         ))
     return out

@@ -444,6 +444,13 @@ class AvailableModel(Camel):
     provider: str
     provider_label: str
     model: str
+    input_price: float | None = None
+    output_price: float | None = None
+    price_note: str | None = None
+    context: int | None = None
+    max_output: int | None = None
+    input: list[str] | None = None
+    output: list[str] | None = None
 
 
 class HelperModelRef(Camel):

@@ -133,7 +133,8 @@ def test_voice_reply_can_confirm_a_start_card(client):
 
 async def _set_keys(keys, helpers=None, provider="deepseek", model="deepseek-v4-pro"):
     async with session_scope() as s:
-        for pid in ("openai", "google", "anthropic", "groq", "deepseek", "mistral", "together", "qwen", "xai"):
+        for pid in ("openai", "google", "anthropic", "groq", "deepseek", "mistral", "together", "qwen", "xai",
+                    "openrouter"):
             await creds_repo.delete(s, pid)
         for pid in keys:
             await creds_repo.set_key(s, pid, f"sk-test-{pid}")
@@ -258,4 +259,19 @@ def test_unknown_main_model_is_reported_and_main_model_can_be_forced(client):
     rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
     assert rows["see_image"]["configured"]["main"] is True
     assert rows["see_image"]["native"] is True and rows["see_image"]["effective"]["model"] == "my-model"
+    client.portal.call(lambda: _set_keys(set()))
+
+
+def test_model_catalog_describes_prices_context_and_modalities(client):
+    rows = {(m["provider"], m["model"]): m for m in client.get("/api/v1/models/catalog").json()}
+    ember = rows[("openrouter", "meta/muse-ember")]
+    assert ember["inputPrice"] == 0.1 and ember["outputPrice"] == 0.5
+    assert ember["context"] >= 1_000_000 and "audio" in ember["input"]
+    whisper = rows[("openai", "whisper-1")]
+    assert whisper["inputPrice"] is None and whisper["priceNote"] == "$0.006 per minute"
+    router = rows[("openrouter", "openrouter/auto")]
+    assert router["inputPrice"] is None and router["outputPrice"] is None
+    client.portal.call(lambda: _set_keys({"openrouter"}))
+    available = client.get("/api/v1/models/available").json()
+    assert any(m["model"] == "meta/muse-ember" and m["context"] for m in available)
     client.portal.call(lambda: _set_keys(set()))
