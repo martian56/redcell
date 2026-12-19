@@ -166,7 +166,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           else if (v === '__reset') reset();
           else if (!v.startsWith('__window:')) addPanelAsTile(v as PanelId);
           else if (sessionId) {
-            const run = activeRunId && activeRunId !== runId ? activeRunId : null;
+            const run = activeRunId ?? runId;
             openPanelWindow(sessionId, v.slice('__window:'.length) as PanelId, run);
           }
         }}

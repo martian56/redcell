@@ -12,8 +12,10 @@ vi.mock('./panels/PanelView', () => ({
 const run = { id: 'run-1', status: 'running', phase: 'Recon', model: 'm', tokens: 10, costUsd: 0.5 };
 const idle = { mutate: vi.fn(), isPending: false };
 
+const sessionData = vi.hoisted(() => ({ current: undefined as unknown }));
+
 vi.mock('@/features/hooks', () => ({
-  useSession: () => ({ data: undefined }),
+  useSession: () => ({ data: sessionData.current }),
   useRun: () => ({ data: run }),
   useElapsed: () => 0,
   useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
@@ -218,6 +220,16 @@ describe('Workspace pop out', () => {
     expect(useWorkspace.getState().popped.loot).toEqual({ sessionId: 'ses-1' });
     expect(screen.queryByTestId('panel-loot')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Close Loot & creds' })).toBeNull();
+  });
+
+  it('always puts the selected run in the window address', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue({ closed: false, focus: vi.fn() } as unknown as Window);
+    useUI.setState({ activeRunId: 'run-1' });
+    sessionData.current = { id: 'ses-1', kind: 'network', activeRunId: 'run-1' };
+    render(<Workspace />);
+    fireEvent.click(buttonFor(tileOf('chat'), 'Open panel in a new window'));
+    sessionData.current = undefined;
+    expect(open.mock.calls[0]![0]).toBe('/sessions/ses-1/panel/chat?run=run-1');
   });
 
   it('keeps the layout and shows a notice when the popup is blocked', () => {

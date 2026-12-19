@@ -89,7 +89,7 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
     ...addable.map((id) => ({ value: id as string, label: `Add ${PANEL_LABELS[id]}` })),
     ...inWindows.map((id) => ({ value: `${WINDOW_PREFIX}${id}`, label: `Go to ${PANEL_LABELS[id]} window` })),
   ];
-  const windowRun = runId && runId !== session?.activeRunId ? runId : null;
+  const windowRun = runId ?? session?.activeRunId ?? null;
   const openWindow = (id: PanelId) => {
     if (sessionId) openPanelWindow(sessionId, id, windowRun);
   };
