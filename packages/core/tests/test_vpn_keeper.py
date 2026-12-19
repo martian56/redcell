@@ -78,11 +78,11 @@ async def test_keeper_holds_the_tunnel_until_the_last_shell_closes(monkeypatch):
         shell.cancel()
         for _ in range(100):
             await asyncio.sleep(0.02)
-            if backend.closed:
+            state = await _state(sid)
+            if backend.closed and state["status"] == "disconnected":
                 break
         assert sid not in keeper.kept_session_ids()
         assert backend.closed == 1
-        state = await _state(sid)
         assert state["status"] == "disconnected" and state["kept"] is False
         assert any("rm -rf /run/rcvpn" in sc for sc in backend.scripts)
     finally:
