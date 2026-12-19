@@ -149,3 +149,16 @@ describe('Session settings save paths', () => {
     await waitFor(() => expect(screen.queryByText('app.apk')).toBeNull());
   });
 });
+
+describe('Session settings model picker', () => {
+  it('searches the models and saves the pick', async () => {
+    const update = vi.spyOn(h.client.sessions, 'update');
+    renderPanel();
+    await waitFor(() => expect(trigger('No VPN')).toBeTruthy());
+    fireEvent.click(screen.getByText('Default (from Settings)'));
+    fireEvent.change(await screen.findByPlaceholderText('Search models…'), { target: { value: 'k3' } });
+    fireEvent.click(await screen.findByText('kimi-k3'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('ses-initech', { provider: 'moonshot', model: 'kimi-k3' }));
+  });
+});

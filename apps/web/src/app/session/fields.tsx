@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type {
+  AvailableModel,
   InterceptionMode,
   NoiseProfile,
   Server,
@@ -11,6 +12,7 @@ import type {
 } from '@redcell/api-client';
 import { useAvailableModels, useCapabilities, useProxies, useServers, useVpnProfiles } from '@/features/hooks';
 import { Select } from '@/components/ui/Dropdown';
+import { Combobox } from '@/components/ui/Combobox';
 import { Icon } from '@/components/ui/Icon';
 
 export const KIND_OPTIONS: { value: SessionKind; label: string }[] = [
@@ -129,6 +131,7 @@ export function useSettingsLookups() {
   return useMemo(() => {
     const serverList = servers ?? [];
     return {
+      models: models ?? [],
       servers: serverList,
       serverOptions: [
         { value: '', label: 'Local (this host)' },
@@ -139,10 +142,6 @@ export function useSettingsLookups() {
         ...(proxies ?? []).map((p) => ({ value: p.id, label: p.label })),
       ],
       vpnOptions: [{ value: '', label: 'No VPN' }, ...(vpnProfiles ?? []).map((v) => ({ value: v.id, label: v.name }))],
-      modelOptions: [
-        { value: '', label: 'Default (from Settings)' },
-        ...(models ?? []).map((m) => ({ value: `${m.provider}::${m.model}`, label: `${m.model}, ${m.providerLabel}` })),
-      ],
       serverName: (id: string) => (id ? (serverList.find((s) => s.id === id)?.name ?? id) : 'Local (this host)'),
       proxyName: (id: string) => (id ? ((proxies ?? []).find((p) => p.id === id)?.label ?? id) : 'Direct'),
       vpnName: (id: string) => (id ? ((vpnProfiles ?? []).find((v) => v.id === id)?.name ?? id) : 'No VPN'),
@@ -206,6 +205,8 @@ export function Seg<T extends string>({
   );
 }
 
+const DEFAULT_MODEL: AvailableModel = { provider: '', providerLabel: 'From Settings', model: '' };
+
 export function ModelSelect({
   provider,
   model,
@@ -217,15 +218,29 @@ export function ModelSelect({
   onChange: (provider: string, model: string) => void;
   lookups: SettingsLookups;
 }) {
+  const items = [DEFAULT_MODEL, ...lookups.models];
+  const current = model
+    ? (lookups.models.find((m) => m.model === model && (!provider || m.provider === provider)) ?? {
+        provider,
+        providerLabel: provider,
+        model,
+      })
+    : DEFAULT_MODEL;
   return (
-    <Select
-      value={model ? `${provider}::${model}` : ''}
-      onChange={(id) => {
-        if (!id) return onChange('', '');
-        const [p, m] = id.split('::');
-        onChange(p ?? '', m ?? '');
-      }}
-      options={lookups.modelOptions}
+    <Combobox
+      block
+      items={items}
+      current={current}
+      getKey={(m) => `${m.provider}:${m.model}`}
+      getLabel={(m) => (m.model ? m.model : 'Default (from Settings)')}
+      getSublabel={(m) => m.providerLabel}
+      placeholder="Search models…"
+      onSelect={(m) => onChange(m.provider, m.model)}
+      trigger={
+        <span className="selectn flex items-center text-left">
+          <span className="min-w-0 flex-1 truncate">{model ? model : 'Default (from Settings)'}</span>
+        </span>
+      }
     />
   );
 }
