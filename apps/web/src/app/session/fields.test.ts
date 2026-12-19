@@ -28,5 +28,8 @@ describe('startBlocker', () => {
     expect(startBlocker({ ...base, scope: [] }, false)).toBe('Add at least one scope entry first.');
     expect(startBlocker({ ...base, kind: 'code', targets: [] }, false)).toBe('Add the repository URL or folder first.');
     expect(startBlocker({ ...base, kind: 'mobile', targets: [] }, true)).toBeNull();
+    expect(startBlocker({ ...base, kind: 'mobile', targets: [] }, false)).toBe('Upload the app binary first.');
+    expect(startBlocker({ ...base, kind: 'mobile', targets: [] }, null)).toBeNull();
+    expect(startBlocker({ ...base, kind: 'osint', targets: [] }, null)).toBeNull();
   });
 });

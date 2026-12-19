@@ -91,7 +91,7 @@ export function valuesOf(s: Session): SessionSettingsValues {
   };
 }
 
-export function startBlocker(values: SessionSettingsValues, hasAppFile: boolean): string | null {
+export function startBlocker(values: SessionSettingsValues, hasAppFile: boolean | null): string | null {
   if (!values.name.trim()) return 'Give the session a name first.';
   if (values.kind === 'network' || values.kind === 'general') {
     if (!values.targets.length) return 'Add at least one target first.';
@@ -100,7 +100,7 @@ export function startBlocker(values: SessionSettingsValues, hasAppFile: boolean)
     if (!values.targets.length && !values.scope.length) return 'Add the subject of the investigation as a target first.';
   } else if (values.kind === 'code') {
     if (!values.source.trim()) return 'Add the repository URL or folder first.';
-  } else if (values.kind === 'mobile' && !hasAppFile) {
+  } else if (values.kind === 'mobile' && hasAppFile === false) {
     return 'Upload the app binary first.';
   }
   return null;

@@ -357,7 +357,7 @@ export function SettingsCard({
     );
   }
   const values = valuesOf(session);
-  const blocker = startBlocker(values, (files ?? []).some((f) => f.kind === 'assessment'));
+  const blocker = startBlocker(values, files ? files.some((f) => f.kind === 'assessment') : null);
   return (
     <div className="w-full rounded-xl border border-border bg-panel2 p-4" data-card="settings">
       <CardRows session={session} values={values} changed={card.changed} lookups={lookups} />
