@@ -61,7 +61,7 @@ from .run.engagement import EngagementMixin
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
-from .run.executor import ExecutorMixin, _executor_llm
+from .run.executor import ExecutorMixin, _executor_llm, operator_playbooks_note
 from .run.executor import _dedupe_command_output as _dedupe_command_output
 from .run.gating import _IP_RE as _IP_RE
 from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
@@ -531,6 +531,7 @@ class LiveRunner(
             await self._event("orchestrator", "steer",
                               f"reached the {MAX_ORCH_STEPS}-step budget; concluding the run")
             return {**state, "done": True}
+        self._settle_operator_playbooks()
         directives = await steer.drain_steer(self.run_id)
         self._wake_event().clear()
         messages_in = state["messages"]
@@ -538,8 +539,11 @@ class LiveRunner(
             text = d.get("text", "") if isinstance(d, dict) else str(d)
             is_priority = d.get("priority", False) if isinstance(d, dict) else False
             att_list = d.get("attachments", []) if isinstance(d, dict) else []
+            attached = await self._queue_operator_playbooks(d.get("playbooks") if isinstance(d, dict) else None)
             prefix = "[URGENT Operator message]" if is_priority else "[Operator message]"
             parts = [f"{prefix} {text}"]
+            if attached:
+                parts.append(operator_playbooks_note(attached))
             for att in att_list:
                 fname = att.get("filename", "file")
                 fsize = att.get("size", 0)

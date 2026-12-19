@@ -25,10 +25,11 @@ def _awaiting_key(run_id: str) -> str:
 
 async def push_steer(run_id: str, text: str, *,
                      attachments: list[dict] | None = None,
-                     priority: bool = False) -> None:
+                     priority: bool = False,
+                     playbooks: list[str] | None = None) -> None:
     try:
         payload = json.dumps({"text": text, "attachments": attachments or [],
-                              "priority": priority})
+                              "priority": priority, "playbooks": playbooks or []})
         await _r.rpush(_steer_key(run_id), payload)
     except Exception:
         pass

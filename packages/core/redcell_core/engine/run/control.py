@@ -11,6 +11,7 @@ from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import chat as chat_repo
 from ...repositories import runs as runs_repo
+from .executor import operator_playbooks_note
 
 
 class ControlMixin:
@@ -49,7 +50,11 @@ class ControlMixin:
                 except Exception:
                     continue
                 if data.get("role") == "operator":
-                    return data.get("text")
+                    text = data.get("text")
+                    attached = await self._queue_operator_playbooks(data.get("playbooks"))
+                    if attached:
+                        text = f"{text or ''}\n{operator_playbooks_note(attached)}".strip()
+                    return text
             return None
 
         try:
