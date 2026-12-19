@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLeaves } from 'react-mosaic-component';
-import { poppedFor, useWorkspace, usedPanels, viewOf, visiblePanels, withHidden } from './workspace';
+import { isPanelWindow, poppedFor, useWorkspace, usedPanels, viewOf, visiblePanels, withHidden } from './workspace';
 
 beforeEach(() => {
   useWorkspace.setState({ popped: {} });
@@ -447,6 +447,21 @@ describe('useWorkspace', () => {
       useWorkspace.getState().popOut('ses-1', 'chat');
       useWorkspace.getState().reset();
       useWorkspace.getState().applyKind('code');
+      expect(writes).toEqual([]);
+    });
+
+    it('treats a panel window address the way the router does', () => {
+      for (const path of ['/Sessions/ses-1/Panel/chat', '/sessions/ses-1/panel/chat/', '/SESSIONS/x/PANEL/terminals']) {
+        window.history.replaceState(null, '', path);
+        expect(isPanelWindow()).toBe(true);
+      }
+      for (const path of ['/sessions/ses-1', '/sessions/ses-1/panel', '/sessions/ses-1/panel/chat/extra']) {
+        window.history.replaceState(null, '', path);
+        expect(isPanelWindow()).toBe(false);
+      }
+      window.history.replaceState(null, '', '/Sessions/ses-1/Panel/chat');
+      writes = [];
+      useWorkspace.getState().reset();
       expect(writes).toEqual([]);
     });
 

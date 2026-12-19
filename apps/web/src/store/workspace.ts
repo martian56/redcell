@@ -9,6 +9,7 @@ import {
   type MosaicNode,
   type MosaicPath,
 } from 'react-mosaic-component';
+import { matchPath } from 'react-router-dom';
 import { dedupedJSONStorage, syncAcrossTabs } from './persistSync';
 
 export type PanelId =
@@ -221,10 +222,14 @@ export interface PoppedPanel {
 
 export type Popped = Partial<Record<PanelId, PoppedPanel>>;
 
-export const PANEL_WINDOW_PATH = /^\/sessions\/[^/]+\/panel\/[^/]+\/?$/;
+export const PANEL_WINDOW_ROUTE = '/sessions/:id/panel/:panel';
+
+export function matchPanelWindow(pathname: string) {
+  return matchPath({ path: PANEL_WINDOW_ROUTE, caseSensitive: false, end: true }, pathname);
+}
 
 export function isPanelWindow(): boolean {
-  return typeof window !== 'undefined' && PANEL_WINDOW_PATH.test(window.location.pathname);
+  return typeof window !== 'undefined' && matchPanelWindow(window.location.pathname) != null;
 }
 
 function findPath(node: Node | null, leaf: TileId, path: MosaicPath = []): MosaicPath | null {

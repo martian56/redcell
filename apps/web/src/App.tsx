@@ -5,6 +5,7 @@ import { DashboardShell } from '@/app/DashboardShell';
 import { Toaster } from '@/components/ui/toast';
 import { LiveNotifier } from '@/app/LiveNotifier';
 import { TooltipLayer } from '@/components/ui/Tooltip';
+import { PANEL_WINDOW_ROUTE } from '@/store/workspace';
 
 const ConsolePage = lazy(() => import('@/app/ConsolePage').then((m) => ({ default: m.ConsolePage })));
 const PanelWindowPage = lazy(() => import('@/app/PanelWindowPage').then((m) => ({ default: m.PanelWindowPage })));
@@ -23,7 +24,7 @@ const PlaybooksPage = lazy(() => import('@/app/pages/PlaybooksPage').then((m) =>
 const KnowledgePage = lazy(() => import('@/app/pages/KnowledgePage').then((m) => ({ default: m.KnowledgePage })));
 
 function ConsoleNotifier() {
-  const inPanelWindow = useMatch('/sessions/:id/panel/:panel');
+  const inPanelWindow = useMatch(PANEL_WINDOW_ROUTE);
   return inPanelWindow ? null : <LiveNotifier />;
 }
 
@@ -34,7 +35,7 @@ export function App() {
         <ConsoleNotifier />
         <Routes>
           <Route
-            path="/sessions/:id/panel/:panel"
+            path={PANEL_WINDOW_ROUTE}
             element={
               <Suspense fallback={<div className="route-loading" />}>
                 <PanelWindowPage />
