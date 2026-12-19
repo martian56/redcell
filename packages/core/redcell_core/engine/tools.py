@@ -295,7 +295,9 @@ ORCHESTRATOR_TOOLS = [
                 "words: a screenshot of a login page or an error, an image or document found on the "
                 "target, a dump or PoC you saved. Each item can be the artifact key a browser_screenshot "
                 "or device screencap returned, the id or name of a saved file, or an absolute path in "
-                "the container (the file is saved first). Up to 8 items."),
+                "the container (the file is saved first). Up to 8 items. A file already shown in this run is "
+                "not posted again; an executor that showed something says so in its report so the "
+                "orchestrator does not repeat it."),
             "parameters": {
                 "type": "object",
                 "properties": {

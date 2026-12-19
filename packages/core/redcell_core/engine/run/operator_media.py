@@ -3,6 +3,7 @@ show the operator what was read for them."""
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from ... import attachments as att_mod
@@ -96,18 +97,42 @@ class OperatorMediaMixin:
         caption = str(args.get("caption") or "").strip()[:2000]
         if not refs:
             return {"shown": False, "error": "items required: artifact keys, saved file ids or names, or paths"}
+        lock: asyncio.Lock = self.__dict__.setdefault("_show_lock", asyncio.Lock())
+        async with lock:
+            return await self._show(refs, caption)
+
+    async def _already_shown(self) -> set[str]:
+        async with session_scope() as s:
+            rows = await chat_repo.list_for_run(s, self.run_id)
+        return {str(att_mod.get(a, "fileId", "file_id", "")) for m in rows if m.role == "assistant"
+                for a in (m.attachments or [])}
+
+    async def _show(self, refs: list[str], caption: str) -> dict[str, Any]:
         shown: list[dict] = []
+        repeated: list[str] = []
         errors: list[str] = []
+        before = await self._already_shown()
         for ref in refs[: self._SHOW_MAX]:
             try:
                 row = await self._shown_file(ref.strip())
             except ValueError as exc:
                 errors.append(str(exc))
                 continue
+            if row.id in before:
+                if row.filename not in repeated:
+                    repeated.append(row.filename)
+                continue
             if all(a["fileId"] != row.id for a in shown):
                 shown.append(att_mod.payload(row))
         if not shown:
-            return {"shown": False, "errors": errors}
+            out: dict[str, Any] = {"shown": False}
+            if repeated:
+                out["already_shown"] = repeated
+                out["note"] = ("These files are already in the operator's chat from this run. Do not show "
+                               "them again; refer to them in words if needed.")
+            if errors:
+                out["errors"] = errors
+            return out
         async with session_scope() as s:
             msg = await chat_repo.create(s, self.run_id, "assistant", caption, attachments=shown)
             payload = {"id": msg.id, "runId": self.run_id, "role": "assistant", "text": caption, "options": None,
@@ -116,7 +141,11 @@ class OperatorMediaMixin:
         if caption:
             self._last_chat_text = caption
         await self._event("orchestrator", "net", f"showed the operator {len(shown)} file(s)")
-        out: dict[str, Any] = {"shown": True, "files": [a["filename"] for a in shown]}
+        out = {"shown": True, "files": [a["filename"] for a in shown],
+               "note": ("The operator can now see these files in the chat. Say in your report that you showed "
+                        "them, so they are not shown again.")}
+        if repeated:
+            out["already_shown"] = repeated
         if errors:
             out["errors"] = errors
         return out

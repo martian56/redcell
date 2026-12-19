@@ -66,7 +66,7 @@ async def test_shows_a_browser_screenshot_by_its_artifact_key():
         await loot_repo.create(s, {"session_id": r.session_id, "kind": "file",
                                    "label": "browser screenshot", "value": key, "source": "browser"})
     out = await r._show_to_operator({"items": [key], "caption": "The login page"})
-    assert out == {"shown": True, "files": ["shot-1.png"]}
+    assert out["shown"] is True and out["files"] == ["shot-1.png"] and "in your report" in out["note"]
     async with session_scope() as s:
         rows = await chat_repo.list_for_run(s, r.run_id)
     assert rows[-1].role == "assistant" and rows[-1].text == "The login page"
@@ -74,10 +74,13 @@ async def test_shows_a_browser_screenshot_by_its_artifact_key():
     assert att["kind"] == "image" and att["inline"] is True and att["contentType"] == "image/png"
     chat = [p for c, p in r.bus.published if c == chat_channel(r.run_id)]
     assert chat[-1]["attachments"][0]["fileId"] == att["fileId"]
-    again = await r._show_to_operator({"items": [key]})
-    assert again["shown"] is True
+    again = await r._show_to_operator({"items": [key], "caption": "Here is the screenshot"})
+    assert again["shown"] is False and again["already_shown"] == ["shot-1.png"]
+    assert "Do not show them again" in again["note"]
     async with session_scope() as s:
         assert len(await files_repo.list_for_session(s, r.session_id, kind="screenshot")) == 1
+        rows = await chat_repo.list_for_run(s, r.run_id)
+    assert [m.text for m in rows if m.attachments] == ["The login page"]
 
 
 @pytest.mark.asyncio
@@ -153,3 +156,23 @@ async def test_operator_attachments_are_read_staged_and_booked(monkeypatch):
     assert float(run.cost_usd) == pytest.approx(0.01) and run.tokens == 100
     assert saved.attachments[0]["derivedText"] == "a login form"
     assert r.bus.published[-1][1]["attachments"][0]["derivedBy"] == "google/gemini-3.6-flash"
+
+
+@pytest.mark.asyncio
+async def test_executor_and_orchestrator_showing_the_same_file_post_it_once():
+    import asyncio
+    await storage.ensure_buckets()
+    r = await _runner(_Backend({"/root/a.txt": b"a", "/root/b.txt": b"b"}))
+    first = await r._show_to_operator({"items": ["/root/a.txt"], "caption": "From the executor"})
+    async with session_scope() as s:
+        fid = (await files_repo.find_artifact(s, r.session_id, "a.txt")).id
+    relay, mixed = await asyncio.gather(
+        r._show_to_operator({"items": [fid], "caption": "Relayed by the orchestrator"}),
+        r._show_to_operator({"items": [fid, "/root/b.txt"], "caption": "Both"}),
+    )
+    assert first["shown"] is True and relay["shown"] is False and relay["already_shown"] == ["a.txt"]
+    assert mixed["shown"] is True and mixed["files"] == ["b.txt"] and mixed["already_shown"] == ["a.txt"]
+    async with session_scope() as s:
+        rows = await chat_repo.list_for_run(s, r.run_id)
+    names = [a["filename"] for m in rows for a in (m.attachments or [])]
+    assert sorted(names) == ["a.txt", "b.txt"]
