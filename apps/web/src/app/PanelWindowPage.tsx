@@ -3,7 +3,7 @@ import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, type PanelId } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
-import { startPanelAnnouncer, type PanelAnnouncer } from '@/lib/popout';
+import { openerShowsConsole, startPanelAnnouncer, type PanelAnnouncer } from '@/lib/popout';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { PanelView } from './panels/PanelView';
 
@@ -59,7 +59,7 @@ export function PanelWindowPage() {
   const onReturn = () => {
     announcer.current?.leave();
     const opener = window.opener as Window | null;
-    if (opener && !opener.closed) {
+    if (opener && openerShowsConsole(opener, sessionId)) {
       opener.focus();
       window.close();
       return;

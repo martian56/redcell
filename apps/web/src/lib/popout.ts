@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { matchPath, useNavigate } from 'react-router-dom';
 import { SWAPPABLE, isPanelWindow, useWorkspace, type PanelId } from '@/store/workspace';
 import { toast } from '@/components/ui/toast';
 
@@ -208,4 +208,14 @@ export function useConsoleNavigate(): (to: string) => void {
     },
     [navigate],
   );
+}
+
+export function openerShowsConsole(opener: Window | null, sessionId: string): boolean {
+  if (!opener || opener.closed) return false;
+  try {
+    const match = matchPath({ path: '/sessions/:id', caseSensitive: false, end: true }, opener.location.pathname);
+    return match?.params.id === sessionId;
+  } catch {
+    return false;
+  }
 }

@@ -12,7 +12,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/features/hooks', () => ({ useSession: () => h.session }));
 vi.mock('./panels/PanelView', () => ({ PanelView: ({ id }: { id: string }) => <div data-testid={`panel-${id}`} /> }));
-vi.mock('@/lib/popout', () => ({
+vi.mock('@/lib/popout', async (importOriginal) => ({
+  openerShowsConsole: (await importOriginal<typeof import('@/lib/popout')>()).openerShowsConsole,
   startPanelAnnouncer: (...args: unknown[]) => {
     h.start(...args);
     return { leave: h.leave, stop: h.stop };
@@ -78,7 +79,7 @@ describe('PanelWindowPage', () => {
   });
 
   it('returns by telling the console and closing when it has an opener', () => {
-    const opener = { closed: false, focus: vi.fn() };
+    const opener = { closed: false, focus: vi.fn(), location: { pathname: '/sessions/ses-1' } };
     Object.defineProperty(window, 'opener', { value: opener, configurable: true, writable: true });
     const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
     renderAt('/sessions/ses-1/panel/chat');
@@ -86,6 +87,18 @@ describe('PanelWindowPage', () => {
     expect(h.leave).toHaveBeenCalled();
     expect(opener.focus).toHaveBeenCalled();
     expect(close).toHaveBeenCalled();
+    Object.defineProperty(window, 'opener', { value: null, configurable: true, writable: true });
+  });
+
+  it('does not close into an opener that left the session console', () => {
+    const opener = { closed: false, focus: vi.fn(), location: { pathname: '/overview' } };
+    Object.defineProperty(window, 'opener', { value: opener, configurable: true, writable: true });
+    const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    renderAt('/sessions/ses-1/panel/chat');
+    fireEvent.click(screen.getByRole('button', { name: 'Return to console' }));
+    expect(h.leave).toHaveBeenCalled();
+    expect(opener.focus).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
     Object.defineProperty(window, 'opener', { value: null, configurable: true, writable: true });
   });
 

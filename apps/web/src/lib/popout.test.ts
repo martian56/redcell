@@ -16,6 +16,7 @@ import {
   popoutChannelName,
   startPanelAnnouncer,
   startPopoutHost,
+  openerShowsConsole,
   useConsoleNavigate,
 } from './popout';
 
@@ -293,5 +294,29 @@ describe('leaving the panel route', () => {
     rerender();
     expect(open).not.toHaveBeenCalled();
     expect(result.current.at).toBe('/playbooks');
+  });
+});
+
+describe('openerShowsConsole', () => {
+  const win = (pathname: string, closed = false) => ({ closed, location: { pathname } }) as unknown as Window;
+
+  it('is true only while the opener shows this session console', () => {
+    expect(openerShowsConsole(win('/sessions/ses-1'), SID)).toBe(true);
+    expect(openerShowsConsole(win('/Sessions/ses-1/'), SID)).toBe(true);
+    expect(openerShowsConsole(win('/sessions/ses-2'), SID)).toBe(false);
+    expect(openerShowsConsole(win('/overview'), SID)).toBe(false);
+    expect(openerShowsConsole(win('/sessions/ses-1/panel/chat'), SID)).toBe(false);
+    expect(openerShowsConsole(win('/sessions/ses-1', true), SID)).toBe(false);
+    expect(openerShowsConsole(null, SID)).toBe(false);
+  });
+
+  it('is false when the opener cannot be read', () => {
+    const foreign = {
+      closed: false,
+      get location(): Location {
+        throw new Error('cross origin');
+      },
+    } as unknown as Window;
+    expect(openerShowsConsole(foreign, SID)).toBe(false);
   });
 });
