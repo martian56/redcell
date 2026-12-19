@@ -81,6 +81,8 @@ class ListenerManager:
                 listener.sessions_count += 1
             shell_id = shell.id
         self._live_shells.add(shell_id)
+        from . import caught
+        caught.record(session_id, shell_id, remote)
         await self._announce(session_id, f"caught reverse shell {shell_id} from {remote}")
 
         outbound = asyncio.create_task(self._pump_out(shell_id, reader))

@@ -162,6 +162,7 @@ class LiveRunner(
         self._engagement_reason = ""
         self._blocked_actions = 0
         self._last_chat_text: str | None = None
+        self._reported_caught_shells: set[str] = set()
 
     def _untrusted_directive(self) -> str:
         return (
@@ -308,6 +309,8 @@ class LiveRunner(
             session = await sessions_repo.get(s, run.session_id)
             cfg = await settings_repo.get(s)
             self.session_id = session.id
+            from .caught import clear as _clear_caught
+            _clear_caught(self.session_id)
             self.scope = session.scope or []
             self.targets = session.targets or []
             self.roe = session.roe
@@ -628,6 +631,8 @@ class LiveRunner(
                                               str(args.get("method", "auto")))
         if name == "shell_exec":
             return await self._shell_exec(args)
+        if name == "list_shells":
+            return await self._list_shells(args)
         if name == "open_pivot":
             return await self._open_pivot(args.get("shellId") or args.get("shell_id", ""))
         if name == "close_pivot":

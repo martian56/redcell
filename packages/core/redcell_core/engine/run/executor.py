@@ -431,7 +431,7 @@ class ExecutorMixin:
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": self._wrap_untrusted(json.dumps(res)[:4000])})
                     elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
-                                   "save_file", "load_file"):
+                                   "save_file", "load_file", "list_shells"):
                         res = await self._dispatch(cname, cargs)
                         if cname == "record_finding" and cargs.get("title"):
                             findings_here.append(cargs["title"])
@@ -447,6 +447,10 @@ class ExecutorMixin:
                     raise
                 finally:
                     _current_decision.reset(dec_token)
+                    if len(messages) > mark and messages[-1].get("role") == "tool":
+                        note = self._caught_shells_note()
+                        if note:
+                            messages[-1]["content"] = (messages[-1].get("content") or "") + note
                     if step_result is None:
                         if cname == "report":
                             step_result = str(report.get("summary") or "")
