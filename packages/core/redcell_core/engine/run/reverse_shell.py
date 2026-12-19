@@ -119,6 +119,8 @@ class ReverseShellMixin:
                             lst = await listeners_repo.get(s, listener_id)
                             if lst:
                                 lst.sessions_count += 1
+                        from .. import caught
+                        caught.record(self.session_id, shell_id, remote)
                         await self._event("listener", "net",
                                           f"caught reverse shell {shell_id} from {remote} on {self.server.host}:{port}")
                         await self._hint_panel("terminals", "the agent caught a reverse shell")
