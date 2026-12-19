@@ -231,3 +231,16 @@ describe('planning sessions', () => {
     expect(after.servers).toEqual([{ serverId: 'srv-1', role: 'execution' }]);
   });
 });
+
+describe('planning retry', () => {
+  it('answers the last operator message again and refuses once the run started', async () => {
+    const replies: string[] = [];
+    const unsub = client.chat.subscribe('run-lame-plan', (m) => m.role === 'assistant' && !m.options && replies.push(m.id));
+    await client.runs.retryPlanning('run-lame-plan');
+    await new Promise((r) => setTimeout(r, 1200));
+    unsub();
+    expect(replies.length).toBeGreaterThan(0);
+    await client.sessions.start('ses-lame');
+    await expect(client.runs.retryPlanning('run-lame-plan')).rejects.toMatchObject({ status: 409 });
+  });
+});

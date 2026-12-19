@@ -446,6 +446,7 @@ export function ChatPanel() {
   const nextCaret = useRef<number | null>(null);
   const draft = useRef({ text: '', playbooks: [] as string[] });
   const [pending, setPending] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [files, setFiles] = useState<PendingFile[]>([]);
@@ -807,6 +808,20 @@ export function ChatPanel() {
     return undefined;
   })();
   const keepPlanning = () => inputRef.current?.focus();
+  const lastRunMessageId = [...messages].reverse().find((m) => m.runId === runId)?.id;
+  const retry = async () => {
+    if (!runId) return;
+    setRetrying(true);
+    stick.current = true;
+    try {
+      await api.runs.retryPlanning(runId);
+      setPending(true);
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not try again.', 'error');
+    } finally {
+      setRetrying(false);
+    }
+  };
 
   const composer = (
     <>
@@ -990,6 +1005,31 @@ export function ChatPanel() {
                         current={row.run.id === runId}
                       />
                       {line ? <div className="text-center text-[12.5px] text-faint">{line}</div> : null}
+                      {row.run.id === runId && LIVE_RUN.has((run ?? row.run).status) ? (
+                        <div className="flex flex-col gap-4 pt-2" data-run-start={row.run.id}>
+                          <div className="text-center">
+                            <div className="text-[15px] font-medium text-text">The run is live. Where should it go?</div>
+                            <div className="mt-3 flex flex-wrap justify-center gap-2">
+                              {STARTERS_ACTIVE.map((s) => (
+                                <button
+                                  type="button"
+                                  key={s}
+                                  className="rounded-full border border-border bg-panel px-3 py-1.5 text-[12.5px] text-muted transition-colors hover:bg-elev hover:text-text"
+                                  onClick={() => {
+                                    setText(s);
+                                    inputRef.current?.focus();
+                                  }}
+                                >
+                                  {s}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {status ? null : (
+                            <Thinking {...liveStatus(events, Date.parse(row.run.startedAt))} />
+                          )}
+                        </div>
+                      ) : null}
                     </div>
                   );
                 }
@@ -1016,7 +1056,7 @@ export function ChatPanel() {
                     ) : newDay && dayLabel(m.ts) ? (
                       <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
                     ) : null}
-                    {m.card ? (
+                    {m.card && m.card.type !== 'retry' ? (
                       <div className="msg-in flex flex-col items-start">
                         {m.card.type === 'settings' ? (
                           <SettingsCard
@@ -1029,7 +1069,7 @@ export function ChatPanel() {
                           />
                         ) : (
                           <StartCard
-                            card={m.card}
+                            card={m.card as Extract<NonNullable<ChatMessage['card']>, { type: 'start' }>}
                             active={m.id === pendingStartId}
                             starting={starting}
                             onStart={() => void startRun()}
@@ -1086,6 +1126,16 @@ export function ChatPanel() {
                           ) : (
                             <Markdown className="md-chat">{m.text}</Markdown>
                           )}
+                        </div>
+                      ) : null}
+                      {m.card?.type === 'retry' && planning && m.id === lastRunMessageId ? (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button type="button" className="btn" onClick={() => revealPanel('settings')}>
+                            Open Session settings
+                          </button>
+                          <button type="button" className="btn pri" disabled={retrying} onClick={() => void retry()}>
+                            Try again
+                          </button>
                         </div>
                       ) : null}
                       {m.options?.length ? (

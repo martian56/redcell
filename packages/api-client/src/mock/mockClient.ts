@@ -680,6 +680,14 @@ export function createMockClient(): ApiClient {
       async stop(id) {
         return setRunStatus(db, id, 'stopped');
       },
+      async retryPlanning(runId) {
+        await delay();
+        if (!planningSession(runId)) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session has already started.' });
+        }
+        const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
+        planReply(runId, last?.text ?? '');
+      },
       async plan(runId) {
         await delay();
         const run = db.runs.find((r) => r.id === runId);

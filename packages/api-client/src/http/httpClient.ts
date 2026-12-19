@@ -109,6 +109,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       resume: (id) => req(`/runs/${id}/resume`, { method: 'POST' }),
       stop: (id) => req(`/runs/${id}/stop`, { method: 'POST' }),
       plan: (runId) => req(`/runs/${runId}/plan`),
+      retryPlanning: (runId) => req(`/runs/${runId}/planning/retry`, { method: 'POST' }),
     },
     agents: {
       graph: (runId) => req(`/runs/${runId}/agents`),

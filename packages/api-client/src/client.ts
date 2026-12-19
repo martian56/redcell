@@ -197,6 +197,7 @@ export interface ApiClient {
     resume(id: string): Promise<Run>;
     stop(id: string): Promise<Run>;
     plan(runId: string): Promise<PlanTask[]>;
+    retryPlanning(runId: string): Promise<void>;
   };
   agents: {
     graph(runId: string): Promise<AgentGraph>;
