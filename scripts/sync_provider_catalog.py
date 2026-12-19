@@ -24,6 +24,7 @@ _DATA = _CORE / "data"
 CATALOG = _DATA / "provider_models.json"
 PRICES = _DATA / "provider_prices.json"
 CAPABILITIES = _DATA / "model_capabilities.json"
+SPECIALISTS = _DATA / "specialists.json"
 
 _spec = importlib.util.spec_from_file_location("model_caps", _CORE / "model_caps.py")
 assert _spec and _spec.loader
@@ -156,6 +157,45 @@ def capabilities(payload: dict, catalog: dict, old: dict) -> dict:
     return out
 
 
+def specialist_kind(model: dict) -> str | None:
+    mods = model.get("modalities") or {}
+    inp, out = list(mods.get("input") or []), list(mods.get("output") or [])
+    if out == ["audio"]:
+        return "speech"
+    if out == ["image"]:
+        return "image"
+    if inp == ["audio"] and out == ["text"]:
+        return "transcription"
+    return None
+
+
+def specialists(payload: dict) -> dict:
+    """Speech, transcription and image generation models models.dev lists for each provider."""
+    out: dict[str, dict[str, dict]] = {}
+    for provider, source in SOURCES.items():
+        models = (payload.get(source) or {}).get("models") or {}
+        table: dict[str, dict] = {}
+        for mid, model in models.items():
+            if not isinstance(model, dict) or model.get("status") == "deprecated":
+                continue
+            kind = specialist_kind(model)
+            if kind is None:
+                continue
+            cost = model.get("cost") or {}
+            inp, outp = cost.get("input"), cost.get("output")
+            price = ({"per_million_tokens": [float(inp), float(outp)]}
+                     if isinstance(inp, (int, float)) and isinstance(outp, (int, float)) else {})
+            table[mid] = {"kind": kind, "price": price}
+        out[provider] = dict(sorted(table.items()))
+    return out
+
+
+def write_specialists(tables: dict) -> None:
+    current = json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+    current.update(tables)
+    SPECIALISTS.write_text(model_caps.dump(dict(sorted(current.items()))), encoding="utf-8")
+
+
 def write_capabilities(tables: dict) -> None:
     current = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
     current.update(tables)
@@ -195,6 +235,9 @@ def main() -> int:
     PRICES.write_text(serialize(prices(payload, new, old_prices)), encoding="utf-8")
     old_caps = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
     write_capabilities(capabilities(payload, new, old_caps))
+    special = specialists(payload)
+    write_specialists(special)
+    print("specialists: " + ", ".join(f"{p} {len(t)}" for p, t in special.items() if t))
 
     for provider, models in new.items():
         before = old.get(provider) or []

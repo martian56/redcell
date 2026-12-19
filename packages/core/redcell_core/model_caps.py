@@ -21,6 +21,7 @@ TASK_TAGS = ("speech_to_text", "text_to_speech", "image_generation", "embeddings
 
 _DATA = Path(__file__).parent / "data"
 CAPABILITIES_FILE = _DATA / "model_capabilities.json"
+SPECIALISTS_FILE = _DATA / "specialists.json"
 FAMILIES_FILE = _DATA / "model_families.json"
 
 UNKNOWN = {"input": ["text"], "output": ["text"], "unknown": True}
@@ -43,6 +44,8 @@ class ModelCaps:
     source: str = "default"
     context: int | None = None
     max_output: int | None = None
+    voices: tuple[str, ...] = field(default=(), compare=False)
+    formats: tuple[str, ...] = field(default=(), compare=False)
 
     @property
     def known(self) -> bool:
@@ -165,6 +168,7 @@ def _synced() -> dict[str, dict[str, dict]]:
 def reload() -> None:
     _synced.cache_clear()
     _families.cache_clear()
+    _synced_specialists.cache_clear()
 
 
 def _spec(model: str, kind: str, inp: list[str], out: list[str], tasks: list[str], **price) -> dict:
@@ -175,8 +179,10 @@ def _stt(model: str, per_minute: float) -> dict:
     return _spec(model, "transcription", ["audio"], ["text"], ["speech_to_text"], per_minute=per_minute)
 
 
-def _tts(model: str, per_million_chars: float) -> dict:
-    return _spec(model, "speech", ["text"], ["audio"], ["text_to_speech"], per_million_chars=per_million_chars)
+def _tts(model: str, per_million_chars: float, voice: str) -> dict:
+    entry = _spec(model, "speech", ["text"], ["audio"], ["text_to_speech"], per_million_chars=per_million_chars)
+    entry["voices"] = [voice]
+    return entry
 
 
 def _img(model: str, per_image: float) -> dict:
@@ -188,28 +194,28 @@ SPECIALISTS: dict[str, list[dict]] = {
         _stt("gpt-4o-mini-transcribe", 0.003),
         _stt("gpt-4o-transcribe", 0.006),
         _stt("whisper-1", 0.006),
-        _tts("gpt-4o-mini-tts", 12.0),
-        _tts("tts-1", 15.0),
+        _tts("gpt-4o-mini-tts", 12.0, "alloy"),
+        _tts("tts-1", 15.0, "alloy"),
         _img("gpt-image-1", 0.042),
     ],
     "groq": [
         _stt("whisper-large-v3-turbo", 0.000667),
         _stt("whisper-large-v3", 0.00185),
-        _tts("canopylabs/orpheus-v1-english", 22.0),
+        _tts("canopylabs/orpheus-v1-english", 22.0, "troy"),
     ],
     "mistral": [
         _stt("voxtral-mini-latest", 0.003),
-        _tts("voxtral-mini-tts-latest", 13.0),
+        _tts("voxtral-mini-tts-latest", 13.0, "en_paul_neutral"),
     ],
     "together": [
         _stt("openai/whisper-large-v3", 0.0015),
     ],
     "google": [
-        _tts("gemini-3.8-flash-lite-tts", 30.0),
+        _tts("gemini-3.8-flash-lite-tts", 30.0, "Kore"),
         _img("gemini-3.1-flash-image", 0.045),
     ],
     "qwen": [
-        _tts("qwen3-tts-flash", 10.0),
+        _tts("qwen3-tts-flash", 10.0, "Cherry"),
     ],
     "xai": [
         _img("grok-imagine-image", 0.02),
@@ -217,15 +223,70 @@ SPECIALISTS: dict[str, list[dict]] = {
 }
 
 
+_SHAPES = {
+    "speech": (["text"], ["audio"], ["text_to_speech"]),
+    "transcription": (["audio"], ["text"], ["speech_to_text"]),
+    "image": (["text"], ["image"], ["image_generation"]),
+}
+_DEFAULT_VOICE = {"openai": "alloy", "google": "Kore", "qwen": "Cherry", "mistral": "en_paul_neutral",
+                  "groq": "troy"}
+
+
+@lru_cache(maxsize=1)
+def _synced_specialists() -> dict[str, dict[str, dict]]:
+    try:
+        raw = json.loads(SPECIALISTS_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {p: t for p, t in raw.items() if isinstance(t, dict)}
+
+
+@lru_cache(maxsize=1)
+def _litellm_names() -> frozenset[str] | None:
+    try:
+        import litellm
+    except ImportError:
+        return None
+    return frozenset(litellm.model_cost)
+
+
+def callable_direct(provider: str, model: str) -> bool:
+    """A direct provider's speech, transcription or image model is only offered when LiteLLM knows
+    how to call it. OpenRouter models are called over OpenRouter's own HTTP API."""
+    if provider == "openrouter":
+        return True
+    names = _litellm_names()
+    if names is None:
+        return True
+    from .engine.llm import _PREFIX
+    prefix = _PREFIX.get(provider, "")
+    return f"{prefix}{model}" in names or model in names
+
+
+def _entry_caps(pid: str, e: dict, source: str) -> ModelCaps:
+    inp, out, tags = _SHAPES[e["kind"]]
+    voices = tuple(e.get("voices") or ())
+    if e["kind"] == "speech" and not voices and pid in _DEFAULT_VOICE:
+        voices = (_DEFAULT_VOICE[pid],)
+    return ModelCaps(provider=pid, model=e["model"], kind=e["kind"],
+                     input=tuple(e.get("input") or inp), output=tuple(e.get("output") or out),
+                     tasks=tuple(e.get("tasks") or tags), price=dict(e.get("price") or {}), source=source,
+                     voices=voices, formats=tuple(e.get("formats") or ()))
+
+
 def specialists(provider: str | None = None) -> list[ModelCaps]:
     out: list[ModelCaps] = []
-    for pid, entries in SPECIALISTS.items():
+    pids = sorted(set(SPECIALISTS) | set(_synced_specialists()))
+    for pid in pids:
         if provider is not None and pid != provider:
             continue
-        for e in entries:
-            out.append(ModelCaps(provider=pid, model=e["model"], kind=e["kind"], input=tuple(e["input"]),
-                                 output=tuple(e["output"]), tasks=tuple(e["tasks"]), price=dict(e["price"]),
-                                 source="override"))
+        hand = {e["model"]: e for e in SPECIALISTS.get(pid, [])}
+        for mid, e in sorted((_synced_specialists().get(pid) or {}).items()):
+            if mid in hand or e.get("kind") not in _SHAPES:
+                continue
+            if callable_direct(pid, mid):
+                out.append(_entry_caps(pid, {**e, "model": mid}, "catalog"))
+        out += [_entry_caps(pid, e, "override") for e in hand.values()]
     return out
 
 

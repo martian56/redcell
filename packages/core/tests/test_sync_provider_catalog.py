@@ -105,3 +105,16 @@ def test_synced_price_wins_over_the_family_guess():
     model, price = next(iter(table.items()))
     assert pricing.price_for(model.upper(), provider) == price
     assert pricing.price_for("claude-opus-5") == (5.0, 25.0)
+
+
+def test_models_dev_speech_and_transcription_models_become_specialists():
+    assert sync.specialist_kind({"modalities": {"input": ["text"], "output": ["audio"]}}) == "speech"
+    assert sync.specialist_kind({"modalities": {"input": ["audio"], "output": ["text"]}}) == "transcription"
+    assert sync.specialist_kind({"modalities": {"input": ["text"], "output": ["image"]}}) == "image"
+    assert sync.specialist_kind({"modalities": {"input": ["text", "audio"], "output": ["text"]}}) is None
+    payload = {"groq": {"models": {"whisper-x": {"modalities": {"input": ["audio"], "output": ["text"]},
+                                                 "cost": {"input": 0.1, "output": 0.0}},
+                                   "old-tts": {"status": "deprecated",
+                                               "modalities": {"input": ["text"], "output": ["audio"]}}}}}
+    out = sync.specialists(payload)
+    assert out["groq"] == {"whisper-x": {"kind": "transcription", "price": {"per_million_tokens": [0.1, 0.0]}}}

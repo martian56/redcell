@@ -31,7 +31,9 @@ model_caps = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("model_caps", model_caps)
 _spec.loader.exec_module(model_caps)
 
-MODELS_URL = "https://openrouter.ai/api/v1/models"
+MODELS_URL = "https://openrouter.ai/api/v1/models?output_modalities=all"
+SPEECH_URL = "https://openrouter.ai/api/v1/audio/speech/models"
+SPECIALISTS = _CORE / "data" / "specialists.json"
 
 # Vendors whose models belong in the catalog. OpenRouter lists hundreds of
 # models; keeping the ones under these prefixes is what makes a new frontier
@@ -93,10 +95,22 @@ DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2}
 RECENT_DAYS = 365
 
 
-def fetch_models() -> list[dict]:
-    req = urllib.request.Request(MODELS_URL, headers={"User-Agent": "redcell-catalog-sync"})
+def _get(url: str) -> dict:
+    req = urllib.request.Request(url, headers={"User-Agent": "redcell-catalog-sync"})
     with urllib.request.urlopen(req, timeout=30) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_speech_models() -> list[dict]:
+    try:
+        data = _get(SPEECH_URL).get("data")
+    except (urllib.error.URLError, ValueError, json.JSONDecodeError):
+        return []
+    return [m for m in data or [] if isinstance(m, dict) and isinstance(m.get("id"), str)]
+
+
+def fetch_models() -> list[dict]:
+    payload = _get(MODELS_URL)
     data = payload.get("data")
     if not isinstance(data, list) or not data:
         raise ValueError("OpenRouter returned no model data")
@@ -184,6 +198,76 @@ def offline() -> int:
     return 0
 
 
+def _per(value) -> float:
+    try:
+        return max(0.0, float(value or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def specialist_price(kind: str, pricing: dict) -> dict:
+    """The price of a model that is not a chat model, in the unit the source bills it in. Speech is
+    billed per input character, per generated second, or per token; transcription per second of
+    audio or per token; image generation per image or per image token."""
+    prompt, completion = _per(pricing.get("prompt")), _per(pricing.get("completion"))
+    if kind == "speech":
+        if prompt and completion:
+            return {"per_million_tokens": [round(prompt * 1e6, 6), round(completion * 1e6, 6)]}
+        if prompt:
+            return {"per_million_chars": round(prompt * 1e6, 6)}
+        if completion:
+            return {"per_second": round(completion, 6)}
+        return {"free": True}
+    if kind == "transcription":
+        if completion:
+            return {"per_million_tokens": [round(prompt * 1e6, 6), round(completion * 1e6, 6)]}
+        if prompt:
+            return {"per_minute": round(prompt * 60, 6)}
+        return {"free": True}
+    image, token = _per(pricing.get("image")), _per(pricing.get("image_output") or pricing.get("image_token"))
+    out: dict = {}
+    if image:
+        out["per_image"] = round(image, 6)
+    if token:
+        out["per_million_image_tokens"] = round(token * 1e6, 6)
+    return out or {"free": True}
+
+
+_KINDS = {"speech": "speech", "transcription": "transcription", "image": "image"}
+
+
+def specialists(live: list[dict], speech: list[dict]) -> dict:
+    """OpenRouter's speech, transcription and image generation models, with prices, and for speech
+    the voices and audio formats the speech models API publishes."""
+    voices = {}
+    for m in speech:
+        for out in m.get("output_modalities") or []:
+            params = (out or {}).get("supported_parameters") or {}
+            voice = params.get("voice") or {}
+            fmt = params.get("response_format") or {}
+            voices[m["id"]] = {
+                "voices": list(voice.get("values") or []) if voice.get("type") == "enum" else [],
+                "formats": list(fmt.get("values") or []),
+            }
+    table: dict[str, dict] = {}
+    for m in live:
+        outs = (m.get("architecture") or {}).get("output_modalities") or []
+        if len(outs) != 1 or outs[0] not in _KINDS or ":batch" in m["id"]:
+            continue
+        kind = _KINDS[outs[0]]
+        entry = {"kind": kind, "price": specialist_price(kind, m.get("pricing") or {})}
+        if kind == "speech":
+            entry.update(voices.get(m["id"]) or {"voices": [], "formats": []})
+        table[m["id"]] = entry
+    return dict(sorted(table.items()))
+
+
+def write_specialists(provider: str, table: dict) -> None:
+    current = json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+    current[provider] = table
+    SPECIALISTS.write_text(model_caps.dump(current), encoding="utf-8")
+
+
 def main() -> int:
     if "--offline" in sys.argv[1:]:
         return offline()
@@ -209,6 +293,11 @@ def main() -> int:
     old_prices = json.loads(PRICES.read_text(encoding="utf-8")) if PRICES.exists() else {}
     PRICES.write_text(model_caps.dump({PROVIDER: prices(live, kept, old_prices.get(PROVIDER) or {})}),
                       encoding="utf-8")
+    special = specialists(live, fetch_speech_models())
+    if special:
+        write_specialists(PROVIDER, special)
+    kinds = {k: sum(1 for v in special.values() if v["kind"] == k) for k in _KINDS.values()}
+    print(f"specialists: {kinds}")
 
     print(f"catalog: {len(kept)} models ({len(added)} added, {len(removed)} removed)")
     for m in added:
