@@ -213,6 +213,14 @@ class PlanningRunner(LiveRunner):
         await self._post(f"{reason} Pick another model in Session settings, then press Try again to send your "
                          "message again.", {"type": "retry"})
 
+    async def _refresh_files(self) -> None:
+        try:
+            async with session_scope() as s:
+                files = await files_repo.list_for_session(s, self.session_id, kind="assessment")
+        except Exception:
+            return
+        self._files = [f.filename for f in files]
+
     def _has_key(self) -> bool:
         cfg = self.llm.cfg
         return bool(cfg.api_key) or cfg.provider in ("ollama", "custom")
@@ -238,6 +246,7 @@ class PlanningRunner(LiveRunner):
             if not await self._still_planning():
                 return transcript
             last = step == MAX_STEPS
+            await self._refresh_files()
             out = await self._complete(self._preamble() + transcript, None if last else prompt.TOOLS,
                                        source="planner")
             calls = [] if last else (out.get("tool_calls") or [])
@@ -352,6 +361,7 @@ class PlanningRunner(LiveRunner):
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, {"card_snapshot": after, "snapshot": after})
         out: dict[str, Any] = {"ok": True, "changed": operator_view or list(clean), "card_shown": True}
+        await self._refresh_files()
         problems = draft.start_problems(after, self._catalog, has_app_file=bool(self._files))
         if problems:
             out["start_blockers"] = problems
