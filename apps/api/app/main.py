@@ -26,6 +26,7 @@ from .routers import (
     resources,
     skills,
     system,
+    vpn,
     ws,
 )
 from .routers import settings as settings_router
@@ -79,7 +80,8 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix
     for r in (auth.router, resources.router, settings_router.router, infra.router,
               files.router, reports.router, ai.router, system.router,
-              notifications.router, interceptions.router, memory.router, skills.router, ws.router):
+              notifications.router, interceptions.router, memory.router, skills.router, vpn.router,
+              ws.router):
         app.include_router(r, prefix=prefix)
 
     @app.get("/health")
