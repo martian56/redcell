@@ -148,6 +148,11 @@ class Run(Camel):
         return v or []
 
 
+class RecentRun(Run):
+    session_name: str
+    last_activity_at: str
+
+
 class SetActiveRunInput(Camel):
     run_id: str
 
