@@ -7,6 +7,7 @@ import {
   KIND_PANELS,
   PANEL_LABELS,
   SWAPPABLE,
+  hiddenByMaximize,
   useWorkspace,
   usedPanels,
   type PanelId,
@@ -117,12 +118,9 @@ export function applyPanelHint(e: EventMsg, runId: string, kind: string | undefi
   if (RESPECT_CLOSE.includes(hint.panel) && closed.has(hint.panel)) return false;
 
   const place = placePanel(ws.tiles, hint.panel);
-  if (place.action === 'visible' || place.action === 'skip') return false;
-  keepingFocus(() => {
-    if (place.action === 'activate') ws.setActive(place.tileId, hint.panel);
-    else if (place.action === 'tab') ws.addTab(place.tileId, hint.panel);
-    else ws.showPanel(hint.panel);
-  });
+  if (place.action === 'skip') return false;
+  if (place.action === 'visible' && !hiddenByMaximize(ws, hint.panel)) return false;
+  keepingFocus(() => ws.revealPanel(hint.panel, place.action === 'tab' ? place.tileId : undefined));
   const title = `${PANEL_LABELS[hint.panel]} panel opened`;
   notifyToast({ title: hint.reason ? `${title}: ${hint.reason}` : title, tone: 'info' });
   return true;
