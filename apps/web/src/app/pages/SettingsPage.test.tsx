@@ -25,6 +25,9 @@ vi.mock('@/features/hooks', () => ({
   useRemoveProviderKey: () => h.mutation,
   useSetNgrokToken: () => h.mutation,
   useClearNgrokToken: () => h.mutation,
+  useModelCatalog: () => ({ data: [] }),
+  useModelFacts: () => undefined,
+  useHelpers: () => ({ data: [] }),
 }));
 
 import { SettingsPage } from './SettingsPage';
