@@ -37,7 +37,9 @@ SYSTEM = (
     "engagement unless the operator said so. Write any approval still needed as an open to-do in the rules of "
     "engagement.\n"
     "- When the operator wants to start, call request_start with a one or two sentence summary. That only shows "
-    "them a confirmation; the run starts when they confirm. Never say the run has started.\n"
+    "them a confirmation; the run starts when they confirm it. You can never start a run and you can never "
+    "state that a run has started or will go ahead: only REDCELL starts it, and when it does this planning chat "
+    "ends. If you are still talking, the run has not started.\n"
     "- Keep replies short and plain. Write in plain text without em-dashes or en-dashes."
 )
 
@@ -114,6 +116,10 @@ FOOTPRINT = [
 ]
 
 TOOLS = [*FOOTPRINT, PROPOSE, REQUEST_START]
+
+NOT_STARTED_NOTE = ("[REDCELL] This message reads like a go ahead, but no start confirmation was waiting, so the run "
+                    "has NOT started. Tell the operator plainly that it has not started. If they want to start, "
+                    "call request_start so they get a start card to confirm.")
 
 _CONFIRM = re.compile(
     r"^\s*(?:y|yes|yep|yeah|ok|okay|sure|confirm(?:ed)?|go|go ahead|start|start it|start the run|"

@@ -134,8 +134,6 @@ async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessag
     if body.playbooks:
         raise HTTPException(422, "Playbooks apply once the run starts. Start the run, then attach them.")
     rid, sid = run.id, run.session_id
-    pending = (run.planner or {}).get("confirm") or {}
-    last_said = await chat_repo.last_for_run(s, rid, "assistant")
     text = body.text.strip()
     attachments = [a.model_dump() for a in body.attachments] if body.attachments else None
     msg = await chat_repo.create(s, rid, "operator", text, attachments=attachments)
@@ -143,12 +141,11 @@ async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessag
     session = await sessions_repo.get(s, sid)
     planning = session is not None and session.status == PLANNING and run.status == PLANNING
     claimed = planning and await runs_repo.drop_planner_key(s, rid, "confirm")
-    answers_card = claimed and last_said is not None and last_said.id == pending.get("messageId")
     await s.commit()
     await _publish(msg)
     if not planning:
         return schema
-    if answers_card and not attachments and is_confirmation(text):
+    if claimed and not attachments and is_confirmation(text):
         try:
             _, started = await begin_run(s, sid)
             started_id = started.id
@@ -166,3 +163,14 @@ async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessag
         return schema
     await queue.enqueue("plan_turn", rid)
     return schema
+
+
+@router.post("/runs/{rid}/planning/retry", status_code=204)
+async def retry_planning(rid: str, s: AsyncSession = Depends(db)) -> None:
+    run = await runs_repo.get(s, rid)
+    if run is None or run.kind != runs_repo.PLANNING:
+        raise HTTPException(404, "planning run not found")
+    session = await sessions_repo.get(s, run.session_id)
+    if session is None or session.status != PLANNING or run.status != PLANNING:
+        raise HTTPException(409, "This session has already started.")
+    await queue.enqueue("plan_turn", rid)

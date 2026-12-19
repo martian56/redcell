@@ -231,3 +231,62 @@ async def test_concurrent_turns_are_folded_into_one(monkeypatch):
     monkeypatch.setattr(planning_runner.PlanningRunner, "turn", fake_turn)
     await run_planning_turn(None, "run-lock-test")
     assert calls == ["run-lock-test", "run-lock-test"]
+
+
+async def test_text_after_request_start_keeps_the_start_pending(monkeypatch):
+    monkeypatch.setattr(draft, "start_problems", lambda *a, **k: [])
+    sid, rid = await _draft()
+    await _turn(rid, [
+        _call("request_start", summary="Test the login page."),
+        _say("Updated the brief."),
+        _say("A confirmation card is waiting for you."),
+    ], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    card = [m for m in chat if m.card and m.card["type"] == "start"][0]
+    assert run.planner["confirm"]["messageId"] == card.id
+    assert chat[-1].text != "" and chat[-1].id != card.id
+
+
+async def test_a_go_ahead_with_nothing_pending_is_flagged_to_the_planner(monkeypatch):
+    sid, rid = await _draft("yes")
+    r, _ = await _turn(rid, [_say("The run has not started. Here is the start card.")], monkeypatch)
+    users = [m["content"] for m in r.llm.seen[0][0] if m.get("role") == "user"]
+    assert users[-1].startswith("[Operator] yes") and "has NOT started" in users[-1]
+    assert "never state that a run has started" in r.llm.seen[0][0][0]["content"]
+
+
+async def test_a_new_operator_turn_clears_an_old_start_card(monkeypatch):
+    monkeypatch.setattr(draft, "start_problems", lambda *a, **k: [])
+    sid, rid = await _draft()
+    await _turn(rid, [_call("request_start", summary="Go."), _say("Waiting for you.")], monkeypatch)
+    await _say_operator(rid, "Actually add the API host first.")
+    await _turn(rid, [_say("Added.")], monkeypatch)
+    _, run, _, _ = await _state(sid, rid)
+    assert "confirm" not in run.planner
+
+
+class _Down(Exception):
+    status_code = 503
+    llm_provider = "moonshot"
+
+
+async def test_a_provider_failure_offers_try_again_and_keeps_the_message_unanswered(monkeypatch):
+    sid, rid = await _draft()
+
+    class Failing(_FakeLlm):
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            raise _Down("Service unavailable")
+
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = Failing([])
+    await r.turn()
+    _, run, chat, _ = await _state(sid, rid)
+    fail = chat[-1]
+    assert fail.card == {"type": "retry"}
+    assert "Session settings" in fail.text and "Try again" in fail.text and "Resume" not in fail.text
+    assert chat[0].id not in (run.planner.get("seen") or [])
+    r2, _ = await _turn(rid, [_say("Back. Planning now.")], monkeypatch)
+    assert any(m.get("content", "").startswith("[Operator] Test https://app.acme.com") for m in r2.llm.seen[0][0])
+    _, run, chat, _ = await _state(sid, rid)
+    assert chat[-1].text == "Back. Planning now." and chat[0].id in run.planner["seen"]

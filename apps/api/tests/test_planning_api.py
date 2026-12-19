@@ -169,11 +169,7 @@ def test_only_an_operator_confirmation_of_a_pending_card_starts_from_chat(enqueu
 
         _ready(c, sid)
         c.portal.call(_pend_confirm, rid)
-        c.portal.call(_planner_says, rid, "Before that, are you authorized to test it?")
-        c.post(f"/api/v1/runs/{rid}/chat", json={"text": "yes"})
-        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
-
-        c.portal.call(_pend_confirm, rid)
+        c.portal.call(_planner_says, rid, "A confirmation card is waiting for you.")
         assert c.post(f"/api/v1/runs/{rid}/chat", json={"text": "Yes, start it."}).status_code == 200
         after = c.get(f"/api/v1/sessions/{sid}").json()
         assert after["status"] == "active" and after["activeRunId"] != rid
@@ -187,3 +183,68 @@ def test_old_planner_route_is_gone():
     with TestClient(app) as c:
         _login(c)
         assert c.post("/api/v1/sessions/draft/chat", json={"messages": []}).status_code in (404, 405)
+
+
+def test_retry_answers_the_unanswered_message_again(enqueued, startable):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "plan it"}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        enqueued.clear()
+        assert c.post(f"/api/v1/runs/{rid}/planning/retry").status_code == 204
+        assert enqueued == [("plan_turn", rid)]
+        _ready(c, sid)
+        started = c.post(f"/api/v1/sessions/{sid}/start").json()
+        assert c.post(f"/api/v1/runs/{rid}/planning/retry").status_code == 409
+        assert c.post(f"/api/v1/runs/{started['run']['id']}/planning/retry").status_code == 404
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+class _ScriptedLlm:
+    def __init__(self, script):
+        from redcell_core.schemas import LlmSettings
+        self.script = list(script)
+        self.cfg = LlmSettings(provider="moonshot", model="kimi-k3", api_key="sk-test")
+        self.fallbacks = []
+
+    async def complete(self, messages, tools=None, tool_choice="auto"):
+        return self.script.pop(0) if self.script else {"role": "assistant", "content": "Done."}
+
+
+async def _planner_turn(rid, script):
+    from redcell_core.engine.planning.runner import PlanningRunner
+
+    class _Bus:
+        async def publish(self, *a):
+            pass
+
+        async def publish_json(self, *a):
+            pass
+
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = _ScriptedLlm(script)
+    await r.turn()
+
+
+def test_yes_after_a_start_card_and_trailing_text_starts_the_run(enqueued, startable, monkeypatch):
+    from redcell_core.config import settings
+    monkeypatch.setattr(settings, "run_mode", "live")
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "Test https://app.acme.com. Then start it."}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        _ready(c, sid)
+        c.portal.call(_planner_turn, rid, [
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "c1", "name": "request_start", "arguments": '{"summary": "Test the app."}'}]},
+            {"role": "assistant", "content": "Updated: noise profile quiet."},
+            {"role": "assistant", "content": "A confirmation card is waiting for you."},
+        ])
+        assert c.get(f"/api/v1/sessions/{sid}").json()["status"] == "planning"
+        assert c.post(f"/api/v1/runs/{rid}/chat", json={"text": "yes"}).status_code == 200
+        after = c.get(f"/api/v1/sessions/{sid}").json()
+        assert after["status"] == "active" and after["activeRunId"] != rid
+        assert enqueued[-1] == ("run_engagement", after["activeRunId"])
+        c.delete(f"/api/v1/sessions/{sid}")

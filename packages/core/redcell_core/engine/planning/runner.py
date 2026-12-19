@@ -185,27 +185,43 @@ class PlanningRunner(LiveRunner):
                 self._named.add_values(value if isinstance(value, list) else [value])
         if not fresh and not edited:
             return
+        if fresh:
+            async with session_scope() as s:
+                await runs_repo.drop_planner_key(s, self.run_id, "confirm")
+            self._state.pop("confirm", None)
         new_input: list[dict[str, Any]] = []
         if edited:
             new_input.append({"role": "user", "content": _edit_line(before, self._snap, edited)})
         for m in fresh:
-            new_input.append({"role": "user", "content": _operator_line(await self._with_text(m))})
-        transcript = list(self._state.get("messages") or []) + new_input
-        seen.update(m.id for m in fresh)
+            line = _operator_line(await self._with_text(m))
+            if prompt.is_confirmation(m.text):
+                line += "\n" + prompt.NOT_STARTED_NOTE
+            new_input.append({"role": "user", "content": line})
+        previous = list(self._state.get("messages") or [])
+        transcript = previous + new_input
         try:
             if settings.run_mode != "live":
                 transcript = await self._simulated(transcript, fresh)
             elif not self._has_key():
-                await self._post(f"No API key is set for {self.llm.cfg.provider}. Add one in Settings, or pick a "
-                                 "model you have a key for in Session settings, and we can plan this here.")
+                await self._post_failure(f"No API key is set for {self.llm.cfg.provider}.")
+                await self._save(previous, seen)
+                return
             else:
                 transcript = await self._converse(transcript)
         except Exception as exc:
             info = describe_provider_error(exc, secrets=self._llm_secrets())
             await self._event("planner", "steer", info.activity_line() if info.from_provider else f"planner error: {exc}")
-            await self._post(info.chat_message() if info.from_provider
-                             else "Something went wrong while planning. Send your message again.")
+            await self._post_failure(f"The model {self.llm.cfg.provider}/{self.llm.cfg.model} failed: "
+                                     f"{info.summary() if info.from_provider else exc}"[:600])
+            await self._save(previous, seen)
+            return
+        seen.update(m.id for m in fresh)
         await self._save(transcript, seen)
+
+    async def _post_failure(self, reason: str) -> None:
+        reason = reason.strip().rstrip(".") + "."
+        await self._post(f"{reason} Pick another model in Session settings, then press Try again to send your "
+                         "message again.", {"type": "retry"})
 
     def _has_key(self) -> bool:
         cfg = self.llm.cfg
