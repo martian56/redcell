@@ -1,7 +1,7 @@
 """vpn profiles, the session vpn choice and server vpn readiness
 
-Revision ID: v6w7x8y9z0a1
-Revises: u5v6w7x8y9z0
+Revision ID: w7x8y9z0a1b2
+Revises: v6w7x8y9z0a1
 Create Date: 2026-12-19
 """
 
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "v6w7x8y9z0a1"
-down_revision: Union[str, None] = "u5v6w7x8y9z0"
+revision: str = "w7x8y9z0a1b2"
+down_revision: Union[str, None] = "v6w7x8y9z0a1"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
