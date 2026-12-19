@@ -37,6 +37,9 @@ _DEDUPE_MIN_LEN = 400
 _executor_llm: ContextVar[LlmClient | None] = ContextVar("redcell_executor_llm", default=None)
 
 
+_WIND_DOWN_TOOLS = {"report", "record_finding", "record_loot", "record_host", "record_entity", "save_file"}
+
+
 def _clamp_exec_steps(value: Any) -> int:
     """Clamp a requested step budget to the allowed range, defaulting when it is not an integer."""
     try:
@@ -213,6 +216,8 @@ class ExecutorMixin:
     def _drain_reports(self) -> list[dict[str, Any]]:
         reports = self._executor_reports
         self._executor_reports = []
+        if reports and hasattr(self, "_objective_watch"):
+            self._objective_watch(json.dumps(reports, default=str))
         return reports
 
     async def _await_executors(self) -> dict[str, Any]:
@@ -303,6 +308,21 @@ class ExecutorMixin:
             shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "tool",
                                                  "label": agent_name, "status": "running", "pty": False})
             agent_id, shell_id = agent.id, shell.id
+        try:
+            return await self._delegate_steps(agent_name, objective, budget, skills, agent_id, shell_id,
+                                              parent_decision)
+        finally:
+            try:
+                async with session_scope() as s:
+                    await agents_repo.update(s, agent_id, status="done")
+                    await persist_shell_output(self.bus, s, shell_id)
+                    await shells_repo.set_status(s, shell_id, "idle")
+            except Exception:
+                get_logger("engine.executor").warning("could not close the tool shell for %s", agent_name,
+                                                      exc_info=True)
+
+    async def _delegate_steps(self, agent_name: str, objective: str, budget: int, skills: list | None,
+                              agent_id: str, shell_id: str, parent_decision: str | None) -> dict[str, Any]:
         await self._event(agent_name, "steer", f"delegated: {objective}")
         assigned = _executor_llm.get()
         if assigned is not None:
@@ -336,6 +356,10 @@ class ExecutorMixin:
             for idx, call in enumerate(tool_calls):
                 cname = call["name"]
                 cargs = _parse_args(call["arguments"])
+                if getattr(self, "_objective_met", False) and cname not in _WIND_DOWN_TOOLS:
+                    messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                     "content": "not run: the run's objective is met and the run is ending"})
+                    continue
                 dec_id = await self._decision_open(
                     agent_name, cname, cargs, intent=objective,
                     rationale=str(cargs.get("rationale") or "").strip() or thought,
@@ -506,7 +530,7 @@ class ExecutorMixin:
                     if interrupted:
                         step_outcome = "interrupted"
                     await self._decision_close(dec_id, step_result, outcome=step_outcome)
-            if stop or interrupted:
+            if stop or interrupted or getattr(self, "_objective_met", False):
                 break
 
         if interrupted:
@@ -516,10 +540,6 @@ class ExecutorMixin:
             if closing:
                 report = {"summary": closing}
 
-        async with session_scope() as s:
-            await agents_repo.update(s, agent_id, status="done")
-            await persist_shell_output(self.bus, s, shell_id)
-            await shells_repo.set_status(s, shell_id, "idle")
         summary = report.get("summary") or f"ran {calls} command(s); no explicit summary"
         output_tail = ("\n".join(outputs))[-1800:]
         await self._event(agent_name, "steer", "executor done: " + str(summary)[:120])
