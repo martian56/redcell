@@ -128,7 +128,8 @@ class EngagementMixin:
         for f in run_findings:
             by_severity[f.severity] = by_severity.get(f.severity, 0) + 1
         running = [t for t in self._executor_tasks if not t.done()]
-        return {
+        vpn = self._vpn_facts() if hasattr(self, "_vpn_facts") else None
+        facts = {
             "engagement_mode": self._engagement_mode,
             "engagement_mode_reason": self._engagement_reason or "default, no limiting phrase found",
             "reverse_shells_caught": {
@@ -144,10 +145,12 @@ class EngagementMixin:
             "findings_this_run": {"total": len(run_findings), "by_severity": by_severity},
             "findings_this_session": len(findings),
             "blocked_actions": self._blocked_actions,
-            **({"vpn": vpn} if (vpn := (self._vpn_facts() if hasattr(self, "_vpn_facts") else None)) else {}),
             "note": ("This is REDCELL's own record (shells and listeners cover the whole session). Base "
                      "anything you tell the operator about what did or did not happen on it."),
         }
+        if vpn:
+            facts["vpn"] = vpn
+        return facts
 
     async def _post_closing_summary(self, summary: str) -> None:
         text = (summary or "").strip()
