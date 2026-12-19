@@ -71,6 +71,7 @@ from redcell_core.schemas import (
     UpdateSessionInput,
 )
 from redcell_core.security import current_user
+from redcell_core.shell_output import pick_buffer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -421,9 +422,7 @@ async def list_shells(sid: str, s: AsyncSession = Depends(db), p: ListParams = D
     out: list[Shell] = []
     for sh in rows:
         schema = Shell.model_validate(sh)
-        buf = await bus.get_shell_buffer(sh.id)
-        if buf:
-            schema.buffer = buf
+        schema.buffer = pick_buffer(await bus.get_shell_buffer(sh.id), sh.buffer)
         out.append(schema)
     return out
 

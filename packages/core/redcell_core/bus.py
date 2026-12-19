@@ -51,12 +51,14 @@ def interception_channel(event_id: str) -> str:
 
 SHELL_BUFFER_MAX = 64 * 1024
 
-_SHELL_APPEND_TRIM = """
-redis.call('APPEND', KEYS[1], ARGV[1])
-local len = redis.call('STRLEN', KEYS[1])
-local max = tonumber(ARGV[2])
-if len > max then
-  local buf = redis.call('GETRANGE', KEYS[1], len - max, -1)
+SHELL_DIRTY_KEY = "shelldirty"
+SHELL_FRESH_KEY = "shellfresh"
+
+_UTF8_TRIM = """
+local function trim(buf, max)
+  local len = #buf
+  if len <= max then return buf end
+  buf = string.sub(buf, len - max + 1)
   local i = 1
   while i <= #buf do
     local b = string.byte(buf, i)
@@ -64,24 +66,52 @@ if len > max then
     i = i + 1
   end
   if i > 1 then buf = string.sub(buf, i) end
-  redis.call('SET', KEYS[1], buf)
+  return buf
 end
 """
+
+_SHELL_APPEND_TRIM = _UTF8_TRIM + """
+local fresh = redis.call('EXISTS', KEYS[1]) == 0
+redis.call('APPEND', KEYS[1], ARGV[1])
+local max = tonumber(ARGV[2])
+if redis.call('STRLEN', KEYS[1]) > max then
+  redis.call('SET', KEYS[1], trim(redis.call('GET', KEYS[1]), max))
+end
+redis.call('SADD', KEYS[2], ARGV[3])
+if fresh then redis.call('SADD', KEYS[3], ARGV[3]) end
+"""
+
+_SHELL_WITH_HISTORY = _UTF8_TRIM + """
+local cur = redis.call('GET', KEYS[1]) or ''
+local fresh = redis.call('SREM', KEYS[2], ARGV[3]) == 1
+if ARGV[1] == '' or not fresh then return cur end
+local buf = trim(ARGV[1] .. cur, tonumber(ARGV[2]))
+redis.call('SET', KEYS[1], buf)
+return buf
+"""
+
+
+def trim_shell_buffer(text: str, limit: int = SHELL_BUFFER_MAX) -> str:
+    encoded = text.encode("utf-8")
+    if len(encoded) <= limit:
+        return text
+    return encoded[-limit:].decode("utf-8", "ignore")
 
 
 class _MemoryBackend:
     def __init__(self) -> None:
         self._subs: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
         self._shellbufs: dict[str, str] = {}
+        self._dirty: set[str] = set()
+        self._fresh: set[str] = set()
 
     async def publish(self, channel: str, message: str) -> None:
         if channel.startswith("shell:") and not channel.startswith("shellin:"):
             sid = channel[6:]
-            buf = self._shellbufs.get(sid, "") + message
-            encoded = buf.encode("utf-8")
-            if len(encoded) > SHELL_BUFFER_MAX:
-                buf = encoded[-SHELL_BUFFER_MAX:].decode("utf-8", "ignore")
-            self._shellbufs[sid] = buf
+            if sid not in self._shellbufs:
+                self._fresh.add(sid)
+            self._shellbufs[sid] = trim_shell_buffer(self._shellbufs.get(sid, "") + message)
+            self._dirty.add(sid)
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
@@ -110,8 +140,9 @@ class Bus:
             self._memory = _MemoryBackend()
 
     async def close(self) -> None:
-        if self._redis is not None:
-            await self._redis.aclose()
+        client, self._redis, self._memory = self._redis, None, None
+        if client is not None:
+            await client.aclose()
 
     @property
     def transport(self) -> str:
@@ -129,7 +160,8 @@ class Bus:
         if self._redis is not None:
             if channel.startswith("shell:") and not channel.startswith("shellin:"):
                 key = f"shellbuf:{channel[6:]}"
-                await self._redis.eval(_SHELL_APPEND_TRIM, 1, key, message, SHELL_BUFFER_MAX)
+                await self._redis.eval(_SHELL_APPEND_TRIM, 3, key, SHELL_DIRTY_KEY, SHELL_FRESH_KEY,
+                                       message, SHELL_BUFFER_MAX, channel[6:])
             await self._redis.publish(channel, message)
         elif self._memory is not None:
             await self._memory.publish(channel, message)
@@ -148,9 +180,64 @@ class Bus:
 
     async def clear_shell_buffer(self, shell_id: str) -> None:
         if self._redis is not None:
-            await self._redis.delete(f"shellbuf:{shell_id}")
+            async with self._redis.pipeline(transaction=True) as pipe:
+                pipe.delete(f"shellbuf:{shell_id}")
+                pipe.srem(SHELL_DIRTY_KEY, shell_id)
+                pipe.srem(SHELL_FRESH_KEY, shell_id)
+                await pipe.execute()
         elif self._memory is not None:
             self._memory._shellbufs.pop(shell_id, None)
+            self._memory._dirty.discard(shell_id)
+            self._memory._fresh.discard(shell_id)
+
+    async def take_dirty_shells(self, limit: int) -> list[str]:
+        """Remove and return up to `limit` shell ids whose buffer changed since they were last taken."""
+        if self._redis is not None:
+            return list(await self._redis.spop(SHELL_DIRTY_KEY, limit) or [])
+        if self._memory is not None:
+            return [self._memory._dirty.pop() for _ in range(min(limit, len(self._memory._dirty)))]
+        return []
+
+    async def mark_shells_dirty(self, shell_ids: list[str]) -> None:
+        if not shell_ids:
+            return
+        if self._redis is not None:
+            await self._redis.sadd(SHELL_DIRTY_KEY, *shell_ids)
+        elif self._memory is not None:
+            self._memory._dirty.update(shell_ids)
+
+    async def mark_buffered_shells_dirty(self, batch: int = 500) -> int:
+        """Mark every shell that has a live buffer as changed, so the next flush copies it."""
+        if self._redis is not None:
+            marked = 0
+            pending: list[str] = []
+            async for key in self._redis.scan_iter(match="shellbuf:*", count=batch):
+                pending.append(key[len("shellbuf:"):])
+                if len(pending) >= batch:
+                    await self.mark_shells_dirty(pending)
+                    marked += len(pending)
+                    pending = []
+            await self.mark_shells_dirty(pending)
+            return marked + len(pending)
+        if self._memory is not None:
+            self._memory._dirty.update(self._memory._shellbufs)
+            return len(self._memory._shellbufs)
+        return 0
+
+    async def shell_buffer_with_history(self, shell_id: str, stored: str) -> str:
+        """The live buffer for a shell. When the live buffer was lost and restarted since the
+        stored copy was written, the stored copy is put back in front of the new output first."""
+        stored = trim_shell_buffer(stored)
+        if self._redis is not None:
+            return await self._redis.eval(_SHELL_WITH_HISTORY, 2, f"shellbuf:{shell_id}", SHELL_FRESH_KEY,
+                                          stored, SHELL_BUFFER_MAX, shell_id) or ""
+        if self._memory is not None:
+            mem = self._memory
+            if stored and shell_id in mem._fresh:
+                mem._shellbufs[shell_id] = trim_shell_buffer(stored + mem._shellbufs.get(shell_id, ""))
+            mem._fresh.discard(shell_id)
+            return mem._shellbufs.get(shell_id, "")
+        return ""
 
     async def subscribe(self, channel: str) -> AsyncIterator[str]:
         if self._redis is not None:

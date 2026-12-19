@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { getLeaves, isSplitNode, isTabsNode, type MosaicNode } from 'react-mosaic-component';
+import { dedupedJSONStorage, syncAcrossTabs } from './persistSync';
 
 export type PanelId =
   | 'agents'
@@ -293,6 +294,7 @@ export const useWorkspace = create<WorkspaceState>()(
     }),
     {
       name: 'redcell.workspace.v7',
+      storage: dedupedJSONStorage(),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<WorkspaceState>;
         const kind = p.kind ?? current.kind;
@@ -307,6 +309,10 @@ export const useWorkspace = create<WorkspaceState>()(
     },
   ),
 );
+
+syncAcrossTabs(useWorkspace, {
+  accept: (state) => (state as Partial<WorkspaceState> | null)?.kind === useWorkspace.getState().kind,
+});
 
 export function usedPanels(tiles: Record<TileId, Tile>): Set<PanelId> {
   return usedPanelSet(tiles);

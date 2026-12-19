@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLeaves } from 'react-mosaic-component';
 import { useWorkspace, usedPanels } from './workspace';
 
@@ -177,5 +177,78 @@ describe('useWorkspace', () => {
       useWorkspace.getState().applyKind('code');
       expect(useWorkspace.getState().maximized).toBeNull();
     });
+  });
+});
+
+describe('useWorkspace across tabs', () => {
+  const KEY = 'redcell.workspace.v7';
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function snapshot() {
+    const { kind, layout, tiles } = useWorkspace.getState();
+    return structuredClone({ kind, layout, tiles });
+  }
+
+  function stored() {
+    return JSON.parse(localStorage.getItem(KEY)!).state as ReturnType<typeof snapshot>;
+  }
+
+  function otherTabSaves(state: ReturnType<typeof snapshot>) {
+    const value = JSON.stringify({ state, version: 0 });
+    localStorage.setItem(KEY, value);
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
+  }
+
+  function withoutPanel(state: ReturnType<typeof snapshot>, panel: string) {
+    const id = Object.keys(state.tiles).find((k) => state.tiles[k]!.panels.includes(panel as never))!;
+    const tile = state.tiles[id]!;
+    const panels = tile.panels.filter((p) => p !== panel);
+    state.tiles[id] = { panels, active: panels[0]! };
+    return state;
+  }
+
+  it('adopts a layout saved by another tab', () => {
+    otherTabSaves(withoutPanel(snapshot(), 'proxy'));
+    expect(usedPanels(useWorkspace.getState().tiles).has('proxy')).toBe(false);
+  });
+
+  it('does not write back after adopting another tab layout', () => {
+    const next = withoutPanel(snapshot(), 'proxy');
+    const value = JSON.stringify({ state: next, version: 0 });
+    localStorage.setItem(KEY, value);
+    const spy = vi.spyOn(Storage.prototype, 'setItem');
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
+    const id = tileWith('agents');
+    useWorkspace.getState().setActive(id, 'agents');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('does not write when an action changes nothing', () => {
+    useWorkspace.getState().addPanelAsTile('reports');
+    const spy = vi.spyOn(Storage.prototype, 'setItem');
+    useWorkspace.getState().addPanelAsTile('findings');
+    useWorkspace.getState().setActive(tileWith('agents'), 'agents');
+    useWorkspace.getState().closeTab(tileWith('agents'), 'agents');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('keeps a group closed in another tab when this tab changes layout state', () => {
+    otherTabSaves(withoutPanel(snapshot(), 'proxy'));
+    const id = tileWith('loot');
+    useWorkspace.getState().setActive(id, 'loot');
+    const saved = stored();
+    expect(usedPanels(saved.tiles).has('proxy')).toBe(false);
+    expect(saved.tiles[id]!.active).toBe('loot');
+  });
+
+  it('ignores a layout saved by a tab showing another kind of session', () => {
+    const code = snapshot();
+    code.kind = 'code';
+    otherTabSaves(withoutPanel(code, 'proxy'));
+    expect(useWorkspace.getState().kind).toBe('network');
+    expect(usedPanels(useWorkspace.getState().tiles).has('proxy')).toBe(true);
   });
 });

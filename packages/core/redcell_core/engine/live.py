@@ -8,6 +8,7 @@ from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import listeners as listeners_repo
 from ..repositories import shells as shells_repo
+from ..shell_output import persist as persist_shell_output
 from .listeners import ListenerManager
 from .ngrok import NgrokManager
 
@@ -30,7 +31,8 @@ def get_ngrok_manager() -> NgrokManager:
 
 
 async def reconcile_live_connections() -> dict[str, list[str]]:
-    """Mark reverse shells and listeners that no live connection backs as closed.
+    """Mark reverse shells and listeners that no live connection backs as closed, keeping
+    the terminal output of each closed shell in the database.
 
     The worker owns the listener sockets and reverse-shell connections, so on
     worker startup anything the database still records as running or listening
@@ -42,6 +44,8 @@ async def reconcile_live_connections() -> dict[str, list[str]]:
     live_shell_ids = lm.live_shell_ids()
     async with session_scope() as s:
         shells_closed = await shells_repo.close_stale_reverse(s, live_shell_ids)
+        for shell_id in shells_closed:
+            await persist_shell_output(bus, s, shell_id)
         listeners_closed = await listeners_repo.close_stale(s, live_listener_ids)
     if shells_closed or listeners_closed:
         get_logger("engine.live").info(

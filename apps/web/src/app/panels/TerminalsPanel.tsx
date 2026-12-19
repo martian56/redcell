@@ -1,9 +1,10 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useShellList, useOpenShell, useCloseShell } from '@/features/hooks';
 import { useShells } from '@/store/shells';
 import { disposeTerminal, reapTerminals } from '@/lib/terminals';
+import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
@@ -22,15 +23,16 @@ export function TerminalsPanel() {
   const setActive = useShells((s) => s.setActive);
   const openShell = useOpenShell(sid);
   const closeShell = useCloseShell(sid);
+  const ordered = useMemo(() => orderShells(shells ?? []), [shells]);
 
   useEffect(() => {
-    if (!shells || shells.length === 0) return;
-    const activeExists = active && shells.some((s) => s.id === active);
+    if (ordered.length === 0) return;
+    const activeExists = active && ordered.some((s) => s.id === active);
     if (!activeExists) {
-      const first = shells.find((s) => s.status === 'running') ?? shells[0];
+      const first = defaultShell(ordered);
       if (first) setActive(first.id);
     }
-  }, [shells, active, setActive]);
+  }, [ordered, active, setActive]);
 
   useEffect(() => {
     if (!shells) return;
@@ -50,33 +52,37 @@ export function TerminalsPanel() {
 
   const tabBar = (
     <div className="flex flex-none items-center gap-1 overflow-x-auto border-b border-border bg-bg2 px-2 py-1.5">
-      {(shells ?? []).map((s) => (
-        <button type="button"
-          key={s.id}
-          onClick={() => setActive(s.id)}
-          className={cn(
-            'group flex flex-none items-center gap-2 rounded-[var(--radius)] border py-1.5 pl-3 pr-2 font-mono text-xs',
-            s.id === active
-              ? 'border-border2 bg-panel2 text-text'
-              : 'border-transparent text-muted hover:bg-panel',
-          )}
-        >
-          <StatusDot color={KIND_TONE[s.kind]} glow={s.status === 'running'} />
-          {s.label}
-          <span
-            role="button"
-            tabIndex={-1}
-            data-tip="Close terminal"
-            onClick={(e) => {
-              e.stopPropagation();
-              void closeTab(s.id);
-            }}
-            className="rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel group-hover:opacity-100"
+      {ordered.map((s) => {
+        const closed = isShellClosed(s);
+        return (
+          <button type="button"
+            key={s.id}
+            onClick={() => setActive(s.id)}
+            className={cn(
+              'group flex flex-none items-center gap-2 rounded-[var(--radius)] border py-1.5 pl-3 pr-2 font-mono text-xs',
+              s.id === active
+                ? cn('border-border2 bg-panel2', closed ? 'text-muted' : 'text-text')
+                : cn('border-transparent hover:bg-panel', closed ? 'text-faint' : 'text-muted'),
+            )}
           >
-            <Icon name="close" size={12} />
-          </span>
-        </button>
-      ))}
+            <StatusDot color={closed ? 'var(--color-faint)' : KIND_TONE[s.kind]} glow={s.status === 'running'} />
+            {s.label}
+            {closed && <span className="font-mono text-[10px] text-faint">closed</span>}
+            <span
+              role="button"
+              tabIndex={-1}
+              data-tip="Close terminal"
+              onClick={(e) => {
+                e.stopPropagation();
+                void closeTab(s.id);
+              }}
+              className="rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel group-hover:opacity-100"
+            >
+              <Icon name="close" size={12} />
+            </span>
+          </button>
+        );
+      })}
       <button type="button"
         onClick={() => void newTerminal()}
         disabled={!sid || openShell.isPending}
@@ -91,11 +97,17 @@ export function TerminalsPanel() {
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
 
-  const current = shells?.find((s) => s.id === active) ?? shells?.[0];
+  const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
+  const currentClosed = current ? isShellClosed(current) : false;
 
   return (
     <div className="flex h-full flex-col">
       {tabBar}
+      {currentClosed && (
+        <div className="flex-none px-3 py-1.5 text-[11px] text-faint">
+          This shell is closed and no longer takes input.
+        </div>
+      )}
       <div className="min-h-0 flex-1">
         {current ? (
           <Terminal
@@ -103,6 +115,7 @@ export function TerminalsPanel() {
             shellId={current.id}
             prompt={current.kind === 'reverse' ? 'root@target' : 'operator@kali'}
             buffer={current.buffer}
+            closed={currentClosed}
           />
         ) : (
           <Empty>No shells open. Start one with New, or the agent opens them during a run.</Empty>

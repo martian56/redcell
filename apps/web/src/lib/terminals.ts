@@ -1,6 +1,8 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
+import { errorStatus } from '@/lib/errors';
+import { queryClient } from '@/lib/query';
 
 export type TerminalEntry = {
   el: HTMLDivElement;
@@ -8,7 +10,7 @@ export type TerminalEntry = {
   fit: FitAddon;
 };
 
-type InternalEntry = TerminalEntry & { teardown: () => void };
+type InternalEntry = TerminalEntry & { inputEnabled: boolean; teardown: () => void };
 
 const registry = new Map<string, InternalEntry>();
 
@@ -64,7 +66,12 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
   const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
 
   const onData = term.onData((data) => {
-    apiClient.shells.write(shellId, data).catch(() => undefined);
+    if (!entry.inputEnabled) return;
+    apiClient.shells.write(shellId, data).catch((err: unknown) => {
+      if (errorStatus(err) === 409) {
+        void queryClient.invalidateQueries({ queryKey: ['shells'] });
+      }
+    });
     if (apiMode !== 'mock') return;
     if (data === '\r') term.write(`\r\n\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
     else if (data === '\x7f') term.write('\b \b');
@@ -75,6 +82,7 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     el,
     term,
     fit,
+    inputEnabled: true,
     teardown: () => {
       onData.dispose();
       unsub();
@@ -84,6 +92,14 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
   };
   registry.set(shellId, entry);
   return entry;
+}
+
+export function setTerminalInput(shellId: string, enabled: boolean): void {
+  const entry = registry.get(shellId);
+  if (!entry || entry.inputEnabled === enabled) return;
+  entry.inputEnabled = enabled;
+  entry.term.options.disableStdin = !enabled;
+  entry.term.options.cursorBlink = enabled;
 }
 
 export function disposeTerminal(shellId: string): void {
