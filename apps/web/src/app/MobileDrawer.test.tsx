@@ -31,6 +31,7 @@ describe('MobileDrawer', () => {
     expect(screen.getByRole('link', { name: 'Servers' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Proxies' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Updates' })).toHaveAttribute('href', '/updates');
     expect(screen.getByRole('button', { name: 'Toggle theme' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
   });
