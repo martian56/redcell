@@ -2054,6 +2054,17 @@ svg.chart {
 .upd-note {
   margin: 12px 0 0;
 }
+.upd-note,
+.upd-plain,
+.upd-actions .fd,
+.upd-manual .fd,
+.upd-rel-b > .fd {
+  font-size: 12px;
+  color: var(--tx-3);
+}
+.upd-plain {
+  margin: 0;
+}
 .upd-progress {
   padding: 4px 0 2px;
 }
@@ -2141,6 +2152,10 @@ svg.chart {
   display: block;
   max-width: 100%;
   overflow-x: auto;
+}
+.upd-rel-b .md th,
+.upd-rel-b .md td {
+  white-space: nowrap;
 }
 .upd-rel-link {
   display: inline-block;

@@ -251,7 +251,7 @@ function UpdateCard({
         ) : null}
 
         {!running && checks?.selfUpdate && !updateAvailable && !(showProgress && rec) ? (
-          <p className="fd">{current === 'dev' ? 'Development builds do not track releases.' : 'You are on the latest version.'}</p>
+          <p className="fd upd-plain">{current === 'dev' ? 'Development builds do not track releases.' : 'You are on the latest version.'}</p>
         ) : null}
 
         {!checks ? (
@@ -620,7 +620,9 @@ function HistoryRow({ h, open, onToggle }: { h: UpdateRecord; open: boolean; onT
           {when(h.startedAt)}
         </td>
         <td className="mono" data-label="Version">
-          {vtag(h.fromVersion)} <span className="meta">to</span> {h.toVersion ? vtag(h.toVersion) : 'latest'}
+          <span>
+            {vtag(h.fromVersion)} <span className="meta">to</span> {h.toVersion ? vtag(h.toVersion) : 'latest'}
+          </span>
         </td>
         <td className="meta" data-label="Started by">
           {h.startedBy || '-'}
