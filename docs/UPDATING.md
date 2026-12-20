@@ -8,6 +8,21 @@ Settings shows a version banner. When a newer release exists, an admin sees an U
 
 The banner shows the running version and, when available, the latest release to update to.
 
+## Updates page
+
+`/updates` (sidebar, Infrastructure group; the Update badge opens it) shows:
+
+- The installed and latest versions, when GitHub was last checked, and a Check now button.
+- Release notes for every release newer than the installed one, with earlier releases collapsed and paged.
+- Pre-update checks: runs in progress, free disk space, and whether the target release adds database migrations (from GitHub's compare API; it says so when this can't be known).
+- The update itself with live steps: download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts.
+- Update history, stored in the `system_updates` table: when, from and to which version, who started it, the result and the error.
+- The Kali image in use next to the version this release expects (`docker/kali/VERSION`, shipped in the api image).
+
+When the install can't update itself (no `REDCELL_COMPOSE_DIR`, no Docker, or a dev build), the page shows the shell commands below instead of the button.
+
+A notification is sent once per new release, under the New releases setting in Settings, Notifications.
+
 ## How the version is known
 
 The running version is baked into the api and worker images at build time as `REDCELL_VERSION`, set from the release tag.
@@ -97,7 +112,11 @@ curl -s https://your-domain/api/v1/system/version
 
 - `GET /api/v1/system/version` returns `{ current, latest, updateAvailable }`.
 
-- `POST /api/v1/system/update` (admin) starts the update and returns `{ started, detail }`.
+- `POST /api/v1/system/update` (admin) starts the update and returns `{ started, detail, id }`.
+
+- `GET /api/v1/system/releases` and `POST /api/v1/system/releases/check` return the cached release list; the POST skips the cache.
+
+- `GET /api/v1/system/update/checks`, `/system/update/status`, `/system/update/history` and `/system/kali` back the Updates page.
 
 Both require a valid session; update additionally requires the admin role.
 
