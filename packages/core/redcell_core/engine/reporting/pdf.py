@@ -439,6 +439,25 @@ def build_pdf(ctx: dict) -> bytes:
                                ("LEFTPADDING", (0, 0), (-1, -1), 6), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
         story.append(t)
 
+    left = ctx.get("left_on_target") or []
+    if left:
+        story.append(PageBreak())
+        story.append(_p("Left on Target", st["h1"]))
+        story.append(_p("Changes this engagement made on the targets that were not removed when its runs ended. "
+                        "Remove them, or have the system owner remove them.", st["small"]))
+        rows = [[_p("Type", st["label"]), _p("Where", st["label"]), _p("What", st["label"]),
+                 _p("Why it is still there", st["label"])]]
+        for a in left:
+            where = f"{a.location} ({a.host})" if a.host and a.host not in a.location else a.location
+            rows.append([_p(a.kind, st["small"]), _p(where, st["mono"]), _p(a.description or "-", st["small"]),
+                         _p(a.note or "not yet cleaned up", st["small"])])
+        t = Table(rows, colWidths=[18 * mm, 55 * mm, None, 40 * mm], repeatRows=1)
+        t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
+                               ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
+                               ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                               ("LEFTPADDING", (0, 0), (-1, -1), 6), ("VALIGN", (0, 0), (-1, -1), "TOP")]))
+        story.append(t)
+
     entities = ctx.get("intel") or []
     if entities:
         story.append(PageBreak())

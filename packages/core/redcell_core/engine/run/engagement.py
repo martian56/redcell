@@ -9,6 +9,7 @@ from ...logs import get_logger
 from ...repositories import findings as findings_repo
 from ...repositories import listeners as listeners_repo
 from ...repositories import shells as shells_repo
+from ...repositories import target_artifacts as target_artifacts_repo
 from .. import engagement
 from ..engagement import FULL, EngagementMode, is_restricted
 
@@ -122,6 +123,7 @@ class EngagementMixin:
             shells = await shells_repo.list_for_session(s, self.session_id, kind="reverse")
             listeners = await listeners_repo.list_for_session(s, self.session_id, status="listening")
             findings = await findings_repo.list_for_session(s, self.session_id)
+            changes = await target_artifacts_repo.outstanding(s, self.session_id)
         caught = [sh for sh in shells if sh.remote_addr]
         run_findings = [f for f in findings if f.run_id == self.run_id]
         by_severity = {sev: 0 for sev in _SEVERITIES}
@@ -145,6 +147,8 @@ class EngagementMixin:
             "findings_this_run": {"total": len(run_findings), "by_severity": by_severity},
             "findings_this_session": len(findings),
             "blocked_actions": self._blocked_actions,
+            "target_changes_still_present": [{"id": a.id, "kind": a.kind, "host": a.host, "location": a.location,
+                                              "status": a.status} for a in changes[:20]],
             "note": ("This is REDCELL's own record (shells and listeners cover the whole session). Base "
                      "anything you tell the operator about what did or did not happen on it."),
         }
