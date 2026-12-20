@@ -41,6 +41,20 @@ _WIND_DOWN_TOOLS = {"report", "record_finding", "record_loot", "record_host", "r
                     "record_target_artifact"}
 
 
+def _finding_line(title: str, result: Any) -> str:
+    if isinstance(result, dict) and result.get("rollup"):
+        return f"{title} (not recorded, repeats {', '.join(result.get('covered_by') or [])})"
+    if isinstance(result, dict) and result.get("recorded") is False:
+        if result.get("id"):
+            return f"{title} (not recorded, already on record as {result['id']})"
+        return f"{title} (not recorded)"
+    if not isinstance(result, dict) or not result.get("id"):
+        return title
+    if result.get("merged"):
+        return f"{title} (merged into {result['id']})"
+    return f"{result['id']} {title}"
+
+
 def _clamp_exec_steps(value: Any) -> int:
     """Clamp a requested step budget to the allowed range, defaulting when it is not an integer."""
     try:
@@ -237,6 +251,10 @@ class ExecutorMixin:
         wake.clear()
         reports = self._drain_reports()
         out: dict[str, Any] = {"executor_reports": reports} if reports else {}
+        if reports:
+            roster = await self._findings_roster()
+            if roster:
+                out["recorded_findings"] = roster
         if woken and pending:
             out["note"] = (f"an operator message arrived; {len(pending)} executor(s) are still running "
                            "in the background")
@@ -422,9 +440,9 @@ class ExecutorMixin:
                         report = cargs
                         fnd = cargs.get("finding")
                         if fnd:
-                            await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
+                            rec = await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
                             if fnd.get("title"):
-                                findings_here.append(fnd["title"])
+                                findings_here.append(_finding_line(fnd["title"], rec))
                         stop = True
                     elif cname.startswith("browser_"):
                         calls += 1
@@ -508,7 +526,7 @@ class ExecutorMixin:
                                    "record_target_artifact"):
                         res = await self._dispatch(cname, cargs)
                         if cname == "record_finding" and cargs.get("title"):
-                            findings_here.append(cargs["title"])
+                            findings_here.append(_finding_line(cargs["title"], res))
                         if cname in ("save_file", "load_file"):
                             await self._event(agent_name, "tool", f"[{cname}] {cargs.get('path') or cargs.get('name', '')}")
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,

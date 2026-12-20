@@ -644,7 +644,8 @@ class LiveRunner(
                 att_list, d.get("message_id") if isinstance(d, dict) else None)
             messages_in = messages_in + [media.message("\n".join(parts), prepared)]
             await self._event("orchestrator", "steer", f"operator: {text[:80]}")
-        for rep in self._drain_reports():
+        reports = self._drain_reports()
+        for rep in reports:
             body = rep["report"]
             command_record = ""
             if isinstance(body, dict):
@@ -657,6 +658,10 @@ class LiveRunner(
             reminder = self._access_reminder(text)
             if reminder:
                 messages_in = messages_in + [{"role": "user", "content": reminder}]
+        if reports:
+            roster = await self._findings_roster()
+            if roster:
+                messages_in = messages_in + [{"role": "user", "content": roster}]
         nudge = await self._stall_nudge()
         if nudge:
             messages_in = messages_in + [{"role": "user", "content": nudge}]

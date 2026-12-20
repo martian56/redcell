@@ -3,8 +3,8 @@ from types import SimpleNamespace
 from redcell_core.engine.runner import summarize_progress
 
 
-def _f(title, severity, location="", status="candidate"):
-    return SimpleNamespace(title=title, severity=severity, location=location, status=status)
+def _f(title, severity, location="", status="candidate", fid="RC-0000abcd"):
+    return SimpleNamespace(id=fid, title=title, severity=severity, location=location, status=status)
 
 
 def _h(host, ip=None, ports=None, tech=None):
@@ -31,6 +31,7 @@ def test_summary_includes_findings_hosts_and_loot():
     )
     assert text is not None
     assert "SQL injection" in text
+    assert "RC-0000abcd" in text
     assert "/api/v2/search" in text
     assert "critical" in text
     assert "app.acme.io" in text and "1.2.3.4" in text

@@ -227,6 +227,14 @@ def _traffic_row(method: str, url: str, status: int, request_body: str | None, r
             "response_status": status}
 
 
+_EVIDENCE_MAX = 20000
+
+
+def _append_evidence(current: str | None, extra: str) -> str:
+    text = f"{current}\n\n{extra}" if current else extra
+    return text[-_EVIDENCE_MAX:]
+
+
 def _with_rating(result: dict[str, Any], rating: Rating) -> dict[str, Any]:
     if rating.notes:
         result["severity"] = rating.severity
@@ -241,64 +249,130 @@ class RecordingMixin:
         loc = args.get("location", "")
         rating = rate(args.get("severity", "info"), args.get("cvss"), args.get("cvss_vector"))
         async with session_scope() as s:
-            # Idempotent: a resumed step must not double-record the same finding.
-            if await findings_repo.exists(s, self.session_id, title, loc):
-                return {"recorded": False, "duplicate": True}
-            dup = await findings_repo.find_open_duplicate(s, self.session_id, loc, args.get("cwe"))
-            if dup is not None:
-                dup = await findings_repo.lock(s, dup.id)
-                dup.title = title
-                kept = merge_rating(dup.severity, dup.cvss, dup.cvss_vector, rating)
-                dup.severity, dup.cvss, dup.cvss_vector = kept.severity, kept.cvss, kept.vector
-                if args.get("remediation"):
-                    dup.remediation = args["remediation"]
-                if args.get("references"):
-                    dup.references = findings_repo.normalize_references(
-                        [*(dup.references or []), *findings_repo.normalize_references(args["references"])])
-                await s.flush()
-                await self._event("orchestrator", "finding", f"[{dup.severity}] refined: {title} @ {loc}")
-                await self._hint_panel("findings", "the agent recorded a finding")
-                return _with_rating({"id": dup.id, "recorded": True, "merged": True}, kept)
-            finding = await findings_repo.create(s, {
-                "session_id": self.session_id, "run_id": self.run_id,
-                "title": title, "severity": rating.severity,
-                "cvss": rating.cvss,
-                "location": loc, "cwe": args.get("cwe"),
-                "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
-                "decision_id": _current_decision.get(),
-                "cvss_vector": rating.vector,
-                "references": args.get("references"),
-            })
-            fid, sev = finding.id, finding.severity
-            if loc:
-                from urllib.parse import urlparse
-                try:
-                    host = urlparse(loc).hostname or loc
-                except Exception:
-                    host = loc
-                recent = await proxy_repo.recent_for_host(s, self.session_id, host, limit=10)
-                if recent:
-                    await proxy_repo.bind_to_finding(s, [r.id for r in recent], fid)
-                    evidence_req = recent[0].request_body or recent[0].url
-                    evidence_resp = recent[0].response_body
-                    if evidence_req:
-                        finding.evidence_request = evidence_req
-                    if evidence_resp:
-                        finding.evidence_response = evidence_resp
+            wanted = str(args.get("id") or "").strip()
+            if wanted:
+                target = await findings_repo.get(s, wanted)
+                if target is None or target.session_id != self.session_id or target.status == "dismissed":
+                    return {"recorded": False, "error": f"no open finding {wanted} in this session; "
+                                                       "leave id out to record a new finding"}
+            else:
+                # Idempotent: a resumed step must not double-record the same finding.
+                same = await findings_repo.existing(s, self.session_id, title, loc)
+                if same is not None and same.status == "dismissed":
+                    return {"recorded": False, "duplicate": True, "id": same.id}
+                target = same
+            if target is None:
+                rows = await findings_repo.list_open(s, self.session_id)
+                default = findings_repo.default_host(getattr(self, "targets", None))
+                text = " ".join(str(args.get(k) or "") for k in ("title", "remediation", "evidence"))
+                covered = findings_repo.rollup_of(rows, title, loc, text, args.get("cwe"), default)
+                if covered:
+                    await self._event("orchestrator", "finding",
+                                      f"not recorded, repeats {', '.join(covered)}: {title}")
+                    return {"recorded": False, "rollup": True, "covered_by": covered,
+                            "note": ("Not recorded: this restates findings already on record "
+                                     f"({', '.join(covered)}). Record one finding per weakness. To add "
+                                     "detail to one of them, call record_finding again with its id.")}
+                target = findings_repo.find_match(rows, title, loc, args.get("cwe"), default)
+            if target is not None:
+                target = await findings_repo.lock(s, target.id)
+                rating = await self._merge_finding(s, target, args, rating, correct=bool(wanted))
+                await self._bind_traffic(s, target, loc, fresh=False)
+                fid, sev, kept = target.id, target.severity, target.title
+            else:
+                finding = await findings_repo.create(s, {
+                    "session_id": self.session_id, "run_id": self.run_id,
+                    "title": title, "severity": rating.severity,
+                    "cvss": rating.cvss,
+                    "location": loc, "cwe": args.get("cwe"),
+                    "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
+                    "decision_id": _current_decision.get(),
+                    "cvss_vector": rating.vector,
+                    "references": args.get("references"),
+                })
+                fid, sev = finding.id, finding.severity
+                await self._bind_traffic(s, finding, loc, fresh=True)
+                if args.get("evidence"):
+                    finding.evidence_response = _append_evidence(finding.evidence_response, str(args["evidence"]))
                     await s.flush()
-            if str(sev).lower() in ("critical", "high"):
-                await notifications_repo.notify(
-                    s,
-                    kind="finding",
-                    title=f"{str(sev).capitalize()} finding",
-                    body=f"{title} @ {loc}" if loc else title,
-                    link=f"sessions/{self.session_id}",
-                )
-        await self._event("orchestrator", "finding", f"[{sev}] {title} @ {loc}")
+                if str(sev).lower() in ("critical", "high"):
+                    await notifications_repo.notify(
+                        s,
+                        kind="finding",
+                        title=f"{str(sev).capitalize()} finding",
+                        body=f"{title} @ {loc}" if loc else title,
+                        link=f"sessions/{self.session_id}",
+                    )
         await self._hint_panel("findings", "the agent recorded a finding")
+        if target is not None:
+            await self._event("orchestrator", "finding", f"[{sev}] merged into {fid}: {title} @ {loc}")
+            return _with_rating({"id": fid, "recorded": True, "merged": True, "merged_into": fid,
+                                 "note": (f"Same issue as {fid} ({kept}), so it was merged into that finding "
+                                          f"instead of recorded again. Its severity is now {sev}. Pass id {fid} "
+                                          "to add more to it.")}, rating)
+        await self._event("orchestrator", "finding", f"[{sev}] {title} @ {loc}")
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
         return _with_rating({"id": fid, "recorded": True}, rating)
+
+    async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating, correct: bool = False) -> Rating:
+        title = str(args.get("title") or "")
+        kept = merge_rating(target.severity, target.cvss, target.cvss_vector, rating)
+        target.severity, target.cvss, target.cvss_vector = kept.severity, kept.cvss, kept.vector
+        if correct:
+            for field in ("title", "location", "remediation"):
+                value = str(args.get(field) or "").strip()
+                if value:
+                    setattr(target, field, value)
+        if not target.cwe and args.get("cwe"):
+            from ...cwe import normalize_cwe_id
+            target.cwe = normalize_cwe_id(args["cwe"]) or str(args["cwe"])
+        if not target.remediation and args.get("remediation"):
+            target.remediation = args["remediation"]
+        if args.get("status") == "verified" and target.status == "candidate":
+            target.status = "verified"
+        if args.get("references"):
+            target.references = findings_repo.normalize_references(
+                [*(target.references or []), *findings_repo.normalize_references(args["references"])])
+        evidence = str(args.get("evidence") or "").strip()
+        if evidence and evidence not in (target.evidence_response or ""):
+            head = f"{title} @ {args.get('location', '')}".strip(" @")
+            target.evidence_response = _append_evidence(target.evidence_response, f"[{head}]\n{evidence}")
+        await s.flush()
+        return kept
+
+    async def _bind_traffic(self, s, finding, loc: str, fresh: bool) -> None:
+        if not loc:
+            return
+        from urllib.parse import urlparse
+        try:
+            host = urlparse(loc).hostname or loc
+        except Exception:
+            host = loc
+        recent = await proxy_repo.recent_for_host(s, self.session_id, host, limit=10, unbound_only=True)
+        if not recent:
+            return
+        await proxy_repo.bind_to_finding(s, [r.id for r in recent], finding.id)
+        if fresh:
+            evidence_req = recent[0].request_body or recent[0].url
+            evidence_resp = recent[0].response_body
+            if evidence_req:
+                finding.evidence_request = evidence_req
+            if evidence_resp:
+                finding.evidence_response = evidence_resp
+        await s.flush()
+
+    async def _findings_roster(self, limit: int = 60) -> str:
+        async with session_scope() as s:
+            rows = await findings_repo.list_open(s, self.session_id)
+        if not rows:
+            return ""
+        lines = [f"- {f.id} [{f.severity}] {f.title}" + (f" @ {f.location}" if f.location else "")
+                 for f in rows[:limit]]
+        if len(rows) > limit:
+            lines.append(f"({len(rows) - limit} more not shown)")
+        return ("Findings already recorded in this session. Do not record these again; to add evidence or "
+                "correct one, call record_finding with its id:\n" + "\n".join(lines))
 
     async def _capture_traffic(self, tool_name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
         rows: list[dict[str, Any]] = []

@@ -82,6 +82,10 @@ async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
 _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
+def severity_rank(value: str | None) -> int:
+    return _SEVERITY_RANK.get((value or "info").lower(), 0)
+
+
 def max_severity(a: str | None, b: str | None) -> str:
     sa, sb = (a or "info"), (b or "info")
     return sa if _SEVERITY_RANK.get(sa.lower(), 0) >= _SEVERITY_RANK.get(sb.lower(), 0) else sb
@@ -110,6 +114,63 @@ async def find_open_duplicate(s: AsyncSession, session_id: str, location: str, c
         if canonical_location(row.location) == target:
             return row
     return None
+
+
+async def list_open(s: AsyncSession, session_id: str) -> list[Finding]:
+    stmt = (select(Finding)
+            .where(Finding.session_id == session_id, Finding.status != "dismissed")
+            .order_by(Finding.created_at.asc()))
+    return list((await s.scalars(stmt)).all())
+
+
+def default_host(targets) -> str:
+    from ..finding_match import split_location
+
+    hosts = {split_location(canonical_location(str(t)))[0] for t in targets or [] if str(t).strip()}
+    hosts.discard("")
+    return hosts.pop() if len(hosts) == 1 else ""
+
+
+def find_match(rows: list[Finding], title: str, location: str, cwe, default: str = "") -> Finding | None:
+    from ..finding_match import candidate, matches
+
+    new = candidate(title, canonical_location(location), cwe, default)
+    for row in rows:
+        if matches(new, candidate(row.title, canonical_location(row.location), row.cwe, default)):
+            return row
+    return None
+
+
+_RESTATES = re.compile(r"duplicat|consolidat|restat|roll[\s-]*up|summar|same (?:issue|finding|weakness) as|"
+                       r"already (?:recorded|reported)|combin", re.I)
+
+
+def rollup_of(rows: list[Finding], title: str, location: str, text: str, cwe=None, default: str = "") -> list[str]:
+    from ..finding_match import candidate, covers, title_families
+
+    by_id = {row.id: row for row in rows}
+    cited = [fid for fid in dict.fromkeys(re.findall(r"\bRC-[0-9a-f]{8}\b", text or "")) if fid in by_id]
+    if len(cited) >= 2:
+        new = candidate(title, canonical_location(location), cwe, default)
+        restated = all(new.families & candidate(by_id[f].title, canonical_location(by_id[f].location),
+                                                       by_id[f].cwe, default).families
+                       for f in cited) and bool(new.families)
+        if restated or _RESTATES.search(text or ""):
+            return cited
+    names = title_families(title)
+    if len(names) < 3:
+        return []
+    where = candidate(title, canonical_location(location), None, default).location
+    covered: list[str] = []
+    for name in names:
+        hit = next((row for row in rows
+                    if covers(name, where, candidate(row.title, canonical_location(row.location), row.cwe,
+                                                     default))), None)
+        if hit is None:
+            return []
+        if hit.id not in covered:
+            covered.append(hit.id)
+    return covered
 
 
 MAX_REFERENCES = 10
@@ -155,6 +216,16 @@ async def create(s: AsyncSession, data: dict) -> Finding:
     s.add(row)
     await s.flush()
     return row
+
+
+async def existing(s: AsyncSession, session_id: str, title: str, location: str) -> Finding | None:
+    q = (
+        select(Finding)
+        .where(Finding.session_id == session_id, Finding.title == title, Finding.location == location)
+        .order_by((Finding.status == "dismissed").asc(), Finding.created_at.asc())
+        .limit(1)
+    )
+    return await s.scalar(q)
 
 
 async def exists(s: AsyncSession, session_id: str, title: str, location: str) -> bool:
