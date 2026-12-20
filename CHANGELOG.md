@@ -3,6 +3,14 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.19.1] - 2026-12-20
+
+- A new run starts on the session's model, then the model of the session's latest run, then the Settings default. The New run dialog preselects it and the API applies the same order when no model is sent (#475)
+- A finding's severity follows its CVSS score. A valid CVSS 3.0 or 3.1 vector sets the score, and the agent is told when its label or score was adjusted (#477)
+- Repeated findings of the same weakness in the same place are merged into one, keeping the stronger rating and adding the new evidence. Agents see the ids of recorded findings and can update one by id (#478)
+- Runs track what they place on a target, remove it when the run ends and list anything still there in chat and in the report. Later runs are told which leftovers came from the engagement (#479)
+- Leaving the Browser panel no longer logs a console error, and a browser that is still starting is not left with an unused screen connection (#476)
+
 ## [0.19.0] - 2026-12-20
 
 - VPN profiles: upload an OpenVPN `.ovpn` or a WireGuard `.conf` and attach it to a session, for labs such as HackTheBox and TryHackMe. The tunnel runs inside the session's Kali container, reverse shells use the tunnel address, and a session uses a VPN or an egress proxy, never both. The Kali image is now 1.3.0 (#466)
