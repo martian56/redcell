@@ -77,6 +77,10 @@ async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
 _SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 
 
+def severity_rank(value: str | None) -> int:
+    return _SEVERITY_RANK.get((value or "info").lower(), 0)
+
+
 def max_severity(a: str | None, b: str | None) -> str:
     sa, sb = (a or "info"), (b or "info")
     return sa if _SEVERITY_RANK.get(sa.lower(), 0) >= _SEVERITY_RANK.get(sb.lower(), 0) else sb
@@ -105,6 +109,45 @@ async def find_open_duplicate(s: AsyncSession, session_id: str, location: str, c
         if canonical_location(row.location) == target:
             return row
     return None
+
+
+async def list_open(s: AsyncSession, session_id: str) -> list[Finding]:
+    stmt = (select(Finding)
+            .where(Finding.session_id == session_id, Finding.status != "dismissed")
+            .order_by(Finding.created_at.asc()))
+    return list((await s.scalars(stmt)).all())
+
+
+def find_match(rows: list[Finding], title: str, location: str, cwe) -> Finding | None:
+    from ..finding_match import candidate, matches
+
+    new = candidate(title, canonical_location(location), cwe)
+    for row in rows:
+        if matches(new, candidate(row.title, canonical_location(row.location), row.cwe)):
+            return row
+    return None
+
+
+def rollup_of(rows: list[Finding], title: str, location: str, text: str) -> list[str]:
+    from ..finding_match import candidate, covers, split_location, title_families
+
+    known = {row.id for row in rows}
+    cited = [fid for fid in dict.fromkeys(re.findall(r"\bRC-[0-9a-f]{8}\b", text or "")) if fid in known]
+    if len(cited) >= 2:
+        return cited
+    names = title_families(title)
+    if len(names) < 3:
+        return []
+    where = split_location(canonical_location(location))
+    covered: list[str] = []
+    for name in names:
+        hit = next((row for row in rows
+                    if covers(name, where, candidate(row.title, canonical_location(row.location), row.cwe))), None)
+        if hit is None:
+            return []
+        if hit.id not in covered:
+            covered.append(hit.id)
+    return covered
 
 
 MAX_REFERENCES = 10
@@ -150,6 +193,15 @@ async def create(s: AsyncSession, data: dict) -> Finding:
     s.add(row)
     await s.flush()
     return row
+
+
+async def existing_id(s: AsyncSession, session_id: str, title: str, location: str) -> str | None:
+    q = (
+        select(Finding.id)
+        .where(Finding.session_id == session_id, Finding.title == title, Finding.location == location)
+        .limit(1)
+    )
+    return await s.scalar(q)
 
 
 async def exists(s: AsyncSession, session_id: str, title: str, location: str) -> bool:
