@@ -37,10 +37,13 @@ def summarize_progress(findings, hosts, loot) -> str | None:
         return None
     lines: list[str] = []
     if live:
-        lines.append("Findings already recorded:")
+        lines.append("Findings already recorded (do not record these again; to add to one, call record_finding "
+                     "with its id):")
         for f in live[:40]:
             loc = f" @ {f.location}" if getattr(f, "location", "") else ""
-            lines.append(f"- [{f.severity}] {f.title}{loc} (status: {f.status})")
+            fid = getattr(f, "id", "")
+            lead = f"{fid} " if fid else ""
+            lines.append(f"- {lead}[{f.severity}] {f.title}{loc} (status: {f.status})")
     if hosts:
         lines.append("Attack surface already mapped:")
         for h in hosts[:40]:
