@@ -64,7 +64,7 @@ COPY rc-browserd rc-browser rc-browser-netlog /usr/local/bin/
 RUN chmod +x /usr/local/bin/rc-browserd /usr/local/bin/rc-browser /usr/local/bin/rc-browser-netlog
 
 ARG VERSION=dev
-LABEL org.opencontainers.image.version=$VERSION
+LABEL io.redcell.kali.version=$VERSION
 
 WORKDIR /root
 CMD ["sleep", "infinity"]

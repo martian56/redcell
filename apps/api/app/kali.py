@@ -13,7 +13,7 @@ from .releases import norm
 
 _SEMVER = re.compile(r"^v?\d+\.\d+(\.\d+)?$")
 _DOCKER_SOCK = "/var/run/docker.sock"
-VERSION_LABEL = "org.opencontainers.image.version"
+VERSION_LABEL = "io.redcell.kali.version"
 
 
 def split_image(image: str) -> tuple[str, str | None]:
@@ -115,7 +115,7 @@ async def kali_status(image: str, release_expects: str | None) -> dict:
         else:
             in_use = version_from_inspect(repo, data)
             if in_use is None:
-                detail = "The image on this host does not carry a version. Pull it again to get one that does."
+                detail = "The image on this host does not record its version, so it can't be compared."
     differs = None
     if in_use and expected:
         differs = norm(in_use) != norm(expected)
