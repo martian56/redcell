@@ -7,6 +7,8 @@ import re
 import shlex
 from typing import Any
 
+from ...cvss import Rating, rate
+from ...cvss import merge as merge_rating
 from ...db import session_scope
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
@@ -16,7 +18,6 @@ from ...repositories import notifications as notifications_repo
 from ...repositories import proxy_entries as proxy_repo
 from ..scope import SHELLS, command_start, shell_c_script, shell_commands
 from .decisions import _current_decision
-from .support import resolve_cvss as _resolve_cvss
 
 MAX_REQUESTS_PER_COMMAND = 10
 
@@ -234,10 +235,19 @@ def _append_evidence(current: str | None, extra: str) -> str:
     return text[-_EVIDENCE_MAX:]
 
 
+def _with_rating(result: dict[str, Any], rating: Rating) -> dict[str, Any]:
+    if rating.notes:
+        result["severity"] = rating.severity
+        result["cvss"] = rating.cvss
+        result["adjusted"] = "; ".join(rating.notes)
+    return result
+
+
 class RecordingMixin:
     async def _record_finding(self, args: dict[str, Any]) -> dict[str, Any]:
         title = args.get("title", "finding")
         loc = args.get("location", "")
+        rating = rate(args.get("severity", "info"), args.get("cvss"), args.get("cvss_vector"))
         async with session_scope() as s:
             wanted = str(args.get("id") or "").strip()
             if wanted:
@@ -262,18 +272,19 @@ class RecordingMixin:
                                      "detail to one of them, call record_finding again with its id.")}
                 target = findings_repo.find_match(rows, title, loc, args.get("cwe"))
             if target is not None:
-                await self._merge_finding(s, target, args)
+                target = await findings_repo.lock(s, target.id)
+                rating = await self._merge_finding(s, target, args, rating)
                 await self._bind_traffic(s, target, loc, fresh=False)
                 fid, sev, kept = target.id, target.severity, target.title
             else:
                 finding = await findings_repo.create(s, {
                     "session_id": self.session_id, "run_id": self.run_id,
-                    "title": title, "severity": args.get("severity", "info"),
-                    "cvss": _resolve_cvss(args),
+                    "title": title, "severity": rating.severity,
+                    "cvss": rating.cvss,
                     "location": loc, "cwe": args.get("cwe"),
                     "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
                     "decision_id": _current_decision.get(),
-                    "cvss_vector": args.get("cvss_vector"),
+                    "cvss_vector": rating.vector,
                     "references": args.get("references"),
                 })
                 fid, sev = finding.id, finding.severity
@@ -292,24 +303,19 @@ class RecordingMixin:
         await self._hint_panel("findings", "the agent recorded a finding")
         if target is not None:
             await self._event("orchestrator", "finding", f"[{sev}] merged into {fid}: {title} @ {loc}")
-            return {"id": fid, "recorded": True, "merged": True, "merged_into": fid,
-                    "note": (f"Same issue as {fid} ({kept}), so it was merged into that finding instead of "
-                             f"recorded again. Its severity is now {sev}. Pass id {fid} to add more to it.")}
+            return _with_rating({"id": fid, "recorded": True, "merged": True, "merged_into": fid,
+                                 "note": (f"Same issue as {fid} ({kept}), so it was merged into that finding "
+                                          f"instead of recorded again. Its severity is now {sev}. Pass id {fid} "
+                                          "to add more to it.")}, rating)
         await self._event("orchestrator", "finding", f"[{sev}] {title} @ {loc}")
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
-        return {"id": fid, "recorded": True}
+        return _with_rating({"id": fid, "recorded": True}, rating)
 
-    async def _merge_finding(self, s, target, args: dict[str, Any]) -> None:
+    async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating) -> Rating:
         title = str(args.get("title") or "")
-        new_sev = args.get("severity", "info")
-        stronger = findings_repo.severity_rank(new_sev) > findings_repo.severity_rank(target.severity)
-        target.severity = findings_repo.max_severity(target.severity, new_sev)
-        cvss = _resolve_cvss(args)
-        if stronger or cvss > (target.cvss or 0.0):
-            target.cvss = cvss
-            if args.get("cvss_vector"):
-                target.cvss_vector = str(args["cvss_vector"]).strip() or target.cvss_vector
+        kept = merge_rating(target.severity, target.cvss, target.cvss_vector, rating)
+        target.severity, target.cvss, target.cvss_vector = kept.severity, kept.cvss, kept.vector
         if not target.cwe and args.get("cwe"):
             from ...cwe import normalize_cwe_id
             target.cwe = normalize_cwe_id(args["cwe"]) or str(args["cwe"])
@@ -325,6 +331,7 @@ class RecordingMixin:
             head = f"{title} @ {args.get('location', '')}".strip(" @")
             target.evidence_response = _append_evidence(target.evidence_response, f"[{head}]\n{evidence}")
         await s.flush()
+        return kept
 
     async def _bind_traffic(self, s, finding, loc: str, fresh: bool) -> None:
         if not loc:

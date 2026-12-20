@@ -4,8 +4,7 @@ import json
 from typing import Any
 
 from ...config import settings
-
-_CVSS_BY_SEVERITY = {"critical": 9.5, "high": 8.0, "medium": 5.5, "low": 3.1, "info": 0.0}
+from ...cvss import rate
 
 _REMOTE_LISTENER_PY = (
     "import socket,sys,os,threading\n"
@@ -60,14 +59,7 @@ def summarize_progress(findings, hosts, loot) -> str | None:
 
 
 def resolve_cvss(args: dict[str, Any]) -> float:
-    raw = args.get("cvss")
-    try:
-        score = float(raw) if raw is not None else 0.0
-    except (TypeError, ValueError):
-        score = 0.0
-    if score <= 0.0:
-        score = _CVSS_BY_SEVERITY.get(str(args.get("severity", "info")).lower(), 0.0)
-    return round(max(0.0, min(10.0, score)), 1)
+    return rate(args.get("severity"), args.get("cvss"), args.get("cvss_vector")).cvss
 
 
 def is_source_url(source: str) -> bool:

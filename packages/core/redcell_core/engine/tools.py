@@ -66,9 +66,9 @@ ORCHESTRATOR_TOOLS = [
                 "properties": {
                     "id": {"type": "string", "description": "Id of a finding already recorded (e.g. RC-1a2b3c4d) to update instead of recording a new one."},
                     "title": {"type": "string"},
-                    "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
+                    "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"], "description": "When a cvss score or vector is given, the stored severity follows the CVSS v3 bands (0.1-3.9 low, 4.0-6.9 medium, 7.0-8.9 high, 9.0-10 critical) and the result says if it was adjusted."},
                     "cvss": {"type": "number", "description": "CVSS 3.1 base score 0-10 (e.g. 9.8 for an unauthenticated RCE/SQLi, 6.1 reflected XSS). Set it so the operator sees a real score."},
-                    "cvss_vector": {"type": "string", "description": "CVSS 3.1 vector behind the score (e.g. CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H)."},
+                    "cvss_vector": {"type": "string", "description": "CVSS 3.1 vector behind the score (e.g. CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H). When given, its base score replaces cvss."},
                     "location": {"type": "string"},
                     "cwe": {"type": "string"},
                     "references": {"type": "array", "items": {"type": "string"}, "description": "Up to 10 URLs backing the finding (advisory, CVE entry, vendor docs)."},
