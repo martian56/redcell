@@ -41,6 +41,12 @@ _WIND_DOWN_TOOLS = {"report", "record_finding", "record_loot", "record_host", "r
 
 
 def _finding_line(title: str, result: Any) -> str:
+    if isinstance(result, dict) and result.get("rollup"):
+        return f"{title} (not recorded, repeats {', '.join(result.get('covered_by') or [])})"
+    if isinstance(result, dict) and result.get("recorded") is False:
+        if result.get("id"):
+            return f"{title} (not recorded, already on record as {result['id']})"
+        return f"{title} (not recorded)"
     if not isinstance(result, dict) or not result.get("id"):
         return title
     if result.get("merged"):
