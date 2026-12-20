@@ -123,31 +123,49 @@ async def list_open(s: AsyncSession, session_id: str) -> list[Finding]:
     return list((await s.scalars(stmt)).all())
 
 
-def find_match(rows: list[Finding], title: str, location: str, cwe) -> Finding | None:
+def default_host(targets) -> str:
+    from ..finding_match import split_location
+
+    hosts = {split_location(canonical_location(str(t)))[0] for t in targets or [] if str(t).strip()}
+    hosts.discard("")
+    return hosts.pop() if len(hosts) == 1 else ""
+
+
+def find_match(rows: list[Finding], title: str, location: str, cwe, default: str = "") -> Finding | None:
     from ..finding_match import candidate, matches
 
-    new = candidate(title, canonical_location(location), cwe)
+    new = candidate(title, canonical_location(location), cwe, default)
     for row in rows:
-        if matches(new, candidate(row.title, canonical_location(row.location), row.cwe)):
+        if matches(new, candidate(row.title, canonical_location(row.location), row.cwe, default)):
             return row
     return None
 
 
-def rollup_of(rows: list[Finding], title: str, location: str, text: str) -> list[str]:
-    from ..finding_match import candidate, covers, split_location, title_families
+_RESTATES = re.compile(r"duplicat|consolidat|restat|roll[\s-]*up|summar|same (?:issue|finding|weakness) as|"
+                       r"already (?:recorded|reported)|combin", re.I)
 
-    known = {row.id for row in rows}
-    cited = [fid for fid in dict.fromkeys(re.findall(r"\bRC-[0-9a-f]{8}\b", text or "")) if fid in known]
+
+def rollup_of(rows: list[Finding], title: str, location: str, text: str, cwe=None, default: str = "") -> list[str]:
+    from ..finding_match import candidate, covers, title_families
+
+    by_id = {row.id: row for row in rows}
+    cited = [fid for fid in dict.fromkeys(re.findall(r"\bRC-[0-9a-f]{8}\b", text or "")) if fid in by_id]
     if len(cited) >= 2:
-        return cited
+        new = candidate(title, canonical_location(location), cwe, default)
+        restated = all(new.families & candidate(by_id[f].title, canonical_location(by_id[f].location),
+                                                       by_id[f].cwe, default).families
+                       for f in cited) and bool(new.families)
+        if restated or _RESTATES.search(text or ""):
+            return cited
     names = title_families(title)
     if len(names) < 3:
         return []
-    where = split_location(canonical_location(location))
+    where = candidate(title, canonical_location(location), None, default).location
     covered: list[str] = []
     for name in names:
         hit = next((row for row in rows
-                    if covers(name, where, candidate(row.title, canonical_location(row.location), row.cwe))), None)
+                    if covers(name, where, candidate(row.title, canonical_location(row.location), row.cwe,
+                                                     default))), None)
         if hit is None:
             return []
         if hit.id not in covered:
@@ -200,10 +218,11 @@ async def create(s: AsyncSession, data: dict) -> Finding:
     return row
 
 
-async def existing_id(s: AsyncSession, session_id: str, title: str, location: str) -> str | None:
+async def existing(s: AsyncSession, session_id: str, title: str, location: str) -> Finding | None:
     q = (
-        select(Finding.id)
+        select(Finding)
         .where(Finding.session_id == session_id, Finding.title == title, Finding.location == location)
+        .order_by((Finding.status == "dismissed").asc(), Finding.created_at.asc())
         .limit(1)
     )
     return await s.scalar(q)
