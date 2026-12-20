@@ -47,6 +47,7 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
   },
   { key: 'reportReady', label: 'Report ready', desc: 'When a report finishes generating.' },
   { key: 'infra', label: 'Infrastructure health', desc: 'When a server goes offline or a proxy goes dead.' },
+  { key: 'updates', label: 'New releases', desc: 'Once for each new REDCELL version.' },
 ];
 
 export function SettingsPage() {
@@ -520,6 +521,7 @@ const FEATURE_LABELS: Record<string, string> = {
   reverse_shell_catch: 'Catch reverse shells',
   network_pivot: 'Network pivoting',
   dynamic_mobile: 'Dynamic mobile (Android)',
+  self_update: 'Update from the console',
 };
 
 function CapabilitiesList() {
