@@ -91,7 +91,7 @@ def split_location(canonical: str) -> tuple[str, str]:
 
 
 def _same_host(a: tuple[str, str], b: tuple[str, str]) -> bool:
-    return not a[0] or not b[0] or a[0] == b[0]
+    return bool(a[0]) and a[0] == b[0]
 
 
 def _same_endpoint(a: tuple[str, str], b: tuple[str, str]) -> bool:
@@ -106,21 +106,27 @@ class Candidate:
     families: frozenset[str]
 
 
-def candidate(title: str | None, canonical_location: str, cwe) -> Candidate:
-    return Candidate(title or "", split_location(canonical_location), normalize_cwe_id(cwe),
+def resolve(location: tuple[str, str], default_host: str = "") -> tuple[str, str]:
+    if location[0] or not default_host:
+        return location
+    return default_host, location[1]
+
+
+def candidate(title: str | None, canonical_location: str, cwe, default_host: str = "") -> Candidate:
+    return Candidate(title or "", resolve(split_location(canonical_location), default_host), normalize_cwe_id(cwe),
                      frozenset(families(title, cwe)))
 
 
 def matches(new: Candidate, old: Candidate) -> bool:
-    if not new.location[0] and not new.location[1]:
+    if not _same_host(new.location, old.location):
         return False
     if new.cwe and new.cwe == old.cwe and new.location == old.location:
-        return True
-    if _norm_title(new.title) == _norm_title(old.title) and _same_endpoint(new.location, old.location):
         return True
     new_cwe, old_cwe = cwe_family(new.cwe), cwe_family(old.cwe)
     if new_cwe and old_cwe and new_cwe != old_cwe:
         return False
+    if _norm_title(new.title) == _norm_title(old.title) and _same_endpoint(new.location, old.location):
+        return True
     shared = new.families & old.families
     if not shared:
         return False
@@ -136,4 +142,6 @@ def matches(new: Candidate, old: Candidate) -> bool:
 
 
 def covers(name: str, where: tuple[str, str], old: Candidate) -> bool:
-    return name in old.families and not is_rollup(old.title) and _same_host(where, old.location)
+    if name not in old.families or is_rollup(old.title) or not _same_host(where, old.location):
+        return False
+    return _BY_NAME[name].reach == APP_WIDE or not where[1] or where[1] == old.location[1]
