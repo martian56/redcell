@@ -7,6 +7,8 @@ import re
 import shlex
 from typing import Any
 
+from ...cvss import Rating, rate
+from ...cvss import merge as merge_rating
 from ...db import session_scope
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
@@ -16,7 +18,6 @@ from ...repositories import notifications as notifications_repo
 from ...repositories import proxy_entries as proxy_repo
 from ..scope import SHELLS, command_start, shell_c_script, shell_commands
 from .decisions import _current_decision
-from .support import resolve_cvss as _resolve_cvss
 
 MAX_REQUESTS_PER_COMMAND = 10
 
@@ -226,40 +227,46 @@ def _traffic_row(method: str, url: str, status: int, request_body: str | None, r
             "response_status": status}
 
 
+def _with_rating(result: dict[str, Any], rating: Rating) -> dict[str, Any]:
+    if rating.notes:
+        result["severity"] = rating.severity
+        result["cvss"] = rating.cvss
+        result["adjusted"] = "; ".join(rating.notes)
+    return result
+
+
 class RecordingMixin:
     async def _record_finding(self, args: dict[str, Any]) -> dict[str, Any]:
         title = args.get("title", "finding")
         loc = args.get("location", "")
+        rating = rate(args.get("severity", "info"), args.get("cvss"), args.get("cvss_vector"))
         async with session_scope() as s:
             # Idempotent: a resumed step must not double-record the same finding.
             if await findings_repo.exists(s, self.session_id, title, loc):
                 return {"recorded": False, "duplicate": True}
             dup = await findings_repo.find_open_duplicate(s, self.session_id, loc, args.get("cwe"))
             if dup is not None:
+                dup = await findings_repo.lock(s, dup.id)
                 dup.title = title
-                dup.severity = findings_repo.max_severity(dup.severity, args.get("severity", "info"))
-                cvss = _resolve_cvss(args)
-                if cvss is not None:
-                    dup.cvss = cvss
+                kept = merge_rating(dup.severity, dup.cvss, dup.cvss_vector, rating)
+                dup.severity, dup.cvss, dup.cvss_vector = kept.severity, kept.cvss, kept.vector
                 if args.get("remediation"):
                     dup.remediation = args["remediation"]
-                if args.get("cvss_vector"):
-                    dup.cvss_vector = str(args["cvss_vector"]).strip() or dup.cvss_vector
                 if args.get("references"):
                     dup.references = findings_repo.normalize_references(
                         [*(dup.references or []), *findings_repo.normalize_references(args["references"])])
                 await s.flush()
                 await self._event("orchestrator", "finding", f"[{dup.severity}] refined: {title} @ {loc}")
                 await self._hint_panel("findings", "the agent recorded a finding")
-                return {"id": dup.id, "recorded": True, "merged": True}
+                return _with_rating({"id": dup.id, "recorded": True, "merged": True}, kept)
             finding = await findings_repo.create(s, {
                 "session_id": self.session_id, "run_id": self.run_id,
-                "title": title, "severity": args.get("severity", "info"),
-                "cvss": _resolve_cvss(args),
+                "title": title, "severity": rating.severity,
+                "cvss": rating.cvss,
                 "location": loc, "cwe": args.get("cwe"),
                 "status": args.get("status", "candidate"), "remediation": args.get("remediation"),
                 "decision_id": _current_decision.get(),
-                "cvss_vector": args.get("cvss_vector"),
+                "cvss_vector": rating.vector,
                 "references": args.get("references"),
             })
             fid, sev = finding.id, finding.severity
@@ -291,7 +298,7 @@ class RecordingMixin:
         await self._hint_panel("findings", "the agent recorded a finding")
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
-        return {"id": fid, "recorded": True}
+        return _with_rating({"id": fid, "recorded": True}, rating)
 
     async def _capture_traffic(self, tool_name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
         rows: list[dict[str, Any]] = []

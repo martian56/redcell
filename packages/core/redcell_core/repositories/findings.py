@@ -66,6 +66,11 @@ async def get(s: AsyncSession, fid: str) -> Finding | None:
     return await s.get(Finding, fid)
 
 
+async def lock(s: AsyncSession, fid: str) -> Finding | None:
+    stmt = select(Finding).where(Finding.id == fid).with_for_update().execution_options(populate_existing=True)
+    return await s.scalar(stmt)
+
+
 async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
     if not run_ids:
         return {}
