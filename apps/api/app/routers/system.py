@@ -90,6 +90,7 @@ class UpdateCheck(Camel):
 
 class UpdateChecks(Camel):
     can_update: bool
+    self_update: bool
     reason: str
     manual_command: str
     target: str | None = None
@@ -284,7 +285,7 @@ async def update_checks(s: AsyncSession = Depends(db)) -> UpdateChecks:
     can = self_update.available and running is None
     reason = self_update.reason if not self_update.available else (
         "An update is already in progress." if running is not None else self_update.reason)
-    return UpdateChecks(can_update=can, reason=reason, manual_command=updater.manual_command(),
+    return UpdateChecks(can_update=can, self_update=self_update.available, reason=reason, manual_command=updater.manual_command(),
                         target=target, checks=checks)
 
 

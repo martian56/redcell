@@ -329,7 +329,7 @@ def test_checks_without_updater_show_manual_command(monkeypatch):
     with TestClient(app) as c:
         _login(c)
         r = c.get("/api/v1/system/update/checks").json()
-        assert r["canUpdate"] is False and "REDCELL_COMPOSE_DIR" in r["reason"]
+        assert r["canUpdate"] is False and r["selfUpdate"] is False and "REDCELL_COMPOSE_DIR" in r["reason"]
         assert "docker compose pull" in r["manualCommand"]
         keys = {ch["key"]: ch for ch in r["checks"]}
         assert keys["runs"]["level"] == "ok"
