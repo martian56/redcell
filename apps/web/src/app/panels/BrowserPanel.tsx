@@ -78,15 +78,14 @@ export function BrowserPanel() {
   const toggleControl = async () => {
     if (!sessionId || busyRef.current) return;
     const target = sessionId;
-    const rfb = rfbRef.current;
+    const attempt = attemptRef.current;
     const next = !operator;
     busyRef.current = true;
     try {
       await api.browser.control(target, next ? 'operator' : 'agent');
-      // Only apply if the same session and the same RFB instance are still live.
-      if (sessionIdRef.current !== target || rfbRef.current !== rfb || !rfb) return;
+      if (sessionIdRef.current !== target || attemptRef.current !== attempt) return;
       operatorRef.current = next;
-      rfb.viewOnly = !next;
+      if (rfbRef.current) rfbRef.current.viewOnly = !next;
       setOperator(next);
     } finally {
       busyRef.current = false;

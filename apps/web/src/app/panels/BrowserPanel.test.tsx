@@ -115,4 +115,15 @@ describe('BrowserPanel', () => {
     expect(h.instances).toHaveLength(1);
     expect(h.disconnects).toBe(0);
   });
+
+  it('still shows the accepted control owner when the client closed while the request was pending', async () => {
+    let accept: (v: { owner: string }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+    act(() => h.instances[0]?.serverClosed());
+    await act(async () => accept({ owner: 'operator' }));
+    expect(screen.getByText(/you have control/)).toBeInTheDocument();
+    expect(h.errors).toEqual([]);
+  });
 });
