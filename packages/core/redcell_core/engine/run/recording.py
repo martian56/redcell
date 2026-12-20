@@ -257,12 +257,15 @@ class RecordingMixin:
                                                        "leave id out to record a new finding"}
             else:
                 # Idempotent: a resumed step must not double-record the same finding.
-                same = await findings_repo.existing_id(s, self.session_id, title, loc)
-                if same:
-                    return {"recorded": False, "duplicate": True, "id": same}
+                same = await findings_repo.existing(s, self.session_id, title, loc)
+                if same is not None and same.status == "dismissed":
+                    return {"recorded": False, "duplicate": True, "id": same.id}
+                target = same
+            if target is None:
                 rows = await findings_repo.list_open(s, self.session_id)
+                default = findings_repo.default_host(getattr(self, "targets", None))
                 text = " ".join(str(args.get(k) or "") for k in ("title", "remediation", "evidence"))
-                covered = findings_repo.rollup_of(rows, title, loc, text)
+                covered = findings_repo.rollup_of(rows, title, loc, text, args.get("cwe"), default)
                 if covered:
                     await self._event("orchestrator", "finding",
                                       f"not recorded, repeats {', '.join(covered)}: {title}")
@@ -270,10 +273,10 @@ class RecordingMixin:
                             "note": ("Not recorded: this restates findings already on record "
                                      f"({', '.join(covered)}). Record one finding per weakness. To add "
                                      "detail to one of them, call record_finding again with its id.")}
-                target = findings_repo.find_match(rows, title, loc, args.get("cwe"))
+                target = findings_repo.find_match(rows, title, loc, args.get("cwe"), default)
             if target is not None:
                 target = await findings_repo.lock(s, target.id)
-                rating = await self._merge_finding(s, target, args, rating)
+                rating = await self._merge_finding(s, target, args, rating, correct=bool(wanted))
                 await self._bind_traffic(s, target, loc, fresh=False)
                 fid, sev, kept = target.id, target.severity, target.title
             else:
@@ -312,10 +315,15 @@ class RecordingMixin:
             await self._advance_phase("Exploitation")
         return _with_rating({"id": fid, "recorded": True}, rating)
 
-    async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating) -> Rating:
+    async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating, correct: bool = False) -> Rating:
         title = str(args.get("title") or "")
         kept = merge_rating(target.severity, target.cvss, target.cvss_vector, rating)
         target.severity, target.cvss, target.cvss_vector = kept.severity, kept.cvss, kept.vector
+        if correct:
+            for field in ("title", "location", "remediation"):
+                value = str(args.get(field) or "").strip()
+                if value:
+                    setattr(target, field, value)
         if not target.cwe and args.get("cwe"):
             from ...cwe import normalize_cwe_id
             target.cwe = normalize_cwe_id(args["cwe"]) or str(args["cwe"])
@@ -327,7 +335,7 @@ class RecordingMixin:
             target.references = findings_repo.normalize_references(
                 [*(target.references or []), *findings_repo.normalize_references(args["references"])])
         evidence = str(args.get("evidence") or "").strip()
-        if evidence:
+        if evidence and evidence not in (target.evidence_response or ""):
             head = f"{title} @ {args.get('location', '')}".strip(" @")
             target.evidence_response = _append_evidence(target.evidence_response, f"[{head}]\n{evidence}")
         await s.flush()
@@ -341,7 +349,7 @@ class RecordingMixin:
             host = urlparse(loc).hostname or loc
         except Exception:
             host = loc
-        recent = await proxy_repo.recent_for_host(s, self.session_id, host, limit=10)
+        recent = await proxy_repo.recent_for_host(s, self.session_id, host, limit=10, unbound_only=True)
         if not recent:
             return
         await proxy_repo.bind_to_finding(s, [r.id for r in recent], finding.id)
