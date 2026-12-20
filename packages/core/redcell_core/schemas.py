@@ -521,6 +521,7 @@ class NotificationSettings(Camel):
     critical_findings: bool = True
     report_ready: bool = True
     infra: bool = False
+    updates: bool = True
 
 
 class Settings(Camel):
