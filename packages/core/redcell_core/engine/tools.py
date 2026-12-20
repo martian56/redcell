@@ -56,10 +56,15 @@ ORCHESTRATOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "record_finding",
-            "description": "Record a confirmed or candidate vulnerability.",
+            "description": ("Record a confirmed or candidate vulnerability. One finding per weakness on an asset: "
+                            "an impact or a second symptom of the same flaw belongs in that finding, and summary "
+                            "findings that repeat others are refused. A new finding that matches one already on "
+                            "record (same asset or endpoint and the same weakness) is merged into it and the "
+                            "result gives its id. To add evidence to or correct an existing finding, pass its id."),
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "id": {"type": "string", "description": "Id of a finding already recorded (e.g. RC-1a2b3c4d) to update instead of recording a new one."},
                     "title": {"type": "string"},
                     "severity": {"type": "string", "enum": ["critical", "high", "medium", "low", "info"]},
                     "cvss": {"type": "number", "description": "CVSS 3.1 base score 0-10 (e.g. 9.8 for an unauthenticated RCE/SQLi, 6.1 reflected XSS). Set it so the operator sees a real score."},
@@ -69,6 +74,7 @@ ORCHESTRATOR_TOOLS = [
                     "references": {"type": "array", "items": {"type": "string"}, "description": "Up to 10 URLs backing the finding (advisory, CVE entry, vendor docs)."},
                     "status": {"type": "string", "enum": ["candidate", "verified"]},
                     "remediation": {"type": "string"},
+                    "evidence": {"type": "string", "description": "Short proof: the request and the response or output that shows the issue."},
                 },
                 "required": ["title", "severity", "location"],
             },
