@@ -106,6 +106,7 @@ class Rating:
     cvss: float
     vector: str | None
     notes: list[str]
+    measured: bool = True
 
 
 def rate(severity: Any, cvss: Any = None, vector: Any = None) -> Rating:
@@ -124,7 +125,7 @@ def rate(severity: Any, cvss: Any = None, vector: Any = None) -> Rating:
         if raw != given:
             notes.append(f"cvss changed from {raw:g} to {given}, scores run from 0.0 to 10.0 with one decimal")
     else:
-        return Rating(label, DEFAULT_SCORE[label], vec, notes)
+        return Rating(label, DEFAULT_SCORE[label], vec, notes, measured=False)
     derived = band(score)
     if derived != label:
         notes.append(f"severity changed from {label} to {derived} to match CVSS {score} "
@@ -132,14 +133,29 @@ def rate(severity: Any, cvss: Any = None, vector: Any = None) -> Rating:
     return Rating(derived, score, vec, notes)
 
 
+def _higher(a: str, b: str) -> str:
+    return a if SEVERITIES.index(a) > SEVERITIES.index(b) else b
+
+
 def merge(stored_severity: Any, stored_cvss: Any, stored_vector: Any, incoming: Rating) -> Rating:
     severity = _severity(stored_severity)
     score = _clamp(_number(stored_cvss) or 0.0)
     vector = (str(stored_vector).strip() or None) if stored_vector else None
+    if not incoming.measured:
+        if score > 0:
+            label = _higher(severity, band(score))
+            notes = [] if label == incoming.severity else [
+                f"kept CVSS {score} and severity {label}; the stored score decides the severity, so send a cvss "
+                "score or vector to change it"]
+            return Rating(label, score, vector, notes)
+        label = _higher(severity, incoming.severity)
+        if label != incoming.severity:
+            return Rating(label, score, vector, [])
+        return Rating(label, incoming.cvss, incoming.vector or vector, [])
     if incoming.cvss > score:
         return incoming
     if incoming.cvss == score:
-        label = severity if SEVERITIES.index(severity) > SEVERITIES.index(incoming.severity) else incoming.severity
+        label = _higher(severity, incoming.severity)
         return Rating(label, score, incoming.vector or vector, incoming.notes)
     note = (f"kept the stored rating {severity} {score}, which is higher than this report's "
             f"{incoming.severity} {incoming.cvss}")
