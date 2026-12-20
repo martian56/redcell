@@ -40,6 +40,7 @@ from .kinds.base import DELEGATION
 from .llm import LlmClient
 from .provider_errors import describe_provider_error, redact
 from .run import ReverseShellMixin
+from .run.artifacts import TargetArtifactsMixin
 from .run.browser_mobile import BrowserMobileMixin
 from .run.context import _PROBE_TOOLS as _PROBE_TOOLS
 from .run.context import ContextMixin
@@ -91,7 +92,7 @@ MAX_ORCH_STEPS = 100
 
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
 _AFTER_OBJECTIVE_TOOLS = {"record_finding", "record_loot", "record_host", "record_entity", "save_file",
-                          "message_operator", "run_facts"}
+                          "message_operator", "run_facts", "record_target_artifact"}
 _AFTER_OBJECTIVE_NOTE = "not run: the objective is met and the run is ending"
 
 
@@ -122,6 +123,7 @@ class LiveRunner(
     VpnMixin,
     OperatorMediaMixin,
     ObjectiveMixin,
+    TargetArtifactsMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -184,6 +186,8 @@ class LiveRunner(
         self._objective_stored: dict[str, Any] | None = None
         self._objective_met = False
         self._end_reason: str | None = None
+        self._target_ready = False
+        self._target_cleaned = False
 
     def _untrusted_directive(self) -> str:
         return (
@@ -259,8 +263,10 @@ class LiveRunner(
                 await self._prepare_source()
             elif self._kindspec.seeds_hosts:
                 await self._seed_hosts()
+            self._target_ready = True
             await self._orchestrate()
             await self._objective_closing(self._end_reason)
+            await self._cleanup_target()
             await self._close_objective()
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
@@ -287,6 +293,7 @@ class LiveRunner(
         except Exception as exc:
             outcome = "failed"
             note = await self._report_failure(exc)
+            await self._cleanup_target()
             async with session_scope() as s:
                 await runs_repo.set_failed(s, self.run_id, note)
                 session = await sessions_repo.get(s, self.session_id)
@@ -762,6 +769,8 @@ class LiveRunner(
             return await self._record_host(args)
         if name == "record_entity":
             return await self._record_entity(args)
+        if name == "record_target_artifact":
+            return await self._record_target_artifact(args)
         if name == "save_file":
             return await self._save_file(args)
         if name == "load_file":

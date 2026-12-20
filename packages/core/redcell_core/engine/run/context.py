@@ -8,7 +8,9 @@ from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...repositories import loot as loot_repo
 from ...repositories import memory as memory_repo
+from ...repositories import target_artifacts as target_artifacts_repo
 from ..engagement import FULL, is_restricted
+from .artifacts import outstanding_note
 from .support import summarize_progress
 
 # Order is the order they are listed back to the model.
@@ -115,7 +117,9 @@ class ContextMixin:
             findings = await findings_repo.list_for_session(s, self.session_id)
             hosts = await hosts_repo.list_for_session(s, self.session_id)
             loot = await loot_repo.list_for_session(s, self.session_id)
-        return summarize_progress(findings, hosts, loot)
+            changes = await target_artifacts_repo.outstanding(s, self.session_id)
+        parts = [p for p in (summarize_progress(findings, hosts, loot), outstanding_note(changes)) if p]
+        return "\n".join(parts) or None
 
     async def _delegate_context(self) -> str:
         """Engagement state handed to each executor so it reuses known hosts and
@@ -124,7 +128,8 @@ class ContextMixin:
             findings = await findings_repo.list_for_session(s, self.session_id)
             hosts = await hosts_repo.list_for_session(s, self.session_id)
             loot = await loot_repo.list_for_session(s, self.session_id)
-        summary = summarize_progress(findings, hosts, loot)
+            changes = await target_artifacts_repo.outstanding(s, self.session_id)
+        summary = "\n".join(p for p in (summarize_progress(findings, hosts, loot), outstanding_note(changes)) if p)
         if not summary:
             return ""
         creds = [x for x in loot if x.kind in ("credential", "hash", "token", "key") and x.value]

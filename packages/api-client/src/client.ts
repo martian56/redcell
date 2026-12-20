@@ -124,7 +124,7 @@ export interface CreateDraftSessionInput {
 
 export interface CreateRunInput {
   name: string;
-  model: string;
+  model?: string;
   provider?: string;
   instruction?: string;
 }

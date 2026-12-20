@@ -100,6 +100,34 @@ ORCHESTRATOR_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "record_target_artifact",
+            "description": (
+                "Track something this engagement put on or changed on a target, so it gets cleaned up: an "
+                "uploaded file or web shell, a dropped script or binary, a created account, a scheduled task or "
+                "service, a changed config. Call it as soon as you create it, with a cleanup command REDCELL can "
+                "run from the execution container to undo it (for example a request to your web shell that "
+                "deletes the shell, or an SSH or SMB command), and a check_url when the item is reachable over "
+                "HTTP. When you remove it yourself, call again with its id and status removed. When the run ends "
+                "REDCELL runs the cleanup command for anything still present and tells the operator what is "
+                "left. Things earlier runs left are listed in your context; they are not findings."),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "Id of an item already tracked, to update it or mark it removed."},
+                    "kind": {"type": "string", "enum": ["file", "account", "service", "config", "other"]},
+                    "host": {"type": "string", "description": "Target host or IP the change is on."},
+                    "location": {"type": "string", "description": "Where it is: the path on the target, the URL, or the account name."},
+                    "description": {"type": "string", "description": "What it is and why it was created."},
+                    "cleanup": {"type": "string", "description": "Shell command, run from the execution container, that removes it."},
+                    "check_url": {"type": "string", "description": "URL that answers 2xx while the item is still there."},
+                    "status": {"type": "string", "enum": ["present", "removed"]},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "save_file",
             "description": (
                 "Persist a file from the execution container to durable storage so it survives the "
@@ -683,6 +711,6 @@ EXECUTOR_TOOLS = [
 ]
 
 _EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_entity",
-                    "save_file", "load_file")
+                    "save_file", "load_file", "record_target_artifact")
 _EXECUTOR_SHARED = (*_EXECUTOR_RECORD, "list_shells", "show_to_operator")
 EXECUTOR_TOOLS += [t for t in ORCHESTRATOR_TOOLS if t["function"]["name"] in _EXECUTOR_SHARED]

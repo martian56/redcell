@@ -37,7 +37,8 @@ _DEDUPE_MIN_LEN = 400
 _executor_llm: ContextVar[LlmClient | None] = ContextVar("redcell_executor_llm", default=None)
 
 
-_WIND_DOWN_TOOLS = {"report", "record_finding", "record_loot", "record_host", "record_entity", "save_file"}
+_WIND_DOWN_TOOLS = {"report", "record_finding", "record_loot", "record_host", "record_entity", "save_file",
+                    "record_target_artifact"}
 
 
 def _finding_line(title: str, result: Any) -> str:
@@ -297,7 +298,9 @@ class ExecutorMixin:
             messages.append({"role": "system", "content": objective})
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
-            "(do not wait for the final report). Then call report with a concise summary. Start.")})
+            "(do not wait for the final report). Track anything you put on a target (uploaded files, web "
+            "shells, accounts) with record_target_artifact as soon as you create it, and remove it when you "
+            "no longer need it. Then call report with a concise summary. Start.")})
         return messages
 
     def _msf_engagement_block(self, cname: str, cargs: dict[str, Any]) -> str | None:
@@ -428,6 +431,7 @@ class ExecutorMixin:
                                          "content": self._wrap_untrusted(tool_content[:4000])})
                         if res.exit_code == 0:
                             await self._record_coverage_for_command(cmd)
+                            await self._track_uploads(cmd, agent_name)
                         await self._capture_traffic("run_command", cargs, {"output": res.output})
                         if self._was_interrupted(res):
                             interrupted = True
@@ -518,7 +522,8 @@ class ExecutorMixin:
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": self._wrap_untrusted(json.dumps(res)[:4000])})
                     elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
-                                   "save_file", "load_file", "list_shells", "show_to_operator"):
+                                   "save_file", "load_file", "list_shells", "show_to_operator",
+                                   "record_target_artifact"):
                         res = await self._dispatch(cname, cargs)
                         if cname == "record_finding" and cargs.get("title"):
                             findings_here.append(_finding_line(cargs["title"], res))

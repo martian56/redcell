@@ -14,6 +14,7 @@ export function BrowserPanel() {
   const operatorRef = useRef(false);
   const busyRef = useRef(false);
   const sessionIdRef = useRef(sessionId);
+  const attemptRef = useRef(0);
   const [status, setStatus] = useState<Status>('idle');
   const [detail, setDetail] = useState('');
   const [operator, setOperator] = useState(false);
@@ -23,17 +24,16 @@ export function BrowserPanel() {
   }, [sessionId]);
 
   const teardown = useCallback(() => {
-    try {
-      rfbRef.current?.disconnect();
-    } catch {
-      /* already gone */
-    }
+    attemptRef.current += 1;
+    const rfb = rfbRef.current;
     rfbRef.current = null;
+    rfb?.disconnect();
   }, []);
 
   const connect = useCallback(async () => {
     if (!sessionId || !screenRef.current) return;
     teardown();
+    const attempt = attemptRef.current;
     // Ownership is per session: never carry the previous session's control state over.
     operatorRef.current = false;
     setOperator(false);
@@ -42,8 +42,9 @@ export function BrowserPanel() {
     const started = await api.browser
       .start(sessionId)
       .catch(() => ({ ok: false, detail: 'could not reach the API' }));
-    // Bail if the session changed while we were starting.
-    if (sessionId !== sessionIdRef.current) return;
+    if (attempt !== attemptRef.current || sessionId !== sessionIdRef.current) return;
+    const screen = screenRef.current;
+    if (!screen) return;
     if (!started.ok) {
       setStatus('error');
       setDetail(started.detail || 'could not start the browser (is a run active?)');
@@ -51,12 +52,18 @@ export function BrowserPanel() {
     }
     setStatus('connecting');
     try {
-      const rfb = new RFB(screenRef.current, api.browser.vncUrl(sessionId), { shared: true });
+      const rfb = new RFB(screen, api.browser.vncUrl(sessionId), { shared: true });
       rfb.viewOnly = true; // view-only until the operator explicitly takes control of THIS session
       rfb.scaleViewport = true;
-      rfb.addEventListener('connect', () => setStatus('connected'));
-      rfb.addEventListener('disconnect', () => setStatus('disconnected'));
       rfbRef.current = rfb;
+      rfb.addEventListener('connect', () => {
+        if (rfbRef.current === rfb) setStatus('connected');
+      });
+      rfb.addEventListener('disconnect', () => {
+        if (rfbRef.current !== rfb) return;
+        rfbRef.current = null;
+        setStatus('disconnected');
+      });
     } catch {
       setStatus('error');
       setDetail('VNC connection failed');
@@ -71,15 +78,14 @@ export function BrowserPanel() {
   const toggleControl = async () => {
     if (!sessionId || busyRef.current) return;
     const target = sessionId;
-    const rfb = rfbRef.current;
+    const attempt = attemptRef.current;
     const next = !operator;
     busyRef.current = true;
     try {
       await api.browser.control(target, next ? 'operator' : 'agent');
-      // Only apply if the same session and the same RFB instance are still live.
-      if (sessionIdRef.current !== target || rfbRef.current !== rfb || !rfb) return;
+      if (sessionIdRef.current !== target || attemptRef.current !== attempt) return;
       operatorRef.current = next;
-      rfb.viewOnly = !next;
+      if (rfbRef.current) rfbRef.current.viewOnly = !next;
       setOperator(next);
     } finally {
       busyRef.current = false;
