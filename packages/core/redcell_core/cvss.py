@@ -16,6 +16,7 @@ _PR_CHANGED = {"N": 0.85, "L": 0.68, "H": 0.5}
 _UI = {"N": 0.85, "R": 0.62}
 _CIA = {"H": 0.56, "L": 0.22, "N": 0.0}
 _BASE = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
+_VERSIONS = ("CVSS:3.0", "CVSS:3.1")
 
 
 def band(score: float) -> str:
@@ -42,12 +43,12 @@ def parse_vector(vector: str | None) -> dict[str, str] | None:
     if not text:
         return None
     parts = text.split("/")
-    if not parts[0].startswith("CVSS:3"):
+    if parts[0] not in _VERSIONS:
         return None
     metrics: dict[str, str] = {}
     for part in parts[1:]:
         key, sep, val = part.partition(":")
-        if not sep:
+        if not sep or key in metrics:
             return None
         metrics[key] = val
     if any(k not in metrics for k in _BASE):
@@ -78,13 +79,17 @@ def base_score(vector: str | None) -> float | None:
     return _roundup(min(impact + exploitability, 10.0))
 
 
-def _score(raw: Any) -> float | None:
+def _number(raw: Any) -> float | None:
     try:
         value = float(raw) if raw is not None and raw != "" else None
     except (TypeError, ValueError):
         return None
     if value is None or math.isnan(value):
         return None
+    return value
+
+
+def _clamp(value: float) -> float:
     return round(max(0.0, min(10.0, value)), 1)
 
 
@@ -105,16 +110,19 @@ class Rating:
 
 def rate(severity: Any, cvss: Any = None, vector: Any = None) -> Rating:
     label = _severity(severity)
-    given = _score(cvss)
+    raw = _number(cvss)
+    given = _clamp(raw) if raw is not None else None
     vec = (str(vector).strip() or None) if vector else None
     notes: list[str] = []
     computed = base_score(vec)
     if computed is not None:
         score = computed
-        if given is not None and given > 0 and given != computed:
-            notes.append(f"cvss changed from {given} to {computed}, the base score of the vector {vec}")
+        if raw is not None and raw > 0 and raw != computed:
+            notes.append(f"cvss changed from {raw:g} to {computed}, the base score of the vector {vec}")
     elif given is not None and given > 0:
         score = given
+        if raw != given:
+            notes.append(f"cvss changed from {raw:g} to {given}, scores run from 0.0 to 10.0 with one decimal")
     else:
         return Rating(label, DEFAULT_SCORE[label], vec, notes)
     derived = band(score)
@@ -122,3 +130,17 @@ def rate(severity: Any, cvss: Any = None, vector: Any = None) -> Rating:
         notes.append(f"severity changed from {label} to {derived} to match CVSS {score} "
                      f"(CVSS v3 bands: 0.1-3.9 low, 4.0-6.9 medium, 7.0-8.9 high, 9.0-10 critical)")
     return Rating(derived, score, vec, notes)
+
+
+def merge(stored_severity: Any, stored_cvss: Any, stored_vector: Any, incoming: Rating) -> Rating:
+    severity = _severity(stored_severity)
+    score = _clamp(_number(stored_cvss) or 0.0)
+    vector = (str(stored_vector).strip() or None) if stored_vector else None
+    if incoming.cvss > score:
+        return incoming
+    if incoming.cvss == score:
+        label = severity if SEVERITIES.index(severity) > SEVERITIES.index(incoming.severity) else incoming.severity
+        return Rating(label, score, incoming.vector or vector, incoming.notes)
+    note = (f"kept the stored rating {severity} {score}, which is higher than this report's "
+            f"{incoming.severity} {incoming.cvss}")
+    return Rating(severity, score, vector, [note])
