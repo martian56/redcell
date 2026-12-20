@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AvailableModel } from '@redcell/api-client';
-import { useAvailableModels, useCreateRun, useSettings } from '@/features/hooks';
+import { useAvailableModels, useCreateRun, useRuns, useSession, useSettings } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { Dialog } from '@/components/ui/Dialog';
 import { Field, SelectTrigger, TextInput } from '@/components/ui/fields';
@@ -10,6 +10,7 @@ import { runConflictMessage } from '@/lib/errors';
 import { useOpenRun } from './useConsoleRun';
 import { modelMetaText } from '@/lib/modelMeta';
 import { ModelMeta } from '@/components/ui/ModelMeta';
+import { initialRunModel } from '@/lib/runModel';
 
 export function NewRunDialog({
   open,
@@ -22,8 +23,11 @@ export function NewRunDialog({
 }) {
   const openRun = useOpenRun();
   const create = useCreateRun();
-  const { data: settings } = useSettings();
+  const settingsQuery = useSettings();
+  const sessionQuery = useSession(sessionId);
+  const runsQuery = useRuns(sessionId);
   const { data: models } = useAvailableModels();
+  const pickedFor = useRef<{ sessionId: string | null } | null>(null);
 
   const [name, setName] = useState('Full assessment');
   const [selected, setSelected] = useState<AvailableModel | null>(null);
@@ -34,14 +38,28 @@ export function NewRunDialog({
     if (open) setConflict(null);
   }, [open]);
 
+  const contextPending =
+    settingsQuery.isPending || (!!sessionId && (sessionQuery.isPending || runsQuery.isPending));
+
   useEffect(() => {
-    if (!open || !models || models.length === 0) return;
-    const def =
-      models.find((m) => m.model === settings?.llm.model && m.provider === settings?.llm.provider) ??
-      models.find((m) => m.model === settings?.llm.model) ??
-      models[0];
-    setSelected(def ?? null);
-  }, [open, models, settings]);
+    if (!open) {
+      pickedFor.current = null;
+      return;
+    }
+    if (pickedFor.current?.sessionId === sessionId) return;
+    if (pickedFor.current) {
+      pickedFor.current = null;
+      setSelected(null);
+    }
+    if (!models || models.length === 0 || contextPending) return;
+    pickedFor.current = { sessionId };
+    setSelected(initialRunModel(models, sessionQuery.data, runsQuery.data, settingsQuery.data?.llm));
+  }, [open, sessionId, models, contextPending, sessionQuery.data, runsQuery.data, settingsQuery.data]);
+
+  const choose = (m: AvailableModel) => {
+    pickedFor.current = { sessionId };
+    setSelected(m);
+  };
 
   const noModels = models && models.length === 0;
 
@@ -100,7 +118,7 @@ export function NewRunDialog({
               getMeta={modelMetaText}
               minWidth={320}
               placeholder="Search models…"
-              onSelect={setSelected}
+              onSelect={choose}
               trigger={<SelectTrigger>{selected ? selected.model : 'select model'}</SelectTrigger>}
             />
           )}

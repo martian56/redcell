@@ -1,0 +1,104 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import type { AvailableModel, Run, Session } from '@redcell/api-client';
+
+const h = vi.hoisted(() => {
+  const models = [
+    { provider: 'meta', providerLabel: 'Meta', model: 'meta/muse-ember', inputPrice: null, outputPrice: null, context: null },
+    { provider: 'openrouter', providerLabel: 'OpenRouter', model: 'deepseek/deepseek-v4.1-flash-1214:tee', inputPrice: 0.1, outputPrice: 0.5, context: 131072 },
+    { provider: 'openai', providerLabel: 'OpenAI', model: 'gpt-5', inputPrice: null, outputPrice: null, context: null },
+  ] as AvailableModel[];
+  return {
+    models,
+    session: { data: undefined as Partial<Session> | undefined, isPending: false },
+    runs: { data: [] as Run[], isPending: false },
+    settings: { data: { llm: { provider: 'meta', model: 'meta/muse-ember' } }, isPending: false },
+    create: { mutateAsync: vi.fn(async () => ({ id: 'run-new' })), isPending: false },
+  };
+});
+
+vi.mock('@/features/hooks', () => ({
+  useAvailableModels: () => ({ data: h.models }),
+  useCreateRun: () => h.create,
+  useSettings: () => h.settings,
+  useSession: () => h.session,
+  useRuns: () => h.runs,
+}));
+vi.mock('./useConsoleRun', () => ({ useOpenRun: () => vi.fn() }));
+vi.mock('@/components/ui/toast', () => ({ toast: vi.fn() }));
+
+import { NewRunDialog } from './NewRunDialog';
+
+const dialog = () => <NewRunDialog open onClose={() => undefined} sessionId="ses-1" />;
+
+describe('NewRunDialog model', () => {
+  beforeEach(() => {
+    h.session = { data: { id: 'ses-1', provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1214:tee' }, isPending: false };
+    h.runs = { data: [], isPending: false };
+    h.create.mutateAsync.mockClear();
+  });
+
+  it('starts on the session model, not the settings default, and sends it', async () => {
+    render(dialog());
+    expect(screen.getByText('deepseek/deepseek-v4.1-flash-1214:tee')).toBeInTheDocument();
+    expect(screen.queryByText('meta/muse-ember')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() => expect(h.create.mutateAsync).toHaveBeenCalled());
+    expect(h.create.mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: 'ses-1', model: 'deepseek/deepseek-v4.1-flash-1214:tee', provider: 'openrouter' }),
+    );
+  });
+
+  it('waits for the session before picking so the default never flashes in', () => {
+    h.session = { data: undefined, isPending: true };
+    const { rerender } = render(dialog());
+    expect(screen.queryByText('meta/muse-ember')).toBeNull();
+    h.session = { data: { id: 'ses-1', provider: 'openrouter', model: 'deepseek/deepseek-v4.1-flash-1214:tee' }, isPending: false };
+    rerender(dialog());
+    expect(screen.getByText('deepseek/deepseek-v4.1-flash-1214:tee')).toBeInTheDocument();
+  });
+
+  it('uses the latest run model when the session has none', () => {
+    h.session = { data: { id: 'ses-1' }, isPending: false };
+    h.runs = {
+      data: [
+        { id: 'r1', model: 'meta/muse-ember', provider: 'meta', startedAt: '2026-12-01T00:00:00Z' },
+        { id: 'r2', model: 'gpt-5', provider: 'openai', startedAt: '2026-12-02T00:00:00Z' },
+      ] as Run[],
+      isPending: false,
+    };
+    render(dialog());
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+  });
+
+  it('falls back to the settings default', () => {
+    h.session = { data: { id: 'ses-1' }, isPending: false };
+    render(dialog());
+    expect(screen.getByText('meta/muse-ember')).toBeInTheDocument();
+  });
+
+  it('picks again for the new session when the session changes while open', () => {
+    const { rerender } = render(dialog());
+    expect(screen.getByText('deepseek/deepseek-v4.1-flash-1214:tee')).toBeInTheDocument();
+    h.session = { data: { id: 'ses-2', provider: 'openai', model: 'gpt-5' }, isPending: false };
+    rerender(<NewRunDialog open onClose={() => undefined} sessionId="ses-2" />);
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    expect(screen.queryByText('deepseek/deepseek-v4.1-flash-1214:tee')).toBeNull();
+  });
+
+  it('keeps a model chosen by hand while the runs are still loading', () => {
+    h.session = { data: { id: 'ses-1' }, isPending: false };
+    h.runs = { data: [], isPending: true };
+    const { rerender } = render(dialog());
+    fireEvent.click(screen.getByText('select model'));
+    fireEvent.click(screen.getByRole('button', { name: /gpt-5/ }));
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    h.runs = {
+      data: [{ id: 'r1', model: 'meta/muse-ember', provider: 'meta', startedAt: '2026-12-01T00:00:00Z' }] as Run[],
+      isPending: false,
+    };
+    rerender(dialog());
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    expect(screen.queryByText('meta/muse-ember')).toBeNull();
+  });
+});
