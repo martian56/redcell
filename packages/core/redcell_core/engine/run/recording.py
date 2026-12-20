@@ -8,6 +8,7 @@ import shlex
 from typing import Any
 
 from ...cvss import Rating, rate
+from ...cvss import merge as merge_rating
 from ...db import session_scope
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
@@ -245,12 +246,10 @@ class RecordingMixin:
                 return {"recorded": False, "duplicate": True}
             dup = await findings_repo.find_open_duplicate(s, self.session_id, loc, args.get("cwe"))
             if dup is not None:
+                dup = await findings_repo.lock(s, dup.id)
                 dup.title = title
-                kept = rate(dup.severity, dup.cvss, dup.cvss_vector)
-                if rating.cvss >= kept.cvss:
-                    kept = rating
-                dup.severity, dup.cvss = kept.severity, kept.cvss
-                dup.cvss_vector = kept.vector
+                kept = merge_rating(dup.severity, dup.cvss, dup.cvss_vector, rating)
+                dup.severity, dup.cvss, dup.cvss_vector = kept.severity, kept.cvss, kept.vector
                 if args.get("remediation"):
                     dup.remediation = args["remediation"]
                 if args.get("references"):
@@ -259,7 +258,7 @@ class RecordingMixin:
                 await s.flush()
                 await self._event("orchestrator", "finding", f"[{dup.severity}] refined: {title} @ {loc}")
                 await self._hint_panel("findings", "the agent recorded a finding")
-                return _with_rating({"id": dup.id, "recorded": True, "merged": True}, rating)
+                return _with_rating({"id": dup.id, "recorded": True, "merged": True}, kept)
             finding = await findings_repo.create(s, {
                 "session_id": self.session_id, "run_id": self.run_id,
                 "title": title, "severity": rating.severity,
