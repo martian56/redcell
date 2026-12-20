@@ -56,9 +56,10 @@ async def for_finding(s: AsyncSession, finding_id: str) -> list[ProxyEntry]:
     return list((await s.scalars(stmt)).all())
 
 
-async def recent_for_host(s: AsyncSession, session_id: str, host: str, *, limit: int = 20) -> list[ProxyEntry]:
-    stmt = (select(ProxyEntry)
-            .where(ProxyEntry.session_id == session_id, ProxyEntry.url.ilike(f"%{host}%"))
-            .order_by(ProxyEntry.ts.desc())
-            .limit(limit))
+async def recent_for_host(s: AsyncSession, session_id: str, host: str, *, limit: int = 20,
+                          unbound_only: bool = False) -> list[ProxyEntry]:
+    stmt = select(ProxyEntry).where(ProxyEntry.session_id == session_id, ProxyEntry.url.ilike(f"%{host}%"))
+    if unbound_only:
+        stmt = stmt.where(ProxyEntry.finding_id.is_(None))
+    stmt = stmt.order_by(ProxyEntry.ts.desc()).limit(limit)
     return list((await s.scalars(stmt)).all())
