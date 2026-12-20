@@ -588,6 +588,10 @@
     ]
   },
   "deepinfra": {
+    "meta-models/Muse-Glimmer-1.5-30B": [
+      0.3,
+      1.2
+    ],
     "Qwen/Qwen4-35B-A3B": [
       0.06,
       0.36
@@ -679,10 +683,6 @@
     "anthropic/claude-fable-5": [
       10.0,
       50.0
-    ],
-    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B": [
-      0.5,
-      2.2
     ]
   }
 }
