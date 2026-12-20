@@ -886,7 +886,61 @@ export function useVersion() {
 
 export function useSelfUpdate() {
   const api = useApi();
-  return useMutation({ mutationFn: () => api.system.update() });
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.system.update(),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['system', 'update'] });
+    },
+  });
+}
+
+export function useReleases() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['system', 'releases'],
+    queryFn: () => api.system.releases(),
+    staleTime: 60_000,
+  });
+}
+
+export function useCheckReleases() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.system.checkReleases(),
+    onSuccess: (data) => {
+      qc.setQueryData(['system', 'releases'], data);
+      void qc.invalidateQueries({ queryKey: ['system', 'version'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
+  });
+}
+
+export function useUpdateChecks() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'update', 'checks'], queryFn: () => api.system.updateChecks() });
+}
+
+export function useUpdateStatus(follow: boolean) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['system', 'update', 'status'],
+    queryFn: () => api.system.updateStatus(),
+    refetchInterval: (q) => (follow || q.state.data?.update?.status === 'running' ? 2_000 : false),
+    retry: false,
+  });
+}
+
+export function useUpdateHistory() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'update', 'history'], queryFn: () => api.system.updateHistory() });
+}
+
+export function useKaliInfo() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'kali'], queryFn: () => api.system.kali() });
 }
 
 export function useFiles(sessionId: string | null) {
