@@ -829,7 +829,8 @@ export function createMockClient(): ApiClient {
       },
       async create(sessionId, input) {
         await delay(200);
-        if (requireSession(sessionId).status === 'planning') {
+        const session = requireSession(sessionId);
+        if (session.status === 'planning') {
           throw Object.assign(new Error('409 Conflict'), {
             status: 409,
             detail: 'This session is still planning. Start the run from the chat or Session settings.',
@@ -845,7 +846,11 @@ export function createMockClient(): ApiClient {
           elapsedSec: 0,
           tokens: 0,
           costUsd: 0,
-          model: input.model,
+          model:
+            input.model ||
+            session.model ||
+            db.runs.find((r) => r.sessionId === sessionId && r.model)?.model ||
+            settings.llm.model,
         };
         db.runs.unshift(run);
         return structuredClone(run);

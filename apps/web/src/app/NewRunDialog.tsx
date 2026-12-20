@@ -27,7 +27,7 @@ export function NewRunDialog({
   const sessionQuery = useSession(sessionId);
   const runsQuery = useRuns(sessionId);
   const { data: models } = useAvailableModels();
-  const picked = useRef(false);
+  const pickedFor = useRef<{ sessionId: string | null } | null>(null);
 
   const [name, setName] = useState('Full assessment');
   const [selected, setSelected] = useState<AvailableModel | null>(null);
@@ -43,13 +43,23 @@ export function NewRunDialog({
 
   useEffect(() => {
     if (!open) {
-      picked.current = false;
+      pickedFor.current = null;
       return;
     }
-    if (picked.current || !models || models.length === 0 || contextPending) return;
-    picked.current = true;
+    if (pickedFor.current?.sessionId === sessionId) return;
+    if (pickedFor.current) {
+      pickedFor.current = null;
+      setSelected(null);
+    }
+    if (!models || models.length === 0 || contextPending) return;
+    pickedFor.current = { sessionId };
     setSelected(initialRunModel(models, sessionQuery.data, runsQuery.data, settingsQuery.data?.llm));
-  }, [open, models, contextPending, sessionQuery.data, runsQuery.data, settingsQuery.data]);
+  }, [open, sessionId, models, contextPending, sessionQuery.data, runsQuery.data, settingsQuery.data]);
+
+  const choose = (m: AvailableModel) => {
+    pickedFor.current = { sessionId };
+    setSelected(m);
+  };
 
   const noModels = models && models.length === 0;
 
@@ -108,7 +118,7 @@ export function NewRunDialog({
               getMeta={modelMetaText}
               minWidth={320}
               placeholder="Search models…"
-              onSelect={setSelected}
+              onSelect={choose}
               trigger={<SelectTrigger>{selected ? selected.model : 'select model'}</SelectTrigger>}
             />
           )}

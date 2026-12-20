@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AvailableModel, Run } from '@redcell/api-client';
+import type { AvailableModel, CreateRunInput, Run } from '@redcell/api-client';
 import { initialRunModel, latestRun } from './runModel';
 
 const model = (provider: string, name: string) =>
@@ -43,5 +43,12 @@ describe('initialRunModel', () => {
 
   it('matches by model alone when the provider differs', () => {
     expect(initialRunModel(models, { provider: 'other', model: 'deepseek/deepseek-v4.1-flash-1214:tee' }, [], defaults)).toBe(models[1]);
+  });
+});
+
+describe('CreateRunInput', () => {
+  it('lets a caller leave the model to the server', () => {
+    const input: CreateRunInput = { name: 'assess' };
+    expect(input.model).toBeUndefined();
   });
 });

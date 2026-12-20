@@ -76,4 +76,29 @@ describe('NewRunDialog model', () => {
     render(dialog());
     expect(screen.getByText('meta/muse-ember')).toBeInTheDocument();
   });
+
+  it('picks again for the new session when the session changes while open', () => {
+    const { rerender } = render(dialog());
+    expect(screen.getByText('deepseek/deepseek-v4.1-flash-1214:tee')).toBeInTheDocument();
+    h.session = { data: { id: 'ses-2', provider: 'openai', model: 'gpt-5' }, isPending: false };
+    rerender(<NewRunDialog open onClose={() => undefined} sessionId="ses-2" />);
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    expect(screen.queryByText('deepseek/deepseek-v4.1-flash-1214:tee')).toBeNull();
+  });
+
+  it('keeps a model chosen by hand while the runs are still loading', () => {
+    h.session = { data: { id: 'ses-1' }, isPending: false };
+    h.runs = { data: [], isPending: true };
+    const { rerender } = render(dialog());
+    fireEvent.click(screen.getByText('select model'));
+    fireEvent.click(screen.getByRole('button', { name: /gpt-5/ }));
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    h.runs = {
+      data: [{ id: 'r1', model: 'meta/muse-ember', provider: 'meta', startedAt: '2026-12-01T00:00:00Z' }] as Run[],
+      isPending: false,
+    };
+    rerender(dialog());
+    expect(screen.getByText('gpt-5')).toBeInTheDocument();
+    expect(screen.queryByText('meta/muse-ember')).toBeNull();
+  });
 });

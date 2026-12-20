@@ -35,6 +35,7 @@ from redcell_core.repositories import proxy_entries as proxy_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
+from redcell_core.repositories import settings as settings_repo
 from redcell_core.repositories import shells as shells_repo
 from redcell_core.repositories import skills as skills_repo
 from redcell_core.repositories import vpn_profiles as vpn_repo
@@ -60,6 +61,7 @@ from redcell_core.schemas import (
     IntelGraph,
     IntelRelation,
     Listener,
+    LlmSettings,
     LootItem,
     MergeFindingsInput,
     OpenShellInput,
@@ -320,6 +322,8 @@ async def set_active_run(sid: str, body: SetActiveRunInput, s: AsyncSession = De
 
 
 async def _run_model(s: AsyncSession, session, body: CreateRunInput) -> tuple[str | None, str]:
+    if body.provider and not body.model:
+        raise HTTPException(422, "A provider needs a model.")
     if body.model:
         if body.provider or body.model != session.model:
             return body.provider, body.model
@@ -329,7 +333,11 @@ async def _run_model(s: AsyncSession, session, body: CreateRunInput) -> tuple[st
     latest = await runs_repo.latest_with_model(s, session.id)
     if latest is not None:
         return latest.provider, latest.model
-    return None, ""
+    cfg = await settings_repo.get(s)
+    base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
+    if not base.model:
+        raise HTTPException(422, "Choose a model for this run.")
+    return base.provider, base.model
 
 
 @router.post("/sessions/{sid}/runs", response_model=Run)
