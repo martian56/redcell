@@ -27,12 +27,13 @@ export function MobileWorkspace() {
     serialize: (v) => v ?? '',
   });
   const active = picked && tabs.includes(picked) ? picked : defaultMobilePanel(tabs);
+  const tabKey = tabs.join(",");
   const strip = useRef<HTMLDivElement>(null);
   useEffect(() => {
     strip.current
       ?.querySelector<HTMLElement>('[aria-selected="true"]')
       ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
-  }, [active]);
+  }, [active, tabKey]);
   return (
     <div className="mws">
       <div ref={strip} className="mws-tabs" role="tablist" aria-label="Panels">
