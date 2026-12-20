@@ -10,7 +10,7 @@ vi.mock('./panels/PanelView', () => ({
 }));
 vi.mock('@/features/hooks', () => ({ useSession: () => ({ data: h.session }) }));
 
-import { MobileWorkspace } from './MobileWorkspace';
+import { MobileWorkspace, defaultMobilePanel, mobileTabOrder } from './MobileWorkspace';
 
 function Where() {
   const location = useLocation();
@@ -27,11 +27,41 @@ function inRouter(ui: ReactElement, url = '/sessions/ses-1') {
 }
 
 describe('MobileWorkspace', () => {
-  it('shows the agents panel by default', () => {
+  it('opens on the chat panel by default', () => {
     h.session = { kind: 'network', status: 'active' };
     render(inRouter(<MobileWorkspace />));
+    expect(screen.getByTestId('panel')).toHaveTextContent('chat');
+    expect(screen.getByRole('tab', { name: 'Chat' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('puts the chat tab first in the strip and scrolls the active tab into view', () => {
+    h.session = { kind: 'network', status: 'active' };
+    const seen: string[] = [];
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      seen.push(this.textContent ?? '');
+    };
+    try {
+      render(inRouter(<MobileWorkspace />, '/sessions/ses-1?tab=findings'));
+      expect(screen.getAllByRole('tab')[0]).toHaveTextContent('Chat');
+      expect(seen).toContain('Findings');
+      fireEvent.click(screen.getByRole('tab', { name: 'Chat' }));
+      expect(seen.at(-1)).toBe('Chat');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+    expect(mobileTabOrder(['agents', 'feed'])).toEqual(['agents', 'feed']);
+  });
+
+  it('lets a panel named in the URL win over the chat default', () => {
+    h.session = { kind: 'network', status: 'active' };
+    render(inRouter(<MobileWorkspace />, '/sessions/ses-1?tab=agents'));
     expect(screen.getByTestId('panel')).toHaveTextContent('agents');
-    expect(screen.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('falls back to the first panel when chat is not offered', () => {
+    expect(defaultMobilePanel(['agents', 'chat', 'feed'])).toBe('chat');
+    expect(defaultMobilePanel(['feed', 'findings'])).toBe('feed');
   });
 
   it('switches the visible panel when another tab is tapped', async () => {
@@ -49,7 +79,7 @@ describe('MobileWorkspace', () => {
     expect(screen.getByTestId('panel')).toHaveTextContent('loot');
     unmount();
     render(inRouter(<MobileWorkspace />, '/sessions/ses-1?tab=nope'));
-    expect(screen.getByTestId('panel')).toHaveTextContent('agents');
+    expect(screen.getByTestId('panel')).toHaveTextContent('chat');
   });
 
   it('opens on the chat while planning and offers only the planning panels', () => {
@@ -57,8 +87,8 @@ describe('MobileWorkspace', () => {
     const { rerender } = render(inRouter(<MobileWorkspace />));
     expect(screen.getByTestId('panel')).toHaveTextContent('chat');
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual([
-      'Activity',
       'Chat',
+      'Activity',
       'Files',
       'Session settings',
     ]);

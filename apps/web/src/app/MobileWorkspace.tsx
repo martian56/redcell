@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { PANEL_LABELS, SWAPPABLE, panelsFor, type PanelId } from '@/store/workspace';
@@ -7,23 +7,36 @@ import { PanelView } from './panels/PanelView';
 
 const panelParam = (raw: string) => (SWAPPABLE.includes(raw as PanelId) ? (raw as PanelId) : undefined);
 
+export function defaultMobilePanel(tabs: PanelId[]): PanelId {
+  return tabs.includes('chat') ? 'chat' : (tabs[0] ?? 'chat');
+}
+
+export function mobileTabOrder(tabs: PanelId[]): PanelId[] {
+  return tabs.includes('chat') ? ['chat', ...tabs.filter((p) => p !== 'chat')] : tabs;
+}
+
 export function MobileWorkspace() {
   const sessionId = useUI((s) => s.activeSessionId);
   const { data: session } = useSession(sessionId);
   const planning = session?.status === 'planning';
   const allowed = planning ? panelsFor(session) : null;
-  const tabs = allowed ? SWAPPABLE.filter((p) => allowed.includes(p)) : SWAPPABLE;
+  const tabs = mobileTabOrder(allowed ? SWAPPABLE.filter((p) => allowed.includes(p)) : SWAPPABLE);
   const [picked, setPicked] = useUrlState<PanelId | null>('tab', {
     default: null,
     parse: panelParam,
     serialize: (v) => v ?? '',
   });
-  const [planned, setPlanned] = useState(false);
-  if (planning && !planned) setPlanned(true);
-  const active = picked && tabs.includes(picked) ? picked : planning || planned ? 'chat' : 'agents';
+  const active = picked && tabs.includes(picked) ? picked : defaultMobilePanel(tabs);
+  const tabKey = tabs.join(",");
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    strip.current
+      ?.querySelector<HTMLElement>('[aria-selected="true"]')
+      ?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+  }, [active, tabKey]);
   return (
     <div className="mws">
-      <div className="mws-tabs" role="tablist" aria-label="Panels">
+      <div ref={strip} className="mws-tabs" role="tablist" aria-label="Panels">
         {tabs.map((p) => (
           <button
             key={p}
