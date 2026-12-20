@@ -48,6 +48,9 @@
   .app-shell,
   .app-shell.collapsed {
     grid-template-columns: 1fr;
+    height: 100vh;
+    height: 100dvh;
+    padding-bottom: calc(var(--rc-bottom-nav-h) + var(--rc-safe-bottom));
   }
   .side {
     display: none;
@@ -236,12 +239,6 @@
   .mnav-tab.on {
     color: var(--acc);
   }
-  .body-normal::after {
-    content: '';
-    display: block;
-    height: calc(var(--rc-bottom-nav-h) + var(--rc-safe-bottom));
-    flex: none;
-  }
 }
 
 @media (max-width: 768px) {
@@ -338,11 +335,6 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-}
-.mws-body::after {
-  content: '';
-  display: block;
-  height: calc(var(--rc-bottom-nav-h) + var(--rc-safe-bottom));
 }
 
 .mdrawer-backdrop {
