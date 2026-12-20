@@ -95,9 +95,16 @@ class TestRate:
 
 class TestMerge:
     def test_lower_incoming_keeps_the_stored_rating(self):
-        kept = merge("critical", 5.0, None, rate("info"))
+        kept = merge("critical", 5.0, None, rate("low", 2.0))
         assert (kept.severity, kept.cvss) == ("critical", 5.0)
         assert "kept the stored rating" in kept.notes[0]
+
+    def test_label_only_update_never_lowers_the_score(self):
+        kept = merge("high", 9.8, None, rate("critical"))
+        assert (kept.severity, kept.cvss) == ("critical", 9.8)
+        kept = merge("critical", 5.0, None, rate("info"))
+        assert (kept.severity, kept.cvss) == ("critical", 5.0)
+        assert "stored score decides" in kept.notes[0]
 
     def test_stored_zero_score_is_not_invented(self):
         kept = merge("critical", 0.0, None, rate("info"))
