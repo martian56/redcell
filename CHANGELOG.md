@@ -3,6 +3,12 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.19.2] - 2026-12-20
+
+- On a phone the session page no longer scrolls as a whole, so the chat input stays above the bottom nav and each panel has a single scroll (#484)
+- A session opens on the Chat panel on a phone unless the URL names a tab. Chat is the first tab in the phone tab strip and the active tab is kept in view (#484)
+- Model catalog refreshed (#482, #483)
+
 ## [0.19.1] - 2026-12-20
 
 - A new run starts on the session's model, then the model of the session's latest run, then the Settings default. The New run dialog preselects it and the API applies the same order when no model is sent (#475)
