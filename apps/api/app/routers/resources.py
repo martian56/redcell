@@ -319,15 +319,29 @@ async def set_active_run(sid: str, body: SetActiveRunInput, s: AsyncSession = De
     return await _session_schema(s, await _get_session(s, sid))
 
 
+async def _run_model(s: AsyncSession, session, body: CreateRunInput) -> tuple[str | None, str]:
+    if body.model:
+        if body.provider or body.model != session.model:
+            return body.provider, body.model
+        return session.provider, body.model
+    if session.model:
+        return session.provider, session.model
+    latest = await runs_repo.latest_with_model(s, session.id)
+    if latest is not None:
+        return latest.provider, latest.model
+    return None, ""
+
+
 @router.post("/sessions/{sid}/runs", response_model=Run)
 async def create_run(sid: str, body: CreateRunInput, s: AsyncSession = Depends(db)) -> Run:
     session = await _get_session(s, sid)
     if session.status == "planning":
         raise HTTPException(409, "This session is still planning. Start the run from the chat or Session settings.")
     await _ensure_no_other_live_run(s, sid)
+    provider, model = await _run_model(s, session, body)
     run = await runs_repo.create(s, {"session_id": sid, "name": body.name, "status": "queued",
-                                     "phase": "Reconnaissance", "model": body.model,
-                                     "provider": body.provider, "instruction": body.instruction})
+                                     "phase": "Reconnaissance", "model": model,
+                                     "provider": provider, "instruction": body.instruction})
     await sessions_repo.set_active_run(s, sid, run.id)
     await agents_repo.add(s, {"run_id": run.id, "name": "orchestrator", "role": "root",
                              "status": "running", "action": body.instruction or "planning the engagement",
