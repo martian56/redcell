@@ -1,0 +1,385 @@
+import asyncio
+import datetime as dt
+import time
+
+import pytest
+from app import kali as kali_mod
+from app import releases as rel
+from app import updater
+from app.main import app
+from fastapi.testclient import TestClient
+from redcell_core import seed
+from redcell_core.db import engine, session_scope
+from redcell_core.models import Notification, SystemUpdate
+from redcell_core.repositories import settings as settings_repo
+from redcell_core.repositories import system_updates as updates_repo
+from sqlalchemy import delete, select
+
+NOTES = """Container images on GHCR:
+
+| App | Image | Version |
+| --- | --- | --- |
+| API | `ghcr.io/martian56/redcell-api` | 0.20.0 |
+| Kali | `ghcr.io/martian56/redcell-kali` | 1.4.0 |
+
+## What's Changed
+* feat: updates page
+"""
+
+
+class FakeResponse:
+    def __init__(self, status=200, data=None, headers=None):
+        self.status_code = status
+        self._data = data
+        self.headers = headers or {}
+
+    def json(self):
+        return self._data
+
+
+class FakeClient:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+def _release(tag, *, body="", prerelease=False, draft=False):
+    return {"tag_name": tag, "name": tag, "published_at": "2026-12-20T10:00:00Z", "body": body,
+            "html_url": f"https://github.com/martian56/redcell/releases/tag/{tag}",
+            "prerelease": prerelease, "draft": draft}
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch, tmp_path):
+    rel.reset()
+    monkeypatch.setenv("REDCELL_UPDATE_STATE_DIR", str(tmp_path / "updates"))
+    monkeypatch.setattr(rel, "_client", lambda: FakeClient())
+    yield
+    rel.reset()
+
+
+def _serve(monkeypatch, responses):
+    calls = []
+
+    async def fake_get(client, url, headers):
+        calls.append((url, dict(headers)))
+        r = responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(rel, "_get", fake_get)
+    return calls
+
+
+def test_refresh_parses_sorts_and_skips_prereleases(monkeypatch):
+    _serve(monkeypatch, [FakeResponse(200, [
+        _release("v0.19.2"), _release("v0.20.0", body=NOTES), _release("v0.21.0-rc1", prerelease=True),
+        _release("v0.9.0"), _release("v0.22.0", draft=True),
+    ], {"etag": '"abc"'})])
+    c = asyncio.run(rel.refresh())
+    assert [r.tag for r in c.releases] == ["v0.20.0", "v0.19.2", "v0.9.0"]
+    assert c.releases[0].kali_version == "1.4.0"
+    assert c.error is None and c.checked_at
+
+
+def test_refresh_is_cached_and_check_now_sends_etag(monkeypatch):
+    calls = _serve(monkeypatch, [FakeResponse(200, [_release("v0.20.0")], {"etag": '"abc"'}),
+                                 FakeResponse(304)])
+    asyncio.run(rel.refresh())
+    asyncio.run(rel.refresh())
+    assert len(calls) == 1
+    c = asyncio.run(rel.refresh(force=True))
+    assert len(calls) == 2
+    assert calls[1][1]["if-none-match"] == '"abc"'
+    assert [r.tag for r in c.releases] == ["v0.20.0"]
+    assert all("cookie" not in h and "authorization" not in h for _, h in calls)
+
+
+def test_refresh_reports_rate_limit_and_waits(monkeypatch):
+    reset_at = str(int(time.time()) + 600)
+    calls = _serve(monkeypatch, [FakeResponse(403, {}, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset_at})])
+    c = asyncio.run(rel.refresh())
+    assert "rate limit" in c.error
+    c = asyncio.run(rel.refresh(force=True))
+    assert len(calls) == 1 and "rate limit" in c.error
+
+
+def test_refresh_offline_keeps_old_releases(monkeypatch):
+    _serve(monkeypatch, [FakeResponse(200, [_release("v0.20.0")]), OSError("no route")])
+    asyncio.run(rel.refresh())
+    c = asyncio.run(rel.refresh(force=True))
+    assert "Could not reach GitHub" in c.error
+    assert [r.tag for r in c.releases] == ["v0.20.0"]
+
+
+def test_migrations_between(monkeypatch):
+    _serve(monkeypatch, [
+        FakeResponse(200, {"files": [
+            {"filename": "packages/core/redcell_core/alembic/versions/z0_x.py", "status": "added"},
+            {"filename": "apps/web/src/App.tsx", "status": "modified"}]}),
+        FakeResponse(200, {"files": [{"filename": "README.md", "status": "modified"}]}),
+        FakeResponse(200, {"files": [{"filename": f"f{i}", "status": "modified"} for i in range(300)]}),
+    ])
+    assert asyncio.run(rel.migrations_between("0.19.2", "v0.20.0")) == {"known": True, "count": 1, "reason": ""}
+    assert asyncio.run(rel.migrations_between("0.19.2", "v0.19.3"))["count"] == 0
+    assert asyncio.run(rel.migrations_between("0.10.0", "v0.20.0"))["known"] is False
+    assert asyncio.run(rel.migrations_between("dev", "v0.20.0"))["known"] is False
+
+
+def test_build_steps_from_marks():
+    steps = updater.build_steps([("t1", "pull", "start"), ("t2", "pull", "ok"), ("t3", "migrate", "start")])
+    assert [(s["key"], s["state"]) for s in steps] == [("pull", "done"), ("migrate", "active"), ("restart", "pending")]
+
+
+def test_launch_runs_updater_with_state_volume(monkeypatch):
+    monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/redcell")
+    monkeypatch.setenv("HOSTNAME", "abc123")
+    seen = []
+
+    async def fake_exec(*cmd, timeout=60.0):
+        seen.append(cmd)
+        if cmd[:2] == ("docker", "inspect"):
+            return 0, '[{"Destination": "/var/lib/redcell", "Name": "redcell_redcell_data", "Type": "volume"}]'
+        return 0, "container-id"
+
+    monkeypatch.setattr(updater, "_exec", fake_exec)
+    assert asyncio.run(updater.launch("upd-0123abcd")) is True
+    run = seen[-1]
+    assert run[:4] == ("docker", "run", "-d", "--rm")
+    assert "redcell_redcell_data:/state" in run and "/srv/redcell:/repo" in run
+    assert "RC_UPDATE_ID=upd-0123abcd" in run
+    with pytest.raises(ValueError):
+        asyncio.run(updater.launch("upd-x; rm -rf /"))
+
+
+def _write_marks(update_id, lines, logs=None):
+    d = updater.state_dir() / update_id
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "steps").write_text("".join(f"{a} {b} {c}\n" for a, b, c in lines))
+    for k, v in (logs or {}).items():
+        (d / f"{k}.log").write_text(v)
+
+
+async def _new_update(from_v="0.19.2", to_v="0.20.0") -> str:
+    async with session_scope() as s:
+        await s.execute(delete(SystemUpdate))
+        row = await updates_repo.create(s, from_version=from_v, to_version=to_v, started_by="admin")
+        uid = row.id
+    await engine.dispose()
+    return uid
+
+
+async def _reconcile(current, now=None):
+    async with session_scope() as s:
+        await updater.reconcile(s, current, now=now)
+    async with session_scope() as s:
+        row = (await s.scalars(select(SystemUpdate))).one()
+        out = (row.status, row.error, row.steps)
+    await engine.dispose()
+    return out
+
+
+def test_reconcile_failure_keeps_error_text():
+    uid = asyncio.run(_new_update())
+    _write_marks(uid, [("2026-12-21T10:00:00Z", "pull", "start"), ("2026-12-21T10:01:00Z", "pull", "fail")],
+                 {"pull": "Error response from daemon: manifest unknown"})
+    status, error, steps = asyncio.run(_reconcile("0.19.2"))
+    assert status == "failed"
+    assert "Download the new images failed" in error and "manifest unknown" in error
+    assert steps[0]["state"] == "failed"
+
+
+def test_reconcile_success_after_restart():
+    uid = asyncio.run(_new_update())
+    _write_marks(uid, [("t", "pull", "start"), ("t", "pull", "ok"), ("t", "migrate", "start"), ("t", "migrate", "ok"),
+                       ("t", "restart", "start"), ("t", "restart", "ok"), ("t", "done", "ok")])
+    status, error, steps = asyncio.run(_reconcile("0.20.0"))
+    assert status == "succeeded" and error is None
+    assert all(s["state"] == "done" for s in steps)
+
+
+def test_reconcile_done_but_old_version_fails():
+    uid = asyncio.run(_new_update())
+    _write_marks(uid, [("t", "pull", "ok"), ("t", "migrate", "ok"), ("t", "restart", "ok"), ("t", "done", "ok")])
+    status, error, _ = asyncio.run(_reconcile("0.19.2"))
+    assert status == "failed" and "still on 0.19.2" in error
+
+
+def test_reconcile_without_marks_uses_version():
+    asyncio.run(_new_update())
+    status, _, _ = asyncio.run(_reconcile("0.20.0"))
+    assert status == "succeeded"
+
+
+def test_reconcile_stalled_update_fails():
+    asyncio.run(_new_update())
+    later = dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
+    status, error, _ = asyncio.run(_reconcile("0.19.2", now=later))
+    assert status == "failed" and "stopped reporting progress" in error
+
+
+def test_reconcile_in_progress_stays_running():
+    uid = asyncio.run(_new_update())
+    now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    _write_marks(uid, [(now, "pull", "start")])
+    status, _, steps = asyncio.run(_reconcile("0.19.2"))
+    assert status == "running" and steps[0]["state"] == "active"
+
+
+def test_kali_version_detection(monkeypatch):
+    assert kali_mod.split_image("ghcr.io/martian56/redcell-kali:1.3.0") == ("ghcr.io/martian56/redcell-kali", "1.3.0")
+    assert kali_mod.split_image("localhost:5000/kali") == ("localhost:5000/kali", None)
+    repo = "ghcr.io/martian56/redcell-kali"
+    assert kali_mod.version_from_inspect(repo, {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.3.0"}}}) == "1.3.0"
+    assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0", f"{repo}:1.3.0"]}) == "1.3.0"
+    assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest"]}) is None
+
+    monkeypatch.setenv("REDCELL_KALI_VERSION", "1.3.0")
+
+    async def inspect_old(image):
+        return {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0"]}
+
+    monkeypatch.setattr(kali_mod, "inspect_image", inspect_old)
+    out = asyncio.run(kali_mod.kali_status(f"{repo}:latest", "1.4.0"))
+    assert out["in_use"] == "1.2.0" and out["expected"] == "1.3.0" and out["differs"] is True
+    assert out["latest_release_expects"] == "1.4.0"
+    assert out["pull_command"] == f"docker pull {repo}:latest"
+
+    async def inspect_missing(image):
+        return {}
+
+    monkeypatch.setattr(kali_mod, "inspect_image", inspect_missing)
+    out = asyncio.run(kali_mod.kali_status(f"{repo}:latest", None))
+    assert out["in_use"] is None and out["differs"] is None and "not on this host" in out["detail"]
+
+    pinned = asyncio.run(kali_mod.kali_status(f"{repo}:1.1.0", None))
+    assert pinned["differs"] is True and pinned["pull_command"] is None and "Settings" in pinned["detail"]
+
+
+def test_expected_kali_version_reads_repo_file(monkeypatch):
+    monkeypatch.delenv("REDCELL_KALI_VERSION", raising=False)
+    assert kali_mod.expected_version()
+
+
+async def _boot(updates_pref=True):
+    await seed.bootstrap()
+    async with session_scope() as s:
+        await s.execute(delete(Notification))
+        await s.execute(delete(SystemUpdate))
+        cfg = await settings_repo.get(s)
+        cfg.notifications = {**(cfg.notifications or {}), "updates": updates_pref}
+    await engine.dispose()
+
+
+async def _notifications():
+    await engine.dispose()
+    async with session_scope() as s:
+        rows = list((await s.scalars(select(Notification).where(Notification.kind == "update_available"))).all())
+    await engine.dispose()
+    return rows
+
+
+def _login(c):
+    assert c.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"}).status_code == 200
+
+
+def _stub_github(monkeypatch, latest="v0.20.0"):
+    async def fake_get(client, url, headers):
+        if "/compare/" in url:
+            return FakeResponse(200, {"files": [
+                {"filename": "packages/core/redcell_core/alembic/versions/z0_x.py", "status": "added"}]})
+        return FakeResponse(200, [_release(latest, body=NOTES), _release("v0.19.2", body="* fix")])
+
+    monkeypatch.setattr(rel, "_get", fake_get)
+
+
+def test_release_notification_once_per_version(monkeypatch):
+    monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
+    _stub_github(monkeypatch)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        r = c.get("/api/v1/system/releases").json()
+        assert r["latest"] == "v0.20.0" and r["updateAvailable"] is True
+        assert r["releases"][0]["kaliVersion"] == "1.4.0"
+        c.post("/api/v1/system/releases/check")
+        c.get("/api/v1/system/version")
+    rows = asyncio.run(_notifications())
+    assert len(rows) == 1 and rows[0].title == "REDCELL 0.20.0 is available" and rows[0].link == "updates"
+
+
+def test_release_notification_respects_setting(monkeypatch):
+    monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
+    _stub_github(monkeypatch)
+    asyncio.run(_boot(updates_pref=False))
+    with TestClient(app) as c:
+        _login(c)
+        c.get("/api/v1/system/version")
+    assert asyncio.run(_notifications()) == []
+
+
+def test_checks_without_updater_show_manual_command(monkeypatch):
+    monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
+    monkeypatch.delenv("REDCELL_COMPOSE_DIR", raising=False)
+    _stub_github(monkeypatch)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        r = c.get("/api/v1/system/update/checks").json()
+        assert r["canUpdate"] is False and "REDCELL_COMPOSE_DIR" in r["reason"]
+        assert "docker compose pull" in r["manualCommand"]
+        keys = {ch["key"]: ch for ch in r["checks"]}
+        assert keys["runs"]["level"] == "ok"
+        assert keys["migration"]["level"] == "warn"
+        assert keys["disk"]["level"] in ("ok", "warn", "unknown")
+        caps = c.get("/api/v1/system/capabilities").json()
+        assert caps["features"]["self_update"]["available"] is False
+
+
+def test_update_flow_records_history(monkeypatch):
+    monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
+    monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/redcell")
+    _stub_github(monkeypatch)
+    launched = []
+
+    async def fake_launch(update_id):
+        launched.append(update_id)
+        return True
+
+    monkeypatch.setattr(updater, "launch", fake_launch)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        r = c.post("/api/v1/system/update")
+        assert r.status_code == 200
+        uid = r.json()["id"]
+        assert launched == [uid]
+        assert c.post("/api/v1/system/update").status_code == 409
+        st = c.get("/api/v1/system/update/status").json()
+        assert st["update"]["status"] == "running" and st["update"]["toVersion"] == "0.20.0"
+        _write_marks(uid, [("t", "pull", "ok"), ("t", "migrate", "start"), ("t", "migrate", "fail")],
+                     {"migrate": "alembic.util.exc.CommandError: Can't locate revision"})
+        st = c.get("/api/v1/system/update/status").json()
+        assert st["update"]["status"] == "failed" and "Can't locate revision" in st["update"]["error"]
+        hist = c.get("/api/v1/system/update/history").json()
+        assert hist[0]["id"] == uid and hist[0]["startedBy"] == "admin" and hist[0]["fromVersion"] == "0.19.2"
+
+
+def test_update_launch_failure_is_recorded(monkeypatch):
+    monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
+    monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/redcell")
+    _stub_github(monkeypatch)
+
+    async def broken_launch(update_id):
+        raise RuntimeError("Cannot connect to the Docker daemon")
+
+    monkeypatch.setattr(updater, "launch", broken_launch)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        assert c.post("/api/v1/system/update").status_code == 500
+        hist = c.get("/api/v1/system/update/history").json()
+        assert hist[0]["status"] == "failed" and "Docker daemon" in hist[0]["error"]
