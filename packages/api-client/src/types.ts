@@ -138,6 +138,7 @@ export interface Run {
   tokens: number;
   costUsd: number;
   model: string;
+  provider?: string | null;
   budgetTokens?: number;
   failureReason?: string | null;
   findingCount?: number;

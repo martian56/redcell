@@ -135,6 +135,12 @@ async def previous_in_session(s: AsyncSession, rid: str) -> Run | None:
     return (await s.scalars(stmt)).first()
 
 
+async def latest_with_model(s: AsyncSession, sid: str) -> Run | None:
+    stmt = (select(Run).where(Run.session_id == sid, Run.model != "")
+            .order_by(Run.started_at.desc(), Run.id.desc()).limit(1))
+    return (await s.scalars(stmt)).first()
+
+
 async def planning_for_session(s: AsyncSession, sid: str) -> Run | None:
     stmt = (select(Run).where(Run.session_id == sid, Run.kind == PLANNING)
             .order_by(Run.started_at.desc(), Run.id.desc()).limit(1))

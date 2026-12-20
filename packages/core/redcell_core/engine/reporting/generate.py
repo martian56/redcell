@@ -23,6 +23,7 @@ from ...repositories import proxy_entries as proxy_repo
 from ...repositories import reports as reports_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
+from ...repositories import target_artifacts as target_artifacts_repo
 from ...schemas import LlmSettings, ReportSettings
 from ...storage import storage
 from .narrative import write_narrative
@@ -82,8 +83,13 @@ def _finding_counts(findings) -> dict:
     return {"bySeverity": by_severity, "byStatus": by_status}
 
 
+def left_on_target_json(rows) -> list:
+    return [{"id": a.id, "kind": a.kind, "host": a.host, "location": a.location, "description": a.description,
+             "status": a.status, "note": a.note, "recordedAt": a.created_at} for a in rows or []]
+
+
 def build_json_export(*, report_ref, title, kind, generated_at, session, findings, hosts, loot,
-                      intel_entities, narrative) -> dict:
+                      intel_entities, narrative, left_on_target=None) -> dict:
     return {
         "schemaVersion": JSON_SCHEMA_VERSION,
         "reportId": report_ref, "title": title, "kind": kind, "generatedAt": generated_at,
@@ -96,6 +102,7 @@ def build_json_export(*, report_ref, title, kind, generated_at, session, finding
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot],
         "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
                   for e in intel_entities],
+        "leftOnTarget": left_on_target_json(left_on_target),
     }
 
 
@@ -144,6 +151,7 @@ async def generate_report(report_id: str) -> None:
             hosts = await hosts_repo.list_for_session(s, report.session_id)
             loot = await loot_repo.list_for_session(s, report.session_id)
             intel_entities, _ = await intel_repo.list_for_session(s, report.session_id)
+            left_on_target = await target_artifacts_repo.outstanding(s, report.session_id)
             kind = session.kind or "network"
             cfg = await settings_repo.get(s)
             base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
@@ -178,14 +186,14 @@ async def generate_report(report_id: str) -> None:
                     "report_id": report_ref, "generated_at": generated_at, "session": session,
                     "findings": findings, "hosts": hosts, "loot": loot, "narrative": narrative,
                     "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
-                    "evidence_images": evidence_images,
+                    "evidence_images": evidence_images, "left_on_target": left_on_target,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":
                 data = json.dumps(build_json_export(
                     report_ref=report_ref, title=title, kind=kind, generated_at=generated_at,
                     session=session, findings=findings, hosts=hosts, loot=loot,
-                    intel_entities=intel_entities, narrative=narrative,
+                    intel_entities=intel_entities, narrative=narrative, left_on_target=left_on_target,
                 ), indent=2).encode()
             elif fmt == "sarif":
                 data = json.dumps(build_sarif(findings), indent=2).encode()

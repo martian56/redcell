@@ -325,7 +325,7 @@ export function useCreateRun() {
     }: {
       sessionId: string;
       name: string;
-      model: string;
+      model?: string;
       provider?: string;
       instruction?: string;
     }) => api.runs.create(sessionId, input),
