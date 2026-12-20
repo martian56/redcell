@@ -2,7 +2,7 @@
 
 import pytest
 from redcell_core.bus import Bus
-from redcell_core.cvss import band, base_score, rate
+from redcell_core.cvss import band, base_score, merge, rate
 from redcell_core.db import session_scope
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.repositories import findings as findings_repo
@@ -36,9 +36,16 @@ class TestBaseScore:
     @pytest.mark.parametrize("vector", [
         None, "", "AV:N/AC:L", "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:H/SC:N/SI:N/SA:N",
         "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H", "CVSS:3.1/AV:X/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "CVSS:30/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N", "CVSS:3.2/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "CVSS:3junk/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H",
+        "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H/C:N/I:N/A:N",
     ])
     def test_unusable_vectors(self, vector):
         assert base_score(vector) is None
+
+
+def test_metric_order_does_not_matter():
+    assert base_score("CVSS:3.1/C:H/I:H/A:H/AV:N/AC:L/PR:N/UI:N/S:U") == 9.8
 
 
 class TestRate:
@@ -70,10 +77,73 @@ class TestRate:
         assert rate("info").cvss == 0.0
         assert rate("bogus").severity == "info"
 
+    def test_unsupported_version_keeps_the_given_score(self):
+        r = rate("critical", 9.8, "CVSS:30/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N")
+        assert (r.severity, r.cvss) == ("critical", 9.8)
+
+    def test_clamping_is_reported(self):
+        r = rate("critical", 12)
+        assert (r.severity, r.cvss) == ("critical", 10.0)
+        assert r.notes and "12 to 10.0" in r.notes[0]
+        assert rate("critical", 9.8).notes == []
+
     def test_score_is_clamped_and_parsed(self):
         assert rate("low", "12").cvss == 10.0
         assert rate("low", "9.1").severity == "critical"
         assert rate("high", "n/a").cvss == 8.0
+
+
+class TestMerge:
+    def test_lower_incoming_keeps_the_stored_rating(self):
+        kept = merge("critical", 5.0, None, rate("info"))
+        assert (kept.severity, kept.cvss) == ("critical", 5.0)
+        assert "kept the stored rating" in kept.notes[0]
+
+    def test_stored_zero_score_is_not_invented(self):
+        kept = merge("critical", 0.0, None, rate("info"))
+        assert (kept.severity, kept.cvss) == ("critical", 0.0)
+
+    def test_higher_incoming_replaces_and_drops_the_old_vector(self):
+        kept = merge("medium", 5.0, "CVSS:3.1/AV:N/AC:L/PR:L/UI:R/S:U/C:L/I:L/A:L", rate("critical", 9.8))
+        assert (kept.severity, kept.cvss, kept.vector) == ("critical", 9.8, None)
+
+    def test_equal_score_keeps_the_stored_vector(self):
+        vec = "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:N/A:N"
+        kept = merge("medium", 6.5, vec, rate("medium", 6.5))
+        assert kept.vector == vec
+
+
+@pytest.mark.asyncio
+async def test_duplicate_reports_the_rating_it_kept():
+    async with session_scope() as s:
+        ses = await sessions_repo.create(s, {"name": "CvssM", "client": "C",
+                                             "scope": ["*.t"], "targets": ["https://t"]})
+        run = await runs_repo.create(s, {"session_id": ses.id, "name": "r", "status": "running",
+                                         "phase": "Reconnaissance", "model": "kimi-k3"})
+        sid, rid = ses.id, run.id
+    r = LiveRunner(Bus("redis://127.0.0.1:1"), rid)
+    await r.bus.connect()
+    r.session_id = sid
+    r.kind = "network"
+    try:
+        await r._record_finding({"title": "RCE", "severity": "critical", "cvss": 9.8,
+                                 "location": "https://t/x", "cwe": "CWE-78"})
+        res = await r._record_finding({"title": "RCE again", "severity": "high", "cvss": 4.0,
+                                       "location": "https://t/x", "cwe": "CWE-78"})
+        assert res["merged"] and res["severity"] == "critical" and res["cvss"] == 9.8
+        assert "kept the stored rating" in res["adjusted"]
+        async with session_scope() as s:
+            rows = await findings_repo.list_for_session(s, sid)
+        assert len(rows) == 1 and (rows[0].severity, rows[0].cvss) == ("critical", 9.8)
+    finally:
+        from redcell_core.models import Finding
+        from redcell_core.models import Run as _Run
+        from redcell_core.models import Session as _Session
+        from sqlalchemy import delete
+        async with session_scope() as s:
+            await s.execute(delete(Finding).where(Finding.session_id == sid))
+            await s.execute(delete(_Run).where(_Run.session_id == sid))
+            await s.execute(delete(_Session).where(_Session.id == sid))
 
 
 @pytest.mark.asyncio
