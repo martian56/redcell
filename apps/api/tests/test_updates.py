@@ -138,6 +138,22 @@ def test_migrations_between(monkeypatch):
     assert asyncio.run(rel.migrations_between("dev", "v0.20.0"))["known"] is False
 
 
+def test_migrations_unknown_when_compare_is_unreadable(monkeypatch):
+    class Broken(FakeResponse):
+        def json(self):
+            raise ValueError("bad json")
+
+    _serve(monkeypatch, [Broken(200)])
+    assert asyncio.run(rel.migrations_between("0.19.2", "v0.20.0"))["known"] is False
+
+
+def test_manual_command_quotes_the_compose_dir(monkeypatch):
+    monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/red cell")
+    assert updater.manual_command().startswith("cd '/srv/red cell'\n")
+    monkeypatch.delenv("REDCELL_COMPOSE_DIR")
+    assert updater.manual_command().startswith("cd ~/redcell\n")
+
+
 def test_build_steps_from_marks():
     steps = updater.build_steps([("t1", "pull", "start"), ("t2", "pull", "ok"), ("t3", "migrate", "start")])
     assert [(s["key"], s["state"]) for s in steps] == [("pull", "done"), ("migrate", "active"), ("restart", "pending")]
@@ -265,8 +281,10 @@ def test_reconcile_in_progress_stays_running():
 
 
 def test_kali_version_detection(monkeypatch):
-    assert kali_mod.split_image("ghcr.io/martian56/redcell-kali:1.3.0") == ("ghcr.io/martian56/redcell-kali", "1.3.0")
-    assert kali_mod.split_image("localhost:5000/kali") == ("localhost:5000/kali", None)
+    assert kali_mod.split_image("ghcr.io/martian56/redcell-kali:1.3.0") == ("ghcr.io/martian56/redcell-kali", "1.3.0", None)
+    assert kali_mod.split_image("localhost:5000/kali") == ("localhost:5000/kali", None, None)
+    assert kali_mod.split_image("ghcr.io/x/kali@sha256:ab") == ("ghcr.io/x/kali", None, "sha256:ab")
+    assert kali_mod.split_image("ghcr.io/x/kali:1.3.0@sha256:ab") == ("ghcr.io/x/kali", "1.3.0", "sha256:ab")
     repo = "ghcr.io/martian56/redcell-kali"
     assert kali_mod.version_from_inspect(repo, {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.3.0"}}}) == "1.3.0"
     assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0", f"{repo}:1.3.0"]}) == "1.3.0"
@@ -292,6 +310,13 @@ def test_kali_version_detection(monkeypatch):
 
     pinned = asyncio.run(kali_mod.kali_status(f"{repo}:1.1.0", None))
     assert pinned["differs"] is True and pinned["pull_command"] is None and "Settings" in pinned["detail"]
+
+    async def inspect_digest(image):
+        return {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.2.0"}}}
+
+    monkeypatch.setattr(kali_mod, "inspect_image", inspect_digest)
+    by_digest = asyncio.run(kali_mod.kali_status(f"{repo}@sha256:ab", None))
+    assert by_digest["in_use"] == "1.2.0" and by_digest["pull_command"] is None and "sha256:ab" in by_digest["detail"]
 
 
 def test_expected_kali_version_reads_repo_file(monkeypatch):

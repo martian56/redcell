@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 from pathlib import Path
 
 from redcell_core.repositories import system_updates as repo
@@ -65,7 +66,7 @@ def availability(current: str, docker_reachable: bool) -> tuple[bool, str]:
 
 
 def manual_command() -> str:
-    where = compose_dir() or "~/redcell"
+    where = shlex.quote(compose_dir()) if compose_dir() else "~/redcell"
     return f"cd {where}\ngit pull\ndocker compose pull\ndocker compose up -d"
 
 
@@ -76,6 +77,7 @@ async def _exec(*cmd: str, timeout: float = 60.0) -> tuple[int, str]:
         out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except TimeoutError:
         proc.kill()
+        await proc.wait()
         return 124, "timed out"
     return proc.returncode or 0, (out or b"").decode(errors="replace")
 
