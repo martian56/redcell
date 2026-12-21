@@ -100,6 +100,7 @@ class Session(Camel):
     findings_count: int = 0
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
+    waiting_run_id: str | None = None
 
 
 class UpdateSessionInput(Camel):
@@ -148,6 +149,12 @@ class PlanTask(Camel):
     note: str = ""
 
 
+class OperatorWait(Camel):
+    message_id: str | None = None
+    asked_at: str | None = None
+    question: str = ""
+
+
 class Run(Camel):
     id: str
     session_id: str
@@ -167,6 +174,7 @@ class Run(Camel):
     plan: list[PlanTask] = []
     finding_count: int = 0
     message_count: int = 0
+    waiting_for_operator: OperatorWait | None = None
 
     @field_validator("plan", mode="before")
     @classmethod

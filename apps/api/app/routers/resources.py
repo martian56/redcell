@@ -65,6 +65,7 @@ from redcell_core.schemas import (
     LootItem,
     MergeFindingsInput,
     OpenShellInput,
+    OperatorWait,
     PlanTask,
     ProxyEntry,
     RecentRun,
@@ -90,12 +91,19 @@ router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 
 
 # ---- mappers ----
+_WAITING_STATUSES = frozenset({"running", "paused", "queued"})
+
+
 async def _session_schema(s: AsyncSession, row) -> Session:
     sch = Session.model_validate(row)
     sch.findings_count = await sessions_repo.findings_count(s, row.id)
     sch.severity_counts = await sessions_repo.severity_counts(s, row.id)
     attached = await session_servers_repo.list_for_session(s, row.id)
     sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
+    if row.active_run_id and await steer.get_awaiting(row.active_run_id) is not None:
+        run = await runs_repo.get(s, row.active_run_id)
+        if run is not None and run.status in _WAITING_STATUSES:
+            sch.waiting_run_id = run.id
     return sch
 
 
@@ -122,11 +130,14 @@ async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
     ids = [r.id for r in rows]
     finding_counts = await findings_repo.counts_by_run(s, ids)
     message_counts = await chat_repo.counts_by_run(s, ids)
+    waits = await steer.awaiting_many([r.id for r in rows if r.status in _WAITING_STATUSES])
     out = []
     for r in rows:
         sch = Run.model_validate(r)
         sch.finding_count = finding_counts.get(r.id, 0)
         sch.message_count = message_counts.get(r.id, 0)
+        wait = waits.get(r.id)
+        sch.waiting_for_operator = OperatorWait(**wait) if wait else None
         out.append(sch)
     return out
 
@@ -387,6 +398,7 @@ async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     await runs_repo.set_status(s, rid, "stopped")
     schema = Run.model_validate(run)
     await s.commit()
+    await steer.set_awaiting(rid, False)
     await bus.publish_json(control_channel(rid), {"action": "stop"})
     return schema
 
@@ -774,6 +786,7 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
     })
 
     if awaiting:
+        await steer.set_awaiting(rid, False)
         return schema
     background.spawn(_answer_chat(rid, body.text, attachments=att_dicts,
                                   priority=body.priority, playbooks=playbooks, queued=queued,
