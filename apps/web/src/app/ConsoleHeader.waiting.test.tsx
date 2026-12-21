@@ -20,7 +20,13 @@ const h = vi.hoisted(() => {
       { ...base, id: 'run-1', name: 'Full assessment', status: 'completed', startedAt: '2026-12-01T09:00:00Z' },
     ] as Run[];
   const ctl = () => ({ mutate: vi.fn(), isPending: false });
-  return { state, make, controls: { pause: ctl(), resume: ctl(), stop: ctl() }, mobile: { on: false } };
+  return {
+    state,
+    make,
+    controls: { pause: ctl(), resume: ctl(), stop: ctl() },
+    mobile: { on: false },
+    openPanel: vi.fn(() => true),
+  };
 });
 
 vi.mock('@/features/hooks', () => ({
@@ -42,6 +48,10 @@ vi.mock('./RunSwitcher', () => ({
 }));
 vi.mock('./NewRunDialog', () => ({ NewRunDialog: () => null }));
 vi.mock('@/lib/useIsMobile', () => ({ useIsMobile: () => h.mobile.on }));
+vi.mock('@/lib/popout', async (orig) => ({
+  ...(await orig<typeof import('@/lib/popout')>()),
+  openPanelWindow: h.openPanel,
+}));
 
 import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
@@ -98,6 +108,19 @@ describe('ConsoleHeader waiting for the operator', () => {
     fireEvent.click(screen.getByRole('button', { name: /waiting for your answer/i }));
     expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-1?run=run-2&tab=chat');
     expect(useUI.getState().questionFocus).toMatchObject({ messageId: 'msg-q' });
+  });
+
+  it('sends the question to the Chat window when Chat is popped out', () => {
+    h.state.runs = h.make(true);
+    useWorkspace.setState({ popped: { chat: { sessionId: 'ses-1' } } as never });
+    try {
+      renderHeader();
+      fireEvent.click(screen.getByRole('button', { name: /waiting for your answer/i }));
+      expect(h.openPanel).toHaveBeenCalledWith('ses-1', 'chat', 'run-2', undefined, 'msg-q');
+      expect(useUI.getState().questionFocus).toBeNull();
+    } finally {
+      useWorkspace.setState({ popped: {} });
+    }
   });
 
   it('keeps the viewed run status and adds the waiting status when the live run is another run', () => {

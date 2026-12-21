@@ -22,8 +22,11 @@ export function useJumpToQuestion() {
       } else {
         if (fromLink) writeUrlParams(location, navigate, extra, 'replace');
         const ws = useWorkspace.getState();
-        if (ws.popped.chat && sessionId) openPanelWindow(sessionId, 'chat', runId ?? null);
-        else ws.revealPanel('chat');
+        if (ws.popped.chat && sessionId) {
+          openPanelWindow(sessionId, 'chat', runId ?? null, undefined, messageId);
+          return;
+        }
+        ws.revealPanel('chat');
       }
       if (messageId) focusQuestion(messageId);
     },

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useWorkspace, usedPanels } from '@/store/workspace';
 import { useToasts } from '@/components/ui/toast';
+import { useUI } from '@/store/ui';
 import { createElement, type ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -119,6 +120,31 @@ describe('openPanelWindow', () => {
     expect(w.location.replace).not.toHaveBeenCalled();
     expect(w.focus).toHaveBeenCalled();
     expect(asked).toEqual([{ type: 'focus', panel: 'terminals' }]);
+  });
+
+  it('hands the asked question to a popped out Chat window', () => {
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    const w = fakeWindow('/sessions/ses-1/panel/chat');
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    const chat = startPanelAnnouncer(SID, 'chat', deps);
+    useUI.setState({ questionFocus: null });
+    openPanelWindow(SID, 'chat', 'run-1', deps, 'msg-q');
+    expect(focus).toHaveBeenCalled();
+    expect(useUI.getState().questionFocus).toMatchObject({ messageId: 'msg-q' });
+    expect(parsePopoutMessage({ type: 'focus', panel: 'chat', messageId: 'msg-q' })).toEqual({
+      type: 'focus',
+      panel: 'chat',
+      messageId: 'msg-q',
+    });
+    chat.stop();
+    useUI.setState({ questionFocus: null });
+  });
+
+  it('opens a new Chat window at the asked question', () => {
+    const w = fakeWindow();
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    openPanelWindow(SID, 'chat', 'run-1', deps, 'msg-q');
+    expect(w.location.replace).toHaveBeenCalledWith('/sessions/ses-1/panel/chat?run=run-1&ask=msg-q');
   });
 
   it('loads the panel when the named window shows something else', () => {
