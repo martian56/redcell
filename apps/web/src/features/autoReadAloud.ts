@@ -58,8 +58,12 @@ export function useAutoReadAloud() {
       if (!availableRef.current) return;
       player.enqueue({ id: m.id, auto: true, load: () => api.chat.speech(m.id) });
     });
+    const unwatch = useReadAloud.subscribe((now, before) => {
+      if (now.cancelled !== before.cancelled) held.current = [];
+    });
     return () => {
       held.current = [];
+      unwatch();
       unsub();
     };
   }, [api, chatRunId, listening]);

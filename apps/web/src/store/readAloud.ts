@@ -25,6 +25,7 @@ interface ReadAloudState {
   autoRead: boolean;
   current: { id: string; status: ReadAloudStatus } | null;
   queue: SpeechItem[];
+  cancelled: number;
   blocked: SpeechItem | null;
   setSpeed: (speed: number) => void;
   setAutoRead: (on: boolean) => void;
@@ -162,6 +163,7 @@ export const useReadAloud = create<ReadAloudState>()(
         autoRead: false,
         current: null,
         queue: [],
+        cancelled: 0,
         blocked: null,
         setSpeed: (speed) => {
           const s = clampSpeed(speed);
@@ -225,7 +227,7 @@ export const useReadAloud = create<ReadAloudState>()(
         stop: () => {
           token++;
           release();
-          set({ current: null, queue: [], blocked: null });
+          set((s) => ({ current: null, queue: [], blocked: null, cancelled: s.cancelled + 1 }));
         },
       };
     },

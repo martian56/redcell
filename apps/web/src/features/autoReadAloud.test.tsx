@@ -107,6 +107,18 @@ describe('useAutoReadAloud', () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it('forgets held replies when reading is stopped, but keeps later ones', () => {
+    h.helpersPending = true;
+    const { rerender } = renderHook(() => useAutoReadAloud());
+    emit(msg('m1', 'assistant'));
+    act(() => useReadAloud.setState((st) => ({ cancelled: st.cancelled + 1 })));
+    emit(msg('m2', 'assistant'));
+    h.helpersPending = false;
+    rerender();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0]![0]).toMatchObject({ id: 'm2' });
+  });
+
   it('forgets held replies when the operator sends a message', () => {
     h.helpersPending = true;
     const { rerender } = renderHook(() => useAutoReadAloud());

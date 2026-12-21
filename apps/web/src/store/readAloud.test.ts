@@ -92,6 +92,13 @@ describe('read aloud player', () => {
     expect(state().current).toBeNull();
   });
 
+  it('counts each stop so held replies elsewhere can be dropped too', () => {
+    const before = state().cancelled;
+    state().stop();
+    state().stop();
+    expect(state().cancelled).toBe(before + 2);
+  });
+
   it('stop cancels the current message and the queue', async () => {
     state().enqueue(item('a', true));
     state().enqueue(item('b', true));
