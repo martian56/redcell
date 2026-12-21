@@ -13,11 +13,14 @@ interface UIState {
   revealRun: (runId: string) => void;
   questionFocus: { messageId: string; n: number } | null;
   focusQuestion: (messageId: string) => void;
+  questionHandled: (n: number) => void;
   selection: Selection;
   select: (s: Selection) => void;
   autoOpenPanels: boolean;
   setAutoOpenPanels: (on: boolean) => void;
 }
+
+let focusSeq = 0;
 
 export const useUI = create<UIState>()(
   persist(
@@ -30,7 +33,8 @@ export const useUI = create<UIState>()(
       revealRun: (runId) => set((s) => ({ runReveal: { runId, n: (s.runReveal?.n ?? 0) + 1 } })),
       questionFocus: null,
       focusQuestion: (messageId) =>
-        set((s) => ({ questionFocus: { messageId, n: (s.questionFocus?.n ?? 0) + 1 } })),
+        set(() => ({ questionFocus: { messageId, n: ++focusSeq } })),
+      questionHandled: (n) => set((s) => (s.questionFocus?.n === n ? { questionFocus: null } : {})),
       selection: null,
       select: (selection) => set({ selection }),
       autoOpenPanels: true,

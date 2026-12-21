@@ -367,6 +367,7 @@ export function ChatPanel() {
   const events = useRunEvents(chatRunId, 12);
   const runReveal = useUI((s) => s.runReveal);
   const questionFocus = useUI((s) => s.questionFocus);
+  const questionHandled = useUI((s) => s.questionHandled);
   const { data: chatRun } = useRun(otherLive ? chatRunId : null);
   const waitingOn = (otherLive ? chatRun : run)?.waitingForOperator?.messageId ?? null;
   const { data: findings } = useFindings(sessionId);
@@ -422,7 +423,7 @@ export function ChatPanel() {
   const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;
   useEffect(() => {
     const key = `${runId}:${revealN}`;
-    if (!runId || !loaded || !runs || placedFor.current === key) return;
+    if (questionFocus || !runId || !loaded || !runs || placedFor.current === key) return;
     const el = scroller.current;
     if (!el || !scrollerEl) return;
     if (runId === newestRunId(runs)) {
@@ -439,22 +440,24 @@ export function ChatPanel() {
     setAtBottom(false);
     const top = divider.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
-  }, [runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
+  }, [questionFocus, runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
 
   const focusedFor = useRef(0);
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
-    if (!questionFocus || focusedFor.current === questionFocus.n || !scrollerEl) return;
+    if (!questionFocus || focusedFor.current === questionFocus.n || !loaded || !scrollerEl) return;
     const target = scrollerEl.querySelector<HTMLElement>(
       `[data-msg-id="${CSS.escape(questionFocus.messageId)}"]`,
     );
-    if (!target) return;
     focusedFor.current = questionFocus.n;
+    questionHandled(questionFocus.n);
+    if (!target) return;
+    placedFor.current = `${runId}:${revealN}`;
     stick.current = false;
     setAtBottom(false);
     target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     setFlash(questionFocus.messageId);
-  }, [questionFocus, scrollerEl, messages.length]);
+  }, [questionFocus, questionHandled, loaded, scrollerEl, runId, revealN, messages.length]);
   useEffect(() => {
     if (!flash) return;
     const t = setTimeout(() => setFlash(null), 2400);

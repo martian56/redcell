@@ -10,6 +10,8 @@ const h = vi.hoisted(() => {
     activeRunId: 'run-2' as string | null,
     activeSessionId: 'ses-1',
     runReveal: null as { runId: string; n: number } | null,
+    questionFocus: null as { messageId: string; n: number } | null,
+    questionHandled: vi.fn(),
   };
   const runs: Run[] = [
     {
@@ -697,9 +699,16 @@ describe('viewing an earlier run while another run is live', () => {
 });
 
 describe('jumping to a waiting question', () => {
-  const ui = h.ui as typeof h.ui & { questionFocus?: { messageId: string; n: number } | null };
+  const ui = h.ui;
+  let origScrollTo = Element.prototype.scrollTo;
+
+  beforeEach(() => {
+    origScrollTo = Element.prototype.scrollTo;
+  });
 
   afterEach(() => {
+    Element.prototype.scrollTo = origScrollTo;
+    ui.questionHandled.mockClear();
     ui.questionFocus = null;
     ui.activeRunId = 'run-2';
     delete h.runs[0]!.waitingForOperator;
@@ -717,6 +726,31 @@ describe('jumping to a waiting question', () => {
     const row = document.querySelector('[data-msg-id="m2"]');
     expect(scrollIntoView.mock.instances[0]).toBe(row);
     expect(row?.querySelector('.q-flash')).not.toBeNull();
+    expect(ui.questionHandled).toHaveBeenCalledWith(1);
+  });
+
+  it('keeps the question in view instead of placing an older selected run', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const scrollTo = vi.fn();
+    Element.prototype.scrollTo = scrollTo as unknown as typeof Element.prototype.scrollTo;
+    ui.activeRunId = 'run-1';
+    ui.questionFocus = { messageId: 'm3', n: 2 };
+    renderPanel();
+    await screen.findByText('Retest which finding?');
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.instances[0]).toBe(document.querySelector('[data-msg-id="m3"]'));
+    expect(scrollTo.mock.calls.filter((c) => c[0]?.behavior === 'auto')).toEqual([]);
+  });
+
+  it('drops a request for a message the chat does not have', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    ui.questionFocus = { messageId: 'gone', n: 3 };
+    renderPanel();
+    await screen.findByText('Which scope first?');
+    await waitFor(() => expect(ui.questionHandled).toHaveBeenCalledWith(3));
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('marks a question without options as needing an answer while the run waits on it', async () => {
