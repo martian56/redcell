@@ -15,7 +15,7 @@ from redcell_core.repositories import system_updates as updates_repo
 from redcell_core.repositories.runs import LIVE_STATUSES
 from redcell_core.schemas import Camel
 from redcell_core.security import User, current_user
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import kali as kali_mod
@@ -27,6 +27,7 @@ router = APIRouter(tags=["system"], dependencies=[Depends(current_user)])
 
 LOW_DISK_GB = 5.0
 UPDATE_KIND = "update_available"
+NOTIFY_LOCK = 0x52435550
 
 
 class VersionInfo(Camel):
@@ -154,10 +155,14 @@ async def _notify_new_release(s: AsyncSession, current: str, cache: rel.ReleaseC
     try:
         if await notifications_repo.exists(s, kind=UPDATE_KIND, title=title):
             return
+        await s.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": NOTIFY_LOCK})
+        if await notifications_repo.exists(s, kind=UPDATE_KIND, title=title):
+            return
         await notifications_repo.notify(
             s, kind=UPDATE_KIND, title=title,
             body=f"You are on {current}. Read what changed and update from the Updates page.",
             link="updates")
+        await s.commit()
     except Exception:
         get_logger("system").debug("release notification failed", exc_info=True)
 
