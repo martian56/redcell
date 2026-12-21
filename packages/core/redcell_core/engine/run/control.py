@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 
 from ... import steer
@@ -36,13 +37,19 @@ class ControlMixin:
             msg = await chat_repo.create(s, self.run_id, "assistant", question, options)
             payload = {"id": msg.id, "runId": self.run_id, "role": "assistant",
                        "text": question, "options": options, "ts": msg.ts}
-        await steer.set_awaiting(self.run_id, True, message_id=msg.id, asked_at=msg.ts, question=question)
+        ready = asyncio.Event()
+        answer = asyncio.ensure_future(self._await_answer(600, ready))
         try:
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(ready.wait(), timeout=10)
+            await steer.set_awaiting(self.run_id, True, message_id=msg.id, asked_at=msg.ts, question=question)
             await self.bus.publish_json(chat_channel(self.run_id), payload)
             self._last_chat_text = question
             await self._notify_question(question, msg.id)
-            return await self._await_operator(timeout=600)
+            return await self._answer_or_stop(answer)
         finally:
+            if not answer.done():
+                answer.cancel()
             await steer.set_awaiting(self.run_id, False)
 
     async def _notify_question(self, question: str, message_id: str) -> None:
@@ -68,7 +75,9 @@ class ControlMixin:
             await asyncio.sleep(0.5)
 
     async def _await_operator(self, timeout: float) -> str | None:
-        answer = asyncio.ensure_future(self._await_answer(timeout))
+        return await self._answer_or_stop(asyncio.ensure_future(self._await_answer(timeout)))
+
+    async def _answer_or_stop(self, answer: asyncio.Future) -> str | None:
         stopped = asyncio.ensure_future(self._stop_seen())
         try:
             done, _ = await asyncio.wait({answer, stopped}, return_when=asyncio.FIRST_COMPLETED)
@@ -78,9 +87,18 @@ class ControlMixin:
                     task.cancel()
         return answer.result() if answer in done else None
 
-    async def _await_answer(self, timeout: float) -> str | None:
+    def _subscribe_ready(self, channel: str, ready: asyncio.Event | None):
+        if ready is None:
+            return self.bus.subscribe(channel)
+        try:
+            return self.bus.subscribe(channel, ready=ready)
+        except TypeError:
+            ready.set()
+            return self.bus.subscribe(channel)
+
+    async def _await_answer(self, timeout: float, ready: asyncio.Event | None = None) -> str | None:
         async def wait() -> str | None:
-            async for payload in self.bus.subscribe(chat_channel(self.run_id)):
+            async for payload in self._subscribe_ready(chat_channel(self.run_id), ready):
                 try:
                     data = json.loads(payload)
                 except Exception:

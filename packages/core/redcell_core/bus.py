@@ -119,9 +119,11 @@ class _MemoryBackend:
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
-    async def subscribe(self, channel: str) -> AsyncIterator[str]:
+    async def subscribe(self, channel: str, ready: asyncio.Event | None = None) -> AsyncIterator[str]:
         q: asyncio.Queue[str] = asyncio.Queue()
         self._subs[channel].add(q)
+        if ready is not None:
+            ready.set()
         try:
             while True:
                 yield await q.get()
@@ -243,10 +245,12 @@ class Bus:
             return mem._shellbufs.get(shell_id, "")
         return ""
 
-    async def subscribe(self, channel: str) -> AsyncIterator[str]:
+    async def subscribe(self, channel: str, ready: asyncio.Event | None = None) -> AsyncIterator[str]:
         if self._redis is not None:
             pubsub = self._redis.pubsub()
             await pubsub.subscribe(channel)
+            if ready is not None:
+                ready.set()
             try:
                 async for msg in pubsub.listen():
                     if msg is not None and msg.get("type") == "message":
@@ -257,7 +261,7 @@ class Bus:
                 finally:
                     await pubsub.aclose()
         elif self._memory is not None:
-            async for msg in self._memory.subscribe(channel):
+            async for msg in self._memory.subscribe(channel, ready):
                 yield msg
         else:
             raise RuntimeError("bus not connected")

@@ -139,3 +139,19 @@ async def test_awaiting_many_reads_only_waiting_runs():
         assert got["run-wait-a"]["messageId"] == "msg-a"
     finally:
         await steer.set_awaiting("run-wait-a", False)
+
+
+async def test_an_answer_sent_while_the_question_is_announced_is_not_lost():
+    from redcell_core.bus import Bus, _MemoryBackend, chat_channel
+
+    bus = Bus("redis://unused")
+    bus._memory = _MemoryBackend()
+    r = await _runner(bus)
+
+    async def answer_during_notify(question, message_id):
+        await bus.publish_json(chat_channel(r.run_id), {"role": "operator", "text": "Allow"})
+
+    r._notify_question = answer_during_notify
+    reply = await asyncio.wait_for(r._ask_operator("Raise to full?", ["Allow", "Keep the current mode"]), 3)
+    assert reply == "Allow"
+    assert await steer.get_awaiting(r.run_id) is None
