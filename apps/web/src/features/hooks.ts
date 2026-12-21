@@ -5,7 +5,7 @@ import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, FindingStatus,
 
 export function useSessions() {
   const api = useApi();
-  return useQuery({ queryKey: ['sessions'], queryFn: () => api.sessions.list() });
+  return useQuery({ queryKey: ['sessions'], queryFn: () => api.sessions.list(), refetchInterval: 10_000 });
 }
 
 export function useMe() {

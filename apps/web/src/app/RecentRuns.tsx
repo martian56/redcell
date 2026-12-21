@@ -28,20 +28,22 @@ export function RecentRuns({ consoleSessionId }: { consoleSessionId: string | nu
       <div className="sec-h">Recent runs</div>
       {runs.slice(0, RECENT_RUNS_LIMIT).map((run) => {
         const current = consoleSessionId === run.sessionId && shownRunId === run.id;
+        const wait = run.waitingForOperator ?? null;
         return (
           <button
             key={run.id}
             type="button"
-            className={`run ${DOT_CLASS[run.status] ?? 'stopped'}${current ? ' on' : ''}`}
+            className={`run ${DOT_CLASS[run.status] ?? 'stopped'}${wait ? ' waiting' : ''}${current ? ' on' : ''}`}
             aria-current={current ? 'page' : undefined}
-            aria-label={`${run.name}, ${run.sessionName}, ${runStatusWord(run.status)}`}
-            data-tip={`${run.name} in ${run.sessionName}`}
-            onClick={() => openRun(run.sessionId, run.id)}
+            aria-label={`${run.name}, ${run.sessionName}, ${wait ? 'Waiting for you' : runStatusWord(run.status)}`}
+            data-tip={wait ? `${run.name} is waiting for your answer` : `${run.name} in ${run.sessionName}`}
+            onClick={() => openRun(run.sessionId, run.id, wait?.messageId)}
           >
             <span className="d" />
             <span className="rt">
               {run.name} <span style={{ color: 'var(--tx-4)' }}>{run.sessionName}</span>
             </span>
+            {wait ? <span className="rw">Waiting</span> : null}
           </button>
         );
       })}
