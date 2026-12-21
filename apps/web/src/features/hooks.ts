@@ -913,6 +913,7 @@ export function useCheckReleases() {
       qc.setQueryData(['system', 'releases'], data);
       void qc.invalidateQueries({ queryKey: ['system', 'version'] });
       void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'kali'] });
       void qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -928,7 +929,8 @@ export function useUpdateStatus(follow: boolean) {
   return useQuery({
     queryKey: ['system', 'update', 'status'],
     queryFn: () => api.system.updateStatus(),
-    refetchInterval: (q) => (follow || q.state.data?.update?.status === 'running' ? 2_000 : false),
+    refetchInterval: (q) =>
+      follow || q.state.data?.update?.status === 'running' ? 2_000 : q.state.status === 'error' ? 5_000 : false,
     retry: false,
   });
 }
