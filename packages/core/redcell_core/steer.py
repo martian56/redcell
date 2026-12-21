@@ -79,6 +79,25 @@ async def is_awaiting(run_id: str) -> bool:
         return False
 
 
+_CLEAR_IF_SAME = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
+
+
+async def awaiting_token(run_id: str) -> str | None:
+    try:
+        return await _r.get(_awaiting_key(run_id))
+    except Exception:
+        return None
+
+
+async def clear_awaiting_if(run_id: str, token: str | None) -> None:
+    if token is None:
+        return
+    try:
+        await _r.eval(_CLEAR_IF_SAME, 1, _awaiting_key(run_id), token)
+    except Exception:
+        pass
+
+
 def _parse_awaiting(raw: str | None) -> dict | None:
     if not raw:
         return None

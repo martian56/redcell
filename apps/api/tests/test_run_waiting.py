@@ -109,3 +109,45 @@ def test_a_finished_run_is_never_reported_as_waiting():
             assert c.get(f"/api/v1/runs/{rid}").json()["waitingForOperator"] is None
         finally:
             c.portal.call(steer.set_awaiting, rid, False)
+
+
+def test_a_waiting_run_that_is_not_the_active_run_still_marks_the_session():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        c.portal.call(_fresh_redis)
+        assert c.post("/api/v1/auth/login",
+                      json={"username": "admin", "password": "admin"}).status_code == 200
+        sid = _session(c, "Waiting D")
+        active = c.portal.call(_new_run, sid, "completed")
+        reopened = c.portal.call(_new_run, sid, "running")
+        c.portal.call(_set_active, sid, active)
+        mid = c.portal.call(_ask, reopened)
+        try:
+            body = c.get(f"/api/v1/sessions/{sid}").json()
+            assert body["waitingRunId"] == reopened
+            assert body["waitingForOperator"]["messageId"] == mid
+        finally:
+            c.portal.call(steer.set_awaiting, reopened, False)
+
+
+async def _ask_again(rid: str) -> None:
+    await steer.set_awaiting(rid, True, message_id="msg-next", asked_at="2099-01-01T00:01:00+00:00",
+                             question="And the next one?")
+
+
+def test_answering_keeps_a_newer_question_that_was_asked_meanwhile():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        c.portal.call(_fresh_redis)
+        assert c.post("/api/v1/auth/login",
+                      json={"username": "admin", "password": "admin"}).status_code == 200
+        sid = _session(c, "Waiting E")
+        rid = c.portal.call(_new_run, sid, "running")
+        c.portal.call(_ask, rid)
+        token = c.portal.call(steer.awaiting_token, rid)
+        c.portal.call(_ask_again, rid)
+        c.portal.call(steer.clear_awaiting_if, rid, token)
+        try:
+            assert c.get(f"/api/v1/runs/{rid}").json()["waitingForOperator"]["messageId"] == "msg-next"
+        finally:
+            c.portal.call(steer.set_awaiting, rid, False)
