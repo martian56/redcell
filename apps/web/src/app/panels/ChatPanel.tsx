@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
+import { readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
   useFindings,
   useHelpers,
@@ -378,7 +379,17 @@ export function ChatPanel() {
   const { start: startRun, pending: starting } = useStartRun(sessionId);
   const addAssessment = useAssessmentUpload(sessionId ?? '');
   const planning = session?.status === 'planning' && run?.kind === 'planning';
-  const [text, setText] = useState('');
+  const draftKey = sessionId ?? runId ?? '';
+  const [text, setText] = useState(() => readDraft(draftKey));
+  const draftKeyRef = useRef(draftKey);
+  useEffect(() => {
+    if (draftKeyRef.current !== draftKey) {
+      draftKeyRef.current = draftKey;
+      setText(readDraft(draftKey));
+      return;
+    }
+    useChatDrafts.getState().setDraft(draftKey, text);
+  }, [draftKey, text]);
   const [caret, setCaret] = useState(0);
   const [playbooks, setPlaybooks] = useState<string[]>([]);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);

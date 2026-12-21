@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
@@ -416,6 +416,26 @@ function key(box: HTMLTextAreaElement, k: string) {
 function optionNames() {
   return screen.queryAllByRole('option').map((o) => o.querySelector('span')?.textContent ?? '');
 }
+
+describe('draft', () => {
+  it('keeps unsent text when the chat panel remounts', async () => {
+    const box = await composer();
+    type(box, 'half written note');
+    cleanup();
+    const again = await composer();
+    expect(again.value).toBe('half written note');
+  });
+
+  it('clears the saved draft once the message is sent', async () => {
+    const box = await composer();
+    type(box, 'send me');
+    key(box, 'Enter');
+    await waitFor(() => expect(h.send).toHaveBeenCalled());
+    cleanup();
+    const again = await composer();
+    expect(again.value).toBe('');
+  });
+});
 
 describe('slash menu', () => {
   it('opens on a slash with commands and playbooks for the session kind', async () => {
