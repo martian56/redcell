@@ -1,4 +1,12 @@
 @import 'tailwindcss';
+@custom-variant phone (&:where(.rc-phone *));
+@custom-variant phone-short {
+  @media (orientation: landscape) and (max-height: 500px) {
+    &:where(.rc-phone *) {
+      @slot;
+    }
+  }
+}
 
 :root {
   --bg: #ffffff;

@@ -5,6 +5,7 @@ import { queryClient } from '@/lib/query';
 import { ApiProvider } from '@/lib/api';
 import { App } from '@/App';
 import { applyStoredTheme } from '@/lib/theme';
+import { watchPhoneClass } from '@/lib/useIsMobile';
 import { registerSW } from 'virtual:pwa-register';
 import '@/styles/tokens.css';
 import 'react-mosaic-component/react-mosaic-component.css';
@@ -14,6 +15,7 @@ import '@/styles/design.css';
 import '@/styles/mobile.css';
 
 applyStoredTheme();
+watchPhoneClass();
 
 const updateSW = registerSW({
   immediate: true,

@@ -95,7 +95,7 @@ function Row({
   after?: ReactNode;
 }) {
   return (
-    <div className="grid grid-cols-[132px_minmax(0,1fr)] items-start gap-3 py-1.5 max-md:grid-cols-1 max-md:gap-1">
+    <div className="grid grid-cols-[132px_minmax(0,1fr)] items-start gap-3 py-1.5 phone:grid-cols-1 phone:gap-1">
       <span className={cn('pt-[3px] text-[12px]', changed ? 'text-accent' : 'text-faint')}>
         {label}
         {changed ? <span className="sr-only"> (changed)</span> : null}
