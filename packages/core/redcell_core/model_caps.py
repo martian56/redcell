@@ -169,6 +169,9 @@ def reload() -> None:
     _synced.cache_clear()
     _families.cache_clear()
     _synced_specialists.cache_clear()
+    _specialist_index.cache_clear()
+    _specialist_lookup.cache_clear()
+    _caps.cache_clear()
 
 
 def _spec(model: str, kind: str, inp: list[str], out: list[str], tasks: list[str], **price) -> dict:
@@ -274,30 +277,48 @@ def _entry_caps(pid: str, e: dict, source: str) -> ModelCaps:
                      voices=voices, formats=tuple(e.get("formats") or ()))
 
 
-def specialists(provider: str | None = None) -> list[ModelCaps]:
-    out: list[ModelCaps] = []
-    pids = sorted(set(SPECIALISTS) | set(_synced_specialists()))
-    for pid in pids:
-        if provider is not None and pid != provider:
-            continue
+@lru_cache(maxsize=1)
+def _specialist_index() -> dict[str, tuple[ModelCaps, ...]]:
+    out: dict[str, tuple[ModelCaps, ...]] = {}
+    for pid in sorted(set(SPECIALISTS) | set(_synced_specialists())):
         hand = {e["model"]: e for e in SPECIALISTS.get(pid, [])}
+        found: list[ModelCaps] = []
         for mid, e in sorted((_synced_specialists().get(pid) or {}).items()):
             if mid in hand or e.get("kind") not in _SHAPES:
                 continue
             if callable_direct(pid, mid):
-                out.append(_entry_caps(pid, {**e, "model": mid}, "catalog"))
-        out += [_entry_caps(pid, e, "override") for e in hand.values()]
+                found.append(_entry_caps(pid, {**e, "model": mid}, "catalog"))
+        found += [_entry_caps(pid, e, "override") for e in hand.values()]
+        out[pid] = tuple(found)
     return out
 
 
+@lru_cache(maxsize=1)
+def _specialist_lookup() -> dict[tuple[str, str], ModelCaps]:
+    out: dict[tuple[str, str], ModelCaps] = {}
+    for pid, found in _specialist_index().items():
+        for c in found:
+            out.setdefault((pid, c.model), c)
+    return out
+
+
+def specialists(provider: str | None = None) -> list[ModelCaps]:
+    index = _specialist_index()
+    if provider is not None:
+        return list(index.get(provider, ()))
+    return [c for found in index.values() for c in found]
+
+
 def specialist(provider: str, model: str) -> ModelCaps | None:
-    for caps in specialists(provider):
-        if caps.model == model:
-            return caps
-    return None
+    return _specialist_lookup().get((provider, model))
 
 
 def caps(provider: str, model: str) -> ModelCaps:
+    return _caps(provider, model)
+
+
+@lru_cache(maxsize=8192)
+def _caps(provider: str, model: str) -> ModelCaps:
     special = specialist(provider, model)
     if special is not None:
         return special
