@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from ..schemas import LlmSettings
+from .llm import load_litellm
 
 EMBEDDING_MODELS = {
     "openai": "text-embedding-3-small",
@@ -16,7 +17,7 @@ def _embedding_model(cfg: LlmSettings) -> str:
 
 
 async def embed_text(text: str, cfg: LlmSettings) -> list[float] | None:
-    import litellm
+    litellm = await load_litellm()
 
     try:
         model = _embedding_model(cfg)

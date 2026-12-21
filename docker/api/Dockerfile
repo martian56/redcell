@@ -16,6 +16,7 @@ RUN uv sync --frozen --no-install-workspace --group live
 
 COPY packages/core ./packages/core
 COPY apps/api ./apps/api
+COPY docker/kali/VERSION ./docker/kali/VERSION
 RUN uv sync --frozen --group live
 
 ENV PATH="/app/.venv/bin:$PATH"

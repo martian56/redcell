@@ -6,7 +6,7 @@ import { useUI } from '@/store/ui';
 import { useRun, useRuns } from '@/features/hooks';
 import { notifyToast } from '@/components/ui/toast';
 import { browserNotify, requestNotifyPermission } from '@/lib/notify';
-import type { ChatMessage, EventMsg, Notification } from '@redcell/api-client';
+import type { EventMsg, Notification } from '@redcell/api-client';
 import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 
 // Headless: bridges the active run's chat/event streams to in-app toasts and
@@ -41,15 +41,24 @@ export function LiveNotifier() {
   useEffect(() => {
     const onNotif = (n: Notification) => {
       void qc.invalidateQueries({ queryKey: ['notifications'] });
-      const tone = n.kind === 'run_failed' || n.kind === 'report_failed' ? 'critical' : 'success';
-      notifyToast({
-        title: n.title,
-        body: n.body?.slice(0, 160),
-        tone,
-        onClick: () => {
-          if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
-        },
-      });
+      const open = () => {
+        if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
+      };
+      const question = n.kind === 'operator_question';
+      if (question) {
+        void qc.invalidateQueries({ queryKey: ['run'] });
+        void qc.invalidateQueries({ queryKey: ['runs'] });
+        void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+        void qc.invalidateQueries({ queryKey: ['sessions'] });
+        browserNotify('REDCELL: a run is waiting for your answer', {
+          body: n.body?.slice(0, 180),
+          tag: `q-${n.id}`,
+          requireInteraction: true,
+          onClick: open,
+        });
+      }
+      const tone = question || n.kind === 'run_failed' || n.kind === 'report_failed' ? 'critical' : 'success';
+      notifyToast({ title: n.title, body: n.body?.slice(0, 160), tone, onClick: open });
     };
     return api.notifications.subscribe(onNotif);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -57,20 +66,10 @@ export function LiveNotifier() {
 
   useEffect(() => {
     if (!runId) return;
-    const onChat = (m: ChatMessage) => {
-      if (m.role !== 'assistant' || !m.options?.length) return; // only questions
-      notifyToast({
-        title: 'Agent is asking you a question',
-        body: m.text.slice(0, 160),
-        tone: 'critical',
-        onClick: focusSession,
-      });
-      browserNotify('REDCELL: agent needs your input', {
-        body: m.text.slice(0, 180),
-        tag: `q-${runId}`,
-        requireInteraction: true,
-        onClick: focusSession,
-      });
+    const onChat = () => {
+      void qc.invalidateQueries({ queryKey: ['run', runId] });
+      void qc.invalidateQueries({ queryKey: ['runs', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['recent-runs'] });
     };
     const onEvent = (e: EventMsg) => {
       const text = e.text || '';

@@ -13,6 +13,7 @@ export type IconName =
   | 'proxy'
   | 'vpn'
   | 'settings'
+  | 'updates'
   | 'more'
   | 'agents'
   | 'terminals'
@@ -137,6 +138,12 @@ const paths: Record<IconName, ReactNode> = {
     <>
       <path d="M3.5 7.5h9M19.5 7.5h1M3.5 16.5h1M11.5 16.5h9M6 14.5h4v4H6z" />
       <Cell x={14} y={5.5} />
+    </>
+  ),
+  updates: (
+    <>
+      <path d="M19.5 12a7.5 7.5 0 11-2.2-5.3M19.5 3.5v3.7h-3.7" />
+      <Cell x={10} y={10} />
     </>
   ),
   more: (

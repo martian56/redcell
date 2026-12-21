@@ -396,6 +396,10 @@ export function ChatPanel() {
   const { messages, send, loaded } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
   const runReveal = useUI((s) => s.runReveal);
+  const questionFocus = useUI((s) => s.questionFocus);
+  const questionHandled = useUI((s) => s.questionHandled);
+  const { data: chatRun } = useRun(otherLive ? chatRunId : null);
+  const waitingOn = (otherLive ? chatRun : run)?.waitingForOperator?.messageId ?? null;
   const { data: findings } = useFindings(sessionId);
   const { data: loot } = useLoot(sessionId);
   const { data: session } = useSession(sessionId);
@@ -459,7 +463,7 @@ export function ChatPanel() {
   const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;
   useEffect(() => {
     const key = `${runId}:${revealN}`;
-    if (!runId || !loaded || !runs || placedFor.current === key) return;
+    if (questionFocus || !runId || !loaded || !runs || placedFor.current === key) return;
     const el = scroller.current;
     if (!el || !scrollerEl) return;
     if (runId === newestRunId(runs)) {
@@ -476,7 +480,29 @@ export function ChatPanel() {
     setAtBottom(false);
     const top = divider.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop;
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
-  }, [runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
+  }, [questionFocus, runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
+
+  const focusedFor = useRef(0);
+  const [flash, setFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!questionFocus || focusedFor.current === questionFocus.n || !loaded || !scrollerEl) return;
+    const target = scrollerEl.querySelector<HTMLElement>(
+      `[data-msg-id="${CSS.escape(questionFocus.messageId)}"]`,
+    );
+    focusedFor.current = questionFocus.n;
+    questionHandled(questionFocus.n);
+    if (!target) return;
+    placedFor.current = `${runId}:${revealN}`;
+    stick.current = false;
+    setAtBottom(false);
+    target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    setFlash(questionFocus.messageId);
+  }, [questionFocus, questionHandled, loaded, scrollerEl, runId, revealN, messages.length]);
+  useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(null), 2400);
+    return () => clearTimeout(t);
+  }, [flash]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -1061,7 +1087,7 @@ export function ChatPanel() {
                 }
                 const m = row.message;
                 const i = row.index;
-                const isQuestion = m.role === 'assistant' && !!m.options?.length;
+                const isQuestion = m.role === 'assistant' && (!!m.options?.length || m.id === waitingOn);
                 const answered = isQuestion && answeredBefore(i);
                 const inert = m.runId !== chatRunId;
                 const closed = answered || inert;
@@ -1080,7 +1106,7 @@ export function ChatPanel() {
                     )
                   : undefined;
                 return (
-                  <div key={m.id} className="flex flex-col gap-7">
+                  <div key={m.id} className="flex flex-col gap-7" data-msg-id={m.id}>
                     {newRun ? (
                       <RunDivider
                         label={runDividerLabel(runById.get(m.runId), m.ts)}
@@ -1112,7 +1138,13 @@ export function ChatPanel() {
                         )}
                       </div>
                     ) : (
-                    <div className={cn('msg-in group relative flex flex-col', isUser ? 'items-end' : 'items-start')}>
+                    <div
+                      className={cn(
+                        'msg-in group relative flex flex-col',
+                        isUser ? 'items-end' : 'items-start',
+                        flash === m.id && 'q-flash',
+                      )}
+                    >
                       {isPriority || usedPlaybooks.length > 0 || (isQuestion && !closed) ? (
                         <div className="mb-1.5 flex items-center gap-2">
                           {usedPlaybooks.length > 0 ? (

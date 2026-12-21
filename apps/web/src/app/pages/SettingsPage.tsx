@@ -39,6 +39,11 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; desc: string }[] = [
+  {
+    key: 'operatorQuestions',
+    label: 'Run waiting for you',
+    desc: 'When a run asks you a question and waits for the answer.',
+  },
   { key: 'runFinished', label: 'Run finished', desc: 'When a run completes.' },
   { key: 'runFailed', label: 'Run failed or stopped', desc: 'When a run fails or is stopped.' },
   {
@@ -48,6 +53,7 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
   },
   { key: 'reportReady', label: 'Report ready', desc: 'When a report finishes generating.' },
   { key: 'infra', label: 'Infrastructure health', desc: 'When a server goes offline or a proxy goes dead.' },
+  { key: 'updates', label: 'New releases', desc: 'Once for each new REDCELL version.' },
 ];
 
 export function SettingsPage() {
@@ -522,6 +528,7 @@ const FEATURE_LABELS: Record<string, string> = {
   reverse_shell_catch: 'Catch reverse shells',
   network_pivot: 'Network pivoting',
   dynamic_mobile: 'Dynamic mobile (Android)',
+  self_update: 'Update from the console',
 };
 
 function CapabilitiesList() {

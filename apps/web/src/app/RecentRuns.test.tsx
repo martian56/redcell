@@ -87,6 +87,24 @@ describe('RecentRuns', () => {
     expect(rows[0]).toHaveAttribute('data-tip', 'Full web assessment in Acme external');
   });
 
+  it('marks a run waiting for the operator and opens its question', async () => {
+    h.state.runs = [
+      {
+        ...run('run-live', 'Full web assessment', 'ses-a', 'Acme external', 'running'),
+        waitingForOperator: { messageId: 'msg-q', askedAt: '2026-12-01T10:00:00Z', question: 'Raise to full?' },
+      },
+      run('run-done', 'Portal recon', 'ses-b', 'Globex internal', 'completed'),
+    ];
+    renderRuns();
+    const row = await screen.findByRole('button', { name: 'Full web assessment, Acme external, Waiting for you' });
+    expect(row).toHaveClass('run', 'live', 'waiting');
+    expect(row).toHaveTextContent('Waiting');
+    expect(row).toHaveAttribute('data-tip', 'Full web assessment is waiting for your answer');
+    expect(screen.getByRole('button', { name: /^Portal recon/ })).not.toHaveClass('waiting');
+    fireEvent.click(row);
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a?run=run-live&ask=msg-q');
+  });
+
   it('asks the server for the sidebar limit and never shows more', async () => {
     h.state.runs = Array.from({ length: 12 }, (_, i) => run(`run-${i}`, `Run ${i}`, 'ses-a', 'Acme external', 'completed'));
     h.recent.mockImplementation(async () => h.state.runs);

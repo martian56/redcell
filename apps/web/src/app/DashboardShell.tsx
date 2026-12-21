@@ -8,7 +8,6 @@ import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
 import { CommandPalette } from './CommandPalette';
 import { ConsoleHeader } from './ConsoleHeader';
-import { UpdateDialog } from './UpdateDialog';
 import { MobileNav } from './MobileNav';
 import { MobileDrawer } from './MobileDrawer';
 import { NotificationsBell } from './NotificationsBell';
@@ -30,6 +29,7 @@ const TITLES: Record<string, [string, string]> = {
   '/knowledge': ['Knowledge', '· engagement memory'],
   '/playbooks': ['Playbooks', ''],
   '/notifications': ['Notifications', '· activity'],
+  '/updates': ['Updates', '· releases'],
 };
 
 function useOutside<T extends HTMLElement = HTMLElement>(onClose: () => void) {
@@ -63,7 +63,6 @@ export function DashboardShell() {
     }
   });
   const [palette, setPalette] = useState(false);
-  const [updating, setUpdating] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [menu, setMenu] = useState<'user' | null>(null);
   const [, force] = useState(0);
@@ -132,7 +131,7 @@ export function DashboardShell() {
           ) : null}
           {version?.updateAvailable ? (
             <button type="button" className="upd-badge"
-              onClick={() => setUpdating(true)}
+              onClick={() => navigate('/updates')}
               data-tip={`Update available: ${version.latest}`}
             >
               Update
@@ -278,13 +277,12 @@ export function DashboardShell() {
         open={drawer}
         onClose={() => setDrawer(false)}
         version={version}
-        onUpdate={() => setUpdating(true)}
+        onUpdate={() => navigate('/updates')}
         onToggleTheme={flipTheme}
         onSignOut={onSignOut}
       />
 
       {palette ? <CommandPalette open onClose={() => setPalette(false)} /> : null}
-      <UpdateDialog open={updating} onClose={() => setUpdating(false)} target={version?.latest} />
     </div>
   );
 }

@@ -16,17 +16,18 @@ import {
 import { PANEL_LABELS, SWAPPABLE, panelsFor, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { openPanelWindow } from '@/lib/popout';
 import { useUI } from '@/store/ui';
-import { fmtElapsed, fmtTokens } from '@/lib/format';
+import { fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
 import { liveRunOf } from './useConsoleRun';
+import { useJumpToQuestion } from './useJumpToQuestion';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
-import type { Session, VpnTunnelStatus } from '@redcell/api-client';
+import type { OperatorWait, Session, VpnTunnelStatus } from '@redcell/api-client';
 
 const VPN_WORD: Record<VpnTunnelStatus, string> = {
   connecting: 'Connecting',
@@ -157,6 +158,22 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
   );
 }
 
+export function WaitingPill({ wait, onOpen }: { wait: OperatorWait; onOpen: () => void }) {
+  const asked = wait.askedAt ? `Asked ${timeAgo(wait.askedAt)}. ` : '';
+  return (
+    <button
+      type="button"
+      className="pill waiting"
+      data-tip={`${asked}Open the question in Chat`}
+      aria-label="The run is waiting for your answer. Open the question in Chat"
+      onClick={onOpen}
+    >
+      <span className="d" />
+      Waiting for you
+    </button>
+  );
+}
+
 function RunDetails({ summary, rows, model }: { summary: string; rows: [string, string][]; model?: ReactNode }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
@@ -224,15 +241,17 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const { data: liveFresh } = useRun(otherLive?.id ?? null);
   const controlRun = otherLive ? (liveFresh ?? otherLive) : run;
   const controlRunId = controlRun?.id ?? null;
+  const planning = session?.status === 'planning';
   const elapsed = useElapsed(run);
   const controls = useRunControls();
+  const jumpToQuestion = useJumpToQuestion();
+  const wait = controlRun && !planning ? (controlRun.waitingForOperator ?? null) : null;
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
   const popped = useWorkspace((s) => s.popped);
   const addPanelAsTile = useWorkspace((s) => s.addPanelAsTile);
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const { start: startRun, pending: starting } = useStartRun(sessionId);
-  const planning = session?.status === 'planning';
   const reset = useWorkspace((s) => s.reset);
   const [newRun, setNewRun] = useState(false);
   const { data: memories } = useEngagementMemories(sessionId ?? undefined);
@@ -270,12 +289,13 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         )}
       </div>
       <RunSwitcher sessionId={sessionId} currentRunId={runId} />
-      {run && (
+      {run && !(wait && !otherLive) && (
         <span className={`pill ${pillCls}`}>
           <span className="d" />
           {pillTxt}
         </span>
       )}
+      {wait && <WaitingPill wait={wait} onOpen={() => jumpToQuestion(wait.messageId, controlRunId)} />}
       <div className="grow" />
       {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (

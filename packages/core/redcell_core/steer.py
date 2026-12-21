@@ -59,10 +59,13 @@ async def drain_steer(run_id: str) -> list[dict]:
     return out
 
 
-async def set_awaiting(run_id: str, on: bool) -> None:
+async def set_awaiting(run_id: str, on: bool, *, message_id: str | None = None,
+                       asked_at: str | None = None, question: str | None = None) -> None:
     try:
         if on:
-            await _r.set(_awaiting_key(run_id), "1", ex=900)
+            value = json.dumps({"messageId": message_id, "askedAt": asked_at,
+                                "question": (question or "")[:280]})
+            await _r.set(_awaiting_key(run_id), value, ex=900)
         else:
             await _r.delete(_awaiting_key(run_id))
     except Exception:
@@ -74,6 +77,60 @@ async def is_awaiting(run_id: str) -> bool:
         return bool(await _r.get(_awaiting_key(run_id)))
     except Exception:
         return False
+
+
+_CLEAR_IF_SAME = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
+
+
+async def awaiting_token(run_id: str) -> str | None:
+    try:
+        return await _r.get(_awaiting_key(run_id))
+    except Exception:
+        return None
+
+
+async def clear_awaiting_if(run_id: str, token: str | None) -> None:
+    if token is None:
+        return
+    try:
+        await _r.eval(_CLEAR_IF_SAME, 1, _awaiting_key(run_id), token)
+    except Exception:
+        pass
+
+
+def _parse_awaiting(raw: str | None) -> dict | None:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        data = None
+    if not isinstance(data, dict):
+        return {"messageId": None, "askedAt": None, "question": ""}
+    return {"messageId": data.get("messageId"), "askedAt": data.get("askedAt"),
+            "question": data.get("question") or ""}
+
+
+async def get_awaiting(run_id: str) -> dict | None:
+    try:
+        return _parse_awaiting(await _r.get(_awaiting_key(run_id)))
+    except Exception:
+        return None
+
+
+async def awaiting_many(run_ids: list[str]) -> dict[str, dict]:
+    if not run_ids:
+        return {}
+    try:
+        values = await _r.mget([_awaiting_key(rid) for rid in run_ids])
+    except Exception:
+        return {}
+    out: dict[str, dict] = {}
+    for rid, raw in zip(run_ids, values, strict=True):
+        parsed = _parse_awaiting(raw)
+        if parsed is not None:
+            out[rid] = parsed
+    return out
 
 
 def _browser_owner_key(session_id: str) -> str:

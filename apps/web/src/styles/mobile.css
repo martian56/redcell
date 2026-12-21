@@ -41,6 +41,11 @@
   padding: 0 7px;
   font-size: 0;
 }
+:where(.rc-phone) .head .pill.waiting {
+  gap: 6px;
+  padding: 0 9px 0 7px;
+  font-size: 11.5px;
+}
 :where(.rc-phone) .head .btn {
   padding: 0 10px;
 }
@@ -448,4 +453,34 @@
   .mdrawer {
     animation: none;
   }
+}
+
+:where(.rc-phone) .upd-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:where(.rc-phone) .upd-stats-act {
+  grid-column: 1 / -1;
+}
+:where(.rc-phone) .upd-stats-act .btn {
+  width: 100%;
+  justify-content: center;
+}
+:where(.rc-phone) .upd-actions {
+  flex-direction: column;
+  align-items: stretch;
+}
+:where(.rc-phone) .upd-actions .btn {
+  justify-content: center;
+}
+:where(.rc-phone) .upd-rel-b {
+  padding-left: 0;
+}
+:where(.rc-phone) .tbl-cards tbody tr.upd-hist-err {
+  margin-top: -6px;
+}
+:where(.rc-phone) .tbl-cards tbody tr.upd-hist-err td[colspan] {
+  text-align: left;
+}
+:where(.rc-phone) .tbl-cards tbody tr.upd-hist-err .upd-error {
+  margin: 0;
 }

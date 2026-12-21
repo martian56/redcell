@@ -6,6 +6,7 @@ import { useUI } from '@/store/ui';
 import { toast } from '@/components/ui/toast';
 import { errorStatus } from '@/lib/errors';
 import { useUrlState, writeUrlParams } from '@/lib/urlState';
+import { ASK_PARAM } from './useJumpToQuestion';
 
 export const RUN_PARAM = 'run';
 
@@ -33,16 +34,18 @@ export function useOpenRun() {
   const navigate = useNavigate();
   const revealRun = useUI((s) => s.revealRun);
   return useCallback(
-    (sessionId: string, runId: string) => {
+    (sessionId: string, runId: string, ask?: string | null) => {
       const base = sessionPath(sessionId);
+      const askPart: Record<string, string> = ask ? { [ASK_PARAM]: ask } : {};
       if (location.pathname === base || location.pathname.startsWith(`${base}/`)) {
         if (new URLSearchParams(location.search).get(RUN_PARAM) === runId) {
-          revealRun(runId);
+          if (ask) writeUrlParams(location, navigate, askPart, 'replace');
+          else revealRun(runId);
           return;
         }
-        writeUrlParams(location, navigate, { [RUN_PARAM]: runId }, 'push');
+        writeUrlParams(location, navigate, { [RUN_PARAM]: runId, ...askPart }, 'push');
       } else {
-        navigate(runPath(sessionId, runId));
+        navigate(ask ? `${runPath(sessionId, runId)}&${ASK_PARAM}=${encodeURIComponent(ask)}` : runPath(sessionId, runId));
       }
     },
     [location, navigate, revealRun],
