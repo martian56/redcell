@@ -767,7 +767,6 @@ export function ChatPanel() {
     const draftPriority = priority;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
     const ready = fromComposer ? pendingFiles.take() : [];
-    useReadAloud.getState().stop();
     if (fromComposer) {
       setText('');
       setCaret(0);
@@ -794,6 +793,7 @@ export function ChatPanel() {
       }
       pendingFiles.restore(ready);
     });
+    useReadAloud.getState().stop();
     setPriority(false);
   };
 

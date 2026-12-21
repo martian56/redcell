@@ -477,6 +477,22 @@ describe('draft', () => {
 });
 
 describe('read aloud', () => {
+  it('still sends the message when the browser cannot store settings', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      useReadAloud.setState({ current: { id: 'x', status: 'playing' } });
+      const box = await composer();
+      type(box, 'send anyway');
+      key(box, 'Enter');
+      await waitFor(() => expect(h.send).toHaveBeenCalledWith('run-2', 'send anyway', expect.anything()));
+      expect(useReadAloud.getState().current).toBeNull();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   it('stops reading aloud when the operator sends a message', async () => {
     const real = useReadAloud.getState().stop;
     const stop = vi.fn();

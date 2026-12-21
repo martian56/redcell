@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
+import { createJSONStorage, persist } from 'zustand/middleware';
+import { safeStorage } from '@/lib/safeStorage';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 
@@ -230,6 +231,7 @@ export const useReadAloud = create<ReadAloudState>()(
     },
     {
       name: 'redcell.read-aloud',
+      storage: createJSONStorage(() => safeStorage(() => localStorage)),
       partialize: (s) => ({ speed: s.speed, autoRead: s.autoRead }),
       merge: (persisted, current) => {
         const p = (persisted ?? {}) as Partial<ReadAloudState>;

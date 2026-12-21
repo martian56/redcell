@@ -174,6 +174,25 @@ describe('unlocking audio on a tap', () => {
   });
 });
 
+describe('when the browser cannot store settings', () => {
+  it('still stops, plays and changes speed', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      expect(() => state().play(item('m1'))).not.toThrow();
+      await flush();
+      expect(() => state().setSpeed(1.5)).not.toThrow();
+      expect(state().speed).toBe(1.5);
+      expect(() => state().stop()).not.toThrow();
+      expect(state().current).toBeNull();
+      expect(setItem).toHaveBeenCalled();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+});
+
 describe('reading speed', () => {
   it('defaults to normal speed', () => {
     expect(state().speed).toBe(1);
