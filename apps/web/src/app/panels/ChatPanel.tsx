@@ -52,7 +52,7 @@ import {
 } from './chat/Attachments';
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
-import { ReadAloudBar } from './chat/ReadAloudControls';
+import { ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
@@ -230,15 +230,17 @@ function PlusMenu({
   onAssessment,
   onInsert,
   onClose,
+  readAloud,
 }: {
   findings: Finding[];
   loot: LootItem[];
+  readAloud: boolean;
   onUpload: () => void;
   onAssessment: () => void;
   onInsert: (ref: string) => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'root' | 'finding' | 'loot'>('root');
+  const [view, setView] = useState<'root' | 'finding' | 'loot' | 'voice'>('root');
   const [q, setQ] = useState('');
 
   const rows =
@@ -301,6 +303,29 @@ function PlusMenu({
               </span>
               <span className="font-mono text-[10px] text-faint">{loot.length}</span>
             </button>
+            {readAloud ? (
+              <button
+                type="button"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
+                onClick={() => setView('voice')}
+              >
+                <Icon name="speaker" className="h-4 w-4 text-muted" />
+                Read aloud
+              </button>
+            ) : null}
+          </div>
+        ) : view === 'voice' ? (
+          <div className="flex flex-col">
+            <button
+              type="button"
+              className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-left text-[12px] font-medium text-muted hover:text-text"
+              onClick={() => setView('root')}
+            >
+              <Icon name="chevronLeft" size={12} /> Read aloud
+            </button>
+            <div className="px-3 [&_.formrow]:py-2.5">
+              <ReadAloudPrefs />
+            </div>
           </div>
         ) : (
           <div className="flex flex-col">
@@ -899,6 +924,7 @@ export function ChatPanel() {
                   onAssessment={() => assessmentRef.current?.click()}
                   onInsert={insertRef}
                   onClose={() => setMenuOpen(false)}
+                  readAloud={!!speaking}
                 />
               ) : null}
             </div>

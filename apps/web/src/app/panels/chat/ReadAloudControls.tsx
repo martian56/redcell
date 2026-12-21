@@ -28,6 +28,32 @@ export function SpeedPicker({ className }: { className?: string }) {
   );
 }
 
+export function ReadAloudPrefs() {
+  return (
+    <div className="formrow flex-wrap">
+      <div className="min-w-0">
+        <div className="ft">Reading speed</div>
+        <div className="fd">How fast messages are read aloud. Changes apply right away.</div>
+      </div>
+      <SpeedPicker />
+    </div>
+  );
+}
+
+export function ReadAloudCard() {
+  return (
+    <div className="card" style={{ marginTop: 16 }}>
+      <div className="card-h">
+        <h3>Read aloud</h3>
+        <span className="cs">· saved in this browser</span>
+      </div>
+      <div className="card-b">
+        <ReadAloudPrefs />
+      </div>
+    </div>
+  );
+}
+
 export function ReadAloudBar() {
   const current = useReadAloud((s) => s.current);
   const blocked = useReadAloud((s) => s.blocked);
