@@ -3,6 +3,17 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.20.0] - 2026-12-21
+
+- New Updates page: installed and latest version, release notes for every release you are behind, checks before updating (runs in progress, free disk space, database migrations), update from the console with step progress, update history, the Kali image version, and the manual commands for installs that cannot update themselves. A notification is sent when a new release is found (#487)
+- The update from the console now runs database migrations as their own step and reports an update it could not fully confirm as not confirmed (#487)
+- A run that is waiting for your answer shows Waiting for you in the session header, the Recent runs sidebar and the sessions list, with a notification that opens the question. Stopping a run ends the wait straight away (#489)
+- On a phone the console keeps the phone layout when the phone is turned sideways, and the unsent chat message survives the rotation (#491)
+- Read aloud keeps playing through a rotation or a panel switch. New speaking speed from 0.75x to 2x and an option to read new replies aloud as they arrive, both saved in the browser (#491)
+- The chat shows a loading state instead of empty runs while its history loads (#491)
+- The helper models request no longer holds up the rest of the API. It went from about 3 seconds to under 100 ms, and the model catalog request is faster too (#490)
+- Model catalog refreshed (#486)
+
 ## [0.19.2] - 2026-12-20
 
 - On a phone the session page no longer scrolls as a whole, so the chat input stays above the bottom nav and each panel has a single scroll (#484)
