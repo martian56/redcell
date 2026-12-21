@@ -27,6 +27,9 @@ NOTES = """Container images on GHCR:
 """
 
 
+ALIVE: dict = {"value": None}
+
+
 class FakeResponse:
     def __init__(self, status=200, data=None, headers=None):
         self.status_code = status
@@ -54,6 +57,12 @@ def _release(tag, *, body="", prerelease=False, draft=False):
 @pytest.fixture(autouse=True)
 def _fresh(monkeypatch, tmp_path):
     rel.reset()
+    ALIVE["value"] = None
+
+    async def fake_running(update_id):
+        return ALIVE["value"]
+
+    monkeypatch.setattr(updater, "updater_running", fake_running)
     monkeypatch.setenv("REDCELL_UPDATE_STATE_DIR", str(tmp_path / "updates"))
     monkeypatch.setattr(rel, "_client", lambda: FakeClient())
     yield
@@ -208,14 +217,40 @@ def test_reconcile_done_but_old_version_fails():
     assert status == "failed" and "still on 0.19.2" in error
 
 
-def test_reconcile_without_marks_uses_version():
+def test_reconcile_without_marks_is_not_called_a_success():
     asyncio.run(_new_update())
+    ALIVE["value"] = False
+    status, error, _ = asyncio.run(_reconcile("0.20.0"))
+    assert status == "unconfirmed" and "could not be confirmed" in error
+
+
+def test_reconcile_without_marks_waits_while_updater_runs():
+    asyncio.run(_new_update())
+    ALIVE["value"] = True
     status, _, _ = asyncio.run(_reconcile("0.20.0"))
-    assert status == "succeeded"
+    assert status == "running"
 
 
-def test_reconcile_stalled_update_fails():
+def test_reconcile_without_marks_notices_a_stopped_updater():
     asyncio.run(_new_update())
+    ALIVE["value"] = False
+    later = dt.datetime.now(dt.UTC) + dt.timedelta(minutes=5)
+    status, error, _ = asyncio.run(_reconcile("0.19.2", now=later))
+    assert status == "failed" and "stopped before it finished" in error
+
+
+def test_reconcile_long_step_stays_running_while_updater_lives():
+    uid = asyncio.run(_new_update())
+    _write_marks(uid, [("2026-01-01T00:00:00Z", "pull", "start")])
+    ALIVE["value"] = True
+    later = dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
+    status, _, _ = asyncio.run(_reconcile("0.19.2", now=later))
+    assert status == "running"
+
+
+def test_reconcile_stalled_update_fails_when_docker_cannot_tell():
+    asyncio.run(_new_update())
+    ALIVE["value"] = None
     later = dt.datetime.now(dt.UTC) + dt.timedelta(hours=2)
     status, error, _ = asyncio.run(_reconcile("0.19.2", now=later))
     assert status == "failed" and "stopped reporting progress" in error

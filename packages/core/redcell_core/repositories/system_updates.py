@@ -9,6 +9,7 @@ from . import ids
 RUNNING = "running"
 SUCCEEDED = "succeeded"
 FAILED = "failed"
+UNCONFIRMED = "unconfirmed"
 
 
 async def create(s: AsyncSession, *, from_version: str, to_version: str, started_by: str) -> SystemUpdate:

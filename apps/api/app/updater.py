@@ -220,20 +220,25 @@ async def reconcile(s: AsyncSession, current: str, now: dt.datetime | None = Non
                 f"The updater finished, but REDCELL is still on {current}. "
                 f"The {row.to_version} images may not be published yet."))
         return
-    if not marks and on_target and not _same(row.from_version, current):
-        await repo.finish(s, row, status=repo.SUCCEEDED, steps=steps)
-        return
     last = marks[-1][0] if marks else row.started_at
     idle = _age(last, now)
-    if idle > STALL_SECONDS:
-        await repo.finish(s, row, status=repo.FAILED, steps=steps, error=(
-            "The update stopped reporting progress. Check `docker compose ps` and "
-            "`docker compose logs` on the server."))
-        return
-    if marks and idle > GONE_GRACE_SECONDS and await updater_running(row.id) is False:
-        await repo.finish(s, row, status=repo.FAILED, steps=steps, error=(
-            "The updater container stopped before it finished. Check `docker compose ps` on the server."))
-        return
+    if not marks and on_target and not _same(row.from_version, current):
+        if await updater_running(row.id) is not True:
+            await repo.finish(s, row, status=repo.UNCONFIRMED, steps=steps, error=(
+                f"The API now runs {current}, but the updater could not report its steps, so the "
+                "worker and web could not be confirmed. Check `docker compose ps` on the server."))
+            return
+    elif idle > GONE_GRACE_SECONDS:
+        alive = await updater_running(row.id)
+        if alive is False:
+            await repo.finish(s, row, status=repo.FAILED, steps=steps, error=(
+                "The updater container stopped before it finished. Check `docker compose ps` on the server."))
+            return
+        if alive is None and idle > STALL_SECONDS:
+            await repo.finish(s, row, status=repo.FAILED, steps=steps, error=(
+                "The update stopped reporting progress. Check `docker compose ps` and "
+                "`docker compose logs` on the server."))
+            return
     if steps != (row.steps or []):
         row.steps = steps
         await s.flush()
