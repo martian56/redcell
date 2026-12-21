@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
 import { useReadAloud } from '@/store/readAloud';
-import type { ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = {
@@ -86,6 +86,19 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+const voiceHook = vi.hoisted(() => ({
+  onSend: null as null | ((text: string, att: ChatAttachment) => Promise<void> | void),
+}));
+vi.mock('./chat/voice', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./chat/voice')>();
+  return {
+    ...real,
+    useVoiceMessage: (opts: Parameters<typeof real.useVoiceMessage>[0]) => {
+      voiceHook.onSend = opts.onSend;
+      return real.useVoiceMessage(opts);
+    },
+  };
+});
 vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
 }));
@@ -477,6 +490,27 @@ describe('draft', () => {
 });
 
 describe('read aloud', () => {
+  it('stops reading aloud when a voice message is sent, after sending it', async () => {
+    const real = useReadAloud.getState().stop;
+    const order: string[] = [];
+    const stop = vi.fn(() => order.push('stop'));
+    h.send.mockImplementationOnce(async (runId: string, text: string) => {
+      order.push('send');
+      return { id: 'v-1', runId, role: 'operator', text, ts: '2026-12-02T10:05:00Z' } as ChatMessage;
+    });
+    useReadAloud.setState({ stop });
+    try {
+      await composer();
+      const att: ChatAttachment = { fileId: 'f-voice', filename: 'voice.wav', contentType: 'audio/wav', size: 10, voice: true };
+      await act(async () => {
+        await voiceHook.onSend!('check the login page', att);
+      });
+      expect(order).toEqual(['send', 'stop']);
+    } finally {
+      useReadAloud.setState({ stop: real });
+    }
+  });
+
   it('still sends the message when the browser cannot store settings', async () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('full', 'QuotaExceededError');

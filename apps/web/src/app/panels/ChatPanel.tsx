@@ -576,7 +576,9 @@ export function ChatPanel() {
       stick.current = true;
       setPending(true);
       try {
-        await send(said, { attachments: [att] });
+        const sent = send(said, { attachments: [att] });
+        useReadAloud.getState().stop();
+        await sent;
       } catch (err) {
         setPending(false);
         throw err;
