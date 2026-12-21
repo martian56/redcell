@@ -212,6 +212,7 @@ const DEFAULT_SETTINGS: Settings = {
     criticalFindings: true,
     reportReady: true,
     infra: false,
+    operatorQuestions: true,
   },
 };
 
@@ -463,6 +464,28 @@ export function createMockClient(): ApiClient {
     const q = QUESTIONS[qi % QUESTIONS.length]!;
     qi += 1;
     return { id: nid('msg'), runId, role: 'assistant', text: q.text, options: q.options, ts: now() };
+  };
+
+  const markWaiting = (msg: ChatMessage) => {
+    const run = db.runs.find((r) => r.id === msg.runId);
+    if (!run || !LIVE_RUN_STATUSES.includes(run.status)) return;
+    run.waitingForOperator = { messageId: msg.id, askedAt: msg.ts, question: msg.text };
+    const session = db.sessions.find((s) => s.id === run.sessionId);
+    if (session) {
+      session.waitingRunId = run.id;
+      session.waitingForOperator = run.waitingForOperator;
+    }
+  };
+
+  const clearWaiting = (runId: string) => {
+    const run = db.runs.find((r) => r.id === runId);
+    if (!run) return;
+    run.waitingForOperator = null;
+    const session = db.sessions.find((s) => s.id === run.sessionId);
+    if (session?.waitingRunId === runId) {
+      session.waitingRunId = null;
+      session.waitingForOperator = null;
+    }
   };
 
   const pendingStart = new Set<string>();
@@ -862,6 +885,7 @@ export function createMockClient(): ApiClient {
         return setRunStatus(db, id, 'running');
       },
       async stop(id) {
+        clearWaiting(id);
         return setRunStatus(db, id, 'stopped');
       },
       async retryPlanning(runId) {
@@ -1447,6 +1471,7 @@ export function createMockClient(): ApiClient {
           ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
         };
         db.chat.push(msg);
+        clearWaiting(runId);
         const planning = planningSession(runId);
         if (planning) {
           if (opts?.playbooks?.length) throw unprocessable('Playbooks apply once the run starts. Start the run, then attach them.');
@@ -1503,6 +1528,7 @@ export function createMockClient(): ApiClient {
           if (db.runs.find((r) => r.id === runId)?.kind === 'planning') return;
           const q = mkQuestion(runId);
           db.chat.push(q);
+          markWaiting(q);
           cb(structuredClone(q));
         };
         const first = setTimeout(emitQuestion, 6000);

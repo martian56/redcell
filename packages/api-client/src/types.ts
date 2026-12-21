@@ -24,7 +24,8 @@ export type NotificationKind =
   | 'finding'
   | 'report_ready'
   | 'report_failed'
-  | 'infra';
+  | 'infra'
+  | 'operator_question';
 
 export interface Notification {
   id: ID;
@@ -77,6 +78,8 @@ export interface Session {
   severityCounts: Record<Severity, number>;
   /** Servers attached to this session by role. */
   servers: SessionServer[];
+  waitingRunId?: ID | null;
+  waitingForOperator?: OperatorWait | null;
 }
 
 /** How an attached server is used within a session. */
@@ -144,6 +147,13 @@ export interface Run {
   findingCount?: number;
   messageCount?: number;
   plan?: PlanTask[];
+  waitingForOperator?: OperatorWait | null;
+}
+
+export interface OperatorWait {
+  messageId: ID | null;
+  askedAt: ISODate | null;
+  question: string;
 }
 
 export interface RecentRun extends Run {
@@ -548,6 +558,7 @@ export interface Settings {
     criticalFindings: boolean;
     reportReady: boolean;
     infra: boolean;
+    operatorQuestions: boolean;
   };
 }
 
