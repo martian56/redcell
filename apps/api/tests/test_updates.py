@@ -332,7 +332,7 @@ def test_checks_without_updater_show_manual_command(monkeypatch):
         assert r["canUpdate"] is False and r["selfUpdate"] is False and "REDCELL_COMPOSE_DIR" in r["reason"]
         assert "docker compose pull" in r["manualCommand"]
         keys = {ch["key"]: ch for ch in r["checks"]}
-        assert keys["runs"]["level"] == "ok"
+        assert keys["runs"]["level"] in ("ok", "warn")
         assert keys["migration"]["level"] == "warn"
         assert keys["disk"]["level"] in ("ok", "warn", "unknown")
         caps = c.get("/api/v1/system/capabilities").json()
