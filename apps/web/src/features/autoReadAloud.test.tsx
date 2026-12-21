@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
       speech: vi.fn(async () => new Blob(['x'])),
     },
   };
-  return { subs, unsub, api, speakAvailable: true, helperEnabled: [] as (boolean | undefined)[] };
+  return { subs, unsub, api, speakAvailable: true, helpersPending: false, helperEnabled: [] as (boolean | undefined)[] };
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
@@ -25,9 +25,8 @@ vi.mock('@/features/hooks', () => ({
   useRun: () => ({ data: undefined }),
   useHelpers: (_runId: string | null, opts?: { enabled?: boolean }) => {
     h.helperEnabled.push(opts?.enabled);
-    return opts?.enabled === false ? { data: undefined } : {
-    data: [{ task: 'speak', available: h.speakAvailable, reason: '' } as unknown as HelperStatus],
-  };
+    if (opts?.enabled === false || h.helpersPending) return { data: undefined };
+    return { data: [{ task: 'speak', available: h.speakAvailable, reason: '' } as unknown as HelperStatus] };
   },
 }));
 
@@ -46,6 +45,8 @@ const emit = (m: ChatMessage) => act(() => h.subs.forEach((cb) => cb(m)));
 beforeEach(() => {
   h.subs.length = 0;
   h.speakAvailable = true;
+  h.helpersPending = false;
+  h.unsub.mockClear();
   h.helperEnabled.length = 0;
   h.api.chat.subscribe.mockClear();
   h.api.chat.speech.mockClear();
@@ -77,10 +78,43 @@ describe('useAutoReadAloud', () => {
     expect(h.helperEnabled.every((e) => e === false)).toBe(true);
   });
 
-  it('does nothing without a read aloud model', () => {
+  it('reads nothing without a read aloud model', () => {
     h.speakAvailable = false;
     renderHook(() => useAutoReadAloud());
-    expect(h.api.chat.subscribe).not.toHaveBeenCalled();
+    emit(msg('m1', 'assistant'));
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('holds replies that arrive while it is still checking for a model, then reads them', () => {
+    h.helpersPending = true;
+    const { rerender } = renderHook(() => useAutoReadAloud());
+    expect(h.api.chat.subscribe).toHaveBeenCalledTimes(1);
+    emit(msg('m1', 'assistant'));
+    expect(enqueue).not.toHaveBeenCalled();
+    h.helpersPending = false;
+    rerender();
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0]![0]).toMatchObject({ id: 'm1', auto: true });
+  });
+
+  it('drops held replies when it turns out there is no model', () => {
+    h.helpersPending = true;
+    const { rerender } = renderHook(() => useAutoReadAloud());
+    emit(msg('m1', 'assistant'));
+    h.helpersPending = false;
+    h.speakAvailable = false;
+    rerender();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('forgets held replies when the operator sends a message', () => {
+    h.helpersPending = true;
+    const { rerender } = renderHook(() => useAutoReadAloud());
+    emit(msg('m1', 'assistant'));
+    emit(msg('o1', 'operator'));
+    h.helpersPending = false;
+    rerender();
+    expect(enqueue).not.toHaveBeenCalled();
   });
 
   it('listens to live messages only and queues each new reply once', () => {
@@ -103,8 +137,9 @@ describe('useAutoReadAloud', () => {
 
   it('stops listening when the setting is turned off', () => {
     renderHook(() => useAutoReadAloud());
+    expect(h.unsub).not.toHaveBeenCalled();
     act(() => useReadAloud.setState({ autoRead: false }));
-    expect(h.unsub).toHaveBeenCalled();
+    expect(h.unsub).toHaveBeenCalledTimes(1);
   });
 
   it('primes audio on the first tap so later replies can play', () => {
