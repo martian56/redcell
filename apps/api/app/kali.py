@@ -16,13 +16,13 @@ _DOCKER_SOCK = "/var/run/docker.sock"
 VERSION_LABEL = "io.redcell.kali.version"
 
 
-def split_image(image: str) -> tuple[str, str | None]:
-    ref = image.split("@", 1)[0]
+def split_image(image: str) -> tuple[str, str | None, str | None]:
+    ref, _, digest = image.partition("@")
     slash = ref.rfind("/")
     colon = ref.rfind(":")
     if colon > slash:
-        return ref[:colon], ref[colon + 1:]
-    return ref, None
+        return ref[:colon], ref[colon + 1:], digest or None
+    return ref, None, digest or None
 
 
 def expected_version() -> str | None:
@@ -62,7 +62,14 @@ async def _inspect_cli(image: str) -> dict | None:
         proc = await asyncio.create_subprocess_exec(
             "docker", "image", "inspect", "--format", "{{json .}}", image,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    except Exception:
+        return None
+    try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=10)
+    except TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return None
     except Exception:
         return None
     if proc.returncode != 0:
@@ -91,7 +98,7 @@ def version_from_inspect(repo: str, data: dict) -> str | None:
     tags = [t for t in (data.get("RepoTags") or []) if isinstance(t, str)]
     versions = []
     for t in tags:
-        r, tag = split_image(t)
+        r, tag, _ = split_image(t)
         if r == repo and tag and _SEMVER.match(tag):
             versions.append(tag.lstrip("vV"))
     if versions:
@@ -100,7 +107,7 @@ def version_from_inspect(repo: str, data: dict) -> str | None:
 
 
 async def kali_status(image: str, release_expects: str | None) -> dict:
-    repo, tag = split_image(image)
+    repo, tag, digest = split_image(image)
     expected = expected_version()
     in_use: str | None = None
     detail = ""
@@ -119,9 +126,9 @@ async def kali_status(image: str, release_expects: str | None) -> dict:
     differs = None
     if in_use and expected:
         differs = norm(in_use) != norm(expected)
-    pinned = bool(tag and tag != "latest")
+    pinned = bool(digest) or bool(tag and tag != "latest")
     if differs and pinned:
-        detail = (f"Settings pin the Kali image to {tag}. Change it under Settings, Execution "
+        detail = (f"Settings pin the Kali image to {tag or digest}. Change it under Settings, Execution "
                   f"to {repo}:{expected} to use the version this release expects.")
     return {
         "image": image,
