@@ -17,6 +17,7 @@ _KIND_PREF = {
     "report_ready": "report_ready",
     "report_failed": "report_ready",
     "infra": "infra",
+    "operator_question": "operator_questions",
 }
 
 
