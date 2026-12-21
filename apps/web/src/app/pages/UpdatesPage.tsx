@@ -87,6 +87,13 @@ function ResultBadge({ status }: { status: UpdateRecord['status'] }) {
         Updated
       </span>
     );
+  if (status === 'unconfirmed')
+    return (
+      <span className="badge warn">
+        <span className="hd warn" />
+        Not confirmed
+      </span>
+    );
   if (status === 'failed')
     return (
       <span className="badge bad">
@@ -108,6 +115,7 @@ function CommandBlock({ command }: { command: string }) {
 
 function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
   const running = rec.status === 'running';
+  const unconfirmed = rec.status === 'unconfirmed';
   const noMarks = rec.steps.every((s) => s.state === 'pending');
   const rows: { key: string; label: string; state: 'idle' | 'active' | 'done' | 'err' }[] = [
     { key: 'start', label: 'Start the updater', state: 'done' },
@@ -127,7 +135,8 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
     })),
   ];
   if (running && lost) rows.push({ key: 'reconnect', label: 'Wait for REDCELL to come back', state: 'active' });
-  if (rec.status === 'succeeded') rows.push({ key: 'end', label: `Running ${vtag(rec.toVersion)}`, state: 'done' });
+  if (rec.status === 'succeeded' || unconfirmed)
+    rows.push({ key: 'end', label: `Running ${vtag(rec.toVersion)}`, state: 'done' });
 
   return (
     <div className="upd-progress" aria-live="polite">
@@ -156,12 +165,15 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
         <p className="fd upd-note">REDCELL is restarting. This page reconnects on its own.</p>
       ) : null}
       {rec.status === 'failed' && rec.error ? <pre className="upd-error">{rec.error}</pre> : null}
+      {unconfirmed && rec.error ? <p className="upd-warn">{rec.error}</p> : null}
     </div>
   );
 }
 
 function UpdateCard({
   checks,
+  checksError,
+  onRetryChecks,
   target,
   current,
   updateAvailable,
@@ -173,6 +185,8 @@ function UpdateCard({
   onStart,
 }: {
   checks: UpdateChecks | undefined;
+  checksError: boolean;
+  onRetryChecks: () => void;
   target: string | null | undefined;
   current: string;
   updateAvailable: boolean;
@@ -188,11 +202,13 @@ function UpdateCard({
     ? `Updating to ${vtag(rec?.toVersion)}`
     : showProgress && rec?.status === 'succeeded'
       ? `Updated to ${vtag(rec.toVersion)}`
-      : showProgress && rec?.status === 'failed'
-        ? 'The update failed'
-        : updateAvailable
-          ? `Update to ${vtag(target)}`
-          : 'Update';
+      : showProgress && rec?.status === 'unconfirmed'
+        ? `Updated to ${vtag(rec.toVersion)}, not fully confirmed`
+        : showProgress && rec?.status === 'failed'
+          ? 'The update failed'
+          : updateAvailable
+            ? `Update to ${vtag(target)}`
+            : 'Update';
 
   let blocked: string | null = null;
   if (!updateAvailable) blocked = current === 'dev' ? null : 'You are on the latest version.';
@@ -209,7 +225,7 @@ function UpdateCard({
         {showProgress && rec ? (
           <>
             <Progress rec={rec} lost={lost} />
-            {rec.status === 'succeeded' ? (
+            {rec.status === 'succeeded' || rec.status === 'unconfirmed' ? (
               <div className="upd-actions">
                 <span className="fd">Reload the page to load the new version of the console.</span>
                 <button type="button" className="btn pri sm" onClick={() => window.location.reload()}>
@@ -254,7 +270,14 @@ function UpdateCard({
           <p className="fd upd-plain">{current === 'dev' ? 'Development builds do not track releases.' : 'You are on the latest version.'}</p>
         ) : null}
 
-        {!checks ? (
+        {!checks && checksError ? (
+          <div className="upd-actions">
+            <span className="fd">Could not load the update checks.</span>
+            <button type="button" className="btn sm" onClick={onRetryChecks}>
+              Try again
+            </button>
+          </div>
+        ) : !checks ? (
           <div className="grid h-16 place-items-center">
             <Spinner />
           </div>
@@ -368,20 +391,25 @@ export function UpdatesPage() {
   const [olderPage, setOlderPage] = useUrlState<number>('older', { default: 1, ...pageParam });
   const [shownError, setShownError] = useUrlState<string>('error', { default: '', history: 'replace' });
 
-  const lastStatus = useRef<string | undefined>(undefined);
+  const runningId = useRef<string | null>(null);
   useEffect(() => {
-    const prev = lastStatus.current;
-    lastStatus.current = rec?.status;
-    if (prev === 'running' && rec && rec.status !== 'running') {
-      void qc.invalidateQueries({ queryKey: ['system'] });
-      if (rec.id === startedId) setStartedId(null);
-      toast(rec.status === 'succeeded' ? `Updated to ${vtag(rec.toVersion)}` : 'The update failed', rec.status === 'succeeded' ? 'success' : 'error');
+    if (!rec) return;
+    if (rec.status === 'running') {
+      runningId.current = rec.id;
+      return;
     }
+    if (runningId.current !== rec.id) return;
+    runningId.current = null;
+    void qc.invalidateQueries({ queryKey: ['system'] });
+    if (rec.id === startedId) setStartedId(null);
+    if (rec.status === 'succeeded') toast(`Updated to ${vtag(rec.toVersion)}`, 'success');
+    else if (rec.status === 'unconfirmed') toast(`Updated to ${vtag(rec.toVersion)}, not fully confirmed`, 'error');
+    else toast('The update failed', 'error');
   }, [rec, qc, startedId]);
 
   const finishedRecently =
     !!rec?.finishedAt && Date.now() - new Date(rec.finishedAt).getTime() < RECENT_MS && rec.status !== 'running';
-  const showProgress = !!rec && (running || rec.id === startedId || finishedRecently);
+  const showProgress = !!rec && (startedId ? rec.id === startedId : running || finishedRecently);
 
   const info = releases.data;
   const current = status.data?.current ?? info?.current ?? '';
@@ -409,7 +437,7 @@ export function UpdatesPage() {
     try {
       const r = await start.mutateAsync();
       setStartedId(r.id ?? null);
-      lastStatus.current = 'running';
+      runningId.current = r.id ?? null;
       void status.refetch();
     } catch (e) {
       toast(`Could not start the update: ${errorText(e)}`, 'error');
@@ -475,6 +503,8 @@ export function UpdatesPage() {
 
       <UpdateCard
         checks={checks.data}
+        checksError={checks.isError}
+        onRetryChecks={() => void checks.refetch()}
         target={checks.data?.target ?? info?.latest}
         current={current}
         updateAvailable={updateAvailable}

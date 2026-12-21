@@ -795,7 +795,7 @@ export interface UpdateStep {
   finishedAt?: string | null;
 }
 
-export type UpdateResult = 'running' | 'succeeded' | 'failed';
+export type UpdateResult = 'running' | 'succeeded' | 'failed' | 'unconfirmed';
 
 export interface UpdateRecord {
   id: string;

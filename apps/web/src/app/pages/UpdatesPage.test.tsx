@@ -162,6 +162,66 @@ describe('UpdatesPage', () => {
     expect(screen.getByText(/Can't locate revision/)).toBeInTheDocument();
   });
 
+  it('does not announce an earlier finished update as the result of a new one', async () => {
+    const earlier = running({ id: 'upd-0000000e', status: 'failed', error: 'old failure', finishedAt: new Date().toISOString() });
+    const fresh = running({ id: 'upd-0000000f' });
+    let started = false;
+    vi.spyOn(h.client.system, 'updateStatus').mockImplementation(async () => ({
+      current: '0.3.2',
+      update: started ? fresh : earlier,
+    }));
+    vi.spyOn(h.client.system, 'update').mockImplementation(async () => {
+      started = true;
+      return { started: true, id: fresh.id, detail: 'ok' };
+    });
+    vi.spyOn(h.client.system, 'updateChecks').mockResolvedValue({
+      canUpdate: true,
+      selfUpdate: true,
+      reason: '',
+      manualCommand: '',
+      target: 'v0.3.3',
+      checks: [],
+    });
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'The update failed' })).toBeInTheDocument();
+    const btn = await screen.findByRole('button', { name: 'Update to v0.3.3' });
+    fireEvent.click(btn);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Start update' }));
+    expect(await screen.findByRole('heading', { name: 'Updating to v0.3.3' })).toBeInTheDocument();
+    expect(h.toast).not.toHaveBeenCalled();
+  });
+
+  it('marks an update it could not fully confirm', async () => {
+    vi.spyOn(h.client.system, 'updateStatus').mockResolvedValue({
+      current: '0.3.3',
+      update: running({
+        status: 'unconfirmed',
+        finishedAt: new Date().toISOString(),
+        error: 'The API now runs 0.3.3, but the worker and web could not be confirmed.',
+        steps: running().steps.map((s) => ({ ...s, state: 'pending' as const })),
+      }),
+    });
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Updated to v0.3.3, not fully confirmed' })).toBeInTheDocument();
+    expect(screen.getByText(/could not be confirmed/)).toBeInTheDocument();
+  });
+
+  it('keeps asking for the update status after a failed first request', async () => {
+    vi.spyOn(h.client.system, 'updateStatus')
+      .mockRejectedValueOnce(Object.assign(new Error('502'), { status: 502 }))
+      .mockResolvedValue({ current: '0.3.2', update: running() });
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Updating to v0.3.3' }, { timeout: 7000 })).toBeInTheDocument();
+  }, 12_000);
+
+  it('offers a retry when the update checks fail to load', async () => {
+    const checks = vi.spyOn(h.client.system, 'updateChecks').mockRejectedValueOnce(new Error('500'));
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(checks).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole('button', { name: 'Update to v0.3.3' })).toBeInTheDocument();
+  });
+
   it('lists past updates and shows an error on request', async () => {
     renderPage();
     const hist = card('Update history');
