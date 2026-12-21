@@ -8,6 +8,7 @@ under MEDIA_KEY and `hydrate` turns the newest of them into content parts just b
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -20,7 +21,7 @@ from ..logs import get_logger
 from ..repositories import files as files_repo
 from ..schemas import LlmSettings
 from ..storage import storage
-from .llm import LlmClient
+from .llm import LlmClient, load_litellm
 
 MEDIA_KEY = "rc_media"
 KEEP_MEDIA = 3
@@ -241,7 +242,7 @@ async def transcribe(resolution, data: bytes, mime: str, name: str, duration_ms:
     if resolution.kind != "transcription":
         return await _chat(resolution, HEAR, audio_part(data, mime))
     cfg = await llm_settings(resolution.provider or "", resolution.model or "")
-    spec = model_caps.specialist(resolution.provider or "", resolution.model or "")
+    spec = await asyncio.to_thread(model_caps.specialist, resolution.provider or "", resolution.model or "")
     if resolution.provider == "openrouter":
         text, cost, seconds = await _openrouter_transcribe(cfg, resolution.model or "", data, mime)
         if not text:
@@ -251,7 +252,7 @@ async def transcribe(resolution, data: bytes, mime: str, name: str, duration_ms:
             minutes = seconds / 60 if seconds else _minutes(duration_ms, len(data), mime, None)
             cost = round(per_minute * minutes, 6)
         return HelperOut(text, resolution.label, cost, 0)
-    import litellm
+    litellm = await load_litellm()
     client = LlmClient(cfg)
     kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
     resp = await litellm.atranscription(model=client._model(), file=(name, data, mime), **kwargs)
@@ -265,11 +266,11 @@ async def transcribe(resolution, data: bytes, mime: str, name: str, duration_ms:
 
 async def speak(resolution, text: str) -> tuple[bytes, str, float]:
     cfg = await llm_settings(resolution.provider or "", resolution.model or "")
-    spec = model_caps.specialist(resolution.provider or "", resolution.model or "")
+    spec = await asyncio.to_thread(model_caps.specialist, resolution.provider or "", resolution.model or "")
     if resolution.provider == "openrouter":
         audio = await _openrouter_speak(cfg, spec, resolution.model or "", text)
     else:
-        import litellm
+        litellm = await load_litellm()
         client = LlmClient(cfg)
         kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
         voice = pick_voice(spec)
@@ -328,7 +329,7 @@ async def prepare(atts: list[dict] | None, *, main: tuple[str, str], resolver: R
             name = str(att_mod.get(att, "filename", "filename", "") or "file")
             out.lines.append(f"[Operator attached {name}.]")
         return out
-    main_caps = model_caps.caps(*main)
+    main_caps = await asyncio.to_thread(model_caps.caps, *main)
     wrap = wrap or (lambda text: text)
     staged = staged or set()
 
@@ -472,7 +473,7 @@ async def hydrate(messages: list[dict[str, Any]], *, main: tuple[str, str], load
     if not any(MEDIA_KEY in m for m in messages):
         return messages
     loader = loader or load_bytes
-    caps = model_caps.caps(*main)
+    caps = await asyncio.to_thread(model_caps.caps, *main)
     budget = keep
     plans: dict[int, list[tuple[dict, bool, bool]]] = {}
     for idx in range(len(messages) - 1, -1, -1):
