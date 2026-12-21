@@ -371,6 +371,25 @@ def test_release_notification_once_per_version(monkeypatch):
     assert len(rows) == 1 and rows[0].title == "REDCELL 0.20.0 is available" and rows[0].link == "updates"
 
 
+def test_release_notification_is_created_once_under_concurrency(monkeypatch):
+    from app.routers import system as system_router
+
+    asyncio.run(_boot())
+    cache = rel.ReleaseCache(releases=rel._parse([_release("v0.21.0")]), fetched=True)
+
+    async def one():
+        async with session_scope() as s:
+            await system_router._notify_new_release(s, "0.19.2", cache)
+
+    async def race():
+        await asyncio.gather(*(one() for _ in range(5)))
+        await engine.dispose()
+
+    asyncio.run(race())
+    rows = asyncio.run(_notifications())
+    assert [r.title for r in rows] == ["REDCELL 0.21.0 is available"]
+
+
 def test_release_notification_respects_setting(monkeypatch):
     monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
     _stub_github(monkeypatch)
@@ -397,6 +416,42 @@ def test_checks_without_updater_show_manual_command(monkeypatch):
         assert keys["disk"]["level"] in ("ok", "warn", "unknown")
         caps = c.get("/api/v1/system/capabilities").json()
         assert caps["features"]["self_update"]["available"] is False
+
+
+async def _add_run(status: str) -> str:
+    from redcell_core.models import Run
+
+    rid = f"run-chk{status[:4]}"
+    async with session_scope() as s:
+        await s.execute(delete(Run).where(Run.id == rid))
+        s.add(Run(id=rid, session_id="ses-updchk", name="check", status=status,
+                  started_at=dt.datetime.now(dt.UTC).isoformat(), model="m"))
+    await engine.dispose()
+    return rid
+
+
+async def _drop_run(rid: str) -> None:
+    from redcell_core.models import Run
+
+    await engine.dispose()
+    async with session_scope() as s:
+        await s.execute(delete(Run).where(Run.id == rid))
+    await engine.dispose()
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "paused"])
+def test_checks_warn_about_a_run_in_progress(monkeypatch, status):
+    monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
+    _stub_github(monkeypatch)
+    asyncio.run(_boot())
+    rid = asyncio.run(_add_run(status))
+    try:
+        with TestClient(app) as c:
+            _login(c)
+            runs = {ch["key"]: ch for ch in c.get("/api/v1/system/update/checks").json()["checks"]}["runs"]
+        assert runs["level"] == "warn" and "in progress" in runs["title"]
+    finally:
+        asyncio.run(_drop_run(rid))
 
 
 def test_update_flow_records_history(monkeypatch):
