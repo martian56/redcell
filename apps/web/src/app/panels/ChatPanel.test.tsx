@@ -448,6 +448,23 @@ describe('draft', () => {
     expect(again.value).toBe('half written note');
   });
 
+  it('keeps typing and the draft working when the browser cannot store it', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      const box = await composer();
+      type(box, 'a very long draft');
+      expect(box.value).toBe('a very long draft');
+      expect(setItem).toHaveBeenCalled();
+      cleanup();
+      const again = await composer();
+      expect(again.value).toBe('a very long draft');
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
   it('clears the saved draft once the message is sent', async () => {
     const box = await composer();
     type(box, 'send me');

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import { safeStorage } from '@/lib/safeStorage';
 
 interface ChatDraftState {
   drafts: Record<string, string>;
@@ -19,7 +20,7 @@ export const useChatDrafts = create<ChatDraftState>()(
           return { drafts };
         }),
     }),
-    { name: 'redcell.chat-drafts', storage: createJSONStorage(() => sessionStorage) },
+    { name: 'redcell.chat-drafts', storage: createJSONStorage(() => safeStorage(() => sessionStorage)) },
   ),
 );
 
