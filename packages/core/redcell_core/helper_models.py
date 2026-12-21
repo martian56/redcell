@@ -8,10 +8,13 @@ model first, then the cheapest by the catalog's prices, then by name, so the cho
 
 from __future__ import annotations
 
+import asyncio
+import json
 import math
 from dataclasses import dataclass, field
+from functools import lru_cache
 
-from . import model_caps
+from . import model_caps, model_info
 from .engine.pricing import exact_price
 
 TASKS = ("see_image", "read_file", "hear_audio", "watch_video", "speak", "draw")
@@ -208,14 +211,58 @@ async def context(s) -> tuple[list[ProviderInfo], set[str], dict, tuple[str, str
 
 async def resolve(s, task: str, main: tuple[str, str] | None = None) -> Resolution:
     providers, keyed, choices, default = await context(s)
-    return resolve_helper(task, main=main or default, providers=providers, keyed=keyed, choice=choices.get(task),
-                          default=default)
+    return await asyncio.to_thread(resolve_helper, task, main=main or default, providers=providers, keyed=keyed,
+                                   choice=choices.get(task), default=default)
+
+
+def _resolve_tasks(providers: list[ProviderInfo], keyed: set[str], choices: dict, default: tuple[str, str],
+                   main: tuple[str, str]) -> dict[str, Resolution]:
+    return {t: resolve_helper(t, main=main, providers=providers, keyed=keyed, choice=choices.get(t), default=default)
+            for t in TASKS}
 
 
 async def resolve_all(s, main: tuple[str, str] | None = None) -> tuple[dict[str, Resolution], list[ProviderInfo],
                                                                        set[str], dict]:
     providers, keyed, choices, default = await context(s)
-    out = {t: resolve_helper(t, main=main or default, providers=providers, keyed=keyed, choice=choices.get(t),
-                             default=default)
-           for t in TASKS}
+    out = await asyncio.to_thread(_resolve_tasks, providers, keyed, choices, default, main or default)
     return out, providers, keyed, choices
+
+
+def _configured(choice: dict | None) -> dict | None:
+    if choice and (choice.get("main") or (choice.get("provider") and choice.get("model"))):
+        return dict(choice)
+    return None
+
+
+def statuses(providers: list[ProviderInfo], keyed: set[str], choices: dict, default: tuple[str, str],
+             main: tuple[str, str]) -> list[dict]:
+    """What the helper settings show for each task: the operator's choice, the model that would do
+    it now, why, and every capable model the operator could pick. Cached on all of its inputs and
+    the catalog generation, so a changed key, choice or main model is never served stale."""
+    frozen = json.dumps(choices or {}, sort_keys=True, default=str)
+    return list(_statuses(tuple(providers), frozenset(keyed), frozen, tuple(default), tuple(main),
+                          model_caps.generation()))
+
+
+@lru_cache(maxsize=128)
+def _statuses(providers: tuple[ProviderInfo, ...], keyed: frozenset[str], frozen: str, default: tuple[str, str],
+              main: tuple[str, str], _generation: int) -> tuple[dict, ...]:
+    choices = json.loads(frozen)
+    plist, kset = list(providers), set(keyed)
+    resolved = _resolve_tasks(plist, kset, choices, default, main)
+    labels = {p.id: p.label for p in plist}
+    able = usable(plist, kset)
+    out: list[dict] = []
+    for task in TASKS:
+        r = resolved[task]
+        options = rank(task, candidates(task, able), main[0])
+        out.append({
+            "task": task, "label": LABELS[task],
+            "configured": _configured(choices.get(task) or None),
+            "effective": {"provider": r.provider, "model": r.model} if r.available else None,
+            "native": r.native, "available": r.available, "main_unknown": r.main_unknown, "reason": r.reason,
+            "enable_with": list(r.enable_with),
+            "options": [model_info.describe(c.provider, labels.get(c.provider, c.provider), c.model)
+                        for c in options],
+        })
+    return tuple(out)

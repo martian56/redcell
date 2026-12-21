@@ -4,6 +4,7 @@ message with any tool calls."""
 from __future__ import annotations
 
 import asyncio
+import importlib
 import time
 from typing import Any
 
@@ -34,6 +35,10 @@ _PREFIX = {
     "ollama": "ollama/",
     "custom": "openai/",
 }
+
+
+async def load_litellm() -> Any:
+    return await asyncio.to_thread(importlib.import_module, "litellm")
 
 
 FAILOVER_COOLDOWN_SECONDS = 300.0
@@ -121,7 +126,7 @@ class LlmClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str = "auto",
     ) -> dict[str, Any]:
-        import litellm  # lazy: live mode only
+        litellm = await load_litellm()
 
         kwargs = self._kwargs()
         if tools:

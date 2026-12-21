@@ -284,3 +284,36 @@ def test_an_openrouter_key_enables_read_aloud_and_voice(client):
     assert rows["hear_audio"]["available"] and rows["hear_audio"]["effective"]["provider"] == "openrouter"
     assert any(o["priceNote"] and "per million characters" in o["priceNote"] for o in rows["speak"]["options"])
     client.portal.call(lambda: _set_keys(set()))
+
+
+def test_helper_status_runs_off_the_event_loop_and_follows_key_and_choice_changes(client, monkeypatch):
+    from redcell_core import helper_models
+
+    real = helper_models.statuses
+    calls = []
+
+    def watched(*args):
+        try:
+            asyncio.get_running_loop()
+            calls.append("loop")
+        except RuntimeError:
+            calls.append("thread")
+        return real(*args)
+
+    monkeypatch.setattr(helper_models, "statuses", watched)
+    client.portal.call(lambda: _set_keys({"deepseek"}))
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert not rows["hear_audio"]["available"]
+    assert client.post("/api/v1/provider-keys", json={"providerId": "groq", "apiKey": "sk-test-groq"}).status_code == 200
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert rows["hear_audio"]["available"] and rows["hear_audio"]["effective"]["provider"] == "groq"
+    current = client.get("/api/v1/settings").json()
+    current["llm"]["helpers"] = {"hear_audio": {"provider": "groq", "model": "whisper-large-v3"}}
+    client.post("/api/v1/settings", json=current)
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert rows["hear_audio"]["effective"]["model"] == "whisper-large-v3"
+    assert client.delete("/api/v1/provider-keys/groq").status_code == 204
+    rows = {h["task"]: h for h in client.get("/api/v1/capabilities/helpers").json()}
+    assert not rows["hear_audio"]["available"]
+    assert calls == ["thread"] * 4
+    client.portal.call(lambda: _set_keys(set()))
