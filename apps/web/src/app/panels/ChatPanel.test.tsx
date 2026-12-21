@@ -418,6 +418,25 @@ function optionNames() {
   return screen.queryAllByRole('option').map((o) => o.querySelector('span')?.textContent ?? '');
 }
 
+describe('loading the thread', () => {
+  it('shows a spinner, not empty runs, while the history is still loading', async () => {
+    let release: (m: ChatMessage[]) => void = () => {};
+    let releaseRun: (m: ChatMessage[]) => void = () => {};
+    h.sessionHistory.mockImplementationOnce(() => new Promise<ChatMessage[]>((r) => (release = r)));
+    h.api.chat.history.mockImplementationOnce(() => new Promise<ChatMessage[]>((r) => (releaseRun = r)));
+    renderPanel();
+    expect(await screen.findByRole('status', { name: 'Loading messages' })).toBeInTheDocument();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText('No messages in this run.')).toBeNull();
+    await act(async () => {
+      release(h.thread);
+      releaseRun([]);
+    });
+    expect(await screen.findByText('Check the search box')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading messages' })).toBeNull();
+  });
+});
+
 describe('draft', () => {
   it('keeps unsent text when the chat panel remounts', async () => {
     const box = await composer();

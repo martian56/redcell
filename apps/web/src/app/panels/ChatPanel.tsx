@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
+import { Spinner } from '@/components/ui/primitives';
 import { readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
   useFindings,
@@ -1013,9 +1014,14 @@ export function ChatPanel() {
         <>
           <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges] phone-short:pb-2 phone-short:pt-3">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-              {rows.map((row) => {
+              {!loaded && messages.length === 0 ? (
+                <div className="flex justify-center py-6" role="status" aria-label="Loading messages">
+                  <Spinner />
+                </div>
+              ) : null}
+              {(loaded || messages.length > 0 ? rows : []).map((row) => {
                 if (row.kind === 'empty') {
-                  const line = emptyRunLine(row.run);
+                  const line = loaded ? emptyRunLine(row.run) : null;
                   return (
                     <div key={`empty-${row.run.id}`} className="flex flex-col gap-3">
                       <RunDivider
