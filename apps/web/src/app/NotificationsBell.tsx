@@ -30,6 +30,10 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
       return (
         <Icon name="reports" />
       );
+    case 'operator_question':
+      return (
+        <Icon name="user" />
+      );
     default:
       return (
         <Icon name="servers" />

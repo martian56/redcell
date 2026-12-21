@@ -695,6 +695,9 @@
 .ntf-ic.finding {
   color: var(--high);
 }
+.ntf-ic.operator_question {
+  color: var(--high);
+}
 .ntf-b {
   min-width: 0;
   flex: 1;
