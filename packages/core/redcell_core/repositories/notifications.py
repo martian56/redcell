@@ -18,6 +18,7 @@ _KIND_PREF = {
     "report_failed": "report_ready",
     "infra": "infra",
     "operator_question": "operator_questions",
+    "update_available": "updates",
 }
 
 
@@ -58,6 +59,11 @@ async def create(
     s.add(row)
     await s.flush()
     return row
+
+
+async def exists(s: AsyncSession, *, kind: str, title: str) -> bool:
+    stmt = select(Notification.id).where(Notification.kind == kind, Notification.title == title).limit(1)
+    return (await s.scalar(stmt)) is not None
 
 
 async def notify(

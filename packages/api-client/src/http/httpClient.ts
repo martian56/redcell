@@ -271,6 +271,12 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       version: () => req('/system/version'),
       update: () => req('/system/update', { method: 'POST' }),
       capabilities: () => req('/system/capabilities'),
+      releases: () => req('/system/releases'),
+      checkReleases: () => req('/system/releases/check', { method: 'POST' }),
+      updateChecks: () => req('/system/update/checks'),
+      updateStatus: () => req('/system/update/status'),
+      updateHistory: () => req('/system/update/history'),
+      kali: () => req('/system/kali'),
     },
     notifications: {
       list: () => req('/notifications'),

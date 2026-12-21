@@ -25,7 +25,8 @@ export type NotificationKind =
   | 'report_ready'
   | 'report_failed'
   | 'infra'
-  | 'operator_question';
+  | 'operator_question'
+  | 'update_available';
 
 export interface Notification {
   id: ID;
@@ -559,6 +560,7 @@ export interface Settings {
     reportReady: boolean;
     infra: boolean;
     operatorQuestions: boolean;
+    updates: boolean;
   };
 }
 
@@ -748,10 +750,88 @@ export interface SystemVersion {
   current: string;
   latest?: string | null;
   updateAvailable: boolean;
+  checkedAt?: string | null;
 }
 
 export interface UpdateStarted {
   started: boolean;
+  detail: string;
+  id?: string | null;
+}
+
+export interface ReleaseNote {
+  tag: string;
+  version: string;
+  name: string;
+  publishedAt?: string | null;
+  body: string;
+  url: string;
+  kaliVersion?: string | null;
+}
+
+export interface ReleasesInfo {
+  current: string;
+  latest?: string | null;
+  updateAvailable: boolean;
+  checkedAt?: string | null;
+  error?: string | null;
+  releases: ReleaseNote[];
+}
+
+export type UpdateCheckLevel = 'ok' | 'warn' | 'unknown';
+
+export interface UpdateCheck {
+  key: string;
+  level: UpdateCheckLevel;
+  title: string;
+  detail: string;
+}
+
+export interface UpdateChecks {
+  canUpdate: boolean;
+  selfUpdate: boolean;
+  reason: string;
+  manualCommand: string;
+  target?: string | null;
+  checks: UpdateCheck[];
+}
+
+export type UpdateStepState = 'pending' | 'active' | 'done' | 'failed';
+
+export interface UpdateStep {
+  key: string;
+  label: string;
+  state: UpdateStepState;
+  startedAt?: string | null;
+  finishedAt?: string | null;
+}
+
+export type UpdateResult = 'running' | 'succeeded' | 'failed' | 'unconfirmed';
+
+export interface UpdateRecord {
+  id: string;
+  fromVersion: string;
+  toVersion: string;
+  startedBy: string;
+  status: UpdateResult;
+  error?: string | null;
+  steps: UpdateStep[];
+  startedAt: string;
+  finishedAt?: string | null;
+}
+
+export interface UpdateStatus {
+  current: string;
+  update?: UpdateRecord | null;
+}
+
+export interface KaliInfo {
+  image: string;
+  inUse?: string | null;
+  expected?: string | null;
+  latestReleaseExpects?: string | null;
+  differs?: boolean | null;
+  pullCommand?: string | null;
   detail: string;
 }
 

@@ -63,6 +63,7 @@
     "elevenlabs/eleven-v4-turbo": {"kind": "speech", "price": {"per_million_chars": 40.0}, "voices": ["george", "sarah", "adam", "alice", "bella", "bill", "brian", "callum", "charlie", "chris", "daniel", "eric", "harry", "jessica", "laura", "liam", "lily", "matilda", "river", "roger", "will"], "formats": ["mp3", "pcm"]},
     "elevenlabs/scribe-v2": {"kind": "transcription", "price": {"per_minute": 0.003667}},
     "elevenlabs/scribe-v2-medical": {"kind": "transcription", "price": {"per_minute": 0.003667}},
+    "elevenlabs/scribe-v3": {"kind": "transcription", "price": {"per_minute": 0.003333}},
     "fish-audio/drama-3": {"kind": "speech", "price": {"per_million_chars": 10.0}, "voices": [], "formats": ["mp3", "pcm"]},
     "fish-audio/s1": {"kind": "speech", "price": {"per_million_chars": 15.0}, "voices": [], "formats": ["mp3", "pcm"]},
     "fish-audio/s2-pro": {"kind": "speech", "price": {"per_million_chars": 15.0}, "voices": [], "formats": ["mp3", "pcm"]},

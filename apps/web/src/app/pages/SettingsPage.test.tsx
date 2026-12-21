@@ -8,7 +8,7 @@ const h = vi.hoisted(() => {
     execution: { dockerImage: 'kali', mobileDockerImage: 'mobile' },
     scope: { allowPrivateTargets: false, requestsPerSecond: 5 },
     report: { companyName: '', classification: '', contact: '' },
-    notifications: { runFinished: true, runFailed: true, criticalFindings: true, reportReady: true, infra: true, operatorQuestions: true },
+    notifications: { runFinished: true, runFailed: true, criticalFindings: true, reportReady: true, infra: true, operatorQuestions: true, updates: true },
   };
   const mutation = { mutateAsync: async () => undefined, isPending: false };
   return { settings, mutation };

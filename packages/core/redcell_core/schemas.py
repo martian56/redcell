@@ -531,6 +531,7 @@ class NotificationSettings(Camel):
     report_ready: bool = True
     infra: bool = False
     operator_questions: bool = True
+    updates: bool = True
 
 
 class Settings(Camel):
