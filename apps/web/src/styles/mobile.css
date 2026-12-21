@@ -290,41 +290,40 @@
   padding-bottom: 6px;
 }
 
-
 @media (orientation: landscape) and (max-height: 500px) {
-  :where(.rc-phone) {
+  :root.rc-phone {
     --rc-bottom-nav-h: 40px;
     --rc-mobile-top-h: 40px;
   }
-  :where(.rc-phone) .main-card {
+  .rc-phone .main-card {
     padding-left: var(--rc-safe-left);
     padding-right: var(--rc-safe-right);
   }
-  :where(.rc-phone) .head {
+  .rc-phone .head {
     padding-left: 8px;
   }
-  :where(.rc-phone) .head .iconbtn {
+  .rc-phone .head .iconbtn {
     width: 34px;
     height: 34px;
   }
-  :where(.rc-phone) .mnav {
+  .rc-phone .mnav {
     padding-left: var(--rc-safe-left);
     padding-right: var(--rc-safe-right);
   }
-  :where(.rc-phone) .mnav-tab {
+  .rc-phone .mnav-tab {
     flex-direction: row;
     gap: 6px;
     min-height: var(--rc-bottom-nav-h);
     font-size: 12px;
   }
-  :where(.rc-phone) .mnav-tab svg {
+  .rc-phone .mnav-tab svg {
     width: 18px;
     height: 18px;
   }
-  :where(.rc-phone) .mws-tabs {
+  .rc-phone .mws-tabs {
     padding: 4px 8px;
   }
-  :where(.rc-phone) .mws-tab {
+  .rc-phone .mws-tab {
     min-height: 28px;
     padding: 2px 10px;
     font-size: 12.5px;
