@@ -96,6 +96,21 @@ _AFTER_OBJECTIVE_TOOLS = {"record_finding", "record_loot", "record_host", "recor
 _AFTER_OBJECTIVE_NOTE = "not run: the objective is met and the run is ending"
 
 
+def _newest_per_filename(rows: list[Any]) -> list[Any]:
+    """Keep only the newest row for each filename (issue #584).
+
+    Staging writes every file to the same /root/assessment/<name> path, so
+    when two uploads share a name the one written last wins. Keeping just the
+    newest row per name makes the latest upload the one the run sees.
+    created_at is an ISO-8601 string, so lexicographic order is time order.
+    """
+    newest: dict[str, Any] = {}
+    for row in sorted(rows, key=lambda r: r.created_at or "", reverse=True):
+        newest.setdefault(row.filename, row)
+    keep = {id(row) for row in newest.values()}
+    return [row for row in rows if id(row) in keep]
+
+
 class _State(TypedDict, total=False):
     messages: list[dict[str, Any]]
     steps: int
@@ -410,6 +425,7 @@ class LiveRunner(
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
             afiles += await files_repo.list_for_session(s, session.id, kind="chat")
+            afiles = _newest_per_filename(afiles)
             self.assessment_files = []
             self._assessment_meta = [(f.bucket, f.object_key, f.filename) for f in afiles]
             base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
