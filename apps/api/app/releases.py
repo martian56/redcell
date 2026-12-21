@@ -196,9 +196,11 @@ async def migrations_between(current: str, target: str) -> dict:
     if r.status_code != 200:
         return {"known": False, "count": 0, "reason": f"GitHub could not compare the two versions ({r.status_code})"}
     try:
-        files = r.json().get("files") or []
+        files = r.json().get("files")
     except (ValueError, AttributeError):
-        files = []
+        files = None
+    if not isinstance(files, list):
+        return {"known": False, "count": 0, "reason": "GitHub sent a comparison that could not be read"}
     added = [f for f in files if isinstance(f, dict)
              and str(f.get("filename", "")).startswith(MIGRATIONS_DIR)
              and str(f.get("filename", "")).endswith(".py")
