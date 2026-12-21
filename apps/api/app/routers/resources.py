@@ -100,10 +100,12 @@ async def _session_schema(s: AsyncSession, row) -> Session:
     sch.severity_counts = await sessions_repo.severity_counts(s, row.id)
     attached = await session_servers_repo.list_for_session(s, row.id)
     sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
-    if row.active_run_id and await steer.get_awaiting(row.active_run_id) is not None:
+    wait = await steer.get_awaiting(row.active_run_id) if row.active_run_id else None
+    if wait is not None:
         run = await runs_repo.get(s, row.active_run_id)
         if run is not None and run.status in _WAITING_STATUSES:
             sch.waiting_run_id = run.id
+            sch.waiting_for_operator = OperatorWait(**wait)
     return sch
 
 

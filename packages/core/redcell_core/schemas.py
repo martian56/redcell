@@ -101,6 +101,7 @@ class Session(Camel):
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
     waiting_run_id: str | None = None
+    waiting_for_operator: OperatorWait | None = None
 
 
 class UpdateSessionInput(Camel):

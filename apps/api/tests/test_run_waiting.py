@@ -71,6 +71,7 @@ def test_waiting_run_is_reported_and_cleared_on_stop():
         recent = {r["id"]: r for r in c.get("/api/v1/runs/recent?limit=50").json()}
         assert recent[rid]["waitingForOperator"]["messageId"] == mid
         assert c.get(f"/api/v1/sessions/{sid}").json()["waitingRunId"] == rid
+        assert c.get(f"/api/v1/sessions/{sid}").json()["waitingForOperator"]["messageId"] == mid
         sessions = {x["id"]: x for x in c.get("/api/v1/sessions").json()}
         assert sessions[sid]["waitingRunId"] == rid
 
