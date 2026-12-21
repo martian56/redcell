@@ -218,6 +218,29 @@ def test_a_catalog_reload_drops_cached_capabilities_and_statuses():
     before = model_caps.generation()
     model_caps.reload()
     assert model_caps.generation() == before + 1
-    assert model_caps._caps.cache_info().currsize == 0 and model_caps._specialist_index.cache_info().currsize == 0
+    assert model_caps._caps.cache_info().currsize == 0 and model_caps._provider_specialists.cache_info().currsize == 0
     _statuses({"openai"})
     assert hm._statuses.cache_info().misses == misses + 1
+
+
+def test_a_lookup_for_a_provider_without_specialists_evaluates_no_other_provider(monkeypatch):
+    model_caps.reload()
+    seen = []
+    real = model_caps.callable_direct
+    monkeypatch.setattr(model_caps, "callable_direct", lambda pid, mid: seen.append(pid) or real(pid, mid))
+    model_caps.caps("ollama", "gemma-4-31b-it")
+    model_caps.specialist("custom", "my-model")
+    assert seen == []
+    model_caps.caps("deepseek", "deepseek-v4-pro")
+    assert set(seen) <= {"deepseek"}
+    model_caps.reload()
+
+
+def test_a_cold_lookup_does_not_import_litellm():
+    import subprocess
+    import sys
+
+    code = ("import sys; from redcell_core import model_caps; model_caps.caps('ollama', 'gemma-4-31b-it'); "
+            "model_caps.caps('custom', 'my-model'); print('litellm' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"

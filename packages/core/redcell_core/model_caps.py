@@ -178,8 +178,8 @@ def reload() -> None:
     _synced.cache_clear()
     _families.cache_clear()
     _synced_specialists.cache_clear()
-    _specialist_index.cache_clear()
-    _specialist_lookup.cache_clear()
+    _provider_specialists.cache_clear()
+    _provider_lookup.cache_clear()
     _caps.cache_clear()
 
 
@@ -286,40 +286,41 @@ def _entry_caps(pid: str, e: dict, source: str) -> ModelCaps:
                      voices=voices, formats=tuple(e.get("formats") or ()))
 
 
-@lru_cache(maxsize=1)
-def _specialist_index() -> dict[str, tuple[ModelCaps, ...]]:
-    out: dict[str, tuple[ModelCaps, ...]] = {}
-    for pid in sorted(set(SPECIALISTS) | set(_synced_specialists())):
-        hand = {e["model"]: e for e in SPECIALISTS.get(pid, [])}
-        found: list[ModelCaps] = []
-        for mid, e in sorted((_synced_specialists().get(pid) or {}).items()):
-            if mid in hand or e.get("kind") not in _SHAPES:
-                continue
-            if callable_direct(pid, mid):
-                found.append(_entry_caps(pid, {**e, "model": mid}, "catalog"))
-        found += [_entry_caps(pid, e, "override") for e in hand.values()]
-        out[pid] = tuple(found)
-    return out
+def _specialist_providers() -> list[str]:
+    return sorted(set(SPECIALISTS) | set(_synced_specialists()))
 
 
-@lru_cache(maxsize=1)
-def _specialist_lookup() -> dict[tuple[str, str], ModelCaps]:
-    out: dict[tuple[str, str], ModelCaps] = {}
-    for pid, found in _specialist_index().items():
-        for c in found:
-            out.setdefault((pid, c.model), c)
+@lru_cache(maxsize=64)
+def _provider_specialists(pid: str) -> tuple[ModelCaps, ...]:
+    hand = {e["model"]: e for e in SPECIALISTS.get(pid, [])}
+    found: list[ModelCaps] = []
+    for mid, e in sorted((_synced_specialists().get(pid) or {}).items()):
+        if mid in hand or e.get("kind") not in _SHAPES:
+            continue
+        if callable_direct(pid, mid):
+            found.append(_entry_caps(pid, {**e, "model": mid}, "catalog"))
+    found += [_entry_caps(pid, e, "override") for e in hand.values()]
+    return tuple(found)
+
+
+@lru_cache(maxsize=64)
+def _provider_lookup(pid: str) -> dict[str, ModelCaps]:
+    out: dict[str, ModelCaps] = {}
+    for c in _provider_specialists(pid):
+        out.setdefault(c.model, c)
     return out
 
 
 def specialists(provider: str | None = None) -> list[ModelCaps]:
-    index = _specialist_index()
     if provider is not None:
-        return list(index.get(provider, ()))
-    return [c for found in index.values() for c in found]
+        return list(_provider_specialists(provider)) if provider in _specialist_providers() else []
+    return [c for pid in _specialist_providers() for c in _provider_specialists(pid)]
 
 
 def specialist(provider: str, model: str) -> ModelCaps | None:
-    return _specialist_lookup().get((provider, model))
+    if provider not in _specialist_providers():
+        return None
+    return _provider_lookup(provider).get(model)
 
 
 def caps(provider: str, model: str) -> ModelCaps:
