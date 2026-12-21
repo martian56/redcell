@@ -315,6 +315,10 @@
   .sd.waiting {
     animation: none;
   }
+  .q-flash {
+    animation: none;
+    background: color-mix(in srgb, var(--high) 8%, transparent);
+  }
 }
 .q-flash {
   border-radius: var(--r);
