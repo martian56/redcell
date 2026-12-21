@@ -283,15 +283,36 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       markRead: (id) => req(`/notifications/${id}/read`, { method: 'POST' }),
       markAllRead: () => req('/notifications/read-all', { method: 'POST' }),
       subscribe: (cb) => {
-        const ws = new WebSocket(`${wsUrl}/notifications`);
-        ws.onmessage = (ev) => {
-          try {
-            cb(JSON.parse(ev.data as string));
-          } catch {
-            /* ignore malformed frames */
-          }
+        let ws: WebSocket | null = null;
+        let closed = false;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        let delay = 1000;
+        const open = () => {
+          if (closed) return;
+          const sock = new WebSocket(`${wsUrl}/notifications`);
+          ws = sock;
+          sock.onopen = () => {
+            delay = 1000;
+          };
+          sock.onmessage = (ev) => {
+            try {
+              cb(JSON.parse(ev.data as string));
+            } catch {
+              /* ignore malformed frames */
+            }
+          };
+          sock.onclose = () => {
+            if (closed || ws !== sock) return;
+            retry = setTimeout(open, delay);
+            delay = Math.min(delay * 2, 30_000);
+          };
         };
-        return () => ws.close();
+        open();
+        return () => {
+          closed = true;
+          clearTimeout(retry);
+          ws?.close();
+        };
       },
     },
     interceptions: {

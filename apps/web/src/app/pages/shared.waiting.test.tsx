@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import type { Session } from '@redcell/api-client';
+
+vi.mock('@/features/hooks', () => ({
+  useUpdateSession: () => ({ mutate: vi.fn() }),
+  useDeleteSession: () => ({ mutate: vi.fn() }),
+}));
+vi.mock('@/features/ModelFacts', () => ({ ModelFactsLine: () => null }));
+
+import { SessionRow, sessionHref } from './shared';
+
+const base = {
+  id: 'ses-1',
+  name: 'Acme web',
+  client: 'Acme',
+  kind: 'network',
+  status: 'active',
+  scope: [],
+  targets: [],
+  createdAt: '2026-12-01T09:00:00Z',
+  noiseProfile: 'balanced',
+  interceptionMode: 'autonomous',
+  findingsCount: 0,
+  severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
+  servers: [],
+} as unknown as Session;
+
+const waiting = {
+  ...base,
+  waitingRunId: 'run-2',
+  waitingForOperator: { messageId: 'msg-q', askedAt: '2026-12-01T10:00:00Z', question: 'Raise to full?' },
+} as Session;
+
+function renderRow(s: Session) {
+  return render(
+    <table>
+      <tbody>
+        <SessionRow s={s} onOpen={() => undefined} />
+      </tbody>
+    </table>,
+  );
+}
+
+describe('SessionRow waiting for the operator', () => {
+  it('shows the plain status when no run is waiting', () => {
+    renderRow(base);
+    expect(screen.getByText('active')).toBeInTheDocument();
+    expect(screen.queryByText('Waiting for you')).toBeNull();
+    expect(sessionHref(base)).toBe('/sessions/ses-1');
+  });
+
+  it('shows the waiting status and opens the waiting question', () => {
+    const { container } = renderRow(waiting);
+    expect(screen.getByText('Waiting for you')).toHaveClass('status', 'waiting');
+    expect(container.querySelector('.sd')).toHaveClass('waiting');
+    expect(sessionHref(waiting)).toBe('/sessions/ses-1?run=run-2&ask=msg-q');
+  });
+});

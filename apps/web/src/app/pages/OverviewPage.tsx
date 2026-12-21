@@ -3,7 +3,7 @@ import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
 import { AreaChart } from '@/components/ui/AreaChart';
-import { SessionRow } from './shared';
+import { SessionRow, sessionHref } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
   critical: 'Critical',
@@ -199,7 +199,7 @@ export function OverviewPage() {
                 .reverse()
                 .slice(0, 8)
                 .map((s) => (
-                  <SessionRow key={s.id} s={s} onOpen={() => nav(`/sessions/${s.id}`)} />
+                  <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />
                 ))}
             </tbody>
           </table>

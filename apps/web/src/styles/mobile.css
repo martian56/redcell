@@ -42,6 +42,11 @@
     padding: 0 7px;
     font-size: 0;
   }
+  .head .pill.waiting {
+    gap: 6px;
+    padding: 0 9px 0 7px;
+    font-size: 11.5px;
+  }
   .head .btn {
     padding: 0 10px;
   }

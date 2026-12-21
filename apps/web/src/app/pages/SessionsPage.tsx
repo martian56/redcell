@@ -1,7 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { useSessions } from '@/features/hooks';
 import { oneOf, useUrlState } from '@/lib/urlState';
-import { SessionRow, FilterMenu } from './shared';
+import { SessionRow, FilterMenu, sessionHref } from './shared';
 
 const STATUSES = ['all', 'planning', 'active', 'archived'] as const;
 const KINDS = ['all', 'general', 'network', 'osint', 'mobile', 'code'] as const;
@@ -74,7 +74,7 @@ export function SessionsPage() {
                   </td>
                 </tr>
               ) : (
-                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(`/sessions/${s.id}`)} />)
+                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
               )}
             </tbody>
           </table>

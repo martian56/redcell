@@ -17,6 +17,8 @@ export function PanelWindowPage() {
   const { id, panel } = useParams();
   const [params] = useSearchParams();
   const runParam = params.get('run');
+  const askParam = params.get('ask');
+  const focusQuestion = useUI((s) => s.focusQuestion);
   const sessionId = id ?? null;
   const panelId = panel && SWAPPABLE.includes(panel as PanelId) ? (panel as PanelId) : null;
   const setActiveSession = useUI((s) => s.setActiveSession);
@@ -33,6 +35,14 @@ export function PanelWindowPage() {
   useEffect(() => {
     if (session) setActiveRun(runParam ?? session.activeRunId ?? null);
   }, [session, runParam, setActiveRun]);
+
+  const asked = useRef<string | null>(null);
+  const loaded = !!session;
+  useEffect(() => {
+    if (!loaded || !askParam || asked.current === askParam) return;
+    asked.current = askParam;
+    focusQuestion(askParam);
+  }, [loaded, askParam, focusQuestion]);
 
   useEffect(() => {
     if (!sessionId || !panelId || !allowed) return;
