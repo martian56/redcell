@@ -20,7 +20,9 @@ export function ConsolePage() {
   const activeRunId = useUI((s) => s.activeRunId);
   const { data: session, isLoading, isFetching } = useSession(id ?? null);
   useConsoleRun(id ?? null, session, isFetching);
-  useAskParam(session?.id === id && !!session);
+  const workspaceKind = useWorkspace((s) => s.kind);
+  const sessionKind = session?.status === 'planning' ? PLANNING_KIND : session?.kind;
+  useAskParam(!!session && session.id === id && workspaceKind === sessionKind);
   usePanelHints(
     session?.id === id && session?.status !== 'planning' ? activeRunId : null,
     session?.status === 'planning' ? undefined : session?.kind,
