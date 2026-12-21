@@ -32,6 +32,7 @@ from .session_server import SessionServer  # noqa: E402
 from .settings import AppSettings  # noqa: E402
 from .shell import Shell  # noqa: E402
 from .skill import SkillRecord  # noqa: E402
+from .system_update import SystemUpdate  # noqa: E402
 from .target_artifact import TargetArtifact  # noqa: E402
 from .user import User  # noqa: E402
 from .vpn_profile import VpnProfile  # noqa: E402
@@ -43,4 +44,5 @@ __all__ = [
     "ProviderCredential", "Notification", "Secret", "SessionServer", "IntelEntity",
     "IntelRelation", "InterceptionRule", "InterceptionEvent",
     "EngagementMemory", "KnowledgeEntry", "Decision", "SkillRecord", "VpnProfile", "TargetArtifact",
+    "SystemUpdate",
 ]

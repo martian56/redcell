@@ -31,6 +31,7 @@ const PAGES: Item[] = [
   { id: 'p-knowledge', group: 'Pages', label: 'Knowledge', to: '/knowledge', icon: 'knowledge', keywords: 'memory engagement' },
   { id: 'p-playbooks', group: 'Pages', label: 'Playbooks', to: '/playbooks', icon: 'playbooks', keywords: 'skills techniques' },
   { id: 'p-settings', group: 'Pages', label: 'Settings', to: '/settings', icon: 'settings' },
+  { id: 'p-updates', group: 'Pages', label: 'Updates', to: '/updates', icon: 'updates', keywords: 'version release upgrade changelog' },
 ];
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {

@@ -31,6 +31,7 @@ import type {
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
+import { createMockSystem } from './mockSystem';
 
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -212,6 +213,7 @@ const DEFAULT_SETTINGS: Settings = {
     criticalFindings: true,
     reportReady: true,
     infra: false,
+    updates: true,
   },
 };
 
@@ -1560,37 +1562,7 @@ export function createMockClient(): ApiClient {
         return `ws://mock/api/v1/ws/device/${sessionId}`;
       },
     },
-    system: (() => {
-      let updated = false;
-      return {
-        async version() {
-          await delay();
-          return updated
-            ? { current: '0.3.3', latest: '0.3.3', updateAvailable: false }
-            : { current: '0.3.2', latest: '0.3.3', updateAvailable: true };
-        },
-        async update() {
-          await delay(300);
-          updated = true;
-          return { started: true, detail: 'Update started (mock).' };
-        },
-        async capabilities() {
-          await delay();
-          return {
-            host: {
-              dockerReachable: true, os: 'Ubuntu 26.04.1 LTS', osType: 'linux',
-              kernel: '7.0.0-30-generic', arch: 'x86_64', cpus: 2, ramGb: 3.7,
-            },
-            features: {
-              live_execution: { available: true, reason: 'Docker is reachable on the deployment host' },
-              reverse_shell_catch: { available: true, reason: 'native Linux Docker host' },
-              network_pivot: { available: true, reason: 'native Linux Docker host' },
-              dynamic_mobile: { available: true, reason: 'runs the app live on this host with redroid (requires the binder kernel module on the host)' },
-            },
-          };
-        },
-      };
-    })(),
+    system: createMockSystem(),
     notifications: (() => {
       const iso = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       let items: Notification[] = [

@@ -15,6 +15,7 @@ export const NAV_ICONS = {
   proxies: <Icon name="proxies" />,
   vpn: <Icon name="vpn" />,
   settings: <Icon name="settings" />,
+  updates: <Icon name="updates" />,
   findings: <Icon name="findings" />,
   reports: <Icon name="reports" />,
   knowledge: <Icon name="knowledge" />,
@@ -39,6 +40,7 @@ export const SECONDARY_NAV: NavItem[] = [
   { to: '/proxies', label: 'Proxies', icon: NAV_ICONS.proxies },
   { to: '/vpn', label: 'VPN', icon: NAV_ICONS.vpn },
   { to: '/settings', label: 'Settings', icon: NAV_ICONS.settings },
+  { to: '/updates', label: 'Updates', icon: NAV_ICONS.updates },
 ];
 
 export const SIDEBAR_GROUPS: { label?: string; items: NavItem[] }[] = [

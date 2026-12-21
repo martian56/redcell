@@ -69,6 +69,11 @@ import type {
   Capabilities,
   SystemVersion,
   UpdateStarted,
+  ReleasesInfo,
+  UpdateChecks,
+  UpdateStatus,
+  UpdateRecord,
+  KaliInfo,
 } from './types';
 
 export type Unsubscribe = () => void;
@@ -317,6 +322,12 @@ export interface ApiClient {
     version(): Promise<SystemVersion>;
     update(): Promise<UpdateStarted>;
     capabilities(): Promise<Capabilities>;
+    releases(): Promise<ReleasesInfo>;
+    checkReleases(): Promise<ReleasesInfo>;
+    updateChecks(): Promise<UpdateChecks>;
+    updateStatus(): Promise<UpdateStatus>;
+    updateHistory(): Promise<UpdateRecord[]>;
+    kali(): Promise<KaliInfo>;
   };
   notifications: {
     list(params?: ListQuery): Promise<NotificationFeed>;
