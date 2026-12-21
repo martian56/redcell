@@ -23,6 +23,11 @@ export function liveRunOf(runs: Run[] | undefined): Run | null {
   return runs?.find((r) => LIVE_RUN_STATUSES.has(r.status)) ?? null;
 }
 
+export function chatRunIdOf(runId: string | null, run: Run | undefined, runs: Run[] | undefined): string | null {
+  const live = liveRunOf(runs);
+  return live && live.id !== runId && run?.kind !== 'planning' ? live.id : runId;
+}
+
 export function useOpenRun() {
   const location = useLocation();
   const navigate = useNavigate();

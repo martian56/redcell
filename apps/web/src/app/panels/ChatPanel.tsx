@@ -52,7 +52,7 @@ import {
 } from './chat/Attachments';
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
-import { ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
+import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
@@ -325,6 +325,7 @@ function PlusMenu({
             </button>
             <div className="px-3 [&_.formrow]:py-2.5">
               <ReadAloudPrefs />
+              <AutoReadPref />
             </div>
           </div>
         ) : (

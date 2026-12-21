@@ -1,0 +1,113 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import type { ChatMessage, HelperStatus } from '@redcell/api-client';
+import { useReadAloud } from '@/store/readAloud';
+import { useUI } from '@/store/ui';
+
+const h = vi.hoisted(() => {
+  const subs: ((m: ChatMessage) => void)[] = [];
+  const unsub = vi.fn();
+  const api = {
+    chat: {
+      subscribe: vi.fn((_runId: string, cb: (m: ChatMessage) => void) => {
+        subs.push(cb);
+        return unsub;
+      }),
+      speech: vi.fn(async () => new Blob(['x'])),
+    },
+  };
+  return { subs, unsub, api, speakAvailable: true };
+});
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+vi.mock('@/features/hooks', () => ({
+  useRuns: () => ({ data: [] }),
+  useRun: () => ({ data: undefined }),
+  useHelpers: () => ({
+    data: [{ task: 'speak', available: h.speakAvailable, reason: '' } as unknown as HelperStatus],
+  }),
+}));
+
+import { readsAloud, useAutoReadAloud } from './autoReadAloud';
+
+const realState = useReadAloud.getState();
+const enqueue = vi.fn();
+const stop = vi.fn();
+const prime = vi.fn();
+
+const msg = (id: string, role: ChatMessage['role'], text = 'Found an open port.', extra: Partial<ChatMessage> = {}) =>
+  ({ id, runId: 'run-1', role, text, ts: '2026-12-21T10:00:00Z', ...extra }) as ChatMessage;
+
+const emit = (m: ChatMessage) => act(() => h.subs.forEach((cb) => cb(m)));
+
+beforeEach(() => {
+  h.subs.length = 0;
+  h.speakAvailable = true;
+  h.api.chat.subscribe.mockClear();
+  h.api.chat.speech.mockClear();
+  enqueue.mockClear();
+  stop.mockClear();
+  prime.mockClear();
+  useReadAloud.setState({ enqueue, stop, prime, autoRead: true });
+  useUI.setState({ activeSessionId: 'ses-1', activeRunId: 'run-1' });
+});
+
+afterEach(() => {
+  useReadAloud.setState({ ...realState, autoRead: false });
+});
+
+describe('readsAloud', () => {
+  it('reads assistant text only', () => {
+    expect(readsAloud(msg('a', 'assistant'))).toBe(true);
+    expect(readsAloud(msg('b', 'operator'))).toBe(false);
+    expect(readsAloud(msg('c', 'assistant', '   '))).toBe(false);
+    expect(readsAloud(msg('d', 'assistant', 'x', { card: { type: 'retry' } } as Partial<ChatMessage>))).toBe(false);
+  });
+});
+
+describe('useAutoReadAloud', () => {
+  it('does nothing while the setting is off', () => {
+    useReadAloud.setState({ autoRead: false });
+    renderHook(() => useAutoReadAloud());
+    expect(h.api.chat.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('does nothing without a read aloud model', () => {
+    h.speakAvailable = false;
+    renderHook(() => useAutoReadAloud());
+    expect(h.api.chat.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('listens to live messages only and queues each new reply once', () => {
+    renderHook(() => useAutoReadAloud());
+    expect(h.api.chat.subscribe).toHaveBeenCalledWith('run-1', expect.any(Function));
+    expect(enqueue).not.toHaveBeenCalled();
+    emit(msg('m1', 'assistant'));
+    emit(msg('m1', 'assistant'));
+    emit(msg('m2', 'assistant', ''));
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueue.mock.calls[0]![0]).toMatchObject({ id: 'm1', auto: true });
+  });
+
+  it('cancels reading when the operator sends a message', () => {
+    renderHook(() => useAutoReadAloud());
+    emit(msg('o1', 'operator'));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it('stops listening when the setting is turned off', () => {
+    renderHook(() => useAutoReadAloud());
+    act(() => useReadAloud.setState({ autoRead: false }));
+    expect(h.unsub).toHaveBeenCalled();
+  });
+
+  it('primes audio on the first tap so later replies can play', () => {
+    renderHook(() => useAutoReadAloud());
+    act(() => {
+      window.dispatchEvent(new Event('pointerdown'));
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+    expect(prime).toHaveBeenCalledTimes(1);
+  });
+});

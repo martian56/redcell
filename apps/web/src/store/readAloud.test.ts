@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useToasts } from '@/components/ui/toast';
-import { clampSpeed, readAloudEnv, useReadAloud, type SpeechItem } from './readAloud';
+import { clampSpeed, readAloudEnv, resetReadAloudPlayer, useReadAloud, type SpeechItem } from './readAloud';
 
 type FakeAudio = {
   src: string;
@@ -18,9 +18,9 @@ let made: FakeAudio[] = [];
 let playImpl: () => Promise<void> = () => Promise.resolve();
 const original = { ...readAloudEnv };
 
-function fakeAudio(src: string): FakeAudio {
+function fakeAudio(): FakeAudio {
   const a: FakeAudio = {
-    src,
+    src: '',
     playbackRate: 1,
     defaultPlaybackRate: 1,
     preservesPitch: false,
@@ -46,7 +46,8 @@ const state = () => useReadAloud.getState();
 beforeEach(() => {
   made = [];
   playImpl = () => Promise.resolve();
-  readAloudEnv.createAudio = (src) => fakeAudio(src) as unknown as HTMLAudioElement;
+  resetReadAloudPlayer();
+  readAloudEnv.createAudio = () => fakeAudio() as unknown as HTMLAudioElement;
   readAloudEnv.createUrl = (b) => `blob:${(b as Blob).size}-${made.length}`;
   readAloudEnv.revokeUrl = () => undefined;
   useToasts.setState({ toasts: [] });
@@ -82,12 +83,12 @@ describe('read aloud player', () => {
     await flush();
     expect(state().current?.id).toBe('a');
     expect(state().queue.map((q) => q.id)).toEqual(['b']);
-    expect(made).toHaveLength(1);
+    expect(made[0]!.play).toHaveBeenCalledTimes(1);
     made[0]!.onended?.();
     await flush();
     expect(state().current).toEqual({ id: 'b', status: 'playing' });
-    expect(made[0]!.paused).toBe(true);
-    made[1]!.onended?.();
+    expect(made[0]!.play).toHaveBeenCalledTimes(2);
+    made[0]!.onended?.();
     expect(state().current).toBeNull();
   });
 
@@ -98,8 +99,9 @@ describe('read aloud player', () => {
     state().stop();
     expect(state().current).toBeNull();
     expect(state().queue).toEqual([]);
+    expect(made[0]!.paused).toBe(true);
     await flush();
-    expect(made).toHaveLength(1);
+    expect(made[0]!.play).toHaveBeenCalledTimes(1);
   });
 
   it('a manual play replaces whatever was queued', async () => {
@@ -153,6 +155,22 @@ describe('read aloud player', () => {
     await flush();
     expect(state().current?.id).toBe('c');
     expect(useToasts.getState().toasts).toHaveLength(1);
+  });
+});
+
+describe('unlocking audio on a tap', () => {
+  it('reuses one audio element and primes it inside the tap', async () => {
+    state().toggle(item('m1'));
+    expect(made).toHaveLength(1);
+    expect(made[0]!.play).toHaveBeenCalledTimes(1);
+    expect(made[0]!.src).toMatch(/^data:audio\/wav/);
+    await flush();
+    expect(made[0]!.src).toMatch(/^blob:/);
+    expect(state().current).toEqual({ id: 'm1', status: 'playing' });
+    state().toggle(item('m2'));
+    await flush();
+    expect(made).toHaveLength(1);
+    expect(state().current?.id).toBe('m2');
   });
 });
 

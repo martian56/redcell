@@ -1,5 +1,6 @@
 import { cn } from '@/lib/cn';
 import { Icon } from '@/components/ui/Icon';
+import { Switch } from '@/components/ui/Switch';
 import { SPEEDS, speedLabel, useReadAloud } from '@/store/readAloud';
 
 export function nextSpeed(speed: number): number {
@@ -40,6 +41,22 @@ export function ReadAloudPrefs() {
   );
 }
 
+export function AutoReadPref() {
+  const autoRead = useReadAloud((s) => s.autoRead);
+  const setAutoRead = useReadAloud((s) => s.setAutoRead);
+  return (
+    <div className="formrow">
+      <div className="min-w-0">
+        <div className="ft">Read new replies aloud</div>
+        <div className="fd">
+          Reads each new reply from the agent as it arrives, while the session is open. Needs a read aloud model.
+        </div>
+      </div>
+      <Switch checked={autoRead} onChange={setAutoRead} label="Read new replies aloud" />
+    </div>
+  );
+}
+
 export function ReadAloudCard() {
   return (
     <div className="card" style={{ marginTop: 16 }}>
@@ -49,6 +66,7 @@ export function ReadAloudCard() {
       </div>
       <div className="card-b">
         <ReadAloudPrefs />
+        <AutoReadPref />
       </div>
     </div>
   );

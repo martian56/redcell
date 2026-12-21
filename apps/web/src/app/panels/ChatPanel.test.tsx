@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
+import { useReadAloud } from '@/store/readAloud';
 import type { ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -434,6 +435,22 @@ describe('draft', () => {
     cleanup();
     const again = await composer();
     expect(again.value).toBe('');
+  });
+});
+
+describe('read aloud', () => {
+  it('stops reading aloud when the operator sends a message', async () => {
+    const real = useReadAloud.getState().stop;
+    const stop = vi.fn();
+    useReadAloud.setState({ stop });
+    try {
+      const box = await composer();
+      type(box, 'next step');
+      key(box, 'Enter');
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      useReadAloud.setState({ stop: real });
+    }
   });
 });
 

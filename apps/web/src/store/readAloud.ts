@@ -11,8 +11,10 @@ export type ReadAloudStatus = 'loading' | 'playing';
 
 type SpeedAudio = HTMLAudioElement & { webkitPreservesPitch?: boolean; mozPreservesPitch?: boolean };
 
+const SILENCE = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+
 export const readAloudEnv = {
-  createAudio: (src: string): HTMLAudioElement => new Audio(src),
+  createAudio: (): HTMLAudioElement => new Audio(),
   createUrl: (blob: Blob): string => URL.createObjectURL(blob),
   revokeUrl: (url: string): void => URL.revokeObjectURL(url),
 };
@@ -30,10 +32,25 @@ interface ReadAloudState {
   enqueue: (item: SpeechItem) => void;
   unlock: () => void;
   stop: () => void;
+  prime: () => void;
 }
 
+let shared: HTMLAudioElement | null = null;
 let audio: HTMLAudioElement | null = null;
 let url: string | null = null;
+let primed = false;
+
+function element(): HTMLAudioElement {
+  shared ??= readAloudEnv.createAudio();
+  return shared;
+}
+
+export function resetReadAloudPlayer() {
+  shared = null;
+  audio = null;
+  url = null;
+  primed = false;
+}
 let token = 0;
 let autoErrorShown = false;
 
@@ -127,7 +144,8 @@ export const useReadAloud = create<ReadAloudState>()(
           (blob) => {
             if (mine !== token) return;
             url = readAloudEnv.createUrl(blob);
-            const el = readAloudEnv.createAudio(url);
+            const el = element();
+            el.src = url;
             applySpeed(el, get().speed);
             el.onended = () => finished(mine);
             el.onerror = () => failed(mine, item, new Error('The audio could not be played.'));
@@ -157,7 +175,29 @@ export const useReadAloud = create<ReadAloudState>()(
           const { current, blocked } = get();
           if (blocked?.id === item.id) return get().unlock();
           if (current?.id === item.id) return get().stop();
+          get().prime();
           get().play(item);
+        },
+        prime: () => {
+          if (primed || audio) return;
+          primed = true;
+          const el = element();
+          el.src = SILENCE;
+          let p: Promise<void> | undefined;
+          try {
+            p = el.play();
+          } catch {
+            primed = false;
+            return;
+          }
+          Promise.resolve(p).then(
+            () => {
+              if (!audio) el.pause();
+            },
+            () => {
+              if (!audio) primed = false;
+            },
+          );
         },
         play: (item) => {
           autoErrorShown = false;
