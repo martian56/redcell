@@ -178,3 +178,46 @@ def test_the_cheapest_priced_speech_model_wins_and_free_or_music_models_are_skip
     assert all(not c.model.endswith(":free") and "lyria" not in c.model for c in ranked)
     assert hm._estimate(ranked[0]) <= hm._estimate(ranked[1])
     assert ranked[0].voices
+
+
+def _statuses(keyed, choices=None, main=("deepseek", "deepseek-v4-pro")):
+    return {r["task"]: r for r in hm.statuses(PROVIDERS, set(keyed), choices or {}, main, main)}
+
+
+def test_statuses_match_the_resolver_and_list_ranked_options():
+    rows = _statuses({"deepseek", "openai"})
+    for task in hm.TASKS:
+        r = resolve(task, ("deepseek", "deepseek-v4-pro"), {"deepseek", "openai"})
+        eff = rows[task]["effective"]
+        assert (eff or {}).get("model") == r.model and rows[task]["reason"] == r.reason
+        ranked = hm.rank(task, hm.candidates(task, hm.usable(PROVIDERS, {"deepseek", "openai"})), "deepseek")
+        assert [o["model"] for o in rows[task]["options"]] == [c.model for c in ranked]
+
+
+def test_statuses_are_served_from_cache_for_the_same_inputs():
+    hm._statuses.cache_clear()
+    first = _statuses({"openai"})
+    second = _statuses({"openai"})
+    assert first == second and hm._statuses.cache_info().hits == 1
+
+
+def test_statuses_follow_key_choice_and_main_model_changes():
+    assert not _statuses({"deepseek"})["hear_audio"]["available"]
+    assert _statuses({"deepseek", "groq"})["hear_audio"]["effective"]["provider"] == "groq"
+    chosen = _statuses({"deepseek", "groq"}, {"hear_audio": {"provider": "groq", "model": "whisper-large-v3"}})
+    assert chosen["hear_audio"]["effective"]["model"] == "whisper-large-v3"
+    assert chosen["hear_audio"]["configured"]["model"] == "whisper-large-v3"
+    native = _statuses({"deepseek"}, main=("anthropic", "claude-opus-5-5"))
+    assert native["read_file"]["native"] is True
+
+
+def test_a_catalog_reload_drops_cached_capabilities_and_statuses():
+    _statuses({"openai"})
+    model_caps.caps("openai", "gpt-5.5")
+    misses = hm._statuses.cache_info().misses
+    before = model_caps.generation()
+    model_caps.reload()
+    assert model_caps.generation() == before + 1
+    assert model_caps._caps.cache_info().currsize == 0 and model_caps._specialist_index.cache_info().currsize == 0
+    _statuses({"openai"})
+    assert hm._statuses.cache_info().misses == misses + 1

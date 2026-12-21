@@ -165,7 +165,16 @@ def _synced() -> dict[str, dict[str, dict]]:
             for p, t in raw.items() if isinstance(t, dict)}
 
 
+_generation = 0
+
+
+def generation() -> int:
+    return _generation
+
+
 def reload() -> None:
+    global _generation
+    _generation += 1
     _synced.cache_clear()
     _families.cache_clear()
     _synced_specialists.cache_clear()
