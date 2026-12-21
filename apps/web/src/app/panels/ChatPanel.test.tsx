@@ -1,9 +1,10 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
+import { useReadAloud } from '@/store/readAloud';
+import type { ChatAttachment, ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = {
@@ -85,6 +86,19 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+const voiceHook = vi.hoisted(() => ({
+  onSend: null as null | ((text: string, att: ChatAttachment) => Promise<void> | void),
+}));
+vi.mock('./chat/voice', async (importOriginal) => {
+  const real = await importOriginal<typeof import('./chat/voice')>();
+  return {
+    ...real,
+    useVoiceMessage: (opts: Parameters<typeof real.useVoiceMessage>[0]) => {
+      voiceHook.onSend = opts.onSend;
+      return real.useVoiceMessage(opts);
+    },
+  };
+});
 vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
 }));
@@ -418,6 +432,115 @@ function key(box: HTMLTextAreaElement, k: string) {
 function optionNames() {
   return screen.queryAllByRole('option').map((o) => o.querySelector('span')?.textContent ?? '');
 }
+
+describe('loading the thread', () => {
+  it('shows a spinner, not empty runs, while the history is still loading', async () => {
+    let release: (m: ChatMessage[]) => void = () => {};
+    let releaseRun: (m: ChatMessage[]) => void = () => {};
+    h.sessionHistory.mockImplementationOnce(() => new Promise<ChatMessage[]>((r) => (release = r)));
+    h.api.chat.history.mockImplementationOnce(() => new Promise<ChatMessage[]>((r) => (releaseRun = r)));
+    renderPanel();
+    expect(await screen.findByRole('status', { name: 'Loading messages' })).toBeInTheDocument();
+    await act(async () => new Promise((r) => setTimeout(r, 50)));
+    expect(screen.queryByText('No messages in this run.')).toBeNull();
+    await act(async () => {
+      release(h.thread);
+      releaseRun([]);
+    });
+    expect(await screen.findByText('Check the search box')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading messages' })).toBeNull();
+  });
+});
+
+describe('draft', () => {
+  it('keeps unsent text when the chat panel remounts', async () => {
+    const box = await composer();
+    type(box, 'half written note');
+    cleanup();
+    const again = await composer();
+    expect(again.value).toBe('half written note');
+  });
+
+  it('keeps typing and the draft working when the browser cannot store it', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      const box = await composer();
+      type(box, 'a very long draft');
+      expect(box.value).toBe('a very long draft');
+      expect(setItem).toHaveBeenCalled();
+      cleanup();
+      const again = await composer();
+      expect(again.value).toBe('a very long draft');
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it('clears the saved draft once the message is sent', async () => {
+    const box = await composer();
+    type(box, 'send me');
+    key(box, 'Enter');
+    await waitFor(() => expect(h.send).toHaveBeenCalled());
+    cleanup();
+    const again = await composer();
+    expect(again.value).toBe('');
+  });
+});
+
+describe('read aloud', () => {
+  it('stops reading aloud when a voice message is sent, after sending it', async () => {
+    const real = useReadAloud.getState().stop;
+    const order: string[] = [];
+    const stop = vi.fn(() => order.push('stop'));
+    h.send.mockImplementationOnce(async (runId: string, text: string) => {
+      order.push('send');
+      return { id: 'v-1', runId, role: 'operator', text, ts: '2026-12-02T10:05:00Z' } as ChatMessage;
+    });
+    useReadAloud.setState({ stop });
+    try {
+      await composer();
+      const att: ChatAttachment = { fileId: 'f-voice', filename: 'voice.wav', contentType: 'audio/wav', size: 10, voice: true };
+      await act(async () => {
+        await voiceHook.onSend!('check the login page', att);
+      });
+      expect(order).toEqual(['send', 'stop']);
+    } finally {
+      useReadAloud.setState({ stop: real });
+    }
+  });
+
+  it('still sends the message when the browser cannot store settings', async () => {
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError');
+    });
+    try {
+      useReadAloud.setState({ current: { id: 'x', status: 'playing' } });
+      const box = await composer();
+      type(box, 'send anyway');
+      key(box, 'Enter');
+      await waitFor(() => expect(h.send).toHaveBeenCalledWith('run-2', 'send anyway', expect.anything()));
+      expect(useReadAloud.getState().current).toBeNull();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it('stops reading aloud when the operator sends a message', async () => {
+    const real = useReadAloud.getState().stop;
+    const stop = vi.fn();
+    useReadAloud.setState({ stop });
+    try {
+      const box = await composer();
+      type(box, 'next step');
+      key(box, 'Enter');
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      useReadAloud.setState({ stop: real });
+    }
+  });
+});
 
 describe('slash menu', () => {
   it('opens on a slash with commands and playbooks for the session kind', async () => {

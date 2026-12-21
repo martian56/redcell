@@ -22,6 +22,7 @@ import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { HelperModels } from './HelperModels';
+import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { modelMetaText } from '@/lib/modelMeta';
 
@@ -222,6 +223,7 @@ export function SettingsPage() {
                 saving={save.isPending}
                 onSave={onSave}
               />
+              <ReadAloudCard />
               <div className="card" style={{ marginTop: 16 }}>
                 <div className="card-h">
                   <h3>Model providers</h3>

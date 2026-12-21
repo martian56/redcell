@@ -4,6 +4,7 @@ import { useUI } from '@/store/ui';
 import { PLANNING_KIND, useWorkspace } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
 import { usePanelHints } from '@/features/panelHints';
+import { useAutoReadAloud } from '@/features/autoReadAloud';
 import { startPopoutHost } from '@/lib/popout';
 import { Spinner } from '@/components/ui/primitives';
 import { Workspace } from './Workspace';
@@ -20,6 +21,7 @@ export function ConsolePage() {
   const activeRunId = useUI((s) => s.activeRunId);
   const { data: session, isLoading, isFetching } = useSession(id ?? null);
   useConsoleRun(id ?? null, session, isFetching);
+  useAutoReadAloud();
   const workspaceKind = useWorkspace((s) => s.kind);
   const sessionKind = session?.status === 'planning' ? PLANNING_KIND : session?.kind;
   useAskParam(!!session && session.id === id && workspaceKind === sessionKind);

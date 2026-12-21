@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
 
 // The mock client backs the app with no server. Every test gets a fresh
@@ -290,5 +290,32 @@ describe('chat media', () => {
     const img = (await client.settings.helpers()).find((x) => x.task === 'see_image')!;
     expect(img.configured).toEqual({ provider: 'openai', model: 'gpt-5.6' });
     expect(img.reason).toContain('Chosen in Settings');
+  });
+});
+
+describe('live chat questions', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('sends one question to every subscriber of a run instead of one per subscriber', async () => {
+    vi.useFakeTimers();
+    const a: string[] = [];
+    const b: string[] = [];
+    const offA = client.chat.subscribe('run-globex-1', (m) => a.push(m.id));
+    const offB = client.chat.subscribe('run-globex-1', (m) => b.push(m.id));
+    vi.advanceTimersByTime(6000);
+    expect(a).toHaveLength(1);
+    expect(b).toEqual(a);
+    offA();
+    vi.advanceTimersByTime(30000);
+    expect(b).toHaveLength(2);
+    expect(a).toHaveLength(1);
+    offB();
+    vi.advanceTimersByTime(60000);
+    expect(b).toHaveLength(2);
+    vi.useRealTimers();
+    const history = await client.chat.history('run-globex-1');
+    expect(history.filter((m) => b.includes(m.id))).toHaveLength(2);
   });
 });

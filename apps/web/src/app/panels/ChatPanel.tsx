@@ -4,6 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
+import { Spinner } from '@/components/ui/primitives';
+import { readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
   useFindings,
   useHelpers,
@@ -51,6 +53,8 @@ import {
 } from './chat/Attachments';
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
+import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
+import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
@@ -227,15 +231,17 @@ function PlusMenu({
   onAssessment,
   onInsert,
   onClose,
+  readAloud,
 }: {
   findings: Finding[];
   loot: LootItem[];
+  readAloud: boolean;
   onUpload: () => void;
   onAssessment: () => void;
   onInsert: (ref: string) => void;
   onClose: () => void;
 }) {
-  const [view, setView] = useState<'root' | 'finding' | 'loot'>('root');
+  const [view, setView] = useState<'root' | 'finding' | 'loot' | 'voice'>('root');
   const [q, setQ] = useState('');
 
   const rows =
@@ -298,6 +304,30 @@ function PlusMenu({
               </span>
               <span className="font-mono text-[10px] text-faint">{loot.length}</span>
             </button>
+            {readAloud ? (
+              <button
+                type="button"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text hover:bg-elev"
+                onClick={() => setView('voice')}
+              >
+                <Icon name="speaker" className="h-4 w-4 text-muted" />
+                Read aloud
+              </button>
+            ) : null}
+          </div>
+        ) : view === 'voice' ? (
+          <div className="flex flex-col">
+            <button
+              type="button"
+              className="flex items-center gap-1.5 border-b border-border px-3 py-2 text-left text-[12px] font-medium text-muted hover:text-text"
+              onClick={() => setView('root')}
+            >
+              <Icon name="chevronLeft" size={12} /> Read aloud
+            </button>
+            <div className="px-3 [&_.formrow]:py-2.5">
+              <ReadAloudPrefs />
+              <AutoReadPref />
+            </div>
           </div>
         ) : (
           <div className="flex flex-col">
@@ -382,7 +412,17 @@ export function ChatPanel() {
   const { start: startRun, pending: starting } = useStartRun(sessionId);
   const addAssessment = useAssessmentUpload(sessionId ?? '');
   const planning = session?.status === 'planning' && run?.kind === 'planning';
-  const [text, setText] = useState('');
+  const draftKey = sessionId ?? runId ?? '';
+  const [text, setText] = useState(() => readDraft(draftKey));
+  const draftKeyRef = useRef(draftKey);
+  useEffect(() => {
+    if (draftKeyRef.current !== draftKey) {
+      draftKeyRef.current = draftKey;
+      setText(readDraft(draftKey));
+      return;
+    }
+    useChatDrafts.getState().setDraft(draftKey, text);
+  }, [draftKey, text]);
   const [caret, setCaret] = useState(0);
   const [playbooks, setPlaybooks] = useState<string[]>([]);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
@@ -516,7 +556,7 @@ export function ChatPanel() {
     return () => document.removeEventListener('mousedown', onDown);
   }, [tokenStart, dismissedAt]);
 
-  const { data: helpers } = useHelpers(chatRunId);
+  const { data: helpers } = useHelpers(chatRunId, { enabled: !!chatRunId });
   const hearing = helpers?.find((x) => x.task === 'hear_audio');
   const speaking = helpers?.find((x) => x.task === 'speak');
   const recordable = useMemo(() => canRecord(), []);
@@ -536,7 +576,9 @@ export function ChatPanel() {
       stick.current = true;
       setPending(true);
       try {
-        await send(said, { attachments: [att] });
+        const sent = send(said, { attachments: [att] });
+        useReadAloud.getState().stop();
+        await sent;
       } catch (err) {
         setPending(false);
         throw err;
@@ -753,6 +795,7 @@ export function ChatPanel() {
       }
       pendingFiles.restore(ready);
     });
+    useReadAloud.getState().stop();
     setPriority(false);
   };
 
@@ -830,6 +873,7 @@ export function ChatPanel() {
           if (assessmentRef.current) assessmentRef.current.value = '';
         }}
       />
+      <ReadAloudBar />
       {otherLive ? (
         <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
@@ -910,6 +954,7 @@ export function ChatPanel() {
                   onAssessment={() => assessmentRef.current?.click()}
                   onInsert={insertRef}
                   onClose={() => setMenuOpen(false)}
+                  readAloud={!!speaking}
                 />
               ) : null}
             </div>
@@ -956,9 +1001,9 @@ export function ChatPanel() {
       onDrop={onDrop}
     >
       {empty ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8 phone-short:justify-start phone-short:py-3">
           <div className="w-full max-w-3xl">
-            <h2 className="mb-6 text-center text-[24px] font-semibold leading-tight tracking-[-0.01em] text-text">
+            <h2 className="mb-6 phone-short:mb-3 phone-short:text-[18px] text-center text-[24px] font-semibold leading-tight tracking-[-0.01em] text-text">
               {planning
                 ? 'What are you testing?'
                 : live
@@ -995,11 +1040,16 @@ export function ChatPanel() {
         </div>
       ) : (
         <>
-          <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges]">
+          <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges] phone-short:pb-2 phone-short:pt-3">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-              {rows.map((row) => {
+              {!loaded && messages.length === 0 ? (
+                <div className="flex justify-center py-6" role="status" aria-label="Loading messages">
+                  <Spinner />
+                </div>
+              ) : null}
+              {(loaded || messages.length > 0 ? rows : []).map((row) => {
                 if (row.kind === 'empty') {
-                  const line = emptyRunLine(row.run);
+                  const line = loaded ? emptyRunLine(row.run) : null;
                   return (
                     <div key={`empty-${row.run.id}`} className="flex flex-col gap-3">
                       <RunDivider
@@ -1193,7 +1243,7 @@ export function ChatPanel() {
               {status ? <Thinking label={status.label} detail={status.detail} /> : null}
             </div>
           </div>
-          <div className="relative flex-none px-4 pb-4 pt-1">
+          <div className="relative flex-none px-4 pb-4 pt-1 phone-short:pb-2">
             {!atBottom ? (
               <button
                 type="button"
