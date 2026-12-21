@@ -695,3 +695,36 @@ describe('viewing an earlier run while another run is live', () => {
     expect(h.api.runs.pause.mock.calls[0]![0]).toBe('run-2');
   });
 });
+
+describe('jumping to a waiting question', () => {
+  const ui = h.ui as typeof h.ui & { questionFocus?: { messageId: string; n: number } | null };
+
+  afterEach(() => {
+    ui.questionFocus = null;
+    ui.activeRunId = 'run-2';
+    delete h.runs[0]!.waitingForOperator;
+    const added = h.thread.findIndex((m) => m.id === 'm5');
+    if (added >= 0) h.thread.splice(added, 1);
+  });
+
+  it('scrolls the asked question into view and highlights it', async () => {
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    ui.questionFocus = { messageId: 'm2', n: 1 };
+    renderPanel();
+    await screen.findByText('Which scope first?');
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' }));
+    const row = document.querySelector('[data-msg-id="m2"]');
+    expect(scrollIntoView.mock.instances[0]).toBe(row);
+    expect(row?.querySelector('.q-flash')).not.toBeNull();
+  });
+
+  it('marks a question without options as needing an answer while the run waits on it', async () => {
+    h.thread.push({ id: 'm5', runId: 'run-2', role: 'assistant', text: 'Which host first?', ts: '2026-12-02T10:02:00Z' });
+    h.runs[0]!.waitingForOperator = { messageId: 'm5', askedAt: '2026-12-02T10:02:00Z', question: 'Which host first?' };
+    renderPanel();
+    await screen.findByText('Which host first?');
+    const row = document.querySelector('[data-msg-id="m5"]') as HTMLElement;
+    await waitFor(() => expect(within(row).getByText('Needs your answer')).toBeInTheDocument());
+  });
+});

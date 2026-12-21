@@ -280,6 +280,57 @@
 .pill.stopped .d {
   background: var(--tx-4);
 }
+.pill.waiting {
+  border: 1px solid color-mix(in srgb, var(--high) 45%, transparent);
+  background: color-mix(in srgb, var(--high) 14%, transparent);
+  color: var(--high);
+  cursor: pointer;
+  font-family: inherit;
+}
+.pill.waiting:hover {
+  background: color-mix(in srgb, var(--high) 22%, transparent);
+}
+.pill.waiting:focus-visible {
+  outline: 2px solid var(--high);
+  outline-offset: 2px;
+}
+.pill.waiting .d,
+.run.waiting .d,
+.sd.waiting {
+  background: var(--high);
+  animation: wait-pulse 1.6s ease-in-out infinite;
+}
+@keyframes wait-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--high) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 4px transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pill.waiting .d,
+  .run.waiting .d,
+  .sd.waiting {
+    animation: none;
+  }
+}
+.q-flash {
+  border-radius: var(--r);
+  animation: q-flash 2.4s ease-out;
+}
+@keyframes q-flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--high) 22%, transparent);
+    background: color-mix(in srgb, var(--high) 8%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 6px transparent;
+    background: transparent;
+  }
+}
 .spend {
   font-family: var(--mono);
   font-size: 11.5px;
