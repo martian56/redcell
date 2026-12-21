@@ -16,16 +16,19 @@ const h = vi.hoisted(() => {
       speech: vi.fn(async () => new Blob(['x'])),
     },
   };
-  return { subs, unsub, api, speakAvailable: true };
+  return { subs, unsub, api, speakAvailable: true, helperEnabled: [] as (boolean | undefined)[] };
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
 vi.mock('@/features/hooks', () => ({
   useRuns: () => ({ data: [] }),
   useRun: () => ({ data: undefined }),
-  useHelpers: () => ({
+  useHelpers: (_runId: string | null, opts?: { enabled?: boolean }) => {
+    h.helperEnabled.push(opts?.enabled);
+    return opts?.enabled === false ? { data: undefined } : {
     data: [{ task: 'speak', available: h.speakAvailable, reason: '' } as unknown as HelperStatus],
-  }),
+  };
+  },
 }));
 
 import { readsAloud, useAutoReadAloud } from './autoReadAloud';
@@ -43,6 +46,7 @@ const emit = (m: ChatMessage) => act(() => h.subs.forEach((cb) => cb(m)));
 beforeEach(() => {
   h.subs.length = 0;
   h.speakAvailable = true;
+  h.helperEnabled.length = 0;
   h.api.chat.subscribe.mockClear();
   h.api.chat.speech.mockClear();
   enqueue.mockClear();
@@ -70,6 +74,7 @@ describe('useAutoReadAloud', () => {
     useReadAloud.setState({ autoRead: false });
     renderHook(() => useAutoReadAloud());
     expect(h.api.chat.subscribe).not.toHaveBeenCalled();
+    expect(h.helperEnabled.every((e) => e === false)).toBe(true);
   });
 
   it('does nothing without a read aloud model', () => {

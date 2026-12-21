@@ -530,7 +530,7 @@ export function ChatPanel() {
     return () => document.removeEventListener('mousedown', onDown);
   }, [tokenStart, dismissedAt]);
 
-  const { data: helpers } = useHelpers(chatRunId);
+  const { data: helpers } = useHelpers(chatRunId, { enabled: !!chatRunId });
   const hearing = helpers?.find((x) => x.task === 'hear_audio');
   const speaking = helpers?.find((x) => x.task === 'speak');
   const recordable = useMemo(() => canRecord(), []);

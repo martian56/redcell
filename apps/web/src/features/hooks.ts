@@ -381,12 +381,13 @@ export function useModelFacts(provider: string | null | undefined, model: string
   return data.find((m) => m.model === model && (!provider || m.provider === provider)) ?? data.find((m) => m.model === model);
 }
 
-export function useHelpers(runId?: string | null) {
+export function useHelpers(runId?: string | null, opts?: { enabled?: boolean }) {
   const api = useApi();
   return useQuery({
     queryKey: ['helpers', runId ?? null],
     queryFn: () => api.settings.helpers(runId ? { runId } : undefined),
     staleTime: 30_000,
+    enabled: opts?.enabled ?? true,
   });
 }
 

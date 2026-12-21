@@ -17,9 +17,9 @@ export function useAutoReadAloud() {
   const { data: runs } = useRuns(sessionId);
   const { data: run } = useRun(runId);
   const chatRunId = chatRunIdOf(runId, run, runs);
-  const { data: helpers } = useHelpers(chatRunId);
-  const available = !!helpers?.find((h) => h.task === 'speak')?.available;
   const autoRead = useReadAloud((s) => s.autoRead);
+  const { data: helpers } = useHelpers(chatRunId, { enabled: autoRead && !!chatRunId });
+  const available = !!helpers?.find((h) => h.task === 'speak')?.available;
   const on = autoRead && available && !!chatRunId;
 
   useEffect(() => {
