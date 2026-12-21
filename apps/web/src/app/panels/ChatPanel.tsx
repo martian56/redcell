@@ -930,9 +930,9 @@ export function ChatPanel() {
       onDrop={onDrop}
     >
       {empty ? (
-        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8">
+        <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8 phone-short:justify-start phone-short:py-3">
           <div className="w-full max-w-3xl">
-            <h2 className="mb-6 text-center text-[24px] font-semibold leading-tight tracking-[-0.01em] text-text">
+            <h2 className="mb-6 phone-short:mb-3 phone-short:text-[18px] text-center text-[24px] font-semibold leading-tight tracking-[-0.01em] text-text">
               {planning
                 ? 'What are you testing?'
                 : live
@@ -969,7 +969,7 @@ export function ChatPanel() {
         </div>
       ) : (
         <>
-          <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges]">
+          <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges] phone-short:pb-2 phone-short:pt-3">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
               {rows.map((row) => {
                 if (row.kind === 'empty') {
@@ -1161,7 +1161,7 @@ export function ChatPanel() {
               {status ? <Thinking label={status.label} detail={status.detail} /> : null}
             </div>
           </div>
-          <div className="relative flex-none px-4 pb-4 pt-1">
+          <div className="relative flex-none px-4 pb-4 pt-1 phone-short:pb-2">
             {!atBottom ? (
               <button
                 type="button"
