@@ -405,6 +405,7 @@ export function createMockClient(): ApiClient {
   let mockNgrok = false;
   const mockDismissed: string[] = [];
   const chatSubs = new Map<string, Set<(m: ChatMessage) => void>>();
+  const chatProducers = new Map<string, () => void>();
   const now = () => new Date().toISOString();
   let counter = 1000;
   const nid = (prefix: string) => `${prefix}-${++counter}`;
@@ -1526,19 +1527,26 @@ export function createMockClient(): ApiClient {
         const set = chatSubs.get(runId) ?? new Set<(m: ChatMessage) => void>();
         set.add(cb);
         chatSubs.set(runId, set);
-        const emitQuestion = () => {
-          if (db.runs.find((r) => r.id === runId)?.kind === 'planning') return;
-          const q = mkQuestion(runId);
-          db.chat.push(q);
-          markWaiting(q);
-          cb(structuredClone(q));
-        };
-        const first = setTimeout(emitQuestion, 6000);
-        const timer = setInterval(emitQuestion, 30000);
+        if (!chatProducers.has(runId)) {
+          const emitQuestion = () => {
+            if (db.runs.find((r) => r.id === runId)?.kind === 'planning') return;
+            const q = mkQuestion(runId);
+            db.chat.push(q);
+            markWaiting(q);
+            chatSubs.get(runId)?.forEach((fn) => fn(structuredClone(q)));
+          };
+          const first = setTimeout(emitQuestion, 6000);
+          const timer = setInterval(emitQuestion, 30000);
+          chatProducers.set(runId, () => {
+            clearTimeout(first);
+            clearInterval(timer);
+          });
+        }
         return () => {
           set.delete(cb);
-          clearTimeout(first);
-          clearInterval(timer);
+          if (set.size > 0) return;
+          chatProducers.get(runId)?.();
+          chatProducers.delete(runId);
         };
       },
     },
