@@ -52,6 +52,8 @@ import {
 } from './chat/Attachments';
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
+import { ReadAloudBar } from './chat/ReadAloudControls';
+import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
@@ -712,6 +714,7 @@ export function ChatPanel() {
     const draftPriority = priority;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
     const ready = fromComposer ? pendingFiles.take() : [];
+    useReadAloud.getState().stop();
     if (fromComposer) {
       setText('');
       setCaret(0);
@@ -815,6 +818,7 @@ export function ChatPanel() {
           if (assessmentRef.current) assessmentRef.current.value = '';
         }}
       />
+      <ReadAloudBar />
       {otherLive ? (
         <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
