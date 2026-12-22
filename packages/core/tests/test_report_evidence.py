@@ -104,6 +104,8 @@ def _places(location):
     ("src/app.py:12, 3 occurrences", [("src/app.py", 12, None)]),
     ("src/app.py:12, 10.0.0.5", [("src/app.py", 12, None)]),
     ("src/app.py:46-40", [("src/app.py", 46, None)]),
+    ("src/app.py\nsrc/lib.py:12", [("src/app.py", None, None), ("src/lib.py", 12, None)]),
+    ("src/My App/main.cs\r\nsrc/lib.py:12", [("src/My%20App/main.cs", None, None), ("src/lib.py", 12, None)]),
 ])
 def test_each_place_in_a_location_gets_its_own_entry(location, expected):
     assert _places(location) == expected
