@@ -130,6 +130,9 @@ def test_each_place_in_a_location_gets_its_own_entry(location, expected):
     ("/src/bin/run:3", ("bin/run", 3, None)),
     ("app/(auth)/users/[id]/page.tsx:9", ("app/%28auth%29/users/%5Bid%5D/page.tsx", 9, None)),
     ("src/My App/main.cs:12", ("src/My%20App/main.cs", 12, None)),
+    ("src/My App/main.cs#L12", ("src/My%20App/main.cs", 12, None)),
+    ("C:\\My App\\main.cs:5", ("file:///C:/My%20App/main.cs", 5, None)),
+    ("src\\My App\\main.cs:5", ("src/My%20App/main.cs", 5, None)),
     ("/src/config/db.php", ("config/db.php", None, None)),
     ("package.json (lodash 4.17.1)", ("package.json", None, None)),
 ])
@@ -168,6 +171,9 @@ def test_line_markers_after_a_path(marker, region):
     ("login() in `src/My App/main.cs:12-14`, reached from `src/app.py:3`", [
         ("src/My%20App/main.cs", 12, 14), ("src/app.py", 3, None)]),
     ("`src/app.py and src/lib.py:12`", [("src/app.py", None, None), ("src/lib.py", 12, None)]),
+    ("`src/My App/main.cs#L12`", [("src/My%20App/main.cs", 12, None)]),
+    ("`C:\\My App\\main.cs:5`", [("file:///C:/My%20App/main.cs", 5, None)]),
+    ("`src\\My App\\main.cs:5`", [("src/My%20App/main.cs", 5, None)]),
 ])
 def test_quoted_paths_keep_their_spaces(location, expected):
     assert _places(location) == expected

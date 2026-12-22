@@ -14,7 +14,8 @@ _LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "not
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
-_SPACED_PATH = re.compile(r"(?P<path>(?:[\w.-]+/|/src/)[^:,;()'\"`#\r\n]*\.\w+)(?=:\d|[\r\n]|$)")
+_SPACED_PATH = re.compile(
+    r"""(?:[A-Za-z]:[\\/]|[\w.-]+[\\/]|/src/)[^:,;()'"`#\r\n]*\.\w+(?=:\d|#L?\d|[\r\n]|$)""")
 _QUOTED = re.compile(r"""(?<![^\s,;(\[])([`'"])([^`'"\r\n]+)\1""")
 _PROSE = re.compile(r"\s(?:and|or|in|at|via|from|to|see|line|lines)\s", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
