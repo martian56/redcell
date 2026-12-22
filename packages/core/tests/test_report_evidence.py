@@ -193,6 +193,41 @@ def test_quoted_paths_keep_their_spaces(location, expected):
     assert _places(location) == expected
 
 
+LOCATIONS = [
+    ("packages/web/src/App.tsx:10:4", [("packages/web/src/App.tsx", 10, None)]),
+    ("UserController.getUser() at src/UserController.java:88", [("src/UserController.java", 88, None)]),
+    ("src/a.py:1-3; src/b.py:7, 9", [("src/a.py", 1, 3), ("src/b.py", 7, None), ("src/b.py", 9, None)]),
+    ("src/My App/main.cs (line 42)", [("src/My%20App/main.cs", 42, None)]),
+    ("src/My App/main.cs:12 and src/lib.py:3", [("src/My%20App/main.cs", 12, None), ("src/lib.py", 3, None)]),
+    ("src/Node.js App/main.js:5", [("src/Node.js%20App/main.js", 5, None)]),
+    ("src/R & D/main.cs:5", [("src/R%20%26%20D/main.cs", 5, None)]),
+    ("src/app.py calls src/lib.py:3", [("src/app.py", None, None), ("src/lib.py", 3, None)]),
+    ("src/app.py handles v2.0, src/b.py:3", [("src/app.py", None, None), ("src/b.py", 3, None)]),
+    ("src/a.py, api/users handled by src/db.py:7", [("src/a.py", None, None), ("src/db.py", 7, None)]),
+    ("C:\\Program Files (x86)\\App\\main.cs:5", [("file:///C:/Program%20Files%20%28x86%29/App/main.cs", 5, None)]),
+    ("`D:\\work\\api\\db.py#L7-L9`", [("file:///D:/work/api/db.py", 7, 9)]),
+    ("'src/a.py' and \"src/b.py:4\"", [("src/a.py", None, None), ("src/b.py", 4, None)]),
+    ("The secret is logged in src/log.py.", [("src/log.py", None, None)]),
+    ("The key is in src/config.py:9.", [("src/config.py", 9, None)]),
+    ("src/My App/main.cs.", [("src/My%20App/main.cs", None, None)]),
+    ("src/app.py: missing check on line 4", [("src/app.py", None, None)]),
+    (".github/workflows/ci.yml:17", [(".github/workflows/ci.yml", 17, None)]),
+    ("Dockerfile", [("Dockerfile", None, None)]),
+    ("Dockerfile:3", [("Dockerfile", 3, None)]),
+    ("README.md", []),
+    ("POST /api/users", []),
+    ("POST /api/users (src/routes/users.ts:44)", [("src/routes/users.ts", 44, None)]),
+    ("GET https://acme.test/a.php:3", []),
+    ("db.acme.test:5432", []),
+    ("10.0.0.5:22 and 10.0.0.6:22", []),
+]
+
+
+@pytest.mark.parametrize("location, expected", LOCATIONS)
+def test_locations_as_a_review_writes_them(location, expected):
+    assert _places(location) == expected
+
+
 @pytest.mark.parametrize("separator", [" & ", ", ", "; ", " and ", " or "])
 @pytest.mark.parametrize("quote", ["`", "'", '"', ""])
 def test_a_list_of_files_stays_apart(separator, quote):
