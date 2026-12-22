@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core.db import session_scope
 from redcell_core.repositories import memory as memory_repo
+from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import settings as settings_repo
 from redcell_core.schemas import (
     CreateKnowledgeInput,
@@ -15,6 +16,8 @@ from redcell_core.schemas import (
 from redcell_core.security import current_user
 
 router = APIRouter(tags=["memory"], prefix="/memory", dependencies=[Depends(current_user)])
+
+_EMBEDS_WITH_OWN_KEY = ("openai", "openrouter", "google")
 
 
 @router.get("/engagements", response_model=list[EngagementMemory])
@@ -89,7 +92,8 @@ async def delete_knowledge(kid: str):
 async def search_memory(body: MemorySearchInput):
     embedding = await _embed(body.query)
     if not embedding:
-        return []
+        raise HTTPException(503, "Search is unavailable: the query could not be embedded. "
+                                 "Check the provider and its API key in Settings.")
     async with session_scope() as s:
         memories = await memory_repo.search_similar(
             s, embedding, limit=body.limit, category=body.category
@@ -111,7 +115,11 @@ async def _embed(text: str) -> list[float] | None:
     try:
         async with session_scope() as s:
             cfg = await settings_repo.get(s)
-        llm_cfg = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
+            llm_cfg = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
+            if llm_cfg.provider in _EMBEDS_WITH_OWN_KEY:
+                api_key, api_base = await creds_repo.get_secret(s, llm_cfg.provider)
+                if api_key and (not api_base or api_base == llm_cfg.api_base):
+                    llm_cfg.api_key = api_key
         return await embed_text(text, llm_cfg)
     except Exception:
         return None
