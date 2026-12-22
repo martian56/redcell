@@ -47,13 +47,13 @@ def embedding_calls(monkeypatch):
 def configure():
     saved = {}
 
-    async def apply(provider, key, api_base=None):
+    async def apply(provider, key, api_base=None, llm_key="", llm_base=""):
         await seed.bootstrap()
         async with session_scope() as s:
             cfg = await settings_repo.get(s)
             saved.setdefault("llm", cfg.llm)
             saved.setdefault("providers", set()).add(provider)
-            cfg.llm = {"provider": provider, "model": "m", "api_key": ""}
+            cfg.llm = {"provider": provider, "model": "m", "api_key": llm_key, "api_base": llm_base}
             await creds_repo.delete(s, provider)
             if key:
                 await creds_repo.set_key(s, provider, key, api_base)
@@ -111,11 +111,34 @@ def test_search_reports_a_failed_embedding(configure, embedding_calls):
     assert r.json()["detail"].startswith("Search is unavailable")
 
 
-@pytest.mark.parametrize("provider, api_base", [
-    ("anthropic", None), ("openai", "https://proxy.test/v1"),
+PROXY = "https://proxy.test/v1"
+OTHER = "https://other.test/v1"
+
+
+@pytest.mark.parametrize("stored_base, llm_key, llm_base, sent_key, sent_base", [
+    (None, "", "", "sk-stored", None),
+    (None, "sk-settings", None, "sk-stored", None),
+    (PROXY, "", PROXY, "sk-stored", PROXY),
+    (PROXY, "", "", "sk-stored", PROXY),
+    (PROXY, "sk-settings", None, "sk-stored", PROXY),
+    (None, "sk-settings", PROXY, "sk-settings", PROXY),
+    (None, "", PROXY, None, PROXY),
+    (OTHER, "sk-settings", PROXY, "sk-settings", PROXY),
+    (OTHER, "", PROXY, None, PROXY),
 ])
-def test_a_key_is_only_used_where_it_belongs(configure, embedding_calls, provider, api_base):
-    configure(provider, "sk-stored", api_base)
+def test_a_stored_key_only_goes_to_its_own_endpoint(
+        configure, embedding_calls, stored_base, llm_key, llm_base, sent_key, sent_base):
+    configure("openai", "sk-stored", stored_base, llm_key, llm_base)
+    with TestClient(app) as c:
+        _login(c)
+        r = c.post("/api/v1/memory/search", json={"query": "sql injection"})
+    assert r.status_code == (200 if sent_key else 503)
+    assert "sk-" not in r.text
+    assert [(call.get("api_key"), call.get("api_base")) for call in embedding_calls] == [(sent_key, sent_base)]
+
+
+def test_a_provider_without_embeddings_never_sends_its_key(configure, embedding_calls):
+    configure("anthropic", "sk-stored")
     with TestClient(app) as c:
         _login(c)
         r = c.post("/api/v1/memory/search", json={"query": "sql injection"})

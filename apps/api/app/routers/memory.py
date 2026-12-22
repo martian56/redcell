@@ -118,8 +118,8 @@ async def _embed(text: str) -> list[float] | None:
             llm_cfg = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
             if llm_cfg.provider in _EMBEDS_WITH_OWN_KEY:
                 api_key, api_base = await creds_repo.get_secret(s, llm_cfg.provider)
-                if api_key and (not api_base or api_base == llm_cfg.api_base):
-                    llm_cfg.api_key = api_key
+                if api_key and (not llm_cfg.api_base or llm_cfg.api_base == api_base):
+                    llm_cfg.api_key, llm_cfg.api_base = api_key, api_base
         return await embed_text(text, llm_cfg)
     except Exception:
         return None
