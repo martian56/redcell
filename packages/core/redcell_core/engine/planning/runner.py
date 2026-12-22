@@ -342,6 +342,7 @@ class PlanningRunner(LiveRunner):
             session = await sessions_repo.get(s, self.session_id)
             current = await draft.snapshot(s, session)
             clean, errors = draft.validate(fields, current, self._catalog)
+            errors = draft.placeholder_errors(fields) + errors
             if errors:
                 return {"ok": False, "errors": errors, "note": "Nothing was applied. Fix these and call again."}
             await draft.apply(s, self.session_id, clean)
