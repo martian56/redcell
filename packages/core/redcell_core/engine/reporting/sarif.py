@@ -15,6 +15,7 @@ _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
 _SPACED_PATH = re.compile(r"(?P<path>(?:[\w.-]+/|/src/)[^:,;()'\"`#\r\n]*\.\w+)(?=:\d|[\r\n]|$)")
+_QUOTED = re.compile(r"""(?<![^\s,;(\[])([`'"])([^`'"\r\n]+)\1""")
 _PROSE = re.compile(r"\s(?:and|or|in|at|via|from|to|see|line|lines)\s", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
 _SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
@@ -80,6 +81,7 @@ def _file_uri(path: str, has_line: bool, whole: bool) -> str | None:
 def code_places(location: str | None) -> list[tuple[str, dict]]:
     text = _URL.sub(" ", location or "").strip()
     places: list[tuple[str, dict]] = []
+    quoted = {m.start(2): m.end(2) for m in _QUOTED.finditer(text) if not _PROSE.search(m[2])}
     pos = 0
     while pos < len(text):
         path = None
@@ -88,6 +90,8 @@ def code_places(location: str | None) -> list[tuple[str, dict]]:
         path = path or _PATH.search(text, pos)
         if not path:
             break
+        if path.start() in quoted:
+            path = _SPACED_PATH.match(text, path.start(), quoted[path.start()]) or path
         pos = path.end()
         raw = path.group().rstrip(".")
         spans = []

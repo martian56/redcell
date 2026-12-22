@@ -160,6 +160,19 @@ def test_line_markers_after_a_path(marker, region):
     assert code_places("src/app.py" + marker) == [("src/app.py", region)]
 
 
+@pytest.mark.parametrize("location, expected", [
+    ("`src/My App/main.cs:12`", [("src/My%20App/main.cs", 12, None)]),
+    ("'src/My App/main.cs:12'", [("src/My%20App/main.cs", 12, None)]),
+    ('"src/My App/main.cs:12"', [("src/My%20App/main.cs", 12, None)]),
+    ("`src/My App/main.cs`", [("src/My%20App/main.cs", None, None)]),
+    ("login() in `src/My App/main.cs:12-14`, reached from `src/app.py:3`", [
+        ("src/My%20App/main.cs", 12, 14), ("src/app.py", 3, None)]),
+    ("`src/app.py and src/lib.py:12`", [("src/app.py", None, None), ("src/lib.py", 12, None)]),
+])
+def test_quoted_paths_keep_their_spaces(location, expected):
+    assert _places(location) == expected
+
+
 @pytest.mark.parametrize("location", [
     "https://acme.test:8443/api/search", "https://acme.test/item.php?id=1", "acme.test:443", "10.0.0.5:22",
     "localhost:6379", "[::1]:80", "10.0.0.5:8080/press", "acme.test:8080/index.php", "acme.test/index.php",
