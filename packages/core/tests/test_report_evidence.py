@@ -2,6 +2,7 @@
 and references, JSON export schema and counts, PDF screenshots. Pure, no DB."""
 
 import json
+import time
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -10,7 +11,7 @@ from PIL import Image as PILImage
 from redcell_core.engine import webscan
 from redcell_core.engine.reporting.generate import build_json_export, select_evidence_images
 from redcell_core.engine.reporting.pdf import build_pdf
-from redcell_core.engine.reporting.sarif import build_sarif
+from redcell_core.engine.reporting.sarif import build_sarif, code_places
 from redcell_core.repositories.findings import normalize_references
 
 VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
@@ -134,6 +135,29 @@ def test_each_place_in_a_location_gets_its_own_entry(location, expected):
 ])
 def test_location_text_becomes_a_clean_path_and_region(location, expected):
     assert _places(location) == [expected]
+
+
+@pytest.mark.parametrize("gap", [" " * 16000, " line" + " " * 16000])
+def test_a_long_run_of_spaces_after_a_path_is_parsed_quickly(gap):
+    started = time.perf_counter()
+    places = code_places(f"src/app.py{gap}x")
+    assert time.perf_counter() - started < 2
+    assert places == [("src/app.py", {})]
+
+
+@pytest.mark.parametrize("marker, region", [
+    (" line 3", {"startLine": 3}),
+    (" (line 3)", {"startLine": 3}),
+    (", lines 3 to 9", {"startLine": 3}),
+    (" (at line 33)", {"startLine": 33}),
+    ("  lines: 7", {"startLine": 7}),
+    (" on lines 4-5", {"startLine": 4, "endLine": 5}),
+    (":12", {"startLine": 12}),
+    (":12:5", {"startLine": 12, "startColumn": 5}),
+    ("#L12", {"startLine": 12}),
+])
+def test_line_markers_after_a_path(marker, region):
+    assert code_places("src/app.py" + marker) == [("src/app.py", region)]
 
 
 @pytest.mark.parametrize("location", [
