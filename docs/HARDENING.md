@@ -127,8 +127,10 @@ the run chat as the closing message.
   ends if you do not need the record.
 - **Reports** (PDF/JSON/SARIF) live in the `reports` bucket; delete them when no
   longer needed.
-- **Checkpoints** (`redcell-checkpoints.sqlite`) contain run conversation state;
-  they are local to the worker host.
+- **Checkpoints** contain run conversation state and live in the same Postgres
+  database (the checkpoints tables managed by LangGraph), not in a local worker
+  file. They are included in every `pg_dump`, so treat database backups as
+  holding recent agent conversation state.
 
 ## Authorized use only
 

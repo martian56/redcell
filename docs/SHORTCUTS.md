@@ -10,15 +10,16 @@ Press Escape or click outside to close it.
 
 ## What it searches
 
-- **Pages** - Overview, Sessions, Findings, Reports, Servers, Proxies, Settings.
+- **Pages** - Overview, Sessions, Findings, Reports, Knowledge, Playbooks, Servers, Proxies, VPN, Settings, Updates.
 - **Actions** - New session, and other quick actions.
 - **Sessions** - by name, client, or a target in scope.
 - **Servers** - by name or host.
 - **Proxies** - by label or url.
+- **VPN** - by name or remote host.
 
 ## Results are grouped
 
-Matches are grouped under Actions, Pages, Sessions, Servers, and Proxies, each with its own header, so a long list stays readable.
+Matches are grouped under Actions, Pages, Sessions, Servers, Proxies, and VPN, each with its own header, so a long list stays readable.
 
 ## Keyboard navigation
 
@@ -96,9 +97,13 @@ Searching real entities turns it into a jump-to-anything tool, which is what a c
 - **Sessions** - the list of engagements; open one for its console.
 - **Findings** - triage across findings.
 - **Reports** - generate and download engagement reports.
+- **Knowledge** - the engagement memory store.
+- **Playbooks** - built-in and custom technique playbooks.
 - **Servers** - execution servers and their health.
 - **Proxies** - egress proxies and their health.
+- **VPN** - VPN profiles and connection settings.
 - **Settings** - provider keys, models, execution, and branding.
+- **Updates** - installed version, release notes, and update controls.
 
 ## Accessibility
 
@@ -111,6 +116,7 @@ Everything is reachable by keyboard; no result requires the mouse.
 - A **session** result opens `/sessions/<id>`, the operator console for that engagement.
 - A **server** result opens `/servers/<id>`, that server's detail page.
 - A **proxy** result opens `/proxies/<id>`, that proxy's detail page.
+- A **VPN** result opens `/vpn/<id>`, that VPN profile's detail page.
 
 ## Tips
 

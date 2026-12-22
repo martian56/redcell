@@ -12,7 +12,7 @@ The main area is a floating card with its own header and body, padded away from 
 
 The sidebar uses `overflow: hidden` so it clips cleanly when collapsed. Anything inside it must stay within its width.
 
-Top to bottom: the brand header, the search button, the navigation groups, the active-runs list, and the user menu at the foot.
+Top to bottom: the brand header, the search button, the navigation groups, the Recent runs list, and the user menu at the foot.
 
 ## Brand header
 
@@ -26,11 +26,13 @@ The Search button opens the command palette (Cmd/Ctrl+K). See [SHORTCUTS.md](SHO
 
 ## Navigation
 
-Navigation is grouped (Overview, Sessions, Findings, Reports, and an Infrastructure group for Servers, Proxies, and Settings). The active route is highlighted.
+Navigation is grouped (Overview, Sessions, Findings, Reports, Knowledge, and Playbooks, with an Infrastructure group for Servers, Proxies, VPN, Settings, and Updates). The active route is highlighted.
 
-## Active runs
+## Recent runs
 
-Below the navigation, sessions whose run is currently running are listed for quick access. The list is capped and polls run status, and is hidden when nothing is running.
+Below the navigation, Recent runs lists the latest runs across all sessions
+(capped at eight, live ones first). Each opens its session on that run, run
+status is polled, and the list is hidden when there are no runs.
 
 ## User menu
 
@@ -178,9 +180,9 @@ A document-level `keydown` listener closes any open shell menu on Escape while a
 
 The collapse flag is read from localStorage on first render and written whenever it changes, wrapped in try/catch so a blocked storage does not break the shell.
 
-## Active runs source
+## Recent runs source
 
-The list comes from active sessions with a running run; each run's status is polled, and only running ones are shown.
+The list comes from the recent-runs query across all sessions, capped at eight and ordered with live runs first. Each row shows the run and its session and opens that session on the run, jumping to the waiting message when the run is waiting for the operator.
 
 ## Active link styling
 
@@ -234,7 +236,7 @@ The version comes from `/system/version` via the `useVersion` query, which also 
 
 When an update is available, an Update pill appears next to the version. Its tooltip names the target version.
 
-Clicking the pill takes you to Settings, where the update can be applied. (A follow-up wires it to an in-place progress panel.)
+Clicking the pill takes you to the Updates page, where the update can be applied and its progress followed.
 
 The version query refetches periodically, so the pill appears on its own shortly after a new release is published.
 
@@ -260,7 +262,7 @@ A released image bakes its version in, so the sidebar shows `vX.Y.Z`. A local or
 
 1. The version query reports `updateAvailable`.
 2. The Update pill appears next to the version.
-3. Selecting it opens the update path (Settings today, an in-place panel next).
+3. Selecting it opens the Updates page.
 4. After the update, the version updates and the pill goes away.
 
 ### Behavior details
@@ -315,7 +317,7 @@ Confirm the header does not overflow: logo, name, version, and pill should all f
 
 **How does it know a newer version exists?** The API compares the running version to the latest GitHub release.
 
-**What does clicking the pill do?** It takes you to Settings to apply the update; a later change opens an in-place progress panel.
+**What does clicking the pill do?** It opens the Updates page to apply the update and show its progress.
 
 **Can I hide the version?** It is intentionally always visible after login; there is no toggle.
 
@@ -345,9 +347,9 @@ Comparison is numeric per version segment, so `v0.10.0` is correctly newer than 
 
 The periodic refetch is light and cached server-side, so it is safe to leave the app open.
 
-Settings also shows the version and an update control, so the sidebar and Settings stay consistent.
+The Updates page also shows the version and an update control, so the sidebar and Updates page stay consistent.
 
-A progress panel that opens on update is tracked separately; the sidebar pill will open it once it lands.
+The Updates page shows the update's live progress and history.
 
 ## Related
 
@@ -375,9 +377,9 @@ Both the muted version and the accent pill use theme tokens, so they adapt to li
 
 The pill has comfortable padding so it is an easy click target despite its small text.
 
-Linking to Settings keeps a single place to review the update before applying it.
+Linking to the Updates page keeps a single place to review and apply the update.
 
-The same version value powers both the sidebar and the Settings display, so they never disagree.
+The same version value powers both the sidebar and the Updates page display, so they never disagree.
 
 Applying the update is admin-gated on the server, independent of where the click originates.
 
@@ -413,7 +415,7 @@ The pill is a styled button, not a native control, matching the rest of the cons
 
 Re-rendering the header with the same version data produces the same output, avoiding flicker.
 
-Settings remains the full update surface; the sidebar is a shortcut to it.
+The Updates page remains the full update surface; the sidebar is a shortcut to it.
 
 Surfacing updates in the always-visible sidebar makes them hard to miss.
 

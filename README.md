@@ -65,7 +65,7 @@ Models are pluggable through LiteLLM, so you can point it at OpenAI, Anthropic, 
 - **Chat drives the run.** The orchestrator is in the chat. Ask it what it is doing and it answers while the executors keep working, steer it and it changes course, and when the run ends it leaves a summary. A session keeps one continuous thread across its runs.
 - **Limits the agent cannot talk its way past.** Write "read-only" or "no exploitation" in the run instruction or the rules of engagement and the run is held to it at the tool gate, not only in the prompt. Blocked actions are logged, and only you can lift the limit.
 - **A plan you can read.** The orchestrator keeps a task list, updates it as it goes, and carries unfinished tasks into the next run of the session.
-- **Playbooks.** Executors load technique playbooks that match their task. Ten are built in; you can edit them, add your own or turn any off.
+- **Playbooks.** Executors load technique playbooks that match their task. Eleven are built in; you can edit them, add your own or turn any off.
 - **Code-scan sessions.** Point a session at a public git repo or a local folder for a source-code security review, with findings mapped back to file and line.
 - **Per-session config.** Set the execution server, the model, and an optional egress proxy or VPN per session, in the planning card or the Session settings panel. Servers and proxies come with a real connection test so you know they work before you rely on them.
 - **Findings triage.** Verify or dismiss findings and merge duplicates the agent recorded twice. The report leaves out the dismissed ones and marks the verified ones.
@@ -93,7 +93,7 @@ The API does not run agents. It queues a run, the worker executes it, and the wo
 
 ## Stack
 
-Python 3.12, FastAPI, async SQLAlchemy + asyncpg, Alembic, arq, LangGraph, LiteLLM, ReportLab, PostgreSQL, Redis, SeaweedFS, asyncssh. Frontend: React 18, Vite, TypeScript, Tailwind, TanStack Query, xterm. Tooling: uv for Python, bun for the frontend.
+Python 3.12, FastAPI, async SQLAlchemy + asyncpg, Alembic, arq, LangGraph, LiteLLM, ReportLab, PostgreSQL, Redis, SeaweedFS, asyncssh. Frontend: React 19, Vite, TypeScript, Tailwind, TanStack Query, xterm. Tooling: uv for Python, bun for the frontend.
 
 ## Quickstart
 

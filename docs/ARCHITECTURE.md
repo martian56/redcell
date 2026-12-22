@@ -65,7 +65,7 @@ flowchart LR
    content, or through a helper model (`engine/media.py`, resolved by
    `redcell_core/helper_models.py`); agents post screenshots and files back with
    `show_to_operator`. See [Chat attachments and helper models](CHAT-MEDIA.md).
-5. Every step checkpoints (SQLite), so a crash or restart resumes via
+5. Every step checkpoints to Postgres, so a crash or restart resumes via
    `resume_running`.
 
 ## Cross-process coordination
@@ -75,7 +75,7 @@ flowchart LR
 - **Run control** - the API publishes `pause`/`resume`/`stop`/`interrupt` on a
   control channel; the worker's control watcher cancels in-flight work.
 - **Steer queue** - operator directives the orchestrator drains at each plan step.
-- **Checkpoints** - a SQLite store so runs survive restarts.
+- **Checkpoints** - a Postgres store (in the same database) so runs survive restarts.
 
 ## Engagement kinds
 
