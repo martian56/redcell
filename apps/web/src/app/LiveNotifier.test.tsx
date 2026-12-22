@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { Run } from '@redcell/api-client';
@@ -37,7 +37,11 @@ import { useUI } from '@/store/ui';
 import { LiveNotifier } from './LiveNotifier';
 
 describe('LiveNotifier', () => {
-  afterEach(() => useUI.setState({ activeRunId: null, activeSessionId: null }));
+  afterEach(() => {
+    useUI.setState({ activeRunId: null, activeSessionId: null });
+    vi.mocked(browserNotify).mockClear();
+    vi.mocked(notifyToast).mockClear();
+  });
 
   it('keeps listening to the live run while an earlier run is on screen', async () => {
     useUI.setState({ activeRunId: 'run-1', activeSessionId: 'ses-1' });
@@ -78,5 +82,57 @@ describe('LiveNotifier', () => {
       'REDCELL: a run is waiting for your answer',
       expect.objectContaining({ tag: 'q-ntf-q', requireInteraction: true }),
     );
+  });
+
+  it('shows the budget stop notification as a warning, not a success', async () => {
+    h.notifications.mockClear();
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(h.notifications).toHaveBeenCalled());
+    const push = h.notifications.mock.calls[0]![0] as (n: Notification) => void;
+    const base = { id: 'ntf-b', kind: 'run_completed' as const, read: false, createdAt: '2026-12-02T10:05:00Z' };
+    push({ ...base, title: 'Run stopped at the budget limit', body: 'Acme: Stopped at the budget limit' });
+    expect(notifyToast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'warning' }));
+    push({ ...base, title: 'Run completed', body: 'Acme run finished.' });
+    expect(notifyToast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'success' }));
+  });
+
+  const REASON = 'Stopped at the budget limit: the token budget ran out (100 tokens), 2 plan items not done';
+
+  async function stopWith(failureReason: string | null) {
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      qc.setQueryData<Run>(['run', 'run-2'], (r) => ({ ...r!, status: 'stopped', failureReason }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+
+  it('raises a browser notification with the reason when a limit stops the run', async () => {
+    await stopWith(REASON);
+    await waitFor(() =>
+      expect(browserNotify).toHaveBeenCalledWith(
+        'REDCELL: run stopped at the budget limit',
+        expect.objectContaining({ body: REASON, tag: 'st-run-2' }),
+      ),
+    );
+  });
+
+  it('stays silent when the operator stops the run', async () => {
+    await stopWith(null);
+    expect(browserNotify).not.toHaveBeenCalled();
   });
 });

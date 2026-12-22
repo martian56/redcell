@@ -12,6 +12,8 @@ import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
 
+const BUDGET_STOP_TITLE = 'Run stopped at the budget limit';
+
 function severityFromText(text: string): string | null {
   const m = text.match(/^\[(critical|high|medium|low|info)\]/i);
   return m && m[1] ? m[1].toLowerCase() : null;
@@ -26,6 +28,7 @@ export function LiveNotifier() {
   const { data: run } = useRun(runId);
   const navigate = useNavigate();
   const lastStatus = useRef<string | null>(null);
+  const lastRunId = useRef<string | null>(null);
 
   const focusSession = () => {
     if (sessionId) navigate(runId ? runPath(sessionId, runId) : sessionPath(sessionId));
@@ -57,7 +60,8 @@ export function LiveNotifier() {
           onClick: open,
         });
       }
-      const tone = question || n.kind === 'run_failed' || n.kind === 'report_failed' ? 'critical' : 'success';
+      const failed = question || n.kind === 'run_failed' || n.kind === 'report_failed';
+      const tone = failed ? 'critical' : n.title === BUDGET_STOP_TITLE ? 'warning' : 'success';
       notifyToast({ title: n.title, body: n.body?.slice(0, 160), tone, onClick: open });
     };
     return api.notifications.subscribe(onNotif);
@@ -98,7 +102,7 @@ export function LiveNotifier() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, runId, sessionId]);
 
-  // Run status transitions -> completed / failed.
+  // Run status transitions -> completed / failed / stopped by a limit.
   useEffect(() => {
     const st = run?.status ?? null;
     const prev = lastStatus.current;
@@ -109,7 +113,16 @@ export function LiveNotifier() {
         onClick: focusSession,
       });
     }
+    const reason = run?.failureReason?.trim();
+    if (st === 'stopped' && reason && prev && st !== prev && lastRunId.current === runId) {
+      browserNotify('REDCELL: run stopped at the budget limit', {
+        body: reason,
+        tag: `st-${runId}`,
+        onClick: focusSession,
+      });
+    }
     lastStatus.current = st;
+    lastRunId.current = runId;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run?.status, runId]);
 
