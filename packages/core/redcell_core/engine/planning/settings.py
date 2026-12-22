@@ -125,8 +125,9 @@ def placeholder_errors(changes: dict[str, Any]) -> list[str]:
             items = value if isinstance(value, list) else []
         bad = next((x.strip() for x in items if isinstance(x, str) and x.strip().lower() in PLACEHOLDERS), None)
         if bad:
-            errors.append(f"{key} is set to the placeholder {bad!r}. Leave the field out if there is no value yet, "
-                          "or send an empty value to clear it.")
+            clear = "" if key == "name" else ", or send an empty value to clear it"
+            errors.append(f"{key} is set to the placeholder {bad!r}. Leave the field out if there is no value yet"
+                          f"{clear}.")
     return errors
 
 

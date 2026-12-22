@@ -102,6 +102,7 @@ def test_placeholder_text_is_not_a_setting(value):
     for key in ("name", "client", "source", "roe", "brief"):
         errors = placeholder_errors({key: value})
         assert len(errors) == 1 and errors[0].startswith(f"{key} is set to the placeholder"), key
+        assert ("send an empty value" in errors[0]) == (key != "name"), key
     for key in ("scope", "targets"):
         assert len(placeholder_errors({key: ["acme.com", value]})) == 1, key
         assert len(placeholder_errors({key: f"acme.com, {value}"})) == 1, key
