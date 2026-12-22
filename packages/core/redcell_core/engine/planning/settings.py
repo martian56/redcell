@@ -31,6 +31,7 @@ CAMEL = {"server_id": "serverId", "proxy_id": "proxyId", "vpn_profile_id": "vpnP
          "noise_profile": "noiseProfile", "interception_mode": "interceptionMode"}
 PROXY_OR_VPN = ("Choose either an egress proxy or a VPN, not both. A VPN already carries the session's traffic, "
                 "so a proxy on top of it would not be used.")
+PLACEHOLDERS = {"not set", "none", "n/a", "unknown"}
 _TEXT_LIMITS = {"name": 120, "client": 120, "source": 2000, "roe": 8000, "brief": 8000}
 _HOSTLIKE = re.compile(r"^(?:\*\.)?(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
                        r"(?::\d{1,5})?$", re.I)
@@ -111,6 +112,22 @@ def _entries(value: Any, field_name: str, errors: list[str]) -> list[str] | None
         errors.append(f"{field_name} can hold at most 200 entries.")
         return None
     return out
+
+
+def placeholder_errors(changes: dict[str, Any]) -> list[str]:
+    """Refuse text the planner uses to mean "nothing here" in place of an empty value."""
+    errors: list[str] = []
+    for key in (*_TEXT_LIMITS, "scope", "targets"):
+        value = changes.get(key)
+        if isinstance(value, str):
+            items = re.split(r"[\n,]", value) if key in ("scope", "targets") else [value]
+        else:
+            items = value if isinstance(value, list) else []
+        bad = next((x.strip() for x in items if isinstance(x, str) and x.strip().lower() in PLACEHOLDERS), None)
+        if bad:
+            errors.append(f"{key} is set to the placeholder {bad!r}. Leave the field out if there is no value yet, "
+                          "or send an empty value to clear it.")
+    return errors
 
 
 def _looks_like_target(item: str) -> bool:

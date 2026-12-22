@@ -142,10 +142,11 @@ def is_confirmation(text: str) -> bool:
     return bool(_CONFIRM.match(text or ""))
 
 
-def _line(label: str, value: Any) -> str:
-    if isinstance(value, list):
-        value = ", ".join(map(str, value)) if value else "none"
-    return f"- {label}: {value if value not in (None, '') else 'not set'}"
+def _setting_lines(values: dict[str, Any]) -> list[str]:
+    lines = [f"- {label}: {', '.join(map(str, value)) if isinstance(value, list) else value}"
+             for label, value in values.items() if value]
+    empty = [label for label, value in values.items() if not value]
+    return lines + ([f"- still empty: {', '.join(empty)}"] if empty else [])
 
 
 def context(snap: dict[str, Any], catalog: Catalog, named: Named, budget: Budget, *,
@@ -158,22 +159,24 @@ def context(snap: dict[str, Any], catalog: Catalog, named: Named, budget: Budget
              for x in snap.get("servers") or []]
     lines = [
         "Current draft settings (the operator sees these on the latest settings card):",
-        _line("name", snap.get("name")),
-        _line("client", snap.get("client")),
-        _line("type", snap.get("kind")),
-        _line("source", snap.get("source")),
-        _line("scope", snap.get("scope")),
-        _line("targets", snap.get("targets")),
-        _line("execution server", servers[server]["name"] if server in servers else "this host"),
-        _line("egress proxy", catalog.proxies.get(snap.get("proxy_id") or "", "direct")),
-        _line("VPN", catalog.vpns.get(snap.get("vpn_profile_id") or "", {}).get("name", "none")),
-        _line("additional hosts", extra),
-        _line("model", model),
-        _line("noise profile", snap.get("noise_profile")),
-        _line("interception mode", snap.get("interception_mode")),
-        _line("rules of engagement", snap.get("roe")),
-        _line("brief", snap.get("brief")),
-        _line("assessment files", files),
+        *_setting_lines({
+            "name": snap.get("name"),
+            "client": snap.get("client"),
+            "type": snap.get("kind"),
+            "source": snap.get("source"),
+            "scope": snap.get("scope"),
+            "targets": snap.get("targets"),
+            "execution server": servers[server]["name"] if server in servers else "this host",
+            "egress proxy": catalog.proxies.get(snap.get("proxy_id") or "", "direct"),
+            "VPN": catalog.vpns.get(snap.get("vpn_profile_id") or "", {}).get("name", "none"),
+            "additional hosts": extra,
+            "model": model,
+            "noise profile": snap.get("noise_profile"),
+            "interception mode": snap.get("interception_mode"),
+            "rules of engagement": snap.get("roe"),
+            "brief": snap.get("brief"),
+        }),
+        f"- assessment files: {', '.join(files) or 'none uploaded'}",
         ("Missing before the run can start: " + " ".join(start_problems)) if start_problems
         else "Nothing is missing to start the run.",
         "",

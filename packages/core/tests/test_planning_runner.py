@@ -378,6 +378,20 @@ async def test_no_target_means_no_start_card_and_the_planner_is_told(monkeypatch
     assert any("do not call request_start" in c and "code needs the repository source" in c for c in context)
 
 
+async def test_placeholder_values_from_the_planner_are_refused(monkeypatch):
+    sid, rid = await _draft()
+    r, _ = await _turn(rid, [
+        _call("propose_settings", name="Acme web", client="not set", scope=["app.acme.com"]),
+        _call("propose_settings", name="Acme web", client="", scope=["app.acme.com"]),
+        _say("I drafted the settings."),
+    ], monkeypatch)
+    session, _, chat, _ = await _state(sid, rid)
+    refused = json.loads([m for m in r.llm.seen[1][0] if m.get("role") == "tool"][-1]["content"])
+    assert refused["ok"] is False and "client is set to the placeholder" in refused["errors"][0]
+    assert session.name == "Acme web" and session.client == "" and session.scope == ["app.acme.com"]
+    assert len([m for m in chat if m.card]) == 1
+
+
 async def test_an_app_uploaded_during_the_model_call_counts_for_start_blockers(monkeypatch):
     from redcell_core.repositories import files as files_repo
     sid, rid = await _draft("Review the Android app I am uploading.")
