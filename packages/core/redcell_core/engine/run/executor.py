@@ -426,9 +426,13 @@ class ExecutorMixin:
                             (cmd, "interrupted" if self._was_interrupted(res) else f"exit {res.exit_code}"))
                         for h in cmd_hosts[:1]:
                             self._governor_check_backoff(h, res.output or "")
-                        tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
+                        output = res.output or ""
+                        shown, note = await self._clip_output(output)
+                        tool_content = _dedupe_command_output(self._output_seen, cmd, output)
+                        if tool_content == output:
+                            tool_content = shown
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(tool_content[:4000])})
+                                         "content": self._frame_output(tool_content, note)})
                         if res.exit_code == 0:
                             await self._record_coverage_for_command(cmd)
                             await self._track_uploads(cmd, agent_name)
@@ -479,11 +483,10 @@ class ExecutorMixin:
                             await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
                         await self._event(agent_name, "tool", f"[{cname}] {label}".strip())
                         res = await self._dispatch_toolset(cname, cargs)
-                        res_text = json.dumps(res)[:4000]
                         if tool_target:
-                            self._governor_check_backoff(tool_target, res_text)
+                            self._governor_check_backoff(tool_target, json.dumps(res))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(res_text)})
+                                         "content": await self._clip_result(res)})
                         if not res.get("error"):
                             target = cargs.get("target") or cargs.get("url") or ""
                             if target:
@@ -507,7 +510,7 @@ class ExecutorMixin:
                             sh_status = f"exit {res.get('exitCode', 0)}"
                         command_records.append((str(cargs.get("command", "")), sh_status))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                                         "content": self._wrap_untrusted(json.dumps(res))})
                         if res.get("interrupted"):
                             interrupted = True
                             break
@@ -520,7 +523,7 @@ class ExecutorMixin:
                         await self._event(agent_name, "tool", f"[device] {label}".strip())
                         res = await self._mobile(cargs)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                                         "content": await self._clip_result(res)})
                     elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
                                    "save_file", "load_file", "list_shells", "show_to_operator",
                                    "record_target_artifact"):
