@@ -387,7 +387,7 @@ async def pause_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
     if run.status not in runs_repo.LIVE_STATUSES and runs_repo.over_budget(run.tokens, run.budget_tokens):
-        raise HTTPException(409, "This run has used its token budget. Start a new run to carry on.")
+        raise HTTPException(409, _OUT_OF_TOKENS)
     await runs_repo.set_status(s, rid, "running")
     schema = Run.model_validate(run)
     await s.commit()
@@ -774,7 +774,8 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
     att_dicts = await chat_attachments(s, run.session_id, body.attachments)
     answering = await steer.awaiting_token(rid)
     awaiting = answering is not None
-    queued = not awaiting and (run.status in _LIVE_STATUSES or run.status == "paused" or bool(playbooks))
+    reopening = bool(playbooks) and not runs_repo.over_budget(run.tokens, run.budget_tokens)
+    queued = not awaiting and (run.status in _LIVE_STATUSES or run.status == "paused" or reopening)
     msg = await chat_repo.create(s, rid, "operator", body.text,
                                  attachments=att_dicts, priority=body.priority,
                                  playbooks=playbooks)
@@ -820,6 +821,7 @@ async def _post_assistant_line(rid: str, text: str) -> None:
 
 _LIVE_STATUSES = frozenset({"running", "queued"})
 _STEER_LOST = "The message could not be queued for the run. Please send it again."
+_OUT_OF_TOKENS = "This run has used its token budget. Start a new run to carry on."
 
 
 async def _queue_directive(rid: str, text: str, *, attachments: list[dict] | None,
@@ -881,6 +883,9 @@ async def _answer_chat(rid: str, text: str, *,
         else:
             result = await answer_run(rid, text)
         continuing = result.get("kind") == "continue"
+        if continuing and runs_repo.over_budget(run.tokens, run.budget_tokens):
+            await _post_assistant_line(rid, _OUT_OF_TOKENS)
+            return
         if continuing and not await keep(result.get("instruction") or text):
             return
         await _post_assistant_line(rid, result.get("text") or "(no response)")
