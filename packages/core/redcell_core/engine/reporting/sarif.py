@@ -3,14 +3,31 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
+from urllib.parse import quote
 
 from ...cwe import normalize_cwe_id, validate_cwe
 
 _LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
 
-_CODE_LOCATION = re.compile(r"^(?P<path>.+?):(?P<line>\d+)(?::(?P<col>\d+))?$")
-_DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
+_PATH = re.compile(
+    r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
+)
+_SPACED_PATH = re.compile(r"(?P<path>(?:[\w.-]+/|/src/)[^:,;()'\"`#]*\.\w+)(?=:\d|$)")
+_PROSE = re.compile(r"\s(?:and|or|in|at|via|from|to|see|line|lines)\s", re.I)
+_URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
+_SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
+_FIRST_SPAN = re.compile(
+    r"(?::\s*|#|[\s,]*\(?\s*(?:at\s+|on\s+)?(?=lines?\b))(?:lines?\s*:?\s*)?" + _SPAN + r"(?::(?P<col>\d+))?", re.I)
+_NEXT_SPAN = re.compile(
+    r"(?:\s*\([^()]*\))?\s*(?:[,;&]\s*(?:and\s+)?|and\s+)(?:lines?\s+)?" + _SPAN + r"(?=\s*(?:$|[,;&()]|and\b))", re.I)
+_DRIVE = re.compile(r"^[A-Za-z]:/")
+_SOURCE_ROOT = "/src/"
+_CONFIG_EXT = {
+    "json", "xml", "yml", "yaml", "toml", "ini", "cfg", "conf", "tf", "gradle", "properties", "plist", "dockerfile",
+}
+_DOMAIN_EXT = {"sh", "rs", "pl", "cc"}
 _SOURCE_EXT = {
     "py", "js", "jsx", "ts", "tsx", "mjs", "cjs", "java", "kt", "kts", "scala", "go", "rb", "php",
     "c", "h", "cc", "cpp", "cxx", "hpp", "cs", "rs", "swift", "m", "mm", "dart", "lua", "pl", "sh",
@@ -29,37 +46,89 @@ def rule_id_for(f) -> str:
     return "RC-" + hashlib.sha1(title.encode()).hexdigest()[:10]
 
 
-def code_region(location: str | None) -> tuple[str, int, int | None] | None:
-    """Split a code location like src/app.py:42 or src/app.py:42:7 into path, line, column."""
-    loc = (location or "").strip()
-    if not loc or "://" in loc or any(c.isspace() for c in loc):
+def _file_uri(path: str, has_line: bool, whole: bool) -> str | None:
+    path = path.replace("\\", "/")
+    in_source = path.startswith(_SOURCE_ROOT)
+    if in_source:
+        path = path[len(_SOURCE_ROOT):]
+    while path.startswith("./"):
+        path = path[2:]
+    if path.startswith("[") and "]" not in path:
+        path = path[1:]
+    parts = path.split("/")
+    name = parts[-1]
+    if not name or ".." in parts or "*" in path:
         return None
-    m = _CODE_LOCATION.match(loc)
-    if not m:
+    ext = name.rsplit(".", 1)[-1].lower()
+    known = ext in _SOURCE_EXT
+    absolute = path.startswith("/") or bool(_DRIVE.match(path))
+    if has_line:
+        if not known and not in_source and (absolute or not whole or len(parts) == 1 or "." in parts[0]):
+            return None
+    elif not known or absolute:
         return None
-    path = m.group("path")
-    if ":" in (path[2:] if _DRIVE.match(path) else path):
+    elif not in_source and len(parts) > 1:
+        if "." in parts[0].lstrip("."):
+            return None
+    elif not in_source and ext not in _CONFIG_EXT and (not whole or ext in _DOMAIN_EXT):
         return None
-    name = re.split(r"[\\/]", path)[-1]
-    ext = name.rsplit(".", 1)[-1].lower() if "." in name else name.lower()
-    if not ("/" in path or "\\" in path or ext in _SOURCE_EXT):
-        return None
-    line = int(m.group("line"))
-    if line < 1:
-        return None
-    col = int(m.group("col")) if m.group("col") else None
-    return path.replace("\\", "/"), line, (col if col and col >= 1 else None)
+    if absolute:
+        return "file:///" + quote(path.lstrip("/"), safe="/:@+$~!")
+    return quote(path, safe="/@+$~!")
 
 
-def _physical_location(location: str | None) -> dict:
-    region = code_region(location)
-    if region is None:
-        return {"artifactLocation": {"uri": location or "unspecified"}}
-    path, line, col = region
-    out = {"startLine": line}
-    if col is not None:
-        out["startColumn"] = col
-    return {"artifactLocation": {"uri": path}, "region": out}
+def code_places(location: str | None) -> list[tuple[str, dict]]:
+    text = _URL.sub(" ", location or "").strip()
+    places: list[tuple[str, dict]] = []
+    pos = 0
+    while pos < len(text):
+        path = None
+        if pos == 0 and not _PROSE.search(text):
+            path = _SPACED_PATH.match(text)
+        path = path or _PATH.search(text, pos)
+        if not path:
+            break
+        pos = path.end()
+        raw = path.group().rstrip(".")
+        spans = []
+        span = _FIRST_SPAN.match(text, pos)
+        first = span
+        while span:
+            spans.append(span)
+            pos = span.end()
+            span = _NEXT_SPAN.match(text, pos)
+        whole = path.start() == 0 and pos == len(text)
+        uri = _file_uri(raw, bool(first), whole)
+        if uri is None:
+            continue
+        for span in spans:
+            line, end = int(span["line"]), int(span["end"] or 0)
+            if line < 1:
+                continue
+            region = {"startLine": line}
+            if end > line:
+                region["endLine"] = end
+            if span is first and int(span["col"] or 0) >= 1:
+                region["startColumn"] = int(span["col"])
+            if (uri, region) not in places:
+                places.append((uri, region))
+        if not spans:
+            places.append((uri, {}))
+    lined = {uri for uri, region in places if region}
+    return [p for i, p in enumerate(places) if p[1] or (p[0] not in lined and p not in places[:i])]
+
+
+def _locations(location: str | None) -> list[dict]:
+    text = (location or "").strip()
+    out = []
+    for uri, region in code_places(text):
+        physical: dict = {"artifactLocation": {"uri": uri}}
+        if region:
+            physical["region"] = region
+        out.append({"physicalLocation": physical})
+    if out or not text:
+        return out
+    return [{"message": {"text": text}}]
 
 
 def build_sarif(findings) -> dict:
@@ -90,7 +159,7 @@ def build_sarif(findings) -> dict:
                 if ref not in known and len(known) < 10:
                     known.append(ref)
         props = {"severity": f.severity, "cvss": f.cvss, "status": f.status,
-                 "cwe": f.cwe or "", "findingId": f.id}
+                 "cwe": f.cwe or "", "findingId": f.id, "location": f.location or ""}
         if vector:
             props["cvssVector"] = vector
         if references:
@@ -99,7 +168,7 @@ def build_sarif(findings) -> dict:
             "ruleId": rule_id,
             "level": _LEVEL.get(f.severity, "warning"),
             "message": {"text": f"{f.title} ({f.severity}, CVSS {f.cvss})"},
-            "locations": [{"physicalLocation": _physical_location(f.location)}],
+            "locations": _locations(f.location),
             "properties": props,
         })
     return {
@@ -108,6 +177,7 @@ def build_sarif(findings) -> dict:
         "runs": [{
             "tool": {"driver": {
                 "name": "REDCELL",
+                "version": os.environ.get("REDCELL_VERSION") or "dev",
                 "informationUri": "https://redcell.local",
                 "rules": list(rules.values()),
             }},

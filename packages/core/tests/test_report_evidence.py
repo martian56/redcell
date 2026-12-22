@@ -5,11 +5,12 @@ import json
 from io import BytesIO
 from types import SimpleNamespace
 
+import pytest
 from PIL import Image as PILImage
 from redcell_core.engine import webscan
 from redcell_core.engine.reporting.generate import build_json_export, select_evidence_images
 from redcell_core.engine.reporting.pdf import build_pdf
-from redcell_core.engine.reporting.sarif import build_sarif, code_region
+from redcell_core.engine.reporting.sarif import build_sarif
 from redcell_core.repositories.findings import normalize_references
 
 VECTOR = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
@@ -78,16 +79,82 @@ def test_bare_source_file_with_line_gets_a_region():
     assert _loc("app.py:3")["region"] == {"startLine": 3}
 
 
-def test_url_location_has_no_region():
-    loc = _loc("https://acme.test:8443/api/search")
-    assert "region" not in loc
-    assert loc["artifactLocation"]["uri"] == "https://acme.test:8443/api/search"
+def _places(location):
+    out = []
+    for loc in _run([_finding(location=location)])["results"][0]["locations"]:
+        phys = loc.get("physicalLocation")
+        if phys:
+            region = phys.get("region", {})
+            out.append((phys["artifactLocation"]["uri"], region.get("startLine"), region.get("endLine")))
+    return out
 
 
-def test_host_port_locations_are_not_code_regions():
-    for location in ("acme.test:443", "10.0.0.5:22", "localhost:6379", "[::1]:80"):
-        assert code_region(location) is None
-        assert "region" not in _loc(location)
+@pytest.mark.parametrize("location, expected", [
+    ("/src/vulnerabilities/api/src/LoginController.php:60,86,96", [
+        ("vulnerabilities/api/src/LoginController.php", 60, None),
+        ("vulnerabilities/api/src/LoginController.php", 86, None),
+        ("vulnerabilities/api/src/LoginController.php", 96, None)]),
+    ("/src/vulnerabilities/api/src/User.php:40-46 and /src/vulnerabilities/api/public/index.php:43-48", [
+        ("vulnerabilities/api/src/User.php", 40, 46), ("vulnerabilities/api/public/index.php", 43, 48)]),
+    ("/src/api/UserController.php:85 (getUser), 115 (getAllUsers), 154 (addUser), ...", [
+        ("api/UserController.php", 85, None), ("api/UserController.php", 115, None),
+        ("api/UserController.php", 154, None)]),
+    ("src/app.py:10-20, 30-35", [("src/app.py", 10, 20), ("src/app.py", 30, 35)]),
+    ("src/app.py:40 and 60", [("src/app.py", 40, None), ("src/app.py", 60, None)]),
+    ("src/app.py:12, 3 occurrences", [("src/app.py", 12, None)]),
+    ("src/app.py:12, 10.0.0.5", [("src/app.py", 12, None)]),
+    ("src/app.py:46-40", [("src/app.py", 46, None)]),
+])
+def test_each_place_in_a_location_gets_its_own_entry(location, expected):
+    assert _places(location) == expected
+
+
+@pytest.mark.parametrize("location, expected", [
+    ("src/app.py (line 42)", ("src/app.py", 42, None)),
+    ("src/app.py (lines 42-50)", ("src/app.py", 42, 50)),
+    ("src/app.py, line 42", ("src/app.py", 42, None)),
+    ("src/app.py line 42", ("src/app.py", 42, None)),
+    ("src/app.py#L42-L50", ("src/app.py", 42, 50)),
+    ("login() in `src/auth/login.py:42`, reached from the router", ("src/auth/login.py", 42, None)),
+    ("The query in src/db.py:7 (called by https://acme.test/x.php:3)", ("src/db.py", 7, None)),
+    ("src/db.py:7,https://acme.test/a,b/x.php:3", ("src/db.py", 7, None)),
+    ("Express.js handler (src/server.ts:12)", ("src/server.ts", 12, None)),
+    ("src\\api\\users.py:214", ("src/api/users.py", 214, None)),
+    ("C:\\code\\app\\main.py:42", ("file:///C:/code/app/main.py", 42, None)),
+    ("/var/www/html/config.php:12", ("file:///var/www/html/config.php", 12, None)),
+    ("./src/app.py:3", ("src/app.py", 3, None)),
+    ("/src/Dockerfile:3", ("Dockerfile", 3, None)),
+    ("/src/bin/run:3", ("bin/run", 3, None)),
+    ("app/(auth)/users/[id]/page.tsx:9", ("app/%28auth%29/users/%5Bid%5D/page.tsx", 9, None)),
+    ("src/My App/main.cs:12", ("src/My%20App/main.cs", 12, None)),
+    ("/src/config/db.php", ("config/db.php", None, None)),
+    ("package.json (lodash 4.17.1)", ("package.json", None, None)),
+])
+def test_location_text_becomes_a_clean_path_and_region(location, expected):
+    assert _places(location) == [expected]
+
+
+@pytest.mark.parametrize("location", [
+    "https://acme.test:8443/api/search", "https://acme.test/item.php?id=1", "acme.test:443", "10.0.0.5:22",
+    "localhost:6379", "[::1]:80", "10.0.0.5:8080/press", "acme.test:8080/index.php", "acme.test/index.php",
+    "/api/search", "/item.php?id=1", "/uploads/shell.php", "/images/", "22/tcp", "dns", "/src", "/src/api/",
+    "Node.js session handling", "src/**/*.php", "/src/../etc/passwd:3", "src/app.py:0", "",
+])
+def test_a_location_that_is_not_a_file_has_no_physical_location(location):
+
+    result = _run([_finding(location=location)])["results"][0]
+    assert all("physicalLocation" not in loc for loc in result["locations"])
+    assert [loc["message"]["text"] for loc in result["locations"]] == ([location] if location else [])
+
+
+def test_the_recorded_location_text_is_kept_in_the_properties():
+    text = "/src/api/UserController.php:85 (getUser)"
+    assert _run([_finding(location=text)])["results"][0]["properties"]["location"] == text
+
+
+def test_sarif_names_the_redcell_version(monkeypatch):
+    monkeypatch.setenv("REDCELL_VERSION", "0.20.0")
+    assert _run([_finding()])["tool"]["driver"]["version"] == "0.20.0"
 
 
 # ---- SARIF CVSS vector and references ----
@@ -130,11 +197,15 @@ def test_sarif_structure_is_valid_2_1_0():
         assert res["ruleId"] in rule_ids
         assert res["level"] in {"none", "note", "warning", "error"}
         assert isinstance(res["message"]["text"], str)
-        phys = res["locations"][0]["physicalLocation"]
-        assert isinstance(phys["artifactLocation"]["uri"], str)
-        if "region" in phys:
-            assert phys["region"]["startLine"] >= 1
-            assert phys["region"].get("startColumn", 1) >= 1
+        for loc in res["locations"]:
+            phys = loc.get("physicalLocation")
+            if phys is None:
+                assert isinstance(loc["message"]["text"], str)
+                continue
+            assert isinstance(phys["artifactLocation"]["uri"], str)
+            if "region" in phys:
+                assert phys["region"]["startLine"] >= 1
+                assert phys["region"].get("startColumn", 1) >= 1
     json.dumps(doc)
 
 
