@@ -134,7 +134,7 @@ class WorkspaceMixin:
 
     async def _save_output(self, text: str) -> str | None:
         data = text.encode("utf-8", "replace")
-        path = f"{self._OUTPUT_DIR}/{hashlib.sha1(data).hexdigest()[:16]}.txt"
+        path = f"{self._OUTPUT_DIR}/{hashlib.sha256(data).hexdigest()[:16]}.txt"
         try:
             if not await self.backend.file_exists(path):
                 await self.backend.stage_file(path, data)
