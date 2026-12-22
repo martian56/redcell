@@ -14,11 +14,11 @@ agents. The API stays thin: it serves REST and WebSockets and enqueues runs.
 
 ## Run modes
 
-- **sim** (default): the simulator publishes real events, chat questions, and
-  shell output. No provider keys, Docker, or target needed.
-- **live** (`REDCELL_RUN_MODE=live`): the LangGraph engine runs real agents
-  through LiteLLM, executes commands (Kali container or SSH VPS), and catches
-  reverse shells. Needs `uv sync --group live` and provider keys in Settings.
+- **live** (default): the LangGraph engine runs real agents through LiteLLM,
+  executes commands (Kali container or SSH VPS), and catches reverse shells.
+  Needs `uv sync --group live` and provider keys in Settings.
+- **sim** (`REDCELL_RUN_MODE=sim`): the simulator publishes real events, chat
+  questions, and shell output. No provider keys, Docker, or target needed.
 
 Both publish onto the same channels (`events:{runId}`, `chat:{runId}`,
 `shell:{shellId}`), so the UI is identical either way.
@@ -26,8 +26,8 @@ Both publish onto the same channels (`events:{runId}`, `chat:{runId}`,
 ## Dev quick start
 
 ```bash
-# 1. infrastructure (from repo root)
-docker compose -f docker-compose.dev.yml up -d      # redis + postgres + seaweedfs
+# 1. infrastructure (from repo root, infra only)
+docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
 
 # 2. Python deps (uv workspace, shared .venv at repo root)
 uv sync --group live                                 # omit --group live for sim-only
@@ -38,7 +38,14 @@ uv run rc seed --demo                                # admin + providers + demo 
 #   rc seed            bootstrap only (buckets, providers, admin, settings)
 #   rc seed --unseed   wipe Postgres app data + empty object-storage buckets
 
-# 4. run the three processes (separate terminals)
+# 4. point the web app at the API (fresh checkouts default to mock mode)
+cat > apps/web/.env <<'EOF'
+VITE_API_MODE=http
+VITE_API_BASE_URL=http://localhost:8080/api/v1
+VITE_WS_URL=ws://localhost:8080/api/v1/ws
+EOF
+
+# 5. run the three processes (separate terminals)
 cd apps/api    && uv run uvicorn app.main:app --host 0.0.0.0 --port 8080
 cd apps/worker && uv run arq worker.settings.WorkerSettings
 bun dev                                              # frontend on :5183
@@ -54,7 +61,7 @@ Open http://localhost:5183 and sign in with `admin` / `admin`. Health check:
 | `REDCELL_ENV` | `dev` | `unseed` is guarded outside dev |
 | `REDCELL_DATABASE_URL` | `postgresql+asyncpg://redcell:redcell@localhost:5432/redcell` | |
 | `REDCELL_REDIS_URL` | `redis://localhost:6379/0` | pub/sub + arq + cache |
-| `REDCELL_RUN_MODE` | `sim` | `sim` or `live` |
+| `REDCELL_RUN_MODE` | `live` | `live` or `sim` |
 | `REDCELL_S3_ENDPOINT` / `_ACCESS_KEY` / `_SECRET_KEY` | localhost:8333 / redcelldev | SeaweedFS / S3 (`_ACCESS_KEY_FILE` / `_SECRET_KEY_FILE` also supported) |
 | `REDCELL_SECRET_KEY` | dev Fernet key | encrypts stored SSH/proxy creds; set a real one in prod |
 | `REDCELL_JWT_SECRET` | dev value | set 32+ bytes in prod |
@@ -70,7 +77,7 @@ uv run pytest        # repos, storage vs SeaweedFS, engine, worker, API smoke, s
 ## Files and reports
 
 - Upload (API-proxied): `POST /sessions/{id}/files`. Download: `GET /files/{id}`
-  redirects to a short-TTL presigned URL (private) or the public URL.
+  streams the file through the API.
 - Buckets: `uploads`, `loot`, `reports`, `public` (env-overridable).
 - Reports: `POST /sessions/{id}/reports` enqueues generation. The worker writes a
   PDF plus JSON and SARIF to the `reports` bucket and the API serves them back.
