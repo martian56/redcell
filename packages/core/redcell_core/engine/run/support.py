@@ -6,6 +6,10 @@ from typing import Any
 from ...config import settings
 from ...cvss import rate
 
+OUTPUT_HEAD = 2400
+OUTPUT_TAIL = 1600
+OUTPUT_MAX = OUTPUT_HEAD + OUTPUT_TAIL
+
 _REMOTE_LISTENER_PY = (
     "import socket,sys,os,threading\n"
     "p=int(sys.argv[1])\n"
@@ -28,6 +32,19 @@ _REMOTE_LISTENER_PY = (
     "    if not d:break\n"
     "    os.write(1,d)\n"
 )
+
+
+def clip_output(text: str) -> tuple[str, int]:
+    if len(text) <= OUTPUT_MAX:
+        return text, 0
+    head, tail = text[:OUTPUT_HEAD], text[-OUTPUT_TAIL:]
+    head_end, tail_start = head.rfind("\n"), tail.find("\n")
+    if head_end > OUTPUT_HEAD // 2:
+        head = head[:head_end]
+    if 0 <= tail_start < OUTPUT_TAIL // 2:
+        tail = tail[tail_start + 1:]
+    omitted = len(text) - len(head) - len(tail)
+    return f"{head}\n[... {omitted} characters omitted ...]\n{tail}", omitted
 
 
 def summarize_progress(findings, hosts, loot) -> str | None:
