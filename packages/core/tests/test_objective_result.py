@@ -55,5 +55,18 @@ def test_a_numbered_item_is_not_mistaken_for_a_sentence_end():
     assert kept == first
 
 
+@pytest.mark.parametrize("indent", ["", "   "])
+def test_a_numbered_line_is_not_mistaken_for_a_sentence_end(indent):
+    first = "a" * (obj.RESULT_MAX - 40) + " is broken."
+    kept = obj.clean_result(f"{first}\n{indent}12. " + "b" * 200).split("\n\n")[0]
+    assert kept == first
+
+
+def test_a_sentence_can_end_with_a_number():
+    kept = obj.clean_result("The port is 443. " * 1000).split("\n\n")[0]
+    assert kept.endswith("The port is 443.")
+    assert obj.RESULT_MAX - len(kept) < len("The port is 443. ")
+
+
 def test_blank_results_stay_empty():
     assert obj.clean_result(None) == "" and obj.clean_result(" \n ") == ""

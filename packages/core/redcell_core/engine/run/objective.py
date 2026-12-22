@@ -100,7 +100,8 @@ _FULL_ASSESSMENT_RE = re.compile(
     r"\b(?:full|complete|comprehensive|broad|thorough|whole|entire|general)\b[^.\n]{0,40}?"
     r"\b(?:assessment|pentest|penetration\s+test|security\s+test|test(?:ing)?|review|audit)\b"
     r"|\b(?:assess|test|review|audit)\s+(?:everything|all\s+of\s+it|the\s+whole)\b", re.I)
-_RESULT_BREAK_RE = re.compile(r"(?<!\d)[.!?](?=\s)|(?=\n)")
+_RESULT_BREAK_RE = re.compile(
+    r"(?P<marker>(?:^[ \t]*|(?<=[.!?]\s))\d+\.(?=\s))|[.!?](?=\s)|(?=\n)", re.M)
 _SENTENCE_RE = re.compile(r"(?:[^.!?\n]|[.!?](?=\S))+[.!?]?")
 
 
@@ -148,7 +149,7 @@ def clean_result(raw: Any) -> str:
     if len(text) <= RESULT_MAX:
         return text
     kept = text[:RESULT_MAX]
-    breaks = [m.end() for m in _RESULT_BREAK_RE.finditer(kept)]
+    breaks = [m.end() for m in _RESULT_BREAK_RE.finditer(kept) if not m["marker"]]
     if breaks and breaks[-1] > RESULT_MAX // 2:
         kept = kept[:breaks[-1]]
     else:
