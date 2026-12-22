@@ -14,14 +14,11 @@ _LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "not
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
-_SPACED_PATH = re.compile(
-    r"""(?:[A-Za-z]:[\\/]|[\w.-]+[\\/]|/src/)[^:,;()'"`#\r\n]*\.\w+(?=:\d|#L?\d|[\r\n]|$)""")
-_QUOTED = re.compile(r"""(?<![^\s,;(\[])([`'"])([^`'"\r\n]+)\1""")
-_PROSE = re.compile(r"\s(?:and|or|in|at|via|from|to|see|line|lines)\s", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
 _SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
-_FIRST_SPAN = re.compile(
-    r"(?::\s*|#|[\s,]*(?:\(\s*)?(?:at\s+|on\s+)?(?=lines?\b))(?:lines?\s*(?::\s*)?)?" + _SPAN + r"(?::(?P<col>\d+))?", re.I)
+_LINE_MARK = (
+    r"(?::\s*|#|[\s,]*(?:\(\s*)?(?:at\s+|on\s+)?(?=lines?\b))(?:lines?\s*(?::\s*)?)?" + _SPAN + r"(?::(?P<col>\d+))?")
+_FIRST_SPAN = re.compile(_LINE_MARK, re.I)
 _NEXT_SPAN = re.compile(
     r"(?:\s*\([^()]*\))?\s*(?:[,;&]\s*(?:and\s+)?|and\s+)(?:lines?\s+)?" + _SPAN + r"(?=\s*(?:$|[,;&()]|and\b))", re.I)
 _DRIVE = re.compile(r"^[A-Za-z]:/")
@@ -37,6 +34,14 @@ _SOURCE_EXT = {
     "cfg", "conf", "tf", "gradle", "properties", "ex", "exs", "erl", "hs", "clj", "smali", "plist",
     "env", "dockerfile", "jsp", "aspx", "cshtml", "twig", "erb",
 }
+
+_PATH_START = re.compile(r"""^|(?:[,;\r\n]|\s(?:&|and|or)\s)\s*[`'"]?|(?<![^\s(\[])[`'"]""", re.I)
+_SPACED_PATH = re.compile(
+    r"""(?:[A-Za-z]:[\\/]|[\w.-]+[\\/]|/src/)(?:[^:,;()'"`#\r\n]|\([\w.-]+\)(?=[\\/])){0,400}?\.\w+\b"""
+    + r"""(?=[`'"]|\.?\s*(?:$|[,;\r\n]|(?<=\s)(?:&|and|or)\s)|""" + _LINE_MARK + ")", re.I)
+_PROSE = re.compile(
+    r"\s(?:and|or|in|at|by|via|from|to|see|lines?)\s|\.(?:" + "|".join(sorted(_SOURCE_EXT)) + r")\s+[^\s\\/]+(?:\s|$)",
+    re.I)
 
 
 def rule_id_for(f) -> str:
@@ -82,17 +87,16 @@ def _file_uri(path: str, has_line: bool, whole: bool) -> str | None:
 def code_places(location: str | None) -> list[tuple[str, dict]]:
     text = _URL.sub(" ", location or "").strip()
     places: list[tuple[str, dict]] = []
-    quoted = {m.start(2): m.end(2) for m in _QUOTED.finditer(text) if not _PROSE.search(m[2])}
+    starts = {m.end() for m in _PATH_START.finditer(text)}
     pos = 0
     while pos < len(text):
-        path = None
-        if pos == 0 and not _PROSE.search(text):
-            path = _SPACED_PATH.match(text)
-        path = path or _PATH.search(text, pos)
+        path = _PATH.search(text, pos)
         if not path:
             break
-        if path.start() in quoted:
-            path = _SPACED_PATH.match(text, path.start(), quoted[path.start()]) or path
+        if path.start() in starts:
+            spaced = _SPACED_PATH.match(text, path.start())
+            if spaced and not _PROSE.search(spaced.group()):
+                path = spaced
         pos = path.end()
         raw = path.group().rstrip(".")
         spans = []

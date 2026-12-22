@@ -148,6 +148,20 @@ def test_a_long_run_of_spaces_after_a_path_is_parsed_quickly(gap):
     assert places == [("src/app.py", {})]
 
 
+@pytest.mark.parametrize("text", [
+    "src/My App/a.cs#L" + " " * 16000 + "x",
+    "src\\My App\\a.cs" + " " * 16000 + "x",
+    "src\\My App" + " " * 16000 + "\\a.cs",
+    "`src/My App/a.cs" + " " * 16000 + "&x`",
+    "src/a.b" + " .b" * 16000,
+    "src" + "\\" * 16000,
+])
+def test_long_runs_in_a_path_with_spaces_are_parsed_quickly(text):
+    started = time.perf_counter()
+    code_places(text)
+    assert time.perf_counter() - started < 2
+
+
 @pytest.mark.parametrize("marker, region", [
     (" line 3", {"startLine": 3}),
     (" (line 3)", {"startLine": 3}),
@@ -177,6 +191,15 @@ def test_line_markers_after_a_path(marker, region):
 ])
 def test_quoted_paths_keep_their_spaces(location, expected):
     assert _places(location) == expected
+
+
+@pytest.mark.parametrize("separator", [" & ", ", ", "; ", " and ", " or "])
+@pytest.mark.parametrize("quote", ["`", "'", '"', ""])
+def test_a_list_of_files_stays_apart(separator, quote):
+    assert _places(f"{quote}src/app.py{separator}src/lib.py:12{quote}") == [
+        ("src/app.py", None, None), ("src/lib.py", 12, None)]
+    assert _places(f"{quote}src/My App/a.cs{separator}src/Your App/b.cs:12{quote}") == [
+        ("src/My%20App/a.cs", None, None), ("src/Your%20App/b.cs", 12, None)]
 
 
 @pytest.mark.parametrize("location", [
