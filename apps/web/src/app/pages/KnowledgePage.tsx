@@ -12,6 +12,7 @@ import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { errorDetail } from '@/lib/errors';
 import { oneOf, useUrlState } from '@/lib/urlState';
 
 const TAB_IDS = ['engagements', 'knowledge'] as const;
@@ -165,6 +166,10 @@ export function KnowledgePage() {
   const searchResults = searchMutation.data;
   const isSearching = searchMutation.isPending;
   const hasSearched = !!searchQuery && searchMutation.isSuccess;
+  const searchError =
+    submitted && searchMutation.isError
+      ? (errorDetail(searchMutation.error) ?? 'The search could not be completed. Please try again.')
+      : null;
 
   const { mutate: runSearch, reset: resetSearch } = searchMutation;
   const searched = useRef<string | null>(null);
@@ -257,10 +262,10 @@ export function KnowledgePage() {
         )}
       </div>
 
-      {hasSearched && searchResults && (
+      {(searchError || (hasSearched && searchResults)) && (
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="card-h" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span>Search results for "{searchQuery}"</span>
+            <span>Search results for "{submitted}"</span>
             <button
               type="button"
               className="btn sm"
@@ -270,7 +275,11 @@ export function KnowledgePage() {
             </button>
           </div>
           <div className="card-b" style={{ padding: 0 }}>
-            {searchResults.length === 0 ? (
+            {searchError ? (
+              <div role="alert" className="meta" style={{ padding: 22, textAlign: 'center' }}>
+                {searchError}
+              </div>
+            ) : !searchResults?.length ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
                 No results found. Try a different query.
               </div>
