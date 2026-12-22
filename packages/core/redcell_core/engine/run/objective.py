@@ -101,7 +101,7 @@ _FULL_ASSESSMENT_RE = re.compile(
     r"\b(?:assessment|pentest|penetration\s+test|security\s+test|test(?:ing)?|review|audit)\b"
     r"|\b(?:assess|test|review|audit)\s+(?:everything|all\s+of\s+it|the\s+whole)\b", re.I)
 _RESULT_BREAK_RE = re.compile(
-    r"(?P<marker>(?:^[ \t]*|(?<=[.!?]\s))\d+\.(?=\s))|[.!?](?=\s)|(?=\n)", re.M)
+    r"(?P<marker>(?:^|(?<=[.!?]\s))[ \t]*\d+\.(?=\s))|[.!?](?=\s)|(?=\n)", re.M)
 _SENTENCE_RE = re.compile(r"(?:[^.!?\n]|[.!?](?=\S))+[.!?]?")
 
 

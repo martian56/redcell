@@ -49,9 +49,10 @@ def test_a_result_without_sentences_is_cut_between_words():
     assert set(kept.split()) == {"word"}
 
 
-def test_a_numbered_item_is_not_mistaken_for_a_sentence_end():
+@pytest.mark.parametrize("gap", [" ", "  ", " \t "])
+def test_a_numbered_item_is_not_mistaken_for_a_sentence_end(gap):
     first = "a" * (obj.RESULT_MAX - 40) + " is broken."
-    kept = obj.clean_result(first + " 3. " + "b" * 200).split("\n\n")[0]
+    kept = obj.clean_result(first + gap + "3. " + "b" * 200).split("\n\n")[0]
     assert kept == first
 
 
