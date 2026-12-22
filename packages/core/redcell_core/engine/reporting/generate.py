@@ -21,11 +21,13 @@ from ...repositories import notifications as notifications_repo
 from ...repositories import provider_credentials as creds_repo
 from ...repositories import proxy_entries as proxy_repo
 from ...repositories import reports as reports_repo
+from ...repositories import runs as runs_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import target_artifacts as target_artifacts_repo
 from ...schemas import LlmSettings, ReportSettings
 from ...storage import storage
+from ..run.plan import open_tasks
 from .narrative import write_narrative
 from .pdf import build_pdf
 from .sarif import build_sarif
@@ -88,8 +90,14 @@ def left_on_target_json(rows) -> list:
              "status": a.status, "note": a.note, "recordedAt": a.created_at} for a in rows or []]
 
 
+def cut_short_runs(runs) -> list:
+    return [{"runId": r.id, "name": r.name, "reason": r.failure_reason,
+             "notDone": [t.get("title", "") for t in open_tasks(r.plan or [])]}
+            for r in runs if r.status == "stopped" and r.failure_reason]
+
+
 def build_json_export(*, report_ref, title, kind, generated_at, session, findings, hosts, loot,
-                      intel_entities, narrative, left_on_target=None) -> dict:
+                      intel_entities, narrative, left_on_target=None, cut_short=None) -> dict:
     return {
         "schemaVersion": JSON_SCHEMA_VERSION,
         "reportId": report_ref, "title": title, "kind": kind, "generatedAt": generated_at,
@@ -103,6 +111,7 @@ def build_json_export(*, report_ref, title, kind, generated_at, session, finding
         "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
                   for e in intel_entities],
         "leftOnTarget": left_on_target_json(left_on_target),
+        "cutShortRuns": cut_short or [],
     }
 
 
@@ -152,6 +161,7 @@ async def generate_report(report_id: str) -> None:
             loot = await loot_repo.list_for_session(s, report.session_id)
             intel_entities, _ = await intel_repo.list_for_session(s, report.session_id)
             left_on_target = await target_artifacts_repo.outstanding(s, report.session_id)
+            cut_short = cut_short_runs(await runs_repo.list_for_session(s, report.session_id))
             kind = session.kind or "network"
             cfg = await settings_repo.get(s)
             base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
@@ -187,6 +197,7 @@ async def generate_report(report_id: str) -> None:
                     "findings": findings, "hosts": hosts, "loot": loot, "narrative": narrative,
                     "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
                     "evidence_images": evidence_images, "left_on_target": left_on_target,
+                    "cut_short": cut_short,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":
@@ -194,6 +205,7 @@ async def generate_report(report_id: str) -> None:
                     report_ref=report_ref, title=title, kind=kind, generated_at=generated_at,
                     session=session, findings=findings, hosts=hosts, loot=loot,
                     intel_entities=intel_entities, narrative=narrative, left_on_target=left_on_target,
+                    cut_short=cut_short,
                 ), indent=2).encode()
             elif fmt == "sarif":
                 data = json.dumps(build_sarif(findings), indent=2).encode()

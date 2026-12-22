@@ -158,7 +158,7 @@ export function threadRows(messages: ChatMessage[], runs: Run[] | undefined): Th
 
 export function emptyRunLine(run: Run): string | null {
   if (LIVE_RUN.has(run.status)) return null;
-  const reason = run.status === 'failed' ? run.failureReason?.trim() : '';
+  const reason = run.status === 'failed' || run.status === 'stopped' ? run.failureReason?.trim() : '';
   if (!reason) return 'No messages in this run.';
   return reason[0]!.toUpperCase() + reason.slice(1);
 }

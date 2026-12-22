@@ -14,6 +14,10 @@ PLANNING = "planning"
 FAILURE_REASON_LIMIT = 400
 
 
+def over_budget(tokens: int | None, budget_tokens: int | None) -> bool:
+    return bool(budget_tokens) and (tokens or 0) >= budget_tokens
+
+
 async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = None,
                            q: str | None = None, limit: int | None = None, offset: int = 0) -> list[Run]:
     from ._query import paginate, search
@@ -76,6 +80,15 @@ async def set_failed(s: AsyncSession, rid: str, reason: str | None) -> Run | Non
     if row:
         row.status = "failed"
         row.failure_reason = (reason or "").strip()[:FAILURE_REASON_LIMIT] or None
+        await s.flush()
+    return row
+
+
+async def set_cut_short(s: AsyncSession, rid: str, reason: str) -> Run | None:
+    row = await s.get(Run, rid)
+    if row:
+        row.status = "stopped"
+        row.failure_reason = reason[:FAILURE_REASON_LIMIT]
         await s.flush()
     return row
 
