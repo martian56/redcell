@@ -280,7 +280,6 @@
     "x-ai/grok-4.5": {"input": ["text", "image", "file"], "output": ["text"], "context": 500000, "max_output": 450000},
     "x-ai/grok-4.6": {"input": ["text", "image", "file"], "output": ["text"], "context": 500000, "max_output": 450000},
     "x-ai/grok-4.7": {"input": ["text", "image", "file"], "output": ["text"], "context": 500000, "max_output": 450000},
-    "z-ai/glm-4.7": {"input": ["text"], "output": ["text"], "context": 202752, "max_output": 131072},
     "z-ai/glm-4.7-flash": {"input": ["text"], "output": ["text"], "context": 131072, "max_output": 117964},
     "z-ai/glm-5": {"input": ["text"], "output": ["text"], "context": 204800, "max_output": 128000},
     "z-ai/glm-5.1": {"input": ["text"], "output": ["text"], "context": 204800, "max_output": 128000},
