@@ -87,12 +87,11 @@ def test_sarif_dedupes_rules_by_cwe():
     assert len(doc["runs"][0]["results"]) == 3
 
 
-def test_sarif_falls_back_to_title_and_unspecified_location():
+def test_sarif_falls_back_to_title_and_omits_an_empty_location():
     doc = build_sarif([_finding(cwe=None, title="Open Redirect", location="")])
     result = doc["runs"][0]["results"][0]
     assert result["ruleId"].startswith("RC-")
-    uri = result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
-    assert uri == "unspecified"
+    assert result["locations"] == []
     rule = doc["runs"][0]["tool"]["driver"]["rules"][0]
     assert rule["properties"]["security-severity"] == "9.8"
 
