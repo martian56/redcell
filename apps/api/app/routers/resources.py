@@ -386,6 +386,8 @@ async def pause_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 @router.post("/runs/{rid}/resume", response_model=Run)
 async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
+    if run.status not in runs_repo.LIVE_STATUSES and runs_repo.over_budget(run.tokens, run.budget_tokens):
+        raise HTTPException(409, "This run has used its token budget. Start a new run to carry on.")
     await runs_repo.set_status(s, rid, "running")
     schema = Run.model_validate(run)
     await s.commit()

@@ -14,6 +14,10 @@ PLANNING = "planning"
 FAILURE_REASON_LIMIT = 400
 
 
+def over_budget(tokens: int | None, budget_tokens: int | None) -> bool:
+    return bool(budget_tokens) and (tokens or 0) >= budget_tokens
+
+
 async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = None,
                            q: str | None = None, limit: int | None = None, offset: int = 0) -> list[Run]:
     from ._query import paginate, search

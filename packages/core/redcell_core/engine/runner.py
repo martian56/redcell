@@ -203,7 +203,7 @@ class LiveRunner(
         return f"[REDCELL:UNTRUSTED {self._nonce}]\n{content}\n[REDCELL:/UNTRUSTED {self._nonce}]"
 
     def _over_budget(self, total_tokens: int) -> bool:
-        return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
+        return runs_repo.over_budget(total_tokens, self.budget_tokens)
 
     async def run(self) -> None:
         outcome: str | None = "failed"
