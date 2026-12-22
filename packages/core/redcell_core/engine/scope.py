@@ -50,16 +50,11 @@ def target_host(target: str) -> str:
         t = urlparse(t).hostname or ""
     else:
         t = t.split("/", 1)[0]
-        if t.count(":") == 1 and _as_ip(t) is None:  # host:port, not bare IPv6
+        if t.startswith("["):
+            t = t[1:].split("]", 1)[0]
+        elif t.count(":") == 1 and _as_ip(t) is None:  # host:port, not bare IPv6
             t = t.split(":", 1)[0]
     return t.lower().rstrip(".")
-
-
-def _scope_host(entry: str) -> str:
-    e = (entry or "").strip().lower()
-    if "://" in e:
-        e = urlparse(e).hostname or ""
-    return e.split("/", 1)[0].rstrip(".")
 
 
 _URL_HOST_RE = re.compile(r"https?://(?!\[)([^/\s:\"'`)]+(?::\d+)?)", re.I)
@@ -134,7 +129,7 @@ def in_scope(target: str, scope: list[str] | None) -> bool:
             if ip is not None and ip in net:
                 return True
             continue
-        eh = _scope_host(entry)
+        eh = target_host(entry)
         if not eh:
             continue
         if eh.startswith("*."):

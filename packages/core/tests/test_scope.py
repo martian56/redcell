@@ -6,6 +6,8 @@ def test_target_host_forms():
     assert target_host("app.example.com:8080") == "app.example.com"
     assert target_host("http://10.1.2.3:80") == "10.1.2.3"
     assert target_host("EXAMPLE.com.") == "example.com"
+    assert target_host("[2001:db8::1]:8443") == "2001:db8::1"
+    assert target_host("2001:db8::1") == "2001:db8::1"
 
 
 def test_empty_scope_is_unrestricted():
@@ -34,6 +36,27 @@ def test_cidr():
     assert in_scope("http://10.0.1.1:8080", scope) is True
     assert in_scope("10.1.0.1", scope) is False
     assert in_scope("example.com", scope) is False
+
+
+def test_scope_entry_with_port_and_no_scheme():
+    assert in_scope("http://example.com:8080", ["example.com:8080"]) is True
+    assert in_scope("example.com", ["example.com:8080/app"]) is True
+    assert in_scope("https://api.example.com", ["*.example.com:8443"]) is True
+    assert in_scope("http://localhost:8081/x", ["localhost:8081"]) is True
+    assert in_scope("10.0.0.5", ["10.0.0.5:8443"]) is True
+    assert in_scope("http://[2001:db8::1]:8443/", ["[2001:db8::1]:8443"]) is True
+
+
+def test_scope_entry_with_port_still_excludes_other_hosts():
+    assert in_scope("notexample.com:8080", ["example.com:8080"]) is False
+    assert in_scope("evil.com:8080", ["example.com:8080"]) is False
+    assert in_scope("10.0.0.6:8443", ["10.0.0.5:8443"]) is False
+    assert in_scope("http://[2001:db8::2]:8443/", ["[2001:db8::1]:8443"]) is False
+
+
+def test_port_in_a_scope_entry_does_not_limit_the_port():
+    assert in_scope("http://example.com:9000", ["http://example.com:8080"]) is True
+    assert in_scope("http://example.com:9000", ["example.com:8080"]) is True
 
 
 def test_out_of_scope_when_unparseable():
