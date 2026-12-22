@@ -38,7 +38,14 @@ uv run rc seed --demo                                # admin + providers + demo 
 #   rc seed            bootstrap only (buckets, providers, admin, settings)
 #   rc seed --unseed   wipe Postgres app data + empty object-storage buckets
 
-# 4. run the three processes (separate terminals)
+# 4. point the web app at the API (fresh checkouts default to mock mode)
+cat > apps/web/.env <<'EOF'
+VITE_API_MODE=http
+VITE_API_BASE_URL=http://localhost:8080/api/v1
+VITE_WS_URL=ws://localhost:8080/api/v1/ws
+EOF
+
+# 5. run the three processes (separate terminals)
 cd apps/api    && uv run uvicorn app.main:app --host 0.0.0.0 --port 8080
 cd apps/worker && uv run arq worker.settings.WorkerSettings
 bun dev                                              # frontend on :5183

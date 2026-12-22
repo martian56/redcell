@@ -307,7 +307,7 @@ Confirm the header does not overflow: logo, name, version, and pill should all f
 
 **No Update pill after a release.** The server caches the latest-release lookup for a few minutes; wait, then reload.
 
-**Pill stays after updating.** The app may be showing a stale query; a reload after the update clears it, and the update flow reloads for you.
+**Pill stays after updating.** The app may be showing a stale query; click **Reload page** after the update to load the new console bundle and clear it.
 
 **Header looks crowded.** A very long version string plus the pill could wrap; the version is compact by design to avoid this.
 
@@ -385,7 +385,7 @@ Applying the update is admin-gated on the server, independent of where the click
 
 Seeing the version flip after an update is a quick confirmation the update succeeded.
 
-The update flow reloads the app so the new web bundle and version are picked up.
+After an update succeeds or is unconfirmed, the Updates page shows a **Reload page** button; the operator must click it to load the new web bundle and version.
 
 The server caches the latest-release lookup for a few minutes to respect API rate limits.
 

@@ -23,16 +23,17 @@ Check each upstream license before you redistribute the resulting database. The 
 
 Download the file yourself, then point the CLI at it. Nothing is fetched over the network except embedding calls.
 
-On a self-hosted install, copy the file into the `api` container and run the command there:
+On a self-hosted install, change into the installation directory (`~/redcell` by default), copy each downloaded file into the `api` container, and run the command there:
 
 ```bash
-docker compose cp enterprise-attack.json api:/tmp/enterprise-attack.json
+cd ~/redcell
+docker compose cp ~/Downloads/enterprise-attack.json api:/tmp/enterprise-attack.json
 docker compose exec api rc knowledge ingest attack --file /tmp/enterprise-attack.json
-docker compose cp checklist.json api:/tmp/checklist.json
+docker compose cp ~/Downloads/checklist.json api:/tmp/checklist.json
 docker compose exec api rc knowledge ingest wstg --file /tmp/checklist.json
-docker compose cp asvs.flat.json api:/tmp/asvs.flat.json
+docker compose cp ~/Downloads/asvs.flat.json api:/tmp/asvs.flat.json
 docker compose exec api rc knowledge ingest asvs --file /tmp/asvs.flat.json
-docker compose cp mastg.jsonl api:/tmp/mastg.jsonl
+docker compose cp ~/Downloads/mastg.jsonl api:/tmp/mastg.jsonl
 docker compose exec api rc knowledge ingest jsonl --file /tmp/mastg.jsonl --source owasp-mastg --license "CC BY-SA 4.0"
 docker compose exec api rc knowledge stats
 ```
