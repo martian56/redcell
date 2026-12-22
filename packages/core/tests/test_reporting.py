@@ -3,7 +3,8 @@ exporter, and a smoke test of the PDF builder. All pure, no DB or infra."""
 
 from types import SimpleNamespace
 
-from redcell_core.engine.reporting.generate import select_report_findings
+from redcell_core.engine.reporting import pdf as pdf_mod
+from redcell_core.engine.reporting.generate import build_json_export, select_report_findings
 from redcell_core.engine.reporting.pdf import build_pdf
 from redcell_core.engine.reporting.sarif import build_sarif
 from redcell_core.engine.reporting.text import humanize
@@ -153,6 +154,23 @@ def test_build_pdf_with_no_findings_still_renders():
     data = build_pdf(_base_ctx([], _narrative(with_findings=False)))
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+def test_pdf_and_json_name_the_runs_that_were_cut_short(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    cut_short = [{"runId": "run-1", "name": "Full assessment", "reason": "Stopped at the budget limit",
+                  "notDone": ["Test the login form"]}]
+    build_pdf(_base_ctx([], _narrative(with_findings=False), cut_short=cut_short))
+    start = shown.index("Incomplete Testing")
+    assert shown[start + 1:start + 3] == ["Full assessment: Stopped at the budget limit.", "- Test the login form"]
+    shown.clear()
+    build_pdf(_base_ctx([], _narrative(with_findings=False)))
+    assert "Incomplete Testing" not in shown
+    export = build_json_export(report_ref="R", title="T", kind="network", generated_at="t", session=_session(),
+                               findings=[], hosts=[], loot=[], intel_entities=[], narrative={}, cut_short=cut_short)
+    assert export["cutShortRuns"] == cut_short
 
 
 def test_build_pdf_escapes_html_in_evidence():

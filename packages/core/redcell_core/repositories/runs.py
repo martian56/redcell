@@ -80,6 +80,15 @@ async def set_failed(s: AsyncSession, rid: str, reason: str | None) -> Run | Non
     return row
 
 
+async def set_cut_short(s: AsyncSession, rid: str, reason: str) -> Run | None:
+    row = await s.get(Run, rid)
+    if row:
+        row.status = "stopped"
+        row.failure_reason = reason[:FAILURE_REASON_LIMIT]
+        await s.flush()
+    return row
+
+
 async def set_phase(s: AsyncSession, rid: str, phase: str) -> str | None:
     """Advance the run's phase along the engagement pipeline, forward only:
     Reconnaissance -> Exploitation -> Post-Exploitation -> Reporting. Unknown phases
