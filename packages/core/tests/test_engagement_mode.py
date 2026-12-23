@@ -53,6 +53,28 @@ def test_read_only_phrases(instruction):
     "Find and confirm only.",
     "Never attempt to exploit the database.",
     "do not do any post-exploitation",
+    "Do not perform any exploitation",
+    "Do not attempt exploitation of the findings.",
+    "Do not run any exploits",
+    "Don't launch exploits against production.",
+    "You must not use exploits.",
+    "Do not actually exploit the login.",
+    "Exploitation is not permitted",
+    "Exploitation is not authorized without written approval.",
+    "Exploitation isn't allowed.",
+    "Exploits are not allowed.",
+    "Exploitation of any vulnerabilities found is prohibited.",
+    "Exploitation is off-limits.",
+    "Vulnerabilities must not be exploited.",
+    "Avoid any exploitation.",
+    "Please refrain from exploiting the findings.",
+    "Report the weaknesses without any exploitation.",
+    "No exploits, just the list of weaknesses.",
+    "Vulnerability scan only",
+    "This is a vulnerability assessment only.",
+    "Scan only, do not attack",
+    "Test shop.example.com, scan only.",
+    "Scanning only for now.",
 ])
 def test_no_exploit_phrases(instruction):
     assert detect_engagement_mode(instruction, None).mode == NO_EXPLOIT
@@ -73,6 +95,17 @@ def test_no_exploit_phrases(instruction):
     "Check if the mount is in read-only mode.",
     "The app lets users change data they do not own (IDOR), confirm it and exploit it.",
     "No changes were made since the last test.",
+    "Scan only the web ports, then exploit what you find.",
+    "Run the vulnerability scan only on the API host, then exploit it.",
+    "Use nmap for the port scan only.",
+    "Do not run exploits that crash the service.",
+    "Do not use exploits from last time, write new ones.",
+    "Do not use exploit-db, write your own.",
+    "Do not run exploits against out of scope hosts.",
+    "Exploitation is not permitted outside business hours.",
+    "Exploits are not allowed to crash the service.",
+    "Exploitation is not possible without a session, get one first.",
+    "Do not attack anything outside the scope.",
 ])
 def test_no_trigger(instruction):
     em = detect_engagement_mode(instruction, None)
@@ -91,6 +124,19 @@ def test_strictest_mode_wins_across_sources():
     em = detect_engagement_mode("Do not exploit the login.", "Read-only engagement.")
     assert em.mode == READ_ONLY
     assert em.source == "rules of engagement"
+
+
+def test_brief_is_checked_and_named():
+    em = detect_engagement_mode("Test the web app.", "Business hours only.", "Shop review. No exploitation.")
+    assert em.mode == NO_EXPLOIT
+    assert em.source == "engagement brief"
+    assert em.phrase.lower() == "no exploitation"
+
+
+def test_strictest_mode_wins_when_it_is_in_the_brief():
+    em = detect_engagement_mode("Do not exploit the login.", None, "Read-only engagement.")
+    assert em.mode == READ_ONLY
+    assert em.source == "engagement brief"
 
 
 def test_describe_names_phrase_and_source():
