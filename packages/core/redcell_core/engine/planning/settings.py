@@ -169,7 +169,7 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
         if key not in FIELDS:
             errors.append(f"Unknown setting {key}.")
     wrong_type = [key for key in ("server_id", "proxy_id", "vpn_profile_id", "provider", "model")
-                  if not isinstance(changes.get(key) or "", str)]
+                  if changes.get(key) is not None and not isinstance(changes[key], str)]
     if wrong_type:
         return {}, errors + [f"{key} must be text." for key in wrong_type]
     for key, limit in _TEXT_LIMITS.items():
@@ -243,7 +243,7 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
         errors.append("A VPN is not available for mobile sessions.")
     execution = clean.get("server_id", current.get("server_id") or "")
     if "servers" in changes:
-        raw = changes["servers"] or []
+        raw = [] if changes["servers"] is None else changes["servers"]
         extra: list[dict[str, str]] = []
         if not isinstance(raw, list):
             errors.append("Additional hosts must be a list.")
