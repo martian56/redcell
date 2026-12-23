@@ -125,6 +125,21 @@ def test_a_resume_that_races_a_stop_does_not_start_a_second_run(api, monkeypatch
     assert api.queued == []
 
 
+@pytest.mark.parametrize("status", ["paused", "stopped", "failed"])
+def test_a_resume_is_only_visible_once_its_job_is_queued(api, monkeypatch, status):
+    rid = api.portal.call(_new_run, api.sid, status)
+    seen = []
+
+    async def enqueue(name, *args):
+        async with session_scope() as other:
+            seen.append((await runs_repo.get(other, rid)).status)
+
+    monkeypatch.setattr(resources.queue, "enqueue", enqueue)
+    assert api.post(f"/api/v1/runs/{rid}/resume").status_code == 200
+    assert seen == [status]
+    assert api.get(f"/api/v1/runs/{rid}").json()["status"] == "running"
+
+
 @pytest.mark.parametrize("broken", ["publish", "enqueue"])
 @pytest.mark.parametrize("status", ["paused", "stopped", "failed"])
 def test_a_resume_that_could_not_be_sent_can_be_tried_again(api, monkeypatch, status, broken):
