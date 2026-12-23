@@ -14,6 +14,10 @@ _RANK = {READ_ONLY: 0, NO_EXPLOIT: 1, FULL: 2}
 _CLAUSE = r"(?:^|(?<=[.;:!?(]))[ \t]*(?:[-*][ \t]*)?"
 _NEG = r"(?:do\s+not|don't|dont|never|must\s+not|should\s+not|shouldn't|may\s+not)"
 
+_ANY = r"(?:any\s+|active\s+|actual\s+)*"
+_PARTIAL_LIMIT = r"(?!\s+(?:to|that|which|from|like|such\s+as|outside|beyond)\b)(?!\s+(?:against|on)\s+(?:\w+\s+)?out\b)"
+_CLAUSE_END = r"(?=[ \t]*(?:[.,;:!)]|$)|\s+(?:please|for\s+now|engagement|run|do\s+not|don't|no)\b)"
+
 _READ_ONLY_PHRASES = [
     re.compile(_CLAUSE + r"read[- ]?only(?=[ \t]*(?:[:.,;!)]|$|\s+(?:engagement|assessment|test|testing|"
                r"pentest|run|mode|scope|please|only)\b))", re.I | re.M),
@@ -43,6 +47,20 @@ _NO_EXPLOIT_PHRASES = [
     re.compile(r"\b" + _NEG + r"\s+(?:attempt\s+|do\s+(?:any\s+)?)?post[- ]?exploit(?:ation)?\b", re.I),
     re.compile(r"\bdetection\s+only\b", re.I),
     re.compile(r"\b(?:identify|find|detect)\s+and\s+(?:confirm|verify|report)\s+only\b", re.I),
+    re.compile(r"\b" + _NEG + r"\s+actually\s+exploit\b", re.I),
+    re.compile(r"\b" + _NEG + r"\s+(?:perform|attempt|do|conduct|carry\s+out|try|start|run|use|launch|execute|fire)\s+"
+               + _ANY + r"(?:exploitation|exploits)\b(?!-)" + _PARTIAL_LIMIT, re.I),
+    re.compile(r"\b(?:exploitation|exploits)(?:\s+of\s+(?:any\s+|the\s+|identified\s+|discovered\s+)*"
+               r"(?:vulnerabilities|weaknesses|findings|issues|flaws)(?:\s+(?:found|identified|discovered))?)?"
+               r"\s+(?:(?:is|are)\s+)?(?:strictly\s+)?"
+               r"(?:(?:not|isn't|aren't)\s+(?:allowed|permitted|authori[sz]ed|in\s+scope)|forbidden|prohibited|"
+               r"off[- ]limits|out\s+of\s+scope)\b" + _PARTIAL_LIMIT, re.I),
+    re.compile(r"\b(?:must|should|shall)\s+not\s+be\s+exploited\b" + _PARTIAL_LIMIT, re.I),
+    re.compile(r"\b(?:avoid|refrain\s+from|without)\s+" + _ANY + r"exploit(?:ing|ation)\b" + _PARTIAL_LIMIT, re.I),
+    re.compile(_CLAUSE + r"no\s+" + _ANY + r"exploits" + _CLAUSE_END, re.I | re.M),
+    re.compile(r"\bvuln(?:erability)?\s+(?:scan(?:s|ning)?|assessment|identification)\s+only" + _CLAUSE_END,
+               re.I | re.M),
+    re.compile(r"(?:^|(?<=[.,;:!?(]))[ \t]*(?:[-*][ \t]*)?scan(?:s|ning)?\s+only" + _CLAUSE_END, re.I | re.M),
 ]
 
 _PHRASES = ((READ_ONLY, _READ_ONLY_PHRASES), (NO_EXPLOIT, _NO_EXPLOIT_PHRASES))
@@ -74,9 +92,10 @@ def _match(text: str, patterns: list[re.Pattern]) -> str | None:
     return None
 
 
-def detect_engagement_mode(instruction: str | None, roe: str | None) -> EngagementMode:
-    """The strictest engagement mode the run instruction or rules of engagement ask for."""
-    sources = (("run instruction", _normalize(instruction or "")), ("rules of engagement", _normalize(roe or "")))
+def detect_engagement_mode(instruction: str | None, roe: str | None, brief: str | None = None) -> EngagementMode:
+    """The strictest engagement mode the run instruction, rules of engagement or engagement brief ask for."""
+    sources = (("run instruction", _normalize(instruction or "")), ("rules of engagement", _normalize(roe or "")),
+               ("engagement brief", _normalize(brief or "")))
     for mode, patterns in _PHRASES:
         for label, text in sources:
             if not text:
