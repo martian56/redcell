@@ -18,14 +18,17 @@ _log = get_logger("worker.tasks")
 
 RETEST_CONCURRENCY = 5
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
-_VERDICT = re.compile(
-    r"\b(?P<negated>(?:not|no\s+longer|cannot|\w+n['\u2019]t)\s+(?:\w+\s+){0,2}|non[- ]?)?"
-    r"(?P<verdict>reproducible|fixed|inconclusive)\b", re.I)
+_VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
+_NEGATION = re.compile(r"\b(?:not|no|never|cannot|\w+n['\u2019]t)\b", re.I)
 
 
 def _verdict(reply: str) -> str:
-    found = _VERDICT.search(re.sub(r"[*_`]", "", reply))
-    if found is None or found["negated"]:
+    text = re.sub(r"[*_`]", "", reply)
+    found = _VERDICT.search(text)
+    if found is None or found["non"] or found["asked"]:
+        return "inconclusive"
+    sentence = re.split(r"[.!?\n]", text[:found.start()])[-1]
+    if _NEGATION.search(sentence):
         return "inconclusive"
     return found["verdict"].lower()
 
