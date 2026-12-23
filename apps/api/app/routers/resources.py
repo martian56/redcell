@@ -405,12 +405,19 @@ async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
         raise HTTPException(409, "A planning chat cannot be resumed as a run.")
     if run.status in _RESUMABLE_STATUSES:
         await _ensure_no_other_live_run(s, run.session_id, allowed=rid)
+    before = run.status
     await _change_run_status(s, run, "running", _RESUMABLE_STATUSES,
                              "Only a paused, stopped or failed run can be resumed.")
     schema = Run.model_validate(run)
     await s.commit()
-    await bus.publish_json(control_channel(rid), {"action": "resume"})
-    await queue.enqueue("run_engagement", rid)
+    try:
+        await bus.publish_json(control_channel(rid), {"action": "resume"})
+        await queue.enqueue("run_engagement", rid)
+    except Exception as exc:
+        get_logger("api.runs").exception("could not resume run %s", rid)
+        await runs_repo.change_status(s, rid, before, allowed=("running",))
+        await s.commit()
+        raise HTTPException(503, _RESUME_LOST) from exc
     return schema
 
 
@@ -841,6 +848,7 @@ async def _post_assistant_line(rid: str, text: str) -> None:
 _LIVE_STATUSES = frozenset({"running", "queued"})
 _RESUMABLE_STATUSES = ("paused", "stopped", "failed")
 _STEER_LOST = "The message could not be queued for the run. Please send it again."
+_RESUME_LOST = "The run could not be resumed. Please try again."
 _OUT_OF_TOKENS = "This run has used its token budget. Start a new run to carry on."
 
 

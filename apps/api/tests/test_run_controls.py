@@ -123,3 +123,22 @@ def test_a_resume_that_races_a_stop_does_not_start_a_second_run(api, monkeypatch
     assert r.status_code == 409
     assert api.get(f"/api/v1/runs/{rid}").json()["status"] == "stopped"
     assert api.queued == []
+
+
+@pytest.mark.parametrize("broken", ["publish", "enqueue"])
+@pytest.mark.parametrize("status", ["paused", "stopped", "failed"])
+def test_a_resume_that_could_not_be_sent_can_be_tried_again(api, monkeypatch, status, broken):
+    rid = api.portal.call(_new_run, api.sid, status)
+
+    async def refuse(*args):
+        raise ConnectionError("redis is away")
+
+    with monkeypatch.context() as m:
+        if broken == "publish":
+            m.setattr(resources.bus, "publish_json", refuse)
+        else:
+            m.setattr(resources.queue, "enqueue", refuse)
+        assert api.post(f"/api/v1/runs/{rid}/resume").status_code == 503
+    assert api.get(f"/api/v1/runs/{rid}").json()["status"] == status
+    assert api.post(f"/api/v1/runs/{rid}/resume").status_code == 200
+    assert api.queued == [("run_engagement", rid)]
