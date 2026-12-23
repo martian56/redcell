@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from sqlalchemy.exc import DBAPIError
+
 from ...config import settings
 from ...cvss import rate
 
@@ -104,10 +106,38 @@ def proxy_url_with_creds(proxy, secret: str | None) -> str:
     return url
 
 
-def _parse_args(raw: Any) -> dict[str, Any]:
+_BAD_CALL_ERRORS = (TypeError, ValueError, LookupError, AttributeError, ArithmeticError)
+_BAD_VALUE_SQLSTATES = ("22", "23")
+_FAILURE_TEXT_MAX = 300
+
+
+def parse_tool_args(raw: Any) -> tuple[dict[str, Any], str | None]:
     if isinstance(raw, dict):
-        return raw
+        return raw, None
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return {}, None
     try:
-        return json.loads(raw)
-    except Exception:
-        return {}
+        args = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        return {}, f"its arguments are not valid JSON ({exc}); they may have been cut off"
+    if args is None:
+        return {}, None
+    if not isinstance(args, dict):
+        return {}, "its arguments must be a JSON object with named fields"
+    return args, None
+
+
+def not_run_result(name: str, problem: str) -> dict[str, Any]:
+    return {"error": f"{name} was not run: {problem}. Send the call again with complete arguments."}
+
+
+def bad_call_result(name: str, exc: Exception) -> dict[str, Any] | None:
+    if isinstance(exc, DBAPIError):
+        if not str(getattr(exc.orig, "sqlstate", None) or "").startswith(_BAD_VALUE_SQLSTATES):
+            return None
+        detail = str(exc.orig).split(": ", 1)[-1]
+    elif isinstance(exc, _BAD_CALL_ERRORS):
+        detail = f"{type(exc).__name__}: {exc}"
+    else:
+        return None
+    return {"error": f"{name} failed: {detail[:_FAILURE_TEXT_MAX]}. Check the arguments and try again."}
