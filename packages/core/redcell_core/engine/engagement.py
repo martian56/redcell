@@ -70,6 +70,9 @@ _NOT_A_LIMIT = [
     re.compile(_CLAUSE + r"(?:(?:the|any|all)\s+)*(?:(?:out[- ]of[- ]scope|excluded)(?:\s+\w+)?|"
                r"\w+\s+(?:outside|out\s+of)\s+(?:the\s+)?scope)\s+(?:must|should|shall)\s+not\s+be\s+exploited"
                r"(?=\s*(?:[.;!?)]|$))", re.I | re.M),
+    re.compile(r"\b(?:" + _NEG + r"\s+(?:just\s+)?(?:stop\s+(?:at|with|after)|settle\s+for|do|run|perform)|"
+               r"(?:is|are)\s+not|isn't)\s+(?:just\s+)?(?:an?\s+|the\s+)?"
+               r"vuln(?:erability)?\s+(?:scan(?:s|ning)?|assessment|identification)\s+only\b", re.I),
 ]
 
 _PHRASES = ((READ_ONLY, _READ_ONLY_PHRASES), (NO_EXPLOIT, _NO_EXPLOIT_PHRASES))
