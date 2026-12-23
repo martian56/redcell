@@ -67,6 +67,13 @@ async def start_if_not_running(s: AsyncSession, rid: str) -> bool:
     return (result.rowcount or 0) > 0
 
 
+async def change_status(s: AsyncSession, rid: str, status: str, *, allowed: tuple[str, ...]) -> bool:
+    result = await s.execute(
+        update(Run).where(Run.id == rid, Run.status.in_(allowed)).values(status=status))
+    await s.flush()
+    return (result.rowcount or 0) > 0
+
+
 async def set_status(s: AsyncSession, rid: str, status: str) -> Run | None:
     row = await s.get(Run, rid)
     if row:
