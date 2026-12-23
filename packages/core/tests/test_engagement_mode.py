@@ -75,6 +75,9 @@ def test_read_only_phrases(instruction):
     "Scan only, do not attack",
     "Test shop.example.com, scan only.",
     "Scanning only for now.",
+    "Exploitation is not permitted during this engagement.",
+    "Do not run exploits on the database.",
+    "Do not run exploits on any host; exploit the findings on paper.",
 ])
 def test_no_exploit_phrases(instruction):
     assert detect_engagement_mode(instruction, None).mode == NO_EXPLOIT
@@ -106,6 +109,10 @@ def test_no_exploit_phrases(instruction):
     "Exploits are not allowed to crash the service.",
     "Exploitation is not possible without a session, get one first.",
     "Do not attack anything outside the scope.",
+    "Exploitation is not permitted during business hours.",
+    "Exploits are not allowed during the day.",
+    "Do not run exploits on the database; exploit the web app.",
+    "Do not launch exploits against production, but exploit the staging copy.",
 ])
 def test_no_trigger(instruction):
     em = detect_engagement_mode(instruction, None)

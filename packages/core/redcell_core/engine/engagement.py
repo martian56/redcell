@@ -16,6 +16,9 @@ _NEG = r"(?:do\s+not|don't|dont|never|must\s+not|should\s+not|shouldn't|may\s+no
 
 _ANY = r"(?:any\s+|active\s+|actual\s+)*"
 _PARTIAL_LIMIT = r"(?!\s+(?:to|that|which|from|like|such\s+as|outside|beyond)\b)(?!\s+(?:against|on)\s+(?:\w+\s+)?out\b)"
+_PARTIAL_LIMIT += r"(?!\s+during\s+(?:\w+\s+){0,2}(?:hours|day|daytime|night|weekdays|weekends?)\b)"
+_PARTIAL_LIMIT += (r"(?!\s+(?:against|on)\s+(?!(?:any|all|every|(?:the\s+)?(?:targets?|in[- ]scope))\b)[^.,;!?\n]{1,80}"
+                   r"[.,;]\s+(?:but\s+|then\s+|only\s+)*exploit\s+(?:the|only)\b)")
 _CLAUSE_END = r"(?=[ \t]*(?:[.,;:!)]|$)|\s+(?:please|for\s+now|engagement|run|do\s+not|don't|no)\b)"
 
 _READ_ONLY_PHRASES = [
