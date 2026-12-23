@@ -168,6 +168,10 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
     for key in changes:
         if key not in FIELDS:
             errors.append(f"Unknown setting {key}.")
+    wrong_type = [key for key in ("server_id", "proxy_id", "vpn_profile_id", "provider", "model")
+                  if not isinstance(changes.get(key) or "", str)]
+    if wrong_type:
+        return {}, errors + [f"{key} must be text." for key in wrong_type]
     for key, limit in _TEXT_LIMITS.items():
         if key not in changes:
             continue

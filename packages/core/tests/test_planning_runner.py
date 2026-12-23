@@ -176,6 +176,22 @@ async def test_unusable_arguments_go_back_to_the_planner(monkeypatch):
     assert chat[-1].text == "Let me try that again."
 
 
+async def test_wrong_typed_values_go_back_to_the_planner(monkeypatch):
+    sid, rid = await _draft()
+    r, _ = await _turn(rid, [
+        _call("propose_settings", model=1),
+        _call("propose_settings", server_id=["srv-1"]),
+        _call("propose_settings", servers=[{"server_id": ["srv-1"]}]),
+        _say("Let me fix that."),
+    ], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"]
+    assert results[0]["errors"] == ["model must be text."]
+    assert results[1]["errors"] == ["server_id must be text."]
+    assert "propose_settings failed" in results[2]["error"]
+    assert chat[-1].text == "Let me fix that."
+
+
 async def test_unnamed_hosts_and_the_budget_are_enforced(monkeypatch):
     monkeypatch.setattr(settings, "planning_footprint_calls", 1)
     sid, rid = await _draft()

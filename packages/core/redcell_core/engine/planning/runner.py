@@ -22,7 +22,7 @@ from ...schemas import ExecutionSettings, LlmSettings
 from .. import media
 from ..execution import build_backend
 from ..provider_errors import describe_provider_error
-from ..run.support import not_run_result, parse_tool_args, proxy_url_with_creds
+from ..run.support import bad_call_result, not_run_result, parse_tool_args, proxy_url_with_creds
 from ..runner import LiveRunner
 from ..vpn import VpnError
 from . import gate, prompt
@@ -259,7 +259,13 @@ class PlanningRunner(LiveRunner):
             for call in calls:
                 name = call["name"]
                 args, problem = parse_tool_args(call["arguments"])
-                result = not_run_result(name, problem) if problem else await self.dispatch(name, args)
+                try:
+                    result = not_run_result(name, problem) if problem else await self.dispatch(name, args)
+                except Exception as exc:
+                    result = bad_call_result(name, exc)
+                    if result is None:
+                        raise
+                    _log.warning("%s failed in run %s", name, self.run_id, exc_info=True)
                 content = gate.result_text(result)
                 if name in gate.FOOTPRINT_TOOLS and not problem and not result.get("blocked"):
                     content = self._wrap_untrusted(content)
