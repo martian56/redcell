@@ -118,7 +118,7 @@ def parse_tool_args(raw: Any) -> tuple[dict[str, Any], str | None]:
         return {}, None
     try:
         args = json.loads(raw)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, RecursionError) as exc:
         return {}, f"its arguments are not valid JSON ({exc}); they may have been cut off"
     if args is None:
         return {}, None

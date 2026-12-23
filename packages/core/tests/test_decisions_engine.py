@@ -184,6 +184,16 @@ async def test_act_does_not_run_a_tool_with_unusable_arguments(monkeypatch, raw)
     assert "error" in closed[0]["result"]
 
 
+async def test_act_survives_deeply_nested_arguments(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    raw = '{"a":' * 200000
+    out = await _act_once(r, "delegate", raw)
+    assert "delegate was not run" in json.loads(out["messages"][0]["content"])["error"]
+    sent = LiveRunner._assistant_msg({"tool_calls": [{"id": "c1", "name": "delegate", "arguments": raw}]})
+    assert sent["tool_calls"][0]["function"]["arguments"] == "{}"
+
+
 @pytest.mark.parametrize("raw", ["", None, "null", "{}"])
 async def test_act_accepts_a_call_without_arguments(monkeypatch, raw):
     r = _runner()
