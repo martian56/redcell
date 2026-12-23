@@ -9,7 +9,8 @@ from fastapi.testclient import TestClient
 
 # Ensure admin + providers exist, then release the bootstrap loop's connections.
 from redcell_core import seed  # noqa: E402
-from redcell_core.db import engine  # noqa: E402
+from redcell_core.db import engine, session_scope  # noqa: E402
+from redcell_core.repositories import runs as runs_repo  # noqa: E402
 from starlette.websockets import WebSocketDisconnect
 
 
@@ -20,6 +21,11 @@ async def _boot():
 
 from app import background  # noqa: E402
 from app.main import app  # noqa: E402
+
+
+async def _set_running(rid):
+    async with session_scope() as s:
+        await runs_repo.set_status(s, rid, "running")
 
 
 async def _pending_count():
@@ -144,6 +150,7 @@ def test_api_smoke():
         check("report-delete", c.delete(f"/api/v1/reports/{repid}").status_code == 204)
 
         # run lifecycle
+        c.portal.call(_set_running, rid)
         check("run-pause", c.post(f"/api/v1/runs/{rid}/pause").status_code == 200)
         check("run-resume", c.post(f"/api/v1/runs/{rid}/resume").status_code == 200)
         check("run-stop", c.post(f"/api/v1/runs/{rid}/stop").status_code == 200)
