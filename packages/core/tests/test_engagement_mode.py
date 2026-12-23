@@ -75,6 +75,8 @@ def test_read_only_phrases(instruction):
     "Scan only, do not attack",
     "Test shop.example.com, scan only.",
     "Scanning only for now.",
+    "Last time no exploitation was performed. No exploitation this time either.",
+    "No exploitation was authorized by the client.",
     "Do not go beyond a vulnerability scan only.",
     "Do not stop the service, vulnerability scan only.",
     "Out-of-scope hosts must not be exploited. No exploitation of the rest either.",
@@ -114,6 +116,7 @@ def test_no_exploit_phrases(instruction):
     "Exploits are not allowed to crash the service.",
     "Exploitation is not possible without a session, get one first.",
     "Do not attack anything outside the scope.",
+    "Previous review: no exploitation was performed. For this run, exploit the findings.",
     "Do not stop at a vulnerability scan only; exploit the findings.",
     "This is not a vulnerability assessment only, prove the impact.",
     "Out-of-scope hosts must not be exploited. Exploit the in-scope application.",
@@ -147,6 +150,11 @@ def test_brief_is_checked_and_named():
     assert em.mode == NO_EXPLOIT
     assert em.source == "engagement brief"
     assert em.phrase.lower() == "no exploitation"
+
+
+def test_history_in_the_brief_is_not_a_limit():
+    brief = "Previous review: no exploitation was performed. For this run, exploit the findings."
+    assert detect_engagement_mode("Test the web app", None, brief).mode == FULL
 
 
 def test_strictest_mode_wins_when_it_is_in_the_brief():

@@ -73,6 +73,8 @@ _NOT_A_LIMIT = [
     re.compile(r"\b(?:" + _NEG + r"\s+(?:just\s+)?(?:stop\s+(?:at|with|after)|settle\s+for|do|run|perform)|"
                r"(?:is|are)\s+not|isn't)\s+(?:just\s+)?(?:an?\s+|the\s+)?"
                r"vuln(?:erability)?\s+(?:scan(?:s|ning)?|assessment|identification)\s+only\b", re.I),
+    re.compile(r"\bno\s+(?:active\s+)?(?:post[- ]?)?exploitation\s+(?:was|were|has\s+been|had\s+been)\s+"
+               r"(?:performed|attempted|carried\s+out|conducted|done|tried)\b", re.I),
 ]
 
 _PHRASES = ((READ_ONLY, _READ_ONLY_PHRASES), (NO_EXPLOIT, _NO_EXPLOIT_PHRASES))
