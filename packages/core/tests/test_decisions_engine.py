@@ -280,6 +280,40 @@ async def test_executor_carries_on_after_malformed_tool_calls(monkeypatch):
     assert "report failed" in results[1]["content"]
 
 
+def _script_executor(monkeypatch, r, replies):
+    async def fake_complete(messages, tools, source="orchestrator"):
+        return replies.pop(0)
+
+    async def noop(*a, **k):
+        return None
+
+    async def not_stopped():
+        return False
+
+    async def nothing():
+        return ""
+
+    monkeypatch.setattr(r, "_complete", fake_complete)
+    monkeypatch.setattr(r, "_gate", noop)
+    monkeypatch.setattr(r, "_stopped", not_stopped)
+    monkeypatch.setattr(r, "_event", noop)
+    monkeypatch.setattr(r, "_available_tools", nothing)
+    monkeypatch.setattr(r, "_delegate_context", nothing)
+
+
+async def test_a_rejected_report_is_recorded_as_an_error(monkeypatch):
+    r = _runner()
+    _, closed = _record_decisions(monkeypatch, r)
+    _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": '{"summary": "don'}]},
+        {"tool_calls": [{"id": "e2", "name": "report", "arguments": json.dumps({"summary": "nothing open"})}]},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "nothing open"
+    assert "report was not run" in closed[0]["result"]["error"]
+    assert closed[1]["result"] == "nothing open"
+
+
 async def test_executor_steps_are_children_of_the_delegate_decision(monkeypatch):
     r = _runner()
     opened, closed = _record_decisions(monkeypatch, r)

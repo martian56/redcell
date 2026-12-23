@@ -393,8 +393,9 @@ class ExecutorMixin:
                 step_outcome: str | None = None
                 try:
                     if problem:
+                        step_result = not_run_result(cname, problem)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": json.dumps(not_run_result(cname, problem))})
+                                         "content": json.dumps(step_result)})
                     elif cname == "run_command":
                         cmd = cargs.get("command", "")
                         if scope.is_destructive(cmd):
