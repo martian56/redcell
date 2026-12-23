@@ -314,6 +314,19 @@ async def test_a_rejected_report_is_recorded_as_an_error(monkeypatch):
     assert closed[1]["result"] == "nothing open"
 
 
+async def test_a_report_whose_finding_failed_is_not_accepted(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": json.dumps(
+            {"summary": "early", "finding": "sql injection"})}]},
+        {"content": ""},
+        {"content": "closing summary"},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "closing summary"
+
+
 async def test_executor_steps_are_children_of_the_delegate_decision(monkeypatch):
     r = _runner()
     opened, closed = _record_decisions(monkeypatch, r)

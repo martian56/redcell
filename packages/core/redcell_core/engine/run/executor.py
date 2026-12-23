@@ -445,12 +445,12 @@ class ExecutorMixin:
                             interrupted = True
                             break
                     elif cname == "report":
-                        report = cargs
                         fnd = cargs.get("finding")
                         if fnd:
                             rec = await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
                             if fnd.get("title"):
                                 findings_here.append(_finding_line(fnd["title"], rec))
+                        report = cargs
                         stop = True
                     elif cname.startswith("browser_"):
                         calls += 1
