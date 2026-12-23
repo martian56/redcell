@@ -3,6 +3,7 @@ from redcell_core.db import session_scope
 from redcell_core.engine import llm
 from redcell_core.models import Notification
 from redcell_core.repositories import findings as findings_repo
+from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
@@ -119,6 +120,41 @@ async def test_the_first_verdict_in_the_reply_counts(model, reply, status):
     _, (fid,) = await _session("one")
     await tasks.retest_finding({}, fid)
     assert await _status(fid) == status
+
+
+async def test_an_overlapping_retest_is_compared_with_the_status_it_replaces(model, monkeypatch):
+    sid, (fid,) = await _session("one")
+    async with session_scope() as s:
+        await findings_repo.set_retest(s, fid, "fixed", "")
+    complete = llm.LlmClient.complete
+
+    async def overtaken(self, *args, **kwargs):
+        monkeypatch.setattr(llm.LlmClient, "complete", complete)
+        model["one"] = "REPRODUCIBLE"
+        await tasks.retest_finding({}, fid)
+        return {"content": "FIXED"}
+
+    monkeypatch.setattr(llm.LlmClient, "complete", overtaken)
+    await tasks.retest_finding({}, fid)
+    assert await _status(fid) == "fixed"
+    assert [n.title for n in await _notes(sid)] == ["Retest: one is reproducible", "Retest: one is fixed"]
+
+
+@pytest.mark.parametrize("answer", ["FIXED", RuntimeError("model offline")])
+async def test_a_change_whose_notification_failed_is_reported_next_time(model, monkeypatch, answer):
+    model["one"] = answer
+    sid, (fid,) = await _session("one")
+
+    async def refuse(*args, **kwargs):
+        raise RuntimeError("write refused")
+
+    with monkeypatch.context() as m:
+        m.setattr(notifications_repo, "notify", refuse)
+        with pytest.raises(RuntimeError, match="write refused"):
+            await tasks.retest_finding({}, fid)
+    assert await _status(fid) is None
+    await tasks.retest_finding({}, fid)
+    assert len(await _notes(sid)) == 1
 
 
 async def test_a_single_retest_that_keeps_failing_is_reported_once(model):
