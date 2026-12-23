@@ -66,6 +66,12 @@ _NO_EXPLOIT_PHRASES = [
     re.compile(r"(?:^|(?<=[.,;:!?(]))[ \t]*(?:[-*][ \t]*)?scan(?:s|ning)?\s+only" + _CLAUSE_END, re.I | re.M),
 ]
 
+_NOT_A_LIMIT = [
+    re.compile(_CLAUSE + r"(?:(?:the|any|all)\s+)*(?:(?:out[- ]of[- ]scope|excluded)(?:\s+\w+)?|"
+               r"\w+\s+(?:outside|out\s+of)\s+(?:the\s+)?scope)\s+(?:must|should|shall)\s+not\s+be\s+exploited"
+               r"(?=\s*(?:[.;!?)]|$))", re.I | re.M),
+]
+
 _PHRASES = ((READ_ONLY, _READ_ONLY_PHRASES), (NO_EXPLOIT, _NO_EXPLOIT_PHRASES))
 
 
@@ -87,6 +93,12 @@ def _normalize(text: str) -> str:
     return (text or "").replace("\u2019", "'").replace("\u2018", "'")
 
 
+def _drop_non_limits(text: str) -> str:
+    for pattern in _NOT_A_LIMIT:
+        text = pattern.sub(" ", text)
+    return text
+
+
 def _match(text: str, patterns: list[re.Pattern]) -> str | None:
     for pattern in patterns:
         m = pattern.search(text)
@@ -99,6 +111,7 @@ def detect_engagement_mode(instruction: str | None, roe: str | None, brief: str 
     """The strictest engagement mode the run instruction, rules of engagement or engagement brief ask for."""
     sources = (("run instruction", _normalize(instruction or "")), ("rules of engagement", _normalize(roe or "")),
                ("engagement brief", _normalize(brief or "")))
+    sources = tuple((label, _drop_non_limits(text)) for label, text in sources)
     for mode, patterns in _PHRASES:
         for label, text in sources:
             if not text:
