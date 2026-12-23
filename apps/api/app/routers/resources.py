@@ -317,8 +317,12 @@ async def get_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     return (await _run_schemas(s, [await _get_run(s, rid)]))[0]
 
 
-async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:
+async def _lock_session(s: AsyncSession, sid: str) -> None:
     await s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+
+
+async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:
+    await _lock_session(s, sid)
     if any(r.id != allowed for r in await runs_repo.live_for_session(s, sid)):
         raise HTTPException(409, "this session already has a run in progress; stop it or wait for it to finish")
 
@@ -393,6 +397,8 @@ async def pause_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 @router.post("/runs/{rid}/resume", response_model=Run)
 async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
+    await _lock_session(s, run.session_id)
+    await s.refresh(run, with_for_update=True)
     if run.status not in runs_repo.LIVE_STATUSES and runs_repo.over_budget(run.tokens, run.budget_tokens):
         raise HTTPException(409, _OUT_OF_TOKENS)
     if run.kind == runs_repo.PLANNING and run.status != runs_repo.PLANNING:

@@ -104,3 +104,22 @@ def test_a_pause_that_loses_to_the_worker_keeps_the_final_status(api, monkeypatc
         r = api.post(f"/api/v1/runs/{rid}/pause")
     assert r.status_code == 409
     assert api.get(f"/api/v1/runs/{rid}").json()["status"] == "completed"
+
+
+def test_a_resume_that_races_a_stop_does_not_start_a_second_run(api, monkeypatch):
+    rid = api.portal.call(_new_run, api.sid, "running")
+    load = resources._get_run
+
+    async def replaced_after_load(s, run_id):
+        run = await load(s, run_id)
+        async with session_scope() as other:
+            await runs_repo.set_status(other, run_id, "stopped")
+        await _new_run(api.sid, "queued")
+        return run
+
+    with monkeypatch.context() as m:
+        m.setattr(resources, "_get_run", replaced_after_load)
+        r = api.post(f"/api/v1/runs/{rid}/resume")
+    assert r.status_code == 409
+    assert api.get(f"/api/v1/runs/{rid}").json()["status"] == "stopped"
+    assert api.queued == []
