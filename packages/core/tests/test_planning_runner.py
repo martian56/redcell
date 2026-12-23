@@ -48,6 +48,11 @@ def _call(tool, **args):
             "tool_calls": [{"id": f"c-{tool}-{len(json.dumps(args))}", "name": tool, "arguments": json.dumps(args)}]}
 
 
+def _raw_call(tool, arguments):
+    return {"role": "assistant", "content": "",
+            "tool_calls": [{"id": f"c-{tool}", "name": tool, "arguments": arguments}]}
+
+
 def _say(text):
     return {"role": "assistant", "content": text}
 
@@ -154,6 +159,21 @@ async def test_target_content_cannot_start_a_run(monkeypatch):
     refused = [json.loads(m["content"]) for m in transcript if m.get("role") == "tool"
                and m["name"] in ("start_run", "shell_exec")]
     assert len(refused) == 2 and all(x["blocked"] for x in refused)
+
+
+async def test_unusable_arguments_go_back_to_the_planner(monkeypatch):
+    sid, rid = await _draft()
+    r, _ = await _turn(rid, [
+        _raw_call("propose_settings", '{"name": "Acme web", "scope": ["app.ac'),
+        _raw_call("request_start", '["go"]'),
+        _say("Let me try that again."),
+    ], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"]
+    assert "propose_settings was not run" in results[0]["error"]
+    assert "request_start was not run" in results[1]["error"]
+    assert not [m for m in chat if m.card]
+    assert chat[-1].text == "Let me try that again."
 
 
 async def test_unnamed_hosts_and_the_budget_are_enforced(monkeypatch):
