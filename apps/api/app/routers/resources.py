@@ -533,12 +533,10 @@ async def retest_finding(sid: str, fid: str, s: AsyncSession = Depends(db)) -> F
 async def retest_all_findings(sid: str, s: AsyncSession = Depends(db)) -> dict[str, int]:
     await _get_session(s, sid)
     rows = await findings_repo.list_for_session(s, sid)
-    queued = 0
-    for f in rows:
-        if f.status != "dismissed":
-            await queue.enqueue("retest_finding", f.id)
-            queued += 1
-    return {"queued": queued}
+    ids = [f.id for f in rows if f.status != "dismissed"]
+    if ids:
+        await queue.enqueue("retest_findings", sid, ids)
+    return {"queued": len(ids)}
 
 
 # ---- shells ----
