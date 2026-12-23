@@ -32,7 +32,7 @@ def model(monkeypatch):
 
 async def _session(*titles, severity="info"):
     async with session_scope() as s:
-        await settings_repo.get(s)
+        (await settings_repo.get(s)).notifications = {}
         ses = await sessions_repo.create(s, {"name": "Retest", "client": "C", "scope": [], "targets": [],
                                              "provider": "moonshot", "model": "kimi-k3"})
         rows = [await findings_repo.create(s, {"session_id": ses.id, "title": t, "severity": severity,
