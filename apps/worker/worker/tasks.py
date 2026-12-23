@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections import Counter
 from dataclasses import dataclass
 
@@ -17,6 +18,16 @@ _log = get_logger("worker.tasks")
 
 RETEST_CONCURRENCY = 5
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
+_VERDICT = re.compile(
+    r"\b(?P<negated>(?:not|no\s+longer|cannot|\w+n['\u2019]t)\s+(?:\w+\s+){0,2}|non[- ]?)?"
+    r"(?P<verdict>reproducible|fixed|inconclusive)\b", re.I)
+
+
+def _verdict(reply: str) -> str:
+    found = _VERDICT.search(re.sub(r"[*_`]", "", reply))
+    if found is None or found["negated"]:
+        return "inconclusive"
+    return found["verdict"].lower()
 
 
 @dataclass(frozen=True)
@@ -119,13 +130,7 @@ async def _retest(finding_id: str) -> RetestResult | None:
                             str(exc)[:200], problem)
 
     content = (out.get("content") or "").strip()
-    upper = content.upper()
-    if "REPRODUCIBLE" in upper:
-        status = "reproducible"
-    elif "FIXED" in upper:
-        status = "fixed"
-    else:
-        status = "inconclusive"
+    status = _verdict(content)
 
     async with session_scope() as s:
         await findings_repo.set_retest(s, finding_id, status, content)

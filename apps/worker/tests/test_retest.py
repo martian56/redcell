@@ -100,6 +100,27 @@ async def test_a_single_retest_only_reports_a_change(model):
     assert [n.title for n in await _notes(sid)] == ["Retest: one is reproducible", "Retest: one is fixed"]
 
 
+@pytest.mark.parametrize("reply,status", [
+    ("REPRODUCIBLE", "reproducible"),
+    ("**Fixed**: the parameter is escaped now.", "fixed"),
+    ("Verdict: FIXED", "fixed"),
+    ("The issue is still REPRODUCIBLE.", "reproducible"),
+    ("FIXED. The earlier REPRODUCIBLE finding no longer applies.", "fixed"),
+    ("INCONCLUSIVE, it may be FIXED.", "inconclusive"),
+    ("NOT REPRODUCIBLE", "inconclusive"),
+    ("**NOT** REPRODUCIBLE", "inconclusive"),
+    ("It is no longer reproducible.", "inconclusive"),
+    ("It isn't fixed.", "inconclusive"),
+    ("Non-reproducible", "inconclusive"),
+    ("", "inconclusive"),
+])
+async def test_the_first_verdict_in_the_reply_counts(model, reply, status):
+    model["one"] = reply
+    _, (fid,) = await _session("one")
+    await tasks.retest_finding({}, fid)
+    assert await _status(fid) == status
+
+
 async def test_a_single_retest_that_keeps_failing_is_reported_once(model):
     model["one"] = RuntimeError("model offline")
     sid, (fid,) = await _session("one")
