@@ -74,6 +74,15 @@ async def change_status(s: AsyncSession, rid: str, status: str, *, allowed: tupl
     return (result.rowcount or 0) > 0
 
 
+async def claim(s: AsyncSession, rid: str) -> bool:
+    row = await s.scalar(select(Run).where(Run.id == rid).with_for_update())
+    if row is None or row.kind == PLANNING or row.status not in ("queued", "running"):
+        return False
+    row.status = "running"
+    await s.flush()
+    return True
+
+
 async def set_status(s: AsyncSession, rid: str, status: str) -> Run | None:
     row = await s.get(Run, rid)
     if row:

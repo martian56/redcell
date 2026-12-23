@@ -14,10 +14,9 @@ _log = get_logger("worker.tasks")
 
 async def run_engagement(ctx, run_id: str) -> None:
     async with session_scope() as s:
-        run = await runs_repo.get(s, run_id)
-        if run is None or run.kind == runs_repo.PLANNING:
+        if not await runs_repo.claim(s, run_id):
+            _log.info("run %s is not waiting to start, skipping its job", run_id)
             return
-        await runs_repo.set_status(s, run_id, "running")
     if settings.run_mode == "live":
         from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
         await LiveRunner(bus, run_id).run()
