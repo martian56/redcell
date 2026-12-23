@@ -194,6 +194,25 @@ async def test_act_survives_deeply_nested_arguments(monkeypatch):
     assert sent["tool_calls"][0]["function"]["arguments"] == "{}"
 
 
+@pytest.mark.parametrize("raw", ['{"summary": "all do', '{"summary": 5}'])
+async def test_a_failed_finish_does_not_end_the_run(monkeypatch, raw):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+
+    async def noop(*a, **k):
+        return None
+
+    monkeypatch.setattr(r, "_foothold_block", noop)
+    monkeypatch.setattr(r, "_event", noop)
+    monkeypatch.setattr(r, "_await_executors", noop)
+    monkeypatch.setattr(r, "_post_closing_summary", noop)
+    out = await _act_once(r, "finish", raw)
+    assert out["done"] is False
+    assert "error" in json.loads(out["messages"][0]["content"])
+    out = await _act_once(r, "finish", '{"summary": "all done"}')
+    assert out["done"] is True
+
+
 @pytest.mark.parametrize("raw", ["", None, "null", "{}"])
 async def test_act_accepts_a_call_without_arguments(monkeypatch, raw):
     r = _runner()
