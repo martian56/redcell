@@ -310,7 +310,10 @@ async def test_executor_carries_on_after_malformed_tool_calls(monkeypatch):
 
 
 def _script_executor(monkeypatch, r, replies):
+    seen = []
+
     async def fake_complete(messages, tools, source="orchestrator"):
+        seen.append(list(messages))
         return replies.pop(0)
 
     async def noop(*a, **k):
@@ -328,6 +331,36 @@ def _script_executor(monkeypatch, r, replies):
     monkeypatch.setattr(r, "_event", noop)
     monkeypatch.setattr(r, "_available_tools", nothing)
     monkeypatch.setattr(r, "_delegate_context", nothing)
+    return seen
+
+
+async def test_a_report_for_an_unknown_finding_goes_back_to_the_executor(monkeypatch):
+    r = _runner()
+    _, closed = _record_decisions(monkeypatch, r)
+    seen = _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": json.dumps(
+            {"summary": "early", "finding": {"id": "RC-ffffffff", "title": "SQL injection"}})}]},
+        {"tool_calls": [{"id": "e2", "name": "report", "arguments": json.dumps({"summary": "second try"})}]},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "second try"
+    assert out["findings"] == []
+    reply = [m for m in seen[1] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in reply] == ["e1"]
+    assert "no open finding RC-ffffffff" in reply[0]["content"]
+    assert closed[0]["outcome"] == "error"
+
+
+async def test_an_empty_report_is_answered_before_the_closing_request(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    seen = _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": "{}"}]},
+        {"content": "closing summary"},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "closing summary"
+    assert [m["tool_call_id"] for m in seen[1] if m.get("role") == "tool"] == ["e1"]
 
 
 async def test_a_rejected_report_is_recorded_as_an_error(monkeypatch):

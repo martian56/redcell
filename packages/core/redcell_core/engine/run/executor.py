@@ -448,8 +448,16 @@ class ExecutorMixin:
                         fnd = cargs.get("finding")
                         if fnd:
                             rec = await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
+                            if rec.get("error"):
+                                step_result, step_outcome = rec, "error"
+                                messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                                 "content": json.dumps(rec)})
+                                continue
                             if fnd.get("title"):
                                 findings_here.append(_finding_line(fnd["title"], rec))
+                        if not cargs:
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": json.dumps({"error": "the report was empty"})})
                         report = cargs
                         stop = True
                     elif cname.startswith("browser_"):
