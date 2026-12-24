@@ -1,0 +1,639 @@
+import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import type { Plugin, PluginInput, PluginSkillPreview, PluginUpdateResult } from '@redcell/api-client';
+import {
+  useApplyPluginUpdate,
+  useInstallPlugin,
+  usePluginPreview,
+  usePluginUpdateCheck,
+  usePlugins,
+  useRemovePlugin,
+  useSetPluginEnabled,
+} from '@/features/hooks';
+import { errorDetail } from '@/lib/errors';
+import {
+  SUGGESTED_PLUGIN,
+  capitalize,
+  countLabel,
+  installable,
+  pluginSourceLabel,
+  pluginVersion,
+  shortCommit,
+  sizeLabel,
+} from '@/lib/plugins';
+import { useUrlState, writeUrlParams } from '@/lib/urlState';
+import { Checkbox } from '@/components/ui/Checkbox';
+import { Dialog } from '@/components/ui/Dialog';
+import { Icon } from '@/components/ui/Icon';
+import { Segmented } from '@/components/ui/fields';
+import { Switch } from '@/components/ui/Switch';
+import { toast } from '@/components/ui/toast';
+
+const message = (err: unknown, fallback: string) => capitalize(errorDetail(err) ?? fallback);
+
+function ErrorLine({ children }: { children: ReactNode }) {
+  return (
+    <div role="alert" className="hint" style={{ color: 'var(--dead)' }}>
+      {children}
+    </div>
+  );
+}
+
+function Loading({ children }: { children: ReactNode }) {
+  return (
+    <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
+      {children}
+    </div>
+  );
+}
+
+function SkillText({ text }: { text: string }) {
+  return (
+    <pre className="mono overflow-auto whitespace-pre-wrap break-words" style={{ maxHeight: '55vh', margin: 0, fontSize: 12 }}>
+      {text}
+    </pre>
+  );
+}
+
+function SkillLine({ name, description, meta, note, onOpen, children }: {
+  name: string;
+  description?: string;
+  meta?: string;
+  note?: string | null;
+  onOpen?: () => void;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-3" style={{ padding: '9px 0', borderBottom: '1px solid var(--line-soft)' }}>
+      {children}
+      <div className="min-w-0 flex-1">
+        <div className="name">
+          <span className="nn">{name}</span>
+        </div>
+        {description ? (
+          <div className="meta truncate" title={description}>
+            {description}
+          </div>
+        ) : null}
+        {meta ? <div className="meta">{meta}</div> : null}
+        {note ? <div className="hint">{capitalize(note)}</div> : null}
+      </div>
+      {onOpen ? (
+        <button type="button" className="btn sm ghost" aria-label={`Read ${name}`} onClick={onOpen}>
+          Read
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function skillMeta(skill: PluginSkillPreview): string {
+  const extra = skill.extraFiles ? `, ${countLabel(skill.extraFiles, 'extra file')} not imported` : '';
+  return `${sizeLabel(skill.size)}${extra}`;
+}
+
+function SkillChoices({ skills, chosen, onToggle, onOpen }: {
+  skills: PluginSkillPreview[];
+  chosen: Set<string>;
+  onToggle: (skill: PluginSkillPreview) => void;
+  onOpen: (skill: PluginSkillPreview) => void;
+}) {
+  return (
+    <>
+      {skills.map((skill) => (
+        <SkillLine
+          key={skill.path}
+          name={skill.name}
+          description={skill.description}
+          meta={skillMeta(skill)}
+          note={skill.reason}
+          onOpen={skill.body ? () => onOpen(skill) : undefined}
+        >
+          <span style={{ paddingTop: 2 }}>
+            <Checkbox
+              label={skill.name}
+              checked={chosen.has(skill.path)}
+              disabled={!installable(skill)}
+              onChange={() => onToggle(skill)}
+            />
+          </span>
+        </SkillLine>
+      ))}
+    </>
+  );
+}
+
+function useChoice(initial: PluginSkillPreview[]) {
+  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+  const base = useMemo(() => new Set(initial.filter(installable).map((s) => s.path)), [initial]);
+  const chosen = useMemo(() => {
+    const next = new Set(base);
+    for (const path of flipped) {
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+    }
+    return next;
+  }, [base, flipped]);
+  const toggle = (skill: PluginSkillPreview) =>
+    setFlipped((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(skill.path)) next.add(skill.path);
+      return next;
+    });
+  return { chosen, toggle, setFlipped, base };
+}
+
+const NO_SKILLS: PluginSkillPreview[] = [];
+
+function AddPluginDialog({ onClose }: { onClose: () => void }) {
+  const uid = useId();
+  const [source, setSource] = useUrlState<string>('source', { default: '' });
+  const [open, setOpen] = useUrlState<string>('skill', { default: '' });
+  const [draft, setDraft] = useState(source || SUGGESTED_PLUGIN);
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const input = useMemo<PluginInput | null>(() => (file ? { file } : source ? { source } : null), [file, source]);
+  const preview = usePluginPreview(input);
+  const install = useInstallPlugin();
+  const data = input && !preview.isError ? preview.data : undefined;
+  const { chosen, toggle, setFlipped, base } = useChoice(data?.skills ?? NO_SKILLS);
+  const reading = data?.skills.find((s) => s.path === open);
+
+  const back = () => {
+    setFile(null);
+    setSource('');
+    setFlipped(new Set());
+    setError(null);
+  };
+
+  const start = () => {
+    const next = draft.trim();
+    if (!next) return;
+    setFlipped(new Set());
+    setFile(null);
+    if (next === source && !file) void preview.refetch();
+    else setSource(next);
+  };
+
+  const submit = async () => {
+    if (!input || !data) return;
+    setError(null);
+    try {
+      const names = data.skills.filter((s) => chosen.has(s.path)).map((s) => s.name);
+      const result = await install.mutateAsync({ input, commit: data.commit, skills: names });
+      const skipped = result.skipped.length ? `, ${result.skipped.length} skipped` : '';
+      toast(`${countLabel(result.installed.length, 'playbook')} installed${skipped}. Turn the plugin on to use them.`, 'success');
+      onClose();
+    } catch (err) {
+      setError(message(err, 'Could not install the plugin.'));
+    }
+  };
+
+  if (reading) {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        title={reading.name}
+        width={760}
+        footer={
+          <button type="button" className="btn" onClick={() => setOpen('')}>
+            Back
+          </button>
+        }
+      >
+        <SkillText text={reading.body} />
+      </Dialog>
+    );
+  }
+
+  if (data) {
+    const all = base.size > 0 && chosen.size === base.size;
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        title={`Add ${data.name}`}
+        width={760}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={back}>
+              Back
+            </button>
+            <button
+              type="button"
+              className="btn pri"
+              disabled={install.isPending || chosen.size === 0 || !!data.installedId}
+              onClick={() => void submit()}
+            >
+              {install.isPending ? 'Installing...' : `Install ${countLabel(chosen.size, 'playbook')}`}
+            </button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          {data.description ? <div className="meta">{data.description}</div> : null}
+          <div className="meta">
+            {[
+              pluginSourceLabel(data.source),
+              data.version ? `version ${data.version}` : null,
+              `commit ${shortCommit(data.commit)}`,
+              data.author ? `by ${data.author}` : null,
+              data.license || null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </div>
+          {data.installedId ? <ErrorLine>This plugin is already installed. Update it, or remove it first.</ErrorLine> : null}
+          <div className="flex items-center gap-2">
+            <span className="hint flex-1">The agent follows this text as instructions. Read it before you install.</span>
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={base.size === 0}
+              onClick={() => setFlipped(all ? new Set(base) : new Set())}
+            >
+              {all ? 'Clear all' : 'Select all'}
+            </button>
+          </div>
+          <div className="overflow-y-auto" style={{ maxHeight: '45vh' }}>
+            <SkillChoices skills={data.skills} chosen={chosen} onToggle={toggle} onOpen={(s) => setOpen(s.path)} />
+          </div>
+          {error ? <ErrorLine>{error}</ErrorLine> : null}
+        </div>
+      </Dialog>
+    );
+  }
+
+  const busy = !!input && preview.isFetching;
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title="Add plugin"
+      width={520}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button type="button" className="btn pri" disabled={busy || !draft.trim()} onClick={start}>
+            {busy ? 'Loading...' : 'Preview'}
+          </button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <div className="field" style={{ marginBottom: 0 }}>
+          <label className="label" htmlFor={`${uid}-source`}>
+            GitHub repository
+          </label>
+          <input
+            id={`${uid}-source`}
+            className="input"
+            autoFocus
+            spellCheck={false}
+            value={draft}
+            placeholder={SUGGESTED_PLUGIN}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !busy) start();
+            }}
+          />
+          <span className="hint">
+            owner/repo, owner/repo@ref or a github.com address.
+            {draft.trim() !== SUGGESTED_PLUGIN ? (
+              <>
+                {' '}
+                <button type="button" className="underline" onClick={() => setDraft(SUGGESTED_PLUGIN)}>
+                  Use {SUGGESTED_PLUGIN}
+                </button>
+              </>
+            ) : null}
+          </span>
+        </div>
+        <label
+          className="btn sm ghost"
+          style={{ borderStyle: 'dashed', borderColor: 'var(--line)', justifyContent: 'center', cursor: 'pointer' }}
+        >
+          <Icon name="upload" />
+          Upload a zip
+          <input
+            type="file"
+            accept=".zip"
+            aria-label="Plugin zip"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const next = e.target.files?.[0];
+              e.target.value = '';
+              if (!next) return;
+              setSource('');
+              setFlipped(new Set());
+              setFile(next);
+            }}
+          />
+        </label>
+        {input && preview.isError && !busy ? (
+          <ErrorLine>{message(preview.error, 'Could not read this plugin.')}</ErrorLine>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <div className="label">{title}</div>
+      {children}
+    </div>
+  );
+}
+
+function UpdateReview({ data, onClose }: { data: PluginUpdateResult; onClose: () => void }) {
+  const [open, setOpen] = useUrlState<string>('skill', { default: '' });
+  const [side, setSide] = useState<'new' | 'current'>('new');
+  const [error, setError] = useState<string | null>(null);
+  const apply = useApplyPluginUpdate();
+  const { chosen, toggle } = useChoice(data.added);
+  const { plugin } = data;
+  const offered = [...data.added, ...data.available];
+  const changed = data.changed.find((s) => s.name === open);
+  const fresh = offered.find((s) => s.path === open);
+  const newCommit = data.commit !== data.currentCommit;
+  const nothing = !newCommit && !data.added.length && !data.changed.length && !data.removed.length;
+
+  const submit = async () => {
+    setError(null);
+    try {
+      const skills = offered.filter((s) => chosen.has(s.path)).map((s) => s.name);
+      await apply.mutateAsync({ id: plugin.id, commit: data.commit, skills });
+      toast('Plugin updated', 'success');
+      onClose();
+    } catch (err) {
+      setError(message(err, 'Could not update the plugin.'));
+    }
+  };
+
+  if (changed || fresh) {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        title={(changed ?? fresh)!.name}
+        width={760}
+        footer={
+          <button type="button" className="btn" onClick={() => setOpen('')}>
+            Back
+          </button>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          {changed ? (
+            <div>
+              <Segmented
+                value={side}
+                options={[
+                  { value: 'new', label: 'New text' },
+                  { value: 'current', label: 'Current text' },
+                ]}
+                onChange={setSide}
+              />
+            </div>
+          ) : null}
+          <SkillText text={changed ? (side === 'new' ? changed.body : changed.currentBody) : fresh!.body} />
+        </div>
+      </Dialog>
+    );
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      title={`Update ${plugin.name}`}
+      width={760}
+      footer={
+        <>
+          <button type="button" className="btn" onClick={onClose}>
+            {nothing && !data.available.length ? 'Close' : 'Cancel'}
+          </button>
+          {nothing && !data.available.length ? null : (
+            <button
+              type="button"
+              className="btn pri"
+              disabled={apply.isPending || (nothing && chosen.size === 0)}
+              onClick={() => void submit()}
+            >
+              {apply.isPending ? 'Updating...' : 'Apply'}
+            </button>
+          )}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4 overflow-y-auto" style={{ maxHeight: '60vh' }}>
+        <div className="meta">
+          {newCommit
+            ? `Commit ${shortCommit(data.currentCommit)} to ${shortCommit(data.commit)}${data.version ? `, version ${data.version}` : ''}.`
+            : 'This plugin is up to date.'}
+        </div>
+        {data.changed.length ? (
+          <Section title="Changed">
+            {data.changed.map((s) => (
+              <SkillLine key={s.name} name={s.name} description={s.description} onOpen={() => setOpen(s.name)} />
+            ))}
+          </Section>
+        ) : null}
+        {data.added.length ? (
+          <Section title="New">
+            {plugin.enabled ? <div className="hint">New playbooks start off. Turn each one on after the update.</div> : null}
+            <SkillChoices skills={data.added} chosen={chosen} onToggle={toggle} onOpen={(s) => setOpen(s.path)} />
+          </Section>
+        ) : null}
+        {data.removed.length ? (
+          <Section title="Removed">
+            {data.removed.map((name) => (
+              <SkillLine key={name} name={name} />
+            ))}
+          </Section>
+        ) : null}
+        {data.kept.length ? (
+          <Section title="Left as they are">
+            {data.kept.map((s) => (
+              <SkillLine key={s.name} name={s.name} note={s.reason} />
+            ))}
+          </Section>
+        ) : null}
+        {data.available.length ? (
+          <Section title="Not installed">
+            <SkillChoices skills={data.available} chosen={chosen} onToggle={toggle} onOpen={(s) => setOpen(s.path)} />
+          </Section>
+        ) : null}
+        {error ? <ErrorLine>{error}</ErrorLine> : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function UpdateDialog({ id, onClose }: { id: string; onClose: () => void }) {
+  const check = usePluginUpdateCheck(id);
+  if (check.data) return <UpdateReview data={check.data} onClose={onClose} />;
+  return (
+    <Dialog open onClose={onClose} title="Update plugin" width={760}>
+      {check.isError ? (
+        <ErrorLine>{message(check.error, 'Could not check for an update.')}</ErrorLine>
+      ) : (
+        <Loading>Checking for changes...</Loading>
+      )}
+    </Dialog>
+  );
+}
+
+export function PluginsTab({ tabs }: { tabs: ReactNode }) {
+  const { data: plugins, isLoading, isError, error } = usePlugins();
+  const setEnabled = useSetPluginEnabled();
+  const remove = useRemovePlugin();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [adding, setAdding] = useUrlState<string>('add', { default: '' });
+  const [updating, setUpdating] = useUrlState<string>('update', { default: '' });
+  const [removing, setRemoving] = useState<Plugin | null>(null);
+  const list = plugins ?? [];
+
+  const close = useCallback(
+    () => writeUrlParams(location, navigate, { add: null, source: null, skill: null, update: null }, 'push'),
+    [location, navigate],
+  );
+
+  const toggle = (plugin: Plugin) => {
+    const enabled = !plugin.enabled;
+    setEnabled.mutate(
+      { id: plugin.id, enabled },
+      {
+        onSuccess: () => toast(enabled ? 'Plugin turned on' : 'Plugin turned off', 'success'),
+        onError: (err) => toast(message(err, 'Could not change the plugin'), 'error'),
+      },
+    );
+  };
+
+  const confirmRemove = async () => {
+    if (!removing) return;
+    try {
+      await remove.mutateAsync(removing.id);
+      toast('Plugin removed', 'success');
+    } catch (err) {
+      toast(message(err, 'Could not remove the plugin'), 'error');
+    }
+    setRemoving(null);
+  };
+
+  return (
+    <div className="wrap">
+      <div className="filters">
+        {tabs}
+        <div className="grow" />
+        <button type="button" className="btn pri sm" onClick={() => setAdding('1')}>
+          <Icon name="plus" />
+          Add plugin
+        </button>
+      </div>
+      <div className="card">
+        <div className="card-b" style={{ padding: '12px 2px 4px' }}>
+          <table className="tbl tbl-cards">
+            <thead>
+              <tr>
+                <th>Plugin</th>
+                <th style={{ width: 110 }}>Version</th>
+                <th>Source</th>
+                <th style={{ width: 90 }}>Playbooks</th>
+                <th style={{ width: 170 }} />
+                <th className="tright" style={{ width: 60 }}>
+                  On
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="meta" style={{ padding: 22, textAlign: 'center' }}>
+                    {isLoading
+                      ? 'Loading...'
+                      : isError
+                        ? message(error, 'Could not load the plugins.')
+                        : 'No plugins yet. A plugin is a set of playbooks kept in a repository.'}
+                  </td>
+                </tr>
+              ) : (
+                list.map((p) => (
+                  <tr key={p.id}>
+                    <td className="pb-main">
+                      <div className="name">
+                        <span className="nn">{p.name}</span>
+                      </div>
+                      <div className="meta pb-desc" style={{ marginTop: 1 }}>
+                        {p.enabled ? p.description : 'Off. Turn it on to let the agent use its playbooks.'}
+                      </div>
+                    </td>
+                    <td className="meta" data-label="Version">
+                      {pluginVersion(p)}
+                    </td>
+                    <td className="meta" data-label="Source">
+                      {pluginSourceLabel(p.source)}
+                    </td>
+                    <td className="meta" data-label="Playbooks">
+                      {p.skillCount}
+                    </td>
+                    <td>
+                      <div className="flex gap-2">
+                        {p.updatable ? (
+                          <button type="button" className="btn sm" aria-label={`Update ${p.name}`} onClick={() => setUpdating(p.id)}>
+                            Update
+                          </button>
+                        ) : null}
+                        <button type="button" className="btn sm danger" aria-label={`Remove ${p.name}`} onClick={() => setRemoving(p)}>
+                          Remove
+                        </button>
+                      </div>
+                    </td>
+                    <td className="tright" data-label="On">
+                      <Switch
+                        checked={p.enabled}
+                        label={p.name}
+                        disabled={setEnabled.isPending && setEnabled.variables?.id === p.id}
+                        onChange={() => toggle(p)}
+                      />
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {adding ? <AddPluginDialog onClose={close} /> : null}
+      {updating && !adding ? <UpdateDialog key={updating} id={updating} onClose={close} /> : null}
+      {removing ? (
+        <Dialog
+          open
+          onClose={() => setRemoving(null)}
+          title="Remove plugin"
+          footer={
+            <>
+              <button type="button" className="btn" autoFocus onClick={() => setRemoving(null)}>
+                Cancel
+              </button>
+              <button type="button" className="btn danger" disabled={remove.isPending} onClick={() => void confirmRemove()}>
+                Remove
+              </button>
+            </>
+          }
+        >
+          <p className="meta" style={{ margin: 0, lineHeight: 1.55 }}>
+            {`Remove "${removing.name}" and its ${countLabel(removing.skillCount, 'playbook')}, including any you edited? This cannot be undone.`}
+          </p>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}

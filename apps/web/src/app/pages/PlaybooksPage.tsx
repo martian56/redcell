@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Skill } from '@redcell/api-client';
 import { useRemoveSkill, useSaveSkill, useSetSkillEnabled, useSkill, useSkills } from '@/features/hooks';
 import { errorStatus } from '@/lib/errors';
@@ -20,12 +20,14 @@ import { Markdown } from '@/components/ui/Markdown';
 import { Switch } from '@/components/ui/Switch';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { PluginsTab } from './PlaybookPlugins';
 import { FilterMenu } from './shared';
 
 type EditorState = { mode: 'new' } | { mode: 'edit'; name: string };
 type ConfirmState = { skill: Skill; action: 'delete' | 'reset' };
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const TABS = ['playbooks', 'plugins'] as const;
 const KIND_FILTER = ['all', ...PLAYBOOK_KINDS.map((k) => k.value)];
 
 function focusLater(el: HTMLElement | null, fallback?: () => HTMLElement | null) {
@@ -34,6 +36,8 @@ function focusLater(el: HTMLElement | null, fallback?: () => HTMLElement | null)
     target?.focus();
   });
 }
+
+const pluginOff = (skill: Skill) => skill.source === 'plugin' && skill.pluginEnabled === false;
 
 function SourceCell({ skill }: { skill: Skill }) {
   return (
@@ -270,7 +274,7 @@ function PlaybookDetail({
         <button type="button" className="btn sm" onClick={onEdit}>
           Edit
         </button>
-        <button type="button" className="btn sm" disabled={toggling} onClick={onToggle}>
+        <button type="button" className="btn sm" disabled={toggling || pluginOff(skill)} onClick={onToggle}>
           {skill.enabled ? 'Turn off' : 'Turn on'}
         </button>
         {action ? (
@@ -282,7 +286,7 @@ function PlaybookDetail({
       <div className="kv">
         <span className="k">Status</span>
         <span className="v" style={{ color: skill.enabled ? 'var(--ok)' : 'var(--tx-4)' }}>
-          {skill.enabled ? 'On' : 'Off'}
+          {skill.enabled ? 'On' : pluginOff(skill) ? 'Off, its plugin is off' : 'Off'}
         </span>
       </div>
       <div className="kv">
@@ -328,6 +332,21 @@ function PlaybookDetail({
 }
 
 export function PlaybooksPage() {
+  const [tab, setTab] = useUrlState<(typeof TABS)[number]>('tab', { default: 'playbooks', parse: oneOf(TABS) });
+  const tabs = (
+    <div className="flex gap-2">
+      <button type="button" className={`chip${tab === 'playbooks' ? ' active' : ''}`} onClick={() => setTab('playbooks')}>
+        Playbooks
+      </button>
+      <button type="button" className={`chip${tab === 'plugins' ? ' active' : ''}`} onClick={() => setTab('plugins')}>
+        Plugins
+      </button>
+    </div>
+  );
+  return tab === 'plugins' ? <PluginsTab tabs={tabs} /> : <PlaybooksTab tabs={tabs} />;
+}
+
+function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
   const { data: skills, isLoading } = useSkills();
   const setEnabled = useSetSkillEnabled();
   const remove = useRemoveSkill();
@@ -435,6 +454,7 @@ export function PlaybooksPage() {
   return (
     <div className="wrap">
       <div className="filters">
+        {tabs}
         <input
           className="input"
           style={{ width: 240 }}
@@ -527,7 +547,7 @@ export function PlaybooksPage() {
                             <Switch
                               checked={s.enabled}
                               label={s.name}
-                              disabled={togglingName === s.name}
+                              disabled={togglingName === s.name || pluginOff(s)}
                               onChange={() => toggle(s)}
                             />
                           </td>
