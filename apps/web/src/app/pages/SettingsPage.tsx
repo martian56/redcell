@@ -21,6 +21,7 @@ import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { EmbeddingModel } from './EmbeddingModel';
 import { HelperModels } from './HelperModels';
 import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
@@ -220,6 +221,12 @@ export function SettingsPage() {
               <HelperModels
                 helpers={draft.llm.helpers}
                 onChange={(helpers) => setLLM({ helpers })}
+                saving={save.isPending}
+                onSave={onSave}
+              />
+              <EmbeddingModel
+                choice={draft.llm.embedding}
+                onChange={(embedding) => setLLM({ embedding })}
                 saving={save.isPending}
                 onSave={onSave}
               />

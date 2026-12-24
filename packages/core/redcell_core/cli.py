@@ -60,7 +60,7 @@ def knowledge_ingest(
                               help="Local corpus file to read."),
     source: str | None = typer.Option(None, help="Source label; required for jsonl."),
     license: str | None = typer.Option(None, "--license", help="License label stored on each entry."),
-    no_embed: bool = typer.Option(False, "--no-embed", help="Store entries without embeddings."),
+    no_embed: bool = typer.Option(False, "--no-embed", help="Leave the embedding to the worker."),
     limit: int | None = typer.Option(None, min=1, help="Ingest at most N records."),
 ) -> None:
     from . import knowledge_corpus as kc

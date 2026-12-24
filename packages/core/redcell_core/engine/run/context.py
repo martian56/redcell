@@ -87,12 +87,12 @@ class ContextMixin:
         memories = []
         if embedding:
             async with session_scope() as s:
-                memories = await memory_repo.search_similar(s, embedding, limit=3)
+                memories = await memory_repo.relevant_memories(s, embedding, self.session_id, limit=3)
         notes = await self._use_knowledge("plan", "orchestrator", self._objective_state().text or self.run_name,
                                           query, embedding)
         parts = []
         if memories:
-            parts.append("Relevant learnings from past engagements:")
+            parts.append("Summaries of earlier runs in this session:")
             parts += [f"- {m.summary[:300]}" for m in memories]
         if notes:
             parts.append(notes)

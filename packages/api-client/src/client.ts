@@ -16,6 +16,8 @@ import type {
   CreateKnowledgeInput,
   CreateReportInput,
   DecideInterceptionEventInput,
+  EmbeddingIndex,
+  EmbeddingStatus,
   EngagementMemory,
   EventMsg,
   FileMeta,
@@ -270,6 +272,7 @@ export interface ApiClient {
     availableModels(): Promise<AvailableModel[]>;
     modelCatalog(): Promise<AvailableModel[]>;
     helpers(main?: { runId?: string; provider?: string; model?: string }): Promise<HelperStatus[]>;
+    embeddings(): Promise<EmbeddingStatus>;
     ngrokStatus(): Promise<NgrokStatus>;
     setNgrokToken(token: string): Promise<NgrokStatus>;
     clearNgrokToken(): Promise<void>;
@@ -357,6 +360,7 @@ export interface ApiClient {
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
     deleteKnowledge(id: string): Promise<void>;
+    index(): Promise<EmbeddingIndex>;
     search(input: MemorySearchInput): Promise<Array<EngagementMemory | KnowledgeEntry>>;
   };
   skills: {

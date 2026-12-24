@@ -30,6 +30,10 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 - Docker Engine with the Compose plugin. `deploy.sh` installs both if they are missing.
 - Ports 80 and 443 free on the host (nothing else bound to them).
 
+### Small servers
+
+Knowledge search uses a small embedding model that is part of the api and worker images and runs on the CPU, with no API key and no download. It adds about 80 to 110 MB to each of the two processes while it is loaded and is dropped after five minutes without use. When less than 200 MB of memory is free it is not loaded: the log has one warning, entries are matched by keywords instead, and everything else works as before. To take the work off the server, choose a provider model in **Settings > Providers & keys > Embedding model**. [Knowledge base](KNOWLEDGE.md#the-embedding-model) has the details and the environment variables.
+
 ## Quick start
 
 ```bash

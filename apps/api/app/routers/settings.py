@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from redcell_core import helper_models, model_caps, model_info
+from redcell_core import embed_model, helper_models, model_caps, model_info, queue, reindex
+from redcell_core.embedding_scores import LOCAL
+from redcell_core.engine import embeddings
+from redcell_core.logs import get_logger
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import providers as providers_repo
 from redcell_core.repositories import runs as runs_repo
@@ -14,7 +17,10 @@ from redcell_core.repositories import settings as settings_repo
 from redcell_core.schemas import (
     AvailableModel,
     DismissActionInput,
+    EmbeddingOption,
+    EmbeddingStatus,
     HelperStatus,
+    LlmSettings,
     NgrokStatus,
     NgrokTokenInput,
     ProviderCatalogEntry,
@@ -30,6 +36,23 @@ from ..deps import db
 
 router = APIRouter(tags=["settings"], dependencies=[Depends(current_user)])
 
+_log = get_logger("api.settings")
+
+
+async def _embedding_state(s: AsyncSession) -> tuple[str, bool]:
+    target = await embeddings.target_for(s)
+    return target.label, target.ready
+
+
+async def _index_if_changed(s: AsyncSession, before: tuple[str, bool]) -> None:
+    if await _embedding_state(s) == before:
+        return
+    await s.commit()
+    try:
+        await queue.enqueue("reindex_embeddings")
+    except Exception as exc:
+        _log.warning("could not start indexing now, the worker does it within ten minutes: %s", type(exc).__name__)
+
 
 @router.get("/settings", response_model=Settings)
 async def get_settings(s: AsyncSession = Depends(db)) -> Settings:
@@ -40,7 +63,9 @@ async def get_settings(s: AsyncSession = Depends(db)) -> Settings:
 
 @router.post("/settings", response_model=Settings)
 async def save_settings(body: Settings, s: AsyncSession = Depends(db)) -> Settings:
+    before = await _embedding_state(s)
     row = await settings_repo.save(s, body.model_dump())
+    await _index_if_changed(s, before)
     return Settings(llm=row.llm, execution=row.execution, scope=row.scope, proxy=row.proxy,
                     report=row.report or {}, notifications=row.notifications or {})
 
@@ -60,7 +85,9 @@ async def list_provider_keys(s: AsyncSession = Depends(db)) -> list[ProviderKeyS
 
 @router.post("/provider-keys", response_model=ProviderKeyStatus)
 async def set_provider_key(body: ProviderKeyInput, s: AsyncSession = Depends(db)) -> ProviderKeyStatus:
+    before = await _embedding_state(s)
     row = await creds_repo.set_key(s, body.provider_id, body.api_key, body.api_base)
+    await _index_if_changed(s, before)
     return ProviderKeyStatus(provider_id=row.provider_id, has_key=bool(row.api_key_enc), api_base=row.api_base)
 
 
@@ -148,3 +175,31 @@ async def helper_capabilities(provider: str | None = Query(None), model: str | N
         main = (provider, model)
     rows = await asyncio.to_thread(helper_models.statuses, providers, keyed, choices, default, main)
     return [HelperStatus(**row) for row in rows]
+
+
+# ---- embeddings: the model that indexes the knowledge base ----
+def _embedding_option(provider: str, label: str, model: str) -> EmbeddingOption:
+    return EmbeddingOption(**model_info.describe(provider, label, model),
+                           dimension=model_caps.caps(provider, model).dimension)
+
+
+def _embedding_options(providers: list[helper_models.ProviderInfo], keyed: set[str]) -> list[EmbeddingOption]:
+    return [_embedding_option(p.id, p.label, c.model)
+            for p in providers if p.id in keyed or p.id in embeddings.KEYLESS
+            for c in model_caps.specialists(p.id) if c.kind == "embedding"]
+
+
+@router.get("/capabilities/embeddings", response_model=EmbeddingStatus)
+async def embedding_capabilities(s: AsyncSession = Depends(db)) -> EmbeddingStatus:
+    """The embedding choice in Settings, the model that embeds now, and every model the operator could pick."""
+    providers, keyed, _, _ = await helper_models.context(s)
+    llm = LlmSettings(**((await settings_repo.get(s)).llm or {}))
+    target = await embeddings.target_for(s)
+    reason = await reindex.problem(target)
+    options = await asyncio.to_thread(_embedding_options, providers, keyed)
+    local = EmbeddingOption(provider=LOCAL, provider_label="Runs on this server", model=embed_model.NAME,
+                            price_note="free", dimension=embed_model.DIMENSION)
+    label = next((p.label for p in providers if p.id == target.provider), target.provider)
+    effective = local if target.provider == LOCAL else _embedding_option(target.provider, label, target.model)
+    return EmbeddingStatus(configured=llm.embedding, effective=effective, local=local, available=not reason,
+                           reason=reason, options=options)

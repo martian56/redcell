@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
+from arq import cron
 from redcell_core import shell_output
 from redcell_core.bus import bus
 from redcell_core.config import settings
@@ -16,6 +17,7 @@ from .tasks import (
     generate_report,
     operate_shell,
     plan_turn,
+    reindex_embeddings,
     resume_running,
     retest_finding,
     retest_findings,
@@ -47,7 +49,8 @@ async def on_shutdown(ctx) -> None:
 
 class WorkerSettings:
     functions = [run_engagement, plan_turn, resume_running, operate_shell, generate_report, retest_finding,
-                 retest_findings]
+                 retest_findings, reindex_embeddings]
+    cron_jobs = [cron(reindex_embeddings, minute=set(range(0, 60, 10)), run_at_startup=True, max_tries=1)]
     on_startup = on_startup
     on_shutdown = on_shutdown
     redis_settings = redis_settings()

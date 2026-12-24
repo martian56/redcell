@@ -7,13 +7,13 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import asdict, dataclass
 
 from .db import session_scope
+from .embedding_scores import Embedding
 from .knowledge_corpus import CorpusRecord
 from .repositories import memory as memory_repo
-from .schemas import LlmSettings
 
 EMBED_CONCURRENCY = 4
 
-Embedder = Callable[[str], Awaitable[list[float] | None]]
+Embedder = Callable[[str], Awaitable[Embedding | None]]
 
 
 @dataclass
@@ -28,28 +28,16 @@ class IngestCounts:
         return asdict(self)
 
 
-async def embedding_settings() -> LlmSettings:
-    from .repositories import provider_credentials as creds_repo
-    from .repositories import settings as settings_repo
+async def default_embedder() -> tuple[Embedder, str]:
+    """The embedder chosen in Settings and the label of its model."""
+    from .engine.embeddings import active_target, embed_text
 
-    async with session_scope() as s:
-        cfg = await settings_repo.get(s)
-        base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
-        api_key, api_base = await creds_repo.get_secret(s, base.provider)
-    if not api_key:
-        api_key = base.api_key
-    return base.model_copy(update={"api_key": api_key, "api_base": api_base or base.api_base})
+    target = await active_target()
 
+    async def embed(text: str) -> Embedding | None:
+        return await embed_text(text, target)
 
-async def default_embedder() -> Embedder:
-    from .engine.embeddings import embed_text
-
-    cfg = await embedding_settings()
-
-    async def embed(text: str) -> list[float] | None:
-        return await embed_text(text, cfg)
-
-    return embed
+    return embed, target.label
 
 
 def _dedupe(records: Sequence[CorpusRecord]) -> list[CorpusRecord]:
@@ -70,16 +58,18 @@ async def ingest_records(
     if not records:
         return counts
 
+    model = None
+    if embed and embedder is None:
+        embedder, model = await default_embedder()
+
     existing: dict[tuple[str, str], tuple[str, bool]] = {}
     async with session_scope() as s:
         for source in {r.source for r in records}:
-            for eid, state in (await memory_repo.contents_for_source(s, source)).items():
+            for eid, state in (await memory_repo.contents_for_source(s, source, model)).items():
                 existing[(source, eid)] = state
 
-    vectors: dict[tuple[str, str], list[float]] = {}
-    if embed:
-        if embedder is None:
-            embedder = await default_embedder()
+    vectors: dict[tuple[str, str], Embedding] = {}
+    if embed and embedder is not None:
         todo = []
         for r in records:
             prev = existing.get((r.source, r.external_id))

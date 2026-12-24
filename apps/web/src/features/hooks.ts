@@ -396,6 +396,11 @@ export function useHelpers(runId?: string | null, opts?: { enabled?: boolean }) 
   });
 }
 
+export function useEmbeddings() {
+  const api = useApi();
+  return useQuery({ queryKey: ['embeddings'], queryFn: () => api.settings.embeddings(), staleTime: 30_000 });
+}
+
 export function useSetProviderKey() {
   const api = useApi();
   const qc = useQueryClient();
@@ -405,6 +410,7 @@ export function useSetProviderKey() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
       qc.invalidateQueries({ queryKey: ['helpers'] });
+      qc.invalidateQueries({ queryKey: ['embeddings'] });
       qc.invalidateQueries({ queryKey: ['available-models'] });
     },
   });
@@ -418,6 +424,7 @@ export function useRemoveProviderKey() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
       qc.invalidateQueries({ queryKey: ['helpers'] });
+      qc.invalidateQueries({ queryKey: ['embeddings'] });
       qc.invalidateQueries({ queryKey: ['available-models'] });
     },
   });
@@ -473,6 +480,7 @@ export function useSaveSettings() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['settings'] });
       qc.invalidateQueries({ queryKey: ['helpers'] });
+      qc.invalidateQueries({ queryKey: ['embeddings'] });
     },
   });
 }
@@ -1119,6 +1127,15 @@ export function useKnowledge(origin?: KnowledgeOrigin) {
   return useQuery({
     queryKey: ['memory', 'knowledge', 'list', origin],
     queryFn: () => api.memory.knowledge(origin ? { origin } : undefined),
+  });
+}
+
+export function useEmbeddingIndex() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'index'],
+    queryFn: () => api.memory.index(),
+    refetchInterval: ({ state: { data } }) => (data?.available && data.indexed < data.total ? 3_000 : 60_000),
   });
 }
 

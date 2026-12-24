@@ -3,10 +3,14 @@ from __future__ import annotations
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from redcell_core import reindex
 from redcell_core.db import session_scope
+from redcell_core.embedding_scores import Embedding
+from redcell_core.engine.embeddings import embed_text, target_for
 from redcell_core.repositories import memory as memory_repo
 from redcell_core.schemas import (
     CreateKnowledgeInput,
+    EmbeddingIndex,
     EngagementMemory,
     KnowledgeEntry,
     MemorySearchInput,
@@ -98,16 +102,14 @@ async def delete_knowledge(kid: str):
 
 @router.post("/search", response_model=list[EngagementMemory | KnowledgeEntry])
 async def search_memory(body: MemorySearchInput):
+    """Entries close to the query by meaning, or by keywords where there is no vector to compare."""
     embedding = await _embed(body.query)
-    if not embedding:
-        raise HTTPException(503, "Search is unavailable: the query could not be embedded. "
-                                 "Check the provider and its API key in Settings.")
     async with session_scope() as s:
-        memories = await memory_repo.search_similar(
-            s, embedding, limit=body.limit, category=body.category
+        memories = await memory_repo.search_memories(
+            s, body.query, embedding, limit=body.limit, category=body.category
         )
         knowledge = await memory_repo.search_knowledge(
-            s, embedding, limit=body.limit, category=body.category
+            s, body.query, embedding, limit=body.limit, category=body.category
         )
     results: list = []
     for m in memories:
@@ -117,10 +119,18 @@ async def search_memory(body: MemorySearchInput):
     return results
 
 
-async def _embed(text: str) -> list[float] | None:
-    from redcell_core.engine.embeddings import default_config, embed_text
+@router.get("/index", response_model=EmbeddingIndex)
+async def index_status() -> EmbeddingIndex:
+    async with session_scope() as s:
+        target = await target_for(s)
+        total, indexed = await memory_repo.index_counts(s, target.label)
+    reason = await reindex.problem(target)
+    return EmbeddingIndex(model=target.model, total=total, indexed=indexed, running=await reindex.running(),
+                          available=not reason, reason=reason)
 
+
+async def _embed(text: str) -> Embedding | None:
     try:
-        return await embed_text(text, await default_config())
+        return await embed_text(text)
     except Exception:
         return None

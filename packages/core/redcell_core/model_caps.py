@@ -2,9 +2,9 @@
 
 Chat models get their modalities from the synced catalog (OpenRouter and models.dev, written to
 data/model_capabilities.json), then from the family rules in data/model_families.json, then text
-only. Models that are not chat models (speech to text, text to speech, image generation) are not in
-the provider model lists at all: they live in SPECIALISTS below, so they never reach the chat model
-picker, and only the helper resolver sees them.
+only. Models that are not chat models (speech to text, text to speech, image generation, embeddings)
+are not in the provider model lists at all: they live in SPECIALISTS below, so they never reach the
+chat model picker, and only the helper resolver and the embedding choice see them.
 """
 
 from __future__ import annotations
@@ -46,6 +46,7 @@ class ModelCaps:
     max_output: int | None = None
     voices: tuple[str, ...] = field(default=(), compare=False)
     formats: tuple[str, ...] = field(default=(), compare=False)
+    dimension: int | None = None
 
     @property
     def known(self) -> bool:
@@ -201,6 +202,36 @@ def _img(model: str, per_image: float) -> dict:
     return _spec(model, "image", ["text"], ["image"], ["image_generation"], per_image=per_image)
 
 
+def _embed(model: str, price: float | None, dimension: int, context: int) -> dict:
+    entry = _spec(model, "embedding", ["text"], [], ["embeddings"])
+    entry["price"] = {"free": True} if price is None else {"per_million_input_tokens": price}
+    return {**entry, "dimension": dimension, "context": context}
+
+
+EMBEDDING_DIMENSIONS = {
+    "text-embedding-3-small": 1536,
+    "text-embedding-3-large": 3072,
+    "text-embedding-ada-002": 1536,
+    "gemini-embedding-001": 3072,
+    "gemini-embedding-2": 3072,
+    "gemini-embedding-2-preview": 3072,
+    "embed-v4": 1536,
+    "mistral-embed": 1024,
+    "qwen3-embedding-4b": 2560,
+    "qwen3-embedding-8b": 4096,
+}
+_DIMENSION = re.compile(r"\b(\d[\d,]{1,6})[- ]dimension", re.I)
+
+
+def embedding_dimension(model: str, description: str | None = None) -> int | None:
+    """The length of the vectors a model returns by default, when it is known or its description says it."""
+    known = EMBEDDING_DIMENSIONS.get(_bare(model))
+    if known:
+        return known
+    found = _DIMENSION.search(description or "")
+    return _count(found[1].replace(",", "")) if found else None
+
+
 SPECIALISTS: dict[str, list[dict]] = {
     "openai": [
         _stt("gpt-4o-mini-transcribe", 0.003),
@@ -232,6 +263,10 @@ SPECIALISTS: dict[str, list[dict]] = {
     "xai": [
         _img("grok-imagine-image", 0.02),
     ],
+    "ollama": [
+        _embed("nomic-embed-text", None, 768, 8192),
+        _embed("mxbai-embed-large", None, 1024, 512),
+    ],
 }
 
 
@@ -239,6 +274,7 @@ _SHAPES = {
     "speech": (["text"], ["audio"], ["text_to_speech"]),
     "transcription": (["audio"], ["text"], ["speech_to_text"]),
     "image": (["text"], ["image"], ["image_generation"]),
+    "embedding": (["text"], [], ["embeddings"]),
 }
 _DEFAULT_VOICE = {"openai": "alloy", "google": "Kore", "qwen": "Cherry", "mistral": "en_paul_neutral",
                   "groq": "troy"}
@@ -263,7 +299,7 @@ def _litellm_names() -> frozenset[str] | None:
 
 
 def callable_direct(provider: str, model: str) -> bool:
-    """A direct provider's speech, transcription or image model is only offered when LiteLLM knows
+    """A direct provider's speech, transcription, image or embedding model is only offered when LiteLLM knows
     how to call it. OpenRouter models are called over OpenRouter's own HTTP API."""
     if provider == "openrouter":
         return True
@@ -283,7 +319,8 @@ def _entry_caps(pid: str, e: dict, source: str) -> ModelCaps:
     return ModelCaps(provider=pid, model=e["model"], kind=e["kind"],
                      input=tuple(e.get("input") or inp), output=tuple(e.get("output") or out),
                      tasks=tuple(e.get("tasks") or tags), price=dict(e.get("price") or {}), source=source,
-                     voices=voices, formats=tuple(e.get("formats") or ()))
+                     voices=voices, formats=tuple(e.get("formats") or ()), context=_count(e.get("context")),
+                     dimension=_count(e.get("dimension")))
 
 
 def _specialist_providers() -> list[str]:
