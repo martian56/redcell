@@ -178,3 +178,13 @@ describe('watching one agent', () => {
     expect([param('agent'), param('tab')]).toEqual(['ag-auth', 'context']);
   });
 });
+
+describe('the findings of an agent', () => {
+  it('stay listed when their step is not among the loaded steps', async () => {
+    const decisions = h.client.runs.decisions;
+    h.client.runs.decisions = async (runId, params) => (await decisions(runId, params)).slice(0, 1);
+    show(<ContextPanel />, '/?agent=ag-auth');
+    const list = await screen.findByRole('list', { name: 'Findings of this agent' });
+    expect(within(list).getByRole('button', { name: /Auth bypass via JWT/ })).toBeInTheDocument();
+  });
+});

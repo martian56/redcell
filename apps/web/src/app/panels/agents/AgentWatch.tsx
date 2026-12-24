@@ -6,7 +6,7 @@ import { eventText } from '@/lib/plan';
 import { parseCompaction } from '@/lib/compaction';
 import { GROUP_LABEL, GROUP_TONE, agentSeconds, callsText, findingsText, groupOf, isActive } from '@/features/agents';
 import { buildTimeline, stepTitle, type TimelineRow } from '@/features/agentTimeline';
-import { STEPS_PAGE, useAgentActivity } from '@/features/contextHooks';
+import { STEPS_PAGE, useAgentActivity, useAgentFindings } from '@/features/contextHooks';
 import { usePlan } from '@/features/hooks';
 import { agentTokens, contextText, hasContext, sharePercent, timesCompacted } from '@/features/usage';
 import { Spinner, StatusDot } from '@/components/ui/primitives';
@@ -201,10 +201,7 @@ export function AgentWatch({
   const [limit, setLimit] = useState(STEPS_PAGE);
   const { steps, events, loading, more } = useAgentActivity(agent, limit);
   const rows = useMemo(() => buildTimeline(agent, steps, events), [agent, steps, events]);
-  const mine = useMemo(() => {
-    const ids = new Set(steps.map((s) => s.id));
-    return findings.filter((f) => f.decisionId && ids.has(f.decisionId));
-  }, [steps, findings]);
+  const mine = useAgentFindings(agent, findings);
   const active = isActive(agent);
   const scroller = useRef<HTMLDivElement>(null);
   const [following, setFollowing] = useState(true);

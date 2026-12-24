@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Agent, AgentGraph, EventMsg, RunContext } from '@redcell/api-client';
+import type { Agent, AgentGraph, EventMsg, Finding, RunContext } from '@redcell/api-client';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { parseMainCompaction, type CompactionNote } from '@/lib/compaction';
@@ -102,6 +102,21 @@ export function useCompactionNotes(sessionId: string | null, runId: string | nul
 }
 
 export const STEPS_PAGE = 150;
+
+export function useAgentFindings(agent: Agent, findings: Finding[]): Finding[] {
+  const api = useApi();
+  const sessionId = findings[0]?.sessionId ?? null;
+  const { data } = useQuery({
+    queryKey: ['agent-findings', sessionId, agent.id, agent.findingsCount ?? 0, findings.length],
+    queryFn: () => api.findings.list(sessionId as string, { agentId: agent.id }),
+    enabled: !!sessionId,
+    placeholderData: keepPreviousData,
+  });
+  return useMemo(() => {
+    const own = new Set(data?.map((f) => f.id));
+    return findings.filter((f) => own.has(f.id));
+  }, [data, findings]);
+}
 
 export function useAgentActivity(agent: Agent, limit: number) {
   const api = useApi();
