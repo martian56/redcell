@@ -45,7 +45,7 @@ export function AgentToolbar({
                 aria-pressed={on}
                 onClick={() => toggle(g)}
                 className={cn(
-                  'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius)] border px-2 text-[11px] tabular-nums transition-colors',
+                  'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius)] border px-2 text-[11px] tabular-nums',
                   on ? 'border-accent bg-accent-dim text-text' : 'border-transparent text-muted hover:bg-panel2 hover:text-text',
                 )}
               >
@@ -72,7 +72,7 @@ export function AgentToolbar({
               aria-pressed={v.value === view}
               onClick={() => onView(v.value)}
               className={cn(
-                'h-full rounded-[5px] px-2.5 text-[11px] font-medium transition-colors',
+                'h-full rounded-[5px] px-2.5 text-[11px] font-medium',
                 v.value === view ? 'bg-elev text-text' : 'text-faint hover:text-text',
               )}
             >

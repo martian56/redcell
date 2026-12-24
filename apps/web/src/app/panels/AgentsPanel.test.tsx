@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, Router, useLocation } from 'react-router-dom';
 import type { Agent } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
@@ -74,13 +74,14 @@ describe('agents list', () => {
     expect(search).toBe('?agentDone=open');
   });
 
-  it('selects the agent and opens the Context panel on click', async () => {
-    const showPanel = vi.fn();
-    useWorkspace.setState({ showPanel });
+  it('selects the agent and brings a background Context tab to the front', async () => {
+    useWorkspace.getState().reset();
+    const contextTile = () => Object.values(useWorkspace.getState().tiles).find((t) => t.panels.includes('context'));
+    expect(contextTile()?.active).toBe('findings');
     await renderPanel();
     fireEvent.click(screen.getByText('Test the login form'));
     expect(useUI.getState().selection).toEqual({ type: 'agent', id: 'web' });
-    expect(showPanel).toHaveBeenCalledWith('context');
+    expect(contextTile()?.active).toBe('context');
   });
 
   it('filters by status and keeps the filter in the URL', async () => {
@@ -155,5 +156,47 @@ describe('agents graph', () => {
     await renderPanel('/?agentView=graph');
     expect(screen.queryByRole('button', { name: 'Graph' })).not.toBeInTheDocument();
     expect(group('Running')).toBeInTheDocument();
+  });
+});
+
+describe('while the router has not caught up with the URL yet', () => {
+  async function renderStuck() {
+    const navigator = { createHref: () => '', go: vi.fn(), push: vi.fn(), replace: vi.fn() };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <Router location="/" navigator={navigator}>
+        <QueryClientProvider client={qc}>
+          <AgentsPanel />
+        </QueryClientProvider>
+      </Router>,
+    );
+    await screen.findByText('orch');
+    return navigator;
+  }
+
+  const pressed = (name: string) => screen.getByRole('button', { name }).getAttribute('aria-pressed');
+
+  it('changes the switch and the view together', async () => {
+    const navigator = await renderStuck();
+    fireEvent.click(screen.getByRole('button', { name: 'Graph' }));
+    expect([pressed('List'), pressed('Graph')]).toEqual(['false', 'true']);
+    expect(screen.getByTestId('agent-graph-canvas')).toBeInTheDocument();
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+    expect(navigator.replace).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    expect([pressed('List'), pressed('Graph')]).toEqual(['true', 'false']);
+    expect(screen.queryByTestId('agent-graph-canvas')).not.toBeInTheDocument();
+    expect(group('Running')).toBeInTheDocument();
+  });
+
+  it('applies status filters and the done toggle at once', async () => {
+    await renderStuck();
+    fireEvent.click(within(group('Done')).getByRole('button', { expanded: false }));
+    expect(screen.getByText('Finished job 2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '1 failed' }));
+    fireEvent.click(screen.getByRole('button', { name: '1 waiting' }));
+    expect([pressed('1 failed'), pressed('1 waiting')]).toEqual(['true', 'true']);
+    expect(screen.getAllByRole('region')).toHaveLength(2);
   });
 });

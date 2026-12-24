@@ -35,10 +35,10 @@ export function AgentsPanel() {
   const { data, isLoading } = useAgentGraph(runId);
   const { selectedId, selectAgent } = useSelectAgent();
   const mobile = useIsMobile();
-  const [picked, setView] = useUrlState<AgentView>('agentView', { default: 'list', parse: oneOf(['list', 'graph'] as const), history: 'replace' });
-  const [groups, setGroups] = useUrlState<AgentGroup[]>('agentStatus', { ...groupsCodec, history: 'replace' });
+  const [picked, setView] = useUrlState<AgentView>('agentView', { default: 'list', parse: oneOf(['list', 'graph'] as const), history: 'replace', instant: true });
+  const [groups, setGroups] = useUrlState<AgentGroup[]>('agentStatus', { ...groupsCodec, history: 'replace', instant: true });
   const [q, setQ] = useUrlState<string>('agentSearch', { default: '', history: 'replace', debounce: 250 });
-  const [done, setDone] = useUrlState<string>('agentDone', { default: '', parse: oneOf(['open']), history: 'replace' });
+  const [done, setDone] = useUrlState<string>('agentDone', { default: '', parse: oneOf(['open']), history: 'replace', instant: true });
 
   const nodes = useMemo(() => data?.nodes ?? [], [data]);
   const { root, executors } = useMemo(() => splitAgents(nodes), [nodes]);
