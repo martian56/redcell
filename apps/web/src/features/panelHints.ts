@@ -69,15 +69,19 @@ export function placePanel(tiles: Record<TileId, Tile>, panel: PanelId): Placeme
 
 const RESPECT_CLOSE: PanelId[] = ['plan', 'findings'];
 const handled = new Set<string>();
-const closed = new Set<PanelId>();
+const closed = new Set<string>();
 let stopTracking: (() => void) | null = null;
+
+function closedKey(sessionId: string | null, panel: PanelId): string {
+  return `${sessionId ?? ''}:${panel}`;
+}
 
 function trackCloses() {
   if (stopTracking) return;
   stopTracking = useWorkspace.subscribe((s, prev) => {
-    if (s.tiles === prev.tiles || s.kind !== prev.kind) return;
+    if (s.tiles === prev.tiles || s.kind !== prev.kind || s.sessionId !== prev.sessionId) return;
     const now = usedPanels(s.tiles);
-    for (const p of usedPanels(prev.tiles)) if (!now.has(p) && !s.popped[p]) closed.add(p);
+    for (const p of usedPanels(prev.tiles)) if (!now.has(p) && !s.popped[p]) closed.add(closedKey(s.sessionId, p));
   });
 }
 
@@ -116,7 +120,7 @@ export function applyPanelHint(e: EventMsg, runId: string, kind: string | undefi
   const key = `${runId}:${hint.panel}`;
   if (handled.has(key)) return false;
   handled.add(key);
-  if (RESPECT_CLOSE.includes(hint.panel) && closed.has(hint.panel)) return false;
+  if (RESPECT_CLOSE.includes(hint.panel) && closed.has(closedKey(ws.sessionId, hint.panel))) return false;
 
   const place = placePanel(ws.tiles, hint.panel);
   if (place.action === 'skip') return false;

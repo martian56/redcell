@@ -238,6 +238,20 @@ describe('usePanelHints', () => {
     expect(tileOf('plan')).toBeUndefined();
   });
 
+  it('opens the plan in another session after it was closed in this one', () => {
+    useWorkspace.getState().openSession('ses-1');
+    useWorkspace.getState().freshLayout('network');
+    render(<Probe runId="run-1" kind="network" />);
+    const [tile] = tileOf('context')!;
+    useWorkspace.getState().addTab(tile, 'plan');
+    useWorkspace.getState().closeTab(tile, 'plan');
+    useWorkspace.getState().openSession('ses-2');
+    useWorkspace.getState().adoptKind('network');
+    emit(hint('plan'));
+    expect(tileOf('plan')).toBeDefined();
+    useWorkspace.getState().openSession(null);
+  });
+
   it('leaves a popped out panel in its window and says nothing', () => {
     render(<Probe runId="run-1" kind="network" />);
     const before = useWorkspace.getState().tiles;
