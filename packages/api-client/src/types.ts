@@ -917,7 +917,7 @@ export interface MemorySearchInput {
   category?: string;
 }
 
-export type SkillSource = 'builtin' | 'directory' | 'custom';
+export type SkillSource = 'builtin' | 'directory' | 'custom' | 'plugin';
 
 export interface Skill {
   name: string;
@@ -928,10 +928,107 @@ export interface Skill {
   enabled: boolean;
   overridesBuiltin: boolean;
   customized: boolean;
+  pluginId?: string | null;
+  pluginName?: string | null;
+  pluginEnabled?: boolean;
 }
 
 export interface SkillDetail extends Skill {
   tools: string[];
   publicTargetsOnly: boolean;
   body: string;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  source: string;
+  commit: string;
+  author: string;
+  license: string;
+  homepage: string;
+  enabled: boolean;
+  updatable: boolean;
+  skillCount: number;
+  installedAt: string;
+  updatedAt: string;
+}
+
+export interface PluginSkill {
+  name: string;
+  description: string;
+  enabled: boolean;
+  edited: boolean;
+}
+
+export interface PluginDetail extends Plugin {
+  skills: PluginSkill[];
+}
+
+export interface PluginSkillPreview {
+  name: string;
+  path: string;
+  description: string;
+  size: number;
+  valid: boolean;
+  collides: boolean;
+  reason: string | null;
+  extraFiles: number;
+  body: string;
+}
+
+export interface PluginPreview {
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  license: string;
+  homepage: string;
+  source: string;
+  commit: string;
+  installedId: string | null;
+  skills: PluginSkillPreview[];
+}
+
+export type PluginInput = { source: string } | { file: File };
+
+export interface PluginSkillNote {
+  name: string;
+  reason: string;
+}
+
+export interface PluginInstallResult {
+  plugin: PluginDetail;
+  installed: string[];
+  skipped: PluginSkillNote[];
+}
+
+export interface PluginUpdateInput {
+  apply: boolean;
+  commit?: string;
+  skills?: string[];
+}
+
+export interface PluginSkillChange {
+  name: string;
+  description: string;
+  enabled: boolean;
+  body: string;
+  currentBody: string;
+}
+
+export interface PluginUpdateResult {
+  applied: boolean;
+  currentCommit: string;
+  commit: string;
+  version: string;
+  added: PluginSkillPreview[];
+  available: PluginSkillPreview[];
+  changed: PluginSkillChange[];
+  removed: string[];
+  kept: PluginSkillNote[];
+  skipped: PluginSkillNote[];
+  plugin: PluginDetail;
 }

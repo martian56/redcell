@@ -1,6 +1,7 @@
 // HTTP/WS implementation of ApiClient.
 
 import type { ApiClient, Unsubscribe } from '../client';
+import type { PluginInput } from '../types';
 
 function resolveWsUrl(url: string): string {
   if (/^wss?:\/\//i.test(url)) return url;
@@ -45,6 +46,14 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
   };
 
   const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
+
+  const pluginForm = (input: PluginInput, fields: Record<string, string> = {}): RequestInit => {
+    const fd = new FormData();
+    if ('file' in input) fd.append('file', input.file, input.file.name);
+    else fd.append('source', input.source);
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    return { method: 'POST', body: fd, headers: {} };
+  };
 
   const qs = (params?: Record<string, string | number | boolean | undefined>): string => {
     if (!params) return '';
@@ -341,6 +350,17 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       setEnabled: (name, enabled) =>
         req(`/skills/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
       remove: (name) => req(`/skills/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    },
+    plugins: {
+      list: () => req('/plugins'),
+      get: (id) => req(`/plugins/${encodeURIComponent(id)}`),
+      preview: (input) => req('/plugins/preview', pluginForm(input)),
+      install: (input, commit, skills) =>
+        req('/plugins/install', pluginForm(input, { commit, skills: JSON.stringify(skills) })),
+      setEnabled: (id, enabled) =>
+        req(`/plugins/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+      update: (id, input) => req(`/plugins/${encodeURIComponent(id)}/update`, json(input)),
+      remove: (id) => req(`/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     },
   };
 }

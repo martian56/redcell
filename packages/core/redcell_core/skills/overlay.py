@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Protocol
 
@@ -23,6 +23,16 @@ class SkillRow(Protocol):
     name: str
     body: str | None
     enabled: bool
+
+
+class PluginRow(Protocol):
+    name: str
+    enabled: bool
+
+
+def skill_slug(name: str) -> str:
+    """The slash command form of a playbook name."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
 def valid_skill_name(name: str) -> bool:
@@ -60,12 +70,15 @@ def resolve_skills(
     rows: Iterable[SkillRow],
     *,
     base: list[Skill] | None = None,
+    plugins: Mapping[str, PluginRow] | None = None,
     include_disabled: bool = False,
 ) -> list[Skill]:
     """Return file-based skills overlaid with database rows, by name, case-insensitively.
 
     A row with a body adds or replaces a playbook; a row's `enabled` flag hides the
     playbook from runs when false. Disabled skills are kept only with `include_disabled`.
+    A row that belongs to a plugin never replaces a file-based playbook, and is off while
+    its plugin is off.
     """
     files = load_skills() if base is None else base
     builtins = builtin_names()
@@ -76,6 +89,12 @@ def resolve_skills(
 
     for row in rows:
         key = row.name.lower()
+        plugin_id = getattr(row, "plugin_id", None)
+        plugin = (plugins or {}).get(plugin_id) if plugin_id else None
+        if plugin_id and plugin is None:
+            continue
+        if plugin and key in by_key:
+            continue
         if row.body:
             try:
                 skill = parse_skill_text(normalize_text(row.body), default_name=row.name)
@@ -85,12 +104,18 @@ def resolve_skills(
             skill.name = row.name
             skill.source = "custom"
             skill.overrides_builtin = key in builtins
+            if plugin is not None:
+                skill.source = "plugin"
+                skill.overrides_builtin = False
+                skill.plugin_id = plugin_id
+                skill.plugin_name = plugin.name
+                skill.plugin_enabled = bool(plugin.enabled)
         else:
             current = by_key.get(key)
             if current is None:
                 continue
             skill = replace(current)
-        skill.enabled = bool(row.enabled)
+        skill.enabled = bool(row.enabled) and skill.plugin_enabled
         skill.customized = True
         by_key[key] = skill
 

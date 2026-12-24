@@ -23,6 +23,9 @@ are comma separated or written as `[a, b]`.
   or private-range address or an internal name (`localhost`, `.local`, `.internal`,
   `.localhost`, `.lan`, `.home.arpa`, `.localdomain`, or a single-label host).
 
+Values can be quoted, lists can also be written as `- item` lines, and a description can
+be a YAML block (`>` or `|`) with indented lines. Other keys are ignored.
+
 The body after the frontmatter is the guidance text.
 
 Example:
@@ -74,8 +77,8 @@ Set `REDCELL_SKILLS_DIR` to a directory of skills. Each skill is either a
 Operators can manage playbooks from the API (and the console) without touching the
 filesystem. The API lives under `/api/v1/skills` and needs a signed-in user:
 
-- `GET /skills` lists every playbook with its `source` (`builtin`, `directory` or
-  `custom`), whether it is `enabled`, whether it `overridesBuiltin`, and whether it is
+- `GET /skills` lists every playbook with its `source` (`builtin`, `directory`, `custom`
+  or `plugin`, with the plugin's name), whether it is `enabled`, whether it `overridesBuiltin`, and whether it is
   `customized` (has a stored change that `DELETE` would undo).
 - `GET /skills/{name}` returns one playbook, including its full Markdown.
 - `PUT /skills/{name}` saves a custom playbook from a `body` holding the full Markdown,
@@ -92,6 +95,76 @@ filesystem. The API lives under `/api/v1/skills` and needs a signed-in user:
 Names match case-insensitively. Stored playbooks are kept in the `skills` table and are
 read when a run starts, so a change applies to the next run, not to one already going.
 Playbook text is only ever placed into the executor prompt; it is never run or templated.
+
+## Plugins
+
+A plugin is a named, versioned set of skills kept in a git repository. The REDCELL plugin
+layout is:
+
+```
+.redcell-plugin/plugin.json
+skills/<slug>/SKILL.md
+```
+
+`plugin.json` holds `name`, `description`, `version`, `author` (`{"name": "..."}`),
+`homepage` and `license`. It can also sit at the root of the repository. A repository
+without one can still be imported: every `SKILL.md` in it is a skill, and the plugin is
+named after the repository.
+
+Each `SKILL.md` needs a `name` and a `description` in its frontmatter. `kinds` and
+`keywords` are optional. Without `kinds` a skill applies to every session kind. Without
+`keywords` an imported skill is matched on its name and description: each distinctive word
+of the name counts 1 (2 when it is the only one), and a pair of distinctive words that
+appears in both the description and the objective adds 2. Adding `keywords` gives better
+matches.
+
+### Importing
+
+Open Playbooks, then the Plugins tab, and choose Add plugin. Enter a public GitHub
+repository as `owner/repo`, `owner/repo@ref` or its `https://github.com` address, or upload
+a zip of the plugin folder. The preview shows every skill with its full text. Nothing is
+saved until you install.
+
+- An imported skill is text the agent follows as instructions, so read it first.
+- A new plugin starts off. Its skills are stored but not offered to the agent until you
+  turn the plugin on. Single skills can be turned off with their own switch.
+- A skill is skipped, with the reason, when it cannot be read, is larger than 64 KB, or has
+  the name or slash command of a playbook you already have. Nothing is overwritten.
+- Only `SKILL.md` files are imported. The preview counts the other files next to each one,
+  such as references and scripts.
+- An executor gets at most 8000 characters of playbook text, shared equally between its
+  playbooks, so the rest of a very long skill does not reach it. Up to two are picked
+  automatically. Playbooks you attach yourself come on top of those, and each one makes
+  every share smaller. Put what matters most at the top.
+- An archive can be up to 25 MB, 200 MB unpacked, with at most 10,000 files and 1000 skills.
+
+### Updating
+
+An install is pinned to the commit that was previewed, and nothing updates by itself.
+Update fetches the repository again and shows what changed before you apply it. When you
+apply it:
+
+- Changed skills get the new text and keep their on or off setting.
+- New skills are added. If the plugin is on, they start off.
+- Skills removed from the repository are removed.
+- A skill you edited keeps your text, and the update says so.
+- Skills you left out at install are listed but not added unless you select them.
+
+A plugin that came from a zip has no source to check. Remove it and upload the new zip.
+Removing a plugin removes its skills, including edited ones, and nothing else.
+
+### API
+
+Under `/api/v1/plugins`, for a signed-in user:
+
+- `POST /plugins/preview`: form field `source`, or a `file` with the zip.
+- `POST /plugins/install`: the same, plus the `commit` from the preview and `skills`, a JSON
+  list of names. Returns the plugin, what was installed and what was skipped.
+- `GET /plugins`, `GET /plugins/{id}`, `DELETE /plugins/{id}`.
+- `PATCH /plugins/{id}` with `{"enabled": true}` or `false`.
+- `POST /plugins/{id}/update` with `{"apply": false}` to see the changes, then
+  `{"apply": true, "commit": "..."}` to apply them. An optional `skills` list picks which new
+  or left out skills to add.
 
 ## How playbooks reach a run
 

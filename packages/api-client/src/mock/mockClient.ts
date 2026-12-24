@@ -24,6 +24,9 @@ import type {
   SessionKind,
   SessionSettingsValues,
   Settings,
+  PluginDetail,
+  PluginInput,
+  PluginPreview,
   Skill,
   SkillDetail,
   VpnKind,
@@ -303,8 +306,117 @@ function skillSummary(skill: SkillDetail): Skill {
   return summary;
 }
 
-function createSkillsMock(): ApiClient['skills'] {
-  const rows = new Map<string, { name: string; body: string | null; enabled: boolean }>();
+const MOCK_COMMIT = '0123456789abcdef0123456789abcdef01234567';
+
+const skillSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+function mockPluginSource(text: string): string {
+  const raw = text.trim();
+  const match =
+    /^([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(raw) ??
+    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
+  if (!match) throw new Error('422 Enter a GitHub repository as owner/repo');
+  const [, owner, repo = '', ref] = match;
+  return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
+}
+
+function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
+  const source = 'file' in input ? `zip:${input.file.name}` : mockPluginSource(input.source);
+  const skill = (name: string, description: string, text: string) => {
+    const body = `---\nname: ${name}\ndescription: ${description}\n---\n\n${text}\n`;
+    const taken = [...rows.values()].find((row) => skillSlug(row.name) === skillSlug(name));
+    const owner = taken?.pluginId ? 'another plugin' : 'a custom playbook';
+    return {
+      name, description, body, path: `skills/${name}/SKILL.md`, size: body.length,
+      valid: true, collides: !!taken, reason: taken ? `${owner} already has this name` : null, extraFiles: 0,
+    };
+  };
+  return {
+    name: 'redcell-skills',
+    description: 'Extra playbooks for web and network testing.',
+    version: '1.0.0',
+    author: 'martian56',
+    license: 'MIT',
+    homepage: '',
+    source,
+    commit: MOCK_COMMIT,
+    installedId: null,
+    skills: [
+      skill('graphql-testing', 'Check GraphQL endpoints for introspection and missing access checks.', 'Ask for the schema first, then test each query as another user.'),
+      skill('jwt-testing', 'Check how an application signs and verifies tokens.', 'Decode the token, then try an unsigned one.'),
+      {
+        ...skill('sql-injection-testing', 'Test parameters for SQL injection.', 'Compare true and false conditions.'),
+        collides: true, reason: 'a built-in playbook already has this name',
+      },
+    ],
+  };
+}
+
+type SkillRows = Map<string, { name: string; body: string | null; enabled: boolean; pluginId?: string }>;
+
+function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): ApiClient['plugins'] {
+  const find = (id: string): PluginDetail => {
+    const plugin = plugins.get(id);
+    if (!plugin) throw new Error(`404 plugin ${id} not found`);
+    const skills = plugin.skills
+      .filter((k) => rows.has(k.name))
+      .map((k) => ({ ...k, enabled: rows.get(k.name)?.enabled ?? true }));
+    return { ...structuredClone(plugin), skills, skillCount: skills.length };
+  };
+  return {
+    list: async () => { await delay(); return [...plugins.keys()].map(find); },
+    get: async (id) => { await delay(); return find(id); },
+    preview: async (input) => {
+      await delay();
+      const preview = mockPluginPreview(input, rows);
+      return { ...preview, installedId: [...plugins.values()].find((p) => p.name === preview.name)?.id ?? null };
+    },
+    install: async (input, commit, names) => {
+      await delay();
+      const { skills, installedId: _installedId, ...preview } = mockPluginPreview(input, rows);
+      if ([...plugins.values()].some((p) => p.name === preview.name)) throw new Error('409 plugin already installed');
+      const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
+      if (!chosen.length) throw new Error('422 none of the chosen skills can be installed');
+      const now = new Date().toISOString();
+      const id = `plg-${plugins.size + 1}`;
+      for (const k of chosen) rows.set(k.name, { name: k.name, body: k.body, enabled: true, pluginId: id });
+      plugins.set(id, {
+        ...preview, id, commit, enabled: false, updatable: !preview.source.startsWith('zip:'),
+        skillCount: chosen.length, installedAt: now, updatedAt: now,
+        skills: chosen.map((k) => ({ name: k.name, description: k.description, enabled: true, edited: false })),
+      });
+      return {
+        plugin: find(id),
+        installed: chosen.map((k) => k.name),
+        skipped: skills
+          .filter((k) => names.includes(k.name) && k.reason)
+          .map((k) => ({ name: k.name, reason: k.reason ?? '' })),
+      };
+    },
+    setEnabled: async (id, enabled) => {
+      await delay();
+      find(id);
+      plugins.get(id)!.enabled = enabled;
+      return find(id);
+    },
+    update: async (id, input) => {
+      await delay();
+      const plugin = find(id);
+      return {
+        applied: input.apply, currentCommit: plugin.commit, commit: plugin.commit, version: plugin.version,
+        added: [], available: [], changed: [], removed: [], kept: [], skipped: [], plugin,
+      };
+    },
+    remove: async (id) => {
+      await delay();
+      find(id);
+      for (const [key, row] of rows) if (row.pluginId === id) rows.delete(key);
+      plugins.delete(id);
+    },
+  };
+}
+
+function createSkillsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): ApiClient['skills'] {
   const builtinKeys = new Set(BUILTIN_SKILLS.map((s) => s.name.toLowerCase()));
 
   const effective = (): SkillDetail[] => {
@@ -318,7 +430,13 @@ function createSkillsMock(): ApiClient['skills'] {
         skill = current ? { ...current } : undefined;
       }
       if (!skill) continue;
-      byKey.set(key, { ...skill, enabled: row.enabled, customized: true });
+      const plugin = row.pluginId ? plugins.get(row.pluginId) : undefined;
+      byKey.set(key, {
+        ...skill,
+        enabled: row.enabled && (plugin?.enabled ?? true),
+        customized: true,
+        ...(plugin ? { source: 'plugin', pluginId: plugin.id, pluginName: plugin.name, pluginEnabled: plugin.enabled } : {}),
+      });
     }
     return [...byKey.values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   };
@@ -342,7 +460,7 @@ function createSkillsMock(): ApiClient['skills'] {
       await delay();
       const parsed = parseSkillDoc(name, body);
       const key = parsed.name.toLowerCase();
-      rows.set(key, { name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
+      rows.set(key, { ...rows.get(key), name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
       return find(parsed.name);
     },
     setEnabled: async (name, enabled) => {
@@ -363,6 +481,8 @@ function createSkillsMock(): ApiClient['skills'] {
 }
 
 export function createMockClient(): ApiClient {
+  const mockPlugins = new Map<string, PluginDetail>();
+  const mockSkillRows: SkillRows = new Map();
   const db = makeFixtures();
   let settings = structuredClone(DEFAULT_SETTINGS);
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
@@ -1719,7 +1839,8 @@ export function createMockClient(): ApiClient {
       deleteKnowledge: async () => { await delay(); },
       search: async () => { await delay(); return []; },
     },
-    skills: createSkillsMock(),
+    skills: createSkillsMock(mockPlugins, mockSkillRows),
+    plugins: createPluginsMock(mockPlugins, mockSkillRows),
   };
 }
 

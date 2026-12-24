@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 
 export function useSessions() {
   const api = useApi();
@@ -1166,9 +1166,92 @@ export function useSetSkillEnabled() {
 
 export function useRemoveSkill() {
   const api = useApi();
-  const invalidate = useInvalidateSkills();
+  const invalidate = useInvalidatePlugins();
   return useMutation({
     mutationFn: (name: string) => api.skills.remove(name),
+    onSuccess: invalidate,
+  });
+}
+
+export function usePlugins() {
+  const api = useApi();
+  return useQuery({ queryKey: ['plugins'], queryFn: () => api.plugins.list() });
+}
+
+const fileIds = new WeakMap<File, number>();
+let nextFileId = 1;
+
+function fileId(file: File): number {
+  const id = fileIds.get(file) ?? nextFileId++;
+  fileIds.set(file, id);
+  return id;
+}
+
+export function usePluginPreview(input: PluginInput | null) {
+  const api = useApi();
+  const key = !input ? null : 'file' in input ? fileId(input.file) : input.source;
+  return useQuery({
+    queryKey: ['plugin-preview', key],
+    queryFn: () => api.plugins.preview(input as PluginInput),
+    enabled: !!input,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+export function usePluginUpdateCheck(id: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['plugin-update', id],
+    queryFn: () => api.plugins.update(id as string, { apply: false }),
+    enabled: !!id,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+function useInvalidatePlugins() {
+  const qc = useQueryClient();
+  const invalidateSkills = useInvalidateSkills();
+  return () => Promise.all([qc.invalidateQueries({ queryKey: ['plugins'] }), invalidateSkills()]);
+}
+
+export function useInstallPlugin() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: ({ input, commit, skills }: { input: PluginInput; commit: string; skills: string[] }) =>
+      api.plugins.install(input, commit, skills),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSetPluginEnabled() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.plugins.setEnabled(id, enabled),
+    onSuccess: invalidate,
+  });
+}
+
+export function useApplyPluginUpdate() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: ({ id, commit, skills }: { id: string; commit: string; skills: string[] }) =>
+      api.plugins.update(id, { apply: true, commit, skills }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemovePlugin() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: (id: string) => api.plugins.remove(id),
     onSuccess: invalidate,
   });
 }

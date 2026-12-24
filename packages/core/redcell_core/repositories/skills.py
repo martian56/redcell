@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import SkillRecord
+from ..models import Plugin, SkillRecord
 from ..skills import Skill, resolve_skills
 from . import ids
 
@@ -63,7 +63,8 @@ async def delete_row(s: AsyncSession, name: str) -> bool:
 
 async def effective(s: AsyncSession, *, include_disabled: bool = False) -> list[Skill]:
     """File-based playbooks overlaid with the stored rows, read fresh from the database."""
-    return resolve_skills(await list_rows(s), include_disabled=include_disabled)
+    plugins = {p.id: p for p in (await s.execute(select(Plugin))).scalars()}
+    return resolve_skills(await list_rows(s), plugins=plugins, include_disabled=include_disabled)
 
 
 async def find(s: AsyncSession, name: str) -> Skill | None:

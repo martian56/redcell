@@ -15,3 +15,5 @@ class SkillRecord(Base):
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[str] = mapped_column(String)
     updated_at: Mapped[str] = mapped_column(String)
+    plugin_id: Mapped[str | None] = mapped_column(String, nullable=True, index=True)
+    source_hash: Mapped[str | None] = mapped_column(String, nullable=True)
