@@ -287,6 +287,16 @@ describe('plugins on the playbooks page', () => {
       await waitFor(() => expect(url().toString()).toBe('tab=plugins'));
     });
 
+    it('closes only the open list with Escape, then the dialog', async () => {
+      renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket');
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose a plugin' }));
+      fireEvent.keyDown(screen.getByPlaceholderText('Search plugins'), { key: 'Escape' });
+      expect(screen.queryByPlaceholderText('Search plugins')).toBeNull();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
     it('opens the chosen plugin again after a refresh and goes back to the list', async () => {
       renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket&pick=web-kit');
       expect(await screen.findByRole('button', { name: 'Install 2 playbooks' })).toBeInTheDocument();

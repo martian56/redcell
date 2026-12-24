@@ -195,7 +195,7 @@ function PluginPicker({ data, onPick, onFollow }: {
         </div>
       ) : null}
       {!data.entry && elsewhere.length ? (
-        <Section title="Kept in other repositories">
+        <Section title="Other plugins">
           <div className="overflow-y-auto" style={{ maxHeight: '40vh' }}>
             {elsewhere.map((e) => (
               <div
