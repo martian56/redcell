@@ -15,7 +15,7 @@ from .registry import builtin_names, load_skills
 logger = get_logger("skills.overlay")
 
 SESSION_KINDS = ("general", "network", "osint", "code", "mobile")
-MAX_SKILL_BYTES = 64 * 1024
+MAX_SKILL_BYTES = 1024 * 1024
 SKILL_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._()+-]{0,78}[A-Za-z0-9.)+])?$")
 
 
@@ -53,7 +53,7 @@ def validate_custom_skill(name: str, text: str) -> Skill:
             "starting with a letter or digit"
         )
     if len(text.encode("utf-8")) > MAX_SKILL_BYTES:
-        raise SkillError(f"playbook is larger than {MAX_SKILL_BYTES // 1024} KB")
+        raise SkillError(f"playbook is larger than {MAX_SKILL_BYTES // (1024 * 1024)} MB")
     skill = parse_skill_text(normalize_text(text), default_name=name)
     if skill.name.lower() != name.lower():
         raise SkillError(f"name in the frontmatter ({skill.name!r}) does not match {name!r}")

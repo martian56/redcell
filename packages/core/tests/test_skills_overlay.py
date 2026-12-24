@@ -176,7 +176,7 @@ def test_validate_rejections(text, message):
 
 def test_validate_rejects_oversize_body():
     big = _doc("Widget audit", body="x" * (MAX_SKILL_BYTES + 1))
-    with pytest.raises(SkillError, match="larger than 64 KB"):
+    with pytest.raises(SkillError, match="larger than 1 MB"):
         validate_custom_skill("Widget audit", big)
 
 
