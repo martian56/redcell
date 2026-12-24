@@ -1,0 +1,326 @@
+"""Plugins API: preview, install, switch, update and remove. GitHub is never called."""
+
+import asyncio
+import io
+import json
+import zipfile
+from urllib.parse import quote
+
+import httpx
+import pytest
+from app import plugin_source
+from app.main import app
+from app.plugin_source import SourceError, parse_source
+from fastapi.testclient import TestClient
+from redcell_core import seed
+from redcell_core.db import engine, session_scope
+from redcell_core.models import Plugin, SkillRecord
+from redcell_core.repositories import skills as skills_repo
+from redcell_core.skills import clear_cache
+from sqlalchemy import delete
+
+BASE = "/api/v1/plugins"
+SOURCE = "acme/lab-skills"
+C1 = "a" * 40
+C2 = "b" * 40
+
+
+async def _boot():
+    await seed.bootstrap()
+    async with session_scope() as s:
+        await s.execute(delete(SkillRecord))
+        await s.execute(delete(Plugin))
+    await engine.dispose()
+    clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def _clean():
+    asyncio.run(_boot())
+    yield
+    asyncio.run(_boot())
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as c:
+        assert c.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"}).status_code == 200
+        yield c
+
+
+def _skill(name: str, body: str = "Do the thing.") -> str:
+    return f"---\nname: {name}\ndescription: About {name}.\n---\n\n{body}\n"
+
+
+def _zip(skills: dict[str, str], version: str = "1.0.0", name: str = "lab-skills") -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("top/.redcell-plugin/plugin.json", json.dumps({"name": name, "version": version}))
+        for slug, text in skills.items():
+            z.writestr(f"top/skills/{slug}/SKILL.md", text)
+            z.writestr(f"top/skills/{slug}/notes.txt", "x")
+    return out.getvalue()
+
+
+V1 = {"graphql": _skill("graphql-notes"), "jwt": _skill("jwt-notes"), "old": _skill("old-notes"),
+      "sqli": _skill("sql-injection-testing"), "bad": "no frontmatter"}
+V2 = {"graphql": _skill("graphql-notes", "New text."), "jwt": _skill("jwt-notes", "New jwt."),
+      "saml": _skill("saml-notes"), "sqli": _skill("sql-injection-testing"), "bad": "no frontmatter"}
+
+
+@pytest.fixture
+def github(monkeypatch):
+    state = {"head": C1, "commits": {C1: _zip(V1), C2: _zip(V2, "2.0.0")}, "downloads": []}
+
+    async def resolve(source):
+        return state["head"]
+
+    async def download(source, commit):
+        state["downloads"].append((str(source), commit))
+        return state["commits"][commit]
+
+    monkeypatch.setattr(plugin_source, "resolve_commit", resolve)
+    monkeypatch.setattr(plugin_source, "download", download)
+    return state
+
+
+def _install(c, names=("graphql-notes", "jwt-notes", "old-notes")):
+    r = c.post(f"{BASE}/install", data={"source": SOURCE, "commit": C1, "skills": json.dumps(list(names))})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+async def _offered():
+    async with session_scope() as s:
+        names = {k.name for k in await skills_repo.effective(s)}
+    await engine.dispose()
+    return names
+
+
+async def _count(model):
+    from sqlalchemy import func, select
+    async with session_scope() as s:
+        n = await s.scalar(select(func.count()).select_from(model))
+    await engine.dispose()
+    return n
+
+
+def test_plugins_require_auth():
+    with TestClient(app) as c:
+        assert c.get(BASE).status_code == 401
+        assert c.post(f"{BASE}/preview", data={"source": SOURCE}).status_code == 401
+        assert c.post(f"{BASE}/install", data={"source": SOURCE, "commit": C1, "skills": "[]"}).status_code == 401
+        assert c.get(f"{BASE}/x").status_code == 401
+        assert c.patch(f"{BASE}/x", json={"enabled": True}).status_code == 401
+        assert c.delete(f"{BASE}/x").status_code == 401
+        assert c.post(f"{BASE}/x/update", json={}).status_code == 401
+
+
+def test_preview_saves_nothing_and_shows_everything(client, github):
+    r = client.post(f"{BASE}/preview", data={"source": f"https://github.com/{SOURCE}"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert (out["name"], out["version"], out["source"], out["commit"]) == ("lab-skills", "1.0.0", SOURCE, C1)
+    assert out["installedId"] is None
+    rows = {k["name"]: k for k in out["skills"]}
+    ok = rows["graphql-notes"]
+    assert ok["valid"] and not ok["collides"] and ok["reason"] is None and ok["extraFiles"] == 1
+    assert "Do the thing." in ok["body"]
+    assert rows["sql-injection-testing"]["collides"] and "built-in" in rows["sql-injection-testing"]["reason"]
+    assert rows["bad"]["valid"] is False and "frontmatter" in rows["bad"]["reason"]
+    assert client.get(BASE).json() == []
+    assert asyncio.run(_count(SkillRecord)) == 0
+
+
+def test_install_starts_off_and_the_switch_offers_the_skills(client, github):
+    custom = client.put("/api/v1/skills/jwt-notes", json={"body": _skill("jwt-notes", "Mine.")})
+    assert custom.status_code == 200
+    out = _install(client, ["graphql-notes", "jwt-notes", "sql-injection-testing", "bad", "nope"])
+    assert out["installed"] == ["graphql-notes"]
+    reasons = {k["name"]: k["reason"] for k in out["skipped"]}
+    assert set(reasons) == {"jwt-notes", "sql-injection-testing", "bad", "nope"}
+    assert "custom" in reasons["jwt-notes"] and "not in the plugin" in reasons["nope"]
+    assert github["downloads"][-1] == (SOURCE, C1)
+    plugin = out["plugin"]
+    assert plugin["enabled"] is False and plugin["skillCount"] == 1 and plugin["updatable"] is True
+    assert "Mine." in client.get("/api/v1/skills/jwt-notes").json()["body"]
+    assert "graphql-notes" not in asyncio.run(_offered())
+
+    row = next(k for k in client.get("/api/v1/skills").json() if k["name"] == "graphql-notes")
+    assert (row["source"], row["pluginName"], row["pluginEnabled"], row["enabled"]) == (
+        "plugin", "lab-skills", False, False)
+    r = client.patch("/api/v1/skills/graphql-notes", json={"enabled": True})
+    assert r.status_code == 409 and "lab-skills" in r.json()["detail"]
+
+    assert client.patch(f"{BASE}/{plugin['id']}", json={"enabled": True}).json()["enabled"] is True
+    assert "graphql-notes" in asyncio.run(_offered())
+    assert client.patch("/api/v1/skills/graphql-notes", json={"enabled": False}).status_code == 200
+    assert "graphql-notes" not in asyncio.run(_offered())
+    assert client.get(f"{BASE}/{plugin['id']}").json()["skills"][0]["enabled"] is False
+
+
+def test_install_refuses_duplicates_and_empty_choices(client, github):
+    url = f"{BASE}/install"
+    assert client.post(url, data={"source": SOURCE, "commit": C1, "skills": "[]"}).status_code == 422
+    assert client.post(url, data={"source": SOURCE, "commit": C1, "skills": "oops"}).status_code == 422
+    r = client.post(url, data={"source": SOURCE, "commit": C1, "skills": '["bad"]'})
+    assert r.status_code == 422 and "None of the chosen skills" in r.json()["detail"]
+    assert client.get(BASE).json() == []
+    _install(client)
+    again = client.post(url, data={"source": SOURCE, "commit": C1, "skills": '["jwt-notes"]'})
+    assert again.status_code == 409
+
+
+def test_remove_deletes_only_the_plugin_skills(client, github):
+    client.put("/api/v1/skills/house-notes", json={"body": _skill("house-notes")})
+    plugin = _install(client)["plugin"]
+    assert client.delete(f"{BASE}/{plugin['id']}").status_code == 204
+    names = {k["name"] for k in client.get("/api/v1/skills").json()}
+    assert "house-notes" in names and "graphql-notes" not in names
+    assert client.get(f"{BASE}/{plugin['id']}").status_code == 404
+    assert client.delete(f"{BASE}/{plugin['id']}").status_code == 404
+
+
+def test_update_shows_then_applies(client, github):
+    plugin = _install(client)["plugin"]
+    url = f"{BASE}/{plugin['id']}"
+    client.patch(url, json={"enabled": True})
+    client.patch("/api/v1/skills/graphql-notes", json={"enabled": False})
+    github["head"] = C2
+
+    plan = client.post(f"{url}/update", json={"apply": False}).json()
+    assert (plan["applied"], plan["currentCommit"], plan["commit"], plan["version"]) == (False, C1, C2, "2.0.0")
+    assert [k["name"] for k in plan["added"]] == ["saml-notes"]
+    assert {k["name"] for k in plan["changed"]} == {"graphql-notes", "jwt-notes"}
+    change = next(k for k in plan["changed"] if k["name"] == "graphql-notes")
+    assert "New text." in change["body"] and "Do the thing." in change["currentBody"]
+    assert change["enabled"] is False
+    assert plan["removed"] == ["old-notes"]
+    assert client.get(url).json()["commit"] == C1
+    assert "Do the thing." in client.get("/api/v1/skills/graphql-notes").json()["body"]
+
+    assert client.post(f"{url}/update", json={"apply": True}).status_code == 422
+    done = client.post(f"{url}/update", json={"apply": True, "commit": C2})
+    assert done.status_code == 200, done.text
+    after = done.json()["plugin"]
+    assert (after["commit"], after["version"], after["enabled"]) == (C2, "2.0.0", True)
+    flags = {k["name"]: k["enabled"] for k in after["skills"]}
+    assert flags == {"graphql-notes": False, "jwt-notes": True, "saml-notes": False}
+    assert "New text." in client.get("/api/v1/skills/graphql-notes").json()["body"]
+    again = client.post(f"{url}/update", json={"apply": False}).json()
+    assert not (again["added"] or again["changed"] or again["removed"] or again["kept"])
+
+
+def test_update_keeps_edited_skills_and_says_so(client, github):
+    plugin = _install(client)["plugin"]
+    for name in ("jwt-notes", "old-notes"):
+        assert client.put(f"/api/v1/skills/{quote(name)}", json={"body": _skill(name, "Edited.")}).status_code == 200
+    detail = client.get(f"{BASE}/{plugin['id']}").json()
+    assert {k["name"] for k in detail["skills"] if k["edited"]} == {"jwt-notes", "old-notes"}
+    out = client.post(f"{BASE}/{plugin['id']}/update", json={"apply": True, "commit": C2}).json()
+    assert {k["name"] for k in out["kept"]} == {"jwt-notes", "old-notes"}
+    assert out["removed"] == []
+    for name in ("jwt-notes", "old-notes"):
+        assert "Edited." in client.get(f"/api/v1/skills/{name}").json()["body"]
+
+
+def test_skills_left_out_at_install_are_offered_but_not_added_by_an_update(client, github):
+    plugin = _install(client, ["graphql-notes"])["plugin"]
+    url = f"{BASE}/{plugin['id']}/update"
+    plan = client.post(url, json={"apply": False}).json()
+    assert plan["added"] == []
+    assert {"jwt-notes", "old-notes"} <= {k["name"] for k in plan["available"]}
+    out = client.post(url, json={"apply": True, "commit": C1}).json()
+    assert [k["name"] for k in out["plugin"]["skills"]] == ["graphql-notes"]
+    out = client.post(url, json={"apply": True, "commit": C1, "skills": ["jwt-notes", "bad"]}).json()
+    assert [k["name"] for k in out["plugin"]["skills"]] == ["graphql-notes", "jwt-notes"]
+    assert [k["name"] for k in out["skipped"]] == ["bad"]
+
+
+def test_zip_upload_preview_and_install(client):
+    data = _zip(V1, name="offline")
+    file = {"file": ("offline.zip", data, "application/zip")}
+    out = client.post(f"{BASE}/preview", files=file).json()
+    assert (out["name"], out["source"]) == ("offline", "zip:offline.zip")
+    assert out["commit"].startswith("sha256:")
+    form = {"commit": out["commit"], "skills": '["graphql-notes"]'}
+    other = {"file": ("offline.zip", _zip(V2), "application/zip")}
+    assert client.post(f"{BASE}/install", data=form, files=other).status_code == 409
+    r = client.post(f"{BASE}/install", data=form, files=file)
+    assert r.status_code == 200, r.text
+    plugin = r.json()["plugin"]
+    assert plugin["updatable"] is False
+    assert client.post(f"{BASE}/{plugin['id']}/update", json={"apply": False}).status_code == 409
+
+
+def test_bad_uploads_and_sources(client, github):
+    r = client.post(f"{BASE}/preview", files={"file": ("x.zip", b"nope", "application/zip")})
+    assert r.status_code == 422 and "zip archive" in r.json()["detail"]
+    assert client.post(f"{BASE}/preview").status_code == 422
+    r = client.post(f"{BASE}/preview", data={"source": "http://169.254.169.254/latest"})
+    assert r.status_code == 422
+    assert github["downloads"] == []
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("acme/lab", ("acme", "lab", None)),
+    (" acme/lab@v1.2 ", ("acme", "lab", "v1.2")),
+    ("https://github.com/acme/lab", ("acme", "lab", None)),
+    ("https://github.com/acme/lab.git", ("acme", "lab", None)),
+    ("https://github.com/acme/lab/tree/feature/x/", ("acme", "lab", "feature/x")),
+])
+def test_parse_source(text, expected):
+    s = parse_source(text)
+    assert (s.owner, s.repo, s.ref) == expected
+
+
+@pytest.mark.parametrize("text", [
+    "", "acme", "acme/..", "acme/lab/extra", "acme/lab@../../x", "acme/lab@-x", "acme/lab@a b", "acme/lab@",
+    "http://github.com/acme/lab", "https://github.com.evil.test/acme/lab", "https://evil.test/acme/lab",
+    "https://github.com@evil.test/acme/lab", "https://github.com/acme/lab?x=1", "acme/lab\n@x", "acme/lab@x#y",
+    "https://github.com/acme/lab/tree/a//b", "acme/.git",
+])
+def test_parse_source_refuses(text):
+    with pytest.raises(SourceError):
+        parse_source(text)
+
+
+def _transport(monkeypatch, handler):
+    seen = []
+
+    def handle(request):
+        seen.append(request.url)
+        return handler(request)
+
+    monkeypatch.setattr(plugin_source, "_client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(handle), follow_redirects=False))
+    return seen
+
+
+def test_fetch_uses_fixed_hosts(monkeypatch):
+    seen = _transport(monkeypatch, lambda r: httpx.Response(200, stream=httpx.ByteStream(C1.encode())))
+    source = parse_source("acme/lab@feature/x")
+    assert asyncio.run(plugin_source.resolve_commit(source)) == C1
+    asyncio.run(plugin_source.download(source, C1))
+    assert [u.host for u in seen] == ["api.github.com", "codeload.github.com"]
+    assert seen[0].raw_path == b"/repos/acme/lab/commits/feature%2Fx"
+    assert seen[1].path == f"/acme/lab/zip/{C1}"
+    with pytest.raises(SourceError):
+        asyncio.run(plugin_source.download(source, "main"))
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize(("response", "status"), [
+    (httpx.Response(302, headers={"location": "http://169.254.169.254/"}), 422),
+    (httpx.Response(404), 404),
+    (httpx.Response(500), 502),
+    (httpx.Response(429), 503),
+    (httpx.Response(200, stream=httpx.ByteStream(b"not a commit")), 502),
+    (httpx.Response(200, stream=httpx.ByteStream(b"x" * (70 * 1024))), 413),
+])
+def test_fetch_errors(monkeypatch, response, status):
+    seen = _transport(monkeypatch, lambda r: response)
+    with pytest.raises(SourceError) as err:
+        asyncio.run(plugin_source.resolve_commit(parse_source("acme/lab")))
+    assert err.value.status == status
+    assert len(seen) == 1

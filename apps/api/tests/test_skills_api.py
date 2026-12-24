@@ -66,7 +66,8 @@ def test_list_and_detail_builtin():
         assert len(rows) >= 10
         row = _by_name(rows)[SQLI]
         assert set(row) == {"name", "description", "kinds", "keywords", "source", "enabled",
-                            "overridesBuiltin", "customized"}
+                            "overridesBuiltin", "customized", "pluginId", "pluginName",
+                            "pluginEnabled"}
         assert row["source"] == "builtin"
         assert row["enabled"] is True
         assert row["overridesBuiltin"] is False
