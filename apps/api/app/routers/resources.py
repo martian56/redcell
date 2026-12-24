@@ -798,9 +798,10 @@ async def run_plan(rid: str, s: AsyncSession = Depends(db)) -> list[PlanTask]:
 
 @router.get("/runs/{rid}/decisions", response_model=list[Decision])
 async def run_decisions(rid: str, s: AsyncSession = Depends(db),
-                        p: ListParams = Depends(list_params)) -> list[Decision]:
+                        p: ListParams = Depends(list_params), agent: str | None = Query(None),
+                        newest: bool = Query(False)) -> list[Decision]:
     await _get_run(s, rid)
-    rows = await decisions_repo.list_for_run(s, rid, limit=p.limit, offset=p.offset)
+    rows = await decisions_repo.list_for_run(s, rid, agent=agent, newest=newest, limit=p.limit, offset=p.offset)
     return [Decision.model_validate(d) for d in rows]
 
 

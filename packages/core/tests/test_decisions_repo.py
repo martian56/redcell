@@ -64,3 +64,11 @@ async def test_list_for_run_is_ordered_oldest_first(session):
     assert [r.seq for r in rows] == sorted(r.seq for r in rows)
     page = await decisions_repo.list_for_run(session, rid, limit=1, offset=1)
     assert [r.tool for r in page] == ["delegate"]
+
+
+async def test_list_for_one_agent_newest_first(session):
+    rid = _run_id()
+    for agent, tool in (("recon", "nmap_scan"), ("web", "run_command"), ("recon", "report")):
+        await decisions_repo.open(session, run_id=rid, session_id="ses-dec", agent=agent, tool=tool, args="{}")
+    rows = await decisions_repo.list_for_run(session, rid, agent="recon", newest=True)
+    assert [r.tool for r in rows] == ["report", "nmap_scan"]

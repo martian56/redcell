@@ -15,7 +15,7 @@ _current_decision: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "redcell_current_decision", default=None)
 
 _DECISION_ARGS_MAX = 2000
-_DECISION_SUMMARY_MAX = 500
+_DECISION_SUMMARY_MAX = 4000
 _UNTRUSTED_FRAME_RE = re.compile(r"^\[REDCELL:/?UNTRUSTED [^\]]*\]$")
 _TRUNCATED_ERROR_RE = re.compile(r'^\{\s*"error"\s*:\s*"(?P<msg>[^"]*)')
 _BLOCK_PREFIXES = ("blocked", "command targets out-of-scope host")
