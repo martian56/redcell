@@ -10,7 +10,10 @@ from redcell_core.logs import get_logger
 
 logger = get_logger("skills.loader")
 
-_FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", re.DOTALL)
+_FRONTMATTER = re.compile(r"^\ufeff?---[ \t]*\n(.*?)\n---[ \t]*(?:\n(.*))?$", re.DOTALL)
+_BLOCK_SCALAR = re.compile(r"^[|>][0-9+-]{0,2}(?:\s+#.*)?$")
+_DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
+_SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'$")
 _LIST_KEYS = ("kinds", "keywords", "tools")
 
 
@@ -32,38 +35,72 @@ class Skill:
     enabled: bool = True
     overrides_builtin: bool = False
     customized: bool = False
+    plugin_id: str | None = None
+    plugin_name: str | None = None
+    plugin_enabled: bool = True
 
 
 class SkillError(ValueError):
     """A playbook document that cannot be parsed."""
 
 
+def _unquote(raw: str) -> str:
+    text = raw.strip()
+    double = _DOUBLE_QUOTED.match(text)
+    if double:
+        return re.sub(r"\\(.)", lambda m: " " if m.group(1) in "nrt" else m.group(1), double.group(1))
+    single = _SINGLE_QUOTED.match(text)
+    if single:
+        return single.group(1).replace("''", "'")
+    return text
+
+
 def _split_list(raw: str) -> list[str]:
     text = raw.strip()
     if text.startswith("[") and text.endswith("]"):
         text = text[1:-1]
-    return [item.strip() for item in text.split(",") if item.strip()]
+    return [item for item in (_unquote(part) for part in text.split(",")) if item]
 
 
 def _flag(raw: object) -> bool:
     return str(raw or "").strip().lower() in ("true", "yes", "1", "on")
 
 
+def _list_value(value: str, block: list[str]) -> list[str]:
+    items = [line for line in block if not line.startswith("#")]
+    if not value and items and all(line == "-" or line.startswith("- ") for line in items):
+        return [item for item in (_unquote(line[1:]) for line in items) if item]
+    return _split_list(" ".join([value, *items]))
+
+
+def _text_value(value: str, block: list[str]) -> str:
+    if _BLOCK_SCALAR.match(value):
+        return " ".join(" ".join(block).split())
+    return _unquote(" ".join(part for part in [value, *block] if part))
+
+
 def _parse_frontmatter(block: str) -> dict[str, object]:
-    fields: dict[str, object] = {}
+    """Top-level keys only; indented lines and list items belong to the key above them."""
+    entries: list[tuple[str, str, list[str]]] = []
     for line in block.splitlines():
-        line = line.rstrip()
-        if not line.strip() or line.lstrip().startswith("#"):
+        text = line.strip()
+        if not text:
             continue
-        if ":" not in line:
+        if line[0] in " \t" or text == "-" or text.startswith("- "):
+            if entries:
+                entries[-1][2].append(text)
             continue
-        key, _, value = line.partition(":")
-        key = key.strip().lower()
-        value = value.strip()
+        if text.startswith("#") or ":" not in text:
+            continue
+        key, _, value = text.partition(":")
+        entries.append((key.strip().lower(), value.strip(), []))
+
+    fields: dict[str, object] = {}
+    for key, value, lines in entries:
         if key in _LIST_KEYS:
-            fields[key] = [v.lower() for v in _split_list(value)]
+            fields[key] = [v.lower() for v in _list_value(value, lines)]
         else:
-            fields[key] = value
+            fields[key] = _text_value(value, lines)
     return fields
 
 
@@ -74,7 +111,7 @@ def parse_skill_text(text: str, *, default_name: str | None = None) -> Skill:
         raise SkillError("playbook must start with a frontmatter block between --- lines")
 
     fields = _parse_frontmatter(match.group(1))
-    body = match.group(2).strip()
+    body = (match.group(2) or "").strip()
 
     name = str(fields.get("name", "")).strip() or (default_name or "").strip()
     description = str(fields.get("description", "")).strip()
