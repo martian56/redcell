@@ -202,7 +202,7 @@ def _host_labels(host: str) -> list[str]:
 
 def _fold(text: str) -> tuple[str, list[int]]:
     """The text for comparing without case, and for each of its characters the place it came from."""
-    folded = [(c, i) for i, char in enumerate(text) for c in char.casefold() if c != "\u0307"]
+    folded = [("i" if c == "\u0131" else c, i) for i, char in enumerate(text) for c in char.casefold() if c != "\u0307"]
     return "".join(c for c, _ in folded), [i for _, i in folded]
 
 

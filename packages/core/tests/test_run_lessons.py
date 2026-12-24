@@ -235,3 +235,11 @@ def test_an_answer_is_read_from_a_tool_call_or_json():
 ])
 def test_an_unreadable_answer_gives_none(msg):
     assert parse_lessons(msg) is None
+
+
+def test_a_name_with_a_dotless_i_is_found_in_capitals():
+    guard = LeakGuard(names=["I\u015f\u0131k"])
+    for spelling in ("I\u015f\u0131k", "I\u015eIK", "i\u015fik"):
+        text = f"The portal of {spelling} trusts the host header."
+        assert guard.leak(text) is not None
+        assert spelling not in guard.mask(text)
