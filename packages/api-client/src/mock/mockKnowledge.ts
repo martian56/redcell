@@ -38,7 +38,7 @@ export function mockKnowledge(): KnowledgeEntry[] {
 
 export function knowledgeEvents(entries: KnowledgeEntry[], runs: Run[]): EventMsg[] {
   return runs
-    .filter((r) => r.kind !== 'planning' && r.status === 'running')
+    .filter((r) => r.kind !== 'planning' && r.status !== 'queued')
     .flatMap((r) => {
       const used = entries.slice(0, 3).map((e) => ({
         id: e.id, text: e.content.slice(0, 200), category: e.category, source: e.source ?? null,

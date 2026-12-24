@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 from redcell_core.engine.run import lessons as mod
@@ -84,6 +86,113 @@ def test_captured_prose_blocks_its_own_text_but_not_every_word_in_it():
     assert guard.leak("A config file with weak settings exposed the database.") is None
 
 
+CREDENTIAL_DUMP = "\n".join([
+    "Credentials found on the file share of the intranet, valid for the mail system as well",
+    "alice:meadowlark",
+    "Username: carol  Password: Buttercup",
+    "The password for the account of marigold is foxglove and it was reused.",
+    "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin",
+    "games:x:5:60:games:/usr/games:/usr/sbin/nologin",
+    "heather:x:1002:1002:Heather Thorne:/home/heather:/bin/bash",
+    "define('DB_PASSWORD', 'snapdragon');",
+    "-----BEGIN PRIVATE KEY-----",
+])
+
+
+@pytest.mark.parametrize("word", [
+    "alice", "meadowlark", "carol", "buttercup", "foxglove", "heather", "thorne", "snapdragon"])
+def test_each_name_and_password_in_a_long_credential_dump_is_private(word):
+    guard = LeakGuard(secrets=[CREDENTIAL_DUMP])
+    assert len(CREDENTIAL_DUMP) > 300
+    text = f"Logging in with {word}. That opened the admin page of the application."
+    assert check_lesson({"text": text, "category": "technique"}, guard) == (None, "it contains captured data")
+    assert clean_tags([word, "wordpress"], guard) == ["wordpress"]
+    assert word not in guard.mask(f'{{"command": "login\\n{word}:x"}}')
+
+
+@pytest.mark.parametrize("text", [
+    "Credentials found on a file share were valid for the mail system, so try them against every login.",
+    "Reading /etc/passwd shows which accounts have bash as their shell and a folder under /home.",
+    "Private keys often begin with a header line, so search the backup files and the web config for it.",
+    "The games and daemon accounts on Linux have no login shell and are not worth a brute force run.",
+])
+def test_a_long_credential_dump_does_not_block_ordinary_words(text):
+    assert LeakGuard(secrets=[CREDENTIAL_DUMP]).leak(text) is None
+
+
+def test_a_long_credential_word_only_counts_as_a_whole_word():
+    guard = LeakGuard(secrets=["alice:redirect\n" + "filler " * 60])
+    text = "Open redirection can bypass URL allowlists when validation happens before parsing."
+    assert guard.leak(text) is None and guard.mask(text) == text
+    for used in ("redirect", "Redirect.", "redirect-admin", "/redirect/"):
+        assert guard.leak(f"The word {used} was private") == "captured data"
+        assert "redirect" not in guard.mask(f"The word {used} was private").lower()
+    assert guard.mask('{"command": "login\\nredirect"}') == '{"command": "login\\n[hidden]"}'
+
+
+@pytest.mark.parametrize("known", [
+    {"captured": ["{}\n" + "filler " * 60]}, {"secrets": ["{}"]}, {"names": ["{}"]}])
+@pytest.mark.parametrize("name, written", [
+    ("\u0130brahim", "\u0130brahim"), ("\u0130brahim", "\u0130BRAHIM"), ("\u0130brahim", "ibrahim"),
+    ("Stra\u00dfer", "STRASSER"), ("Strasser", "Stra\u00dfer"), ("\u039d\u03b9\u03ba\u03cc\u03bb\u03b1\u03bf\u03c2", "\u039d\u0399\u039a\u038c\u039b\u0391\u039f\u03a3")])
+def test_names_in_every_script_are_found_whatever_their_case(known, name, written):
+    guard = LeakGuard(**{key: [values[0].replace("{}", name)] for key, values in known.items()})
+    text = f"\u0130\u00df The account of {written} was open."
+    assert guard.leak(text) in ("captured data", "a detail of this engagement")
+    assert guard.mask(text) == "\u0130\u00df The account of [hidden] was open."
+    assert guard.leak(f"The account of x{written}x was open.") is None
+
+
+LONG_NAME = "\u738b\u5c0f\u660e\u5148\u751f"
+
+
+@pytest.mark.parametrize("kind, name", [("names", LONG_NAME[:3]), ("names", LONG_NAME), ("secrets", LONG_NAME),
+                                        ("secrets", LONG_NAME * 2)])
+def test_names_are_found_in_scripts_that_put_no_space_between_words(kind, name):
+    known = {kind: [f"account:{name}\n" + "filler " * 60 if kind == "secrets" else name]}
+    text = f"\u7528\u6237{name}\u53ef\u4ee5\u767b\u5f55"
+    assert LeakGuard(**known).leak(text) is not None
+    assert LeakGuard(**known).mask(text) == "\u7528\u6237[hidden]\u53ef\u4ee5\u767b\u5f55"
+
+
+def test_a_captured_line_of_only_combining_marks_matches_nothing():
+    guard = LeakGuard(captured=["\u0307" * 8 + "\n" + "\u0307 " * 8 + "\n" + "filler " * 60])
+    text = "Open redirection can bypass URL allowlists."
+    assert guard.leak(text) is None and guard.mask(text) == text and guard.mask("") == ""
+
+
+def test_joined_pairs_in_a_sentence_are_private():
+    line = "The login that works on the file share is ;;alice:meadowlark, and also carol=buttercup;foxglove for now"
+    assert mod._credential_words(line) >= {"alice", "meadowlark", "carol", "buttercup", "foxglove"}
+
+
+@pytest.mark.parametrize("filler", ["'x' * 400_000", "' ' * 400_000"])
+def test_a_huge_value_does_not_hold_up_the_guard(filler):
+    code = ("from redcell_core.engine.run.lessons import LeakGuard\n"
+            f"LeakGuard(secrets=['the note that is on the share of the ' + {filler} + ' team'])")
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
+
+
+@pytest.mark.parametrize("captured, text, private", [
+    (["api_key\n" + "filler " * 60], 'config api_key="meadowlarkvalue" was set', "meadowlarkvalue"),
+    (["alpha bravo charlie\nbravo charlie delta\n" + "filler " * 60], "saw alpha bravo charlie delta here", "delta"),
+    (["shop.acme.test serves tulips\n" + "filler " * 60], "saw shop.acme.test serves tulips here", "tulips"),
+])
+def test_values_that_overlap_are_all_masked(captured, text, private):
+    masked = LeakGuard(hosts=["shop.acme.test"], captured=captured).mask(text)
+    assert private not in masked and masked.count("[hidden]") == 1
+    assert masked.startswith(text.split()[0]) and masked.endswith(text.split()[-1])
+
+
+def test_lines_of_a_long_captured_file_are_masked():
+    line = "Internal project codename is Meadowlark"
+    captured = "\n".join([line, "tulips", *(f"Filler sentence number {i} of the file." for i in range(12))])
+    guard = LeakGuard(captured=[captured], names=["codename"])
+    masked = guard.mask(f"report -> read {line}, then more\ncat notes: internal  project codename\nis meadowlark\nTulips.")
+    assert "eadowlark" not in masked and "ulips" not in masked
+    assert "then more" in masked and "report -> read" in masked
+
+
 def test_unusable_items_are_refused():
     assert check_lesson("text", GUARD)[0] is None
     assert check_lesson({"text": 5}, GUARD)[0] is None
@@ -126,3 +235,11 @@ def test_an_answer_is_read_from_a_tool_call_or_json():
 ])
 def test_an_unreadable_answer_gives_none(msg):
     assert parse_lessons(msg) is None
+
+
+def test_a_name_with_a_dotless_i_is_found_in_capitals():
+    guard = LeakGuard(names=["I\u015f\u0131k"])
+    for spelling in ("I\u015f\u0131k", "I\u015eIK", "i\u015fik"):
+        text = f"The portal of {spelling} trusts the host header."
+        assert guard.leak(text) is not None
+        assert spelling not in guard.mask(text)

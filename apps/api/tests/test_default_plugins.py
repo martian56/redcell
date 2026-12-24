@@ -135,6 +135,22 @@ async def test_a_slow_fetch_is_given_up(github, warnings, monkeypatch):
     assert await _handled() == []
 
 
+async def test_a_slow_source_does_not_use_up_the_time_of_the_next_one(github, warnings, monkeypatch):
+    resolve = plugin_source.resolve_commit
+
+    async def slow_first(source):
+        if source.repo == "slow":
+            await asyncio.Event().wait()
+        return await resolve(source)
+
+    monkeypatch.setattr(plugin_source, "resolve_commit", slow_first)
+    monkeypatch.setattr(settings, "default_plugins", f"acme/slow, {SOURCE}")
+    monkeypatch.setattr(default_plugins, "TIMEOUT", 2)
+    await default_plugins.install_defaults()
+    assert len(warnings) == 1 and "acme/slow" in warnings[0]
+    assert await _handled() == [SOURCE]
+
+
 async def test_a_second_start_does_nothing(github):
     await default_plugins.install_defaults()
     [first] = await _plugins()

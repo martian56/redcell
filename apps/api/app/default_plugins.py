@@ -50,16 +50,14 @@ async def _install(entry: str) -> None:
 async def install_defaults() -> None:
     """Install each configured plugin that was not handled before. Never raises on failure."""
     entries = [e.strip() for e in settings.default_plugins.split(",") if e.strip()]
-    try:
-        async with asyncio.timeout(TIMEOUT):
-            for entry in entries:
-                try:
-                    await _install(entry)
-                except (PluginConflict, IntegrityError):
-                    log.debug("the default plugin %s was added by someone else meanwhile", entry)
-                except Exception as exc:
-                    log.warning("could not install the default plugin %s, the next start will try again: %s",
-                                entry, exc or type(exc).__name__)
-    except TimeoutError:
-        log.warning("installing the default plugins took longer than %d seconds, the next start will try again",
-                    TIMEOUT)
+    for entry in entries:
+        try:
+            async with asyncio.timeout(TIMEOUT):
+                await _install(entry)
+        except (PluginConflict, IntegrityError):
+            log.debug("the default plugin %s was added by someone else meanwhile", entry)
+        except TimeoutError:
+            log.warning("installing the default plugin %s took too long, the next start will try again", entry)
+        except Exception as exc:
+            log.warning("could not install the default plugin %s, the next start will try again: %s",
+                        entry, exc or type(exc).__name__)

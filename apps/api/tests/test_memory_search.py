@@ -9,6 +9,7 @@ from redcell_core import local_embedder, queue, seed
 from redcell_core.db import engine, session_scope
 from redcell_core.embedding_scores import LOCAL_LABEL, Embedding
 from redcell_core.engine import embeddings
+from redcell_core.models import ProviderCredential
 from redcell_core.repositories import memory as memory_repo
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import settings as settings_repo
@@ -170,6 +171,25 @@ def test_adding_the_missing_key_starts_indexing(client, jobs):
     assert not status["available"] and "no API key" in status["reason"]
     jobs.clear()
     _key(client)
+    assert jobs == ["reindex_embeddings"]
+
+
+async def _break_key():
+    async with session_scope() as s:
+        (await s.get(ProviderCredential, "openrouter")).api_key_enc = "written with another secret key"
+
+
+def test_settings_and_a_new_key_are_saved_when_the_stored_key_cannot_be_read(client, jobs):
+    _key(client)
+    _choose(client, SMALL)
+    client.portal.call(_break_key)
+    jobs.clear()
+    assert _choose(client, SMALL) == SMALL
+    assert jobs == []
+    status = client.get("/api/v1/capabilities/embeddings").json()
+    assert not status["available"] and "cannot be read" in status["reason"]
+    assert client.get("/api/v1/memory/index").json()["available"] is False
+    _key(client, "sk-new")
     assert jobs == ["reindex_embeddings"]
 
 

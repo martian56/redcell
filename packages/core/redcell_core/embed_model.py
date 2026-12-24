@@ -7,9 +7,9 @@ Standard library only, so the Docker build can run this file on its own:
 from __future__ import annotations
 
 import hashlib
-import os
 import sys
 import urllib.request
+import uuid
 from pathlib import Path
 
 NAME = "sentence-transformers/all-MiniLM-L6-v2"
@@ -46,7 +46,7 @@ def present(root: str | Path) -> bool:
 
 
 def _fetch(url: str, target: Path, sha256: str) -> None:
-    partial = target.with_name(f"{target.name}.{os.getpid()}.part")
+    partial = target.with_name(f"{target.name}.{uuid.uuid4().hex}.part")
     digest = hashlib.sha256()
     try:
         with urllib.request.urlopen(url, timeout=60) as resp, partial.open("wb") as out:
@@ -55,7 +55,11 @@ def _fetch(url: str, target: Path, sha256: str) -> None:
                 out.write(chunk)
         if digest.hexdigest() != sha256:
             raise ValueError(f"the checksum of {target.name} does not match")
-        partial.replace(target)
+        try:
+            partial.replace(target)
+        except OSError:
+            if not (target.exists() and target.stat().st_size == partial.stat().st_size):
+                raise
     finally:
         partial.unlink(missing_ok=True)
 
