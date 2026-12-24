@@ -67,8 +67,8 @@ async def _detail(s: AsyncSession, plugin: Plugin) -> PluginDetail:
     return PluginDetail(**_fields(plugin, len(rows)), skills=skills)
 
 
-async def _require(s: AsyncSession, plugin_id: str) -> Plugin:
-    plugin = await plugins_repo.get(s, plugin_id)
+async def _require(s: AsyncSession, plugin_id: str, *, lock: bool = False) -> Plugin:
+    plugin = await plugins_repo.get(s, plugin_id, lock=lock)
     if plugin is None:
         raise HTTPException(404, "plugin not found")
     return plugin
@@ -192,7 +192,7 @@ async def set_plugin_enabled(plugin_id: str, body: PluginEnabledInput,
 
 @router.delete("/plugins/{plugin_id}", status_code=204)
 async def remove_plugin(plugin_id: str, s: AsyncSession = Depends(db)) -> None:
-    await plugins_repo.delete(s, await _require(s, plugin_id))
+    await plugins_repo.delete(s, await _require(s, plugin_id, lock=True))
     await s.commit()
 
 
@@ -205,6 +205,7 @@ async def update_plugin(plugin_id: str, body: PluginUpdateInput,
     if body.apply and not body.commit:
         raise HTTPException(422, "Send the commit you reviewed to apply the update.")
     bundle, _, commit = await _fetch(plugin.source, body.commit)
+    plugin = await _require(s, plugin_id, lock=True)
     before = plugin.commit
     taken = await plugins_repo.collisions(s, plugin.id)
     plan = await plugins_repo.plan_update(s, plugin, bundle)

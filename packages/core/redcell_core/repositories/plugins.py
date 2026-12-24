@@ -29,8 +29,8 @@ async def list_all(s: AsyncSession) -> list[Plugin]:
     return list(rows.scalars().all())
 
 
-async def get(s: AsyncSession, plugin_id: str) -> Plugin | None:
-    return await s.get(Plugin, plugin_id)
+async def get(s: AsyncSession, plugin_id: str, *, lock: bool = False) -> Plugin | None:
+    return await s.get(Plugin, plugin_id, with_for_update=lock, populate_existing=lock)
 
 
 async def get_by_name(s: AsyncSession, name: str) -> Plugin | None:

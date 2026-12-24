@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from redcell_core import seed
 from redcell_core.db import engine, session_scope
 from redcell_core.models import Plugin, SkillRecord
+from redcell_core.repositories import plugins as plugins_repo
 from redcell_core.repositories import skills as skills_repo
 from redcell_core.skills import clear_cache
 from sqlalchemy import delete
@@ -225,6 +226,34 @@ def test_update_keeps_edited_skills_and_says_so(client, github):
     assert out["removed"] == []
     for name in ("jwt-notes", "old-notes"):
         assert "Edited." in client.get(f"/api/v1/skills/{name}").json()["body"]
+
+
+def test_new_skills_start_off_when_the_plugin_is_turned_on_during_the_download(client, github, monkeypatch):
+    plugin = _install(client)["plugin"]
+
+    async def download(source, commit):
+        async with session_scope() as s:
+            await plugins_repo.set_enabled(s, await plugins_repo.get(s, plugin["id"]), True)
+        return github["commits"][commit]
+
+    monkeypatch.setattr(plugin_source, "download", download)
+    out = client.post(f"{BASE}/{plugin['id']}/update", json={"apply": True, "commit": C2}).json()["plugin"]
+    assert out["enabled"] is True
+    assert {k["name"]: k["enabled"] for k in out["skills"]}["saml-notes"] is False
+
+
+def test_update_answers_404_when_the_plugin_is_removed_during_the_download(client, github, monkeypatch):
+    plugin = _install(client)["plugin"]
+
+    async def download(source, commit):
+        async with session_scope() as s:
+            await plugins_repo.delete(s, await plugins_repo.get(s, plugin["id"]))
+        return github["commits"][commit]
+
+    monkeypatch.setattr(plugin_source, "download", download)
+    r = client.post(f"{BASE}/{plugin['id']}/update", json={"apply": True, "commit": C2})
+    assert r.status_code == 404
+    assert asyncio.run(_count(SkillRecord)) == 0
 
 
 def test_skills_left_out_at_install_are_offered_but_not_added_by_an_update(client, github):
