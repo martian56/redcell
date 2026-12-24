@@ -213,6 +213,12 @@ class Agent(Camel):
     parent_id: str | None = None
     action: str = ""
     calls: int = 0
+    objective_id: str | None = None
+    objective: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    outcome: str | None = None
+    findings_count: int | None = None
 
 
 class AgentEdge(Camel):

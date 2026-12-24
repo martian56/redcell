@@ -37,6 +37,7 @@ import type {
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
+import { mockAgentGraph } from './mockAgents';
 import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
 import { createMockSystem } from './mockSystem';
 
@@ -528,6 +529,7 @@ export function createMockClient(): ApiClient {
   const mockPlugins = new Map<string, PluginDetail>();
   const mockSkillRows: SkillRows = new Map();
   const db = makeFixtures();
+  const agentsBase = Date.now();
   let settings = structuredClone(DEFAULT_SETTINGS);
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
   const objectUrls = new Map<string, string>();
@@ -1087,16 +1089,14 @@ export function createMockClient(): ApiClient {
     agents: {
       async graph(runId) {
         await delay();
-        return {
-          nodes: structuredClone(db.agents.filter((a) => a.runId === runId)),
-          edges: structuredClone(db.edges),
-        };
+        return mockAgentGraph(runId, agentsBase, Date.now());
       },
       async get(id) {
         await delay();
-        const agent = db.agents.find((a) => a.id === id);
+        const runs = db.runs.flatMap((r) => mockAgentGraph(r.id, agentsBase, Date.now()).nodes);
+        const agent = runs.find((a) => a.id === id);
         if (!agent) throw new Error(`agent ${id} not found`);
-        return structuredClone(agent);
+        return agent;
       },
     },
 

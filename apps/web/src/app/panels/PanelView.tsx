@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import type { PanelId } from '@/store/workspace';
-import { AgentGraphPanel } from './AgentGraphPanel';
+import { AgentsPanel } from './AgentsPanel';
 import { LiveFeedPanel } from './LiveFeedPanel';
 import { FindingsPanel } from './FindingsPanel';
 import { ContextPanel } from './ContextPanel';
@@ -24,7 +24,7 @@ const DevicePanel = lazy(() => import('./DevicePanel').then((m) => ({ default: m
 function render(id: PanelId) {
   switch (id) {
     case 'agents':
-      return <AgentGraphPanel />;
+      return <AgentsPanel />;
     case 'feed':
       return <LiveFeedPanel />;
     case 'findings':

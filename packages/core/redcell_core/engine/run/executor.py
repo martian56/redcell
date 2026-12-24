@@ -13,6 +13,7 @@ from ...logs import get_logger
 from ...repositories import agents as agents_repo
 from ...repositories import shells as shells_repo
 from ...repositories import skills as skills_repo
+from ...repositories.ids import now_iso
 from ...shell_output import persist as persist_shell_output
 from ...skills import load_skills, read_section, render_skills, select_skills, shortened_skills, skill_index
 from .. import scope
@@ -31,6 +32,7 @@ MAX_CONCURRENT_EXECUTORS = 3
 
 _COMMAND_RECORD_MAX = 15
 _COMMAND_RECORD_WIDTH = 160
+_OUTCOME_MAX = 240
 
 _DEDUPE_MIN_LEN = 400
 
@@ -53,6 +55,16 @@ def _finding_line(title: str, result: Any) -> str:
     if result.get("merged"):
         return f"{title} (merged into {result['id']})"
     return f"{result['id']} {title}"
+
+
+def _new_finding_id(result: Any) -> str | None:
+    if not isinstance(result, dict) or not result.get("recorded") or result.get("merged"):
+        return None
+    return result.get("id") or None
+
+
+def _short_outcome(text: Any) -> str | None:
+    return " ".join(str(text or "").split())[:_OUTCOME_MAX] or None
 
 
 def _clamp_exec_steps(value: Any) -> int:
@@ -184,7 +196,8 @@ class ExecutorMixin:
         return None if client is llm else client
 
     def _launch_executor(self, agent_name: str, objective: str, max_steps: Any = None,
-                         skills: Any = None, operator_playbooks: list[str] | None = None) -> dict[str, Any]:
+                         skills: Any = None, operator_playbooks: list[str] | None = None,
+                         task_id: Any = None) -> dict[str, Any]:
         running = [t for t in self._executor_tasks if not t.done()]
         if len(running) >= MAX_CONCURRENT_EXECUTORS:
             return {"at_capacity": True,
@@ -196,7 +209,9 @@ class ExecutorMixin:
             skills = [*operator_playbooks, *named]
         chosen, unknown = self._select_playbooks(objective, skills)
         assigned = self._assign_executor_llm()
-        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen, assigned),
+        plan_task = self._known_task_id(task_id)
+        extra = {"objective_id": plan_task} if plan_task else {}
+        task = asyncio.create_task(self._run_executor(agent_name, objective, budget, chosen, assigned, **extra),
                                    name=f"executor:{agent_name}")
         self._executor_tasks.add(task)
         task.add_done_callback(self._executor_tasks.discard)
@@ -210,11 +225,15 @@ class ExecutorMixin:
             out["model"] = f"{assigned.cfg.provider}/{assigned.cfg.model}"
         return out
 
+    def _known_task_id(self, task_id: Any) -> str | None:
+        wanted = str(task_id or "").strip()
+        return wanted if wanted and any(t.get("id") == wanted for t in self._plan_state()) else None
+
     async def _run_executor(self, agent_name: str, objective: str, budget: int, skills: list,
-                            llm: LlmClient | None = None) -> None:
+                            llm: LlmClient | None = None, objective_id: str | None = None) -> None:
         token = _executor_llm.set(llm)
         try:
-            report = await self._delegate(agent_name, objective, budget, skills)
+            report = await self._delegate(agent_name, objective, budget, skills, objective_id)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -327,28 +346,48 @@ class ExecutorMixin:
         return None
 
     async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
-                        skills: list | None = None) -> dict[str, Any]:
+                        skills: list | None = None, objective_id: str | None = None) -> dict[str, Any]:
         parent_decision = _current_decision.get()
         async with session_scope() as s:
             agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
                                               "status": "running", "parent_id": self.orch_id,
-                                              "action": objective[:80], "calls": 0})
+                                              "action": objective[:80], "calls": 0,
+                                              "objective": objective, "objective_id": objective_id,
+                                              "findings_count": 0})
             await agents_repo.add_edge(s, self.run_id, self.orch_id, agent.id)
             shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "tool",
                                                  "label": agent_name, "status": "running", "pty": False})
             agent_id, shell_id = agent.id, shell.id
+        status, outcome = "failed", None
         try:
-            return await self._delegate_steps(agent_name, objective, budget, skills, agent_id, shell_id,
-                                              parent_decision)
+            report = await self._delegate_steps(agent_name, objective, budget, skills, agent_id, shell_id,
+                                                parent_decision)
+            status, outcome = "done", _short_outcome(report.get("summary"))
+            return report
+        except asyncio.CancelledError:
+            status, outcome = "idle", "Stopped before it finished"
+            raise
+        except Exception as exc:
+            outcome = _short_outcome(exc) or type(exc).__name__
+            raise
         finally:
             try:
                 async with session_scope() as s:
-                    await agents_repo.update(s, agent_id, status="done")
+                    await agents_repo.update(s, agent_id, status=status, outcome=outcome,
+                                             finished_at=now_iso())
                     await persist_shell_output(self.bus, s, shell_id)
                     await shells_repo.set_status(s, shell_id, "idle")
             except Exception:
                 get_logger("engine.executor").warning("could not close the tool shell for %s", agent_name,
                                                       exc_info=True)
+
+    async def _count_finding(self, agent_id: str, recorded: set[str], result: Any) -> None:
+        finding_id = _new_finding_id(result)
+        if finding_id is None or finding_id in recorded:
+            return
+        recorded.add(finding_id)
+        async with session_scope() as s:
+            await agents_repo.update(s, agent_id, findings_count=len(recorded))
 
     async def _delegate_steps(self, agent_name: str, objective: str, budget: int, skills: list | None,
                               agent_id: str, shell_id: str, parent_decision: str | None) -> dict[str, Any]:
@@ -363,6 +402,7 @@ class ExecutorMixin:
         report: dict[str, Any] = {}
         outputs: list[str] = []
         findings_here: list[str] = []
+        recorded: set[str] = set()
         command_records: list[tuple[str, str]] = []
         calls = 0
         interrupted = False
@@ -471,6 +511,7 @@ class ExecutorMixin:
                                 continue
                             if fnd.get("title"):
                                 findings_here.append(_finding_line(fnd["title"], rec))
+                            await self._count_finding(agent_id, recorded, rec)
                         if not cargs:
                             messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                              "content": json.dumps({"error": "the report was empty"})})
@@ -558,6 +599,8 @@ class ExecutorMixin:
                         res = await self._dispatch(cname, cargs)
                         if cname == "record_finding" and cargs.get("title"):
                             findings_here.append(_finding_line(cargs["title"], res))
+                        if cname == "record_finding":
+                            await self._count_finding(agent_id, recorded, res)
                         if cname in ("save_file", "load_file"):
                             await self._event(agent_name, "tool", f"[{cname}] {cargs.get('path') or cargs.get('name', '')}")
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,

@@ -14,6 +14,7 @@ ORCHESTRATOR_TOOLS = [
                 "properties": {
                     "agent": {"type": "string", "description": "Executor name, e.g. 'web-exploit'."},
                     "objective": {"type": "string", "description": "What the executor should achieve."},
+                    "task_id": {"type": "string", "description": "Id of the plan task this objective works on, when there is one."},
                     "max_steps": {"type": "integer", "description": "Tool-call budget for this executor (4 to 30, default 10). Give long tasks like full enumeration or an exploitation chain more room, and quick checks less."},
                     "skills": {"type": "array", "items": {"type": "string"}, "description": "Optional names of technique playbooks (from list_skills) to load into this executor's context. Unknown names are ignored. Matching playbooks are also attached automatically from the objective."},
                 },

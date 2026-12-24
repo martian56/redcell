@@ -180,6 +180,12 @@ export interface Agent {
   parentId?: ID;
   action: string;
   calls: number;
+  objectiveId?: ID | null;
+  objective?: string | null;
+  startedAt?: ISODate | null;
+  finishedAt?: ISODate | null;
+  outcome?: string | null;
+  findingsCount?: number | null;
 }
 
 export interface AgentEdge {

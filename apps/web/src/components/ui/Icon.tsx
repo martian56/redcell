@@ -36,6 +36,7 @@ export type IconName =
   | 'file'
   | 'arrowUp'
   | 'plus'
+  | 'minus'
   | 'close'
   | 'maximize'
   | 'restore'
@@ -244,6 +245,7 @@ const paths: Record<IconName, ReactNode> = {
   file: <path d="M6 3.5h8.5L19 8v12.5H6zM14.5 3.5V8H19" />,
   arrowUp: <path d="M12 19.5V5M6 11l6-6 6 6" />,
   plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
   close: <path d="M6 6l12 12M18 6L6 18" />,
   maximize: <path d="M4.5 9.5v-5h5M14.5 4.5h5v5M19.5 14.5v5h-5M9.5 19.5h-5v-5" />,
   restore: <path d="M4.5 9.5h5v-5M14.5 4.5v5h5M19.5 14.5h-5v5M9.5 19.5v-5h-5" />,
