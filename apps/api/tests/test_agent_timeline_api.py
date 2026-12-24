@@ -29,7 +29,7 @@ def test_agent_timeline_fields_are_in_the_graph_and_the_single_agent():
                       json={"username": "admin", "password": "admin"}).status_code == 200
         sid = c.post("/api/v1/sessions", json={"name": "Timeline", "client": "QA", "scope": ["*.t"],
                                                "targets": ["https://t"]}).json()["id"]
-        rid = c.post(f"/api/v1/sessions/{sid}/runs", json={"name": "r"}).json()["id"]
+        rid = c.post(f"/api/v1/sessions/{sid}/runs", json={"name": "r", "model": "kimi-k3"}).json()["id"]
         old_id, new_id = c.portal.call(_add_agents, rid)
 
         nodes = {n["id"]: n for n in c.get(f"/api/v1/runs/{rid}/agents").json()["nodes"]}
