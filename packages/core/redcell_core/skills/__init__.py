@@ -11,7 +11,9 @@ from .loader import Skill, SkillError, parse_skill, parse_skill_text
 from .overlay import (
     MAX_SKILL_BYTES,
     SESSION_KINDS,
+    normalize_text,
     resolve_skills,
+    skill_slug,
     valid_skill_name,
     validate_custom_skill,
 )
@@ -29,7 +31,9 @@ __all__ = [
     "SkillError",
     "parse_skill",
     "parse_skill_text",
+    "normalize_text",
     "resolve_skills",
+    "skill_slug",
     "validate_custom_skill",
     "valid_skill_name",
     "builtin_names",
