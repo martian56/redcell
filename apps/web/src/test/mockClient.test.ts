@@ -452,3 +452,46 @@ describe('the usage of a demo run', () => {
     expect((await read(c)).tokens).toBeGreaterThan(after.tokens);
   });
 });
+
+describe('the steps of a demo run after a pause', () => {
+  const RUN = 'run-acme-1';
+  const HOUR = 3_600_000;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('carry the time at which they happened', async () => {
+    vi.useFakeTimers();
+    const settle = async <T>(work: Promise<T>): Promise<T> => {
+      await vi.advanceTimersByTimeAsync(500);
+      return work;
+    };
+    const c = createMockClient();
+    const steps = async () => new Map((await settle(c.runs.decisions(RUN, { agentId: 'ag-orch' }))).map((d) => [d.id, d.ts]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle(c.runs.pause(RUN));
+    const paused = Date.now();
+    const before = await steps();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    await settle(c.runs.resume(RUN));
+    const resumed = Date.now();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const after = await steps();
+    const fresh = [...after].filter(([id]) => !before.has(id));
+    expect(fresh.length).toBeGreaterThan(5);
+    fresh.forEach(([, ts]) => expect(Date.parse(ts)).toBeGreaterThan(resumed - 1_000));
+    [...after].filter(([id]) => before.has(id)).forEach(([id, ts]) => expect(ts).toBe(before.get(id)));
+
+    await settle(c.runs.pause(RUN));
+    await vi.advanceTimersByTimeAsync(HOUR);
+    await settle(c.runs.resume(RUN));
+    const later = await steps();
+    fresh.filter(([id]) => later.has(id)).forEach(([id, ts]) => expect(later.get(id)).toBe(ts));
+
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    const { nodes } = await settle(c.agents.graph(RUN));
+    const times = nodes.flatMap((n) => [n.startedAt, n.finishedAt]).filter((t) => t != null).map((t) => Date.parse(t));
+    expect(times.filter((t) => t > paused && t < resumed - 1_000)).toEqual([]);
+    expect(times.some((t) => t >= resumed)).toBe(true);
+  });
+});

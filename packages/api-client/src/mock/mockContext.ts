@@ -207,18 +207,26 @@ export function createContextMock({
   const requests = new Map<string, EventMsg[]>();
   let seq = 0;
   let skipped = 0;
+  const pauses: { at: number; length: number }[] = [];
   let stoppedAt: number | null = null;
 
   const clock = (): number => {
     const now = Date.now();
     const status = runs().find((r) => r.id === LIVE_RUN)?.status;
     if (status === 'running') {
-      if (stoppedAt !== null) skipped += now - stoppedAt;
+      if (stoppedAt !== null) {
+        pauses.push({ at: stoppedAt - skipped, length: now - stoppedAt });
+        skipped += now - stoppedAt;
+      }
       stoppedAt = null;
     } else {
       stoppedAt ??= now;
     }
     return (stoppedAt ?? now) - skipped;
+  };
+  const wall = (ts: string): string => {
+    const at = Date.parse(ts);
+    return iso(pauses.reduce((sum, p) => (p.at < at ? sum + p.length : sum), at));
   };
   let compactedAt = base - 9 * MIN;
 
@@ -297,6 +305,12 @@ export function createContextMock({
     return { ...g, nodes };
   };
 
+  const onWall = (agent: Agent): Agent => ({
+    ...agent,
+    startedAt: agent.startedAt ? wall(agent.startedAt) : agent.startedAt,
+    finishedAt: agent.finishedAt ? wall(agent.finishedAt) : agent.finishedAt,
+  });
+
   const agentEvents = (agent: Agent): EventMsg[] => {
     const ev = (key: string, at: string, type: EventMsg['type'], text: string): EventMsg => ({
       id: `ev-${agent.id}-${key}`, ts: at, runId: agent.runId, source: agent.name, agentId: agent.id, type, text,
@@ -324,9 +338,12 @@ export function createContextMock({
   };
 
   return {
-    graph,
+    graph(runId) {
+      const g = graph(runId);
+      return { ...g, nodes: g.nodes.map(onWall) };
+    },
     events: (runId) => [
-      ...graph(runId).nodes.flatMap(agentEvents),
+      ...graph(runId).nodes.map(onWall).flatMap(agentEvents),
       ...(past.get(runId) ?? []).map(eventOf),
       ...(requests.get(runId) ?? []),
     ].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)),
@@ -351,6 +368,7 @@ export function createContextMock({
         const rows = graph(runId, now).nodes
           .filter((a) => !params?.agentId || a.id === params.agentId)
           .flatMap((a) => mockDecisions(a, now))
+          .map((d) => ({ ...d, ts: wall(d.ts) }))
           .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
         if (params?.newest) rows.reverse();
         return rows.slice(params?.offset ?? 0, (params?.offset ?? 0) + (params?.limit ?? rows.length));
