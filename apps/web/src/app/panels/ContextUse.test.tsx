@@ -297,3 +297,19 @@ describe('a request to compact in the chat', () => {
     expect(await screen.findByText('/compact the login notes', { selector: 'div' })).toBeInTheDocument();
   });
 });
+
+describe('the total of a run whose agents have no usage on record', () => {
+  const old = { id: 'a', runId: 'r', name: 'orchestrator', role: 'root', status: 'done', action: '', calls: 1 } as Agent;
+
+  it('is still shown', () => {
+    render(<SpendLine root={old} executors={[]} run={{ tokens: 5000, costUsd: 0.4 } as Run} />);
+    const totals = screen.getByLabelText('Tokens and cost of this run');
+    expect(within(totals).getAllByRole('term').map((t) => t.textContent)).toEqual(['Run']);
+    expect(within(totals).getByText('Run').nextElementSibling).toHaveTextContent('5K');
+  });
+
+  it('is left out when the run used nothing', () => {
+    render(<SpendLine root={old} executors={[]} run={{ tokens: 0, costUsd: 0 } as Run} />);
+    expect(screen.queryByLabelText('Tokens and cost of this run')).not.toBeInTheDocument();
+  });
+});
