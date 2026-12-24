@@ -205,6 +205,7 @@ Backend config is one root `.env` (see `.env.example`), read by both the API and
 - `REDCELL_SECRET_KEY`: Fernet key for encrypting stored credentials. Set a real one before you go to production.
 - `REDCELL_ATTACHMENT_IMAGE_MAX_MB`, `REDCELL_ATTACHMENT_FILE_MAX_MB`, `REDCELL_ATTACHMENT_AUDIO_MAX_MB`, `REDCELL_ATTACHMENT_VIDEO_MAX_MB`: size limits for chat attachments (10, 25, 25 and 25 MB).
 - `REDCELL_DEFAULT_PLUGINS`: plugins installed from GitHub on the first start (default `martian56/redcell-skills`). Leave it empty to install none.
+- `REDCELL_GITHUB_TOKEN`: optional GitHub token for higher rate limits when plugins are looked up. It needs no permissions.
 
 Provider API keys, the execution image, scope guardrails, and report branding live in the Settings page and are stored in the database, encrypted where they need to be.
 
