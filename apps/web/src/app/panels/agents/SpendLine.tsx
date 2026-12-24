@@ -5,7 +5,8 @@ import { spendParts } from '@/features/usage';
 export function SpendLine({ root, executors, run }: { root: Agent | null; executors: Agent[]; run: Run | undefined }) {
   const parts = spendParts(root, executors, run);
   if (!parts.length) return null;
-  const total = parts.reduce((sum, p) => ({ tokens: sum.tokens + p.tokens, cost: sum.cost + p.cost }), { tokens: 0, cost: 0 });
+  const shown = parts.reduce((sum, p) => ({ tokens: sum.tokens + p.tokens, cost: sum.cost + p.cost }), { tokens: 0, cost: 0 });
+  const total = { tokens: Math.max(run?.tokens ?? 0, shown.tokens), cost: Math.max(run?.costUsd ?? 0, shown.cost) };
   return (
     <div className="@container flex-none">
       <dl

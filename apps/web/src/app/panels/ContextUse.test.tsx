@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { createMockClient, type Agent, type ApiClient, type Run } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
 import { useToasts } from '@/components/ui/toast';
 
@@ -14,6 +14,7 @@ vi.mock('@/lib/useIsMobile', () => ({ useIsMobile: () => h.mobile }));
 import { AgentsPanel } from './AgentsPanel';
 import { ChatPanel } from './ChatPanel';
 import { ContextPanel } from './ContextPanel';
+import { SpendLine } from './agents/SpendLine';
 import { useWatchedAgentParam } from './agents/useSelectAgent';
 
 configure({ asyncUtilTimeout: 8000 });
@@ -194,5 +195,19 @@ describe('the result of an agent that ended', () => {
     show(<ContextPanel />, '/?agent=ag-recon');
     const view = await screen.findByRole('region', { name: 'Activity of recon' });
     expect(within(view.querySelector('header')!).getByText('18 subdomains, 11 of them resolve')).toBeInTheDocument();
+  });
+});
+
+describe('the total of a run', () => {
+  const part = (tokens: number, costUsd = 0) =>
+    ({ id: 'a', runId: 'r', name: 'orchestrator', role: 'root', status: 'done', action: '', calls: 1, inputTokens: tokens, costUsd }) as Agent;
+
+  it.each([
+    [2000, '2K'],
+    [900, '1K'],
+  ])('covers a run that reports %i tokens', (tokens, shown) => {
+    render(<SpendLine root={part(1400)} executors={[]} run={{ tokens, costUsd: 0 } as Run} />);
+    const totals = screen.getByLabelText('Tokens and cost of this run');
+    expect(within(totals).getByText('Run').nextElementSibling).toHaveTextContent(shown);
   });
 });
