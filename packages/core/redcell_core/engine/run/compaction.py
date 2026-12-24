@@ -27,6 +27,7 @@ from .executor import _executor_llm
 from .facts import step_line
 
 COMPACTION_EVENT = "compaction"
+REQUESTED, SKIPPED = "requested", "skipped"
 AUTO, MANUAL, OVERFLOW = "auto", "manual", "overflow"
 SUMMARY, CLIP, FACTS = "summary", "clip", "facts"
 
@@ -231,21 +232,29 @@ class CompactionMixin:
         except Exception as exc:
             _log.warning("could not compact the context of %s in run %s: %s", meter.name, self.run_id,
                          redact(f"{type(exc).__name__}: {exc}", self._llm_secrets())[:300])
-            await self._event(meter.name, "steer", "could not compact the context; carrying on with the full history")
+            await self._not_compacted("could not compact the context; carrying on with the full history", trigger)
             return None
         if done is None:
             if trigger == MANUAL:
-                await self._event(meter.name, "steer", "nothing to compact yet: the conversation is still short")
+                await self._not_compacted("nothing to compact yet: the conversation is still short", trigger)
             return None
         if save is not None and not await save(done.messages):
-            await self._event(meter.name, "steer", "the run went on while its context was being compacted, so the "
-                                                   "full history was kept")
+            await self._not_compacted("the run went on while its context was being compacted, so the full history "
+                                      "was kept", trigger)
             return None
         done.model = model[1] or None
         limit = policy.trigger or 0
         meter.floor = int(done.after * 1.1) if limit and done.after > limit * 0.8 else 0
         await self._record_compaction(done, trigger, focus, meter, policy)
         return done.messages
+
+    async def _not_compacted(self, why: str, trigger: str) -> None:
+        """Say why nothing was compacted: in the chat when the operator asked, else in the activity log."""
+        name = self._meter().name
+        if trigger == MANUAL:
+            await self._event(name, COMPACTION_EVENT, json.dumps({"state": SKIPPED, "agent": name, "text": why}))
+        else:
+            await self._event(name, "steer", why)
 
     async def _shorten(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
                        fixed: tuple[list, list], trigger: str, focus: str | None, meter: cw.AgentMeter,

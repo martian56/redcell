@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -20,6 +21,7 @@ from redcell_core.bus import (
 from redcell_core.db import session_scope
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
+from redcell_core.events import emit
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
@@ -521,6 +523,11 @@ async def compact_context(rid: str, body: CompactInput, s: AsyncSession = Depend
         raise HTTPException(409, "There is nothing to compact yet.")
     if not await steer.request_compact(rid, body.focus):
         raise HTTPException(503, "Could not ask the run to compact its context. Try again.")
+    try:
+        await emit(bus, rid, "operator", "compaction", json.dumps(
+            {"state": "requested", "agent": agent.name, "focus": (body.focus or "").strip()}))
+    except Exception:
+        get_logger("api.runs").warning("could not record a compaction request for run %s", rid, exc_info=True)
     await s.refresh(run)
     live = run.status in runs_repo.LIVE_STATUSES
     if not live:

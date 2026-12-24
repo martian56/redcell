@@ -1,6 +1,7 @@
 """The context of a run over the API: how full it is, asking for a compaction and reading past ones."""
 
 import asyncio
+import json
 
 import pytest
 import redis.asyncio as redis
@@ -142,3 +143,15 @@ def test_steps_events_and_findings_can_be_read_for_one_agent(api):
         assert [(e["text"], e["agentId"]) for e in events] == [(f"event {i}", aid)]
         assert [f["title"] for f in api.get(f"/api/v1/sessions/{api.sid}/findings", params=query).json()] == [f"Finding {i}"]
     assert api.get(f"/api/v1/runs/{rid}/decisions", params={"agentId": "ag-none"}).json() == []
+
+
+async def _compaction_events(rid):
+    async with session_scope() as s:
+        return [(e.source, json.loads(e.text)) for e in await events_repo.list_for_run(s, rid, type="compaction")]
+
+
+def test_a_request_is_recorded_so_the_chat_can_show_it(api):
+    rid = api.portal.call(_run, api.sid, "running")
+    api.post(f"/api/v1/runs/{rid}/compact", json={"focus": "the admin panel"})
+    assert api.portal.call(_compaction_events, rid) == [
+        ("operator", {"state": "requested", "agent": "orchestrator", "focus": "the admin panel"})]

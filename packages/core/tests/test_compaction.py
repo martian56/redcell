@@ -315,3 +315,13 @@ async def test_the_learned_size_belongs_to_the_model_that_refused(monkeypatch):
     monkeypatch.setattr(r.llm, "complete", refuse_once)
     await r._complete_in_context(_history(40), [])
     assert r._windows == {("p", "fallback"): 16000} and r.records[0][0].model == "fallback"
+
+
+async def test_the_answer_to_a_request_goes_out_as_a_compaction_event(monkeypatch):
+    r = make_runner(monkeypatch)
+    r.asked = {"focus": ""}
+    await r._complete_in_context(_history(1, size=10), [])
+    source, kind, text = r.events[0]
+    assert (source, kind) == ("orchestrator", "compaction")
+    assert json.loads(text) == {"state": "skipped", "agent": "orchestrator",
+                                "text": "nothing to compact yet: the conversation is still short"}

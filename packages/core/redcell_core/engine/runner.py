@@ -669,7 +669,7 @@ class LiveRunner(
         snap = await app.aget_state(config) if saver else None
         messages = list((snap.values if snap else {}).get("messages") or [])
         if not messages:
-            await self._event("orchestrator", "steer", "nothing to compact: this run has no saved conversation")
+            await self._not_compacted("nothing to compact: this run has no saved conversation", MANUAL)
             return False
         self._nonce = context_window.marker_nonce(messages) or self._nonce
         tools = self._objective_tools(self._orchestrator_tools(ORCHESTRATOR_TOOLS))
