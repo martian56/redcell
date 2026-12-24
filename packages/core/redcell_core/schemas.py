@@ -170,6 +170,8 @@ class Run(Camel):
     cost_usd: float = 0.0
     model: str
     provider: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
     budget_tokens: int | None = None
     failure_reason: str | None = None
     plan: list[PlanTask] = []
@@ -219,6 +221,14 @@ class Agent(Camel):
     finished_at: str | None = None
     outcome: str | None = None
     findings_count: int | None = None
+    model: str | None = None
+    context_tokens: int | None = None
+    context_window: int | None = None
+    context_estimated: bool = False
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float = 0.0
+    compactions: int = 0
 
 
 class AgentEdge(Camel):
@@ -229,6 +239,43 @@ class AgentEdge(Camel):
 class AgentGraph(Camel):
     nodes: list[Agent] = []
     edges: list[AgentEdge] = []
+
+
+class ContextCompaction(Camel):
+    id: str
+    run_id: str
+    agent_id: str | None = None
+    agent: str
+    trigger: str
+    method: str
+    focus: str | None = None
+    model: str | None = None
+    tokens_before: int = 0
+    tokens_after: int = 0
+    window: int | None = None
+    messages_dropped: int = 0
+    summary: str = ""
+    facts: str = ""
+    note: str | None = None
+    cost_usd: float = 0.0
+    ts: str
+
+
+class RunContext(Camel):
+    """How the run's main agent uses its context, and when it is compacted next."""
+    run_id: str
+    agent: Agent | None = None
+    auto_compact: bool = True
+    compact_at_tokens: int | None = None
+    pending: bool = False
+
+
+class CompactInput(Camel):
+    focus: str | None = Field(default=None, max_length=1000)
+
+
+class CompactOutput(Camel):
+    status: str
 
 
 # ---- findings ----
@@ -535,6 +582,9 @@ class ExecutionSettings(Camel):
     ssh_host: str | None = ""
     ssh_user: str | None = "root"
     learn_from_runs: bool = True
+    auto_compact: bool = True
+    compact_at_percent: int = Field(default=80, ge=40, le=95)
+    agent_token_cap: int = Field(default=0, ge=0)
 
 
 class ScopeSettings(Camel):

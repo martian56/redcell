@@ -154,6 +154,60 @@ async def get_browser_owner(session_id: str) -> str:
         return "agent"
 
 
+def _compact_key(run_id: str) -> str:
+    return f"compact:{run_id}"
+
+
+def _compacting_key(run_id: str) -> str:
+    return f"compacting:{run_id}"
+
+
+async def request_compact(run_id: str, focus: str | None = None) -> bool:
+    """Ask for the main agent's context to be compacted before its next model call."""
+    try:
+        await _r.set(_compact_key(run_id), json.dumps({"focus": (focus or "").strip()}), ex=86400)
+        return True
+    except Exception:
+        return False
+
+
+async def take_compact(run_id: str) -> dict | None:
+    try:
+        raw = await _r.getdel(_compact_key(run_id))
+        return {"focus": str(json.loads(raw).get("focus") or "")} if raw else None
+    except Exception:
+        return None
+
+
+async def compact_requested(run_id: str) -> bool:
+    try:
+        return bool(await _r.exists(_compact_key(run_id)))
+    except Exception:
+        return False
+
+
+async def begin_compacting(run_id: str) -> bool:
+    """Hold a run's saved conversation while it is compacted outside the run."""
+    try:
+        return bool(await _r.set(_compacting_key(run_id), "1", nx=True, ex=600))
+    except Exception:
+        return True
+
+
+async def end_compacting(run_id: str) -> None:
+    try:
+        await _r.delete(_compacting_key(run_id))
+    except Exception:
+        pass
+
+
+async def compacting(run_id: str) -> bool:
+    try:
+        return bool(await _r.exists(_compacting_key(run_id)))
+    except Exception:
+        return False
+
+
 def _planning_lock_key(run_id: str) -> str:
     return f"planning-lock:{run_id}"
 

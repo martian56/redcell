@@ -18,6 +18,11 @@ def events_channel(run_id: str) -> str:
     return f"events:{run_id}"
 
 
+def agents_channel(run_id: str) -> str:
+    """Context use, tokens and cost of a run's agents, sent after every model call."""
+    return f"agents:{run_id}"
+
+
 def chat_channel(run_id: str) -> str:
     return f"chat:{run_id}"
 
