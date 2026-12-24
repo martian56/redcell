@@ -38,6 +38,7 @@ FACTS_SHARE = 0.12
 RECENT_STEPS = 25
 WORTHWHILE = 0.95
 IDLE_WAIT_SECONDS = 180.0
+IDLE_ROUNDS = 5
 
 _log = get_logger("engine.compaction")
 
@@ -401,27 +402,39 @@ class CompactionMixin:
 
 
 async def compact_idle_run(bus, run_id: str) -> None:
-    """Carry out a requested compaction on a run that is not working right now. A live run takes the
-    request itself before its next model call."""
-    if not await steer.compact_requested(run_id):
-        return
-    held = await steer.begin_compacting(run_id)
-    if held is None:
-        return
-    try:
-        async with session_scope() as s:
-            run = await runs_repo.get(s, run_id)
-            status, kind = (run.status, run.kind) if run else ("", "")
-        if not status or status in runs_repo.LIVE_STATUSES:
+    """Carry out requested compactions on a run that is not working right now. A live run takes the
+    request itself before its next model call. A request that arrives during a compaction is left to the
+    job that is running it, which looks again when it is done."""
+    for _ in range(IDLE_ROUNDS):
+        if not await steer.compact_requested(run_id):
             return
-        if settings.run_mode != "live":
-            from ..simulator import Simulator
-            await Simulator(bus).compact(run_id)
-        elif kind == runs_repo.PLANNING:
-            from ..planning.runner import compact_planning
-            await compact_planning(bus, run_id)
-        else:
-            from ..runner import LiveRunner
-            await LiveRunner(bus, run_id).compact_saved()
-    finally:
-        await steer.end_compacting(run_id, held)
+        held = await steer.begin_compacting(run_id)
+        if held is None:
+            if await steer.compacting(run_id):
+                return
+            await asyncio.sleep(1)
+            continue
+        try:
+            if not await _compact_idle_once(bus, run_id):
+                return
+        finally:
+            await steer.end_compacting(run_id, held)
+
+
+async def _compact_idle_once(bus, run_id: str) -> bool:
+    """Take one request. False when the run is live and keeps the request for itself."""
+    async with session_scope() as s:
+        run = await runs_repo.get(s, run_id)
+        status, kind = (run.status, run.kind) if run else ("", "")
+    if not status or status in runs_repo.LIVE_STATUSES:
+        return False
+    if settings.run_mode != "live":
+        from ..simulator import Simulator
+        await Simulator(bus).compact(run_id)
+    elif kind == runs_repo.PLANNING:
+        from ..planning.runner import compact_planning
+        await compact_planning(bus, run_id)
+    else:
+        from ..runner import LiveRunner
+        await LiveRunner(bus, run_id).compact_saved()
+    return True

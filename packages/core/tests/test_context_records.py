@@ -421,3 +421,21 @@ async def test_messages_saved_while_an_idle_run_was_compacted_are_not_lost(monke
     assert (await app.aget_state(config)).values["messages"][-1]["content"] == "newest turn"
     async with session_scope() as s:
         assert not await compactions_repo.list_for_run(s, rid)
+
+
+async def test_a_request_made_during_a_compaction_is_also_carried_out(monkeypatch):
+    llm = _Llm()
+    rid, _, _ = await _idle(monkeypatch, llm)
+    complete, asked = llm.complete, []
+
+    async def ask_again(messages, tools=None, tool_choice="auto"):
+        if not asked:
+            asked.append(True)
+            await steer.request_compact(rid, "the second request")
+            await compact_idle_run(_Bus(), rid)
+        return await complete(messages, tools)
+
+    llm.complete = ask_again
+    await steer.request_compact(rid, None)
+    await compact_idle_run(_Bus(), rid)
+    assert asked and not await steer.compact_requested(rid) and not await steer.compacting(rid)
