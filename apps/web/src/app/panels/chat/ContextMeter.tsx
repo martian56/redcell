@@ -125,7 +125,7 @@ function MeterPopover({
       <SubAgents
         agents={working}
         onWatch={(id) => {
-          selectAgent(id);
+          selectAgent(id, runId);
           onClose();
         }}
       />

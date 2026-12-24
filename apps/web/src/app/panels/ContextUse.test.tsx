@@ -235,3 +235,13 @@ describe('the watched agent in the URL', () => {
     expect(param('agent')).toBeNull();
   });
 });
+
+describe('the meter of a live run while an earlier run is open', () => {
+  it('opens the agent together with its run', async () => {
+    useUI.setState({ activeRunId: 'run-acme-0' });
+    show(<ChatPanel />, '/?run=run-acme-0');
+    fireEvent.click(await meter());
+    fireEvent.click(await screen.findByRole('button', { name: /auth-tester/ }));
+    expect([param('run'), param('agent')]).toEqual([RUN, 'ag-auth']);
+  });
+});

@@ -8,21 +8,27 @@ import { RUN_PARAM } from '../../useConsoleRun';
 
 export const AGENT_PARAM = 'agent';
 
-export function useSelectAgent(): { selectedId: string | null; selectAgent: (id: string) => void } {
+export function useSelectAgent(): { selectedId: string | null; selectAgent: (id: string, runId?: string) => void } {
   const selection = useUI((s) => s.selection);
   const select = useUI((s) => s.select);
+  const activeRunId = useUI((s) => s.activeRunId);
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const location = useLocation();
   const navigate = useNavigate();
   const mobile = useIsMobile();
   const selectAgent = useCallback(
-    (id: string) => {
+    (id: string, runId?: string) => {
       select({ type: 'agent', id });
       revealPanel('context');
-      if (mobile) writeUrlParams(location, navigate, { [AGENT_PARAM]: id, tab: 'context' }, 'push');
-      else writeUrlParams(location, navigate, { [AGENT_PARAM]: id }, 'replace');
+      const otherRun = runId && runId !== activeRunId ? { [RUN_PARAM]: runId } : null;
+      writeUrlParams(
+        location,
+        navigate,
+        { [AGENT_PARAM]: id, ...otherRun, ...(mobile ? { tab: 'context' } : {}) },
+        mobile || otherRun ? 'push' : 'replace',
+      );
     },
-    [select, revealPanel, location, navigate, mobile],
+    [select, revealPanel, location, navigate, mobile, activeRunId],
   );
   return { selectedId: selection?.type === 'agent' ? selection.id : null, selectAgent };
 }
