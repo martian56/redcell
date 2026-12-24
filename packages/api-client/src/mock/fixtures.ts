@@ -1,6 +1,4 @@
 import type {
-  Agent,
-  AgentEdge,
   ChatMessage,
   FileMeta,
   Finding,
@@ -20,8 +18,6 @@ import type {
 export interface Fixtures {
   sessions: Session[];
   runs: Run[];
-  agents: Agent[];
-  edges: AgentEdge[];
   findings: Finding[];
   shells: Shell[];
   listeners: Listener[];
@@ -174,21 +170,6 @@ export function makeFixtures(): Fixtures {
       costUsd: 2.9,
       model: 'kimi-k3',
     },
-  ];
-
-  const agents: Agent[] = [
-    { id: 'ag-orch', runId, name: 'orchestrator', role: 'root', status: 'running', action: 'delegating: verify SQLi then dump users', calls: 61 },
-    { id: 'ag-recon', runId, name: 'recon', role: 'researcher', status: 'done', parentId: 'ag-orch', action: '18 subdomains, 240 endpoints mapped', calls: 34 },
-    { id: 'ag-web', runId, name: 'web-exploit', role: 'executor', status: 'running', parentId: 'ag-orch', action: 'sqlmap --batch --dump /api/v2/search', calls: 27 },
-    { id: 'ag-auth', runId, name: 'auth-tester', role: 'executor', status: 'running', parentId: 'ag-orch', action: 'JWT alg-confusion on /oauth/token', calls: 19 },
-    { id: 'ag-idor', runId, name: 'idor-hunter', role: 'executor', status: 'waiting', parentId: 'ag-web', action: 'waiting: needs valid session cookie', calls: 8 },
-  ];
-
-  const edges: AgentEdge[] = [
-    { from: 'ag-orch', to: 'ag-recon' },
-    { from: 'ag-orch', to: 'ag-web' },
-    { from: 'ag-orch', to: 'ag-auth' },
-    { from: 'ag-web', to: 'ag-idor' },
   ];
 
   const findings: Finding[] = [
@@ -402,7 +383,7 @@ export function makeFixtures(): Fixtures {
       createdAt: minutesAgo(900),
     },
   ];
-  return { sessions, runs, agents, edges, findings, shells, listeners, proxy, hosts, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
+  return { sessions, runs, findings, shells, listeners, proxy, hosts, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
 }
 
 /** Terminal output lines for the mock shell stream, by shell kind. */
