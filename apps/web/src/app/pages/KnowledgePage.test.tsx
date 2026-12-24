@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
 
@@ -110,6 +111,20 @@ describe('KnowledgePage origins', () => {
     expect(row).toHaveAttribute('aria-current', 'true');
     fireEvent.click(within(row).getByRole('button', { name: /^Ask for a test account/ }));
     expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge');
+  });
+
+  it('keeps a linked entry selected when deleting it fails, so it can be tried again', async () => {
+    const list = await h.client.memory.knowledge();
+    vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue(list.slice(0, 1));
+    const remove = vi.spyOn(h.client.memory, 'deleteKnowledge').mockRejectedValueOnce(new Error('500'));
+    renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
+    const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain('Failed to delete entry'));
+    expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge&entry=ke-4');
+    fireEvent.click(within(screen.getByText(/^Ask for a test account/).closest('tr')!).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('says so when the linked entry was deleted', async () => {

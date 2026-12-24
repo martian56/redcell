@@ -1173,7 +1173,9 @@ export function useDeleteKnowledge() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.memory.deleteKnowledge(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] });
+    },
   });
 }
 
