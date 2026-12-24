@@ -164,8 +164,10 @@ async def install_plugin(skills: str = Form(...), commit: str = Form(...), sourc
     except IntegrityError as exc:
         raise HTTPException(409, "A plugin or playbook with the same name was added meanwhile. "
                                  "Preview the plugin again.") from exc
-    return PluginInstallResult(plugin=await _detail(s, plugin), installed=[k.name for k in chosen],
-                               skipped=_notes(skipped))
+    result = PluginInstallResult(plugin=await _detail(s, plugin), installed=[k.name for k in chosen],
+                                 skipped=_notes(skipped))
+    await s.commit()
+    return result
 
 
 @router.get("/plugins", response_model=list[PluginOut])
@@ -183,12 +185,15 @@ async def get_plugin(plugin_id: str, s: AsyncSession = Depends(db)) -> PluginDet
 async def set_plugin_enabled(plugin_id: str, body: PluginEnabledInput,
                              s: AsyncSession = Depends(db)) -> PluginDetail:
     plugin = await plugins_repo.set_enabled(s, await _require(s, plugin_id), body.enabled)
-    return await _detail(s, plugin)
+    detail = await _detail(s, plugin)
+    await s.commit()
+    return detail
 
 
 @router.delete("/plugins/{plugin_id}", status_code=204)
 async def remove_plugin(plugin_id: str, s: AsyncSession = Depends(db)) -> None:
     await plugins_repo.delete(s, await _require(s, plugin_id))
+    await s.commit()
 
 
 @router.post("/plugins/{plugin_id}/update", response_model=PluginUpdateResult)
@@ -225,4 +230,6 @@ async def update_plugin(plugin_id: str, body: PluginUpdateInput,
         result["available"] = [_preview_skill(k, taken) for k in [*plan.added, *plan.available]
                                if k.slug not in added]
         result["skipped"] = _notes(skipped)
-    return PluginUpdateResult(**result, plugin=await _detail(s, plugin))
+    answer = PluginUpdateResult(**result, plugin=await _detail(s, plugin))
+    await s.commit()
+    return answer
