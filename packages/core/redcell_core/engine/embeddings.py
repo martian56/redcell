@@ -54,7 +54,7 @@ async def _provider_target(s, choice: EmbeddingChoice, llm: LlmSettings) -> Embe
     api_key, api_base = await creds_repo.get_secret(s, choice.provider)
     if not api_key and choice.provider == llm.provider:
         api_key, api_base = llm.api_key, llm.api_base or None
-    reason = "" if api_key or choice.provider in KEYLESS else f"{choice.model} has no API key."
+    reason = "" if api_key or choice.provider in KEYLESS else f"{choice.model} has no API key"
     return EmbeddingTarget(choice.provider, choice.model, api_key, api_base, reason)
 
 
