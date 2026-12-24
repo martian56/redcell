@@ -70,6 +70,22 @@ describe('StartPage', () => {
     expect(useWorkspace.getState().saved['ses-before']).toMatchObject({ kind: 'network', layout, tiles });
   });
 
+  it('keeps the layout of an earlier version for the next existing session', async () => {
+    const old = {
+      kind: 'network',
+      layout: 'old',
+      tiles: { old: { panels: ['chat' as const, 'loot' as const], active: 'loot' as const } },
+    };
+    useWorkspace.setState({ sessionId: null, saved: {}, carried: old });
+    renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await screen.findByText(/^session ses-/);
+    expect(panels()).toEqual(['chat']);
+    useWorkspace.getState().openSession('ses-existing');
+    expect(panels()).toEqual(['chat', 'loot']);
+  });
+
   it('fills the composer from a quick start without sending', async () => {
     const createDraft = vi.spyOn(h.client.sessions, 'createDraft');
     renderPage();

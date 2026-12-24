@@ -64,7 +64,7 @@ export function StartPage() {
 
   const land = (session: Session, settings: boolean) => {
     kept.current = true;
-    openSession(session.id);
+    openSession(session.id, { fresh: true });
     freshLayout(PLANNING_KIND);
     if (settings) revealPanel('settings');
     nav(`/sessions/${session.id}`);

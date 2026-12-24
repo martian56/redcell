@@ -424,7 +424,7 @@ interface WorkspaceState extends Arrangement {
   carried: Arrangement | null;
   maximized: TileId | null;
   popped: Popped;
-  openSession: (sessionId: string | null) => void;
+  openSession: (sessionId: string | null, options?: { fresh?: boolean }) => void;
   forgetSession: (sessionId: string) => void;
   popOut: (sessionId: string, id: PanelId) => void;
   dock: (id: PanelId) => void;
@@ -508,18 +508,19 @@ export const useWorkspace = create<WorkspaceState>()(
       carried: null,
       maximized: null,
       popped: {},
-      openSession: (sessionId) =>
+      openSession: (sessionId, { fresh = false } = {}) =>
         write((s) => {
           if (sessionId === s.sessionId) return {};
           if (sessionId == null) return { sessionId, maximized: null };
+          const carried = fresh ? null : s.carried;
           const next = arrangementOf(
-            s.saved[sessionId] ?? s.carried ?? { kind: PLANNING_KIND, ...defaultsForKind(PLANNING_KIND) },
+            s.saved[sessionId] ?? carried ?? { kind: PLANNING_KIND, ...defaultsForKind(PLANNING_KIND) },
           );
           return {
             ...next,
             sessionId,
             saved: remember(s.saved, sessionId, next, true),
-            carried: s.saved[sessionId] ? s.carried : null,
+            carried: fresh || s.saved[sessionId] ? s.carried : null,
             maximized: null,
           };
         }),
