@@ -30,7 +30,7 @@ from ..repositories import skills as skills_repo
 from ..repositories import vpn_profiles as vpn_repo
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
-from . import media, pivot
+from . import context_window, media, pivot
 from .browser import BrowserManager
 from .engagement import FULL, clear_run_mode, detect_engagement_mode
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
@@ -42,6 +42,7 @@ from .provider_errors import describe_provider_error, redact
 from .run import ReverseShellMixin
 from .run.artifacts import TargetArtifactsMixin
 from .run.browser_mobile import BrowserMobileMixin
+from .run.compaction import MANUAL, CompactionMixin
 from .run.context import _PROBE_TOOLS as _PROBE_TOOLS
 from .run.context import ContextMixin
 from .run.context import _parse_tool_probe as _parse_tool_probe
@@ -65,13 +66,14 @@ from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
 from .run.executor import ExecutorMixin, _executor_llm, merge_playbook_names, operator_playbooks_note
 from .run.executor import _dedupe_command_output as _dedupe_command_output
+from .run.facts import FactsMixin
 from .run.gating import _IP_RE as _IP_RE
 from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
 from .run.learning import LearningMixin
-from .run.objective import ObjectiveMixin
+from .run.objective import ObjectiveMixin, ObjectiveState
 from .run.operator_media import OperatorMediaMixin
 from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
@@ -91,6 +93,7 @@ from .vpn import VpnError, VpnSpec
 
 MAX_ORCH_STEPS = 100
 
+_NO_BACKEND = object()
 _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
 _AFTER_OBJECTIVE_TOOLS = {"record_finding", "record_loot", "record_host", "record_entity", "save_file",
                           "message_operator", "run_facts", "record_target_artifact"}
@@ -141,6 +144,8 @@ class LiveRunner(
     ObjectiveMixin,
     LearningMixin,
     TargetArtifactsMixin,
+    FactsMixin,
+    CompactionMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -431,9 +436,10 @@ class LiveRunner(
             session = await sessions_repo.get(s, run.session_id)
             cfg = await settings_repo.get(s)
             self.session_id = session.id
-            run.failure_reason = None
-            from .caught import clear as _clear_caught
-            _clear_caught(self.session_id)
+            if self._opens_run:
+                run.failure_reason = None
+                from .caught import clear as _clear_caught
+                _clear_caught(self.session_id)
             self.scope = session.scope or []
             self.targets = session.targets or []
             self.roe = session.roe
@@ -484,6 +490,7 @@ class LiveRunner(
                 ))
             self._llm_rotation = base.rotation
             exec_cfg = ExecutionSettings(**cfg.execution) if cfg.execution else ExecutionSettings()
+            self._exec_settings = exec_cfg
             exec_cfg.docker_image = getattr(exec_cfg, self._kindspec.image_setting, exec_cfg.docker_image)
             attached = await session_servers_repo.list_for_session(s, session.id)
             exec_server_id = next((a.server_id for a in attached if a.role == "execution"), None)
@@ -512,7 +519,7 @@ class LiveRunner(
         if self._kindspec.mounts_source and self.source and not _is_source_url(self.source):
             mounts = [f"{self.source}:/src:ro"]
         if self.llm is None:
-            self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs])
+            self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs], raise_overflow=True)
         if self.backend is None:
             # Name the container per session so a session's runs reuse it.
             exec_name = f"redcell-exec-{self.session_id[:12]}"
@@ -563,7 +570,7 @@ class LiveRunner(
         nodes, _ = await agents_repo.graph(s, self.run_id)
         root = next((a for a in nodes if a.role == "root"), None)
         if root:
-            if root.status != "running":
+            if root.status != "running" and self._opens_run:
                 await agents_repo.update(s, root.id, status="running", finished_at=None, outcome=None)
             return root.id
         agent = await agents_repo.add(s, {"run_id": self.run_id, "name": "orchestrator",
@@ -571,7 +578,8 @@ class LiveRunner(
         return agent.id
 
     # ---- LangGraph plan/act loop ----
-    async def _orchestrate(self) -> None:
+    async def _compile(self) -> tuple[Any, Any]:
+        """The orchestrator graph and the checkpointer it saves to, None when there is none."""
         from langgraph.graph import END, StateGraph
 
         graph = StateGraph(_State)
@@ -595,9 +603,14 @@ class LiveRunner(
             await self._event("orchestrator", "steer",
                               f"checkpointing unavailable ({exc}); running without crash-resume")
 
-        app = graph.compile(checkpointer=saver) if saver else graph.compile()
+        return (graph.compile(checkpointer=saver) if saver else graph.compile()), saver
 
-        prior = await self._prior_progress()
+    async def _orchestrate(self) -> None:
+        app, saver = await self._compile()
+        await self._wait_for_compaction()
+
+        restored = await self._restored_context()
+        prior = None if restored else await self._prior_progress()
         messages: list[dict] = self._orchestrator_preamble()
         if prior:
             messages.append({
@@ -620,11 +633,15 @@ class LiveRunner(
         if memory_context:
             messages.append({"role": "user", "content": memory_context})
         messages.append({"role": "user", "content": "Begin the engagement."})
+        if restored:
+            messages += [*restored, {"role": "user", "content": "Carry on from where these notes leave off."}]
         init: _State = {"messages": messages, "steps": 0, "done": False}
         if not saver:
             await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4})
             return
 
+        if snap is not None and snap.values:
+            self._nonce = context_window.marker_nonce(snap.values.get("messages") or []) or self._nonce
         if snap is None or not snap.values:
             # Never started: run from the top.
             await app.ainvoke(init, config=config)
@@ -637,6 +654,32 @@ class LiveRunner(
             # fresh step budget, preserving conversation history.
             await self._event("orchestrator", "steer", "continuing the engagement on operator request")
             await app.ainvoke({"done": False, "steps": 0}, config=config)
+
+    async def compact_saved(self) -> bool:
+        """Take a pending request to compact and apply it to the saved conversation of a run that is idle."""
+        self._opens_run = False
+        self.backend = _NO_BACKEND
+        await self._load()
+        self.backend = self._browser = None
+        asked = await steer.take_compact(self.run_id)
+        if asked is None:
+            return False
+        self._objective = ObjectiveState.from_json(self._objective_stored) or ObjectiveState()
+        config = {"configurable": {"thread_id": self.run_id}}
+        app, saver = await self._compile()
+        snap = await app.aget_state(config) if saver else None
+        messages = list((snap.values if snap else {}).get("messages") or [])
+        if not messages:
+            await self._event("orchestrator", "steer", "nothing to compact: this run has no saved conversation")
+            return False
+        self._nonce = context_window.marker_nonce(messages) or self._nonce
+        tools = self._objective_tools(self._orchestrator_tools(ORCHESTRATOR_TOOLS))
+        shorter = await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None)
+        if shorter is None:
+            return False
+        node = "act" if "plan" in (snap.next or ()) else "plan"
+        await app.aupdate_state(config, {"messages": shorter}, as_node=node)
+        return True
 
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
@@ -718,7 +761,7 @@ class LiveRunner(
             messages_in = messages_in + [{"role": "user", "content": check}]
         plan_msg = {"role": "user", "content": plan_context(self._plan_state())}
         tools = self._objective_tools(self._orchestrator_tools(ORCHESTRATOR_TOOLS))
-        msg = await self._complete(messages_in + [plan_msg], tools)
+        msg, messages_in = await self._complete_in_context(messages_in, tools, after=[plan_msg])
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
                 "operator_playbooks": attached_pending}
@@ -888,7 +931,11 @@ class LiveRunner(
         if not (tok or cost):
             return
         async with session_scope() as s:
-            total = await runs_repo.set_meters(s, self.run_id, tok, cost, 0)
+            total = await runs_repo.set_meters(s, self.run_id, tok, cost, 0,
+                                               input_delta=int(out.get("input_tokens") or 0),
+                                               output_delta=int(out.get("output_tokens") or 0))
+            usage = await self._book_agent(s, out, source)
+        await self._publish_usage(usage)
         if self._over_budget(total) and not self._budget_exhausted:
             self._budget_exhausted = True
             await self._event(
@@ -912,6 +959,7 @@ class LiveRunner(
         reasoning = (out.get("reasoning") or "").strip()
         if reasoning:
             await self._event(source, "thought", reasoning)
+        self._measure(out, messages, tools, client)
         await self._book_usage(out, source)
         return out
 

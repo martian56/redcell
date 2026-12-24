@@ -261,7 +261,9 @@ class LearningMixin:
         tokens, cost = int(msg.get("usage_tokens") or 0), float(msg.get("cost") or 0.0)
         if tokens or cost:
             async with session_scope() as s:
-                await runs_repo.set_meters(s, self.run_id, tokens, cost, 0)
+                await runs_repo.set_meters(s, self.run_id, tokens, cost, 0,
+                                           input_delta=int(msg.get("input_tokens") or 0),
+                                           output_delta=int(msg.get("output_tokens") or 0))
 
     def _leak_guard(self, session, findings, hosts, loot, entities) -> LeakGuard:
         places = [*self.scope, *self.targets, *(session.scope or []), *(session.targets or [])]

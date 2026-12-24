@@ -11,6 +11,7 @@ from ...bus import Bus, chat_channel
 from ...config import settings
 from ...db import session_scope
 from ...logs import get_logger
+from ...repositories import agents as agents_repo
 from ...repositories import chat as chat_repo
 from ...repositories import files as files_repo
 from ...repositories import proxies as proxies_repo
@@ -19,9 +20,10 @@ from ...repositories import servers as servers_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...schemas import ExecutionSettings, LlmSettings
-from .. import media
+from .. import context_window, media
 from ..execution import build_backend
 from ..provider_errors import describe_provider_error
+from ..run.compaction import MANUAL
 from ..run.support import bad_call_result, not_run_result, parse_tool_args, proxy_url_with_creds
 from ..runner import LiveRunner
 from ..vpn import VpnError
@@ -51,10 +53,11 @@ def _trim_transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         kept.append(m)
     if len(kept) <= TRANSCRIPT_KEEP:
         return kept
+    notes = [m for m in kept[:-TRANSCRIPT_KEEP] if context_window.is_context_message(m)]
     tail = kept[-TRANSCRIPT_KEEP:]
     while tail and tail[0].get("role") != "user":
         tail = tail[1:]
-    return tail
+    return [*notes, *tail]
 
 
 def _edit_line(before: dict[str, Any], after: dict[str, Any], keys: list[str]) -> str:
@@ -81,7 +84,16 @@ class PlanningRunner(LiveRunner):
         self._files: list[str] = []
 
     async def _ensure_orchestrator(self, s) -> str:
-        return "planner"
+        agent = await agents_repo.root(s, self.run_id)
+        if agent is None:
+            agent = await agents_repo.add(s, {"run_id": self.run_id, "name": "planner", "role": "root",
+                                              "status": "idle", "action": "planning the run", "calls": 0})
+        self._main_meter = context_window.AgentMeter(name="planner", role="planner")
+        return agent.id
+
+    async def _set_agent(self, status: str) -> None:
+        async with session_scope() as s:
+            await agents_repo.update(s, self.orch_id, status=status)
 
     async def _book_usage(self, out: dict[str, Any], source: str) -> None:
         await super()._book_usage(out, source)
@@ -128,10 +140,29 @@ class PlanningRunner(LiveRunner):
         await self._load()
         self.backend = None
         self._browser = None
+        await self._set_agent("running")
         try:
             await self._turn()
         finally:
+            await self._set_agent("idle")
             await self._close_probe()
+
+    async def compact_saved(self) -> bool:
+        self._opens_run = False
+        self.backend = _NOT_STARTED
+        await self._load()
+        self.backend = self._browser = None
+        asked = await steer.take_compact(self.run_id)
+        if asked is None:
+            return False
+        await self._read()
+        shorter = await self._compact(list(self._state.get("messages") or []), prompt.TOOLS,
+                                      (self._preamble(), []), MANUAL, asked.get("focus") or None)
+        if shorter is None:
+            return False
+        async with session_scope() as s:
+            await runs_repo.merge_planner(s, self.run_id, {"messages": shorter})
+        return True
 
     async def _close_probe(self) -> None:
         try:
@@ -247,8 +278,8 @@ class PlanningRunner(LiveRunner):
                 return transcript
             last = step == MAX_STEPS
             await self._refresh_files()
-            out = await self._complete(self._preamble() + transcript, None if last else prompt.TOOLS,
-                                       source="planner")
+            out, transcript = await self._complete_in_context(
+                transcript, None if last else prompt.TOOLS, source="planner", before=self._preamble())
             calls = [] if last else (out.get("tool_calls") or [])
             text = str(out.get("content") or "").strip()
             transcript = transcript + [self._assistant_msg({**out, "tool_calls": calls})]
@@ -442,3 +473,15 @@ async def run_planning_turn(bus: Bus, run_id: str) -> None:
     finally:
         await steer.release_planning(run_id)
 
+
+
+async def compact_planning(bus: Bus, run_id: str) -> None:
+    """Compact the planning chat now. A turn that is already running takes the request itself."""
+    if not await steer.acquire_planning(run_id):
+        return
+    try:
+        await PlanningRunner(bus, run_id).compact_saved()
+    finally:
+        await steer.release_planning(run_id)
+    if await steer.planning_dirty(run_id):
+        await run_planning_turn(bus, run_id)

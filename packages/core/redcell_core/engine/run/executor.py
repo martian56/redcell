@@ -16,7 +16,7 @@ from ...repositories import skills as skills_repo
 from ...repositories.ids import now_iso
 from ...shell_output import persist as persist_shell_output
 from ...skills import load_skills, read_section, render_skills, select_skills, shortened_skills, skill_index
-from .. import scope
+from .. import context_window, scope
 from ..browser import result_limit as browser_result_limit
 from ..engagement import is_restricted
 from ..kinds import get_kind
@@ -248,7 +248,7 @@ class ExecutorMixin:
         messages.append({"role": "user", "content": (
             "You are out of steps and have not reported. Summarise in plain prose what you did, "
             "what you found, and what is left to do. Do not call any tool.")})
-        msg = await self._complete(messages, [], source=agent_name)
+        msg, _ = await self._complete_in_context(messages, [], source=agent_name)
         return str(msg.get("content") or "").strip()
 
     def _drain_reports(self) -> list[dict[str, Any]]:
@@ -359,6 +359,8 @@ class ExecutorMixin:
                                                  "label": agent_name, "status": "running", "pty": False})
             agent_id, shell_id = agent.id, shell.id
         status, outcome = "failed", None
+        meter = context_window.agent_meter.set(
+            context_window.AgentMeter(agent_id=agent_id, name=agent_name, role="executor"))
         try:
             report = await self._delegate_steps(agent_name, objective, budget, skills, agent_id, shell_id,
                                                 parent_decision)
@@ -371,6 +373,7 @@ class ExecutorMixin:
             outcome = _short_outcome(exc) or type(exc).__name__
             raise
         finally:
+            context_window.agent_meter.reset(meter)
             try:
                 async with session_scope() as s:
                     await agents_repo.update(s, agent_id, status=status, outcome=outcome,
@@ -410,11 +413,15 @@ class ExecutorMixin:
             await self._gate()
             if await self._stopped():
                 break
-            if i == budget - 1:
+            spent = self._over_agent_cap()
+            if spent:
+                await self._event(agent_name, "steer", f"reached the limit of {spent:,} tokens for one agent; "
+                                                       "asking for its report")
+            if spent or i == budget - 1:
                 messages.append({"role": "user", "content": (
-                    "Step budget reached. Call report now with a concise summary of what you found "
+                    f"{'Token' if spent else 'Step'} budget reached. Call report now with a concise summary of what you found "
                     "and any finding.")})
-            msg = await self._complete(messages, tools, source=agent_name)
+            msg, messages = await self._complete_in_context(messages, tools, source=agent_name)
             messages.append(self._assistant_msg(msg))
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
@@ -634,7 +641,7 @@ class ExecutorMixin:
                     if interrupted:
                         step_outcome = "interrupted"
                     await self._decision_close(dec_id, step_result, outcome=step_outcome)
-            if stop or interrupted or getattr(self, "_objective_met", False):
+            if stop or interrupted or spent or getattr(self, "_objective_met", False):
                 break
 
         if interrupted:
