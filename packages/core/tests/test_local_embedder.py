@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import io
 import sys
 import threading
 
@@ -127,3 +129,43 @@ def test_a_download_with_the_wrong_content_is_thrown_away(monkeypatch, tmp_path)
     with pytest.raises(ValueError, match="checksum"):
         embed_model._fetch(source.as_uri(), target, "0" * 64)
     assert not target.exists() and list(tmp_path.iterdir()) == [source]
+
+
+def test_two_downloads_of_the_same_file_do_not_disturb_each_other(monkeypatch, tmp_path):
+    content, target = b"the model", tmp_path / "model.onnx"
+    sha256 = hashlib.sha256(content).hexdigest()
+    started = []
+
+    class Response(io.BytesIO):
+        def read(self, size=-1):
+            if len(started) == 1:
+                embed_model._fetch("https://files.test/model", target, sha256)
+            return super().read(size)
+
+    def urlopen(url, timeout):
+        started.append(url)
+        return Response(content)
+
+    monkeypatch.setattr(embed_model.urllib.request, "urlopen", urlopen)
+    embed_model._fetch("https://files.test/model", target, sha256)
+    assert len(started) == 2
+    assert target.read_bytes() == content and list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_a_download_that_lost_the_race_uses_the_file_that_is_there(monkeypatch, tmp_path, finished):
+    source, target = tmp_path / "source", tmp_path / "model.onnx"
+    source.write_bytes(b"the model")
+    target.write_bytes(b"the model" if finished else b"half")
+
+    def busy(self, other):
+        raise PermissionError("the file is in use")
+
+    monkeypatch.setattr(type(target), "replace", busy)
+    sha256 = hashlib.sha256(b"the model").hexdigest()
+    if finished:
+        embed_model._fetch(source.as_uri(), target, sha256)
+    else:
+        with pytest.raises(PermissionError):
+            embed_model._fetch(source.as_uri(), target, sha256)
+    assert sorted(tmp_path.iterdir()) == [target, source]
