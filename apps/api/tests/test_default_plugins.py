@@ -189,6 +189,7 @@ async def test_a_lost_race_with_another_install_is_quiet(github, warnings, monke
     [plugin] = await _plugins()
     assert plugin.enabled is False
     assert warnings == []
+    assert await _handled()
 
 
 @pytest.mark.parametrize("value", ["", " , "])
