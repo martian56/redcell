@@ -453,7 +453,7 @@ async def test_a_running_engine_follows_a_change_in_the_settings():
         assert len(kept) == 122
         async with session_scope() as s:
             await settings_repo.save(s, {"execution": {**before, "auto_compact": True, "compact_at_percent": 40}})
-        await r._complete_in_context(_history(20), [])
+        await r._complete_in_context(_history(40), [])
         async with session_scope() as s:
             assert len(await compactions_repo.list_for_run(s, rid)) == 1
     finally:
