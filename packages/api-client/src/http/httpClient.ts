@@ -143,10 +143,15 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       stop: (id) => req(`/runs/${id}/stop`, { method: 'POST' }),
       plan: (runId) => req(`/runs/${runId}/plan`),
       retryPlanning: (runId) => req(`/runs/${runId}/planning/retry`, { method: 'POST' }),
+      decisions: (runId, params) => req(`/runs/${runId}/decisions${qs(params)}`),
+      context: (runId) => req(`/runs/${runId}/context`),
+      compactions: (runId) => req(`/runs/${runId}/compactions`),
+      compact: (runId, focus) => req(`/runs/${runId}/compact`, json(focus ? { focus } : {})),
     },
     agents: {
       graph: (runId) => req(`/runs/${runId}/agents`),
       get: (id) => req(`/agents/${id}`),
+      subscribe: (runId, cb) => subscribe('agents', runId, (m) => cb(m as never)),
     },
     findings: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/findings${qs(params)}`),

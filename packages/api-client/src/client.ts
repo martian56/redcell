@@ -3,7 +3,11 @@
 import type {
   Agent,
   AgentGraph,
+  AgentUsage,
   AvailableModel,
+  CompactResult,
+  ContextCompaction,
+  Decision,
   PlanTask,
   ChatAttachment,
   ChatMessage,
@@ -46,6 +50,7 @@ import type {
   RecentRun,
   Report,
   Run,
+  RunContext,
   Server,
   ServerRole,
   ServerTestResult,
@@ -217,10 +222,15 @@ export interface ApiClient {
     stop(id: string): Promise<Run>;
     plan(runId: string): Promise<PlanTask[]>;
     retryPlanning(runId: string): Promise<void>;
+    decisions(runId: string, params?: ListQuery): Promise<Decision[]>;
+    context(runId: string): Promise<RunContext>;
+    compactions(runId: string): Promise<ContextCompaction[]>;
+    compact(runId: string, focus?: string): Promise<CompactResult>;
   };
   agents: {
     graph(runId: string): Promise<AgentGraph>;
     get(id: string): Promise<Agent>;
+    subscribe(runId: string, cb: (usage: AgentUsage) => void): Unsubscribe;
   };
   findings: {
     list(sessionId: string, params?: ListQuery): Promise<Finding[]>;
