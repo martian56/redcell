@@ -248,25 +248,16 @@ def select_skills(
     return picked
 
 
-def render_skills(skills: list[Skill], max_chars: int = 3500) -> str:
-    """Render selected skills as a context block kept under `max_chars`."""
+def render_skills(skills: list[Skill], max_chars: int = 8000) -> str:
+    """Render selected skills as a context block, giving each an equal share of `max_chars`."""
     if not skills:
         return ""
     header = "Relevant skill playbooks (guidance, follow scope and the rules of engagement):"
+    share = max(0, max_chars - len(header)) // len(skills)
     parts: list[str] = [header]
-    used = len(header)
     for skill in skills:
         block = f"\n\n## {skill.name}\n{skill.description}\n\n{skill.body}"
-        remaining = max_chars - used
-        if remaining <= 0:
-            break
-        if len(block) <= remaining:
-            parts.append(block)
-            used += len(block)
-        else:
-            parts.append(block[:remaining].rstrip())
-            used = max_chars
-            break
+        parts.append(block if len(block) <= share else block[:share].rstrip())
     return "".join(parts)
 
 

@@ -345,3 +345,12 @@ def test_kind_default_skills_name_real_playbooks():
             assert name.lower() in names, (kind.id, name)
         eligible = {s.name.lower() for s in load_skills() if not s.kinds or kind.id in s.kinds}
         assert {n.lower() for n in kind.default_skills} <= eligible, kind.id
+
+
+def test_render_gives_each_skill_an_equal_share():
+    long = Skill(name="Long", description="d", body="a" * 9000)
+    short = Skill(name="Short", description="d", body="closing step")
+    rendered = render_skills([long, short], max_chars=2000)
+    assert len(rendered) <= 2000
+    assert rendered.endswith("closing step")
+
