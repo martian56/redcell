@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import zipfile
+from types import SimpleNamespace
 from urllib.parse import quote
 
 import httpx
@@ -12,6 +13,7 @@ from app import plugin_source
 from app.main import app
 from app.plugin_source import SourceError, parse_source
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from redcell_core import seed
 from redcell_core.config import settings
 from redcell_core.db import engine, session_scope
@@ -36,6 +38,7 @@ async def _boot():
         await s.execute(delete(Plugin))
     await engine.dispose()
     clear_cache()
+    plugin_source._commits.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -378,30 +381,258 @@ def _transport(monkeypatch, handler):
     return seen
 
 
+def _pkt(line: str) -> bytes:
+    return f"{len(line) + 4:04x}{line}".encode()
+
+
+def _refs(*refs: tuple[str, str]) -> bytes:
+    lines = [f"{commit} {name}" for commit, name in refs]
+    lines[0] += "\0multi_ack agent=git/github"
+    return (_pkt("# service=git-upload-pack\n") + b"0000" + b"".join(_pkt(f"{line}\n") for line in lines) + b"0000")
+
+
+REFS = _refs((C1, "HEAD"), (C2, "refs/heads/feature/x"), (C1, "refs/heads/main"), ("c" * 40, "refs/tags/v1"),
+             ("d" * 40, "refs/tags/v1^{}"), ("e" * 40, "refs/tags/v2"), ("f" * 40, "refs/heads/v2-old"))
+
+
+def _ok(data: bytes) -> httpx.Response:
+    return httpx.Response(200, stream=httpx.ByteStream(data))
+
+
+def _resolve(text: str) -> str:
+    return asyncio.run(plugin_source.resolve_commit(parse_source(text)))
+
+
+def _by_host(git, api=None):
+    return lambda r: git() if r.url.host == "github.com" else (api or (lambda: httpx.Response(500)))()
+
+
 def test_fetch_uses_fixed_hosts(monkeypatch):
-    seen = _transport(monkeypatch, lambda r: httpx.Response(200, stream=httpx.ByteStream(C1.encode())))
+    seen = _transport(monkeypatch, lambda r: _ok(REFS))
     source = parse_source("acme/lab@feature/x")
-    assert asyncio.run(plugin_source.resolve_commit(source)) == C1
-    asyncio.run(plugin_source.download(source, C1))
-    assert [u.host for u in seen] == ["api.github.com", "codeload.github.com"]
-    assert seen[0].raw_path == b"/repos/acme/lab/commits/feature%2Fx"
-    assert seen[1].path == f"/acme/lab/zip/{C1}"
+    assert asyncio.run(plugin_source.resolve_commit(source)) == C2
+    asyncio.run(plugin_source.download(source, C2))
+    assert [u.host for u in seen] == ["github.com", "codeload.github.com"]
+    assert seen[0].raw_path == b"/acme/lab.git/info/refs?service=git-upload-pack"
+    assert seen[1].path == f"/acme/lab/zip/{C2}"
     with pytest.raises(SourceError):
         asyncio.run(plugin_source.download(source, "main"))
     assert len(seen) == 2
 
 
+@pytest.mark.parametrize(("text", "commit"), [
+    ("acme/lab", C1), ("acme/lab@main", C1), ("acme/lab@feature/x", C2), ("acme/lab@v1", "d" * 40),
+    ("acme/lab@v2", "e" * 40), ("acme/lab@tags/v1", "d" * 40), ("acme/lab@heads/main", C1),
+])
+def test_refs_are_resolved_without_the_api(monkeypatch, text, commit):
+    seen = _transport(monkeypatch, _by_host(lambda: _ok(REFS)))
+    assert _resolve(text) == commit
+    assert [u.host for u in seen] == ["github.com"]
+
+
+@pytest.mark.parametrize("step", [1, 3, 7, 50])
+def test_refs_are_read_from_chunks_of_any_size(step):
+    reader = plugin_source.RefReader("v1")
+    for at in range(0, len(REFS), step):
+        reader.feed(REFS[at:at + step])
+    assert reader.finished and reader.commit == "d" * 40
+
+
+def test_the_ref_list_is_dropped_once_the_wanted_ref_is_known():
+    reader = plugin_source.RefReader(None)
+    assert reader.feed(REFS[:200]) is True
+    assert reader.commit == C1
+
+
+def test_a_missing_ref_is_not_looked_up_again(monkeypatch):
+    seen = _transport(monkeypatch, _by_host(lambda: _ok(REFS)))
+    with pytest.raises(SourceError) as err:
+        _resolve("acme/lab@nope")
+    assert err.value.status == 404 and len(seen) == 1
+
+
+def test_a_short_commit_goes_to_the_api_and_a_full_one_needs_no_call(monkeypatch):
+    seen = _transport(monkeypatch, _by_host(lambda: _ok(REFS), lambda: _ok(C2.encode())))
+    assert _resolve("acme/lab@bbbbbbb") == C2
+    assert [u.host for u in seen] == ["github.com", "api.github.com"]
+    assert seen[1].raw_path == b"/repos/acme/lab/commits/bbbbbbb"
+    assert _resolve(f"acme/lab@{C1.upper()}") == C1
+    assert len(seen) == 2
+
+
+@pytest.mark.parametrize("git", [
+    lambda: httpx.Response(500),
+    lambda: httpx.Response(429),
+    lambda: _ok(b"<html>hello</html>"),
+    lambda: _ok(b"0003"),
+    lambda: _ok(_pkt("# service=git-receive-pack\n")),
+    lambda: _ok(_pkt("# service=git-upload-pack\n") + b"0000" + _pkt("nonsense\n") + b"0000"),
+    lambda: _ok(REFS[:80]),
+])
+def test_the_api_is_the_fallback_when_git_cannot_answer(monkeypatch, git):
+    seen = _transport(monkeypatch, _by_host(git, lambda: _ok(C2.encode())))
+    assert _resolve("acme/lab@v1") == C2
+    assert [u.host for u in seen] == ["github.com", "api.github.com"]
+
+
+def test_a_ref_list_that_is_too_long_falls_back(monkeypatch):
+    monkeypatch.setattr(plugin_source, "MAX_REFS_BYTES", 100)
+    seen = _transport(monkeypatch, _by_host(lambda: _ok(REFS), lambda: _ok(C2.encode())))
+    assert _resolve("acme/lab@v1") == C2
+    assert len(seen) == 2
+
+
 @pytest.mark.parametrize(("response", "status"), [
     (httpx.Response(302, headers={"location": "http://169.254.169.254/"}), 422),
+    (httpx.Response(401), 404),
     (httpx.Response(404), 404),
-    (httpx.Response(500), 502),
-    (httpx.Response(429), 503),
-    (httpx.Response(200, stream=httpx.ByteStream(b"not a commit")), 502),
-    (httpx.Response(200, stream=httpx.ByteStream(b"x" * (70 * 1024))), 413),
 ])
-def test_fetch_errors(monkeypatch, response, status):
+def test_a_moved_or_missing_repository_is_final(monkeypatch, response, status):
     seen = _transport(monkeypatch, lambda r: response)
     with pytest.raises(SourceError) as err:
-        asyncio.run(plugin_source.resolve_commit(parse_source("acme/lab")))
+        _resolve("acme/lab")
     assert err.value.status == status
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize(("api", "status"), [
+    (lambda: httpx.Response(302, headers={"location": "http://169.254.169.254/"}), 422),
+    (lambda: httpx.Response(404), 404),
+    (lambda: httpx.Response(500), 502),
+    (lambda: httpx.Response(429), 503),
+    (lambda: _ok(b"not a commit"), 502),
+    (lambda: _ok(b"x" * (70 * 1024)), 413),
+])
+def test_fetch_errors(monkeypatch, api, status):
+    seen = _transport(monkeypatch, _by_host(lambda: httpx.Response(500), api))
+    with pytest.raises(SourceError) as err:
+        _resolve("acme/lab")
+    assert err.value.status == status
+    assert len(seen) == 2
+    assert plugin_source._commits == {}
+
+
+def test_a_resolved_commit_is_kept_for_a_short_time(monkeypatch):
+    now = [100.0]
+    looked_up = []
+
+    async def look_up(source):
+        looked_up.append(str(source))
+        return C1
+
+    monkeypatch.setattr(plugin_source, "_look_up", look_up)
+    monkeypatch.setattr(plugin_source, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    for text in ("acme/lab", "ACME/Lab", "acme/lab@main"):
+        assert _resolve(text) == C1
+    assert looked_up == ["acme/lab", "acme/lab@main"]
+    now[0] += plugin_source.COMMIT_TTL + 1
+    assert _resolve("acme/lab") == C1
+    assert looked_up == ["acme/lab", "acme/lab@main", "acme/lab"]
+
+
+def test_only_a_limited_number_of_commits_is_kept(monkeypatch):
+    async def look_up(source):
+        return C1
+
+    monkeypatch.setattr(plugin_source, "_look_up", look_up)
+    monkeypatch.setattr(plugin_source, "MAX_CACHED_COMMITS", 3)
+    for n in range(6):
+        _resolve(f"acme/lab{n}")
+    assert [key[1] for key in plugin_source._commits] == ["lab3", "lab4", "lab5"]
+
+
+def test_the_token_goes_only_to_the_api(monkeypatch, caplog):
+    sent = []
+
+    def handle(request):
+        sent.append((request.url.host, request.headers.get("authorization")))
+        return httpx.Response(500) if request.url.host == "github.com" else _ok(C1.encode())
+
+    monkeypatch.setattr(plugin_source, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handle)))
+    monkeypatch.setattr(settings, "github_token", SecretStr("s3cret-token"))
+    with caplog.at_level("DEBUG"):
+        source = parse_source("acme/lab")
+        assert asyncio.run(plugin_source.resolve_commit(source)) == C1
+        asyncio.run(plugin_source.download(source, C1))
+    assert sent == [("github.com", None), ("api.github.com", "Bearer s3cret-token"), ("codeload.github.com", None)]
+    assert "s3cret" not in caplog.text and "s3cret" not in repr(settings)
+
+
+def _foreign_zip(files: dict[str, str]) -> bytes:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for path, text in files.items():
+            z.writestr(f"top/{path}", text)
+    return out.getvalue()
+
+
+def _market(version: str = "1.0.0", **extra: str) -> bytes:
+    return _foreign_zip({
+        ".claude-plugin/marketplace.json": json.dumps({"name": "lab-market", "plugins": [
+            {"name": "web-kit", "source": "./plugins/web", "description": "Web notes."},
+            {"name": "net-kit", "source": "./plugins/net"},
+            {"name": "far-kit", "source": {"source": "github", "repo": "other/far", "ref": "v2"}},
+        ]}),
+        "plugins/web/.claude-plugin/plugin.json": json.dumps({"name": "web-kit", "version": version}),
+        "plugins/web/skills/graphql/SKILL.md": _skill("graphql-notes"),
+        "plugins/web/commands/triage.md": "---\ndescription: Sort the findings.\n---\nRank each finding.\n",
+        "plugins/web/hooks/hooks.json": "{}",
+        "plugins/net/skills/smb/SKILL.md": _skill("smb-notes"),
+        **extra,
+    })
+
+
+def test_a_marketplace_is_listed_and_each_plugin_installs_on_its_own(client, github):
+    github["commits"] = {C1: _market(), C2: _market("2.0.0", **{"plugins/web/skills/new/SKILL.md": _skill("new-notes")})}
+    listed = client.post(f"{BASE}/preview", data={"source": SOURCE}).json()
+    assert (listed["name"], listed["format"], listed["entry"]) == ("lab-market", "Claude Code marketplace", "")
+    assert listed["skills"] == [] and listed["installedId"] is None
+    assert [(e["name"], e["source"]) for e in listed["entries"]] == [
+        ("web-kit", ""), ("net-kit", ""), ("far-kit", "other/far@v2")]
+    assert {source for source, _ in github["downloads"]} == {SOURCE}
+    refused = client.post(f"{BASE}/install", data={"source": SOURCE, "commit": C1, "skills": '["graphql-notes"]'})
+    assert refused.status_code == 422 and "Choose one" in refused.json()["detail"]
+
+    one = client.post(f"{BASE}/preview", data={"source": SOURCE, "plugin": "web-kit"}).json()
+    assert (one["name"], one["format"], one["entry"]) == ("web-kit", "Claude Code plugin", "web-kit")
+    assert [(k["name"], k["kind"]) for k in one["skills"]] == [("graphql-notes", "skill"), ("triage", "command")]
+    assert one["leftOut"] == [{"kind": "hooks", "count": 1}]
+
+    for name, skill in (("web-kit", "graphql-notes"), ("net-kit", "smb-notes")):
+        r = client.post(f"{BASE}/install", data={"source": SOURCE, "commit": C1, "plugin": name,
+                                                 "skills": json.dumps([skill])})
+        assert r.status_code == 200, r.text
+    plugins = {p["name"]: p for p in client.get(BASE).json()}
+    assert {name: (p["source"], p["entry"]) for name, p in plugins.items()} == {
+        "web-kit": (SOURCE, "web-kit"), "net-kit": (SOURCE, "net-kit")}
+
+    github["head"] = C2
+    plan = client.post(f"{BASE}/{plugins['web-kit']['id']}/update", json={"apply": False}).json()
+    assert plan["version"] == "2.0.0"
+    assert [k["name"] for k in plan["added"]] == ["new-notes"]
+    assert [k["name"] for k in plan["available"]] == ["triage"]
+    assert plan["removed"] == []
+
+
+def test_an_unknown_or_outside_plugin_of_a_marketplace_is_refused(client, github):
+    github["commits"] = {C1: _market()}
+    for name, words in (("nope", "does not list"), ("far-kit", "other/far@v2"), ("./plugins/none", "no such folder")):
+        r = client.post(f"{BASE}/preview", data={"source": SOURCE, "plugin": name})
+        assert r.status_code == 422 and words in r.json()["detail"], r.text
+    assert client.post(f"{BASE}/preview", data={"source": SOURCE, "plugin": "x" * 501}).status_code == 422
+
+
+def test_an_update_stops_when_a_repository_starts_to_list_several_plugins(client, github):
+    plugin = _install(client)["plugin"]
+    github["commits"][C2] = _market()
+    r = client.post(f"{BASE}/{plugin['id']}/update", json={"apply": True, "commit": C2})
+    assert r.status_code == 409 and "several plugins" in r.json()["detail"]
+
+
+def test_a_long_playbook_can_be_installed_and_edited(client, github):
+    text = _skill("long-notes", "word " * 60_000)
+    github["commits"] = {C1: _zip({"long": text})}
+    out = _install(client, ["long-notes"])
+    assert out["installed"] == ["long-notes"]
+    saved = client.put("/api/v1/skills/long-notes", json={"body": text + "\nOne more line.\n"})
+    assert saved.status_code == 200, saved.text

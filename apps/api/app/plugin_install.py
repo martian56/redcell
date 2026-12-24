@@ -21,24 +21,27 @@ class PluginConflict(SourceError):
         super().__init__(message, 409)
 
 
-async def read(data: bytes, default_name: str) -> PluginBundle:
+async def read(data: bytes, default_name: str, choice: str = "") -> PluginBundle:
     try:
-        return await asyncio.to_thread(read_plugin, data, default_name)
+        return await asyncio.to_thread(read_plugin, data, default_name, choice)
     except PluginError as exc:
         raise SourceError(f"This plugin cannot be imported: {exc}.") from exc
 
 
-async def fetch(source_text: str, commit: str | None = None) -> tuple[PluginBundle, str, str]:
+async def fetch(source_text: str, commit: str | None = None,
+                choice: str = "") -> tuple[PluginBundle, str, str]:
     """The plugin, its source label and the commit it was read from."""
     source = plugin_source.parse_source(source_text)
     pinned = commit or await plugin_source.resolve_commit(source)
     data = await plugin_source.download(source, pinned)
-    return await read(data, source.repo), str(source), pinned
+    return await read(data, source.repo, choice), str(source), pinned
 
 
 async def install(s: AsyncSession, bundle: PluginBundle, *, source: str, commit: str,
                   names: list[str]) -> tuple[Plugin, list[PluginSkill], list[tuple[str, str]]]:
     """Store the named skills that can be used. Returns the plugin, what was stored and what was skipped."""
+    if bundle.undecided:
+        raise SourceError("This repository lists several plugins. Choose one of them to install.")
     if await plugins_repo.get_by_name(s, bundle.name) is not None:
         raise PluginConflict(f"A plugin named {bundle.name} is already installed. Update it, or remove it first.")
     chosen, skipped = plugins_repo.choose(bundle.skills, names, await plugins_repo.collisions(s))

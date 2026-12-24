@@ -10,7 +10,9 @@ from redcell_core.repositories import plugins as plugins_repo
 from redcell_core.schemas import (
     PluginDetail,
     PluginEnabledInput,
+    PluginEntry,
     PluginInstallResult,
+    PluginLeftOut,
     PluginOut,
     PluginPreview,
     PluginSkillChange,
@@ -39,12 +41,14 @@ from ..plugin_source import SourceError
 router = APIRouter(tags=["plugins"], dependencies=[Depends(current_user)])
 
 ZIP_PREFIX = "zip:"
+MAX_CHOICE = 500
 
 
 def _fields(plugin: Plugin, count: int) -> dict:
     return {
         "id": plugin.id, "name": plugin.name, "description": plugin.description,
         "version": plugin.version, "source": plugin.source, "commit": plugin.commit,
+        "entry": plugin.entry,
         "author": plugin.author, "license": plugin.license, "homepage": plugin.homepage,
         "enabled": plugin.enabled, "updatable": not plugin.source.startswith(ZIP_PREFIX),
         "skill_count": count, "installed_at": plugin.installed_at, "updated_at": plugin.updated_at,
@@ -73,7 +77,7 @@ async def _require(s: AsyncSession, plugin_id: str, *, lock: bool = False) -> Pl
 
 def _preview_skill(skill: PluginSkill, taken: dict[str, str]) -> PluginSkillPreview:
     clash = None if skill.reason else taken.get(skill.slug)
-    return PluginSkillPreview(name=skill.name, path=skill.path, description=skill.description,
+    return PluginSkillPreview(name=skill.name, path=skill.path, kind=skill.kind, description=skill.description,
                               size=skill.size, valid=skill.reason is None, collides=clash is not None,
                               reason=skill.reason or clash, extra_files=skill.extra_files, body=skill.text)
 
@@ -82,27 +86,32 @@ def _notes(pairs: list[tuple[str, str]]) -> list[PluginSkillNote]:
     return [PluginSkillNote(name=name, reason=reason) for name, reason in pairs]
 
 
-async def _read(data: bytes, default_name: str) -> PluginBundle:
+def _entries(bundle: PluginBundle) -> list[PluginEntry]:
+    return [PluginEntry(name=e.name, description=clean_text(e.fields.get("description"), 500), source=e.source,
+                        folder=e.folder, note=e.note) for e in bundle.entries]
+
+
+async def _read(data: bytes, default_name: str, choice: str) -> PluginBundle:
     try:
-        return await plugin_install.read(data, default_name)
+        return await plugin_install.read(data, default_name, choice)
     except SourceError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
 
 
-async def _fetch(source_text: str, commit: str | None) -> tuple[PluginBundle, str, str]:
+async def _fetch(source_text: str, commit: str | None, choice: str) -> tuple[PluginBundle, str, str]:
     try:
-        return await plugin_install.fetch(source_text, commit)
+        return await plugin_install.fetch(source_text, commit, choice)
     except SourceError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
 
 
-async def _load(source: str | None, file: UploadFile | None,
-                commit: str | None) -> tuple[PluginBundle, str, str]:
+async def _load(source: str | None, file: UploadFile | None, commit: str | None,
+                choice: str) -> tuple[PluginBundle, str, str]:
     """The plugin, its source label and its commit, from a repository or an uploaded zip."""
     if file is None:
         if not (source or "").strip():
             raise HTTPException(422, "Enter a repository or upload a zip.")
-        return await _fetch(source or "", commit)
+        return await _fetch(source or "", commit, choice)
     if (source or "").strip():
         raise HTTPException(422, "Send either a repository or a zip, not both.")
     data = await file.read(MAX_ARCHIVE_BYTES + 1)
@@ -112,7 +121,8 @@ async def _load(source: str | None, file: UploadFile | None,
     if commit and commit != digest:
         raise HTTPException(409, "This zip is not the one that was previewed. Preview it again.")
     name = clean_text((file.filename or "").replace("\\", "/").rpartition("/")[2], 100) or "plugin.zip"
-    return await _read(data, name[:-4] if name.lower().endswith(".zip") else name), f"{ZIP_PREFIX}{name}", digest
+    stem = name[:-4] if name.lower().endswith(".zip") else name
+    return await _read(data, stem, choice), f"{ZIP_PREFIX}{name}", digest
 
 
 def _names(raw: str) -> list[str]:
@@ -129,26 +139,30 @@ def _names(raw: str) -> list[str]:
 
 @router.post("/plugins/preview", response_model=PluginPreview)
 async def preview_plugin(source: str | None = Form(None), file: UploadFile | None = None,
+                         plugin: str = Form("", max_length=MAX_CHOICE),
                          s: AsyncSession = Depends(db)) -> PluginPreview:
-    bundle, label, commit = await _load(source, file, None)
+    bundle, label, commit = await _load(source, file, None, plugin)
     taken = await plugins_repo.collisions(s)
-    existing = await plugins_repo.get_by_name(s, bundle.name)
+    existing = None if bundle.undecided else await plugins_repo.get_by_name(s, bundle.name)
     return PluginPreview(name=bundle.name, description=bundle.description, version=bundle.version,
                          author=bundle.author, license=bundle.license, homepage=bundle.homepage,
                          source=label, commit=commit, installed_id=existing.id if existing else None,
+                         format=bundle.format, entry=bundle.entry, entries=_entries(bundle),
+                         left_out=[PluginLeftOut(kind=kind, count=n) for kind, n in bundle.left_out.items()],
                          skills=[_preview_skill(k, taken) for k in bundle.skills])
 
 
 @router.post("/plugins/install", response_model=PluginInstallResult)
 async def install_plugin(skills: str = Form(...), commit: str = Form(...), source: str | None = Form(None),
-                         file: UploadFile | None = None, s: AsyncSession = Depends(db)) -> PluginInstallResult:
+                         file: UploadFile | None = None, plugin: str = Form("", max_length=MAX_CHOICE),
+                         s: AsyncSession = Depends(db)) -> PluginInstallResult:
     names = _names(skills)
-    bundle, label, pinned = await _load(source, file, commit)
+    bundle, label, pinned = await _load(source, file, commit, plugin)
     try:
-        plugin, chosen, skipped = await plugin_install.install(s, bundle, source=label, commit=pinned, names=names)
+        row, chosen, skipped = await plugin_install.install(s, bundle, source=label, commit=pinned, names=names)
     except SourceError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
-    result = PluginInstallResult(plugin=await _detail(s, plugin), installed=[k.name for k in chosen],
+    result = PluginInstallResult(plugin=await _detail(s, row), installed=[k.name for k in chosen],
                                  skipped=_notes(skipped))
     await s.commit()
     return result
@@ -188,7 +202,9 @@ async def update_plugin(plugin_id: str, body: PluginUpdateInput,
         raise HTTPException(409, "This plugin came from a zip. Remove it and upload the new zip instead.")
     if body.apply and not body.commit:
         raise HTTPException(422, "Send the commit you reviewed to apply the update.")
-    bundle, _, commit = await _fetch(plugin.source, body.commit)
+    bundle, _, commit = await _fetch(plugin.source, body.commit, plugin.entry)
+    if bundle.undecided:
+        raise HTTPException(409, "This repository now lists several plugins. Remove this one and add the one you want.")
     plugin = await _require(s, plugin_id, lock=True)
     before = plugin.commit
     taken = await plugins_repo.collisions(s, plugin.id)
