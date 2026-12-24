@@ -230,6 +230,11 @@ class Agent(Camel):
     cost_usd: float = 0.0
     compactions: int = 0
 
+    @field_validator("context_estimated", "input_tokens", "output_tokens", "cost_usd", "compactions", mode="before")
+    @classmethod
+    def _missing_as_zero(cls, v: object) -> object:
+        return 0 if v is None else v
+
 
 class AgentEdge(Camel):
     from_: str = Field(alias="from")
