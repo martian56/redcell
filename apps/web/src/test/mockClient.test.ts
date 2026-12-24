@@ -63,6 +63,20 @@ describe('plugins', () => {
     expect((await client.skills.get('GraphQL testing')).body).toBe(body);
   });
 
+  it('lists the plugins of a marketplace and installs the chosen one', async () => {
+    const source = 'acme/marketplace';
+    const listed = await client.plugins.preview({ source });
+    expect(listed.skills).toEqual([]);
+    expect(listed.entries.map((e) => e.name)).toContain('web-kit');
+    const input = { source, plugin: 'web-kit' };
+    const preview = await client.plugins.preview(input);
+    expect(preview.entry).toBe('web-kit');
+    const { plugin } = await client.plugins.install(input, preview.commit, preview.skills.map((k) => k.name));
+    expect(plugin).toMatchObject({ name: 'web-kit', source, entry: 'web-kit', skillCount: 2 });
+    await client.plugins.remove(plugin.id);
+    await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
+  });
+
   it('refuses an address outside GitHub', async () => {
     await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
   });

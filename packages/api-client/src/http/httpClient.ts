@@ -51,6 +51,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     const fd = new FormData();
     if ('file' in input) fd.append('file', input.file, input.file.name);
     else fd.append('source', input.source);
+    if (input.plugin) fd.append('plugin', input.plugin);
     for (const [k, v] of Object.entries(fields)) fd.append(k, v);
     return { method: 'POST', body: fd, headers: {} };
   };

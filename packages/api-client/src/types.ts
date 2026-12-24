@@ -945,6 +945,7 @@ export interface Plugin {
   description: string;
   version: string;
   source: string;
+  entry: string;
   commit: string;
   author: string;
   license: string;
@@ -967,9 +968,12 @@ export interface PluginDetail extends Plugin {
   skills: PluginSkill[];
 }
 
+export type PluginSkillKind = 'skill' | 'command' | 'rule' | 'context';
+
 export interface PluginSkillPreview {
   name: string;
   path: string;
+  kind: PluginSkillKind;
   description: string;
   size: number;
   valid: boolean;
@@ -977,6 +981,19 @@ export interface PluginSkillPreview {
   reason: string | null;
   extraFiles: number;
   body: string;
+}
+
+export interface PluginEntry {
+  name: string;
+  description: string;
+  source: string;
+  folder: string;
+  note: string;
+}
+
+export interface PluginLeftOut {
+  kind: 'hooks' | 'mcp' | 'agents' | 'scripts' | 'binaries' | 'other';
+  count: number;
 }
 
 export interface PluginPreview {
@@ -989,10 +1006,14 @@ export interface PluginPreview {
   source: string;
   commit: string;
   installedId: string | null;
+  format: string;
+  entry: string;
+  entries: PluginEntry[];
+  leftOut: PluginLeftOut[];
   skills: PluginSkillPreview[];
 }
 
-export type PluginInput = { source: string } | { file: File };
+export type PluginInput = ({ source: string } | { file: File }) & { plugin?: string };
 
 export interface PluginSkillNote {
   name: string;
