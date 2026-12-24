@@ -23,6 +23,7 @@ from .routers import (
     memory,
     notifications,
     planning,
+    plugins,
     reports,
     resources,
     skills,
@@ -81,7 +82,8 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix
     for r in (auth.router, planning.router, resources.router, settings_router.router, infra.router,
               files.router, reports.router, system.router,
-              notifications.router, interceptions.router, memory.router, skills.router, vpn.router,
+              notifications.router, interceptions.router, memory.router, skills.router,
+              plugins.router, vpn.router,
               chat_media.router, ws.router):
         app.include_router(r, prefix=prefix)
 

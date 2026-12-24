@@ -24,6 +24,9 @@ def _summary_fields(skill: Skill) -> dict:
         "enabled": skill.enabled,
         "overrides_builtin": skill.overrides_builtin,
         "customized": skill.customized,
+        "plugin_id": skill.plugin_id,
+        "plugin_name": skill.plugin_name,
+        "plugin_enabled": skill.plugin_enabled,
     }
 
 
@@ -66,6 +69,8 @@ async def save_skill(name: str, body: SkillSaveInput, s: AsyncSession = Depends(
 @router.patch("/skills/{name}", response_model=SkillDetail)
 async def set_skill_enabled(name: str, body: SkillEnabledInput, s: AsyncSession = Depends(db)) -> SkillDetail:
     skill = await _require(s, name)
+    if body.enabled and not skill.plugin_enabled:
+        raise HTTPException(409, f"Turn on the {skill.plugin_name} plugin to use this playbook.")
     await skills_repo.set_enabled(s, skill.name, body.enabled)
     return _detail(await _require(s, skill.name))
 
