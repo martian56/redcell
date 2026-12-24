@@ -81,6 +81,9 @@ def make_runner(monkeypatch, llm=None, window=SMALL_WINDOW):
         asked, r.asked = r.asked, None
         return asked
 
+    async def same_settings():
+        return None
+
     async def steps(meter, earlier):
         return (earlier + "\nlast steps").strip()
 
@@ -90,6 +93,7 @@ def make_runner(monkeypatch, llm=None, window=SMALL_WINDOW):
     monkeypatch.setattr(r, "_book_usage", book)
     monkeypatch.setattr(r, "_previous_run_context", previous)
     monkeypatch.setattr(r, "_recent_steps", steps)
+    monkeypatch.setattr(r, "_follow_settings", same_settings)
     monkeypatch.setattr(steer, "take_compact", take)
     return r
 

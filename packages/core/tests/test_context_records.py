@@ -31,6 +31,7 @@ from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
+from redcell_core.repositories import settings as settings_repo
 from redcell_core.repositories import shells as shells_repo
 from redcell_core.repositories import target_artifacts as artifacts_repo
 
@@ -439,3 +440,22 @@ async def test_a_request_made_during_a_compaction_is_also_carried_out(monkeypatc
     await steer.request_compact(rid, None)
     await compact_idle_run(_Bus(), rid)
     assert asked and not await steer.compact_requested(rid) and not await steer.compacting(rid)
+
+
+async def test_a_running_engine_follows_a_change_in_the_settings():
+    _, rid = await _run()
+    r = await _live(rid)
+    async with session_scope() as s:
+        before = dict((await settings_repo.get(s)).execution)
+        await settings_repo.save(s, {"execution": {**before, "auto_compact": False}})
+    try:
+        _, kept = await r._complete_in_context(_history(60), [])
+        assert len(kept) == 122
+        async with session_scope() as s:
+            await settings_repo.save(s, {"execution": {**before, "auto_compact": True, "compact_at_percent": 40}})
+        await r._complete_in_context(_history(20), [])
+        async with session_scope() as s:
+            assert len(await compactions_repo.list_for_run(s, rid)) == 1
+    finally:
+        async with session_scope() as s:
+            await settings_repo.save(s, {"execution": before})

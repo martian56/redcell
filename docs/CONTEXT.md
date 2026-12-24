@@ -49,7 +49,7 @@ While a run is active this happens before its next model call. If the orchestrat
 
 ## Settings
 
-Under **Settings > Execution**:
+Under **Settings > Execution**. A run that is already working follows a change to the first two from its next model call:
 
 | Setting | Default | What it does |
 | --- | --- | --- |

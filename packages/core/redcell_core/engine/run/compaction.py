@@ -18,6 +18,7 @@ from ...repositories import agents as agents_repo
 from ...repositories import compactions as compactions_repo
 from ...repositories import decisions as decisions_repo
 from ...repositories import runs as runs_repo
+from ...repositories import settings as settings_repo
 from ...schemas import ExecutionSettings
 from .. import context_window as cw
 from ..llm import refused_by
@@ -96,6 +97,17 @@ class CompactionMixin:
 
     def _limits(self) -> ExecutionSettings:
         return self._exec_settings or ExecutionSettings()
+
+    async def _follow_settings(self) -> None:
+        """Pick up a change to the compaction settings, so a running engine does what Settings says."""
+        try:
+            async with session_scope() as s:
+                now = ExecutionSettings(**((await settings_repo.get(s)).execution or {}))
+        except Exception:
+            _log.debug("could not read the compaction settings", exc_info=True)
+            return
+        self._exec_settings = self._limits().model_copy(
+            update={"auto_compact": now.auto_compact, "compact_at_percent": now.compact_at_percent})
 
     def _meter(self) -> cw.AgentMeter:
         meter = cw.agent_meter.get()
@@ -189,6 +201,7 @@ class CompactionMixin:
         asked = await steer.take_compact(self.run_id) if meter.role != "executor" else None
         if asked is not None:
             return await self._compact(messages, tools, fixed, MANUAL, asked.get("focus") or None) or messages
+        await self._follow_settings()
         policy = self._policy(self._answering_model(_executor_llm.get() or self.llm))
         size = meter.scale(cw.estimate_tokens([*fixed[0], *messages, *fixed[1]], tools))
         if policy.trigger is None or size < max(policy.trigger, meter.floor):
