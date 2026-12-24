@@ -164,6 +164,16 @@ function Header({
         ))}
         {agent.model ? <span className="min-w-0 truncate">{agent.model}</span> : null}
       </div>
+      {agent.outcome && !isActive(agent) ? (
+        <p
+          className={cn(
+            'mt-2 max-h-32 overflow-auto whitespace-pre-wrap break-words text-[12.5px] leading-relaxed',
+            group === 'failed' ? 'text-crit' : 'text-text',
+          )}
+        >
+          {agent.outcome}
+        </p>
+      ) : null}
       {findings.length ? (
         <ul className="-mx-1.5 mt-2" aria-label="Findings of this agent">
           {findings.map((f) => (

@@ -148,7 +148,7 @@ describe('watching one agent', () => {
   it('is readable after the agent finished', async () => {
     show(<ContextPanel />, '/?agent=ag-recon');
     const view = await screen.findByRole('region', { name: 'Activity of recon' });
-    expect(await within(view).findByText('18 subdomains, 11 of them resolve')).toBeInTheDocument();
+    expect(await within(view).findByText('18 subdomains, 11 of them resolve', { selector: 'li p' })).toBeInTheDocument();
     expect(within(view).queryByText('Follow live')).not.toBeInTheDocument();
   });
 
@@ -186,5 +186,13 @@ describe('the findings of an agent', () => {
     show(<ContextPanel />, '/?agent=ag-auth');
     const list = await screen.findByRole('list', { name: 'Findings of this agent' });
     expect(within(list).getByRole('button', { name: /Auth bypass via JWT/ })).toBeInTheDocument();
+  });
+});
+
+describe('the result of an agent that ended', () => {
+  it('is shown in full at the top', async () => {
+    show(<ContextPanel />, '/?agent=ag-recon');
+    const view = await screen.findByRole('region', { name: 'Activity of recon' });
+    expect(within(view.querySelector('header')!).getByText('18 subdomains, 11 of them resolve')).toBeInTheDocument();
   });
 });
