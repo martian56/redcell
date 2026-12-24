@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 
 from fastapi import APIRouter, Depends, Form, HTTPException, UploadFile
@@ -26,16 +25,14 @@ from redcell_core.skills import SkillError, parse_skill_text
 from redcell_core.skills.plugins import (
     MAX_ARCHIVE_BYTES,
     PluginBundle,
-    PluginError,
     PluginSkill,
     archive_digest,
     clean_text,
-    read_plugin,
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .. import plugin_source
+from .. import plugin_install
 from ..deps import db
 from ..plugin_source import SourceError
 
@@ -87,20 +84,16 @@ def _notes(pairs: list[tuple[str, str]]) -> list[PluginSkillNote]:
 
 async def _read(data: bytes, default_name: str) -> PluginBundle:
     try:
-        return await asyncio.to_thread(read_plugin, data, default_name)
-    except PluginError as exc:
-        text = str(exc)
-        raise HTTPException(422, f"This plugin cannot be imported: {text}.") from exc
+        return await plugin_install.read(data, default_name)
+    except SourceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
 
 
 async def _fetch(source_text: str, commit: str | None) -> tuple[PluginBundle, str, str]:
     try:
-        source = plugin_source.parse_source(source_text)
-        pinned = commit or await plugin_source.resolve_commit(source)
-        data = await plugin_source.download(source, pinned)
+        return await plugin_install.fetch(source_text, commit)
     except SourceError as exc:
         raise HTTPException(exc.status, str(exc)) from exc
-    return await _read(data, source.repo), str(source), pinned
 
 
 async def _load(source: str | None, file: UploadFile | None,
@@ -151,19 +144,10 @@ async def install_plugin(skills: str = Form(...), commit: str = Form(...), sourc
                          file: UploadFile | None = None, s: AsyncSession = Depends(db)) -> PluginInstallResult:
     names = _names(skills)
     bundle, label, pinned = await _load(source, file, commit)
-    conflict = HTTPException(409, f"A plugin named {bundle.name} is already installed. "
-                                  "Update it, or remove it first.")
-    if await plugins_repo.get_by_name(s, bundle.name) is not None:
-        raise conflict
-    chosen, skipped = plugins_repo.choose(bundle.skills, names, await plugins_repo.collisions(s))
-    if not chosen:
-        reasons = "; ".join(f"{name}: {reason}" for name, reason in skipped[:5])
-        raise HTTPException(422, f"None of the chosen skills can be installed. {reasons}.")
     try:
-        plugin = await plugins_repo.install(s, bundle, source=label, commit=pinned, skills=chosen)
-    except IntegrityError as exc:
-        raise HTTPException(409, "A plugin or playbook with the same name was added meanwhile. "
-                                 "Preview the plugin again.") from exc
+        plugin, chosen, skipped = await plugin_install.install(s, bundle, source=label, commit=pinned, names=names)
+    except SourceError as exc:
+        raise HTTPException(exc.status, str(exc)) from exc
     result = PluginInstallResult(plugin=await _detail(s, plugin), installed=[k.name for k in chosen],
                                  skipped=_notes(skipped))
     await s.commit()

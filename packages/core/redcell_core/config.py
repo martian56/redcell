@@ -93,6 +93,7 @@ class Settings(BaseSettings):
 
     # Directory of user-supplied SKILL.md playbooks (issue #299). Empty means none.
     skills_dir: str = ""
+    default_plugins: str = "martian56/redcell-skills"
 
     bucket_uploads: str = "uploads"
     bucket_loot: str = "loot"

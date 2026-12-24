@@ -36,16 +36,34 @@ async def save(s: AsyncSession, data: dict) -> AppSettings:
     return row
 
 
+async def _locked(s: AsyncSession) -> AppSettings:
+    await get(s)
+    return await s.get_one(AppSettings, "global", with_for_update=True, populate_existing=True)
+
+
 async def dismissed_actions(s: AsyncSession) -> list[str]:
     row = await get(s)
     return list((row.onboarding or {}).get("dismissed", []))
 
 
 async def dismiss_action(s: AsyncSession, key: str) -> list[str]:
-    row = await get(s)
+    row = await _locked(s)
     dismissed = list((row.onboarding or {}).get("dismissed", []))
     if key not in dismissed:
         dismissed.append(key)
     row.onboarding = {**(row.onboarding or {}), "dismissed": dismissed}
     await s.flush()
     return dismissed
+
+
+async def handled_default_plugins(s: AsyncSession, *, lock: bool = False) -> list[str]:
+    row = await _locked(s) if lock else await get(s)
+    return list((row.onboarding or {}).get("default_plugins", []))
+
+
+async def mark_default_plugin(s: AsyncSession, key: str) -> None:
+    row = await _locked(s)
+    handled = list((row.onboarding or {}).get("default_plugins", []))
+    if key not in handled:
+        row.onboarding = {**(row.onboarding or {}), "default_plugins": [*handled, key]}
+        await s.flush()

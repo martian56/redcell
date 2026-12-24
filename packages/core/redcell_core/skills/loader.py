@@ -92,7 +92,7 @@ def _closes(text: str, quote: str) -> bool:
     if not text.endswith(quote):
         return False
     if quote == "'":
-        return True
+        return (len(text) - len(text.rstrip("'"))) % 2 == 1
     body = text[:-1]
     return (len(body) - len(body.rstrip("\\"))) % 2 == 0
 

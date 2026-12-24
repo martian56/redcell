@@ -126,7 +126,7 @@ a zip of the plugin folder. The preview shows every skill with its full text. No
 saved until you install.
 
 - An imported skill is text the agent follows as instructions, so read it first.
-- A new plugin starts off. Its skills are stored but not offered to the agent until you
+- A plugin you add starts off. Its skills are stored but not offered to the agent until you
   turn the plugin on. Single skills can be turned off with their own switch.
 - A skill is skipped, with the reason, when it cannot be read, is larger than 64 KB, or has
   the name or slash command of a playbook you already have. Nothing is overwritten.
@@ -137,6 +137,22 @@ saved until you install.
   automatically. Playbooks you attach yourself come on top of those, and each one makes
   every share smaller. Put what matters most at the top.
 - An archive can be up to 25 MB, 200 MB unpacked, with at most 10,000 files and 1000 skills.
+
+### Default plugin
+
+On its first start REDCELL installs the
+[martian56/redcell-skills](https://github.com/martian56/redcell-skills) plugin in the
+background, already turned on. This also happens on the first start after an upgrade from a
+version without it. It needs internet access to github.com (`api.github.com` and
+`codeload.github.com`). If the download fails, REDCELL logs a warning, carries on without the
+plugin and tries again on the next start. Once it has been installed it is never installed
+again, so if you remove it, it stays removed. If you already have a plugin with the same
+name, yours is left as it is. Skills that clash with your playbooks are skipped, as in any
+other install.
+
+Set `REDCELL_DEFAULT_PLUGINS` to a comma separated list of `owner/repo` or `owner/repo@ref`
+to install other plugins, or set it to an empty value to install none. Without a ref, the
+newest commit of the default branch is used.
 
 ### Updating
 
