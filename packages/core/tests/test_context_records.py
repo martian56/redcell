@@ -1,6 +1,7 @@
 """Context use on record: usage per agent, the state rebuilt from the database, and compactions that last."""
 
 import json
+import secrets
 
 import pytest
 import redis.asyncio as redis
@@ -373,7 +374,7 @@ async def test_a_redis_failure_never_counts_as_holding_the_conversation(monkeypa
 
 
 async def test_only_the_holder_can_release_the_conversation():
-    rid = "run-held"
+    rid = f"run-held-{secrets.token_hex(4)}"
     held = await steer.begin_compacting(rid)
     assert held and not await steer.begin_compacting(rid)
     await steer.end_compacting(rid, "someone else")
