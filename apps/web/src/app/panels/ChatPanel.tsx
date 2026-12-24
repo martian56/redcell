@@ -55,10 +55,17 @@ import {
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
+import { CompactionNoteRow } from './chat/CompactionNote';
+import { ContextMeter } from './chat/ContextMeter';
+import { useCompactContext, useCompactionNotes, useRunContext } from '@/features/contextHooks';
+import { hasContext } from '@/features/usage';
 import type { KnowledgeUse } from '@/lib/knowledge';
+import { compactCommand, type CompactionNote } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
+
+const MAX_FOCUS = 1000;
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
   thought: 'Thinking',
@@ -137,7 +144,10 @@ export type ThreadRow =
   | { kind: 'message'; message: ChatMessage; index: number; divider: boolean; opened?: boolean }
   | { kind: 'empty'; run: Run };
 
-export type ChatRow = ThreadRow | { kind: 'knowledge'; runId: string; uses: KnowledgeUse[]; divider: boolean };
+export type ChatRow =
+  | ThreadRow
+  | { kind: 'knowledge'; runId: string; uses: KnowledgeUse[]; divider: boolean }
+  | { kind: 'compaction'; runId: string; note: CompactionNote };
 
 const LIVE_RUN = new Set<Run['status']>(['queued', 'running', 'paused']);
 
@@ -191,6 +201,31 @@ export function withKnowledge(rows: ThreadRow[], uses: KnowledgeUse[]): ChatRow[
     if (next) out.push({ kind: 'knowledge', runId: rowRun(row), uses: next, divider: false });
     return out;
   });
+}
+
+function placeOf(row: ChatRow): { runId: string; ts: string } {
+  if (row.kind === 'message') return { runId: row.message.runId, ts: row.message.ts };
+  if (row.kind === 'empty') return { runId: row.run.id, ts: row.run.startedAt };
+  if (row.kind === 'knowledge') return { runId: row.runId, ts: row.uses[0]!.ts };
+  return { runId: row.runId, ts: row.note.ts };
+}
+
+export function withCompactions(rows: ChatRow[], notes: CompactionNote[]): ChatRow[] {
+  const out = [...rows];
+  for (const note of notes) {
+    const at = Date.parse(note.ts);
+    let first = -1;
+    let slot = -1;
+    out.forEach((row, i) => {
+      const place = placeOf(row);
+      if (place.runId !== note.runId) return;
+      if (first < 0) first = i;
+      if (Date.parse(place.ts) <= at) slot = i;
+    });
+    const after = slot >= 0 ? slot : first;
+    if (after >= 0) out.splice(after + 1, 0, { kind: 'compaction', runId: note.runId, note });
+  }
+  return out;
 }
 
 export function emptyRunLine(run: Run): string | null {
@@ -433,6 +468,10 @@ export function ChatPanel() {
   const { messages, send, loaded } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
   const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
+  const compactionNotes = useCompactionNotes(sessionId, chatRunId);
+  const { data: context } = useRunContext(chatRunId);
+  const compactable = hasContext(context?.agent);
+  const { mutate: compact, isPending: compacting } = useCompactContext(chatRunId);
   const runReveal = useUI((s) => s.runReveal);
   const questionFocus = useUI((s) => s.questionFocus);
   const questionHandled = useUI((s) => s.questionHandled);
@@ -679,9 +718,15 @@ export function ChatPanel() {
     const out: ChatCommand[] = [];
     const cmd = (name: string, description: string, act: () => void, leavesComposer = false) =>
       out.push({ id: `command:${name}`, name, description, group: 'Commands', run: act, leavesComposer });
+    const addCompact = () => {
+      if (!compactable) return;
+      cmd('compact', 'Make room in the context. Press Tab to say what to keep', () => compact(undefined));
+      out[out.length - 1]!.takesText = true;
+    };
     if (planning) {
       cmd('start', 'Start the run with the current settings', () => void startRun(), true);
       cmd('settings', 'Open the session settings', () => revealPanel('settings'), true);
+      addCompact();
       return out;
     }
     const items = playbookItems(available);
@@ -717,6 +762,7 @@ export function ChatPanel() {
       () => navigate(sessionId ? `/reports?session=${sessionId}` : '/reports'),
       true,
     );
+    addCompact();
     const which = otherLive ? 'the live run' : 'the run';
     if (controlRunId && runStatus === 'running') cmd('pause', `Pause ${which}`, () => pauseRun(controlRunId));
     if (controlRunId && runStatus && ['paused', 'failed', 'stopped'].includes(runStatus)) {
@@ -726,7 +772,7 @@ export function ChatPanel() {
       cmd('stop', `Stop ${which}`, () => stopRun(controlRunId));
     }
     return out;
-  }, [controlRunId, otherLive, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
+  }, [compactable, compact, controlRunId, otherLive, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
 
   const slashItems = useMemo(
     () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
@@ -780,7 +826,11 @@ export function ChatPanel() {
       if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
         e.preventDefault();
         const item = slashItems[slashActive];
-        if (item) acceptSlash(item);
+        if (item?.takesText && e.key === 'Tab') {
+          const typed = `/${item.name} `;
+          nextCaret.current = token.start + typed.length;
+          setText(text.slice(0, token.start) + typed + text.slice(token.end).replace(/^[ \t]+/, ''));
+        } else if (item) acceptSlash(item);
         return;
       }
       if (e.key === 'Escape') {
@@ -803,6 +853,13 @@ export function ChatPanel() {
     const t = (value ?? text).trim();
     const fromComposer = value === undefined;
     const attached = fromComposer ? playbooks : [];
+    const command = fromComposer ? compactCommand(t) : null;
+    if (command) {
+      setText('');
+      setCaret(0);
+      compact(command.focus.slice(0, MAX_FOCUS) || undefined);
+      return;
+    }
     const draftText = text;
     const draftPriority = priority;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
@@ -848,7 +905,7 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
 
-  const rows = withKnowledge(threadRows(messages, runs), knowledgeUses);
+  const rows = withCompactions(withKnowledge(threadRows(messages, runs), knowledgeUses), compactionNotes);
   const onlySelectedRun = rows.every((r) => r.kind === 'empty' && r.run.id === runId);
   const empty =
     loaded &&
@@ -917,7 +974,7 @@ export function ChatPanel() {
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
         </div>
       ) : null}
-      <div ref={composerRef} className="relative">
+      <div ref={composerRef} data-composer className="relative">
         {slashOpen ? (
           <SlashMenu listId={listId} items={slashItems} active={slashActive} onPick={acceptSlash} onHover={setSlashIndex} />
         ) : null}
@@ -999,6 +1056,7 @@ export function ChatPanel() {
           }
           rightSlot={
             <>
+              <ContextMeter runId={chatRunId} context={context} busy={compacting} onCompact={() => compact(undefined)} />
               {recordable ? (
                 <MicButton
                   voice={voice}
@@ -1125,6 +1183,7 @@ export function ChatPanel() {
                     </div>
                   );
                 }
+                if (row.kind === 'compaction') return <CompactionNoteRow key={`compaction-${row.note.id}`} note={row.note} />;
                 if (row.kind === 'knowledge') {
                   return (
                     <div key={`knowledge-${row.uses[0]!.id}`} className="flex flex-col gap-7">

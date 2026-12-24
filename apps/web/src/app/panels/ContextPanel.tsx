@@ -1,12 +1,13 @@
 import type { ReactNode } from 'react';
 import { useUI } from '@/store/ui';
-import { useAgentGraph, useFindings, usePlan, useRunEvents, useSession } from '@/features/hooks';
-import { GROUP_LABEL, agentSeconds, callsText, findingsText, groupOf, isActive, timeOf } from '@/features/agents';
-import { fmtDuration } from '@/lib/format';
+import { useAgentGraph, useFindings, useSession } from '@/features/hooks';
+import { useLiveUsage } from '@/features/contextHooks';
+import { isActive } from '@/features/agents';
+import { useNow } from '@/lib/useNow';
 import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
-import type { Agent, EventMsg, Finding } from '@redcell/api-client';
+import type { Finding } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
-import { eventText, isFeedEvent } from '@/lib/plan';
+import { AgentWatch } from './agents/AgentWatch';
 
 const NOISE_LABELS: Record<string, string> = {
   quiet: 'Quiet',
@@ -24,17 +25,24 @@ export function ContextPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const runId = useUI((s) => s.activeRunId);
   const selection = useUI((s) => s.selection);
+  const select = useUI((s) => s.select);
   const { data: session } = useSession(engId);
   const { data: findings } = useFindings(engId);
   const { data: graph } = useAgentGraph(runId);
-  const events = useRunEvents(runId);
+  const agent = selection?.type === 'agent' ? graph?.nodes.find((n) => n.id === selection.id) : undefined;
+  useLiveUsage(agent ? runId : null);
+  const now = useNow(!!agent && isActive(agent));
 
-  if (selection?.type === 'agent' && graph) {
-    const agent = graph.nodes.find((n) => n.id === selection.id);
-    if (agent) {
-      const recent = events.filter((e) => e.source === agent.name && isFeedEvent(e)).slice(0, 8);
-      return <AgentDetail agent={agent} recent={recent} />;
-    }
+  if (agent) {
+    return (
+      <AgentWatch
+        key={agent.id}
+        agent={agent}
+        now={now}
+        findings={findings ?? []}
+        onFinding={(id) => select({ type: 'finding', id })}
+      />
+    );
   }
 
   const finding =
@@ -139,69 +147,6 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
       <div className="flex flex-wrap gap-2 pt-1">
         <Button variant="primary">Add to report</Button>
         <Button>Open in proxy</Button>
-      </div>
-    </div>
-  );
-}
-
-function AgentDetail({ agent, recent }: { agent: Agent; recent: EventMsg[] }) {
-  const { data: plan } = usePlan(agent.objectiveId ? agent.runId : null);
-  const task = plan?.find((t) => t.id === agent.objectiveId);
-  const started = timeOf(agent.startedAt);
-  const seconds = agentSeconds(agent, Date.now());
-  const facts = [
-    GROUP_LABEL[groupOf(agent.status)],
-    callsText(agent),
-    findingsText(agent),
-    seconds === null ? '' : `${isActive(agent) ? 'running for' : 'took'} ${fmtDuration(seconds)}`,
-    started === null ? '' : `started at ${new Date(started).toLocaleTimeString()}`,
-  ].filter(Boolean);
-  return (
-    <div className="flex flex-col gap-3.5 p-3.5">
-      <div className="flex items-center gap-2">
-        <Pill>{agent.role}</Pill>
-        <Pill tone="live">agent</Pill>
-      </div>
-      <h2 className="font-mono text-sm font-bold">{agent.name}</h2>
-      <div>
-        <Label>Status</Label>
-        <p className="text-xs text-muted">
-          {facts.join(', ')}
-        </p>
-      </div>
-      {agent.objective ? (
-        <div>
-          <Label>Objective</Label>
-          <p className="text-xs text-text">{agent.objective}</p>
-          {task ? <p className="mt-1 text-[11px] text-faint">Plan task: {task.title}</p> : null}
-        </div>
-      ) : null}
-      {agent.outcome ? (
-        <div>
-          <Label>Outcome</Label>
-          <p className="text-xs text-muted">{agent.outcome}</p>
-        </div>
-      ) : null}
-      <div>
-        <Label>{isActive(agent) ? 'Current action' : 'Last action'}</Label>
-        <Code>{agent.action || '-'}</Code>
-      </div>
-      <div>
-        <Label>Recent activity</Label>
-        {recent.length ? (
-          <div className="flex flex-col gap-1">
-            {recent.map((e) => (
-              <div key={e.id} className="flex gap-2 font-mono text-[11px] leading-relaxed">
-                <span className="text-faint">{new Date(e.ts).toLocaleTimeString()}</span>
-                <span className="min-w-0 flex-1 truncate text-muted" data-tip={eventText(e)}>
-                  {eventText(e)}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[11px] text-faint">No activity streamed yet for this agent.</p>
-        )}
       </div>
     </div>
   );

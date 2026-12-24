@@ -5,6 +5,7 @@ import type { SlashItem } from '@/lib/slashCommands';
 export interface ChatCommand extends SlashItem {
   run: () => void;
   leavesComposer?: boolean;
+  takesText?: boolean;
 }
 
 export function SlashMenu({

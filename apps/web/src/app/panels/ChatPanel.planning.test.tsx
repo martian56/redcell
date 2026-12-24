@@ -115,13 +115,13 @@ describe('planning in the session chat', () => {
     expect(within(card).getByText('Add at least one target first.')).toBeInTheDocument();
   });
 
-  it('offers /start and /settings while planning and nothing that needs a run', async () => {
+  it('offers /start, /settings and /compact while planning and nothing that needs a run', async () => {
     const start = vi.spyOn(h.client.sessions, 'start');
     renderPanel();
     await latestCard();
     fireEvent.change(box(), { target: { value: '/' } });
     const names = screen.getAllByRole('option').map((o) => o.querySelector('span')?.textContent);
-    expect(names).toEqual(['/start', '/settings']);
+    expect(names).toEqual(['/start', '/settings', '/compact']);
     fireEvent.change(box(), { target: { value: '/settings' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
     const panels = Object.values(useWorkspace.getState().tiles).flatMap((t) => t.panels);
