@@ -1,3 +1,4 @@
+import pytest
 from redcell_core.engine.scope import in_scope, is_destructive, target_host
 
 
@@ -57,6 +58,26 @@ def test_scope_entry_with_port_still_excludes_other_hosts():
 def test_port_in_a_scope_entry_does_not_limit_the_port():
     assert in_scope("http://example.com:9000", ["http://example.com:8080"]) is True
     assert in_scope("http://example.com:9000", ["example.com:8080"]) is True
+
+
+@pytest.mark.parametrize("target,entry", [
+    ("[example.com]@evil.com", "example.com"),
+    ("[10.0.0.5]evil.com", "10.0.0.5"),
+    ("[2001:db8::1]@outside.example", "2001:db8::1"),
+    ("[2001:db8::1]:80@outside.example", "2001:db8::1"),
+    ("[example.com", "example.com"),
+    ("http://[2001:db8::1]evil.com/", "2001:db8::1"),
+    ("http://[example.com]/", "example.com"),
+    ("http://[2001:db8::1", "2001:db8::1"),
+])
+def test_malformed_brackets_are_out_of_scope(target, entry):
+    assert target_host(target) == ""
+    assert in_scope(target, [entry]) is False
+
+
+def test_malformed_scope_entry_is_skipped():
+    assert in_scope("evil.com", ["http://[bad", "example.com"]) is False
+    assert in_scope("example.com", ["http://[bad", "example.com"]) is True
 
 
 def test_out_of_scope_when_unparseable():
