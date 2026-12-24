@@ -18,11 +18,13 @@ from redcell_core.bus import (
     vpn_control_channel,
 )
 from redcell_core.db import session_scope
+from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import compactions as compactions_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
@@ -48,6 +50,9 @@ from redcell_core.schemas import (
     BrowserControlInput,
     ChatMessage,
     ChatSendInput,
+    CompactInput,
+    CompactOutput,
+    ContextCompaction,
     CoverageHostEntry,
     CoverageStats,
     CreateRunInput,
@@ -55,6 +60,7 @@ from redcell_core.schemas import (
     Decision,
     EventMsg,
     EvidenceEntry,
+    ExecutionSettings,
     Finding,
     Host,
     IntelEntity,
@@ -70,6 +76,7 @@ from redcell_core.schemas import (
     ProxyEntry,
     RecentRun,
     Run,
+    RunContext,
     Session,
     SessionServer,
     SetActiveRunInput,
@@ -484,6 +491,40 @@ async def agent_graph(rid: str, s: AsyncSession = Depends(db)) -> AgentGraph:
         nodes=[Agent.model_validate(n) for n in nodes],
         edges=[AgentEdge(**{"from": e.from_id, "to": e.to_id}) for e in edges],
     )
+
+
+@router.get("/runs/{rid}/context", response_model=RunContext)
+async def run_context(rid: str, s: AsyncSession = Depends(db)) -> RunContext:
+    run = await _get_run(s, rid)
+    agent = await agents_repo.root(s, rid)
+    cfg = await settings_repo.get(s)
+    limits = ExecutionSettings(**(cfg.execution or {}))
+    provider = run.provider or LlmSettings(**(cfg.llm or {})).provider
+    policy = context_policy(provider, run.model, limits, agent.context_window if agent else None)
+    return RunContext(run_id=rid, agent=Agent.model_validate(agent) if agent else None,
+                      auto_compact=limits.auto_compact, compact_at_tokens=policy.trigger,
+                      pending=await steer.compact_requested(rid) or await steer.compacting(rid))
+
+
+@router.get("/runs/{rid}/compactions", response_model=list[ContextCompaction])
+async def list_compactions(rid: str, s: AsyncSession = Depends(db)) -> list[ContextCompaction]:
+    await _get_run(s, rid)
+    return [ContextCompaction.model_validate(row) for row in await compactions_repo.list_for_run(s, rid)]
+
+
+@router.post("/runs/{rid}/compact", response_model=CompactOutput, status_code=202)
+async def compact_context(rid: str, body: CompactInput, s: AsyncSession = Depends(db)) -> CompactOutput:
+    """Compact the main agent's context: before its next step when the run is live, right away when it is not."""
+    run = await _get_run(s, rid)
+    agent = await agents_repo.root(s, rid)
+    if agent is None or not agent.context_tokens:
+        raise HTTPException(409, "There is nothing to compact yet.")
+    live = run.status in runs_repo.LIVE_STATUSES
+    if not await steer.request_compact(rid, body.focus):
+        raise HTTPException(503, "Could not ask the run to compact its context. Try again.")
+    if not live:
+        await queue.enqueue("compact_run", rid)
+    return CompactOutput(status="next_step" if live else "started")
 
 
 @router.get("/agents/{aid}", response_model=Agent)
