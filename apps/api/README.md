@@ -67,6 +67,7 @@ Open http://localhost:5183 and sign in with `admin` / `admin`. Health check:
 | `REDCELL_JWT_SECRET` | dev value | set 32+ bytes in prod |
 | `REDCELL_ADMIN_USERNAME` / `_PASSWORD` | admin / admin | seeded admin |
 | `REDCELL_CORS_ORIGINS` | `http://localhost:5183` | comma-separated |
+| `REDCELL_DEFAULT_PLUGINS` | `martian56/redcell-skills` | comma-separated `owner/repo[@ref]`, installed once on first start; empty installs none |
 
 ## Tests
 
