@@ -46,6 +46,19 @@ _MARKERS = (
                    "bad gateway", "service unavailable", "timed out", "timeout")),
 )
 
+_OVERFLOW_MARKERS = (
+    "context_length_exceeded", "contextwindowexceeded", "context window exceeded", "maximum context length",
+    "exceeds the context window", "exceed context limit", "exceeds the model's context", "context limit exceeded",
+    "prompt is too long", "input is too long", "input token count", "too many input tokens",
+    "reduce the length of the messages", "maximum prompt length", "exceeds the available context size",
+)
+_WINDOW_RES = (
+    re.compile(r"maximum context length (?:is|of) ([\d,]{4,})", re.I),
+    re.compile(r"tokens? > ([\d,]{4,}) maximum", re.I),
+    re.compile(r"maximum number of (?:input )?tokens(?: allowed)? \(?([\d,]{4,})", re.I),
+    re.compile(r"context (?:window|limit|size)[^\d]{0,20}([\d,]{4,})", re.I),
+)
+
 _GENERIC = {"", "error", "provider returned error", "unknown error", "an error occurred"}
 _MESSAGE_KEYS = ("message", "detail", "error_description", "msg", "error")
 _PROVIDER_MODULES = ("litellm", "openai", "anthropic", "httpx")
@@ -69,6 +82,25 @@ _MESSAGE_RE = re.compile(r"[\"'](?:message|detail|error_description)[\"']\s*:\s*
 _MESSAGE_SQ_RE = re.compile(r"'(?:message|detail|error_description)'\s*:\s*'((?:[^'\\]|\\.)*)'")
 _PREFIX_RE = re.compile(r"^(?:\s*(?:litellm\.)?[A-Za-z_]*(?:Error|Exception)\s*(?:[:\-]\s*|$))+")
 _ERROR_CODE_RE = re.compile(r"^(?:Error code:\s*\d{3}\s*-\s*)")
+
+
+def is_context_overflow(exc: BaseException) -> bool:
+    """True when a provider refused a call because the conversation no longer fits its context."""
+    if "contextwindowexceeded" in type(exc).__name__.lower():
+        return True
+    text = str(exc)[:_SCAN_LIMIT].lower()
+    if any(marker in text for marker in ("rate limit", "rate_limit", "tokens per min", "too many requests")):
+        return False
+    return any(marker in text for marker in _OVERFLOW_MARKERS)
+
+
+def reported_window(exc: BaseException) -> int | None:
+    """The context size a provider named when it refused a call for length."""
+    text = str(exc)[:_SCAN_LIMIT]
+    for pattern in _WINDOW_RES:
+        if (found := pattern.search(text)) and (size := int(found[1].replace(",", "") or 0)) >= 1000:
+            return size
+    return None
 
 
 def _escaped_forms(secret: str) -> set[str]:
