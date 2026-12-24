@@ -319,3 +319,39 @@ describe('live chat questions', () => {
     expect(history.filter((m) => b.includes(m.id))).toHaveLength(2);
   });
 });
+
+describe('agents', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('gives the demo run a realistic mix that changes over time', async () => {
+    vi.useFakeTimers();
+    const mock = createMockClient();
+    const load = async () => {
+      const pending = mock.agents.graph('run-acme-1');
+      await vi.advanceTimersByTimeAsync(200);
+      return (await pending).nodes;
+    };
+    const count = (nodes: Awaited<ReturnType<typeof load>>, status: string) =>
+      nodes.filter((n) => n.role !== 'root' && n.status === status).length;
+
+    const first = await load();
+    expect(first).toHaveLength(33);
+    expect(['running', 'waiting', 'failed', 'done'].map((s) => count(first, s))).toEqual([3, 1, 1, 27]);
+
+    await vi.advanceTimersByTimeAsync(8_000);
+    const later = await load();
+    const action = (nodes: typeof first) => nodes.find((n) => n.id === 'ag-web')?.action;
+    expect(action(later)).not.toBe(action(first));
+
+    await vi.advanceTimersByTimeAsync(600_000);
+    const end = await load();
+    expect(end).toHaveLength(39);
+    expect(count(end, 'running')).toBe(3);
+  });
+
+  it('returns no agents for another run', async () => {
+    expect((await client.agents.graph('run-globex-1')).nodes).toEqual([]);
+  });
+});
