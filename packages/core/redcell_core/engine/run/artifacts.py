@@ -18,6 +18,7 @@ from .recording import http_requests
 CLEANUP_TIMEOUT = 90.0
 MAX_CLEANUP = 30
 LISTED = 15
+_GONE_CODES = (404, 410)
 _EXEC_FILE = re.compile(r"@['\"]?([^\s'\";,]+\." + scope._EXEC_EXT + r")\b", re.I)
 _EXEC_URL = re.compile(r"\." + scope._EXEC_EXT + r"$", re.I)
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
@@ -202,8 +203,11 @@ class TargetArtifactsMixin:
         if not row.cleanup:
             if row.check_url:
                 code = await self._http_status(row.check_url)
-                if code and not 200 <= code < 300:
+                if code in _GONE_CODES:
                     return artifacts_repo.REMOVED, f"no longer there, {row.check_url} returns HTTP {code}"
+                if code:
+                    return artifacts_repo.LEFT, (f"no cleanup command was recorded, and {row.check_url} "
+                                                 f"returns HTTP {code}, which does not show it is gone")
             return artifacts_repo.LEFT, row.note or "no cleanup command was recorded"
         if scope.is_destructive(row.cleanup):
             return artifacts_repo.LEFT, "the cleanup command was refused by the destructive-command guard"
@@ -215,16 +219,21 @@ class TargetArtifactsMixin:
             return artifacts_repo.LEFT, f"cleanup failed: {str(exc)[:160] or type(exc).__name__}"
         if row.check_url:
             code = await self._http_status(row.check_url)
+            if code in _GONE_CODES:
+                return artifacts_repo.REMOVED, f"cleanup ran, {row.check_url} now returns HTTP {code}"
             if 200 <= code < 300:
                 return artifacts_repo.LEFT, f"cleanup ran but {row.check_url} still returns HTTP {code}"
             if code:
-                return artifacts_repo.REMOVED, f"cleanup ran, {row.check_url} now returns HTTP {code}"
+                return artifacts_repo.LEFT, (f"cleanup ran, removal not confirmed: {row.check_url} returns "
+                                             f"HTTP {code}, which does not show it is gone")
+            if res.exit_code == 0:
+                return artifacts_repo.LEFT, f"cleanup ran, removal not confirmed: {row.check_url} did not answer"
         if res.exit_code == 0:
             return artifacts_repo.REMOVED, "cleanup command exited 0 (not verified)"
         return artifacts_repo.LEFT, f"cleanup command exited {res.exit_code}"
 
     async def _http_status(self, url: str) -> int:
-        cmd = f"curl -s -o /dev/null -w '%{{http_code}}' --max-time 15 {shlex.quote(url)}"
+        cmd = f"curl -sk -o /dev/null -w '%{{http_code}}' --max-time 15 {shlex.quote(url)}"
         try:
             res = await asyncio.wait_for(self._exec(cmd), 30.0)
         except Exception:
