@@ -55,7 +55,7 @@ REDCELL comes with `sentence-transformers/all-MiniLM-L6-v2` (Apache-2.0 licence)
 It is made for small servers:
 
 - It loads when it is first needed, which takes a few seconds on one core, and is dropped after five minutes without use.
-- The api and the worker each load their own copy when they need it. A copy adds about 150 MB while it is loaded. About 90 MB of that is library code, which stays after the model is dropped.
+- The api and the worker each load their own copy when they need it. A copy adds about 80 to 110 MB while it is loaded. Up to 60 MB of that is library code, which stays after the model is dropped.
 - A short lesson takes about 15 ms on one core. Text beyond 256 tokens (about 1000 characters) does not count towards the vector.
 - It was trained on English. Entries in other languages are matched less well, so pick a multilingual provider model if you write in another language.
 
