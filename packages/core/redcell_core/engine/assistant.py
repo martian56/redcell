@@ -19,7 +19,7 @@ from ..repositories import runs as runs_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..schemas import LlmSettings
-from . import media
+from . import context_window, media
 from .llm import LlmClient
 
 _SYSTEM = (
@@ -215,6 +215,7 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
         out = await llm.complete(await media.hydrate(messages, main=(provider, model)), tools=[_CONTINUE_TOOL])
     except Exception as exc:
         return {"kind": "reply", "text": f"Chat model call failed: {exc}"}
+    context_window.fill_usage(out, context_window.estimate_tokens(messages, [_CONTINUE_TOOL]), (provider, model))
     await _book_answer(run_id, out)
     lead = " ".join(notices)
 
