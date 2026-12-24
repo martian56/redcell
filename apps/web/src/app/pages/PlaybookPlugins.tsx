@@ -123,9 +123,12 @@ function SkillChoices({ skills, chosen, onToggle, onOpen }: {
   );
 }
 
+const NO_PATHS: Set<string> = new Set();
+
 function useChoice(initial: PluginSkillPreview[]) {
-  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+  const [flips, setFlips] = useState<{ base: Set<string>; paths: Set<string> } | null>(null);
   const base = useMemo(() => new Set(initial.filter(installable).map((s) => s.path)), [initial]);
+  const flipped = flips?.base === base ? flips.paths : NO_PATHS;
   const chosen = useMemo(() => {
     const next = new Set(base);
     for (const path of flipped) {
@@ -134,11 +137,12 @@ function useChoice(initial: PluginSkillPreview[]) {
     }
     return next;
   }, [base, flipped]);
+  const setFlipped = (paths: Set<string>) => setFlips({ base, paths });
   const toggle = (skill: PluginSkillPreview) =>
-    setFlipped((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(skill.path)) next.add(skill.path);
-      return next;
+    setFlips((prev) => {
+      const paths = new Set(prev?.base === base ? prev.paths : NO_PATHS);
+      if (!paths.delete(skill.path)) paths.add(skill.path);
+      return { base, paths };
     });
   return { chosen, toggle, setFlipped, base };
 }

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { Plugin, PluginPreview, PluginSkillPreview, PluginUpdateResult, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -55,7 +55,15 @@ vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 import { PlaybooksPage } from './PlaybooksPage';
 
 function Where() {
-  return <output data-testid="url">{useLocation().search}</output>;
+  const navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="url">{useLocation().search}</output>
+      <button type="button" onClick={() => navigate(-1)}>
+        Browser back
+      </button>
+    </>
+  );
 }
 
 function renderAt(url: string) {
@@ -183,6 +191,22 @@ describe('plugins on the playbooks page', () => {
         'warning',
       ),
     );
+  });
+
+  it('forgets the choices made for another repository when going back in the browser', async () => {
+    const first = await h.api.plugins.preview();
+    const path = first.skills.find((s) => s.name === 'broken')!.path;
+    const second = { ...first, skills: [{ ...first.skills[0]!, name: 'other-notes', path }] };
+    h.api.plugins.preview.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    renderAt('/playbooks?tab=plugins&add=1&source=acme%2Ffirst');
+    fireEvent.click(await screen.findByRole('button', { name: 'Back' }));
+    fireEvent.change(await screen.findByLabelText('GitHub repository'), { target: { value: 'acme/second' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'other-notes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back', hidden: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back', hidden: true }));
+    expect(await screen.findByRole('checkbox', { name: 'broken' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getByRole('button', { name: 'Install 2 playbooks' })).toBeInTheDocument();
   });
 
   it('asks before removing a plugin', async () => {
