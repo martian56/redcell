@@ -90,7 +90,7 @@ _KNOWN_DOTTED = re.compile(
     r"\b(?:asp|ado|vb)\.net\b|\bsocket\.io\b|\bdocument\.(?:cookie|domain|location|write)\b|\bwindow\.location\b|"
     r"\blocation\.(?:hash|search|href)\b|\bos\.(?:system|popen|environ)\b|\bphp\.ini\b|"
     r"\bjavax?\.(?:lang|util|io|naming)(?:\.\w+)*", re.I)
-_DEFANGED = re.compile(r"\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*", re.I)
+_DEFANGED = re.compile(r"(?<!\s)\s*[\[({]\s*(?:\.|dot)\s*[\])}]\s*", re.I)
 _URL = re.compile(r"\b(?:https?|hxxps?|wss?|s?ftp|ssh|smb|ldaps?|rdp|mysql|postgres(?:ql)?|mongodb|redis|git)"
                   r"://[^\s/]", re.I)
 _PARTIAL_IP = re.compile(r"(?<![\w.])\d{1,3}\.\d{1,3}\.\d{1,3}\.(?:\d{1,3}|x{1,3}|\*)(?![\w.]*\w)", re.I)
@@ -126,7 +126,7 @@ _INSTRUCTIONS = [re.compile(p, re.I) for p in (
 )]
 
 _PASSWD_LINE = re.compile(r"([^:\s]+):([^:]*):(\d+):\d+:([^:]*):[^:]*:[^:]*")
-_JOINED_PAIR = re.compile(r"[^\s:=,;|]+(?:[:=,;|]+[^\s:=,;|]+)+")
+_JOINED_PAIR = re.compile(r"[^:=,;|][:=,;|]+[^:=,;|]")
 _NAMED_VALUE = re.compile(
     r"\b(?:password|passwd|passphrase|pass|pwd|pin|secret|user(?:name)?|login)\b(?:\s+(?:for|of)\s+(?:\S+\s+){0,4}?(\S+))?"
     r"\s*(?:\bis\b|\bwas\b|:|=|->)\s*(\S+)", re.I)
@@ -157,7 +157,7 @@ def _credential_words(line: str) -> set[str]:
         name, password, uid, comment = account.groups()
         parts = [password, *([name, comment] if int(uid) >= 1000 else [])]
     elif len(words) > 6 and sum(w in _PROSE_WORDS for w in words) > 1:
-        parts = _JOINED_PAIR.findall(line) + _QUOTED_WORD.findall(line)
+        parts = [token for token in line.split() if _JOINED_PAIR.search(token)] + _QUOTED_WORD.findall(line)
         parts += [value for pair in _NAMED_VALUE.findall(line) for value in pair]
     else:
         parts = [line]

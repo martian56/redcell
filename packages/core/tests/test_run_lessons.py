@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 
 import pytest
 from redcell_core.engine.run import lessons as mod
@@ -116,6 +118,18 @@ def test_each_name_and_password_in_a_long_credential_dump_is_private(word):
 ])
 def test_a_long_credential_dump_does_not_block_ordinary_words(text):
     assert LeakGuard(secrets=[CREDENTIAL_DUMP]).leak(text) is None
+
+
+def test_joined_pairs_in_a_sentence_are_private():
+    line = "The login that works on the file share is ;;alice:meadowlark, and also carol=buttercup;foxglove for now"
+    assert mod._credential_words(line) >= {"alice", "meadowlark", "carol", "buttercup", "foxglove"}
+
+
+@pytest.mark.parametrize("filler", ["'x' * 400_000", "' ' * 400_000"])
+def test_a_huge_value_does_not_hold_up_the_guard(filler):
+    code = ("from redcell_core.engine.run.lessons import LeakGuard\n"
+            f"LeakGuard(secrets=['the note that is on the share of the ' + {filler} + ' team'])")
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
 
 
 def test_lines_of_a_long_captured_file_are_masked():
