@@ -65,8 +65,7 @@ export function usedLabel(count: number): string {
 export function knowledgeEventLine(text: string): string {
   const parsed = parseText(text);
   if (!parsed) return 'Used the knowledge base';
-  const label = usedLabel(parsed.entries.length);
-  return parsed.objective ? `${label} for: ${parsed.objective}` : label;
+  return usedLabel(parsed.entries.length);
 }
 
 export function uniqueEntries(uses: KnowledgeUse[]): KnowledgeUseEntry[] {
