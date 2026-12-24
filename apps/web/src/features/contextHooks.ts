@@ -102,6 +102,7 @@ export function useCompactionNotes(sessionId: string | null, runId: string | nul
 }
 
 export const STEPS_PAGE = 150;
+export const STEPS_MAX = 1000;
 
 export function useAgentFindings(agent: Agent, findings: Finding[]): Finding[] {
   const api = useApi();
@@ -169,6 +170,6 @@ export function useAgentActivity(agent: Agent, limit: number) {
     steps: steps.data ?? [],
     events,
     loading: steps.isLoading || history.isLoading,
-    more: (steps.data?.length ?? 0) >= limit,
+    more: limit < STEPS_MAX && Math.max(steps.data?.length ?? 0, stored?.length ?? 0) >= limit,
   };
 }

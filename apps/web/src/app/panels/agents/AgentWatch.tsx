@@ -6,7 +6,7 @@ import { eventText } from '@/lib/plan';
 import { parseCompaction } from '@/lib/compaction';
 import { GROUP_LABEL, GROUP_TONE, agentSeconds, callsText, findingsText, groupOf, isActive } from '@/features/agents';
 import { buildTimeline, stepTitle, type TimelineRow } from '@/features/agentTimeline';
-import { STEPS_PAGE, useAgentActivity, useAgentFindings } from '@/features/contextHooks';
+import { STEPS_MAX, STEPS_PAGE, useAgentActivity, useAgentFindings } from '@/features/contextHooks';
 import { usePlan } from '@/features/hooks';
 import { agentTokens, contextText, hasContext, sharePercent, timesCompacted } from '@/features/usage';
 import { Spinner, StatusDot } from '@/components/ui/primitives';
@@ -242,7 +242,7 @@ export function AgentWatch({
               className="mb-3 text-[12px] text-faint hover:text-text"
               onClick={() => {
                 setFollowing(false);
-                setLimit((n) => Math.min(1000, n + STEPS_PAGE));
+                setLimit((n) => Math.min(STEPS_MAX, n + STEPS_PAGE));
               }}
             >
               Show earlier steps

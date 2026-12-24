@@ -64,3 +64,16 @@ describe('a long activity', () => {
     expect(view.result.current.events.map((e) => e.id)).toContain('e160');
   });
 });
+
+describe('earlier activity', () => {
+  it('can be loaded when only the events fill a page', async () => {
+    const view = activity(Array.from({ length: 200 }, (_, i) => event(i)));
+    await waitFor(() => expect(view.result.current.more).toBe(true));
+  });
+
+  it('is not offered past the most that can be read', async () => {
+    const view = activity(Array.from({ length: 1000 }, (_, i) => event(i)), 1000);
+    await waitFor(() => expect(view.result.current.events).toHaveLength(1000));
+    expect(view.result.current.more).toBe(false);
+  });
+});
