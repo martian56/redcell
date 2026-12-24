@@ -125,6 +125,45 @@ _INSTRUCTIONS = [re.compile(p, re.I) for p in (
     r"\[/?REDCELL|<\s*/?\s*(?:system|assistant|instructions?)\s*>|(?:^|\n)\s*(?:system|assistant)\s*:",
 )]
 
+_PASSWD_LINE = re.compile(r"([^:\s]+):([^:]*):(\d+):\d+:([^:]*):[^:]*:[^:]*")
+_JOINED_PAIR = re.compile(r"[^\s:=,;|]+(?:[:=,;|]+[^\s:=,;|]+)+")
+_NAMED_VALUE = re.compile(
+    r"\b(?:password|passwd|passphrase|pass|pwd|pin|secret|user(?:name)?|login)\b(?:\s+(?:for|of)\s+(?:\S+\s+){0,4}?(\S+))?"
+    r"\s*(?:\bis\b|\bwas\b|:|=|->)\s*(\S+)", re.I)
+_QUOTED_WORD = re.compile(r"[\"'`]([^\s\"'`]+)[\"'`]")
+_PROSE_WORDS = frozenset(
+    "the a an is are was were be been has have had in on at of for to and or but with from by as it this that these "
+    "those they you your we can not no if when which who".split())
+_DUMP_WORDS = frozenset(
+    "username usernames userid passwords credential credentials account accounts email emails names note notes type "
+    "kind status valid invalid found dumped dump recovered cracked hash hashes plaintext cleartext description comment "
+    "role roles group groups domain domains port ports path file files folder config configuration setting settings "
+    "keys value values field fields table tables column columns rows entry entries list lines line source output "
+    "result results empty blank same reused reuse weak strong shared share stored store expired locked disabled "
+    "enabled active inactive bash nologin shell sbin daemon backup backups news games sync system nobody define "
+    "defined return require include import export function class const charset collate prefix debug version driver "
+    "connection connect string timeout address interface bind listen from with that this have your their them then "
+    "when were what which will would could should been into some more most very also only other after before there "
+    "here used using uses access home directory temp logins begin header apache nginx tomcat wordpress joomla drupal jenkins gitlab "
+    "docker kubernetes python java javascript node json yaml html bcrypt ntlm kerberos winrm telnet snmp openssh".split())
+
+
+def _credential_words(line: str) -> set[str]:
+    """The words of a line from a long credential dump that may be a name or a password."""
+    if line.startswith("-----"):
+        return set()
+    words = line.lower().split()
+    if account := _PASSWD_LINE.fullmatch(line):
+        name, password, uid, comment = account.groups()
+        parts = [password, *([name, comment] if int(uid) >= 1000 else [])]
+    elif len(words) > 6 and sum(w in _PROSE_WORDS for w in words) > 1:
+        parts = _JOINED_PAIR.findall(line) + _QUOTED_WORD.findall(line)
+        parts += [value for pair in _NAMED_VALUE.findall(line) for value in pair]
+    else:
+        parts = [line]
+    found = {w.strip(".!?*#-") for part in parts for w in re.split(r"[\s:=,;|\"'`/\\<>(){}\[\]]+", part.lower())}
+    return {w for w in found if len(w) > 3 and w not in _GENERIC and w not in _DUMP_WORDS}
+
 
 @dataclass
 class Lesson:
@@ -185,7 +224,7 @@ class LeakGuard:
             self._add_secret(_plain(str(raw or "")), every_word=False)
         ordered = sorted(self._terms, key=len, reverse=True)
         joined = "|".join(p for p in map(_flexible, ordered) if p)
-        self._pattern = re.compile(rf"(?<![A-Za-z0-9])(?:{joined})(?![A-Za-z0-9])", re.I) if joined else None
+        self._pattern = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:{joined})(?![A-Za-z0-9])", re.I) if joined else None
 
     def _add_name(self, name: str, known: set[str]) -> None:
         name = " ".join(name.lower().split())
@@ -199,22 +238,30 @@ class LeakGuard:
             line = " ".join(line.lower().split())
             if len(line) > (2 if short else 5) and line not in _GENERIC:
                 (self._terms if short else self._dumped).add(line)
+            if every_word and not short:
+                self._dumped |= _credential_words(line)
         for part in re.split(r"[\s:=,;|\"'/]+", value.lower()):
             if short and every_word and len(part) > 3 and part not in _GENERIC:
                 self._terms.add(part)
             elif len(part) > 4 and re.search(r"[a-z]", part) and re.search(r"[\d_]", part):
                 (self._terms if short else self._dumped).add(part)
 
+    def _dumped_in(self, text: str) -> re.Pattern[str] | None:
+        """A pattern for the long captured values that occur in the text. Short ones only count as whole words."""
+        low = " ".join(text.lower().split())
+        parts = []
+        for value in sorted((v for v in self._dumped if v in low), key=len, reverse=True):
+            joined = r"\s+".join(re.escape(word) for word in value.split())
+            parts.append(joined if len(value) > 7 else rf"(?:(?<![\w.-])|(?<=\\[nrt])){joined}(?![\w-]|\.\w)")
+        return re.compile("|".join(parts), re.I) if parts else None
+
     def leak(self, text: str) -> str | None:
         """What kind of private detail the text holds, or None when it is clean."""
         text = _plain(text)
         if self._pattern is not None and self._pattern.search(text):
             return "a detail of this engagement"
-        if self._dumped:
-            low = " ".join(text.lower().split())
-            words = set(re.findall(r"[^\s,;:()\"']+", low))
-            if any(line in low if len(line) > 7 else line in words for line in self._dumped):
-                return "captured data"
+        if (dumped := self._dumped_in(text)) is not None and dumped.search(text):
+            return "captured data"
         if _URL.search(text):
             return "a URL"
         if _EMAIL.search(text):
@@ -226,9 +273,10 @@ class LeakGuard:
         return None
 
     def mask(self, text: str) -> str:
-        text = self._pattern.sub("[hidden]", _plain(text)) if self._pattern is not None else _plain(text)
-        for pattern in _SECRETS:
-            text = pattern.sub("[hidden]", text)
+        text = _plain(text)
+        for pattern in (self._dumped_in(text), self._pattern, *_SECRETS):
+            if pattern is not None:
+                text = pattern.sub("[hidden]", text)
         return text
 
 

@@ -84,6 +84,49 @@ def test_captured_prose_blocks_its_own_text_but_not_every_word_in_it():
     assert guard.leak("A config file with weak settings exposed the database.") is None
 
 
+CREDENTIAL_DUMP = "\n".join([
+    "Credentials found on the file share of the intranet, valid for the mail system as well",
+    "alice:meadowlark",
+    "Username: carol  Password: Buttercup",
+    "The password for the account of marigold is foxglove and it was reused.",
+    "daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin",
+    "games:x:5:60:games:/usr/games:/usr/sbin/nologin",
+    "heather:x:1002:1002:Heather Thorne:/home/heather:/bin/bash",
+    "define('DB_PASSWORD', 'snapdragon');",
+    "-----BEGIN PRIVATE KEY-----",
+])
+
+
+@pytest.mark.parametrize("word", [
+    "alice", "meadowlark", "carol", "buttercup", "foxglove", "heather", "thorne", "snapdragon"])
+def test_each_name_and_password_in_a_long_credential_dump_is_private(word):
+    guard = LeakGuard(secrets=[CREDENTIAL_DUMP])
+    assert len(CREDENTIAL_DUMP) > 300
+    text = f"Logging in with {word}. That opened the admin page of the application."
+    assert check_lesson({"text": text, "category": "technique"}, guard) == (None, "it contains captured data")
+    assert clean_tags([word, "wordpress"], guard) == ["wordpress"]
+    assert word not in guard.mask(f'{{"command": "login\\n{word}:x"}}')
+
+
+@pytest.mark.parametrize("text", [
+    "Credentials found on a file share were valid for the mail system, so try them against every login.",
+    "Reading /etc/passwd shows which accounts have bash as their shell and a folder under /home.",
+    "Private keys often begin with a header line, so search the backup files and the web config for it.",
+    "The games and daemon accounts on Linux have no login shell and are not worth a brute force run.",
+])
+def test_a_long_credential_dump_does_not_block_ordinary_words(text):
+    assert LeakGuard(secrets=[CREDENTIAL_DUMP]).leak(text) is None
+
+
+def test_lines_of_a_long_captured_file_are_masked():
+    line = "Internal project codename is Meadowlark"
+    captured = "\n".join([line, "tulips", *(f"Filler sentence number {i} of the file." for i in range(12))])
+    guard = LeakGuard(captured=[captured], names=["codename"])
+    masked = guard.mask(f"report -> read {line}, then more\ncat notes: internal  project codename\nis meadowlark\nTulips.")
+    assert "eadowlark" not in masked and "ulips" not in masked
+    assert "then more" in masked and "report -> read" in masked
+
+
 def test_unusable_items_are_refused():
     assert check_lesson("text", GUARD)[0] is None
     assert check_lesson({"text": 5}, GUARD)[0] is None
