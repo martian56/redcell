@@ -18,6 +18,7 @@ const TAG: Record<FeedType, { label: string; color: string }> = {
   thought: { label: 'THINK', color: 'var(--color-info)' },
   plan: { label: 'PLAN', color: 'var(--color-muted)' },
   knowledge: { label: 'KNOW', color: 'var(--color-muted)' },
+  compaction: { label: 'CTX', color: 'var(--color-muted)' },
 };
 
 function tagFor(type: EventType) {

@@ -18,6 +18,17 @@ export function fmtTokens(n: number): string {
   return String(n);
 }
 
+export function fmtShort(n: number): string {
+  if (n >= 999_500) return `${(n / 1e6).toFixed(n >= 9_950_000 ? 0 : 1)}M`;
+  if (n >= 1000) return `${Math.round(n / 1000)}K`;
+  return String(Math.round(n));
+}
+
+export function fmtCost(usd: number): string {
+  if (usd > 0 && usd < 0.01) return 'under $0.01';
+  return `$${usd.toFixed(2)}`;
+}
+
 export function fmtElapsed(totalSec: number): string {
   const h = Math.floor(totalSec / 3600);
   const m = Math.floor((totalSec % 3600) / 60);
