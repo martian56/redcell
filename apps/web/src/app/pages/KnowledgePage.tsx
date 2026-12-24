@@ -22,7 +22,7 @@ import { oneOf, useUrlState } from '@/lib/urlState';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { IndexProgress } from './IndexProgress';
 
-const TAB_IDS = ['engagements', 'knowledge'] as const;
+const TAB_IDS = ['knowledge', 'engagements'] as const;
 type Tab = (typeof TAB_IDS)[number];
 
 const ORIGIN_FILTERS: { id: KnowledgeOrigin | 'all'; label: string }[] = [
@@ -200,7 +200,7 @@ function KnowledgeDialog({
 }
 
 export function KnowledgePage() {
-  const [tab, setTab] = useUrlState<Tab>('tab', { default: 'engagements', parse: oneOf(TAB_IDS) });
+  const [tab, setTab] = useUrlState<Tab>('tab', { default: 'knowledge', parse: oneOf(TAB_IDS) });
   const [submitted, setSubmitted] = useUrlState<string>('q', { default: '' });
   const [origin, setOrigin] = useUrlState<KnowledgeOrigin | 'all'>('origin', {
     default: 'all',
@@ -296,17 +296,19 @@ export function KnowledgePage() {
         <div className="flex gap-2">
           <button
             type="button"
-            className={`chip${tab === 'engagements' ? ' active' : ''}`}
-            onClick={() => setTab('engagements')}
-          >
-            Engagement History
-          </button>
-          <button
-            type="button"
+            aria-pressed={tab === 'knowledge'}
             className={`chip${tab === 'knowledge' ? ' active' : ''}`}
             onClick={() => setTab('knowledge')}
           >
             Knowledge Base
+          </button>
+          <button
+            type="button"
+            aria-pressed={tab === 'engagements'}
+            className={`chip${tab === 'engagements' ? ' active' : ''}`}
+            onClick={() => setTab('engagements')}
+          >
+            Engagement History
           </button>
         </div>
         <div className="grow" />

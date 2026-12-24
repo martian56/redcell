@@ -23,7 +23,7 @@ describe('knowledge events', () => {
 
   it('gives the activity feed a plain line', () => {
     expect(eventText(event(JSON.stringify({ objective: 'Test the login', entries: [entry('k1')] })))).toBe(
-      'Used 1 knowledge entry for: Test the login',
+      'Used 1 knowledge entry',
     );
     expect(eventText(event('broken'))).toBe('Used the knowledge base');
   });
