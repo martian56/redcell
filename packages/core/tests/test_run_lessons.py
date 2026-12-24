@@ -77,6 +77,13 @@ def test_ordinary_words_in_scope_or_names_do_not_block_every_lesson():
     assert _check("The web test of a WordPress login page showed weak lockout rules on nginx.")[0]
 
 
+def test_captured_prose_blocks_its_own_text_but_not_every_word_in_it():
+    guard = LeakGuard(captured=["The config file was found with weak settings for build_agent7"])
+    assert guard.leak("The config file was found with weak settings for build_agent7") is not None
+    assert guard.leak("The account build_agent7 had a login shell.") is not None
+    assert guard.leak("A config file with weak settings exposed the database.") is None
+
+
 def test_unusable_items_are_refused():
     assert check_lesson("text", GUARD)[0] is None
     assert check_lesson({"text": 5}, GUARD)[0] is None

@@ -155,7 +155,7 @@ class LeakGuard:
     """Knows what identifies one engagement, so none of it reaches the shared knowledge base."""
 
     def __init__(self, *, hosts: Iterable[str] = (), names: Iterable[str] = (), secrets: Iterable[str] = (),
-                 technologies: Iterable[str] = ()) -> None:
+                 captured: Iterable[str] = (), technologies: Iterable[str] = ()) -> None:
         known = {t.lower() for tech in technologies for t in (str(tech), *str(tech).split()[:1])}
         self._terms: set[str] = set()
         self._dumped: set[str] = set()
@@ -173,7 +173,9 @@ class LeakGuard:
         for raw in names:
             self._add_name(_plain(str(raw or "")), known)
         for raw in secrets:
-            self._add_secret(_plain(str(raw or "")))
+            self._add_secret(_plain(str(raw or "")), every_word=True)
+        for raw in captured:
+            self._add_secret(_plain(str(raw or "")), every_word=False)
         ordered = sorted(self._terms, key=len, reverse=True)
         joined = "|".join(p for p in map(_flexible, ordered) if p)
         self._pattern = re.compile(rf"(?<![A-Za-z0-9])(?:{joined})(?![A-Za-z0-9])", re.I) if joined else None
@@ -184,17 +186,17 @@ class LeakGuard:
         if len(name) > 2 and name not in known and not all(w in _GENERIC for w in words):
             self._terms.add(name)
 
-    def _add_secret(self, value: str) -> None:
+    def _add_secret(self, value: str, *, every_word: bool) -> None:
         short = len(value) <= 300
         for line in value.splitlines():
             line = " ".join(line.lower().split())
             if len(line) > (2 if short else 5) and line not in _GENERIC:
                 (self._terms if short else self._dumped).add(line)
         for part in re.split(r"[\s:=,;|\"'/]+", value.lower()):
-            if short and len(part) > 3 and part not in _GENERIC:
+            if short and every_word and len(part) > 3 and part not in _GENERIC:
                 self._terms.add(part)
-            elif not short and len(part) > 4 and re.search(r"[a-z]", part) and re.search(r"[\d_]", part):
-                self._dumped.add(part)
+            elif len(part) > 4 and re.search(r"[a-z]", part) and re.search(r"[\d_]", part):
+                (self._terms if short else self._dumped).add(part)
 
     def leak(self, text: str) -> str | None:
         """What kind of private detail the text holds, or None when it is clean."""

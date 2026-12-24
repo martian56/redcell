@@ -44,6 +44,8 @@ _BOOKKEEPING = frozenset({
 })
 _NAMED_ENTITIES = frozenset({"person", "email", "username", "org", "profile", "phone", "domain"})
 
+_SECRET_LOOT = frozenset({"credential", "hash", "token", "key"})
+
 _log = get_logger("engine.learning")
 
 
@@ -239,8 +241,11 @@ class LearningMixin:
         if self.source:
             path = self.source.split("://", 1)[-1].replace("\\", "/").removesuffix(".git").strip("/")
             names += [part for part in path.split("/")[-2:] if "." not in part]
-        secrets = [x.value for x in loot if x.value] + self._llm_secrets()
-        return LeakGuard(hosts=places, names=names, secrets=secrets,
+        secrets = [x.value for x in loot if x.kind in _SECRET_LOOT] + self._llm_secrets()
+        captured = [x.value for x in loot if x.kind not in _SECRET_LOOT]
+        result = self._objective_state().result.strip()
+        (captured if " " in result else secrets).append(result)
+        return LeakGuard(hosts=places, names=names, secrets=secrets, captured=captured,
                          technologies=[str(t) for h in hosts for t in h.tech or []])
 
     def _lesson_material(self, findings, hosts, decisions) -> str:
