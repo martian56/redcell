@@ -317,8 +317,12 @@ async def get_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     return (await _run_schemas(s, [await _get_run(s, rid)]))[0]
 
 
-async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:
+async def _lock_session(s: AsyncSession, sid: str) -> None:
     await s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+
+
+async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:
+    await _lock_session(s, sid)
     if any(r.id != allowed for r in await runs_repo.live_for_session(s, sid)):
         raise HTTPException(409, "this session already has a run in progress; stop it or wait for it to finish")
 
@@ -373,10 +377,17 @@ async def create_run(sid: str, body: CreateRunInput, s: AsyncSession = Depends(d
     return schema
 
 
+async def _change_run_status(s: AsyncSession, run, status: str, allowed: tuple[str, ...], rule: str) -> None:
+    changed = await runs_repo.change_status(s, run.id, status, allowed=allowed)
+    await s.refresh(run)
+    if not changed:
+        raise HTTPException(409, f"{rule} This run is {run.status}.")
+
+
 @router.post("/runs/{rid}/pause", response_model=Run)
 async def pause_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
-    await runs_repo.set_status(s, rid, "paused")
+    await _change_run_status(s, run, "paused", ("running",), "Only a running run can be paused.")
     schema = Run.model_validate(run)
     await s.commit()
     await bus.publish_json(control_channel(rid), {"action": "pause"})
@@ -386,20 +397,32 @@ async def pause_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 @router.post("/runs/{rid}/resume", response_model=Run)
 async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
+    await _lock_session(s, run.session_id)
+    await s.refresh(run, with_for_update=True)
     if run.status not in runs_repo.LIVE_STATUSES and runs_repo.over_budget(run.tokens, run.budget_tokens):
         raise HTTPException(409, _OUT_OF_TOKENS)
-    await runs_repo.set_status(s, rid, "running")
+    if run.kind == runs_repo.PLANNING and run.status != runs_repo.PLANNING:
+        raise HTTPException(409, "A planning chat cannot be resumed as a run.")
+    if run.status in _RESUMABLE_STATUSES:
+        await _ensure_no_other_live_run(s, run.session_id, allowed=rid)
+    await _change_run_status(s, run, "running", _RESUMABLE_STATUSES,
+                             "Only a paused, stopped or failed run can be resumed.")
     schema = Run.model_validate(run)
+    try:
+        await bus.publish_json(control_channel(rid), {"action": "resume"})
+        await queue.enqueue("run_engagement", rid)
+    except Exception as exc:
+        get_logger("api.runs").exception("could not resume run %s", rid)
+        raise HTTPException(503, _RESUME_LOST) from exc
     await s.commit()
-    await bus.publish_json(control_channel(rid), {"action": "resume"})
-    await queue.enqueue("run_engagement", rid)
     return schema
 
 
 @router.post("/runs/{rid}/stop", response_model=Run)
 async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
-    await runs_repo.set_status(s, rid, "stopped")
+    await _change_run_status(s, run, "stopped", runs_repo.LIVE_STATUSES,
+                             "Only a queued, running or paused run can be stopped.")
     schema = Run.model_validate(run)
     await s.commit()
     await steer.set_awaiting(rid, False)
@@ -820,7 +843,9 @@ async def _post_assistant_line(rid: str, text: str) -> None:
 
 
 _LIVE_STATUSES = frozenset({"running", "queued"})
+_RESUMABLE_STATUSES = ("paused", "stopped", "failed")
 _STEER_LOST = "The message could not be queued for the run. Please send it again."
+_RESUME_LOST = "The run could not be resumed. Please try again."
 _OUT_OF_TOKENS = "This run has used its token budget. Start a new run to carry on."
 
 
