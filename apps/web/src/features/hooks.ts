@@ -1178,9 +1178,18 @@ export function usePlugins() {
   return useQuery({ queryKey: ['plugins'], queryFn: () => api.plugins.list() });
 }
 
+const fileIds = new WeakMap<File, number>();
+let nextFileId = 1;
+
+function fileId(file: File): number {
+  const id = fileIds.get(file) ?? nextFileId++;
+  fileIds.set(file, id);
+  return id;
+}
+
 export function usePluginPreview(input: PluginInput | null) {
   const api = useApi();
-  const key = !input ? null : 'file' in input ? [input.file.name, input.file.size, input.file.lastModified] : input.source;
+  const key = !input ? null : 'file' in input ? fileId(input.file) : input.source;
   return useQuery({
     queryKey: ['plugin-preview', key],
     queryFn: () => api.plugins.preview(input as PluginInput),

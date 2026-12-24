@@ -209,6 +209,19 @@ describe('plugins on the playbooks page', () => {
     expect(screen.getByRole('button', { name: 'Install 2 playbooks' })).toBeInTheDocument();
   });
 
+  it('previews a second zip that has the same name, size and date', async () => {
+    renderAt('/playbooks?tab=plugins&add=1');
+    h.api.plugins.preview.mockReturnValueOnce(new Promise(() => {}));
+    const zip = (text: string) => new File([text], 'lab.zip', { type: 'application/zip', lastModified: 1 });
+    const [one, two] = [zip('one'), zip('two')];
+    fireEvent.change(screen.getByLabelText('Plugin zip'), { target: { files: [one] } });
+    await waitFor(() => expect(h.api.plugins.preview).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('Plugin zip'), { target: { files: [two] } });
+    await screen.findByRole('checkbox', { name: 'graphql-notes' });
+    expect(h.api.plugins.preview).toHaveBeenCalledTimes(2);
+    expect((h.api.plugins.preview.mock.lastCall as unknown as [{ file: File }])[0].file).toBe(two);
+  });
+
   it('asks before removing a plugin', async () => {
     renderAt('/playbooks?tab=plugins');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove lab-skills' }));
