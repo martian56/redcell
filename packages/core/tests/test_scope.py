@@ -84,6 +84,12 @@ def test_userinfo_with_a_colon_does_not_hide_the_real_host():
     assert in_scope("example.com:80@evil.com", ["example.com"]) is False
 
 
+def test_ipv6_spellings_match_the_same_address():
+    assert in_scope("http://[2001:0db8:0:0::1]:8443/", ["[2001:db8::1]:8443"]) is True
+    assert in_scope("2001:db8::1", ["2001:0DB8:0::1"]) is True
+    assert in_scope("2001:0db8:0::2", ["2001:db8::1"]) is False
+
+
 def test_out_of_scope_when_unparseable():
     assert in_scope("", ["example.com"]) is False
 

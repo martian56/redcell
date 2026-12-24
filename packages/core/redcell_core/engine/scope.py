@@ -151,6 +151,8 @@ def in_scope(target: str, scope: list[str] | None) -> bool:
         eh = target_host(entry)
         if not eh:
             continue
+        if ip is not None and ip == _as_ip(eh):
+            return True
         if eh.startswith("*."):
             base = eh[2:]
             if host == base or host.endswith("." + base):
