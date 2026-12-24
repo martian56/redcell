@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -210,8 +211,11 @@ class CompactionMixin:
         return messages
 
     async def _compact(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
-                       fixed: tuple[list, list], trigger: str, focus: str | None = None) -> list[dict[str, Any]] | None:
-        """Shorten `messages` and keep a record of it. None when there is nothing worth removing."""
+                       fixed: tuple[list, list], trigger: str, focus: str | None = None,
+                       save: Callable[[list[dict[str, Any]]], Awaitable[bool]] | None = None,
+                       ) -> list[dict[str, Any]] | None:
+        """Shorten `messages` and keep a record of it. None when there is nothing worth removing, or when
+        `save` finds that the conversation changed in the meantime."""
         meter = self._meter()
         client = _executor_llm.get() or self.llm
         policy = self._policy(self._answering_model(client))
@@ -225,6 +229,10 @@ class CompactionMixin:
         if done is None:
             if trigger == MANUAL:
                 await self._event(meter.name, "steer", "nothing to compact yet: the conversation is still short")
+            return None
+        if save is not None and not await save(done.messages):
+            await self._event(meter.name, "steer", "the run went on while its context was being compacted, so the "
+                                                   "full history was kept")
             return None
         limit = policy.trigger or 0
         meter.floor = int(done.after * 1.1) if limit and done.after > limit * 0.8 else 0

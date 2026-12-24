@@ -381,3 +381,43 @@ async def test_only_the_holder_can_release_the_conversation():
     assert await steer.compacting(rid)
     await steer.end_compacting(rid, held)
     assert not await steer.compacting(rid)
+
+
+async def _idle(monkeypatch, llm):
+    _, rid = await _run(status="completed")
+    saver = MemorySaver()
+
+    async def checkpointer():
+        return saver
+
+    monkeypatch.setattr(checkpoint, "get_checkpointer", checkpointer)
+    monkeypatch.setattr(settings, "run_mode", "live")
+    config = {"configurable": {"thread_id": rid}}
+    app, _ = await (await _live(rid))._compile()
+    await app.aupdate_state(config, {"messages": _history(60), "steps": 60, "done": True}, as_node="plan")
+    load = LiveRunner._load
+
+    async def load_with_fake(self):
+        await load(self)
+        self.llm = llm
+
+    monkeypatch.setattr(LiveRunner, "_load", load_with_fake)
+    return rid, app, config
+
+
+async def test_messages_saved_while_an_idle_run_was_compacted_are_not_lost(monkeypatch):
+    llm = _Llm()
+    rid, app, config = await _idle(monkeypatch, llm)
+    complete = llm.complete
+
+    async def slow(messages, tools=None, tool_choice="auto"):
+        await app.aupdate_state(config, {"messages": [*_history(60), {"role": "user", "content": "newest turn"}]},
+                                as_node="plan")
+        return await complete(messages, tools)
+
+    llm.complete = slow
+    await steer.request_compact(rid, None)
+    await compact_idle_run(_Bus(), rid)
+    assert (await app.aget_state(config)).values["messages"][-1]["content"] == "newest turn"
+    async with session_scope() as s:
+        assert not await compactions_repo.list_for_run(s, rid)

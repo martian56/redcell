@@ -673,12 +673,15 @@ class LiveRunner(
             return False
         self._nonce = context_window.marker_nonce(messages) or self._nonce
         tools = self._objective_tools(self._orchestrator_tools(ORCHESTRATOR_TOOLS))
-        shorter = await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None)
-        if shorter is None:
-            return False
         node = "act" if "plan" in (snap.next or ()) else "plan"
-        await app.aupdate_state(config, {"messages": shorter}, as_node=node)
-        return True
+
+        async def save(shorter: list[dict[str, Any]]) -> bool:
+            if (await app.aget_state(config)).config != snap.config:
+                return False
+            await app.aupdate_state(config, {"messages": shorter}, as_node=node)
+            return True
+
+        return await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None, save) is not None
 
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
