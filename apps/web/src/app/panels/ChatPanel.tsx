@@ -147,7 +147,7 @@ export type ThreadRow =
 export type ChatRow =
   | ThreadRow
   | { kind: 'knowledge'; runId: string; uses: KnowledgeUse[]; divider: boolean }
-  | { kind: 'compaction'; runId: string; note: ChatCompaction };
+  | { kind: 'compaction'; runId: string; note: ChatCompaction; divider: boolean };
 
 const LIVE_RUN = new Set<Run['status']>(['queued', 'running', 'paused']);
 
@@ -222,8 +222,15 @@ export function withCompactions(rows: ChatRow[], notes: ChatCompaction[]): ChatR
       if (first < 0) first = i;
       if (Date.parse(place.ts) <= at) slot = i;
     });
-    const after = slot >= 0 ? slot : first;
-    if (after >= 0) out.splice(after + 1, 0, { kind: 'compaction', runId: note.runId, note });
+    if (first < 0) continue;
+    const row: ChatRow = { kind: 'compaction', runId: note.runId, note, divider: false };
+    const opening = out[first]!;
+    if (slot >= 0 || opening.kind === 'empty') {
+      out.splice(Math.max(slot, first) + 1, 0, row);
+      continue;
+    }
+    const below = opening.kind === 'message' ? { ...opening, divider: false, opened: true } : { ...opening, divider: false };
+    out.splice(first, 1, { ...row, divider: opening.divider }, below);
   }
   return out;
 }
@@ -1189,7 +1196,20 @@ export function ChatPanel() {
                     </div>
                   );
                 }
-                if (row.kind === 'compaction') return <ChatCompactionRow key={`compaction-${row.note.id}`} entry={row.note} />;
+                if (row.kind === 'compaction') {
+                  return (
+                    <div key={`compaction-${row.note.id}`} className="flex flex-col gap-7">
+                      {row.divider ? (
+                        <RunDivider
+                          label={runDividerLabel(runById.get(row.runId), row.note.ts)}
+                          runId={row.runId}
+                          current={row.runId === runId}
+                        />
+                      ) : null}
+                      <ChatCompactionRow entry={row.note} />
+                    </div>
+                  );
+                }
                 if (row.kind === 'knowledge') {
                   return (
                     <div key={`knowledge-${row.uses[0]!.id}`} className="flex flex-col gap-7">

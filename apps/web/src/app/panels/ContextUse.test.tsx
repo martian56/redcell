@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import { createMockClient, type Agent, type ApiClient, type Run } from '@redcell/api-client';
+import { createMockClient, type Agent, type ApiClient, type ChatMessage, type Run } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
 import { useToasts } from '@/components/ui/toast';
 
@@ -12,7 +12,7 @@ vi.mock('@/lib/api', () => ({ useApi: () => h.client }));
 vi.mock('@/lib/useIsMobile', () => ({ useIsMobile: () => h.mobile }));
 
 import { AgentsPanel } from './AgentsPanel';
-import { ChatPanel } from './ChatPanel';
+import { ChatPanel, threadRows, withCompactions } from './ChatPanel';
 import { ContextPanel } from './ContextPanel';
 import { SpendLine } from './agents/SpendLine';
 import { useWatchedAgentParam } from './agents/useSelectAgent';
@@ -311,5 +311,24 @@ describe('the total of a run whose agents have no usage on record', () => {
   it('is left out when the run used nothing', () => {
     render(<SpendLine root={old} executors={[]} run={{ tokens: 0, costUsd: 0 } as Run} />);
     expect(screen.queryByLabelText('Tokens and cost of this run')).not.toBeInTheDocument();
+  });
+});
+
+describe('a compaction from before the first message of a run', () => {
+  const message = (id: string, runId: string, ts: string) => ({ id, runId, ts, role: 'assistant', text: id }) as ChatMessage;
+  const note = (id: string, ts: string) => ({ id, runId: 'r2', ts, asked: '' });
+  const order = (rows: ReturnType<typeof withCompactions>) =>
+    rows.map((r) => (r.kind === 'compaction' ? r.note.id : r.kind === 'message' ? r.message.id : r.kind));
+
+  it('stands above that message, under the heading of its run', () => {
+    const thread = threadRows(
+      [message('m1', 'r1', '2026-01-01T10:00:00Z'), message('m2', 'r2', '2026-01-01T11:00:00Z')],
+      [],
+    );
+    const rows = withCompactions(thread, [
+      note('c1', '2026-01-01T10:50:00Z'), note('c2', '2026-01-01T10:55:00Z'), note('c3', '2026-01-01T11:05:00Z'),
+    ]);
+    expect(order(rows)).toEqual(['m1', 'c1', 'c2', 'm2', 'c3']);
+    expect(rows.map((r) => r.kind !== 'empty' && r.divider)).toEqual([true, true, false, false, false]);
   });
 });
