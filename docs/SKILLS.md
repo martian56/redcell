@@ -132,9 +132,10 @@ saved until you install.
   the name or slash command of a playbook you already have. Nothing is overwritten.
 - Only `SKILL.md` files are imported. The preview counts the other files next to each one,
   such as references and scripts.
-- An executor gets at most 8000 characters of playbook text, shared equally between the
-  playbooks picked for it (up to two), so the rest of a very long skill does not reach it.
-  Put what matters most at the top.
+- An executor gets at most 8000 characters of playbook text, shared equally between its
+  playbooks, so the rest of a very long skill does not reach it. Up to two are picked
+  automatically. Playbooks you attach yourself come on top of those, and each one makes
+  every share smaller. Put what matters most at the top.
 - An archive can be up to 25 MB, 200 MB unpacked, with at most 10,000 files and 1000 skills.
 
 ### Updating
