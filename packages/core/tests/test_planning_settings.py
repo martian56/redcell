@@ -1,7 +1,10 @@
 """Settings proposed by the planner or changed by the operator are checked the same way."""
 
+import pytest
+from redcell_core.engine.planning import prompt
 from redcell_core.engine.planning import settings as draft
-from redcell_core.engine.planning.settings import Catalog, start_problems, validate
+from redcell_core.engine.planning.gate import Budget, Named
+from redcell_core.engine.planning.settings import Catalog, placeholder_errors, start_problems, validate
 
 CAT = Catalog(
     servers={"srv-1": {"name": "edge", "status": "connected", "vpn_ready": True},
@@ -38,6 +41,24 @@ def test_unknown_and_invalid_values_are_refused_with_reasons():
     for needle in ("Unknown setting color", "Type must be one of", "noise_profile", "no execution server",
                    "no proxy", "no VPN profile", "gpt-99 is not available", "interception_mode", "needs a name"):
         assert needle in text, needle
+
+
+@pytest.mark.parametrize("value", [0, False, [], {}, 1, ["srv-1"]])
+@pytest.mark.parametrize("key", ["server_id", "proxy_id", "vpn_profile_id", "provider", "model"])
+def test_values_that_are_not_text_are_refused(key, value):
+    clean, errors = validate({key: value}, {**BASE, "server_id": "srv-1"}, CAT)
+    assert clean == {}
+    assert errors == [f"{key} must be text."]
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_an_empty_value_still_clears_the_execution_server(value):
+    assert validate({"server_id": value}, {**BASE, "server_id": "srv-1"}, CAT) == ({"server_id": ""}, [])
+
+
+@pytest.mark.parametrize("value", [0, False, "", {}])
+def test_additional_hosts_must_be_a_list(value):
+    assert validate({"servers": value}, BASE, CAT) == ({}, ["Additional hosts must be a list."])
 
 
 def test_a_failed_server_and_bad_hosts_are_refused():
@@ -89,7 +110,32 @@ def test_card_values_are_camel_case_and_changes_are_listed():
 
 
 def test_planner_prompt_asks_for_a_single_objective_in_the_brief_and_a_target_first():
-    from redcell_core.engine.planning import prompt
     assert "start the brief with that objective" in prompt.SYSTEM
     assert "do not call request_start" in prompt.SYSTEM
     assert "\u2014" not in prompt.SYSTEM and "\u2013" not in prompt.SYSTEM
+
+
+@pytest.mark.parametrize("value", ["not set", "Not Set", " none ", "N/A", "unknown"])
+def test_placeholder_text_is_not_a_setting(value):
+    for key in ("name", "client", "source", "roe", "brief"):
+        errors = placeholder_errors({key: value})
+        assert len(errors) == 1 and errors[0].startswith(f"{key} is set to the placeholder"), key
+        assert ("send an empty value" in errors[0]) == (key != "name"), key
+    for key in ("scope", "targets"):
+        assert len(placeholder_errors({key: ["acme.com", value]})) == 1, key
+        assert len(placeholder_errors({key: f"acme.com, {value}"})) == 1, key
+
+
+def test_real_and_empty_values_are_not_placeholders():
+    assert placeholder_errors({"name": "Unknown Worlds review", "client": "", "source": None, "scope": [],
+                               "targets": ["none.example.com"], "roe": "None of the staging hosts.",
+                               "vpn_profile_id": "none"}) == []
+
+
+def test_empty_settings_are_shown_without_a_value_to_copy():
+    snap = {**BASE, "scope": [], "targets": []}
+    lines = prompt.context(snap, CAT, Named(), Budget(5), files=[], confirm_pending=False).splitlines()
+    assert "- still empty: client, source, scope, targets, additional hosts, rules of engagement, brief" in lines
+    assert "- name: Acme" in lines
+    assert not any(line.startswith(("- client:", "- scope:", "- brief:")) for line in lines)
+    assert not any("not set" in line for line in lines)

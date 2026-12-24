@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
+import { errorDetail } from '@/lib/errors';
+import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 
 export function useSessions() {
@@ -344,9 +346,11 @@ export function useRunControls() {
     void qc.invalidateQueries({ queryKey: ['run', r.id] });
     void qc.invalidateQueries({ queryKey: ['runs', r.sessionId] });
   };
-  const pause = useMutation({ mutationFn: (id: string) => api.runs.pause(id), onSuccess: invalidate });
-  const resume = useMutation({ mutationFn: (id: string) => api.runs.resume(id), onSuccess: invalidate });
-  const stop = useMutation({ mutationFn: (id: string) => api.runs.stop(id), onSuccess: invalidate });
+  const failed = (action: string) => (err: unknown) =>
+    toast(errorDetail(err) ?? `Could not ${action} the run.`, 'error');
+  const pause = useMutation({ mutationFn: (id: string) => api.runs.pause(id), onSuccess: invalidate, onError: failed('pause') });
+  const resume = useMutation({ mutationFn: (id: string) => api.runs.resume(id), onSuccess: invalidate, onError: failed('resume') });
+  const stop = useMutation({ mutationFn: (id: string) => api.runs.stop(id), onSuccess: invalidate, onError: failed('stop') });
   return { pause, resume, stop };
 }
 

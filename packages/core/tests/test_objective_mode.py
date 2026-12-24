@@ -375,10 +375,11 @@ async def test_an_objective_run_out_of_budget_explains_itself():
     ])
     try:
         run, chat = await _drive(rid, llm)
-        assert run.status == "completed"
+        assert run.status == "stopped"
         last = [m.text for m in chat if m.role == "assistant"][-1]
         assert last.startswith("Objective not met: Capture the Valenflag flag.")
         assert "token budget ran out" in last and "Map the shop API" in last
+        assert not any(m.text.startswith("Stopped at the budget limit") for m in chat)
     finally:
         await _cleanup(sid)
 

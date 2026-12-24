@@ -77,6 +77,26 @@ def open_tasks(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [t for t in tasks if t.get("status") in OPEN_STATUSES]
 
 
+def cut_short_note(reason: str, tasks: list[dict[str, Any]]) -> str:
+    left = len(open_tasks(tasks))
+    if not tasks:
+        rest = "no task plan was written"
+    else:
+        rest = f"{left} plan item{'' if left == 1 else 's'} not done"
+    return f"Stopped at the budget limit: {reason}, {rest}"
+
+
+def cut_short_message(note: str, tasks: list[dict[str, Any]], *, can_continue: bool) -> str:
+    lines = [f"{note}."]
+    left = open_tasks(tasks)
+    if left:
+        lines.append("Not done:")
+        lines += [f"- {t.get('title', '')}" for t in left]
+    lines.append("Send a message to continue this run, or start a new run." if can_continue
+                 else "Start a new run to carry on.")
+    return "\n".join(lines)
+
+
 def plan_context(tasks: list[dict[str, Any]]) -> str:
     if not tasks:
         return "[Current plan] No plan yet. Write one with update_plan before you delegate."

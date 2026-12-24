@@ -280,3 +280,27 @@ def test_queued_message_is_not_queued_twice(monkeypatch):
 
     assert asyncio.run(body()) == "running"
     assert pushes == []
+
+
+def test_playbooks_are_not_queued_for_a_run_with_no_tokens_left(monkeypatch):
+    rid, spawned = _client_with_run(monkeypatch, "stopped")
+    steers: list[str] = []
+
+    async def fake_push(rid, text, *, attachments=None, priority=False, playbooks=None, message_id=None) -> bool:
+        steers.append(text)
+        return True
+
+    async def spend():
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+            run.tokens, run.budget_tokens = 160, 100
+        await engine.dispose()
+
+    asyncio.run(spend())
+    monkeypatch.setattr(resources.steer, "push_steer", fake_push)
+    with TestClient(app) as c:
+        _login(c)
+        r = c.post(f"/api/v1/runs/{rid}/chat", json={"text": "go", "playbooks": [SQLI]})
+        assert r.status_code == 200
+    assert steers == []
+    assert spawned and spawned[-1]["queued"] is False

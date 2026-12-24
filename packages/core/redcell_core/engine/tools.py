@@ -400,7 +400,7 @@ EXECUTOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "run_command",
-            "description": "Run a shell command in the engagement's execution environment (Kali container or ops VPS).",
+            "description": "Run a shell command in the engagement's execution environment (Kali container or ops VPS). Output over 4,000 characters comes back as its start and end with a count of what was left out, and the full text is saved to a file you can grep.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -415,7 +415,7 @@ EXECUTOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "shell_exec",
-            "description": "Run a shell command ON a caught reverse shell (the compromised foothold), not in your own Kali container. Use for post-exploitation on the box you compromised: enumerate (id, uname -a, sudo -l, SUID, /etc/passwd), read files, hunt credentials/keys, escalate. Pass the reverse shell's id.",
+            "description": "Run a shell command ON a caught reverse shell (the compromised foothold), not in your own Kali container. Use for post-exploitation on the box you compromised: enumerate (id, uname -a, sudo -l, SUID, /etc/passwd), read files, hunt credentials/keys, escalate. Pass the reverse shell's id. Output over 4,000 characters comes back as its start and end, with the full text saved to a file in the execution environment.",
             "parameters": {
                 "type": "object",
                 "properties": {

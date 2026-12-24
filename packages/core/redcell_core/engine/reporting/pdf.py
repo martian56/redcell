@@ -387,6 +387,13 @@ def build_pdf(ctx: dict) -> bytes:
                     st["body"]))
     if ctx["session"].roe:
         story.append(_p("Rules of engagement: " + ctx["session"].roe, st["body"]))
+    cut_short = ctx.get("cut_short") or []
+    if cut_short:
+        story.append(_p("Incomplete Testing", st["h2"]))
+        for r in cut_short:
+            story.append(_p(f"{r['name']}: {r['reason']}.", st["body"]))
+            for title in r["notDone"]:
+                story.append(_p(f"- {title}", st["body"]))
     story.append(_p("Methodology", st["h2"]))
     story.append(_p(narrative.get("methodology"), st["body"]))
     story.append(PageBreak())

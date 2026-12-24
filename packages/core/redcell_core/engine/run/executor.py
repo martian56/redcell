@@ -22,7 +22,7 @@ from ..kinds import get_kind
 from ..llm import LlmClient
 from ..tools import EXECUTOR_TOOLS
 from .decisions import _current_decision
-from .support import _parse_args
+from .support import bad_call_result, not_run_result, parse_tool_args
 
 MAX_EXEC_STEPS = 10
 MIN_EXEC_STEPS = 4
@@ -376,13 +376,13 @@ class ExecutorMixin:
             thought = str(msg.get("content") or "").strip()
             for idx, call in enumerate(tool_calls):
                 cname = call["name"]
-                cargs = _parse_args(call["arguments"])
+                cargs, problem = parse_tool_args(call["arguments"])
                 if getattr(self, "_objective_met", False) and cname not in _WIND_DOWN_TOOLS:
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                      "content": "not run: the run's objective is met and the run is ending"})
                     continue
                 dec_id = await self._decision_open(
-                    agent_name, cname, cargs, intent=objective,
+                    agent_name, cname, call["arguments"] if problem else cargs, intent=objective,
                     rationale=str(cargs.get("rationale") or "").strip() or thought,
                     parent_id=parent_decision,
                     tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
@@ -392,7 +392,11 @@ class ExecutorMixin:
                 step_result: Any = None
                 step_outcome: str | None = None
                 try:
-                    if cname == "run_command":
+                    if problem:
+                        step_result = not_run_result(cname, problem)
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": json.dumps(step_result)})
+                    elif cname == "run_command":
                         cmd = cargs.get("command", "")
                         if scope.is_destructive(cmd):
                             command_records.append((cmd, "blocked"))
@@ -426,9 +430,13 @@ class ExecutorMixin:
                             (cmd, "interrupted" if self._was_interrupted(res) else f"exit {res.exit_code}"))
                         for h in cmd_hosts[:1]:
                             self._governor_check_backoff(h, res.output or "")
-                        tool_content = _dedupe_command_output(self._output_seen, cmd, res.output)
+                        output = res.output or ""
+                        shown, note = await self._clip_output(output)
+                        tool_content = _dedupe_command_output(self._output_seen, cmd, output)
+                        if tool_content == output:
+                            tool_content = shown
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(tool_content[:4000])})
+                                         "content": self._frame_output(tool_content, note)})
                         if res.exit_code == 0:
                             await self._record_coverage_for_command(cmd)
                             await self._track_uploads(cmd, agent_name)
@@ -437,12 +445,20 @@ class ExecutorMixin:
                             interrupted = True
                             break
                     elif cname == "report":
-                        report = cargs
                         fnd = cargs.get("finding")
                         if fnd:
                             rec = await self._record_finding({**fnd, "status": fnd.get("status", "candidate")})
+                            if rec.get("error"):
+                                step_result, step_outcome = rec, "error"
+                                messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                                 "content": json.dumps(rec)})
+                                continue
                             if fnd.get("title"):
                                 findings_here.append(_finding_line(fnd["title"], rec))
+                        if not cargs:
+                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                             "content": json.dumps({"error": "the report was empty"})})
+                        report = cargs
                         stop = True
                     elif cname.startswith("browser_"):
                         calls += 1
@@ -479,11 +495,10 @@ class ExecutorMixin:
                             await agents_repo.update(s, agent_id, action=f"{cname} {label}".strip()[:80], calls=calls)
                         await self._event(agent_name, "tool", f"[{cname}] {label}".strip())
                         res = await self._dispatch_toolset(cname, cargs)
-                        res_text = json.dumps(res)[:4000]
                         if tool_target:
-                            self._governor_check_backoff(tool_target, res_text)
+                            self._governor_check_backoff(tool_target, json.dumps(res))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(res_text)})
+                                         "content": await self._clip_result(res)})
                         if not res.get("error"):
                             target = cargs.get("target") or cargs.get("url") or ""
                             if target:
@@ -507,7 +522,7 @@ class ExecutorMixin:
                             sh_status = f"exit {res.get('exitCode', 0)}"
                         command_records.append((str(cargs.get("command", "")), sh_status))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                                         "content": self._wrap_untrusted(json.dumps(res))})
                         if res.get("interrupted"):
                             interrupted = True
                             break
@@ -520,7 +535,7 @@ class ExecutorMixin:
                         await self._event(agent_name, "tool", f"[device] {label}".strip())
                         res = await self._mobile(cargs)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                         "content": self._wrap_untrusted(json.dumps(res)[:4000])})
+                                         "content": await self._clip_result(res)})
                     elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
                                    "save_file", "load_file", "list_shells", "show_to_operator",
                                    "record_target_artifact"):
@@ -536,7 +551,14 @@ class ExecutorMixin:
                     raise
                 except Exception as exc:
                     step_result, step_outcome = {"error": str(exc)}, "error"
-                    raise
+                    failure = bad_call_result(cname, exc)
+                    if failure is None:
+                        raise
+                    get_logger("engine.executor").warning("%s failed for %s", cname, agent_name, exc_info=True)
+                    if len(messages) == mark:
+                        step_result = failure
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": json.dumps(failure)})
                 finally:
                     _current_decision.reset(dec_token)
                     if len(messages) > mark and messages[-1].get("role") == "tool":
