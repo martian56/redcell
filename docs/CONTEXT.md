@@ -62,5 +62,5 @@ Under **Settings > Execution**. A run that is already working follows a change t
 - `GET /api/v1/runs/{id}/context`: the main agent's use, the threshold and whether a compaction is waiting
 - `GET /api/v1/runs/{id}/compactions`: past compactions with their summaries
 - `POST /api/v1/runs/{id}/compact`: ask for a compaction, with an optional `focus`
-- `GET /api/v1/runs/{id}/decisions?agent=recon&newest=true`: the steps of one agent
+- `GET /api/v1/runs/{id}/decisions?agentId=ag-1&newest=true`: the steps of one agent. `/events` of a run and `/findings` of a session take `agentId` too
 - `/ws/agents/{id}`: live use of each agent of a run

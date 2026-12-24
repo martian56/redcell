@@ -11,6 +11,7 @@ class Event(Base):
     id: Mapped[str] = mapped_column(String, primary_key=True)
     run_id: Mapped[str] = mapped_column(String, index=True)
     source: Mapped[str] = mapped_column(String)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     type: Mapped[str] = mapped_column(String)
     text: Mapped[str] = mapped_column(Text, default="")
     ts: Mapped[str] = mapped_column(String)

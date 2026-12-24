@@ -110,7 +110,7 @@ def step_line(d) -> str:
 
 
 class FactsMixin:
-    async def _context_facts(self, agent: str, role: str, room: int) -> str:
+    async def _context_facts(self, agent: str, role: str, room: int, agent_id: str = "") -> str:
         """Everything on record that this agent needs, in at most about `room` characters."""
         room = max(FACTS_MIN_CHARS, min(room, FACTS_MAX_CHARS))
         if role == "planner":
@@ -127,7 +127,10 @@ class FactsMixin:
             files = await files_repo.list_for_session(s, self.session_id)
             chat = await chat_repo.list_for_run(s, self.run_id)
             nodes, _ = await agents_repo.graph(s, self.run_id)
-            decisions = await decisions_repo.list_for_run(s, self.run_id) if role == "executor" else []
+            me = next((a for a in nodes if a.id == agent_id), None)
+            decisions = []
+            if role == "executor":
+                decisions = await decisions_repo.list_for_run(s, self.run_id, owner=me)
         hide = is_restricted(self._engagement_mode)
         live = [f for f in findings if f.status != "dismissed"]
         main = role != "executor"

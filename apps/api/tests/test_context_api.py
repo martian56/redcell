@@ -12,6 +12,9 @@ from redcell_core.config import settings
 from redcell_core.db import engine, session_scope
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import compactions as compactions_repo
+from redcell_core.repositories import decisions as decisions_repo
+from redcell_core.repositories import events as events_repo
+from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import runs as runs_repo
 
 
@@ -112,3 +115,30 @@ def test_a_run_that_ends_while_the_request_is_stored_is_handed_to_the_worker(api
     monkeypatch.setattr(resources.steer, "request_compact", end_then_store)
     assert api.post(f"/api/v1/runs/{rid}/compact", json={}).json() == {"status": "started"}
     assert api.queued == [("compact_run", rid)]
+
+
+async def _two_agents(sid):
+    async with session_scope() as s:
+        run = await runs_repo.create(s, {"session_id": sid, "name": "twins", "phase": "Recon", "model": "kimi-k3",
+                                         "provider": "moonshot", "status": "running"})
+        ids = []
+        for i in range(2):
+            agent = await agents_repo.add(s, {"run_id": run.id, "name": "recon", "role": "executor", "status": "done"})
+            step = await decisions_repo.open(s, run_id=run.id, session_id=sid, agent="recon", agent_id=agent.id,
+                                             tool=f"tool{i}", args="{}")
+            await events_repo.record(s, run.id, "recon", "steer", f"event {i}", agent_id=agent.id)
+            await findings_repo.create(s, {"session_id": sid, "run_id": run.id, "title": f"Finding {i}",
+                                           "severity": "low", "location": f"/{i}", "decision_id": step.id})
+            ids.append(agent.id)
+        return run.id, ids
+
+
+def test_steps_events_and_findings_can_be_read_for_one_agent(api):
+    rid, ids = api.portal.call(_two_agents, api.sid)
+    for i, aid in enumerate(ids):
+        query = {"agentId": aid}
+        assert [d["tool"] for d in api.get(f"/api/v1/runs/{rid}/decisions", params=query).json()] == [f"tool{i}"]
+        events = api.get(f"/api/v1/runs/{rid}/events", params=query).json()
+        assert [(e["text"], e["agentId"]) for e in events] == [(f"event {i}", aid)]
+        assert [f["title"] for f in api.get(f"/api/v1/sessions/{api.sid}/findings", params=query).json()] == [f"Finding {i}"]
+    assert api.get(f"/api/v1/runs/{rid}/decisions", params={"agentId": "ag-none"}).json() == []

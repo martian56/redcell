@@ -539,9 +539,13 @@ async def get_agent(aid: str, s: AsyncSession = Depends(db)) -> Agent:
 # ---- findings ----
 @router.get("/sessions/{sid}/findings", response_model=list[Finding])
 async def list_findings(sid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
-                        severity: str | None = Query(None), status: str | None = Query(None)) -> list[Finding]:
+                        severity: str | None = Query(None), status: str | None = Query(None),
+                        agent_id: str | None = Query(None, alias="agentId")) -> list[Finding]:
     await _get_session(s, sid)
-    rows = await findings_repo.list_for_session(s, sid, severity=severity, status=status,
+    owner = await agents_repo.get(s, agent_id) if agent_id else None
+    if agent_id and owner is None:
+        return []
+    rows = await findings_repo.list_for_session(s, sid, severity=severity, status=status, owner=owner,
                                                 q=p.q, limit=p.limit, offset=p.offset)
     return [Finding.model_validate(f) for f in rows]
 
@@ -776,9 +780,13 @@ async def session_chat_history(sid: str, s: AsyncSession = Depends(db), p: ListP
 
 @router.get("/runs/{rid}/events", response_model=list[EventMsg])
 async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
-                     source: str | None = Query(None), type: str | None = Query(None)) -> list[EventMsg]:
+                     source: str | None = Query(None), type: str | None = Query(None),
+                     agent_id: str | None = Query(None, alias="agentId")) -> list[EventMsg]:
     await _get_run(s, rid)
-    rows = await events_repo.list_for_run(s, rid, source=source, type=type,
+    owner = await agents_repo.get(s, agent_id) if agent_id else None
+    if agent_id and owner is None:
+        return []
+    rows = await events_repo.list_for_run(s, rid, source=source, type=type, owner=owner,
                                           q=p.q, limit=p.limit, offset=p.offset)
     return [EventMsg.model_validate(e) for e in rows]
 
@@ -799,10 +807,13 @@ async def run_plan(rid: str, s: AsyncSession = Depends(db)) -> list[PlanTask]:
 
 @router.get("/runs/{rid}/decisions", response_model=list[Decision])
 async def run_decisions(rid: str, s: AsyncSession = Depends(db),
-                        p: ListParams = Depends(list_params), agent: str | None = Query(None),
-                        newest: bool = Query(False)) -> list[Decision]:
+                        p: ListParams = Depends(list_params), newest: bool = Query(False),
+                        agent_id: str | None = Query(None, alias="agentId")) -> list[Decision]:
     await _get_run(s, rid)
-    rows = await decisions_repo.list_for_run(s, rid, agent=agent, newest=newest, limit=p.limit, offset=p.offset)
+    owner = await agents_repo.get(s, agent_id) if agent_id else None
+    if agent_id and owner is None:
+        return []
+    rows = await decisions_repo.list_for_run(s, rid, owner=owner, newest=newest, limit=p.limit, offset=p.offset)
     return [Decision.model_validate(d) for d in rows]
 
 

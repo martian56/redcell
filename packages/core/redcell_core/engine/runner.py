@@ -983,7 +983,7 @@ class LiveRunner(
 
     async def _event(self, source: str, typ: str, text: str) -> None:
         from .. import events as events_bus
-        await events_bus.emit(self.bus, self.run_id, source, typ, text)
+        await events_bus.emit(self.bus, self.run_id, source, typ, text, agent_id=self._agent_id_of(source))
 
     @staticmethod
     def _assistant_msg(msg: dict[str, Any]) -> dict[str, Any]:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import or_
+from sqlalchemy import and_, or_
 
 
 def search(stmt, q: str | None, cols):
@@ -11,6 +11,16 @@ def search(stmt, q: str | None, cols):
         like = f"%{q}%"
         stmt = stmt.where(or_(*[c.ilike(like) for c in cols]))
     return stmt
+
+
+def owned_by(agent, agent_id, name, ts):
+    """Rows of one agent. Rows written before agents were recorded by id are matched by name, within the
+    time the agent worked, because a name can be used more than once in a run."""
+    by_name = [agent_id.is_(None), name == agent.name]
+    if agent.role != "root":
+        by_name += [ts >= agent.started_at] if agent.started_at else []
+        by_name += [ts <= agent.finished_at] if agent.finished_at else []
+    return or_(agent_id == agent.id, and_(*by_name))
 
 
 def paginate(stmt, limit: int | None, offset: int | None):

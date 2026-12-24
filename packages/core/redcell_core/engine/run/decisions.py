@@ -10,6 +10,7 @@ from typing import Any
 from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import decisions as decisions_repo
+from ..context_window import agent_meter
 
 _current_decision: contextvars.ContextVar[str | None] = contextvars.ContextVar(
     "redcell_current_decision", default=None)
@@ -70,6 +71,13 @@ def _decision_outcome(result: Any) -> str:
 
 
 class DecisionMixin:
+    def _agent_id_of(self, name: str) -> str | None:
+        """The id of the agent that is working right now, when `name` is that agent."""
+        meter = agent_meter.get()
+        if meter is not None:
+            return meter.agent_id if meter.name == name else None
+        return (getattr(self, "orch_id", "") or None) if name in ("orchestrator", "planner") else None
+
     async def _decision_open(self, agent: str, tool: str, args: Any, *, intent: str = "",
                              rationale: str = "", parent_id: str | None = None,
                              tokens: int = 0) -> str | None:
@@ -79,7 +87,7 @@ class DecisionMixin:
                 row = await decisions_repo.open(
                     s, run_id=self.run_id, session_id=self.session_id, agent=agent, tool=tool,
                     args=raw[:_DECISION_ARGS_MAX], intent=intent or "", rationale=rationale or "",
-                    parent_id=parent_id, tokens=int(tokens or 0),
+                    parent_id=parent_id, tokens=int(tokens or 0), agent_id=self._agent_id_of(agent),
                 )
                 return row.id
         except Exception:

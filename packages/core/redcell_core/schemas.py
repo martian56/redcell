@@ -422,6 +422,7 @@ class EventMsg(Camel):
     ts: str
     run_id: str
     source: str
+    agent_id: str | None = None
     type: str
     text: str
 
@@ -432,6 +433,7 @@ class Decision(Camel):
     session_id: str
     parent_id: str | None = None
     agent: str
+    agent_id: str | None = None
     intent: str = ""
     tool: str
     args: str = ""

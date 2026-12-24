@@ -272,7 +272,7 @@ class CompactionMixin:
             _log.warning("no summary for %s in run %s: %s", meter.name, self.run_id, note)
             summary = await self._recent_steps(meter, earlier)
         room = int((policy.window or before) * FACTS_SHARE * cw.BYTES_PER_TOKEN)
-        facts = await self._context_facts(meter.name, meter.role, room)
+        facts = await self._context_facts(meter.name, meter.role, room, meter.agent_id)
         head = await self._fresh_head(head, meter)
         kept = [{"role": "user", "content": f"{cw.FACTS_HEADER}:\n\n{facts}"}]
         if summary:
@@ -360,7 +360,8 @@ class CompactionMixin:
     async def _recent_steps(self, meter: cw.AgentMeter, earlier: str) -> str:
         """What stands in for the summary when the model could not write one."""
         async with session_scope() as s:
-            rows = await decisions_repo.list_for_run(s, self.run_id)
+            me = await agents_repo.get(s, meter.agent_id) if meter.role != "root" and meter.agent_id else None
+            rows = await decisions_repo.list_for_run(s, self.run_id, owner=me)
         steps = [step_line(d) for d in rows if meter.role == "root" or d.agent == meter.name][-RECENT_STEPS:]
         parts = [earlier] if earlier else []
         if steps:
@@ -400,7 +401,7 @@ class CompactionMixin:
         if row is None:
             return []
         room = int((window or SUMMARY_FALLBACK_WINDOW) * FACTS_SHARE * cw.BYTES_PER_TOKEN)
-        facts = await self._context_facts(meter.name, meter.role, room)
+        facts = await self._context_facts(meter.name, meter.role, room, meter.agent_id)
         out = [{"role": "user", "content": f"{cw.FACTS_HEADER}:\n\n{facts}"}]
         if notes:
             out.append(self._notes_message(notes, method))

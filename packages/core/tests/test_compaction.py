@@ -65,7 +65,7 @@ def make_runner(monkeypatch, llm=None, window=SMALL_WINDOW):
     async def event(source, typ, text):
         r.events.append((source, typ, text))
 
-    async def facts(agent, role, room):
+    async def facts(agent, role, room, agent_id=""):
         return "Findings on record: f-1 SQL injection"
 
     async def record(done, trigger, focus, meter, policy):

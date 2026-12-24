@@ -459,3 +459,31 @@ async def test_a_running_engine_follows_a_change_in_the_settings():
     finally:
         async with session_scope() as s:
             await settings_repo.save(s, {"execution": before})
+
+
+async def test_agents_with_the_same_name_keep_their_own_steps_and_events():
+    sid, rid = await _run()
+    llm = _Llm(_call("list_shells"), _call("report", summary="one"), _call("list_shells"), _call("report", summary="two"))
+    r = await _live(rid, llm)
+    await r._delegate("recon", "Map the shop")
+    await r._delegate("recon", "Map the blog")
+    async with session_scope() as s:
+        nodes, _ = await agents_repo.graph(s, rid)
+        first, second = [a for a in nodes if a.role == "executor"]
+        for agent, objective in ((first, "Map the shop"), (second, "Map the blog")):
+            steps = await decisions_repo.list_for_run(s, rid, owner=agent)
+            assert [d.tool for d in steps] == ["list_shells", "report"] and {d.agent_id for d in steps} == {agent.id}
+            events = await events_repo.list_for_run(s, rid, owner=agent)
+            assert f"delegated: {objective}" in [e.text for e in events] and {e.agent_id for e in events} == {agent.id}
+    text = await r._context_facts("recon", "executor", 20_000, agent_id=second.id)
+    assert text.count("list_shells") == 1
+
+
+async def test_steps_from_before_agent_ids_are_found_by_name_and_time():
+    sid, rid = await _run()
+    async with session_scope() as s:
+        old = await decisions_repo.open(s, run_id=rid, session_id=sid, agent="recon", tool="early", args="{}")
+        old.ts = "2020-01-01T00:00:00+00:00"
+        agent = await agents_repo.add(s, {"run_id": rid, "name": "recon", "role": "executor", "status": "running"})
+        await decisions_repo.open(s, run_id=rid, session_id=sid, agent="recon", tool="mine", args="{}")
+        assert [d.tool for d in await decisions_repo.list_for_run(s, rid, owner=agent)] == ["mine"]
