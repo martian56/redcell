@@ -120,6 +120,16 @@ def test_a_long_credential_dump_does_not_block_ordinary_words(text):
     assert LeakGuard(secrets=[CREDENTIAL_DUMP]).leak(text) is None
 
 
+def test_a_long_credential_word_only_counts_as_a_whole_word():
+    guard = LeakGuard(secrets=["alice:redirect\n" + "filler " * 60])
+    text = "Open redirection can bypass URL allowlists when validation happens before parsing."
+    assert guard.leak(text) is None and guard.mask(text) == text
+    for used in ("redirect", "Redirect.", "redirect-admin", "/redirect/"):
+        assert guard.leak(f"The word {used} was private") == "captured data"
+        assert "redirect" not in guard.mask(f"The word {used} was private").lower()
+    assert guard.mask('{"command": "login\\nredirect"}') == '{"command": "login\\n[hidden]"}'
+
+
 def test_joined_pairs_in_a_sentence_are_private():
     line = "The login that works on the file share is ;;alice:meadowlark, and also carol=buttercup;foxglove for now"
     assert mod._credential_words(line) >= {"alice", "meadowlark", "carol", "buttercup", "foxglove"}

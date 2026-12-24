@@ -257,12 +257,16 @@ class LeakGuard:
                 (self._terms if short else self._dumped).add(part)
 
     def _dumped_in(self, text: str) -> re.Pattern[str] | None:
-        """A pattern for the long captured values that occur in the text. Short ones only count as whole words."""
+        """A pattern for the long captured values that occur in the text. Single words only count as whole words."""
         low = " ".join(text.lower().split())
         parts = []
         for value in sorted((v for v in self._dumped if v in low), key=len, reverse=True):
             joined = r"\s+".join(re.escape(word) for word in value.split())
-            parts.append(joined if len(value) > 7 else rf"(?:(?<![\w.-])|(?<=\\[nrt])){joined}(?![\w-]|\.\w)")
+            if len(value) <= 7:
+                joined = rf"(?:(?<![\w.-])|(?<=\\[nrt])){joined}(?![\w-]|\.\w)"
+            elif " " not in value:
+                joined = rf"(?:(?<![^\W_])|(?<=\\[nrt])){joined}(?![^\W_])"
+            parts.append(joined)
         return re.compile("|".join(parts), re.I) if parts else None
 
     def leak(self, text: str) -> str | None:
