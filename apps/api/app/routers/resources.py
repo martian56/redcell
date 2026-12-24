@@ -791,7 +791,7 @@ async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = De
                      agent_id: str | None = Query(None, alias="agentId")) -> list[EventMsg]:
     await _get_run(s, rid)
     owner = await agents_repo.get(s, agent_id) if agent_id else None
-    if agent_id and owner is None:
+    if agent_id and (owner is None or owner.run_id != rid):
         return []
     rows = await events_repo.list_for_run(s, rid, source=source, type=type, owner=owner,
                                           q=p.q, limit=p.limit, offset=p.offset)
@@ -818,7 +818,7 @@ async def run_decisions(rid: str, s: AsyncSession = Depends(db),
                         agent_id: str | None = Query(None, alias="agentId")) -> list[Decision]:
     await _get_run(s, rid)
     owner = await agents_repo.get(s, agent_id) if agent_id else None
-    if agent_id and owner is None:
+    if agent_id and (owner is None or owner.run_id != rid):
         return []
     rows = await decisions_repo.list_for_run(s, rid, owner=owner, newest=newest, limit=p.limit, offset=p.offset)
     return [Decision.model_validate(d) for d in rows]

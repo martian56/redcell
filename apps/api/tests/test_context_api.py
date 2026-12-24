@@ -155,3 +155,24 @@ def test_a_request_is_recorded_so_the_chat_can_show_it(api):
     api.post(f"/api/v1/runs/{rid}/compact", json={"focus": "the admin panel"})
     assert api.portal.call(_compaction_events, rid) == [
         ("operator", {"state": "requested", "agent": "orchestrator", "focus": "the admin panel"})]
+
+
+async def _old_steps(sid):
+    async with session_scope() as s:
+        rids = []
+        for _ in range(2):
+            run = await runs_repo.create(s, {"session_id": sid, "name": "old", "phase": "Recon", "model": "kimi-k3",
+                                             "provider": "moonshot", "status": "completed"})
+            await decisions_repo.open(s, run_id=run.id, session_id=sid, agent="orchestrator", tool="nmap_scan", args="{}")
+            await events_repo.record(s, run.id, "orchestrator", "steer", "an old event")
+            rids.append(run.id)
+        roots = [await agents_repo.add(s, {"run_id": rid, "name": "orchestrator", "role": "root", "status": "done"})
+                 for rid in rids]
+        return rids, [a.id for a in roots]
+
+
+@pytest.mark.parametrize("what", ["decisions", "events"])
+def test_an_agent_of_another_run_owns_nothing_in_this_one(api, what):
+    (rid, _), (own, other) = api.portal.call(_old_steps, api.sid)
+    assert len(api.get(f"/api/v1/runs/{rid}/{what}", params={"agentId": own}).json()) == 1
+    assert api.get(f"/api/v1/runs/{rid}/{what}", params={"agentId": other}).json() == []
