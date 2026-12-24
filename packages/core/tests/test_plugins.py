@@ -112,6 +112,11 @@ def test_indented_comments_are_not_part_of_a_value():
     assert (skill.name, skill.description, skill.public_targets_only) == ("k", "# kept Text", True)
 
 
+def test_a_hash_line_inside_a_quoted_value_is_kept():
+    text = '---\nname: k\ndescription: "Test URL\n  #fragment identifiers"\n---\nBody.\n'
+    assert parse_skill_text(text).description == "Test URL #fragment identifiers"
+
+
 def test_uniformly_indented_frontmatter_is_read():
     text = "---\n# notes\n  name: k\n  description: >\n    First\n    second: line\n  keywords:\n  - one\n---\nBody.\n"
     skill = parse_skill_text(text)

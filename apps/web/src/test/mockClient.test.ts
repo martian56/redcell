@@ -42,6 +42,14 @@ describe('plugins', () => {
     expect((await client.plugins.preview({ source })).source).toBe(expected);
   });
 
+  it('refuses an install when every chosen playbook collides', async () => {
+    await client.skills.save('GraphQL testing', '---\nname: GraphQL testing\ndescription: Mine.\n---\n\nMy own notes.\n');
+    const input = { source: 'acme/lab' };
+    const preview = await client.plugins.preview(input);
+    await expect(client.plugins.install(input, preview.commit, ['graphql-testing'])).rejects.toThrow('422');
+    expect(await client.plugins.list()).toEqual([]);
+  });
+
   it('keeps a custom playbook that has the name of an imported one', async () => {
     const body = '---\nname: GraphQL testing\ndescription: Mine.\n---\n\nMy own notes.\n';
     await client.skills.save('GraphQL testing', body);

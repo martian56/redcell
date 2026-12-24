@@ -377,6 +377,7 @@ function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows):
       const { skills, installedId: _installedId, ...preview } = mockPluginPreview(input, rows);
       if ([...plugins.values()].some((p) => p.name === preview.name)) throw new Error('409 plugin already installed');
       const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
+      if (!chosen.length) throw new Error('422 none of the chosen skills can be installed');
       const now = new Date().toISOString();
       const id = `plg-${plugins.size + 1}`;
       for (const k of chosen) rows.set(k.name, { name: k.name, body: k.body, enabled: true, pluginId: id });
