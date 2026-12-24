@@ -167,6 +167,21 @@ async def test_confidence_stops_at_one_and_text_matches_without_an_embedding(ses
     assert entry.confidence == 1.0 and entry.source_sessions == [sid] and entry.source is None
 
 
+@pytest.mark.parametrize("first, second, same", [
+    ("On PHP forms, the filter accepted id=1 but rejected id!=1.",
+     "On PHP forms, the filter accepted id!=1 but rejected id=1.", False),
+    ("\u767b\u5f55\u9875\u9762\u5b58\u5728\u6ce8\u5165", "\u4e0a\u4f20\u76ee\u5f55\u53ef\u4ee5\u6267\u884c", False),
+    ("...", " ! ", False),
+    ("Use  sqlmap\nwith --level 5.", " use sqlmap with --LEVEL 5 !", True),
+    ("\u767b\u5f55\u9875\u9762", "\u767b\u5f55\u9875\u9762", True),
+])
+async def test_only_the_same_words_and_operators_count_as_the_same_text(first, second, same):
+    kid = await _add(first)
+    async with session_scope() as s:
+        found = await memory_repo.find_duplicate(s, second, None, "technique")
+    assert (found.id if found else None) == (kid if same else None)
+
+
 def _confirming(text, category, known):
     return _msg(_call("record_lessons", lessons=[
         {"text": text, "category": category, "tags": [], "confirms": known}]))
