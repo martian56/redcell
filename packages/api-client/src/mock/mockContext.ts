@@ -149,7 +149,7 @@ export function mockDecisions(agent: Agent, now: number): Decision[] {
   const end = agent.finishedAt ? Date.parse(agent.finishedAt) : null;
   const pool = STEPS[agent.name] ?? genericSteps(agent);
   const live = end === null;
-  const every = live ? TICK_MS : Math.max(4_000, ((end ?? now) - start) / 7);
+  const every = TICK_MS;
   const until = live ? (agent.status === 'waiting' ? start + 6 * TICK_MS : now) : end - 1;
   const total = Math.max(1, Math.floor((until - start) / every) + 1);
   const from = Math.max(0, total - 60);

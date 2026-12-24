@@ -495,3 +495,36 @@ describe('the steps of a demo run after a pause', () => {
     expect(times.some((t) => t >= resumed)).toBe(true);
   });
 });
+
+describe('the steps of a demo agent that finishes', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keep the time they had while it worked', async () => {
+    vi.useFakeTimers();
+    const settle = async <T>(work: Promise<T>): Promise<T> => {
+      await vi.advanceTimersByTimeAsync(500);
+      return work;
+    };
+    const c = createMockClient();
+    const seen = new Map<string, string>();
+    const finished = new Set<string>();
+    const moved: string[] = [];
+    for (let round = 0; round < 40; round += 1) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      const { nodes } = await settle(c.agents.graph('run-acme-1'));
+      for (const n of nodes) {
+        if (n.finishedAt) finished.add(n.id);
+        for (const d of await settle(c.runs.decisions('run-acme-1', { agentId: n.id }))) {
+          if (d.id.endsWith('-report')) continue;
+          const had = seen.get(d.id);
+          if (had && had !== d.ts) moved.push(d.id);
+          seen.set(d.id, d.ts);
+        }
+      }
+    }
+    expect(finished.size).toBeGreaterThan(0);
+    expect(moved).toEqual([]);
+  });
+});
