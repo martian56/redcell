@@ -519,9 +519,10 @@ async def compact_context(rid: str, body: CompactInput, s: AsyncSession = Depend
     agent = await agents_repo.root(s, rid)
     if agent is None or not agent.context_tokens:
         raise HTTPException(409, "There is nothing to compact yet.")
-    live = run.status in runs_repo.LIVE_STATUSES
     if not await steer.request_compact(rid, body.focus):
         raise HTTPException(503, "Could not ask the run to compact its context. Try again.")
+    await s.refresh(run)
+    live = run.status in runs_repo.LIVE_STATUSES
     if not live:
         await queue.enqueue("compact_run", rid)
     return CompactOutput(status="next_step" if live else "started")

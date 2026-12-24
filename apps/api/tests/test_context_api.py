@@ -98,3 +98,17 @@ def test_the_threshold_setting_is_bounded(api, percent):
     execution = {**current["execution"], "compactAtPercent": percent}
     r = api.post("/api/v1/settings", json={**current, "execution": execution})
     assert r.status_code == 422
+
+
+def test_a_run_that_ends_while_the_request_is_stored_is_handed_to_the_worker(api, monkeypatch):
+    rid = api.portal.call(_run, api.sid, "running")
+    store = steer.request_compact
+
+    async def end_then_store(run_id, focus=None):
+        async with session_scope() as s:
+            await runs_repo.set_status(s, run_id, "completed")
+        return await store(run_id, focus)
+
+    monkeypatch.setattr(resources.steer, "request_compact", end_then_store)
+    assert api.post(f"/api/v1/runs/{rid}/compact", json={}).json() == {"status": "started"}
+    assert api.queued == [("compact_run", rid)]
