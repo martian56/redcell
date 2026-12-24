@@ -91,7 +91,6 @@ class Settings(BaseSettings):
 
     checkpoint_enabled: bool = True
 
-    # Local embedding model. An empty cache means ~/.cache/redcell/embed.
     embed_cache: str = ""
     embed_offline: bool = False
     embed_threads: int = 1
