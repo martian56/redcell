@@ -245,3 +245,33 @@ async def test_captured_data_stays_marked_in_the_summary_request(monkeypatch):
     assert r._nonce in directive["content"]
     body = request["content"]
     assert body.index(f"[REDCELL:UNTRUSTED {r._nonce}]") < body.index("result 0") < body.index("[REDCELL:/UNTRUSTED")
+
+
+def _batch(count, size):
+    calls = [{"id": f"n{i}", "type": "function", "function": {"name": "run_command", "arguments": "{}"}}
+             for i in range(count)]
+    return [{"role": "assistant", "content": "all at once", "tool_calls": calls},
+            *[{"role": "tool", "tool_call_id": f"n{i}", "name": "run_command", "content": f"new {i} " + "z" * size}
+              for i in range(count)]]
+
+
+async def test_results_the_model_has_not_read_are_not_shortened_on_request(monkeypatch):
+    r = make_runner(monkeypatch, window=1_000_000)
+    r.asked = {"focus": ""}
+    history = [*_history(0), *_batch(5, 9000)]
+    _, kept = await r._complete_in_context(history, [])
+    assert kept == history and not r.records and "nothing to compact" in r.events[0][2]
+
+
+async def test_the_newest_results_survive_when_older_ones_make_enough_room(monkeypatch):
+    r = make_runner(monkeypatch)
+    history = [*_history(40), *_batch(3, 6000)]
+    _, kept = await r._complete_in_context(history, [])
+    assert r.records[0][0].method == "summary" and kept[-4:] == history[-4:]
+
+
+async def test_the_newest_results_are_shortened_when_they_alone_do_not_fit(monkeypatch):
+    r = make_runner(monkeypatch)
+    history = [*_history(2), *_batch(6, 12_000)]
+    _, kept = await r._complete_in_context(history, [])
+    assert r.records[0][0].after < SMALL_WINDOW * 0.8 and _pairs_hold(kept)

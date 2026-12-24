@@ -203,6 +203,12 @@ def without_markers(text: str) -> str:
     return _MARKER.sub("", text)
 
 
+def split_unread(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The history up to the last assistant turn, and that turn with the results no call has read yet."""
+    last = max((i for i, m in enumerate(messages) if m.get("role") == "assistant"), default=len(messages))
+    return messages[:last], messages[last:]
+
+
 def marker_nonce(messages: list[dict[str, Any]]) -> str | None:
     """The token that the system prompt of this history declared for captured data."""
     for m in messages:

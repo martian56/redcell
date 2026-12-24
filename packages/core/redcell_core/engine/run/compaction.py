@@ -253,9 +253,12 @@ class CompactionMixin:
             clipped = [*head, *cw.clip_tool_outputs(old), *tail]
             if (after := size(clipped)) <= policy.trigger * CLIP_ENOUGH:
                 return Compaction(clipped, CLIP, before, after, 0)
+        limit = int(policy.trigger or (policy.window or before) * 0.8)
         gone = [m for m in old if not cw.is_context_message(m)]
         if not gone:
-            return self._clipped_tail(messages, [*head, *old], tail, before, size)
+            history = self._clip_tail([*head, *old], tail, trigger, limit, before, size)
+            after = size(history)
+            return Compaction(history, CLIP, before, after, 0) if after < before * WORTHWHILE else None
         earlier = cw.previous_summary(old)
         summary, note, cost = await self._summary_from_model(gone, earlier, focus, meter, policy, client)
         if note:
@@ -268,9 +271,8 @@ class CompactionMixin:
         if summary:
             kept.append(self._notes_message(summary, FACTS if note else SUMMARY))
         history = [*head, *kept, *tail]
-        limit = policy.trigger or (policy.window or before) * 0.8
         if size(history) > limit * CLIP_ENOUGH:
-            history = [*head, *kept, *cw.clip_tool_outputs(tail)]
+            history = self._clip_tail([*head, *kept], tail, trigger, limit, before, size)
         after = size(history)
         if after >= before * WORTHWHILE:
             return None
@@ -283,10 +285,14 @@ class CompactionMixin:
         return {"role": "user", "content": f"{cw.SUMMARY_HEADER}:\n{body}"}
 
     @staticmethod
-    def _clipped_tail(messages: list, lead: list, tail: list, before: int, size) -> Compaction | None:
-        history = [*lead, *cw.clip_tool_outputs(tail)]
-        after = size(history)
-        return Compaction(history, CLIP, before, after, 0) if after < before * WORTHWHILE else None
+    def _clip_tail(lead: list, tail: list, trigger: str, limit: int, before: int, size) -> list[dict[str, Any]]:
+        """Shorten the older results of the tail. Results no call has read yet stay whole, unless the
+        next call would not fit with them."""
+        older, unread = cw.split_unread(tail)
+        history = [*lead, *cw.clip_tool_outputs(older), *unread]
+        if trigger != MANUAL and size(history) >= min(limit, before * WORTHWHILE):
+            return [*lead, *cw.clip_tool_outputs(tail)]
+        return history
 
     async def _fresh_head(self, head: list[dict[str, Any]], meter: cw.AgentMeter) -> list[dict[str, Any]]:
         """The opening messages without state that has gone stale. The orchestrator's are written anew."""
