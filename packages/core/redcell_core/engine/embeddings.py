@@ -6,7 +6,9 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .. import embed_model, local_embedder, model_caps
+from cryptography.fernet import InvalidToken
+
+from .. import cache, embed_model, local_embedder, model_caps
 from ..db import session_scope
 from ..embedding_scores import LOCAL, LOCAL_LABEL, Embedding, label
 from ..logs import get_logger
