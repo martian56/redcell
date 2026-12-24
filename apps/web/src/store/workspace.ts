@@ -383,6 +383,9 @@ export function withHidden(view: Node | null, hidden: HiddenTile[]): Node | null
   return out;
 }
 
+const STORAGE_KEY = 'redcell.workspace.v8';
+const SINGLE_LAYOUT_KEY = 'redcell.workspace.v7';
+
 function panelWindowSafeStorage(): Storage {
   const local = window.localStorage;
   return {
@@ -393,7 +396,7 @@ function panelWindowSafeStorage(): Storage {
     clear: () => {
       if (!isPanelWindow()) local.clear();
     },
-    getItem: (k: string) => local.getItem(k),
+    getItem: (k: string) => local.getItem(k) ?? (k === STORAGE_KEY ? local.getItem(SINGLE_LAYOUT_KEY) : null),
     setItem: (k: string, v: string) => {
       if (!isPanelWindow()) local.setItem(k, v);
     },
@@ -403,13 +406,26 @@ function panelWindowSafeStorage(): Storage {
   };
 }
 
-
-interface WorkspaceState {
+export interface Arrangement {
   kind: string;
   layout: Node | null;
   tiles: Record<TileId, Tile>;
+}
+
+export interface SavedArrangement extends Arrangement {
+  at: number;
+}
+
+export const MAX_SAVED_SESSIONS = 30;
+
+interface WorkspaceState extends Arrangement {
+  sessionId: string | null;
+  saved: Record<string, SavedArrangement>;
+  carried: Arrangement | null;
   maximized: TileId | null;
   popped: Popped;
+  openSession: (sessionId: string | null) => void;
+  forgetSession: (sessionId: string) => void;
   popOut: (sessionId: string, id: PanelId) => void;
   dock: (id: PanelId) => void;
   dockAway: (sessionId: string) => void;
@@ -443,14 +459,77 @@ function keepMaximized(maximized: TileId | null, layout: Node | null): TileId | 
   return getLeaves(layout).includes(maximized) ? maximized : null;
 }
 
+function arrangementOf({ kind, layout, tiles }: Arrangement): Arrangement {
+  return { kind, layout, tiles };
+}
+
+function usable(value: unknown): value is Arrangement {
+  const a = value as Partial<Arrangement> | null | undefined;
+  if (!a || typeof a.kind !== 'string' || a.layout === undefined || !a.tiles) return false;
+  return consistent(a.layout, a.tiles);
+}
+
+function remember(
+  saved: Record<string, SavedArrangement>,
+  sessionId: string,
+  arrangement: Arrangement,
+  touch: boolean,
+): Record<string, SavedArrangement> {
+  const known = saved[sessionId];
+  const newest = Math.max(0, ...Object.values(saved).map((a) => a.at));
+  const at = known && !touch ? known.at : Math.max(Date.now(), newest + 1);
+  const next = { ...saved, [sessionId]: { ...arrangementOf(arrangement), at } };
+  const oldestFirst = Object.keys(next).sort((a, b) => next[a]!.at - next[b]!.at);
+  for (const id of oldestFirst.slice(0, -MAX_SAVED_SESSIONS)) delete next[id];
+  return next;
+}
+
+function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<WorkspaceState> {
+  if (s.sessionId == null || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
+  return { ...patch, saved: remember(s.saved, s.sessionId, { ...s, ...patch }, false) };
+}
+
+type Write = (change: (s: WorkspaceState) => Partial<WorkspaceState>) => void;
+
+function savedPerSession(actions: (set: Write, write: Write) => WorkspaceState): (write: Write) => WorkspaceState {
+  return (write) => actions((change) => write((s) => withSaved(s, change(s))), write);
+}
+
+type PersistedWorkspace = Pick<WorkspaceState, 'saved' | 'carried'>;
+
 export const useWorkspace = create<WorkspaceState>()(
   persist(
-    (set) => ({
+    savedPerSession((set, write) => ({
       kind: DEFAULT_KIND,
       layout: DEFAULT_LAYOUT,
       tiles: structuredClone(DEFAULT_TILES),
+      sessionId: null,
+      saved: {},
+      carried: null,
       maximized: null,
       popped: {},
+      openSession: (sessionId) =>
+        write((s) => {
+          if (sessionId === s.sessionId) return {};
+          if (sessionId == null) return { sessionId, maximized: null };
+          const next = arrangementOf(
+            s.saved[sessionId] ?? s.carried ?? { kind: PLANNING_KIND, ...defaultsForKind(PLANNING_KIND) },
+          );
+          return {
+            ...next,
+            sessionId,
+            saved: remember(s.saved, sessionId, next, true),
+            carried: s.saved[sessionId] ? s.carried : null,
+            maximized: null,
+          };
+        }),
+      forgetSession: (sessionId) =>
+        write((s) => {
+          if (!s.saved[sessionId]) return {};
+          const saved = { ...s.saved };
+          delete saved[sessionId];
+          return { saved };
+        }),
       popOut: (sessionId, id) =>
         set((s) => {
           if (s.popped[id]?.sessionId === sessionId) return {};
@@ -464,7 +543,9 @@ export const useWorkspace = create<WorkspaceState>()(
         set((s) => {
           if (!s.popped[id]) return {};
           const popped = { ...s.popped };
+          const elsewhere = s.sessionId != null && s.popped[id]!.sessionId !== s.sessionId;
           delete popped[id];
+          if (elsewhere) return { popped };
           const holder = holderOf(s.tiles, id);
           if (holder) return { popped, maximized: s.maximized != null && s.maximized !== holder ? null : s.maximized };
           const tid = newTileId();
@@ -496,7 +577,7 @@ export const useWorkspace = create<WorkspaceState>()(
       applyKind: (kind) =>
         set((s) => (kind === s.kind ? {} : { kind, ...defaultsForKind(kind), maximized: null })),
       adoptKind: (kind) => set((s) => (kind === s.kind ? {} : { kind })),
-      freshLayout: (kind) => set({ kind, ...defaultsForKind(kind), maximized: null }),
+      freshLayout: (kind) => set(() => ({ kind, ...defaultsForKind(kind), maximized: null })),
       addPanelAsTile: (id) =>
         set((s) => {
           if (usedPanelSet(s.tiles).has(id) || s.popped[id]) return {};
@@ -575,30 +656,29 @@ export const useWorkspace = create<WorkspaceState>()(
           return s.tiles[tileId] ? { maximized: tileId } : {};
         }),
       restore: () => set((s) => (s.maximized == null ? {} : { maximized: null })),
-    }),
+    })),
     {
-      name: 'redcell.workspace.v7',
-      storage: dedupedJSONStorage(panelWindowSafeStorage),
-      partialize: (s) => ({ kind: s.kind, layout: s.layout, tiles: s.tiles }),
+      name: STORAGE_KEY,
+      version: 1,
+      storage: dedupedJSONStorage<PersistedWorkspace>(panelWindowSafeStorage),
+      partialize: (s): PersistedWorkspace => ({ saved: s.saved, carried: s.carried }),
+      migrate: (old, version) =>
+        version === 0 ? { saved: {}, carried: old as Arrangement } : (old as PersistedWorkspace),
       merge: (persisted, current) => {
-        const { maximized: _dropped, popped: _local, ...p } = (persisted ?? {}) as Partial<WorkspaceState>;
-        const kind = p.kind ?? current.kind;
-        const layout = p.layout !== undefined ? p.layout : current.layout;
-        const tiles = p.tiles ?? current.tiles;
-        if (!consistent(layout ?? null, tiles ?? {})) {
-          return { ...current, ...p, kind, ...defaultsForKind(kind), maximized: null };
-        }
-        const maximized = keepMaximized(current.maximized, layout ?? null);
-        return { ...current, ...p, kind, layout: layout ?? null, tiles, maximized };
+        const p = (persisted ?? {}) as Partial<PersistedWorkspace>;
+        const saved = Object.fromEntries(
+          Object.entries(p.saved ?? {}).filter(([, a]) => usable(a) && typeof a.at === 'number'),
+        );
+        const carried = usable(p.carried) ? arrangementOf(p.carried) : null;
+        const own = current.sessionId != null ? saved[current.sessionId] : undefined;
+        const live = arrangementOf(own ?? current);
+        return { ...current, ...live, saved, carried, maximized: keepMaximized(current.maximized, live.layout) };
       },
     },
   ),
 );
 
-syncAcrossTabs(useWorkspace, {
-  accept: (state) =>
-    !isPanelWindow() && (state as Partial<WorkspaceState> | null)?.kind === useWorkspace.getState().kind,
-});
+syncAcrossTabs(useWorkspace, { accept: () => !isPanelWindow() });
 
 export function usedPanels(tiles: Record<TileId, Tile>): Set<PanelId> {
   return usedPanelSet(tiles);

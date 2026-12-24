@@ -14,7 +14,8 @@ import {
 } from './workspace';
 
 beforeEach(() => {
-  useWorkspace.setState({ popped: {} });
+  useWorkspace.setState({ popped: {}, saved: {}, carried: null, sessionId: null });
+  useWorkspace.getState().openSession('ses-1');
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
   arrangeTiles();
@@ -24,6 +25,11 @@ function tileWith(panel: string): string {
   const entry = Object.entries(useWorkspace.getState().tiles).find(([, t]) => t.panels.includes(panel as never));
   if (!entry) throw new Error(`no tile with ${panel}`);
   return entry[0];
+}
+
+function savedAs(state: object): string {
+  const { at } = useWorkspace.getState().saved['ses-1']!;
+  return JSON.stringify({ state: { saved: { 'ses-1': { ...state, at } }, carried: null }, version: 1 });
 }
 
 describe('useWorkspace', () => {
@@ -389,7 +395,7 @@ describe('useWorkspace', () => {
   });
 
   describe('popped panels across tabs and windows', () => {
-    const KEY = 'redcell.workspace.v7';
+    const KEY = 'redcell.workspace.v8';
     let writes: string[];
 
     beforeEach(() => {
@@ -412,7 +418,7 @@ describe('useWorkspace', () => {
     }
 
     function otherTabSaves(state: object) {
-      const value = JSON.stringify({ state, version: 0 });
+      const value = savedAs(state);
       localStorage.setItem(KEY, value);
       window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
     }
@@ -427,7 +433,7 @@ describe('useWorkspace', () => {
 
     it('a tab on another session of the same kind keeps every panel and its add entries', () => {
       useWorkspace.getState().popOut('ses-a', 'chat');
-      const stored = JSON.parse(localStorage.getItem(KEY)!).state;
+      const stored = JSON.parse(localStorage.getItem(KEY)!).state.saved['ses-1'];
       expect(stored.popped).toBeUndefined();
       const { layout, tiles } = stored;
       const other = viewOf(layout, tiles, {}, 'ses-b');
@@ -448,7 +454,7 @@ describe('useWorkspace', () => {
 
     it('ignores popped flags saved by an earlier build', async () => {
       const state = { ...saved(), popped: { chat: { sessionId: 'ses-1', place: null } } };
-      localStorage.setItem(KEY, JSON.stringify({ state, version: 0 }));
+      localStorage.setItem(KEY, savedAs(state));
       await useWorkspace.persist.rehydrate();
       expect(useWorkspace.getState().popped).toEqual({});
     });
@@ -501,7 +507,7 @@ describe('useWorkspace', () => {
         [chat]: { panels: ['chat', 'interceptions', 'findings'], active: 'chat' },
         [plan]: { panels: ['plan', 'terminals'], active: 'plan' },
       };
-      localStorage.setItem(KEY, JSON.stringify({ state: { kind: 'network', layout, tiles, maximized: plan }, version: 0 }));
+      localStorage.setItem(KEY, savedAs({ kind: 'network', layout, tiles, maximized: plan }));
       await useWorkspace.persist.rehydrate();
       const s = useWorkspace.getState();
       expect(s.layout).toEqual(layout);
@@ -516,7 +522,7 @@ describe('useWorkspace', () => {
 });
 
 describe('useWorkspace across tabs', () => {
-  const KEY = 'redcell.workspace.v7';
+  const KEY = 'redcell.workspace.v8';
 
   afterEach(() => {
     vi.restoreAllMocks();
@@ -528,11 +534,11 @@ describe('useWorkspace across tabs', () => {
   }
 
   function stored() {
-    return JSON.parse(localStorage.getItem(KEY)!).state as ReturnType<typeof snapshot>;
+    return JSON.parse(localStorage.getItem(KEY)!).state.saved['ses-1'] as ReturnType<typeof snapshot>;
   }
 
   function otherTabSaves(state: ReturnType<typeof snapshot>) {
-    const value = JSON.stringify({ state, version: 0 });
+    const value = savedAs(state);
     localStorage.setItem(KEY, value);
     window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
   }
@@ -552,7 +558,7 @@ describe('useWorkspace across tabs', () => {
 
   it('does not write back after adopting another tab layout', () => {
     const next = withoutPanel(snapshot(), 'proxy');
-    const value = JSON.stringify({ state: next, version: 0 });
+    const value = savedAs(next);
     localStorage.setItem(KEY, value);
     const spy = vi.spyOn(Storage.prototype, 'setItem');
     window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
@@ -590,7 +596,7 @@ describe('useWorkspace across tabs', () => {
   it('does not write back after adopting another tab layout while maximized', () => {
     useWorkspace.getState().toggleMaximize(tileWith('chat'));
     const next = withoutPanel(snapshot(), 'proxy');
-    const value = JSON.stringify({ state: next, version: 0 });
+    const value = savedAs(next);
     localStorage.setItem(KEY, value);
     const spy = vi.spyOn(Storage.prototype, 'setItem');
     window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
@@ -622,12 +628,16 @@ describe('useWorkspace across tabs', () => {
     expect(Object.keys(useWorkspace.getState().tiles)).toEqual([keep]);
   });
 
-  it('ignores a layout saved by a tab showing another kind of session', () => {
-    const code = snapshot();
-    code.kind = 'code';
-    otherTabSaves(withoutPanel(code, 'proxy'));
+  it('ignores a layout saved by a tab showing another session', () => {
+    const before = useWorkspace.getState();
+    const other = { ...withoutPanel(snapshot(), 'proxy'), kind: 'code', at: 1 };
+    const state = { saved: { ...before.saved, 'ses-2': other }, carried: null };
+    const value = JSON.stringify({ state, version: 1 });
+    localStorage.setItem(KEY, value);
+    window.dispatchEvent(new StorageEvent('storage', { key: KEY, newValue: value, storageArea: localStorage }));
     expect(useWorkspace.getState().kind).toBe('network');
     expect(usedPanels(useWorkspace.getState().tiles).has('proxy')).toBe(true);
+    expect(useWorkspace.getState().saved['ses-2']!.kind).toBe('code');
   });
 });
 
