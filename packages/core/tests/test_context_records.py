@@ -361,3 +361,22 @@ async def test_steps_that_stand_in_for_a_summary_stay_marked_as_captured_data(mo
     r._nonce = "fresh"
     notes = (await r._restored_context())[1]["content"]
     assert "scan everything" in _framed(notes, "fresh")
+
+
+async def test_a_redis_failure_never_counts_as_holding_the_conversation(monkeypatch):
+    class Broken:
+        async def set(self, *args, **kwargs):
+            raise ConnectionError("redis is away")
+
+    monkeypatch.setattr(steer, "_r", Broken())
+    assert not await steer.begin_compacting("run-broken")
+
+
+async def test_only_the_holder_can_release_the_conversation():
+    rid = "run-held"
+    held = await steer.begin_compacting(rid)
+    assert held and not await steer.begin_compacting(rid)
+    await steer.end_compacting(rid, "someone else")
+    assert await steer.compacting(rid)
+    await steer.end_compacting(rid, held)
+    assert not await steer.compacting(rid)

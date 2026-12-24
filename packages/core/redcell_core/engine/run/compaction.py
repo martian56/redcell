@@ -395,7 +395,10 @@ class CompactionMixin:
 async def compact_idle_run(bus, run_id: str) -> None:
     """Carry out a requested compaction on a run that is not working right now. A live run takes the
     request itself before its next model call."""
-    if not await steer.compact_requested(run_id) or not await steer.begin_compacting(run_id):
+    if not await steer.compact_requested(run_id):
+        return
+    held = await steer.begin_compacting(run_id)
+    if held is None:
         return
     try:
         async with session_scope() as s:
@@ -413,4 +416,4 @@ async def compact_idle_run(bus, run_id: str) -> None:
             from ..runner import LiveRunner
             await LiveRunner(bus, run_id).compact_saved()
     finally:
-        await steer.end_compacting(run_id)
+        await steer.end_compacting(run_id, held)
