@@ -930,6 +930,9 @@ class SkillSummary(Camel):
     enabled: bool = True
     overrides_builtin: bool = False
     customized: bool = False
+    plugin_id: str | None = None
+    plugin_name: str | None = None
+    plugin_enabled: bool = True
 
 
 class SkillDetail(SkillSummary):
@@ -944,3 +947,100 @@ class SkillSaveInput(Camel):
 
 class SkillEnabledInput(Camel):
     enabled: bool
+
+
+# ---- plugins ----
+class PluginOut(Camel):
+    id: str
+    name: str
+    description: str = ""
+    version: str = ""
+    source: str
+    commit: str
+    author: str = ""
+    license: str = ""
+    homepage: str = ""
+    enabled: bool = False
+    updatable: bool = True
+    skill_count: int = 0
+    installed_at: str
+    updated_at: str
+
+
+class PluginSkillRow(Camel):
+    name: str
+    description: str = ""
+    enabled: bool = True
+    edited: bool = False
+
+
+class PluginDetail(PluginOut):
+    skills: list[PluginSkillRow] = []
+
+
+class PluginEnabledInput(Camel):
+    enabled: bool
+
+
+class PluginSkillPreview(Camel):
+    name: str
+    path: str
+    description: str = ""
+    size: int = 0
+    valid: bool = True
+    collides: bool = False
+    reason: str | None = None
+    extra_files: int = 0
+    body: str = ""
+
+
+class PluginPreview(Camel):
+    name: str
+    description: str = ""
+    version: str = ""
+    author: str = ""
+    license: str = ""
+    homepage: str = ""
+    source: str
+    commit: str
+    installed_id: str | None = None
+    skills: list[PluginSkillPreview] = []
+
+
+class PluginSkillNote(Camel):
+    name: str
+    reason: str
+
+
+class PluginInstallResult(Camel):
+    plugin: PluginDetail
+    installed: list[str] = []
+    skipped: list[PluginSkillNote] = []
+
+
+class PluginUpdateInput(Camel):
+    apply: bool = False
+    commit: str | None = None
+    skills: list[str] | None = None
+
+
+class PluginSkillChange(Camel):
+    name: str
+    description: str = ""
+    enabled: bool = True
+    body: str = ""
+    current_body: str = ""
+
+
+class PluginUpdateResult(Camel):
+    applied: bool = False
+    current_commit: str
+    commit: str
+    version: str = ""
+    added: list[PluginSkillPreview] = []
+    available: list[PluginSkillPreview] = []
+    changed: list[PluginSkillChange] = []
+    removed: list[str] = []
+    kept: list[PluginSkillNote] = []
+    skipped: list[PluginSkillNote] = []
+    plugin: PluginDetail
