@@ -112,6 +112,12 @@ def test_indented_comments_are_not_part_of_a_value():
     assert (skill.name, skill.description, skill.public_targets_only) == ("k", "# kept Text", True)
 
 
+def test_uniformly_indented_frontmatter_is_read():
+    text = "---\n# notes\n  name: k\n  description: >\n    First\n    second: line\n  keywords:\n  - one\n---\nBody.\n"
+    skill = parse_skill_text(text)
+    assert (skill.name, skill.description, skill.keywords) == ("k", "First second: line", ["one"])
+
+
 def test_block_list_keywords_are_read():
     text = "---\nname: k\ndescription: d\nkeywords:\n- one\n- \"Two words\"\n---\nBody.\n"
     skill = resolve_skills([Row("k", text)])

@@ -81,13 +81,17 @@ def _text_value(value: str, block: list[str]) -> str:
 
 
 def _parse_frontmatter(block: str) -> dict[str, object]:
-    """Top-level keys only; indented lines and list items belong to the key above them."""
+    """Top-level keys only; lines indented deeper and list items belong to the key above them."""
     entries: list[tuple[str, str, list[str]]] = []
+    top: int | None = None
     for line in block.splitlines():
         text = line.strip()
         if not text:
             continue
-        if line[0] in " \t" or text == "-" or text.startswith("- "):
+        indent = len(line) - len(line.lstrip())
+        if top is None and not text.startswith("#"):
+            top = indent
+        if (top is not None and indent > top) or text == "-" or text.startswith("- "):
             if entries:
                 entries[-1][2].append(text)
             continue
