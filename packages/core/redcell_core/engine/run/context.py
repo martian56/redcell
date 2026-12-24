@@ -69,11 +69,7 @@ class ContextMixin:
 
         summary = "\n".join(summary_parts)
 
-        from ..embeddings import embed_text
-
-        embedding = None
-        if self.llm:
-            embedding = await embed_text(summary, self.llm.cfg)
+        embedding = await self._embed(summary)
 
         async with session_scope() as s:
             await memory_repo.create_memory(s, {
@@ -86,30 +82,20 @@ class ContextMixin:
             })
 
     async def _retrieve_relevant_memories(self) -> str:
-        from ..embeddings import embed_text
-
-        if not self.llm:
-            return ""
-
-        context = f"{self.run_name} {self.kind} {' '.join(self.scope)}"
-        embedding = await embed_text(context, self.llm.cfg)
-        if not embedding:
-            return ""
-
-        async with session_scope() as s:
-            memories = await memory_repo.search_similar(s, embedding, limit=3)
-            knowledge = await memory_repo.search_knowledge(s, embedding, limit=3)
-
-        if not memories and not knowledge:
-            return ""
-
-        parts = ["Relevant learnings from past engagements:"]
-        for m in memories:
-            parts.append(f"- {m.summary[:300]}")
-        if knowledge:
-            parts.append("Known techniques and patterns:")
-            for k in knowledge:
-                parts.append(f"- {k.content[:200]}")
+        query = await self._plan_query()
+        embedding = await self._embed(query)
+        memories = []
+        if embedding:
+            async with session_scope() as s:
+                memories = await memory_repo.search_similar(s, embedding, limit=3)
+        notes = await self._use_knowledge("plan", "orchestrator", self._objective_state().text or self.run_name,
+                                          query, embedding)
+        parts = []
+        if memories:
+            parts.append("Relevant learnings from past engagements:")
+            parts += [f"- {m.summary[:300]}" for m in memories]
+        if notes:
+            parts.append(notes)
         return "\n".join(parts)
 
     async def _prior_progress(self) -> str | None:

@@ -70,6 +70,7 @@ from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
+from .run.learning import LearningMixin
 from .run.objective import ObjectiveMixin
 from .run.operator_media import OperatorMediaMixin
 from .run.panels import PanelHintMixin
@@ -138,6 +139,7 @@ class LiveRunner(
     VpnMixin,
     OperatorMediaMixin,
     ObjectiveMixin,
+    LearningMixin,
     TargetArtifactsMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
@@ -204,6 +206,8 @@ class LiveRunner(
         self._limit_hit = False
         self._target_ready = False
         self._target_cleaned = False
+        self._learn_due = False
+        self._embed_failures = 0
 
     def _untrusted_directive(self) -> str:
         return (
@@ -229,6 +233,8 @@ class LiveRunner(
             raise
         finally:
             await self._close_agents(outcome)
+        if self._learn_due:
+            await self._learn_from_run()
 
     async def _cancelled_agent_status(self) -> str | None:
         try:
@@ -307,6 +313,7 @@ class LiveRunner(
                               else f"{session.name} run finished." if session else "A run finished."),
                         link=f"sessions/{self.session_id}",
                     )
+                self._learn_due = True
                 try:
                     await self._capture_engagement_memory()
                 except Exception:
@@ -601,21 +608,23 @@ class LiveRunner(
         carry = await self._previous_run_context()
         if carry:
             messages.append({"role": "system", "content": carry})
-        try:
-            memory_context = await self._retrieve_relevant_memories()
-        except Exception:
-            memory_context = ""
+        config = {"configurable": {"thread_id": self.run_id},
+                  "recursion_limit": MAX_ORCH_STEPS * 2 + 4}
+        snap = await app.aget_state(config) if saver else None
+        memory_context = ""
+        if snap is None or not snap.values:
+            try:
+                memory_context = await self._retrieve_relevant_memories()
+            except Exception:
+                get_logger("engine.runner").warning("knowledge lookup failed for run %s", self.run_id, exc_info=True)
         if memory_context:
-            messages.append({"role": "system", "content": memory_context})
+            messages.append({"role": "user", "content": memory_context})
         messages.append({"role": "user", "content": "Begin the engagement."})
         init: _State = {"messages": messages, "steps": 0, "done": False}
         if not saver:
             await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4})
             return
 
-        config = {"configurable": {"thread_id": self.run_id},
-                  "recursion_limit": MAX_ORCH_STEPS * 2 + 4}
-        snap = await app.aget_state(config)
         if snap is None or not snap.values:
             # Never started: run from the top.
             await app.ainvoke(init, config=config)
