@@ -3,10 +3,12 @@
 import asyncio
 
 import pytest
+import redis.asyncio as redis
 from app.main import app
 from app.routers import resources
 from fastapi.testclient import TestClient
 from redcell_core import seed, steer
+from redcell_core.config import settings
 from redcell_core.db import engine, session_scope
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import compactions as compactions_repo
@@ -16,6 +18,10 @@ from redcell_core.repositories import runs as runs_repo
 async def _boot():
     await seed.bootstrap()
     await engine.dispose()
+
+
+async def _fresh_redis():
+    steer._r = redis.from_url(settings.redis_url, decode_responses=True)
 
 
 async def _run(sid, status, tokens=120_000):
@@ -44,6 +50,7 @@ def api(monkeypatch):
     monkeypatch.setattr(resources.queue, "enqueue", enqueue)
     asyncio.run(_boot())
     with TestClient(app) as c:
+        c.portal.call(_fresh_redis)
         assert c.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"}).status_code == 200
         c.sid = c.post("/api/v1/sessions", json={"name": "Context", "client": "QA", "scope": ["*.t"],
                                                  "targets": ["https://t"]}).json()["id"]

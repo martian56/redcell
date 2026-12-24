@@ -48,8 +48,8 @@ def listed(title: str, lines: list[str], room: int, newest: bool = False) -> str
 
 
 def _finding(f) -> str:
-    where = f" @ {f.location}" if f.location else ""
-    return f"- {f.id} [{f.severity}] {one_line(f.title, 200)}{one_line(where, 200)} (status: {f.status})"
+    where = f" @ {one_line(f.location, 200)}" if f.location else ""
+    return f"- {f.id} [{f.severity}] {one_line(f.title, 200)}{where} (status: {f.status})"
 
 
 def _host(h) -> str:

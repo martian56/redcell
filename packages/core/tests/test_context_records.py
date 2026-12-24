@@ -3,6 +3,7 @@
 import json
 
 import pytest
+import redis.asyncio as redis
 from langgraph.checkpoint.memory import MemorySaver
 from redcell_core import steer
 from redcell_core.bus import Bus, agents_channel
@@ -30,6 +31,14 @@ from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import shells as shells_repo
 from redcell_core.repositories import target_artifacts as artifacts_repo
+
+
+@pytest.fixture(autouse=True)
+async def _fresh_redis(monkeypatch):
+    client = redis.from_url(settings.redis_url, decode_responses=True)
+    monkeypatch.setattr(steer, "_r", client)
+    yield
+    await client.aclose()
 
 
 class _Bus(Bus):
