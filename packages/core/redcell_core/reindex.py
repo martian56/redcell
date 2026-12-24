@@ -118,7 +118,7 @@ async def problem(target: EmbeddingTarget) -> str:
     """Why the model in use cannot embed, as far as this process or the worker knows."""
     if target.reason:
         return target.reason
-    if target.provider == LOCAL and embedder.problem:
-        return embedder.problem
+    if target.provider == LOCAL and embedder.blocked_by:
+        return embedder.blocked_by
     seen = await cache.get_json(PROBLEM)
     return str(seen.get("reason") or "") if seen and seen.get("model") == target.label else ""

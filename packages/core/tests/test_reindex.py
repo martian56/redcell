@@ -59,6 +59,7 @@ def model(monkeypatch):
     monkeypatch.setattr(embeddings, "active_target", active_target)
     monkeypatch.setattr(embeddings, "embed_texts", embed_texts)
     monkeypatch.setattr(reindex, "MAX_PAUSE", 0)
+    monkeypatch.setattr(reindex, "embedder", local_embedder.LocalEmbedder())
     return fake
 
 
@@ -154,10 +155,17 @@ async def test_text_changed_while_it_was_embedded_waits_for_the_next_round(model
 
 
 async def test_the_reason_of_a_failed_local_model_is_reported(model, monkeypatch):
-    broken = local_embedder.LocalEmbedder()
-    broken.problem = "only 90 MB of memory is free"
+    def load():
+        raise local_embedder.Unavailable("only 90 MB of memory is free")
+
+    now = [1000.0]
+    broken = local_embedder.LocalEmbedder(load, clock=lambda: now[0])
     monkeypatch.setattr(reindex, "embedder", broken)
+    with pytest.raises(local_embedder.Unavailable):
+        await broken.embed(["a"])
     assert await reindex.problem(model.target) == "only 90 MB of memory is free"
+    now[0] += local_embedder.RETRY_SECONDS + 1
+    assert await reindex.problem(model.target) == ""
 
 
 async def test_queries_never_compare_vectors_of_different_models():

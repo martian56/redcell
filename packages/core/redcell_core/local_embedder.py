@@ -118,11 +118,16 @@ class LocalEmbedder:
     def loaded(self) -> bool:
         return self._encode is not None
 
+    @property
+    def blocked_by(self) -> str | None:
+        """Why the model is not tried now. None again once the next attempt is due."""
+        return self.problem if self._clock() < self._retry_at else None
+
     async def embed(self, texts: Sequence[str]) -> list[list[float]]:
         return await asyncio.get_running_loop().run_in_executor(self._thread, self._run, list(texts))
 
     def _run(self, texts: list[str]) -> list[list[float]]:
-        if self.problem and self._clock() < self._retry_at:
+        if self.blocked_by:
             raise Unavailable(self.problem)
         try:
             if self._encode is None:
