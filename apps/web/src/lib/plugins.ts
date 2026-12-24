@@ -1,9 +1,36 @@
-import type { Plugin, PluginSkillPreview } from '@redcell/api-client';
+import type { Plugin, PluginLeftOut, PluginSkillPreview } from '@redcell/api-client';
 
 export const SUGGESTED_PLUGIN = 'martian56/redcell-skills';
 
 export function pluginSourceLabel(source: string): string {
   return source.startsWith('zip:') ? `Zip: ${source.slice(4)}` : source;
+}
+
+const LEFT_OUT: Record<PluginLeftOut['kind'], [string, string]> = {
+  hooks: ['hook', 'hooks'],
+  mcp: ['MCP server', 'MCP servers'],
+  agents: ['agent definition', 'agent definitions'],
+  scripts: ['script', 'scripts'],
+  binaries: ['binary', 'binaries'],
+  other: ['other file', 'other files'],
+};
+
+export function leftOutText(leftOut: PluginLeftOut[]): string {
+  const total = leftOut.reduce((sum, item) => sum + item.count, 0);
+  if (!total) return '';
+  const parts = leftOut.map(({ kind, count }) => `${count} ${LEFT_OUT[kind][count === 1 ? 0 : 1]}`);
+  return `${countLabel(total, 'file')} not imported: ${parts.join(', ')}`;
+}
+
+const KINDS: Record<PluginSkillPreview['kind'], string> = {
+  skill: '',
+  command: 'Slash command, ',
+  rule: 'Rule, ',
+  context: 'Context file, ',
+};
+
+export function kindPrefix(skill: PluginSkillPreview): string {
+  return KINDS[skill.kind];
 }
 
 export function shortCommit(commit: string): string {
