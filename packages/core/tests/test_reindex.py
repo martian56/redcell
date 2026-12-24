@@ -178,7 +178,9 @@ async def test_queries_never_compare_vectors_of_different_models():
         await memory_repo.create_memory(s, {"session_id": "s", "run_id": "r", "summary": "x", "embedding": big})
         assert [r.id for r in await memory_repo.relevant_knowledge(s, "nothing shared", small)] == [mine.id]
         assert [r.id for r in await memory_repo.search_knowledge(s, "nothing shared", big)] == [theirs.id]
-        assert await memory_repo.relevant_memories(s, small) == []
+        assert await memory_repo.relevant_memories(s, small, "s") == []
+        assert [m.session_id for m in await memory_repo.relevant_memories(s, big, "s")] == ["s"]
+        assert await memory_repo.relevant_memories(s, big, "another-session") == []
         duplicate = await memory_repo.find_duplicate(s, "a new text", small, "technique")
         assert duplicate.id == mine.id != same_length.id
         odd = Embedding([1.0, 0.0, 0.0, 0.0], LOCAL_LABEL)

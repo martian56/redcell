@@ -289,11 +289,15 @@ async def search_knowledge(
     return await _search(s, KnowledgeEntry, match_knowledge, text, embedding, limit, category)
 
 
-async def relevant_memories(s: AsyncSession, embedding: Embedding, limit: int = 3) -> list[EngagementMemory]:
-    """Run summaries close to the text by meaning."""
+async def relevant_memories(
+    s: AsyncSession, embedding: Embedding, session_id: str, limit: int = 3
+) -> list[EngagementMemory]:
+    """Summaries of earlier runs in the same session, close to the text by meaning.
+    They name targets and findings, so they never cross into another session."""
     similarity = _similarity(EngagementMemory, embedding)
     stmt = (select(EngagementMemory)
-            .where(_indexed(EngagementMemory, embedding.model), similarity >= limits(embedding.model).relevant)
+            .where(EngagementMemory.session_id == session_id,
+                   _indexed(EngagementMemory, embedding.model), similarity >= limits(embedding.model).relevant)
             .order_by(similarity.desc()).limit(limit))
     return list((await s.scalars(stmt)).all())
 
