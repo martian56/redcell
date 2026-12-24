@@ -2,13 +2,13 @@ import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { Agent, EventMsg } from '@redcell/api-client';
+import type { Agent, EventMsg, RunContext } from '@redcell/api-client';
 
 const h = vi.hoisted(() => ({ client: null as unknown }));
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.client }));
 
-import { useAgentActivity } from './contextHooks';
+import { useAgentActivity, useCompactContext } from './contextHooks';
 
 const agent: Agent = {
   id: 'ag-1', runId: 'r', name: 'recon', role: 'executor', status: 'running', action: '', calls: 0,
@@ -75,5 +75,18 @@ describe('earlier activity', () => {
     const view = activity(Array.from({ length: 1000 }, (_, i) => event(i)), 1000);
     await waitFor(() => expect(view.result.current.events).toHaveLength(1000));
     expect(view.result.current.more).toBe(false);
+  });
+});
+
+describe('asking for a compaction', () => {
+  it('does not show one that is already done as still waiting', async () => {
+    const context = { runId: 'r', agent: null, autoCompact: true, compactAtTokens: null, pending: false };
+    h.client = { runs: { compact: async () => ({ status: 'next_step' }), context: async () => context } };
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(['context', 'r'], context);
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+    const { result } = renderHook(() => useCompactContext('r'), { wrapper });
+    await act(() => result.current.mutateAsync(undefined));
+    expect(qc.getQueryData<RunContext>(['context', 'r'])?.pending).toBe(false);
   });
 });

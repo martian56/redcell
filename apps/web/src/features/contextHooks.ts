@@ -63,11 +63,11 @@ export function useCompactContext(runId: string | null) {
   return useMutation({
     mutationFn: (focus?: string) => api.runs.compact(runId as string, focus),
     onSuccess: ({ status }) => {
-      qc.setQueryData<RunContext>(['context', runId], (context) => context && { ...context, pending: true });
       toast(
         status === 'next_step' ? 'The context will be compacted before the next step' : 'Compacting the context',
         'info',
       );
+      return qc.invalidateQueries({ queryKey: ['context', runId] });
     },
     onError: (err) => toast(errorDetail(err) ?? 'The context could not be compacted.', 'error'),
   });
