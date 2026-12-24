@@ -141,6 +141,6 @@ describe('KnowledgePage origins', () => {
     const edited = (await screen.findByText('Ask for two accounts.', { selector: 'button' })).closest('tr')!;
     fireEvent.click(within(edited).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Ask for two accounts.')).toBeNull());
-    expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
   });
 });
