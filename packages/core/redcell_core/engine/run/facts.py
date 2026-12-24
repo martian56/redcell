@@ -28,7 +28,7 @@ _BOOKKEEPING = ("update_plan", "run_facts", "list_skills", "await_executors", "m
 
 
 def one_line(text: Any, limit: int) -> str:
-    line = " ".join(str(text or "").split())
+    line = " ".join(without_markers(str(text or "")).split())
     return line if len(line) <= limit else line[:limit].rstrip() + "..."
 
 
@@ -107,8 +107,7 @@ def _agent(a) -> str:
 
 
 def step_line(d) -> str:
-    result = one_line(without_markers(d.result_summary or ""), 160)
-    return f"- {d.tool} [{d.outcome}] {one_line(without_markers(d.args or ''), 220)} -> {result}"
+    return f"- {d.tool} [{d.outcome}] {one_line(d.args, 220)} -> {one_line(d.result_summary, 160)}"
 
 
 class FactsMixin:
@@ -163,7 +162,7 @@ class FactsMixin:
             outstanding_note(changes) or "",
             self._foothold_text(shells, listeners),
             listed("Saved files (load_file restores an artifact by name):",
-                   [f"- {f.filename} ({f.kind})" for f in files if f.kind in ("artifact", "assessment", "chat")],
+                   [f"- {one_line(f.filename, 200)} ({f.kind})" for f in files if f.kind in ("artifact", "assessment", "chat")],
                    room // 16),
         )]
         if main:

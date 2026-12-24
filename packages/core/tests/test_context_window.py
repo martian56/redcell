@@ -161,3 +161,10 @@ async def test_a_length_refusal_goes_back_to_the_caller_when_asked(monkeypatch):
     with pytest.raises(RuntimeError):
         await LlmClient(small, fallbacks=[big], raise_overflow=True).complete([])
     assert asked == ["small"]
+
+
+def test_a_mark_that_is_cut_off_in_one_record_does_not_swallow_the_next():
+    from redcell_core.engine.run.facts import one_line
+
+    lines = [one_line("a" * 30 + " [REDCELL:/UNTRUSTED abcdef] tail", 45), "- [high] the next record"]
+    assert "the next record" in cw.without_markers("\n".join(lines)) and "UNTRUSTED" not in lines[0]
