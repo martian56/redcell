@@ -76,7 +76,7 @@ from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, cut_short_message, cut_short_note, plan_context
 from .run.recording import RecordingMixin
-from .run.support import _parse_args as _parse_args
+from .run.support import bad_call_result, not_run_result, parse_tool_args
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
@@ -716,23 +716,27 @@ class LiveRunner(
         carried: set[str] = set()
         for idx, call in enumerate(msg["tool_calls"]):
             name = call["name"]
-            args = _parse_args(call["arguments"])
+            args, problem = parse_tool_args(call["arguments"])
             if self._objective_met and name not in _AFTER_OBJECTIVE_TOOLS:
                 messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                         "content": json.dumps({"skipped": True, "note": _AFTER_OBJECTIVE_NOTE})}]
                 continue
             dec_id = await self._decision_open(
-                "orchestrator", name, args,
+                "orchestrator", name, call["arguments"] if problem else args,
                 rationale=thought or str(args.get("rationale") or "").strip(),
                 tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
             )
             token = _current_decision.set(dec_id)
             carry = {"operator_playbooks": attached} if name == "delegate" and attached else {}
             try:
-                result = await self._dispatch(name, args, **carry)
+                result = (not_run_result(name, problem) if problem
+                          else await self._dispatch(name, args, **carry))
             except Exception as exc:
-                await self._decision_close(dec_id, {"error": str(exc)})
-                raise
+                result = bad_call_result(name, exc)
+                if result is None:
+                    await self._decision_close(dec_id, {"error": str(exc)})
+                    raise
+                get_logger("engine.runner").warning("%s failed in run %s", name, self.run_id, exc_info=True)
             finally:
                 _current_decision.reset(token)
             if name == "delegate" and result.get("launched"):
@@ -744,7 +748,7 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
-            if name == "finish" and not result.get("finish_deferred"):
+            if name == "finish" and not result.get("finish_deferred") and not result.get("error"):
                 done = True
                 self._end_reason = None
             if name == "objective_met" and result.get("ok"):
@@ -769,7 +773,9 @@ class LiveRunner(
         if name == "delegate":
             if self._objective_met:
                 return {"skipped": True, "note": _AFTER_OBJECTIVE_NOTE}
-            return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""),
+            if not str(args.get("objective") or "").strip():
+                return {"error": "objective is required: say what the executor should do"}
+            return self._launch_executor(args.get("agent", "executor"), args["objective"],
                                          max_steps=args.get("max_steps"), skills=args.get("skills"),
                                          operator_playbooks=operator_playbooks)
         if name == "list_skills":
@@ -909,7 +915,8 @@ class LiveRunner(
         if msg.get("tool_calls"):
             out["tool_calls"] = [
                 {"id": tc["id"], "type": "function",
-                 "function": {"name": tc["name"], "arguments": tc["arguments"]}}
+                 "function": {"name": tc["name"],
+                              "arguments": tc["arguments"] if parse_tool_args(tc["arguments"])[0] else "{}"}}
                 for tc in msg["tool_calls"]
             ]
         return out

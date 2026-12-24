@@ -3,8 +3,12 @@
 import json
 
 import pytest
+from redcell_core.db import session_scope
 from redcell_core.engine import runner as runner_mod
 from redcell_core.engine.runner import LiveRunner, _decision_outcome, _decision_summary
+from redcell_core.models import Run
+from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 
 def _runner() -> LiveRunner:
@@ -147,6 +151,242 @@ async def test_act_closes_decision_and_resets_context_when_dispatch_raises(monke
     assert closed == [{"id": "dec-1", "result": {"error": "dispatch exploded"}, "outcome": None,
                        "current": "dec-1"}]
     assert runner_mod._current_decision.get() is None
+
+
+async def _act_once(r, name, arguments):
+    out = await r._act({"messages": [], "pending": {"tool_calls": [
+        {"id": "c1", "name": name, "arguments": arguments}]}})
+    assert [m["role"] for m in out["messages"]] == ["tool"]
+    return out
+
+
+@pytest.mark.parametrize("port", [None, "abc", [4444]])
+async def test_act_returns_a_bad_argument_value_to_the_model(monkeypatch, port):
+    r = _runner()
+    _, closed = _record_decisions(monkeypatch, r)
+    out = await _act_once(r, "start_listener", json.dumps({"port": port}))
+    assert out["done"] is False
+    assert json.loads(out["messages"][0]["content"])["error"].startswith("start_listener failed: ")
+    assert "error" in closed[0]["result"]
+    assert runner_mod._current_decision.get() is None
+
+
+@pytest.mark.parametrize("raw", ['{"agent": "web", "objective": "test the lo', '["web", "test the login"]', '"web"'])
+async def test_act_does_not_run_a_tool_with_unusable_arguments(monkeypatch, raw):
+    r = _runner()
+    opened, closed = _record_decisions(monkeypatch, r)
+    launched = []
+    monkeypatch.setattr(r, "_launch_executor", lambda *a, **k: launched.append(a) or {"launched": "web"})
+    out = await _act_once(r, "delegate", raw)
+    assert launched == []
+    assert "delegate was not run" in json.loads(out["messages"][0]["content"])["error"]
+    assert opened[0]["args"] == raw
+    assert "error" in closed[0]["result"]
+
+
+async def test_act_survives_deeply_nested_arguments(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    raw = '{"a":' * 200000
+    out = await _act_once(r, "delegate", raw)
+    assert "delegate was not run" in json.loads(out["messages"][0]["content"])["error"]
+    sent = LiveRunner._assistant_msg({"tool_calls": [{"id": "c1", "name": "delegate", "arguments": raw}]})
+    assert sent["tool_calls"][0]["function"]["arguments"] == "{}"
+
+
+@pytest.mark.parametrize("raw", ['{"summary": "all do', '{"summary": 5}'])
+async def test_a_failed_finish_does_not_end_the_run(monkeypatch, raw):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+
+    async def noop(*a, **k):
+        return None
+
+    monkeypatch.setattr(r, "_foothold_block", noop)
+    monkeypatch.setattr(r, "_event", noop)
+    monkeypatch.setattr(r, "_await_executors", noop)
+    monkeypatch.setattr(r, "_post_closing_summary", noop)
+    out = await _act_once(r, "finish", raw)
+    assert out["done"] is False
+    assert "error" in json.loads(out["messages"][0]["content"])
+    out = await _act_once(r, "finish", '{"summary": "all done"}')
+    assert out["done"] is True
+
+
+@pytest.mark.parametrize("raw", ["", None, "null", "{}"])
+async def test_act_accepts_a_call_without_arguments(monkeypatch, raw):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    seen = []
+
+    async def fake_dispatch(name, args):
+        seen.append(args)
+        return {"ok": True}
+
+    monkeypatch.setattr(r, "_dispatch", fake_dispatch)
+    await _act_once(r, "list_shells", raw)
+    assert seen == [{}]
+
+
+@pytest.mark.parametrize("args", [{}, {"objective": None}, {"objective": "  "}])
+async def test_delegate_needs_an_objective(monkeypatch, args):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    out = await _act_once(r, "delegate", json.dumps(args))
+    assert "objective" in json.loads(out["messages"][0]["content"])["error"]
+    assert not r._executor_tasks
+
+
+async def test_a_value_the_database_refuses_goes_back_to_the_model(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+
+    async def refused(name, args):
+        async with session_scope() as s:
+            await s.execute(select(Run.id).where(Run.name == "a\x00b"))
+
+    monkeypatch.setattr(r, "_dispatch", refused)
+    out = await _act_once(r, "record_finding", "{}")
+    error = json.loads(out["messages"][0]["content"])["error"]
+    assert "invalid byte sequence" in error
+    assert "SELECT" not in error
+
+
+async def test_a_lost_database_still_ends_the_run(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+
+    async def down(name, args):
+        raise OperationalError("SELECT 1", {}, ConnectionRefusedError("connection refused"))
+
+    monkeypatch.setattr(r, "_dispatch", down)
+    with pytest.raises(OperationalError):
+        await _act_once(r, "record_finding", "{}")
+
+
+@pytest.mark.parametrize("raw,sent", [('{"objective": "test the lo', "{}"), ('["web"]', "{}"), ("", "{}"),
+                                      ('{"objective": "x"}', '{"objective": "x"}')])
+def test_unusable_arguments_are_not_replayed_to_the_provider(raw, sent):
+    out = LiveRunner._assistant_msg({"tool_calls": [{"id": "c1", "name": "delegate", "arguments": raw}]})
+    assert out["tool_calls"][0]["function"]["arguments"] == sent
+
+
+async def test_executor_carries_on_after_malformed_tool_calls(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    replies = [
+        {"tool_calls": [{"id": "e1", "name": "run_command", "arguments": '{"command": "id'},
+                        {"id": "e2", "name": "report", "arguments": json.dumps(
+                            {"summary": "early", "finding": "sql injection"})}]},
+        {"tool_calls": [{"id": "e3", "name": "report", "arguments": json.dumps({"summary": "nothing open"})}]},
+    ]
+    seen = []
+
+    async def fake_complete(messages, tools, source="orchestrator"):
+        seen.append(list(messages))
+        return replies.pop(0)
+
+    async def noop(*a, **k):
+        return None
+
+    async def not_stopped():
+        return False
+
+    async def nothing():
+        return ""
+
+    monkeypatch.setattr(r, "_complete", fake_complete)
+    monkeypatch.setattr(r, "_gate", noop)
+    monkeypatch.setattr(r, "_stopped", not_stopped)
+    monkeypatch.setattr(r, "_event", noop)
+    monkeypatch.setattr(r, "_available_tools", nothing)
+    monkeypatch.setattr(r, "_delegate_context", nothing)
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "nothing open"
+    results = [m for m in seen[1] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in results] == ["e1", "e2"]
+    assert "run_command was not run" in results[0]["content"]
+    assert "report failed" in results[1]["content"]
+
+
+def _script_executor(monkeypatch, r, replies):
+    seen = []
+
+    async def fake_complete(messages, tools, source="orchestrator"):
+        seen.append(list(messages))
+        return replies.pop(0)
+
+    async def noop(*a, **k):
+        return None
+
+    async def not_stopped():
+        return False
+
+    async def nothing():
+        return ""
+
+    monkeypatch.setattr(r, "_complete", fake_complete)
+    monkeypatch.setattr(r, "_gate", noop)
+    monkeypatch.setattr(r, "_stopped", not_stopped)
+    monkeypatch.setattr(r, "_event", noop)
+    monkeypatch.setattr(r, "_available_tools", nothing)
+    monkeypatch.setattr(r, "_delegate_context", nothing)
+    return seen
+
+
+async def test_a_report_for_an_unknown_finding_goes_back_to_the_executor(monkeypatch):
+    r = _runner()
+    _, closed = _record_decisions(monkeypatch, r)
+    seen = _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": json.dumps(
+            {"summary": "early", "finding": {"id": "RC-ffffffff", "title": "SQL injection"}})}]},
+        {"tool_calls": [{"id": "e2", "name": "report", "arguments": json.dumps({"summary": "second try"})}]},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "second try"
+    assert out["findings"] == []
+    reply = [m for m in seen[1] if m.get("role") == "tool"]
+    assert [m["tool_call_id"] for m in reply] == ["e1"]
+    assert "no open finding RC-ffffffff" in reply[0]["content"]
+    assert closed[0]["outcome"] == "error"
+
+
+async def test_an_empty_report_is_answered_before_the_closing_request(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    seen = _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": "{}"}]},
+        {"content": "closing summary"},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "closing summary"
+    assert [m["tool_call_id"] for m in seen[1] if m.get("role") == "tool"] == ["e1"]
+
+
+async def test_a_rejected_report_is_recorded_as_an_error(monkeypatch):
+    r = _runner()
+    _, closed = _record_decisions(monkeypatch, r)
+    _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": '{"summary": "don'}]},
+        {"tool_calls": [{"id": "e2", "name": "report", "arguments": json.dumps({"summary": "nothing open"})}]},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "nothing open"
+    assert "report was not run" in closed[0]["result"]["error"]
+    assert closed[1]["result"] == "nothing open"
+
+
+async def test_a_report_whose_finding_failed_is_not_accepted(monkeypatch):
+    r = _runner()
+    _record_decisions(monkeypatch, r)
+    _script_executor(monkeypatch, r, [
+        {"tool_calls": [{"id": "e1", "name": "report", "arguments": json.dumps(
+            {"summary": "early", "finding": "sql injection"})}]},
+        {"content": ""},
+        {"content": "closing summary"},
+    ])
+    out = await r._delegate("recon", "map the target")
+    assert out["summary"] == "closing summary"
 
 
 async def test_executor_steps_are_children_of_the_delegate_decision(monkeypatch):
