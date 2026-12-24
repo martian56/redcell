@@ -41,25 +41,39 @@ def _as_network(value: str):
         return None
 
 
+_BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
+
+
+def _bracketed_ipv6(authority: str) -> str:
+    m = _BRACKETED_RE.fullmatch(authority)
+    if m is None:
+        return ""
+    try:
+        ipaddress.IPv6Address(m.group(1))
+    except ValueError:
+        return ""
+    return m.group(1)
+
+
 def target_host(target: str) -> str:
     """Reduce a URL / host:port / host / IP to a bare lowercase host or IP."""
     t = (target or "").strip()
     if not t:
         return ""
     if "://" in t:
-        t = urlparse(t).hostname or ""
+        try:
+            url = urlparse(t)
+        except ValueError:
+            return ""
+        authority = url.netloc.rpartition("@")[2]
+        t = _bracketed_ipv6(authority) if "[" in authority else url.hostname or ""
     else:
         t = t.split("/", 1)[0]
-        if t.count(":") == 1 and _as_ip(t) is None:  # host:port, not bare IPv6
+        if t.startswith("["):
+            t = _bracketed_ipv6(t)
+        elif "@" not in t and t.count(":") == 1 and _as_ip(t) is None:  # host:port, not bare IPv6
             t = t.split(":", 1)[0]
     return t.lower().rstrip(".")
-
-
-def _scope_host(entry: str) -> str:
-    e = (entry or "").strip().lower()
-    if "://" in e:
-        e = urlparse(e).hostname or ""
-    return e.split("/", 1)[0].rstrip(".")
 
 
 _URL_HOST_RE = re.compile(r"https?://(?!\[)([^/\s:\"'`)]+(?::\d+)?)", re.I)
@@ -111,7 +125,7 @@ def hosts_in_command(command: str) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
     for h in raw:
-        host = target_host(h.split("@")[-1]).strip("[]")
+        host = target_host(h.split("@")[-1].strip("[]")).strip("[]")
         if host and "[" not in host and host not in seen:
             seen.add(host)
             out.append(host)
@@ -134,9 +148,11 @@ def in_scope(target: str, scope: list[str] | None) -> bool:
             if ip is not None and ip in net:
                 return True
             continue
-        eh = _scope_host(entry)
+        eh = target_host(entry)
         if not eh:
             continue
+        if ip is not None and ip == _as_ip(eh):
+            return True
         if eh.startswith("*."):
             base = eh[2:]
             if host == base or host.endswith("." + base):

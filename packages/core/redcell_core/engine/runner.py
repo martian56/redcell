@@ -76,7 +76,7 @@ from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, cut_short_message, cut_short_note, plan_context
 from .run.recording import RecordingMixin
-from .run.support import _parse_args as _parse_args
+from .run.support import bad_call_result, not_run_result, parse_tool_args
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
@@ -94,6 +94,21 @@ _UNTRUSTED_ORCH_TOOLS = {"shell_exec", "load_file"}
 _AFTER_OBJECTIVE_TOOLS = {"record_finding", "record_loot", "record_host", "record_entity", "save_file",
                           "message_operator", "run_facts", "record_target_artifact"}
 _AFTER_OBJECTIVE_NOTE = "not run: the objective is met and the run is ending"
+
+
+def _newest_per_filename(rows: list[Any]) -> list[Any]:
+    """Keep only the newest row for each filename (issue #584).
+
+    Staging writes every file to the same /root/assessment/<name> path, so
+    when two uploads share a name the one written last wins. Keeping just the
+    newest row per name makes the latest upload the one the run sees.
+    created_at is an ISO-8601 string, so lexicographic order is time order.
+    """
+    newest: dict[str, Any] = {}
+    for row in sorted(rows, key=lambda r: r.created_at or "", reverse=True):
+        newest.setdefault(row.filename, row)
+    keep = {id(row) for row in newest.values()}
+    return [row for row in rows if id(row) in keep]
 
 
 class _State(TypedDict, total=False):
@@ -425,12 +440,13 @@ class LiveRunner(
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)
             self._objective_stored = planner.get("objective") if isinstance(planner, dict) else None
-            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe))
+            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe, self.brief))
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
             afiles += await files_repo.list_for_session(s, session.id, kind="chat")
+            afiles = _newest_per_filename(afiles)
             self.assessment_files = []
             self._assessment_meta = [(f.bucket, f.object_key, f.filename) for f in afiles]
             base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
@@ -716,23 +732,27 @@ class LiveRunner(
         carried: set[str] = set()
         for idx, call in enumerate(msg["tool_calls"]):
             name = call["name"]
-            args = _parse_args(call["arguments"])
+            args, problem = parse_tool_args(call["arguments"])
             if self._objective_met and name not in _AFTER_OBJECTIVE_TOOLS:
                 messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                         "content": json.dumps({"skipped": True, "note": _AFTER_OBJECTIVE_NOTE})}]
                 continue
             dec_id = await self._decision_open(
-                "orchestrator", name, args,
+                "orchestrator", name, call["arguments"] if problem else args,
                 rationale=thought or str(args.get("rationale") or "").strip(),
                 tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
             )
             token = _current_decision.set(dec_id)
             carry = {"operator_playbooks": attached} if name == "delegate" and attached else {}
             try:
-                result = await self._dispatch(name, args, **carry)
+                result = (not_run_result(name, problem) if problem
+                          else await self._dispatch(name, args, **carry))
             except Exception as exc:
-                await self._decision_close(dec_id, {"error": str(exc)})
-                raise
+                result = bad_call_result(name, exc)
+                if result is None:
+                    await self._decision_close(dec_id, {"error": str(exc)})
+                    raise
+                get_logger("engine.runner").warning("%s failed in run %s", name, self.run_id, exc_info=True)
             finally:
                 _current_decision.reset(token)
             if name == "delegate" and result.get("launched"):
@@ -744,7 +764,7 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
-            if name == "finish" and not result.get("finish_deferred"):
+            if name == "finish" and not result.get("finish_deferred") and not result.get("error"):
                 done = True
                 self._end_reason = None
             if name == "objective_met" and result.get("ok"):
@@ -769,7 +789,9 @@ class LiveRunner(
         if name == "delegate":
             if self._objective_met:
                 return {"skipped": True, "note": _AFTER_OBJECTIVE_NOTE}
-            return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""),
+            if not str(args.get("objective") or "").strip():
+                return {"error": "objective is required: say what the executor should do"}
+            return self._launch_executor(args.get("agent", "executor"), args["objective"],
                                          max_steps=args.get("max_steps"), skills=args.get("skills"),
                                          operator_playbooks=operator_playbooks)
         if name == "list_skills":
@@ -909,7 +931,8 @@ class LiveRunner(
         if msg.get("tool_calls"):
             out["tool_calls"] = [
                 {"id": tc["id"], "type": "function",
-                 "function": {"name": tc["name"], "arguments": tc["arguments"]}}
+                 "function": {"name": tc["name"],
+                              "arguments": tc["arguments"] if parse_tool_args(tc["arguments"])[0] else "{}"}}
                 for tc in msg["tool_calls"]
             ]
         return out

@@ -83,6 +83,24 @@ class CleanupBackend:
         return ExecResult(exit_code=0, output="")
 
 
+class StatusBackend:
+    def __init__(self, code):
+        self.code = code
+        self.commands = []
+
+    async def start(self, on_status=None):
+        return None
+
+    async def close(self):
+        return None
+
+    async def run(self, command, on_output=None):
+        self.commands.append(command)
+        if "http_code" in command:
+            return ExecResult(exit_code=0, output=str(self.code))
+        return ExecResult(exit_code=0, output="")
+
+
 async def _session_run(instruction="Assess the app"):
     async with session_scope() as s:
         ses = await sessions_repo.create(s, {"name": "CleanT", "client": "C", "scope": [HOST],
@@ -174,6 +192,54 @@ async def test_cleanup_that_leaves_the_file_reachable_is_reported():
         assert row.status == "left" and "still returns HTTP 200" in row.note
     finally:
         await _cleanup(sid)
+
+
+@pytest.mark.asyncio
+async def test_cleanup_only_404_or_410_counts_as_removed():
+    sid, rid = await _session_run()
+    try:
+        for code in (200, 302, 403, 500):
+            r = await _runner(sid, rid, StatusBackend(code))
+            # No cleanup command: only the check URL decides.
+            status, note = await r._remove_artifact(_row(cleanup=None, check_url=SHELL, note=None))
+            assert status == artifacts_repo.LEFT and str(code) in note, (code, note)
+            # With a cleanup command that exits 0: an unconfirmed code must not count as removed.
+            status, note = await r._remove_artifact(_row(cleanup=f"curl -s '{SHELL}?cmd=rm'", check_url=SHELL,
+                                                         note=None))
+            assert status == artifacts_repo.LEFT and str(code) in note, (code, note)
+        for code in (404, 410):
+            r = await _runner(sid, rid, StatusBackend(code))
+            status, note = await r._remove_artifact(_row(cleanup=None, check_url=SHELL, note=None))
+            assert status == artifacts_repo.REMOVED and str(code) in note, (code, note)
+            status, note = await r._remove_artifact(_row(cleanup=f"curl -s '{SHELL}?cmd=rm'", check_url=SHELL,
+                                                         note=None))
+            assert status == artifacts_repo.REMOVED and str(code) in note, (code, note)
+    finally:
+        await _cleanup(sid)
+
+
+@pytest.mark.asyncio
+async def test_no_answer_from_the_check_url_is_not_proof_of_removal():
+    r = await _runner("s1", "r1", StatusBackend("000"))
+    status, note = await r._remove_artifact(_row(cleanup=f"curl -s '{SHELL}?cmd=rm'", check_url=SHELL))
+    assert status == artifacts_repo.LEFT and "not confirmed" in note and "did not answer" in note
+
+
+@pytest.mark.asyncio
+async def test_check_accepts_a_self_signed_certificate():
+    backend = StatusBackend(404)
+    r = await _runner("s1", "r1", backend)
+    assert await r._http_status("https://10.0.0.5/x.php") == 404
+    assert backend.commands[-1].startswith("curl -sk ")
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_removal_still_says_no_cleanup_command_was_recorded():
+    for code in (200, 500):
+        r = await _runner("s1", "r1", StatusBackend(code))
+        status, note = await r._remove_artifact(_row(cleanup=None, check_url=SHELL))
+        assert status == artifacts_repo.LEFT and f"HTTP {code}" in note
+        assert "no cleanup command was recorded" in note
 
 
 @pytest.mark.asyncio

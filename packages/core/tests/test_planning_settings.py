@@ -43,6 +43,24 @@ def test_unknown_and_invalid_values_are_refused_with_reasons():
         assert needle in text, needle
 
 
+@pytest.mark.parametrize("value", [0, False, [], {}, 1, ["srv-1"]])
+@pytest.mark.parametrize("key", ["server_id", "proxy_id", "vpn_profile_id", "provider", "model"])
+def test_values_that_are_not_text_are_refused(key, value):
+    clean, errors = validate({key: value}, {**BASE, "server_id": "srv-1"}, CAT)
+    assert clean == {}
+    assert errors == [f"{key} must be text."]
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_an_empty_value_still_clears_the_execution_server(value):
+    assert validate({"server_id": value}, {**BASE, "server_id": "srv-1"}, CAT) == ({"server_id": ""}, [])
+
+
+@pytest.mark.parametrize("value", [0, False, "", {}])
+def test_additional_hosts_must_be_a_list(value):
+    assert validate({"servers": value}, BASE, CAT) == ({}, ["Additional hosts must be a list."])
+
+
 def test_a_failed_server_and_bad_hosts_are_refused():
     _, errors = validate({"server_id": "srv-2"}, BASE, CAT)
     assert "failed its last connection test" in errors[0]

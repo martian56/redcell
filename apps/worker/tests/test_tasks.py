@@ -4,9 +4,10 @@ import json
 import pytest
 from redcell_core.bus import bus, events_channel
 from redcell_core.config import settings
-from redcell_core.db import session_scope
+from redcell_core.db import SessionLocal, session_scope
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
+from worker import tasks
 from worker.tasks import run_engagement
 
 
@@ -37,6 +38,59 @@ async def test_run_engagement_sim_publishes(monkeypatch):
         await runs_repo.set_status(s, rid, "stopped")
     await asyncio.wait_for(task, timeout=10)
     assert got and got[0]["runId"] == rid
+
+
+async def _run_with_status(status):
+    async with session_scope() as s:
+        ses = await sessions_repo.create(s, {"name": "J", "client": "C", "scope": [], "targets": []})
+        run = await runs_repo.create(s, {"session_id": ses.id, "name": "r", "status": status,
+                                         "phase": "Recon", "model": "kimi-k3"})
+        return run.id
+
+
+def _record_starts(monkeypatch):
+    started = []
+
+    async def run_one(self, run_id):
+        started.append(run_id)
+
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    monkeypatch.setattr(tasks.Simulator, "run_one", run_one)
+    return started
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,starts", [("queued", True), ("running", True), ("paused", False),
+                                           ("stopped", False), ("failed", False), ("completed", False)])
+async def test_a_job_only_starts_a_run_that_is_waiting_for_it(monkeypatch, status, starts):
+    started = _record_starts(monkeypatch)
+    rid = await _run_with_status(status)
+    await run_engagement({}, rid)
+    async with session_scope() as s:
+        run = await runs_repo.get(s, rid)
+    assert started == ([rid] if starts else [])
+    assert run.status == ("running" if starts else status)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("committed", [True, False])
+async def test_a_job_waits_for_the_resume_that_queued_it(monkeypatch, committed):
+    started = _record_starts(monkeypatch)
+    rid = await _run_with_status("stopped")
+    async with SessionLocal() as s:
+        assert await runs_repo.change_status(s, rid, "running", allowed=("stopped",))
+        job = asyncio.create_task(run_engagement({}, rid))
+        await asyncio.sleep(0.3)
+        assert not job.done() and started == []
+        if committed:
+            await s.commit()
+        else:
+            await s.rollback()
+    await asyncio.wait_for(job, timeout=10)
+    async with session_scope() as s:
+        run = await runs_repo.get(s, rid)
+    assert started == ([rid] if committed else [])
+    assert run.status == ("running" if committed else "stopped")
 
 
 @pytest.mark.asyncio
