@@ -11,6 +11,7 @@ them:
   - Redis    : logical DB index 15 (the app uses 0)
   - SeaweedFS    : `test-*` buckets (the app uses uploads/loot/reports/public)
   - Checkpts : disabled (SQLite checkpoint store off during tests)
+  - Plugins  : no default plugin, so nothing is fetched from GitHub
 
 The redirection happens at import time, ahead of importing redcell_core.db, so
 the async engine binds to the test database from the start.
@@ -47,6 +48,7 @@ settings.run_mode = "sim"
 # The suite logs in many times from one client; rate limiting would cause spurious
 # 429s. The dedicated rate-limit test re-enables it explicitly.
 settings.rate_limit_enabled = False
+settings.default_plugins = ""
 
 
 # 2) Create the test database + schema once, on a throwaway loop. -----------------
