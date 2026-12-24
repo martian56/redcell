@@ -309,7 +309,21 @@ export function SettingsPage() {
                   </span>
                   <input className="input mono" value={draft.execution.mobileDockerImage} onChange={(e) => setExec({ mobileDockerImage: e.target.value })} />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <div className="formrow">
+                  <div>
+                    <div className="ft">Learn from runs</div>
+                    <div className="fd">
+                      When a run finishes, save what worked and what did not to the knowledge base for later runs. Uses
+                      one extra model call per run. Hosts, names and secrets are left out.
+                    </div>
+                  </div>
+                  <Switch
+                    checked={draft.execution.learnFromRuns}
+                    onChange={(learnFromRuns) => setExec({ learnFromRuns })}
+                    label="Learn from runs"
+                  />
+                </div>
+                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
                   Save
                 </button>
                 <CapabilitiesList />
