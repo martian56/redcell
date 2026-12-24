@@ -12,6 +12,7 @@ from redcell_core.engine.scope import hosts_in_command, target_host
 from redcell_core.logs import get_logger
 
 from .loader import Skill, parse_skill
+from .sections import shorten
 
 logger = get_logger("skills.registry")
 
@@ -248,16 +249,35 @@ def select_skills(
     return picked
 
 
-def render_skills(skills: list[Skill], max_chars: int = 8000) -> str:
-    """Render selected skills as a context block, giving each an equal share of `max_chars`."""
+_HEADER = "Relevant skill playbooks (guidance, follow scope and the rules of engagement):"
+RENDER_CHARS = 8000
+
+
+def _share(skills: list[Skill], max_chars: int) -> int:
+    return max(0, max_chars - len(_HEADER)) // len(skills)
+
+
+def _block(skill: Skill) -> str:
+    return f"\n\n## {skill.name}\n{skill.description}\n\n{skill.body}"
+
+
+def shortened_skills(skills: list[Skill], max_chars: int = RENDER_CHARS) -> list[Skill]:
+    """The skills that `render_skills` cannot show in full."""
+    return [skill for skill in skills if len(_block(skill)) > _share(skills, max_chars)]
+
+
+def render_skills(skills: list[Skill], max_chars: int = RENDER_CHARS) -> str:
+    """Render selected skills as a context block, giving each an equal share of `max_chars`.
+
+    A skill longer than its share is shown as its opening part and a list of its sections.
+    """
     if not skills:
         return ""
-    header = "Relevant skill playbooks (guidance, follow scope and the rules of engagement):"
-    share = max(0, max_chars - len(header)) // len(skills)
-    parts: list[str] = [header]
+    share = _share(skills, max_chars)
+    parts: list[str] = [_HEADER]
     for skill in skills:
-        block = f"\n\n## {skill.name}\n{skill.description}\n\n{skill.body}"
-        parts.append(block if len(block) <= share else block[:share].rstrip())
+        block = _block(skill)
+        parts.append(block if len(block) <= share else shorten(block, len(block) - len(skill.body), skill, share))
     return "".join(parts)
 
 

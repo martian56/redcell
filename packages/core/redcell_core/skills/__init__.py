@@ -23,8 +23,10 @@ from .registry import (
     load_skills,
     render_skills,
     select_skills,
+    shortened_skills,
     skill_index,
 )
+from .sections import read_section
 
 __all__ = [
     "Skill",
@@ -42,6 +44,8 @@ __all__ = [
     "load_skills",
     "select_skills",
     "render_skills",
+    "shortened_skills",
+    "read_section",
     "skill_index",
     "clear_cache",
 ]

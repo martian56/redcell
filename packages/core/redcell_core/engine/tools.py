@@ -714,3 +714,20 @@ _EXECUTOR_RECORD = ("record_finding", "record_loot", "record_host", "record_enti
                     "save_file", "load_file", "record_target_artifact")
 _EXECUTOR_SHARED = (*_EXECUTOR_RECORD, "list_shells", "show_to_operator")
 EXECUTOR_TOOLS += [t for t in ORCHESTRATOR_TOOLS if t["function"]["name"] in _EXECUTOR_SHARED]
+
+READ_PLAYBOOK_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "read_playbook",
+        "description": "Read more of a playbook that is attached to you but too long to show in full. Name a section from the list under the playbook to get that section, including its subsections. Leave section out to read the text from an offset and get the full list of sections. Up to 6,000 characters come back at a time; when next_offset is present, call again with it to go on.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "playbook": {"type": "string", "description": "Name of the attached playbook."},
+                "section": {"type": "string", "description": "Section heading, or its number from the list."},
+                "offset": {"type": "integer", "description": "Character to start from within the section or text (default 0)."},
+            },
+            "required": ["playbook"],
+        },
+    },
+}
