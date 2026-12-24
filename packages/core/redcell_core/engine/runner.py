@@ -557,7 +557,7 @@ class LiveRunner(
         root = next((a for a in nodes if a.role == "root"), None)
         if root:
             if root.status != "running":
-                await agents_repo.update(s, root.id, status="running")
+                await agents_repo.update(s, root.id, status="running", finished_at=None, outcome=None)
             return root.id
         agent = await agents_repo.add(s, {"run_id": self.run_id, "name": "orchestrator",
                                           "role": "root", "status": "running", "action": "planning", "calls": 0})
@@ -793,6 +793,7 @@ class LiveRunner(
                 return {"error": "objective is required: say what the executor should do"}
             return self._launch_executor(args.get("agent", "executor"), args["objective"],
                                          max_steps=args.get("max_steps"), skills=args.get("skills"),
+                                         task_id=args.get("task_id"),
                                          operator_playbooks=operator_playbooks)
         if name == "list_skills":
             return self._list_skills()
