@@ -88,7 +88,7 @@ def _render_command_record(records: list[tuple[str, str]]) -> str:
 
 
 def _dedupe_command_output(seen: dict[str, str], command: str, output: str) -> str:
-    """Within a run, collapse a command whose output is byte-identical to one already seen
+    """Within one executor, collapse a command whose output is byte-identical to one already seen
     into a short pointer back to it, so re-fetching an unchanged page or re-reading the same
     file stops costing a full block of context. Short outputs pass through unchanged."""
     out = output or ""
@@ -407,6 +407,7 @@ class ExecutorMixin:
         findings_here: list[str] = []
         recorded: set[str] = set()
         command_records: list[tuple[str, str]] = []
+        seen: dict[str, str] = {}
         calls = 0
         interrupted = False
         for i in range(budget):
@@ -421,7 +422,10 @@ class ExecutorMixin:
                 messages.append({"role": "user", "content": (
                     f"{'Token' if spent else 'Step'} budget reached. Call report now with a concise summary of what you found "
                     "and any finding.")})
-            msg, messages = await self._complete_in_context(messages, tools, source=agent_name)
+            history = messages
+            msg, messages = await self._complete_in_context(history, tools, source=agent_name)
+            if messages is not history:
+                seen.clear()
             messages.append(self._assistant_msg(msg))
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
@@ -488,7 +492,7 @@ class ExecutorMixin:
                             self._governor_check_backoff(h, res.output or "")
                         output = res.output or ""
                         shown, note = await self._clip_output(output)
-                        tool_content = _dedupe_command_output(self._output_seen, cmd, output)
+                        tool_content = _dedupe_command_output(seen, cmd, output)
                         if tool_content == output:
                             tool_content = shown
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,

@@ -174,7 +174,6 @@ class LiveRunner(
         self._cmd_tasks: set[asyncio.Task] = set()
         self._executor_tasks: set[asyncio.Task] = set()
         self._executor_reports: list[dict[str, Any]] = []
-        self._output_seen: dict[str, str] = {}
         self._tool_catalog: str | None = None
         self._failover_label = ""
         self._llm_rotation = "off"

@@ -12,7 +12,7 @@ from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
 from redcell_core.engine import context_window as cw
 from redcell_core.engine.engagement import READ_ONLY
-from redcell_core.engine.execution import SimBackend
+from redcell_core.engine.execution import ExecResult, SimBackend
 from redcell_core.engine.planning.runner import PlanningRunner
 from redcell_core.engine.run import compaction
 from redcell_core.engine.run.compaction import compact_idle_run
@@ -281,3 +281,41 @@ async def test_the_simulator_books_context_and_honours_a_request():
     await sim.compact(rid)
     agent = await _agent(rid)
     assert agent.context_tokens < before and agent.compactions == 1
+
+
+async def test_an_output_is_shown_again_after_the_history_was_compacted(monkeypatch):
+    _, rid = await _run()
+    again = _call("run_command", command="cat /tmp/page")
+    llm = _Llm(again, again, again, _call("report", summary="done"))
+    r = await _live(rid, llm)
+    page = "page " * 300
+
+    async def exec_(command, on_output=None):
+        return ExecResult(exit_code=0, output=page)
+
+    keep = r._keep_in_context
+
+    async def compact_before_the_third_call(messages, tools, fixed):
+        return [*messages[:-1], messages[-1]] if len(llm.seen) == 2 else await keep(messages, tools, fixed)
+
+    monkeypatch.setattr(r, "_exec", exec_)
+    monkeypatch.setattr(r, "_keep_in_context", compact_before_the_third_call)
+    await r._delegate("recon", "Read the page")
+    results = [m["content"] for m in llm.seen[-1] if m.get("role") == "tool"]
+    assert page in results[0] and "identical to the output" in results[1] and page in results[2]
+
+
+async def test_an_output_another_executor_saw_is_shown_in_full(monkeypatch):
+    _, rid = await _run()
+    llm = _Llm()
+    r = await _live(rid, llm)
+    page = "page " * 300
+
+    async def exec_(command, on_output=None):
+        return ExecResult(exit_code=0, output=page)
+
+    monkeypatch.setattr(r, "_exec", exec_)
+    for name in ("recon", "web"):
+        llm.script = [_call("run_command", command="cat /tmp/page"), _call("report", summary="done")]
+        await r._delegate(name, "Read the page")
+        assert page in [m["content"] for m in llm.seen[-1] if m.get("role") == "tool"][0]
