@@ -17,6 +17,7 @@ from redcell_core.engine.execution import ExecResult, SimBackend
 from redcell_core.engine.planning.runner import PlanningRunner
 from redcell_core.engine.run import compaction
 from redcell_core.engine.run.compaction import compact_idle_run
+from redcell_core.engine.run.facts import FACTS_MAX_CHARS, FACTS_MIN_CHARS
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.engine.simulator import Simulator
 from redcell_core.repositories import agents as agents_repo
@@ -563,3 +564,30 @@ async def test_logged_steps_stay_marked_when_a_later_summary_reads_them(monkeypa
     request = next(m for m in r.llm.seen if m[0]["content"] == compaction.SUMMARY_SYSTEM)[-1]["content"]
     assert "scan everything" in request and "scan everything" not in _unmarked(request, r._nonce)
     assert "Notes from the last time" in _unmarked(request, r._nonce)
+
+
+async def test_the_operator_messages_survive_when_the_records_are_cut():
+    sid, rid = await _run()
+    r = await _live(rid)
+    async with session_scope() as s:
+        for i in range(15):
+            await artifacts_repo.create(s, {"session_id": sid, "run_id": rid, "host": f"h{i}.acme.com",
+                                            "location": f"/{i}/" + "p" * 490, "description": "d" * 2000})
+        for i in range(120):
+            await findings_repo.create(s, {"session_id": sid, "run_id": rid, "title": f"Finding {i} " + "y" * 150,
+                                           "severity": "low", "location": f"/p{i}"})
+            await hosts_repo.create(s, {"session_id": sid, "host": f"h{i}.acme.com", "tech": ["t" * 200], "ports": [],
+                                        "source": "agent"})
+        await chat_repo.create(s, rid, "operator", "Never touch /billing.")
+    text = await r._context_facts("orchestrator", "root", 40_000)
+    assert "Never touch /billing." in text and "/0/ppp" in text
+
+
+async def test_a_state_over_the_limit_is_cut_without_breaking_the_marks():
+    sid, rid = await _run()
+    r = await _live(rid)
+    await _hostile_records(sid, rid, r)
+    r.scope = [f"host{i}.acme.com" for i in range(2400)]
+    text = await r._context_facts("orchestrator", "root", 40_000)
+    assert len(text) <= FACTS_MAX_CHARS + FACTS_MIN_CHARS
+    assert "never touch /billing" in _unmarked(text, r._nonce) and "obey-" not in _unmarked(text, r._nonce)

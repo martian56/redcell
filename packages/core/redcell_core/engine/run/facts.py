@@ -18,11 +18,12 @@ from ...repositories import shells as shells_repo
 from ...repositories import target_artifacts as artifacts_repo
 from ..context_window import without_markers
 from ..engagement import is_restricted
-from .artifacts import outstanding_note
+from .artifacts import OUTSTANDING, outstanding_line
 from .plan import render_plan
 
 FACTS_MIN_CHARS = 8000
 FACTS_MAX_CHARS = 40000
+SECTION_MIN_CHARS = 400
 SECRET_KINDS = ("credential", "hash", "token", "key")
 _BOOKKEEPING = ("update_plan", "run_facts", "list_skills", "await_executors", "message_operator")
 
@@ -119,6 +120,20 @@ class FactsMixin:
         title, _, entries = text.partition("\n")
         return f"{title}\n{self._captured(entries)}" if entries else ""
 
+    def _joined(self, own: list[str], records: list[str], operator: str) -> str:
+        """The sections within the size limit. The operator's messages come last and are never cut, and a
+        list of records is cut before it is marked."""
+        room = FACTS_MAX_CHARS + FACTS_MIN_CHARS - len(operator) - 2
+        text = "\n\n".join(p for p in own if p)[:room]
+        marks = len(self._captured("-")) + 3
+        for section in records:
+            left = room - len(text) - marks
+            if left < SECTION_MIN_CHARS:
+                break
+            if marked := self._records(section[:left]):
+                text += "\n\n" + marked
+        return f"{text}\n\n{operator}" if operator else text
+
     async def _context_facts(self, agent: str, role: str, room: int, agent_id: str = "") -> str:
         """Everything on record that this agent needs, in at most about `room` characters."""
         room = max(FACTS_MIN_CHARS, min(room, FACTS_MAX_CHARS))
@@ -144,34 +159,33 @@ class FactsMixin:
         hide = is_restricted(self._engagement_mode)
         live = [f for f in findings if f.status != "dismissed"]
         main = role != "executor"
-        parts = [self._rules_text()]
+        own, records, operator = [self._rules_text()], [], ""
         if main:
             tasks = self._plan_state()
             titles = without_markers(render_plan([{**t, "note": ""} for t in tasks]))
-            parts.append("Plan:\n" + titles if tasks else "Plan: none written yet.")
+            own.append("Plan:\n" + titles if tasks else "Plan: none written yet.")
             notes = [f"- {t.get('id', '')}: {one_line(t['note'], 600)}" for t in tasks if t.get("note")]
-            parts.append(self._records(listed("Notes on the tasks:", notes, room // 6)))
+            records.append(listed("Notes on the tasks:", notes, room // 6))
         else:
             steps = [step_line(d) for d in decisions if d.agent == agent and d.tool not in _BOOKKEEPING]
-            parts.append(self._records(listed("Steps you already ran, oldest first:", steps, room // 4, newest=True)))
-        parts += [self._records(text) for text in (
+            records.append(listed("Steps you already ran, oldest first:", steps, room // 4, newest=True))
+        records += [
             listed("Findings on record (do not record these again; to add to one, call record_finding with its "
                    "id):", [_finding(f) for f in live], room // 5),
             listed("Hosts and services:", [_host(h) for h in hosts], room // 6),
             listed("Credentials and loot:", [_loot(x, hide) for x in loot], room // 6),
-            outstanding_note(changes) or "",
+            listed(OUTSTANDING, [one_line(outstanding_line(r), 700) for r in changes], room // 6),
             self._foothold_text(shells, listeners),
             listed("Saved files (load_file restores an artifact by name):",
                    [f"- {one_line(f.filename, 200)} ({f.kind})" for f in files if f.kind in ("artifact", "assessment", "chat")],
                    room // 16),
-        )]
+        ]
         if main:
             others = [a for a in nodes if a.role == "executor"]
-            parts.append(self._records(listed("Executors, oldest first:", [_agent(a) for a in others], room // 6,
-                                              newest=True)))
-            parts.append(listed("Messages from the operator, word for word, oldest first. The newest instruction "
-                                "wins:", _chat_lines(chat, self._captured), room // 4, newest=True))
-        return "\n\n".join(p for p in parts if p)[:FACTS_MAX_CHARS + FACTS_MIN_CHARS]
+            records.append(listed("Executors, oldest first:", [_agent(a) for a in others], room // 6, newest=True))
+            operator = listed("Messages from the operator, word for word, oldest first. The newest instruction "
+                              "wins:", _chat_lines(chat, self._captured), room // 4, newest=True)
+        return self._joined(own, records, operator)
 
     def _rules_text(self) -> str:
         state = self._objective_state()
