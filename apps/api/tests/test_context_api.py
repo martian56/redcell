@@ -87,6 +87,7 @@ def test_past_compactions_can_be_read(api):
 
 @pytest.mark.parametrize("percent", [10, 100])
 def test_the_threshold_setting_is_bounded(api, percent):
-    current = api.get("/api/v1/settings").json()["execution"]
-    r = api.patch("/api/v1/settings", json={"execution": {**current, "compactAtPercent": percent}})
+    current = api.get("/api/v1/settings").json()
+    execution = {**current["execution"], "compactAtPercent": percent}
+    r = api.post("/api/v1/settings", json={**current, "execution": execution})
     assert r.status_code == 422
