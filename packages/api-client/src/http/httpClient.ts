@@ -262,6 +262,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     events: {
       history: (runId, params) => req(`/runs/${runId}/events${qs(params)}`),
+      sessionHistory: (sessionId, params) => req(`/sessions/${sessionId}/events${qs(params)}`),
       subscribe: (runId, cb) => subscribe('events', runId, (m) => cb(m as never)),
     },
     shellIO: {
@@ -337,6 +338,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     memory: {
       engagements: (params) => req(`/memory/engagements${qs(params)}`),
       knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      knowledgeEntry: (id) => req(`/memory/knowledge/${encodeURIComponent(id)}`),
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
       deleteKnowledge: (id) => req(`/memory/knowledge/${id}`, { method: 'DELETE' }),

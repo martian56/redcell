@@ -34,6 +34,7 @@ import type {
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
+import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
 import { createMockSystem } from './mockSystem';
 
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
@@ -206,7 +207,7 @@ function dataUrlBlob(url: string): Blob {
 
 const DEFAULT_SETTINGS: Settings = {
   llm: { provider: 'moonshot', model: 'kimi-k3', apiKey: '', apiBase: '', reasoningEffort: 'high' },
-  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root' },
+  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root', learnFromRuns: true },
   scope: { allowPrivateTargets: false, requestsPerSecond: 10 },
   proxy: { enabled: false, url: '', rotation: 'off' },
   report: { companyName: 'REDCELL', classification: 'CONFIDENTIAL', contact: '', logoDataUrl: undefined },
@@ -522,6 +523,7 @@ export function createMockClient(): ApiClient {
     });
   };
   let mockNgrok = false;
+  const knowledge = mockKnowledge();
   const mockDismissed: string[] = [];
   const chatSubs = new Map<string, Set<(m: ChatMessage) => void>>();
   const chatProducers = new Map<string, () => void>();
@@ -1677,6 +1679,11 @@ export function createMockClient(): ApiClient {
           id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
         }));
       },
+      async sessionHistory(sessionId, params) {
+        await delay();
+        const events = knowledgeEvents(knowledge, db.runs.filter((r) => r.sessionId === sessionId));
+        return events.filter((e) => !params?.type || e.type === params.type);
+      },
       subscribe(runId, cb): Unsubscribe {
         const timer = setInterval(() => {
           const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
@@ -1826,16 +1833,7 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
-      knowledge: async () => { await delay(); return []; },
-      createKnowledge: async (input) => {
-        await delay();
-        return { id: 'ke-mock', content: input.content, category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      },
-      updateKnowledge: async (_id, input) => {
-        await delay();
-        return { id: _id, content: input.content ?? '', category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      },
-      deleteKnowledge: async () => { await delay(); },
+      ...createKnowledgeMock(knowledge, delay),
       search: async () => { await delay(); return []; },
     },
     skills: createSkillsMock(mockPlugins, mockSkillRows),

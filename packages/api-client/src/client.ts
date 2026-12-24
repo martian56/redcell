@@ -312,6 +312,7 @@ export interface ApiClient {
   };
   events: {
     history(runId: string, params?: ListQuery): Promise<EventMsg[]>;
+    sessionHistory(sessionId: string, params?: ListQuery): Promise<EventMsg[]>;
     subscribe(runId: string, cb: (e: EventMsg) => void): Unsubscribe;
   };
   shellIO: {
@@ -352,6 +353,7 @@ export interface ApiClient {
   memory: {
     engagements(params?: ListQuery): Promise<EngagementMemory[]>;
     knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    knowledgeEntry(id: string): Promise<KnowledgeEntry>;
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
     deleteKnowledge(id: string): Promise<void>;

@@ -312,7 +312,7 @@ export interface DecideInterceptionEventInput {
   decidedBy?: InterceptionDecider;
 }
 
-export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint';
+export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint' | 'knowledge';
 
 export interface EventMsg {
   id: ID;
@@ -321,6 +321,13 @@ export interface EventMsg {
   source: string;
   type: EventType;
   text: string;
+}
+
+export interface KnowledgeUseEntry {
+  id: ID;
+  text: string;
+  category: string;
+  source: string | null;
 }
 
 export type DecisionOutcome = 'pending' | 'ok' | 'error' | 'blocked' | 'interrupted';
@@ -537,6 +544,7 @@ export interface Settings {
     mobileDockerImage: string;
     sshHost?: string;
     sshUser?: string;
+    learnFromRuns: boolean;
   };
   scope: {
     allowPrivateTargets: boolean;
