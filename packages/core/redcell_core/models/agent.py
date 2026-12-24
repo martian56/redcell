@@ -14,6 +14,12 @@ class Agent(Base):
     parent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     action: Mapped[str] = mapped_column(Text, default="")
     calls: Mapped[int] = mapped_column(Integer, default=0)
+    objective_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    objective: Mapped[str | None] = mapped_column(Text, nullable=True)
+    started_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    finished_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
+    findings_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class AgentEdge(Base):
