@@ -42,6 +42,19 @@ describe('plugins', () => {
     expect((await client.plugins.preview({ source })).source).toBe(expected);
   });
 
+  it('keeps a custom playbook that has the name of an imported one', async () => {
+    const body = '---\nname: GraphQL testing\ndescription: Mine.\n---\n\nMy own notes.\n';
+    await client.skills.save('GraphQL testing', body);
+    const input = { source: 'acme/lab' };
+    const preview = await client.plugins.preview(input);
+    expect(preview.skills.find((k) => k.name === 'graphql-testing')).toMatchObject({ collides: true });
+    const result = await client.plugins.install(input, preview.commit, ['graphql-testing', 'jwt-testing']);
+    expect(result.installed).toEqual(['jwt-testing']);
+    expect(result.skipped).toEqual([{ name: 'graphql-testing', reason: 'a custom playbook already has this name' }]);
+    await client.plugins.remove(result.plugin.id);
+    expect((await client.skills.get('GraphQL testing')).body).toBe(body);
+  });
+
   it('refuses an address outside GitHub', async () => {
     await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
   });

@@ -308,6 +308,8 @@ function skillSummary(skill: SkillDetail): Skill {
 
 const MOCK_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
+const skillSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
 function mockPluginSource(text: string): string {
   const raw = text.trim();
   const match =
@@ -318,13 +320,15 @@ function mockPluginSource(text: string): string {
   return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
 }
 
-function mockPluginPreview(input: PluginInput): PluginPreview {
+function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
   const source = 'file' in input ? `zip:${input.file.name}` : mockPluginSource(input.source);
   const skill = (name: string, description: string, text: string) => {
     const body = `---\nname: ${name}\ndescription: ${description}\n---\n\n${text}\n`;
+    const taken = [...rows.values()].find((row) => skillSlug(row.name) === skillSlug(name));
+    const owner = taken?.pluginId ? 'another plugin' : 'a custom playbook';
     return {
       name, description, body, path: `skills/${name}/SKILL.md`, size: body.length,
-      valid: true, collides: false, reason: null, extraFiles: 0,
+      valid: true, collides: !!taken, reason: taken ? `${owner} already has this name` : null, extraFiles: 0,
     };
   };
   return {
@@ -364,12 +368,12 @@ function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows):
     get: async (id) => { await delay(); return find(id); },
     preview: async (input) => {
       await delay();
-      const preview = mockPluginPreview(input);
+      const preview = mockPluginPreview(input, rows);
       return { ...preview, installedId: [...plugins.values()].find((p) => p.name === preview.name)?.id ?? null };
     },
     install: async (input, commit, names) => {
       await delay();
-      const { skills, installedId: _installedId, ...preview } = mockPluginPreview(input);
+      const { skills, installedId: _installedId, ...preview } = mockPluginPreview(input, rows);
       if ([...plugins.values()].some((p) => p.name === preview.name)) throw new Error('409 plugin already installed');
       const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
       const now = new Date().toISOString();
