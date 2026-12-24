@@ -26,6 +26,7 @@ C2 = "b" * 40
 
 
 async def _boot():
+    await engine.dispose(close=False)
     await seed.bootstrap()
     async with session_scope() as s:
         await s.execute(delete(SkillRecord))
@@ -91,6 +92,7 @@ def _install(c, names=("graphql-notes", "jwt-notes", "old-notes")):
 
 
 async def _offered():
+    await engine.dispose(close=False)
     async with session_scope() as s:
         names = {k.name for k in await skills_repo.effective(s)}
     await engine.dispose()
@@ -99,6 +101,7 @@ async def _offered():
 
 async def _count(model):
     from sqlalchemy import func, select
+    await engine.dispose(close=False)
     async with session_scope() as s:
         n = await s.scalar(select(func.count()).select_from(model))
     await engine.dispose()
