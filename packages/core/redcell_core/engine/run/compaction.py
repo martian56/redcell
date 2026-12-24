@@ -352,7 +352,7 @@ class CompactionMixin:
         parts = []
         if earlier:
             parts.append("Notes from the last time this conversation was compacted. Fold what still matters into "
-                         "the new notes:\n" + earlier)
+                         "the new notes:\n" + self._wrap_untrusted(earlier))
         parts.append("The conversation to be removed, oldest first:\n"
                      + self._wrap_untrusted(cw.render_transcript(gone, max(room - len(earlier), 4000))))
         if focus:

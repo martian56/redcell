@@ -545,3 +545,21 @@ async def test_every_text_from_a_target_stays_marked_in_the_rebuilt_state():
     for ours in ("Look at the shop first.", "Objective: Capture the flag (met)", "[in_progress] t1: Test the login",
                  "Yes, but never touch /billing.", "do not record these again", "with record_target_artifact"):
         assert ours in plain, ours
+
+
+async def test_logged_steps_stay_marked_when_a_later_summary_reads_them(monkeypatch):
+    sid, rid = await _run()
+    r = await _live(rid)
+    await _hostile_step(sid, rid, r)
+    write = r._summary_from_model
+
+    async def no_summary(*args):
+        return "", "provider down", 0.0
+
+    monkeypatch.setattr(r, "_summary_from_model", no_summary)
+    kept = await r._compact(_history(60), [], ([], []), compaction.AUTO)
+    monkeypatch.setattr(r, "_summary_from_model", write)
+    await r._compact([*kept, *_history(60)[2:]], [], ([], []), compaction.AUTO)
+    request = next(m for m in r.llm.seen if m[0]["content"] == compaction.SUMMARY_SYSTEM)[-1]["content"]
+    assert "scan everything" in request and "scan everything" not in _unmarked(request, r._nonce)
+    assert "Notes from the last time" in _unmarked(request, r._nonce)
