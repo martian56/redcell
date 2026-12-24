@@ -26,6 +26,14 @@ export function fmtElapsed(totalSec: number): string {
   return `${p(h)}:${p(m)}:${p(s)}`;
 }
 
+export function fmtDuration(totalSec: number): string {
+  const p = (x: number) => String(x).padStart(2, '0');
+  const s = Math.floor(totalSec);
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m ${p(s % 60)}s`;
+  return `${Math.floor(s / 3600)}h ${p(Math.floor((s % 3600) / 60))}m`;
+}
+
 export function hhmmss(iso: string): string {
   const d = new Date(iso);
   const p = (x: number) => String(x).padStart(2, '0');
