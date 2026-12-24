@@ -158,7 +158,7 @@ export function mockDecisions(agent: Agent, now: number): Decision[] {
     const step = pool[i % pool.length]!;
     const pending = live && agent.status === 'running' && i === total - 1;
     rows.push({
-      id: `dec-${agent.id}-${i}`, runId: agent.runId, sessionId: 'ses-acme', agent: agent.name,
+      id: `dec-${agent.id}-${i}`, runId: agent.runId, sessionId: 'ses-acme', agent: agent.name, agentId: agent.id,
       intent: agent.objective ?? '', tool: step.tool, args: JSON.stringify(step.args), rationale: step.why,
       resultSummary: pending ? '' : step.output, outcome: pending ? 'pending' : 'ok', tokens: 0,
       ts: iso(start + i * every),
@@ -166,7 +166,7 @@ export function mockDecisions(agent: Agent, now: number): Decision[] {
   }
   if (end !== null) {
     rows.push({
-      id: `dec-${agent.id}-report`, runId: agent.runId, sessionId: 'ses-acme', agent: agent.name,
+      id: `dec-${agent.id}-report`, runId: agent.runId, sessionId: 'ses-acme', agent: agent.name, agentId: agent.id,
       intent: agent.objective ?? '', tool: 'report', args: JSON.stringify({ summary: agent.outcome }), rationale: '',
       resultSummary: agent.outcome ?? '', outcome: agent.status === 'failed' ? 'error' : 'ok', tokens: 0, ts: iso(end),
     });
@@ -227,7 +227,7 @@ export function createContextMock({
   const limits = () => settings().execution;
   const threshold = (window: number) => Math.round((window * (limits().compactAtPercent ?? 80)) / 100);
   const eventOf = (c: ContextCompaction): EventMsg => ({
-    id: `ev-${c.id}`, ts: c.ts, runId: c.runId, source: c.agent, type: 'compaction',
+    id: `ev-${c.id}`, ts: c.ts, runId: c.runId, source: c.agent, agentId: c.agentId, type: 'compaction',
     text: JSON.stringify({
       id: c.id, agentId: c.agentId, agent: c.agent, before: c.tokensBefore, after: c.tokensAfter,
       window: c.window, trigger: c.trigger, method: c.method,
@@ -281,7 +281,7 @@ export function createContextMock({
 
   const agentEvents = (agent: Agent): EventMsg[] => {
     const ev = (key: string, at: string, type: EventMsg['type'], text: string): EventMsg => ({
-      id: `ev-${agent.id}-${key}`, ts: at, runId: agent.runId, source: agent.name, type, text,
+      id: `ev-${agent.id}-${key}`, ts: at, runId: agent.runId, source: agent.name, agentId: agent.id, type, text,
     });
     if (agent.id === ROOT.id) return [];
     const out = agent.startedAt ? [ev('start', agent.startedAt, 'steer', `delegated: ${agent.objective ?? ''}`)] : [];
@@ -329,7 +329,7 @@ export function createContextMock({
         await delay();
         const now = Date.now();
         const rows = graph(runId, now).nodes
-          .filter((a) => !params?.agent || a.name === params.agent)
+          .filter((a) => !params?.agentId || a.id === params.agentId)
           .flatMap((a) => mockDecisions(a, now))
           .sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
         if (params?.newest) rows.reverse();

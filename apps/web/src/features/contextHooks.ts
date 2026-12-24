@@ -106,28 +106,28 @@ export const STEPS_PAGE = 150;
 export function useAgentActivity(agent: Agent, limit: number) {
   const api = useApi();
   const qc = useQueryClient();
-  const { runId, name } = agent;
+  const { id, runId, name } = agent;
   const active = isActive(agent);
   const [live, setLive] = useState<EventMsg[]>([]);
 
   useEffect(() => {
     setLive([]);
     return api.events.subscribe(runId, (e) => {
-      if (e.source !== name) return;
+      if (e.agentId ? e.agentId !== id : e.source !== name) return;
       setLive((prev) => (prev.some((x) => x.id === e.id) ? prev : [...prev, e].slice(-STEPS_PAGE)));
-      void qc.invalidateQueries({ queryKey: ['agent-steps', runId, name] }, { cancelRefetch: false });
+      void qc.invalidateQueries({ queryKey: ['agent-steps', runId, id] }, { cancelRefetch: false });
     });
-  }, [api, qc, runId, name]);
+  }, [api, qc, runId, id, name]);
 
   const steps = useQuery({
-    queryKey: ['agent-steps', runId, name, limit, active],
-    queryFn: () => api.runs.decisions(runId, { agent: name, newest: true, limit }),
+    queryKey: ['agent-steps', runId, id, limit, active],
+    queryFn: () => api.runs.decisions(runId, { agentId: id, newest: true, limit }),
     refetchInterval: active ? 3000 : false,
     placeholderData: keepPreviousData,
   });
   const history = useQuery({
-    queryKey: ['agent-events', runId, name, limit, active],
-    queryFn: () => api.events.history(runId, { source: name, limit }),
+    queryKey: ['agent-events', runId, id, limit, active],
+    queryFn: () => api.events.history(runId, { agentId: id, limit }),
     placeholderData: keepPreviousData,
   });
 

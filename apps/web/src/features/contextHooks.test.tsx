@@ -1,0 +1,46 @@
+import type { ReactNode } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Agent, EventMsg } from '@redcell/api-client';
+
+const h = vi.hoisted(() => ({ client: null as unknown }));
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.client }));
+
+import { useAgentActivity } from './contextHooks';
+
+const agent: Agent = {
+  id: 'ag-1', runId: 'r', name: 'recon', role: 'executor', status: 'running', action: '', calls: 0,
+};
+
+const event = (n: number, agentId: string | null = 'ag-1'): EventMsg => ({
+  id: `e${n}`, ts: new Date(Date.UTC(2026, 0, 1) + n * 1000).toISOString(), runId: 'r', source: 'recon', agentId,
+  type: 'steer', text: `event ${n}`,
+});
+
+function activity(stored: EventMsg[], limit = 150) {
+  let push: (e: EventMsg) => void = () => undefined;
+  const events = {
+    subscribe: (_: string, cb: (e: EventMsg) => void) => {
+      push = cb;
+      return () => undefined;
+    },
+    history: vi.fn(async (_: string, q: { limit: number }) => [...stored].reverse().slice(0, q.limit)),
+  };
+  h.client = { events, runs: { decisions: async () => [] } };
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
+  const view = renderHook(() => useAgentActivity(agent, limit), { wrapper });
+  return { ...view, live: (e: EventMsg) => act(() => push(e)), store: (e: EventMsg) => stored.push(e) };
+}
+
+describe('the activity of one agent', () => {
+  it('leaves out live events of another agent with the same name', async () => {
+    const view = activity([]);
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    view.live(event(1));
+    view.live(event(2, 'ag-2'));
+    expect(view.result.current.events.map((e) => e.id)).toEqual(['e1']);
+  });
+});

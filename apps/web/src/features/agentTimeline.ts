@@ -41,15 +41,17 @@ export function buildTimeline(agent: Agent, steps: Decision[], events: EventMsg[
   const whole = agent.role === 'root';
   const from = whole ? null : timeOf(agent.startedAt);
   const to = whole || isActive(agent) ? null : timeOf(agent.finishedAt);
-  const mine = (ts: string) => {
+  const mine = (agentId: string | null | undefined, name: string, ts: string) => {
+    if (agentId) return agentId === agent.id;
+    if (name !== agent.name) return false;
     const at = Date.parse(ts);
     return (from === null || at >= from - SLACK_MS) && (to === null || at <= to + SLACK_MS);
   };
-  const own = steps.filter((s) => s.agent === agent.name && mine(s.ts));
+  const own = steps.filter((s) => mine(s.agentId, s.agent, s.ts));
   const reasons = new Set(own.map((s) => squash(s.rationale)));
   const oldest = own.length ? Math.min(...own.map((s) => Date.parse(s.ts))) : null;
   const shown = events.filter((e) => {
-    if (e.source !== agent.name || !mine(e.ts) || e.type === 'panel_hint') return false;
+    if (!mine(e.agentId, e.source, e.ts) || e.type === 'panel_hint') return false;
     if (oldest === null || Date.parse(e.ts) < oldest - SLACK_MS) return true;
     if (e.type === 'tool') return false;
     return e.type !== 'thought' || !reasons.has(squash(e.text));

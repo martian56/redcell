@@ -385,6 +385,7 @@ export interface EventMsg {
   ts: ISODate;
   runId: ID;
   source: string;
+  agentId?: ID | null;
   type: EventType;
   text: string;
 }
@@ -404,6 +405,7 @@ export interface Decision {
   sessionId: ID;
   parentId?: ID | null;
   agent: string;
+  agentId?: ID | null;
   intent: string;
   tool: string;
   args: string;

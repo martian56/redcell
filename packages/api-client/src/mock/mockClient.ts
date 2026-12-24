@@ -1105,9 +1105,12 @@ export function createMockClient(): ApiClient {
     },
 
     findings: {
-      async list(sessionId) {
+      async list(sessionId, params) {
         await delay();
-        return structuredClone(db.findings.filter((f) => f.sessionId === sessionId));
+        const mine = db.findings.filter((f) => f.sessionId === sessionId);
+        return structuredClone(
+          params?.agentId ? mine.filter((f) => f.decisionId?.startsWith(`dec-${params.agentId}-`)) : mine,
+        );
       },
       async get(id) {
         await delay();
@@ -1739,10 +1742,11 @@ export function createMockClient(): ApiClient {
     events: {
       async history(runId, params) {
         await delay();
-        if (params?.source || params?.type) {
+        if (params?.source || params?.type || params?.agentId) {
           return context
             .events(runId)
             .filter((e) => (!params.source || e.source === params.source) && (!params.type || e.type === params.type))
+            .filter((e) => !params.agentId || e.agentId === params.agentId)
             .slice(0, params.limit);
         }
         return eventTemplates.slice(0, 8).map((tpl) => ({

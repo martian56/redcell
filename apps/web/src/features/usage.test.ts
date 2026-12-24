@@ -121,3 +121,14 @@ describe('the timeline of one agent', () => {
     expect(buildTimeline(recon, [], [event('t', 'tool', '$ id')]).map((r) => r.id)).toEqual(['t']);
   });
 });
+
+describe('two agents with one name', () => {
+  it('shows each its own steps', () => {
+    const twin = agent('ag-2', { name: 'recon', startedAt: '2026-01-01T10:00:00Z' });
+    const step = (id: string, agentId: string): Decision => ({
+      id, agentId, runId: 'r', sessionId: 's', agent: 'recon', intent: '', tool: 'x', args: '{}', resultSummary: '',
+      outcome: 'ok', rationale: '', tokens: 0, ts: '2026-01-01T10:01:00Z',
+    });
+    expect(buildTimeline(twin, [step('a', 'ag-1'), step('b', 'ag-2')], []).map((r) => r.id)).toEqual(['b']);
+  });
+});
