@@ -1166,7 +1166,7 @@ export function useSetSkillEnabled() {
 
 export function useRemoveSkill() {
   const api = useApi();
-  const invalidate = useInvalidateSkills();
+  const invalidate = useInvalidatePlugins();
   return useMutation({
     mutationFn: (name: string) => api.skills.remove(name),
     onSuccess: invalidate,
