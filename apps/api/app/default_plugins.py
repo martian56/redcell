@@ -26,17 +26,24 @@ async def _install(entry: str) -> None:
         if key in await settings_repo.handled_default_plugins(s):
             return
     bundle, label, commit = await plugin_install.fetch(entry)
-    async with session_scope() as s:
-        if key in await settings_repo.handled_default_plugins(s, lock=True):
-            return
-        if await plugins_repo.get_by_name(s, bundle.name) is None:
-            plugin, chosen, skipped = await plugin_install.install(
-                s, bundle, source=label, commit=commit, names=[k.name for k in bundle.skills])
-            await plugins_repo.set_enabled(s, plugin, True)
-            done = f"installed the default plugin {label} with {len(chosen)} skills, {len(skipped)} skipped"
-        else:
-            done = f"the default plugin {label} is already installed and was left as it is"
-        await settings_repo.mark_default_plugin(s, key)
+    try:
+        async with session_scope() as s:
+            if key in await settings_repo.handled_default_plugins(s, lock=True):
+                return
+            if await plugins_repo.get_by_name(s, bundle.name) is None:
+                plugin, chosen, skipped = await plugin_install.install(
+                    s, bundle, source=label, commit=commit, names=[k.name for k in bundle.skills])
+                await plugins_repo.set_enabled(s, plugin, True)
+                done = f"installed the default plugin {label} with {len(chosen)} skills, {len(skipped)} skipped"
+            else:
+                done = f"the default plugin {label} is already installed and was left as it is"
+            await settings_repo.mark_default_plugin(s, key)
+    except (PluginConflict, IntegrityError):
+        async with session_scope() as s:
+            if await plugins_repo.get_by_name(s, bundle.name) is None:
+                raise
+            await settings_repo.mark_default_plugin(s, key)
+        done = f"the default plugin {label} was installed by someone else meanwhile and was left as it is"
     log.info(done)
 
 
