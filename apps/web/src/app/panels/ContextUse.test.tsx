@@ -332,3 +332,22 @@ describe('a compaction from before the first message of a run', () => {
     expect(rows.map((r) => r.kind !== 'empty' && r.divider)).toEqual([true, true, false, false, false]);
   });
 });
+
+describe('a compaction refused after moving to another session', () => {
+  it('gives the text back to the session that asked', async () => {
+    let fail: (e: Error) => void = () => undefined;
+    vi.spyOn(h.client.runs, 'compact').mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    show(<ChatPanel />);
+    await meter();
+    const box = () => screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(box(), { target: { value: '/compact keep the admin notes' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(h.client.runs.compact).toHaveBeenCalled());
+    const other = (await h.client.sessions.list()).find((s) => s.id !== 'ses-acme')!;
+    act(() => useUI.setState({ activeSessionId: other.id }));
+    await act(async () => fail(new Error('503')));
+    expect(box()).toHaveValue('');
+    act(() => useUI.setState({ activeSessionId: 'ses-acme' }));
+    await waitFor(() => expect(box()).toHaveValue('/compact keep the admin notes'));
+  });
+});

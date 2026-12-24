@@ -864,8 +864,13 @@ export function ChatPanel() {
     if (command) {
       setText('');
       setCaret(0);
+      const askedFrom = draftKey;
       compact(command.focus.slice(0, MAX_FOCUS) || undefined, {
         onError: () => {
+          if (draftKeyRef.current !== askedFrom) {
+            if (!readDraft(askedFrom).trim()) useChatDrafts.getState().setDraft(askedFrom, text);
+            return;
+          }
           if (draft.current.text.trim()) return;
           setText(text);
           setCaret(text.length);
