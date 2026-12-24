@@ -592,6 +592,10 @@
     ]
   },
   "deepinfra": {
+    "tencent/Hy4.1-flash": [
+      0.056,
+      0.2248
+    ],
     "meta-models/Muse-Glimmer-1.5-30B": [
       0.3,
       1.2
@@ -599,6 +603,10 @@
     "Qwen/Qwen4-35B-A3B": [
       0.06,
       0.36
+    ],
+    "zai-org/GLM-5.4": [
+      1.19,
+      3.74
     ],
     "thinkingmachines/Inkling-2-Mini": [
       0.075,
@@ -672,10 +680,6 @@
       1.65,
       4.951
     ],
-    "thinkingmachines/Inkling-Small": [
-      0.45,
-      1.2
-    ],
     "moonshotai/Kimi-K3": [
       2.85,
       14.25
@@ -683,10 +687,6 @@
     "zai-org/GLM-5.2": [
       0.5625,
       1.8
-    ],
-    "anthropic/claude-fable-5": [
-      10.0,
-      50.0
     ]
   }
 }

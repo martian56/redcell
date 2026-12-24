@@ -174,8 +174,10 @@
     "sonar-reasoning"
   ],
   "deepinfra": [
+    "tencent/Hy4.1-flash",
     "meta-models/Muse-Glimmer-1.5-30B",
     "Qwen/Qwen4-35B-A3B",
+    "zai-org/GLM-5.4",
     "thinkingmachines/Inkling-2-Mini",
     "RadixArk/DaisyRose-27B",
     "tencent/Hy4-flash",
@@ -194,9 +196,7 @@
     "nvidia/NVIDIA-Nemotron-3.5-Lightning",
     "meta-models/Muse-Glimmer-30B",
     "Qwen/Qwen3.8-Max",
-    "thinkingmachines/Inkling-Small",
     "moonshotai/Kimi-K3",
-    "zai-org/GLM-5.2",
-    "anthropic/claude-fable-5"
+    "zai-org/GLM-5.2"
   ]
 }
