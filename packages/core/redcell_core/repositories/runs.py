@@ -128,12 +128,15 @@ async def set_phase(s: AsyncSession, rid: str, phase: str) -> str | None:
     return row.phase
 
 
-async def set_meters(s: AsyncSession, rid: str, tokens_delta: int, cost_delta: float, elapsed_delta: int) -> int:
+async def set_meters(s: AsyncSession, rid: str, tokens_delta: int, cost_delta: float, elapsed_delta: int,
+                     *, input_delta: int = 0, output_delta: int = 0) -> int:
     stmt = (
         update(Run)
         .where(Run.id == rid)
         .values(
             tokens=func.coalesce(Run.tokens, 0) + tokens_delta,
+            input_tokens=func.coalesce(Run.input_tokens, 0) + input_delta,
+            output_tokens=func.coalesce(Run.output_tokens, 0) + output_delta,
             cost_usd=func.round(cast(func.coalesce(Run.cost_usd, 0.0) + cost_delta, Numeric(18, 6)), 4),
             elapsed_sec=func.coalesce(Run.elapsed_sec, 0) + elapsed_delta,
         )
