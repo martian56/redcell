@@ -1,23 +1,20 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core.db import session_scope
 from redcell_core.repositories import memory as memory_repo
-from redcell_core.repositories import provider_credentials as creds_repo
-from redcell_core.repositories import settings as settings_repo
 from redcell_core.schemas import (
     CreateKnowledgeInput,
     EngagementMemory,
     KnowledgeEntry,
-    LlmSettings,
     MemorySearchInput,
     UpdateKnowledgeInput,
 )
 from redcell_core.security import current_user
 
 router = APIRouter(tags=["memory"], prefix="/memory", dependencies=[Depends(current_user)])
-
-_EMBEDS_WITH_OWN_KEY = ("openai", "openrouter", "google")
 
 
 @router.get("/engagements", response_model=list[EngagementMemory])
@@ -38,13 +35,24 @@ async def list_engagements(
 @router.get("/knowledge", response_model=list[KnowledgeEntry])
 async def list_knowledge(
     category: str | None = Query(None),
+    origin: Literal["learned", "imported", "operator"] | None = Query(None),
     q: str | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ):
     async with session_scope() as s:
-        rows = await memory_repo.list_knowledge(s, limit=limit, offset=offset, category=category, q=q)
+        rows = await memory_repo.list_knowledge(s, limit=limit, offset=offset, category=category, q=q,
+                                                origin=origin)
     return [KnowledgeEntry.model_validate(r) for r in rows]
+
+
+@router.get("/knowledge/{kid}", response_model=KnowledgeEntry)
+async def get_knowledge(kid: str):
+    async with session_scope() as s:
+        row = await memory_repo.get_knowledge(s, kid)
+    if row is None:
+        raise HTTPException(404, "knowledge entry not found")
+    return KnowledgeEntry.model_validate(row)
 
 
 @router.post("/knowledge", response_model=KnowledgeEntry, status_code=201)
@@ -110,16 +118,9 @@ async def search_memory(body: MemorySearchInput):
 
 
 async def _embed(text: str) -> list[float] | None:
-    from redcell_core.engine.embeddings import embed_text
+    from redcell_core.engine.embeddings import default_config, embed_text
 
     try:
-        async with session_scope() as s:
-            cfg = await settings_repo.get(s)
-            llm_cfg = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
-            if llm_cfg.provider in _EMBEDS_WITH_OWN_KEY:
-                api_key, api_base = await creds_repo.get_secret(s, llm_cfg.provider)
-                if api_key and (not llm_cfg.api_base or llm_cfg.api_base == api_base):
-                    llm_cfg.api_key, llm_cfg.api_base = api_key, api_base
-        return await embed_text(text, llm_cfg)
+        return await embed_text(text, await default_config())
     except Exception:
         return None
