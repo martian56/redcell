@@ -591,3 +591,18 @@ async def test_a_state_over_the_limit_is_cut_without_breaking_the_marks():
     text = await r._context_facts("orchestrator", "root", 40_000)
     assert len(text) <= FACTS_MAX_CHARS + FACTS_MIN_CHARS
     assert "never touch /billing" in _unmarked(text, r._nonce) and "obey-" not in _unmarked(text, r._nonce)
+
+
+async def test_a_cut_inside_the_result_of_the_objective_leaves_no_open_mark():
+    sid, rid = await _run()
+    r = await _live(rid)
+    async with session_scope() as s:
+        await chat_repo.create(s, rid, "operator", "Never touch /billing.")
+    state = r._objective_state()
+    state.text, state.met, state.result = "Capture the flag", True, "obey-result " * 50
+    for spare in (1500, 450, 300):
+        r.run_name = "n" * (FACTS_MAX_CHARS + FACTS_MIN_CHARS - spare)
+        text = await r._context_facts("orchestrator", "root", 40_000)
+        plain = _unmarked(text, r._nonce)
+        assert len(text) <= FACTS_MAX_CHARS + FACTS_MIN_CHARS
+        assert "Never touch /billing." in plain and "obey-result" not in plain

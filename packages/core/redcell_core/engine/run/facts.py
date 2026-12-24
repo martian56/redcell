@@ -160,6 +160,9 @@ class FactsMixin:
         live = [f for f in findings if f.status != "dismissed"]
         main = role != "executor"
         own, records, operator = [self._rules_text()], [], ""
+        state = self._objective_state()
+        if state.met and state.result:
+            records.append("Result of the objective:\n" + one_line(state.result, 600))
         if main:
             tasks = self._plan_state()
             titles = without_markers(render_plan([{**t, "note": ""} for t in tasks]))
@@ -192,8 +195,6 @@ class FactsMixin:
         lines = [f"Run: {self.run_name}"]
         if state.text:
             lines.append(f"Objective: {state.text} ({'met' if state.met else 'not met yet'})")
-            if state.met and state.result:
-                lines.append(f"Result: {self._captured(one_line(state.result, 600))}")
         if (self.instruction or "").strip():
             lines.append(f"Run instruction: {str(self.instruction).strip()[:3000]}")
         lines.append(f"Scope: {', '.join(self.scope) or 'not set'}")
