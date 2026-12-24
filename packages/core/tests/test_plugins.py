@@ -117,6 +117,16 @@ def test_a_hash_line_inside_a_quoted_value_is_kept():
     assert parse_skill_text(text).description == "Test URL #fragment identifiers"
 
 
+def test_a_comment_after_a_quoted_value_closes_is_dropped():
+    text = '---\nname: k\ndescription: "First\n  # kept\n  second"\n  # note\n---\nBody.\n'
+    assert parse_skill_text(text).description == "First # kept second"
+
+
+def test_an_escaped_quote_does_not_close_the_value():
+    text = '---\nname: k\ndescription: "a \\"\n  # kept\n  b"\n---\nBody.\n'
+    assert parse_skill_text(text).description == 'a " # kept b'
+
+
 def test_uniformly_indented_frontmatter_is_read():
     text = "---\n# notes\n  name: k\n  description: >\n    First\n    second: line\n  keywords:\n  - one\n---\nBody.\n"
     skill = parse_skill_text(text)
