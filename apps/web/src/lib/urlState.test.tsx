@@ -131,3 +131,33 @@ describe('useUrlState', () => {
     expect(text('where')).toBe('');
   });
 });
+
+describe('instant url state', () => {
+  function Instant() {
+    const [view, setView] = useUrlState<View>('view', { default: 'list', parse: oneOf(VIEWS), instant: true });
+    const navigate = useNavigate();
+    return (
+      <div>
+        <span data-testid="instant">{view}</span>
+        <button type="button" onClick={() => setView('grid')}>
+          show grid
+        </button>
+        <button type="button" onClick={() => navigate(-1)}>
+          back
+        </button>
+      </div>
+    );
+  }
+
+  it('follows the URL again after the click has been saved', () => {
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <Instant />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'show grid' }));
+    expect(screen.getByTestId('instant')).toHaveTextContent('grid');
+    fireEvent.click(screen.getByRole('button', { name: 'back' }));
+    expect(screen.getByTestId('instant')).toHaveTextContent('list');
+  });
+});

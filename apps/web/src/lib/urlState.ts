@@ -9,6 +9,7 @@ export interface UrlStateOptions<T> {
   serialize?: (value: T) => string;
   history?: UrlHistory;
   debounce?: number;
+  instant?: boolean;
 }
 
 interface Written {
@@ -64,7 +65,7 @@ export function useUrlState<T = string>(
 ): [T, (next: T, mode?: UrlHistory) => void] {
   const location = useLocation();
   const navigate = useNavigate();
-  const { default: fallback, history = 'push', debounce } = options;
+  const { default: fallback, history = 'push', debounce, instant } = options;
   const parse = (options.parse ?? identity) as (raw: string) => T | undefined;
   const serialize = options.serialize ?? ((v: T) => (v === null || v === undefined ? '' : String(v)));
 
@@ -96,6 +97,7 @@ export function useUrlState<T = string>(
   const set = useCallback(
     (next: T, mode?: UrlHistory) => {
       if (!debounce) {
+        if (instant) setDraft({ value: next });
         commit(next, mode ?? history);
         return;
       }
@@ -106,7 +108,7 @@ export function useUrlState<T = string>(
         commit(next, 'replace');
       }, debounce);
     },
-    [commit, debounce, history],
+    [commit, debounce, history, instant],
   );
 
   return [draft ? draft.value : urlValue, set];
