@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { useParams } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 import { PLANNING_KIND, useWorkspace } from '@/store/workspace';
@@ -15,6 +15,8 @@ import { useWatchedAgentParam } from './panels/agents/useSelectAgent';
 export function ConsolePage() {
   const { id } = useParams();
   const setActiveSession = useUI((s) => s.setActiveSession);
+  const openSession = useWorkspace((s) => s.openSession);
+  const openedSession = useWorkspace((s) => s.sessionId);
   const applyKind = useWorkspace((s) => s.applyKind);
   const adoptKind = useWorkspace((s) => s.adoptKind);
   const revealPanel = useWorkspace((s) => s.revealPanel);
@@ -25,13 +27,19 @@ export function ConsolePage() {
   useAutoReadAloud();
   const workspaceKind = useWorkspace((s) => s.kind);
   const sessionKind = session?.status === 'planning' ? PLANNING_KIND : session?.kind;
-  const settled = !!session && session.id === id && workspaceKind === sessionKind;
+  const settled = !!session && session.id === id && openedSession === id && workspaceKind === sessionKind;
   useAskParam(settled);
   useWatchedAgentParam(settled);
   usePanelHints(
     session?.id === id && session?.status !== 'planning' ? activeRunId : null,
     session?.status === 'planning' ? undefined : session?.kind,
   );
+
+  useLayoutEffect(() => {
+    openSession(id ?? null);
+  }, [id, openSession]);
+
+  useLayoutEffect(() => () => openSession(null), [openSession]);
 
   useEffect(() => {
     setActiveSession(id ?? null);
@@ -47,14 +55,14 @@ export function ConsolePage() {
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
     if (session.status === 'planning') {
-      applyKind(PLANNING_KIND);
-    } else if (before === 'planning') {
+      if (!isFetching) applyKind(PLANNING_KIND);
+    } else if (useWorkspace.getState().kind === PLANNING_KIND) {
       adoptKind(session.kind);
-      revealPanel('feed');
+      if (before === 'planning') revealPanel('feed');
     } else {
       applyKind(session.kind);
     }
-  }, [session, applyKind, adoptKind, revealPanel]);
+  }, [session, isFetching, applyKind, adoptKind, revealPanel]);
 
   if (isLoading && !session) {
     return (

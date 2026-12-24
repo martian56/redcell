@@ -58,6 +58,18 @@ describe('StartPage', () => {
     expect(useWorkspace.getState().kind).toBe('planning');
   });
 
+  it('leaves the layout of the session opened before alone', async () => {
+    useWorkspace.getState().openSession('ses-before');
+    useWorkspace.getState().freshLayout('network');
+    const { layout, tiles } = useWorkspace.getState();
+    renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    const landed = await screen.findByText(/^session ses-/);
+    expect(useWorkspace.getState().sessionId).toBe(landed.textContent!.replace('session ', ''));
+    expect(useWorkspace.getState().saved['ses-before']).toMatchObject({ kind: 'network', layout, tiles });
+  });
+
   it('fills the composer from a quick start without sending', async () => {
     const createDraft = vi.spyOn(h.client.sessions, 'createDraft');
     renderPage();

@@ -19,6 +19,7 @@ import { usePendingFiles } from '../panels/chat/pending';
 export function StartPage() {
   const nav = useNavigate();
   const create = useCreateDraftSession();
+  const openSession = useWorkspace((s) => s.openSession);
   const freshLayout = useWorkspace((s) => s.freshLayout);
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const [text, setText] = useState('');
@@ -63,6 +64,7 @@ export function StartPage() {
 
   const land = (session: Session, settings: boolean) => {
     kept.current = true;
+    openSession(session.id);
     freshLayout(PLANNING_KIND);
     if (settings) revealPanel('settings');
     nav(`/sessions/${session.id}`);
