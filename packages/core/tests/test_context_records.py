@@ -487,3 +487,11 @@ async def test_steps_from_before_agent_ids_are_found_by_name_and_time():
         agent = await agents_repo.add(s, {"run_id": rid, "name": "recon", "role": "executor", "status": "running"})
         await decisions_repo.open(s, run_id=rid, session_id=sid, agent="recon", tool="mine", args="{}")
         assert [d.tool for d in await decisions_repo.list_for_run(s, rid, owner=agent)] == ["mine"]
+
+
+async def test_a_side_question_does_not_count_as_the_context_of_the_run():
+    _, rid = await _run()
+    r = await _live(rid, _Llm(usage=(700, 20)))
+    await r._decide_objective()
+    agent = await _agent(rid)
+    assert len(r.llm.seen) == 1 and agent.input_tokens == 700 and agent.context_tokens is None

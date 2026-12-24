@@ -11,6 +11,7 @@ from typing import Any
 from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import runs as runs_repo
+from ..context_window import side_call
 from ..planning.handoff import planning_notes
 from .plan import OPEN_STATUSES
 
@@ -340,10 +341,11 @@ class ObjectiveMixin:
             return
         decided: tuple[str, str] | None = None
         try:
-            msg = await self._complete([
-                {"role": "system", "content": DECIDE_SYSTEM},
-                {"role": "user", "content": self._objective_question(notes)},
-            ], [DECIDE_TOOL])
+            with side_call():
+                msg = await self._complete([
+                    {"role": "system", "content": DECIDE_SYSTEM},
+                    {"role": "user", "content": self._objective_question(notes)},
+                ], [DECIDE_TOOL])
             decided = parse_decision(msg)
         except Exception as exc:
             _log.warning("objective decision failed for run %s: %s", self.run_id, str(exc)[:200])

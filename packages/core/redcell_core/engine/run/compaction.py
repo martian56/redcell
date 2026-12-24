@@ -138,6 +138,8 @@ class CompactionMixin:
         meter = self._meter()
         guess = cw.estimate_tokens(messages, tools)
         estimated = cw.fill_usage(out, meter.scale(guess), model)
+        if cw.is_side_call():
+            return
         if not estimated:
             meter.calibrate(out["input_tokens"], guess)
         out["context"] = {"tokens": out["input_tokens"], "window": self._policy(model).window, "estimated": estimated,

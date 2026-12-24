@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -136,6 +137,23 @@ class AgentMeter:
     def calibrate(self, actual: int, estimate: int) -> None:
         if actual > 0 and estimate > 0:
             self.ratio = max(RATIO_MIN, min(RATIO_MAX, actual / estimate))
+
+
+_aside: ContextVar[bool] = ContextVar("redcell_side_call", default=False)
+
+
+@contextmanager
+def side_call():
+    """Mark a call that is not part of the agent's conversation, so it does not count as its context."""
+    token = _aside.set(True)
+    try:
+        yield
+    finally:
+        _aside.reset(token)
+
+
+def is_side_call() -> bool:
+    return _aside.get()
 
 
 agent_meter: ContextVar[AgentMeter | None] = ContextVar("redcell_agent_meter", default=None)
