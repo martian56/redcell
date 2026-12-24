@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
 
@@ -112,6 +113,48 @@ describe('KnowledgePage origins', () => {
     expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge');
   });
 
+  it('keeps a linked entry selected when deleting it fails, so it can be tried again', async () => {
+    const list = await h.client.memory.knowledge();
+    vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue(list.slice(0, 1));
+    const remove = vi.spyOn(h.client.memory, 'deleteKnowledge').mockRejectedValueOnce(new Error('500'));
+    renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
+    const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain('Failed to delete entry'));
+    expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge&entry=ke-4');
+    fireEvent.click(within(screen.getByText(/^Ask for a test account/).closest('tr')!).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
+    expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not pull the operator back when a delete finishes after they left the page', async () => {
+    let finish: () => void = () => undefined;
+    vi.spyOn(h.client.memory, 'deleteKnowledge').mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
+    const Path = () => <div data-testid="path">{useLocation().pathname}</div>;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/knowledge?tab=knowledge&entry=ke-4']}>
+          <Link to="/sessions">Leave</Link>
+          <Routes>
+            <Route path="/knowledge" element={<KnowledgePage />} />
+            <Route path="/sessions" element={<p>Sessions</p>} />
+          </Routes>
+          <Path />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(h.client.memory.deleteKnowledge).toHaveBeenCalled());
+    fireEvent.click(screen.getByText('Leave'));
+    expect(screen.getByTestId('path')).toHaveTextContent('/sessions');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.getByTestId('path')).toHaveTextContent('/sessions');
+  });
+
   it('says so when the linked entry was deleted', async () => {
     renderWithUrl('/knowledge?tab=knowledge&entry=ke-gone');
     expect(await screen.findByText('The linked entry no longer exists.')).toBeInTheDocument();
@@ -126,6 +169,6 @@ describe('KnowledgePage origins', () => {
     const edited = (await screen.findByText('Ask for two accounts.', { selector: 'button' })).closest('tr')!;
     fireEvent.click(within(edited).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Ask for two accounts.')).toBeNull());
-    expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge');
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
   });
 });

@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Literal, NamedTuple
 
-from sqlalchemy import Text, and_, case, cast, func, literal_column, or_, select, update
+from sqlalchemy import Text, and_, case, cast, func, literal, literal_column, or_, select, update
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -365,16 +365,19 @@ async def store_embedding(s: AsyncSession, row: Unindexed, embedding: Embedding)
     return bool(result.rowcount)
 
 
-def normalized_text(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (text or "").lower()).strip()
+def _text_key(text):
+    """Text without case, spacing and a closing full stop. Operators and every script stay as they are."""
+    bare = func.regexp_replace(func.lower(text), r"^\s+|[\s.!]+$", "", "g")
+    return func.regexp_replace(bare, r"\s+", " ", "g")
 
 
 async def find_duplicate(
     s: AsyncSession, content: str, embedding: Embedding | None, category: str
 ) -> KnowledgeEntry | None:
     """An entry that says the same thing. What worked and what did not are never the same lesson."""
-    stored = func.trim(func.regexp_replace(func.lower(KnowledgeEntry.content), "[^a-z0-9]+", " ", "g"))
-    row = (await s.scalars(select(KnowledgeEntry).where(stored == normalized_text(content)).limit(1))).first()
+    key = _text_key(literal(content))
+    same_text = select(KnowledgeEntry).where(key != "", _text_key(KnowledgeEntry.content) == key)
+    row = (await s.scalars(same_text.limit(1))).first()
     if row is not None or not embedding:
         return row
     similarity = _similarity(KnowledgeEntry, embedding)

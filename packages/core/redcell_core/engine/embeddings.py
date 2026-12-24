@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .. import embed_model, local_embedder, model_caps
+from cryptography.fernet import InvalidToken
+
+from .. import cache, embed_model, local_embedder, model_caps
 from ..db import session_scope
 from ..embedding_scores import LOCAL, LOCAL_LABEL, Embedding, label
 from ..logs import get_logger
@@ -17,6 +21,7 @@ MAX_CHARS = 8000
 CHARS_PER_TOKEN = 3
 MAX_VALUES = 16000
 PROVIDER_TIMEOUT = 30.0
+CLEANUP_TIMEOUT = 1.0
 KEYLESS = frozenset({"ollama"})
 WARN_EVERY = 600.0
 
@@ -43,6 +48,11 @@ class EmbeddingTarget:
         return not self.reason
 
 
+def problem_key(target: EmbeddingTarget) -> str:
+    """Where the last failure of a model is kept, apart from those of other models."""
+    return f"redcell:embed:problem:{target.label}"
+
+
 def local_target() -> EmbeddingTarget:
     return EmbeddingTarget(LOCAL, embed_model.NAME)
 
@@ -51,8 +61,13 @@ async def _provider_target(s, choice: EmbeddingChoice, llm: LlmSettings) -> Embe
     """A stored key goes only to the endpoint it was stored with."""
     from ..repositories import provider_credentials as creds_repo
 
-    api_key, api_base = await creds_repo.get_secret(s, choice.provider)
-    if not api_key and choice.provider == llm.provider:
+    try:
+        api_key, api_base = await creds_repo.get_secret(s, choice.provider)
+    except InvalidToken:
+        return EmbeddingTarget(choice.provider, choice.model,
+                               reason=f"the stored API key for {choice.provider} cannot be read, save it again")
+    keeps_endpoint = choice.provider in KEYLESS and api_base
+    if not api_key and not keeps_endpoint and choice.provider == llm.provider:
         api_key, api_base = llm.api_key, llm.api_base or None
     reason = "" if api_key or choice.provider in KEYLESS else f"{choice.model} has no API key"
     return EmbeddingTarget(choice.provider, choice.model, api_key, api_base, reason)
@@ -117,6 +132,9 @@ async def embed_texts(texts: Sequence[str], target: EmbeddingTarget | None = Non
     except Exception as exc:
         _warn(target, type(exc).__name__)
         return None
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(CLEANUP_TIMEOUT):
+            await cache.drop(problem_key(target))
     return [Embedding(v, target.label) for v in vectors]
 
 
