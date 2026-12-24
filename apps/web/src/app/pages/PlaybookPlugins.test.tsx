@@ -169,6 +169,22 @@ describe('plugins on the playbooks page', () => {
     expect(picker).toHaveBeenCalledTimes(1);
   });
 
+  it('names the playbooks an update skipped', async () => {
+    renderAt('/playbooks?tab=plugins&update=plg-1');
+    const apply = await screen.findByRole('button', { name: 'Apply' });
+    const current = await h.api.plugins.update();
+    h.api.plugins.update.mockResolvedValueOnce({
+      ...current, applied: true, skipped: [{ name: 'saml-notes', reason: 'a custom playbook already has this name' }],
+    });
+    fireEvent.click(apply);
+    await waitFor(() =>
+      expect(h.toast).toHaveBeenCalledWith(
+        'Plugin updated. Skipped saml-notes: a custom playbook already has this name.',
+        'warning',
+      ),
+    );
+  });
+
   it('asks before removing a plugin', async () => {
     renderAt('/playbooks?tab=plugins');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove lab-skills' }));

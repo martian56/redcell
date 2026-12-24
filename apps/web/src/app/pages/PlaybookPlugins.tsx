@@ -354,6 +354,12 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function skippedText(skipped: PluginUpdateResult['skipped']): string {
+  const shown = skipped.slice(0, 3).map((s) => `${s.name}: ${s.reason}`);
+  const more = skipped.length - shown.length;
+  return [...shown, ...(more ? [`${more} more`] : [])].join('; ');
+}
+
 function UpdateReview({ data, onClose }: { data: PluginUpdateResult; onClose: () => void }) {
   const [open, setOpen] = useUrlState<string>('skill', { default: '' });
   const [side, setSide] = useState<'new' | 'current'>('new');
@@ -371,8 +377,9 @@ function UpdateReview({ data, onClose }: { data: PluginUpdateResult; onClose: ()
     setError(null);
     try {
       const skills = offered.filter((s) => chosen.has(s.path)).map((s) => s.name);
-      await apply.mutateAsync({ id: plugin.id, commit: data.commit, skills });
-      toast('Plugin updated', 'success');
+      const { skipped } = await apply.mutateAsync({ id: plugin.id, commit: data.commit, skills });
+      if (skipped.length) toast(`Plugin updated. Skipped ${skippedText(skipped)}.`, 'warning');
+      else toast('Plugin updated', 'success');
       onClose();
     } catch (err) {
       setError(message(err, 'Could not update the plugin.'));
