@@ -245,3 +245,28 @@ describe('the meter of a live run while an earlier run is open', () => {
     expect([param('run'), param('agent')]).toEqual([RUN, 'ag-auth']);
   });
 });
+
+describe('a compaction that cannot be asked for', () => {
+  async function refuse(then?: string) {
+    let fail: (e: Error) => void = () => undefined;
+    vi.spyOn(h.client.runs, 'compact').mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    show(<ChatPanel />);
+    await meter();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(box, { target: { value: '/compact keep the admin notes' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(h.client.runs.compact).toHaveBeenCalled());
+    if (then) fireEvent.change(box, { target: { value: then } });
+    await act(async () => fail(new Error('503')));
+    return box;
+  }
+
+  it('gives the text back', async () => {
+    const box = await refuse();
+    await waitFor(() => expect(box).toHaveValue('/compact keep the admin notes'));
+  });
+
+  it('does not overwrite what was typed since', async () => {
+    expect(await refuse('something else')).toHaveValue('something else');
+  });
+});

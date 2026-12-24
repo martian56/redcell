@@ -857,7 +857,13 @@ export function ChatPanel() {
     if (command) {
       setText('');
       setCaret(0);
-      compact(command.focus.slice(0, MAX_FOCUS) || undefined);
+      compact(command.focus.slice(0, MAX_FOCUS) || undefined, {
+        onError: () => {
+          if (draft.current.text.trim()) return;
+          setText(text);
+          setCaret(text.length);
+        },
+      });
       return;
     }
     const draftText = text;
