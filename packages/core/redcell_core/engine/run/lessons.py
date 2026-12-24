@@ -241,7 +241,7 @@ class LeakGuard:
             self._add_secret(_plain(str(raw or "")), every_word=True)
         for raw in captured:
             self._add_secret(_plain(str(raw or "")), every_word=False)
-        self._dumped = {_fold(value)[0] for value in self._dumped}
+        self._dumped = {folded for value in self._dumped if (folded := _fold(value)[0]).strip()}
         ordered = sorted({_fold(term)[0] for term in self._terms}, key=len, reverse=True)
         joined = "|".join(p for p in map(_flexible, ordered) if p)
         self._pattern = re.compile(rf"{_WORD_START}(?:{joined}){_WORD_END}") if joined else None

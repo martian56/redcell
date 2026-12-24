@@ -155,6 +155,12 @@ def test_names_are_found_in_scripts_that_put_no_space_between_words(kind, name):
     assert LeakGuard(**known).mask(text) == "\u7528\u6237[hidden]\u53ef\u4ee5\u767b\u5f55"
 
 
+def test_a_captured_line_of_only_combining_marks_matches_nothing():
+    guard = LeakGuard(captured=["\u0307" * 8 + "\n" + "\u0307 " * 8 + "\n" + "filler " * 60])
+    text = "Open redirection can bypass URL allowlists."
+    assert guard.leak(text) is None and guard.mask(text) == text and guard.mask("") == ""
+
+
 def test_joined_pairs_in_a_sentence_are_private():
     line = "The login that works on the file share is ;;alice:meadowlark, and also carol=buttercup;foxglove for now"
     assert mod._credential_words(line) >= {"alice", "meadowlark", "carol", "buttercup", "foxglove"}
