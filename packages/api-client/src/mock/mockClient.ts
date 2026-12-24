@@ -308,11 +308,18 @@ function skillSummary(skill: SkillDetail): Skill {
 
 const MOCK_COMMIT = '0123456789abcdef0123456789abcdef01234567';
 
+function mockPluginSource(text: string): string {
+  const raw = text.trim();
+  const match =
+    /^([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(raw) ??
+    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
+  if (!match) throw new Error('422 Enter a GitHub repository as owner/repo');
+  const [, owner, repo = '', ref] = match;
+  return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
+}
+
 function mockPluginPreview(input: PluginInput): PluginPreview {
-  const source = 'file' in input ? `zip:${input.file.name}` : input.source.trim();
-  if (!('file' in input) && !/^[\w-]+\/[\w.-]+(@.+)?$/.test(source)) {
-    throw new Error('422 Enter a GitHub repository as owner/repo');
-  }
+  const source = 'file' in input ? `zip:${input.file.name}` : mockPluginSource(input.source);
   const skill = (name: string, description: string, text: string) => {
     const body = `---\nname: ${name}\ndescription: ${description}\n---\n\n${text}\n`;
     return {

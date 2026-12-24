@@ -32,6 +32,21 @@ describe('sessions', () => {
   });
 });
 
+describe('plugins', () => {
+  it.each([
+    ['acme/lab', 'acme/lab'],
+    ['https://github.com/acme/lab', 'acme/lab'],
+    ['https://github.com/acme/lab.git/', 'acme/lab'],
+    ['https://github.com/acme/lab/tree/feature/x', 'acme/lab@feature/x'],
+  ])('previews %s', async (source, expected) => {
+    expect((await client.plugins.preview({ source })).source).toBe(expected);
+  });
+
+  it('refuses an address outside GitHub', async () => {
+    await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
+  });
+});
+
 describe('runs', () => {
   it('moves a run through pause, resume, and stop', async () => {
     const [session] = await client.sessions.list();
