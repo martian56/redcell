@@ -492,10 +492,36 @@ function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<W
 type Write = (change: (s: WorkspaceState) => Partial<WorkspaceState>) => void;
 
 function savedPerSession(actions: (set: Write, write: Write) => WorkspaceState): (write: Write) => WorkspaceState {
-  return (write) => actions((change) => write((s) => withSaved(s, change(s))), write);
+  return (write) => {
+    const writeOnStored: Write = (change) =>
+      write((s) => {
+        const stored = storedNow();
+        return { ...stored, ...change({ ...s, ...stored }) };
+      });
+    return actions((change) => writeOnStored((s) => withSaved(s, change(s))), writeOnStored);
+  };
 }
 
 type PersistedWorkspace = Pick<WorkspaceState, 'saved' | 'carried'>;
+
+function usablePart(persisted: unknown): PersistedWorkspace {
+  const p = (persisted ?? {}) as Partial<PersistedWorkspace>;
+  return {
+    saved: Object.fromEntries(
+      Object.entries(p.saved ?? {}).filter(([, a]) => usable(a) && typeof a.at === 'number'),
+    ),
+    carried: usable(p.carried) ? arrangementOf(p.carried) : null,
+  };
+}
+
+function storedNow(): PersistedWorkspace | null {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw ? usablePart((JSON.parse(raw) as { state?: unknown }).state) : null;
+  } catch {
+    return null;
+  }
+}
 
 export const useWorkspace = create<WorkspaceState>()(
   persist(
@@ -666,11 +692,7 @@ export const useWorkspace = create<WorkspaceState>()(
       migrate: (old, version) =>
         version === 0 ? { saved: {}, carried: old as Arrangement } : (old as PersistedWorkspace),
       merge: (persisted, current) => {
-        const p = (persisted ?? {}) as Partial<PersistedWorkspace>;
-        const saved = Object.fromEntries(
-          Object.entries(p.saved ?? {}).filter(([, a]) => usable(a) && typeof a.at === 'number'),
-        );
-        const carried = usable(p.carried) ? arrangementOf(p.carried) : null;
+        const { saved, carried } = usablePart(persisted);
         const own = current.sessionId != null ? saved[current.sessionId] : undefined;
         const live = arrangementOf(own ?? current);
         return { ...current, ...live, saved, carried, maximized: keepMaximized(current.maximized, live.layout) };

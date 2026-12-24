@@ -227,6 +227,57 @@ describe('session layouts across windows and tabs', () => {
     expect(stored().saved).toEqual({});
   });
 
+  describe('before this tab hears about a change', () => {
+    function savedUnheard(change: (state: ReturnType<typeof stored>) => void) {
+      const state = stored();
+      change(state);
+      localStorage.setItem(KEY, JSON.stringify({ state, version: 1 }));
+    }
+
+    it('keeps what another tab saved for its own session', () => {
+      visit('a');
+      visit('b');
+      savedUnheard((state) => {
+        state.saved.a = { ...oldLayout, at: state.saved.a.at };
+      });
+      ws().revealPanel('findings');
+      expect(stored().saved.a).toMatchObject(oldLayout);
+      expect(stored().saved.b).toMatchObject(live());
+    });
+
+    it('keeps it when a panel is only moved to a window', () => {
+      visit('a');
+      visit('b');
+      savedUnheard((state) => {
+        state.saved.a = { ...oldLayout, at: state.saved.a.at };
+      });
+      ws().popOut('b', 'chat');
+      expect(stored().saved.a).toMatchObject(oldLayout);
+    });
+
+    it('does not bring back sessions another tab deleted', () => {
+      visit('a');
+      visit('b');
+      savedUnheard((state) => {
+        state.saved = {};
+      });
+      ws().revealPanel('findings');
+      expect(stored().saved).toEqual({});
+    });
+
+    it('gives the layout of an earlier version to one session only', async () => {
+      saveOldLayout();
+      await reload();
+      savedUnheard((state) => {
+        state.saved.a = { ...state.carried, at: 1 };
+        state.carried = null;
+      });
+      ws().openSession('b');
+      expect(panels()).toEqual(['chat']);
+      expect(stored().saved.a).toMatchObject(oldLayout);
+    });
+  });
+
   it('keeps the layout another tab saved for another session', () => {
     visit('a');
     visit('b');
