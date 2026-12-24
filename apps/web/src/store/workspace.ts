@@ -485,7 +485,7 @@ function remember(
 }
 
 function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<WorkspaceState> {
-  if (s.sessionId == null || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
+  if (s.sessionId == null || !s.saved[s.sessionId] || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
   return { ...patch, saved: remember(s.saved, s.sessionId, { ...s, ...patch }, false) };
 }
 

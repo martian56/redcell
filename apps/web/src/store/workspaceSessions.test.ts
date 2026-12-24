@@ -217,6 +217,16 @@ describe('session layouts across windows and tabs', () => {
     expect(panels()).toContain('loot');
   });
 
+  it('does not save a session again after another tab deleted it', () => {
+    visit('a');
+    otherTabSaves((state) => {
+      delete state.saved.a;
+    });
+    ws().revealPanel('findings');
+    expect(panels()).toEqual(['chat', 'findings']);
+    expect(stored().saved).toEqual({});
+  });
+
   it('keeps the layout another tab saved for another session', () => {
     visit('a');
     visit('b');
