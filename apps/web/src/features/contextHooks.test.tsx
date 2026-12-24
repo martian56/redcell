@@ -32,7 +32,7 @@ function activity(stored: EventMsg[], limit = 150) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
   const view = renderHook(() => useAgentActivity(agent, limit), { wrapper });
-  return { ...view, live: (e: EventMsg) => act(() => push(e)), store: (e: EventMsg) => stored.push(e) };
+  return { ...view, history: events.history, live: (e: EventMsg) => act(() => push(e)), store: (e: EventMsg) => stored.push(e) };
 }
 
 describe('the activity of one agent', () => {
@@ -60,7 +60,8 @@ describe('a long activity', () => {
       view.store(event(n));
       view.live(event(n));
     }
-    await waitFor(() => expect(view.result.current.events.length).toBeLessThanOrEqual(160));
+    await waitFor(() => expect(view.result.current.events.map((e) => e.id)).not.toContain('e1'));
+    expect(view.history.mock.calls.length).toBeGreaterThan(1);
     expect(view.result.current.events.map((e) => e.id)).toContain('e160');
   });
 });
