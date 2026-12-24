@@ -80,6 +80,10 @@ def test_malformed_scope_entry_is_skipped():
     assert in_scope("example.com", ["http://[bad", "example.com"]) is True
 
 
+def test_userinfo_with_a_colon_does_not_hide_the_real_host():
+    assert in_scope("example.com:80@evil.com", ["example.com"]) is False
+
+
 def test_out_of_scope_when_unparseable():
     assert in_scope("", ["example.com"]) is False
 

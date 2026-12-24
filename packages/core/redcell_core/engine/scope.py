@@ -71,7 +71,7 @@ def target_host(target: str) -> str:
         t = t.split("/", 1)[0]
         if t.startswith("["):
             t = _bracketed_ipv6(t)
-        elif t.count(":") == 1 and _as_ip(t) is None:  # host:port, not bare IPv6
+        elif "@" not in t and t.count(":") == 1 and _as_ip(t) is None:  # host:port, not bare IPv6
             t = t.split(":", 1)[0]
     return t.lower().rstrip(".")
 
