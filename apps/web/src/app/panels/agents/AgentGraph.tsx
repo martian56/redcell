@@ -20,6 +20,7 @@ import {
 } from '@/features/agentLayout';
 import { StatusDot } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
+import { ContextUse } from './ContextUse';
 
 const PAINT_ORDER: AgentGroup[] = ['done', 'stopped', 'failed', 'waiting', 'running'];
 const RADIUS = 6;
@@ -111,9 +112,10 @@ function Card({ node, now, selectedId, onSelect }: NodeProps) {
       </span>
       <span className="block w-full truncate text-[11px] text-text">{agent.objective}</span>
       <span className="block w-full truncate font-mono text-[10.5px] text-muted">{agent.action}</span>
-      <span className="flex w-full gap-3 font-mono text-[10px] text-faint">
+      <span className="flex w-full items-center gap-3 font-mono text-[10px] tabular-nums text-faint">
         <span style={{ color: GROUP_TONE[group] }}>{GROUP_LABEL[group]}</span>
         <span>{callsText(agent)}</span>
+        <ContextUse agent={agent} className="ml-auto" />
       </span>
     </button>
   );
@@ -327,6 +329,7 @@ export function AgentGraph({
                 <span className="flex w-full items-center gap-2">
                   <StatusDot color={GROUP_TONE[groupOf(root.agent.status)]} className="flex-none" />
                   <span className="min-w-0 truncate font-mono text-xs font-semibold">{root.agent.name}</span>
+                  <ContextUse agent={root.agent} className="ml-auto font-mono text-[10px] tabular-nums text-faint" />
                 </span>
                 <span className="block w-full truncate text-[11px] text-muted">{root.agent.action}</span>
               </button>
