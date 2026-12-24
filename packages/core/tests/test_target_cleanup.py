@@ -219,6 +219,30 @@ async def test_cleanup_only_404_or_410_counts_as_removed():
 
 
 @pytest.mark.asyncio
+async def test_no_answer_from_the_check_url_is_not_proof_of_removal():
+    r = await _runner("s1", "r1", StatusBackend("000"))
+    status, note = await r._remove_artifact(_row(cleanup=f"curl -s '{SHELL}?cmd=rm'", check_url=SHELL))
+    assert status == artifacts_repo.LEFT and "not confirmed" in note and "did not answer" in note
+
+
+@pytest.mark.asyncio
+async def test_check_accepts_a_self_signed_certificate():
+    backend = StatusBackend(404)
+    r = await _runner("s1", "r1", backend)
+    assert await r._http_status("https://10.0.0.5/x.php") == 404
+    assert backend.commands[-1].startswith("curl -sk ")
+
+
+@pytest.mark.asyncio
+async def test_unconfirmed_removal_still_says_no_cleanup_command_was_recorded():
+    for code in (200, 500):
+        r = await _runner("s1", "r1", StatusBackend(code))
+        status, note = await r._remove_artifact(_row(cleanup=None, check_url=SHELL))
+        assert status == artifacts_repo.LEFT and f"HTTP {code}" in note
+        assert "no cleanup command was recorded" in note
+
+
+@pytest.mark.asyncio
 async def test_out_of_scope_cleanup_is_not_run():
     sid, rid = await _session_run()
     backend = CleanupBackend()
