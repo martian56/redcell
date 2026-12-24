@@ -63,6 +63,13 @@ import type {
   UpdateServerInput,
   Settings,
   Shell,
+  Plugin,
+  PluginDetail,
+  PluginInput,
+  PluginInstallResult,
+  PluginPreview,
+  PluginUpdateInput,
+  PluginUpdateResult,
   Skill,
   SkillDetail,
   User,
@@ -356,5 +363,14 @@ export interface ApiClient {
     save(name: string, body: string): Promise<SkillDetail>;
     setEnabled(name: string, enabled: boolean): Promise<SkillDetail>;
     remove(name: string): Promise<void>;
+  };
+  plugins: {
+    list(): Promise<Plugin[]>;
+    get(id: string): Promise<PluginDetail>;
+    preview(input: PluginInput): Promise<PluginPreview>;
+    install(input: PluginInput, commit: string, skills: string[]): Promise<PluginInstallResult>;
+    setEnabled(id: string, enabled: boolean): Promise<PluginDetail>;
+    update(id: string, input: PluginUpdateInput): Promise<PluginUpdateResult>;
+    remove(id: string): Promise<void>;
   };
 }
