@@ -10,6 +10,8 @@ import asyncio
 import json
 import time
 import uuid
+from collections.abc import Awaitable, Callable
+from functools import partial
 
 import redis.asyncio as redis
 
@@ -36,7 +38,17 @@ _RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del
 _log = get_logger("reindex")
 
 
-async def _embed(texts: list[str], target: EmbeddingTarget) -> tuple[list[Embedding | None], bool]:
+class _LostLock(Exception):
+    """Another job may have taken over."""
+
+
+async def _keep_lock(client: redis.Redis, token: str) -> None:
+    if not await client.eval(_RENEW, 1, LOCK, token, LOCK_SECONDS):
+        raise _LostLock
+
+
+async def _embed(texts: list[str], target: EmbeddingTarget,
+                 keep_lock: Callable[[], Awaitable[None]]) -> tuple[list[Embedding | None], bool]:
     """A vector for each text, and whether the model still answers. When the batch fails its texts go one by one,
     and a plain word tells a model that is down from texts it refuses."""
     found = await embeddings.embed_texts(texts, target)
@@ -47,9 +59,11 @@ async def _embed(texts: list[str], target: EmbeddingTarget) -> tuple[list[Embedd
         return out, False
     misses = 0
     for i, text in enumerate(texts):
+        await keep_lock()
         out[i] = await embeddings.embed_text(text, target)
         misses = 0 if out[i] else misses + 1
         if misses == 2 or (misses and i == len(texts) - 1):
+            await keep_lock()
             if not await embeddings.embed_text(PROBE, target):
                 return out, False
             misses = 0
@@ -74,7 +88,10 @@ async def _index(client: redis.Redis, token: str) -> int:
             await cache.drop(problem_key(target))
             return done
         started = time.monotonic()
-        vectors, answers = await _embed([r.text for r in rows], target)
+        try:
+            vectors, answers = await _embed([r.text for r in rows], target, partial(_keep_lock, client, token))
+        except _LostLock:
+            return done
         async with session_scope() as s:
             for row, vector in zip(rows, vectors, strict=True):
                 if vector:
@@ -83,7 +100,9 @@ async def _index(client: redis.Redis, token: str) -> int:
             await _report(target)
             return done
         position = memory_repo.position_of(rows[-1])
-        if not await client.eval(_RENEW, 1, LOCK, token, LOCK_SECONDS):
+        try:
+            await _keep_lock(client, token)
+        except _LostLock:
             return done
         if target.provider == LOCAL:
             await asyncio.sleep(min(MAX_PAUSE, time.monotonic() - started))

@@ -196,6 +196,38 @@ async def test_a_success_of_one_model_keeps_the_failure_of_another(monkeypatch):
     assert await reindex.problem(OTHER) == "the provider did not answer"
 
 
+async def test_the_lock_is_renewed_before_each_text_that_goes_alone(model, monkeypatch, clean):
+    model.target = OTHER
+    await _fill(knowledge=6)
+    left = []
+
+    async def embed_texts(texts, target=None):
+        left.append(await clean.ttl(reindex.LOCK))
+        await clean.expire(reindex.LOCK, 30)
+        return None if "lesson 3" in texts else [Embedding([1.0], target.label) for _ in texts]
+
+    monkeypatch.setattr(embeddings, "embed_texts", embed_texts)
+    await reindex.reindex()
+    assert len(left) > 7 and min(left) > 30
+
+
+async def test_a_job_that_lost_the_lock_stops_between_texts(model, monkeypatch, clean):
+    model.target = OTHER
+    await _fill(knowledge=6)
+    calls = []
+
+    async def embed_texts(texts, target=None):
+        calls.append(texts)
+        if len(calls) == 3:
+            await clean.set(reindex.LOCK, '"someone"', ex=60)
+        return None if len(texts) > 1 else [Embedding([1.0], target.label)]
+
+    monkeypatch.setattr(embeddings, "embed_texts", embed_texts)
+    await reindex.reindex()
+    assert len(calls) == 3
+    assert await clean.get(reindex.LOCK) == '"someone"'
+
+
 async def test_text_changed_while_it_was_embedded_waits_for_the_next_round(model):
     await _fill(knowledge=1)
     async with session_scope() as s:
