@@ -216,7 +216,6 @@ export type AgentUsage = Pick<
 export type CompactionTrigger = 'auto' | 'manual' | 'overflow';
 export type CompactionMethod = 'summary' | 'clip' | 'facts';
 
-/** One time an agent's context was made smaller, with what was kept. */
 export interface ContextCompaction {
   id: ID;
   runId: ID;

@@ -115,7 +115,6 @@ class CompactionMixin:
     def _policy(self, model: tuple[str, str]) -> cw.ContextPolicy:
         return cw.context_policy(*model, self._limits(), (self._windows or {}).get(model))
 
-    # ---- accounting ----
     def _measure(self, out: dict[str, Any], messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
                  client: Any) -> None:
         """Fill in what the call used, estimating what the provider did not report."""
@@ -162,7 +161,6 @@ class CompactionMixin:
         except Exception:
             _log.debug("could not publish agent usage for run %s", self.run_id, exc_info=True)
 
-    # ---- calls that keep the history inside the context ----
     async def _complete_in_context(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
                                    source: str = "orchestrator", *, before: list[dict[str, Any]] | None = None,
                                    after: list[dict[str, Any]] | None = None,
@@ -211,7 +209,6 @@ class CompactionMixin:
             await self._event(meter.name, "steer", "the context is nearly full and there is little left to compact")
         return messages
 
-    # ---- compaction ----
     async def _compact(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
                        fixed: tuple[list, list], trigger: str, focus: str | None = None) -> list[dict[str, Any]] | None:
         """Shorten `messages` and keep a record of it. None when there is nothing worth removing."""
@@ -362,7 +359,6 @@ class CompactionMixin:
         except Exception:
             _log.warning("could not record a compaction for run %s", self.run_id, exc_info=True)
 
-    # ---- restarts and idle runs ----
     async def _restored_context(self) -> list[dict[str, Any]]:
         """What the last compaction of this run kept, for a start without a saved conversation."""
         meter = self._meter()
