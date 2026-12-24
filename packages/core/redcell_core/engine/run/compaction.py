@@ -247,13 +247,17 @@ class CompactionMixin:
         gone = [m for m in old if not cw.is_context_message(m)]
         if not gone:
             return self._clipped_tail(messages, [*head, *old], tail, before, size)
-        summary, note, cost = await self._summarise(old, gone, focus, meter, policy, client)
+        earlier = cw.previous_summary(old)
+        summary, note, cost = await self._summary_from_model(gone, earlier, focus, meter, policy, client)
+        if note:
+            _log.warning("no summary for %s in run %s: %s", meter.name, self.run_id, note)
+            summary = await self._recent_steps(meter, earlier)
         room = int((policy.window or before) * FACTS_SHARE * cw.BYTES_PER_TOKEN)
         facts = await self._context_facts(meter.name, meter.role, room)
         head = await self._fresh_head(head, meter)
         kept = [{"role": "user", "content": f"{cw.FACTS_HEADER}:\n\n{facts}"}]
         if summary:
-            kept.append({"role": "user", "content": f"{cw.SUMMARY_HEADER}:\n{summary}"})
+            kept.append(self._notes_message(summary, FACTS if note else SUMMARY))
         history = [*head, *kept, *tail]
         limit = policy.trigger or (policy.window or before) * 0.8
         if size(history) > limit * CLIP_ENOUGH:
@@ -261,7 +265,13 @@ class CompactionMixin:
         after = size(history)
         if after >= before * WORTHWHILE:
             return None
-        return Compaction(history, FACTS if note else SUMMARY, before, after, len(gone), summary, facts, note, cost)
+        return Compaction(history, FACTS if note else SUMMARY, before, after, len(gone), summary,
+                          cw.without_markers(facts), note, cost)
+
+    def _notes_message(self, notes: str, method: str) -> dict[str, Any]:
+        """The notes on the dropped conversation. Logged steps quote captured data, so they stay marked."""
+        body = self._wrap_untrusted(cw.without_markers(notes)) if method == FACTS else notes
+        return {"role": "user", "content": f"{cw.SUMMARY_HEADER}:\n{body}"}
 
     @staticmethod
     def _clipped_tail(messages: list, lead: list, tail: list, before: int, size) -> Compaction | None:
@@ -281,10 +291,10 @@ class CompactionMixin:
             fresh.append({"role": "system", "content": carry})
         return [*fresh, *(m for m in head if m.get("role") == "user")]
 
-    async def _summarise(self, old: list[dict[str, Any]], gone: list[dict[str, Any]], focus: str | None,
-                         meter: cw.AgentMeter, policy: cw.ContextPolicy, client: Any) -> tuple[str, str | None, float]:
+    async def _summary_from_model(self, gone: list[dict[str, Any]], earlier: str, focus: str | None,
+                                  meter: cw.AgentMeter, policy: cw.ContextPolicy,
+                                  client: Any) -> tuple[str, str | None, float]:
         """Notes on the messages being removed: the text, why the model could not write it, and its cost."""
-        earlier = cw.previous_summary(old)
         room = int((policy.window or SUMMARY_FALLBACK_WINDOW) * SUMMARY_SHARE * cw.BYTES_PER_TOKEN / meter.ratio)
         why = "the model returned nothing"
         cost = 0.0
@@ -302,8 +312,7 @@ class CompactionMixin:
             if text:
                 return text[:SUMMARY_MAX_CHARS], None, cost
             break
-        _log.warning("no summary for %s in run %s: %s", meter.name, self.run_id, why)
-        return await self._recent_steps(meter, earlier), why, cost
+        return "", why, cost
 
     def _summary_request(self, gone: list[dict[str, Any]], earlier: str, focus: str | None,
                          room: int) -> list[dict[str, Any]]:
@@ -366,14 +375,14 @@ class CompactionMixin:
             return []
         async with session_scope() as s:
             row = await compactions_repo.last_for_agent(s, meter.agent_id)
-            notes, window = (row.summary, row.window) if row else ("", None)
+            notes, method, window = (row.summary, row.method, row.window) if row else ("", "", None)
         if row is None:
             return []
         room = int((window or SUMMARY_FALLBACK_WINDOW) * FACTS_SHARE * cw.BYTES_PER_TOKEN)
         facts = await self._context_facts(meter.name, meter.role, room)
         out = [{"role": "user", "content": f"{cw.FACTS_HEADER}:\n\n{facts}"}]
         if notes:
-            out.append({"role": "user", "content": f"{cw.SUMMARY_HEADER}:\n{notes}"})
+            out.append(self._notes_message(notes, method))
         return out
 
     async def _wait_for_compaction(self) -> None:

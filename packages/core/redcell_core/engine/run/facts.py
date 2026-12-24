@@ -15,6 +15,7 @@ from ...repositories import listeners as listeners_repo
 from ...repositories import loot as loot_repo
 from ...repositories import shells as shells_repo
 from ...repositories import target_artifacts as artifacts_repo
+from ..context_window import without_markers
 from ..engagement import is_restricted
 from .artifacts import outstanding_note
 from .plan import render_plan
@@ -104,7 +105,8 @@ def _agent(a) -> str:
 
 
 def step_line(d) -> str:
-    return f"- {d.tool} [{d.outcome}] {one_line(d.args, 220)} -> {one_line(d.result_summary, 160)}"
+    result = one_line(without_markers(d.result_summary or ""), 160)
+    return f"- {d.tool} [{d.outcome}] {one_line(without_markers(d.args or ''), 220)} -> {result}"
 
 
 class FactsMixin:
@@ -135,7 +137,8 @@ class FactsMixin:
             parts.append("Plan:\n" + render_plan(tasks) if tasks else "Plan: none written yet.")
         else:
             steps = [step_line(d) for d in decisions if d.agent == agent and d.tool not in _BOOKKEEPING]
-            parts.append(listed("Steps you already ran, oldest first:", steps, room // 4, newest=True))
+            ran = listed("Steps you already ran, oldest first:", steps, room // 4, newest=True)
+            parts.append(self._wrap_untrusted(ran) if ran else "")
         parts += [
             listed("Findings on record (do not record these again; to add to one, call record_finding with its "
                    "id):", [_finding(f) for f in live], room // 5),

@@ -35,6 +35,7 @@ FACTS_HEADER = "[REDCELL context] Where things stand, rebuilt from REDCELL's own
 SUMMARY_HEADER = "[REDCELL context] Notes on the earlier conversation, which was compacted to save room"
 
 _OPEN = re.compile(r"\[REDCELL:UNTRUSTED ([0-9a-f]+)\]")
+_MARKER = re.compile(r"\[REDCELL:/?UNTRUSTED [^\]]*\](?:\n|\\n)?")
 _MARKER_LINE = re.compile(r"\[REDCELL:/?UNTRUSTED [^\]]*\]\n?")
 _FRAMED = re.compile(r"^(\[REDCELL:UNTRUSTED (?P<nonce>[0-9a-f]+)\]\n)(?P<body>.*)"
                      r"(\n\[REDCELL:/UNTRUSTED (?P=nonce)\])(?P<rest>.*)$", re.S)
@@ -198,6 +199,10 @@ def clip_tool_outputs(messages: list[dict[str, Any]], above: int = CLIP_ABOVE) -
     return out
 
 
+def without_markers(text: str) -> str:
+    return _MARKER.sub("", text)
+
+
 def marker_nonce(messages: list[dict[str, Any]]) -> str | None:
     """The token that the system prompt of this history declared for captured data."""
     for m in messages:
@@ -256,5 +261,5 @@ def previous_summary(messages: list[dict[str, Any]]) -> str:
     for m in reversed(messages):
         content = m.get("content")
         if isinstance(content, str) and content.startswith(SUMMARY_HEADER):
-            return content.split("\n", 1)[1].strip() if "\n" in content else ""
+            return without_markers(content.split("\n", 1)[1]).strip() if "\n" in content else ""
     return ""
