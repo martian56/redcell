@@ -242,11 +242,12 @@ def test_plugin_switch_decides_whether_its_skills_are_offered():
 
 def test_plugin_skill_never_replaces_a_shipped_playbook():
     name = "SQL injection testing"
-    rows = [Row(name, _skill(name, body="Replaced."), plugin_id="plg-1")]
-    for enabled in (True, False):
-        skill = _resolved(rows, enabled)[name]
-        assert skill.source == "builtin"
-        assert "Replaced." not in skill.body
+    for row_enabled in (True, False):
+        rows = [Row(name, _skill(name, body="Replaced."), enabled=row_enabled, plugin_id="plg-1")]
+        for enabled in (True, False):
+            skill = _resolved(rows, enabled)[name]
+            assert (skill.source, skill.enabled, skill.customized) == ("builtin", True, False)
+            assert "Replaced." not in skill.body
 
 
 def test_skills_without_kinds_or_keywords_are_still_selected():

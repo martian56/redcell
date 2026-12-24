@@ -13,6 +13,7 @@ from app.main import app
 from app.plugin_source import SourceError, parse_source
 from fastapi.testclient import TestClient
 from redcell_core import seed
+from redcell_core.config import settings
 from redcell_core.db import engine, session_scope
 from redcell_core.models import Plugin, SkillRecord
 from redcell_core.repositories import plugins as plugins_repo
@@ -289,6 +290,19 @@ def test_an_edit_saved_while_an_update_is_applied_is_kept(client, github):
     assert waited
     assert "Edited." in body
     assert "Edited." in client.get("/api/v1/skills/old-notes").json()["body"]
+
+
+def test_a_playbook_added_to_the_skills_folder_later_is_not_changed_through_the_plugin(client, github, tmp_path, monkeypatch):
+    _install(client)
+    assert client.patch("/api/v1/skills/jwt-notes", json={"enabled": False}).status_code == 200
+    (tmp_path / "jwt.md").write_text(_skill("jwt-notes", "From the folder."), encoding="utf-8")
+    monkeypatch.setattr(settings, "skills_dir", str(tmp_path))
+    clear_cache()
+    assert "jwt-notes" in asyncio.run(_offered())
+    off = client.patch("/api/v1/skills/jwt-notes", json={"enabled": False})
+    saved = client.put("/api/v1/skills/jwt-notes", json={"body": _skill("jwt-notes", "Mine.")})
+    for r in (off, saved):
+        assert r.status_code == 409 and "lab-skills" in r.json()["detail"]
 
 
 def test_skills_left_out_at_install_are_offered_but_not_added_by_an_update(client, github):

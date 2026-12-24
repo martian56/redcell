@@ -93,7 +93,9 @@ def resolve_skills(
         plugin = (plugins or {}).get(plugin_id) if plugin_id else None
         if plugin_id and plugin is None:
             continue
-        if row.body and not (plugin and key in by_key):
+        if plugin and key in by_key:
+            continue
+        if row.body:
             try:
                 skill = parse_skill_text(normalize_text(row.body), default_name=row.name)
             except SkillError as exc:
