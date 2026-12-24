@@ -84,7 +84,7 @@ filesystem. The API lives under `/api/v1/skills` and needs a signed-in user:
 - `PUT /skills/{name}` saves a custom playbook from a `body` holding the full Markdown,
   frontmatter included. A custom playbook with the name of a built-in or directory
   playbook replaces it. The body must parse, its `name` must match the one in the path
-  (or be left out), `kinds` must be real session kinds, and it is capped at 64 KB. Names
+  (or be left out), `kinds` must be real session kinds, and it is capped at 1 MB. Names
   are 1 to 80 characters of letters, digits, spaces and `. _ - + ( )`.
 - `PATCH /skills/{name}` with `{"enabled": false}` turns any playbook off, built-ins
   included. A disabled playbook is never picked automatically, is left out of
@@ -118,6 +118,50 @@ of the name counts 1 (2 when it is the only one), and a pair of distinctive word
 appears in both the description and the objective adds 2. Adding `keywords` gives better
 matches.
 
+### Supported formats
+
+REDCELL also reads plugins made for other tools. The preview names the format it recognised.
+When a repository has several manifests, `.redcell-plugin` wins, then a plain root
+`plugin.json`, then the rest in the order of this table.
+
+| Format | Recognised by | Imported | Skipped |
+|---|---|---|---|
+| REDCELL plugin | `.redcell-plugin/plugin.json`, or a root `plugin.json` | `skills/` | everything else |
+| Claude Code plugin | `.claude-plugin/plugin.json` | `skills/`, `commands/*.md`, and the paths the manifest adds for them | hooks, MCP and LSP servers, agents, output styles, workflows, themes, monitors, `bin/` |
+| Cursor plugin | `.cursor-plugin/plugin.json` | `skills/`, `commands/`, `rules/`, or the paths the manifest names instead | hooks, MCP servers, agents |
+| Codex plugin | `.codex-plugin/plugin.json` | `skills/`, or the path the manifest names | hooks, MCP servers, apps |
+| Antigravity plugin | `.antigravity-plugin/plugin.json` | `skills/`, `rules/*.md` | hooks, MCP servers, agents, sidecars |
+| Agent Plugins package | a root `plugin.json` with an `agent-plugins.org` schema | `skills/` | hooks, MCP servers, client folders |
+| Gemini CLI extension | `gemini-extension.json` | `skills/`, `commands/*.toml`, the context file (`GEMINI.md` or `contextFileName`) | hooks, MCP servers, agents, policies, themes |
+| Cursor rules | `.mdc` files in a `rules` folder such as `.cursor/rules`, with no manifest and no `SKILL.md` | the `.mdc` files | everything else |
+| Any other repository | `SKILL.md` files, no manifest | every `SKILL.md` | everything else |
+
+Name, version, description, author, licence and homepage come from the manifest.
+
+Commands, rules and context files are rewritten as playbooks with a `name`, a `description`
+and their text. The name is the one in the file, or else its path, so `commands/net/sweep.md`
+becomes `net-sweep`. Without a description the first line of text is used. All other
+frontmatter is dropped, including allowed tools, models, hooks and file patterns, so a rule
+that applied to certain files is picked like any other playbook. Placeholders such as
+`$ARGUMENTS` stay in the text as they are. A command that runs shell commands or loads files
+while it opens is listed with the reason but cannot be imported.
+
+Hooks, scripts, MCP server definitions, binaries and agent definitions are never imported or
+run. The preview counts the files left out by kind. Definitions written inside a manifest are
+ignored.
+
+### Repositories that list several plugins
+
+A repository can list plugins in `.claude-plugin/marketplace.json`,
+`.cursor-plugin/marketplace.json` or `.agents/plugins/marketplace.json`. If it lists more than
+one, the preview asks which one to import. Each one installs, updates and is removed on its
+own. If a repository has several of these files their lists are joined, and the first use of a
+name counts. A repository with a `.redcell-plugin` manifest is always read as that one plugin.
+
+A listed plugin that is kept in another GitHub repository is shown as a link. REDCELL fetches
+it only when you follow the link. Plugins kept anywhere else (npm, other git hosts, archives,
+commands) are named but cannot be previewed.
+
 ### Importing
 
 Open Playbooks, then the Plugins tab, and choose Add plugin. Enter a public GitHub
@@ -128,22 +172,28 @@ saved until you install.
 - An imported skill is text the agent follows as instructions, so read it first.
 - A plugin you add starts off. Its skills are stored but not offered to the agent until you
   turn the plugin on. Single skills can be turned off with their own switch.
-- A skill is skipped, with the reason, when it cannot be read, is larger than 64 KB, or has
+- A skill is skipped, with the reason, when it cannot be read, is larger than 1 MB, or has
   the name or slash command of a playbook you already have. Nothing is overwritten.
-- Only `SKILL.md` files are imported. The preview counts the other files next to each one,
-  such as references and scripts.
+- The preview counts the other files next to each skill, such as references and scripts. They
+  are not imported.
 - An executor gets at most 8000 characters of playbook text, shared equally between its
-  playbooks, so the rest of a very long skill does not reach it. Up to two are picked
-  automatically. Playbooks you attach yourself come on top of those, and each one makes
-  every share smaller. Put what matters most at the top.
+  playbooks. Up to two are picked automatically. Playbooks you attach yourself come on top of
+  those, and each one makes every share smaller. Put what matters most at the top. See
+  [Long playbooks](#long-playbooks) for what happens to the rest.
 - An archive can be up to 25 MB, 200 MB unpacked, with at most 10,000 files and 1000 skills.
+
+REDCELL reads the list of branches and tags from github.com over git and downloads from
+codeload.github.com. It uses `api.github.com`, which allows 60 requests an hour without a
+token, only for a shortened commit hash or when the git lookup fails. A looked up commit is
+kept for two minutes. Set `REDCELL_GITHUB_TOKEN` to raise the API limit. The token needs no
+permissions and is sent only to `api.github.com`.
 
 ### Default plugin
 
 On its first start REDCELL installs the
 [martian56/redcell-skills](https://github.com/martian56/redcell-skills) plugin in the
 background, already turned on. This also happens on the first start after an upgrade from a
-version without it. It needs internet access to github.com (`api.github.com` and
+version without it. It needs internet access to github.com (and to
 `codeload.github.com`). If the download fails, REDCELL logs a warning, carries on without the
 plugin and tries again on the next start. Once it has been installed it is never installed
 again, so if you remove it, it stays removed. If you already have a plugin with the same
@@ -173,8 +223,10 @@ Removing a plugin removes its skills, including edited ones, and nothing else.
 
 Under `/api/v1/plugins`, for a signed-in user:
 
-- `POST /plugins/preview`: form field `source`, or a `file` with the zip.
-- `POST /plugins/install`: the same, plus the `commit` from the preview and `skills`, a JSON
+- `POST /plugins/preview`: form field `source`, or a `file` with the zip. When the answer has
+  `entries` and an empty `entry`, send it again with `plugin` set to one of their names, or to a
+  folder in the repository such as `./plugins/web`.
+- `POST /plugins/install`: the same fields, plus the `commit` from the preview and `skills`, a JSON
   list of names. Returns the plugin, what was installed and what was skipped.
 - `GET /plugins`, `GET /plugins/{id}`, `DELETE /plugins/{id}`.
 - `PATCH /plugins/{id}` with `{"enabled": true}` or `false`.
@@ -201,6 +253,15 @@ When playbooks load, the engine emits an executor event naming them, so they app
 in the activity feed. The orchestrator discovers what is available with the
 `list_skills` tool, which returns the skill index (name, description, kinds) filtered
 to the session kind.
+
+### Long playbooks
+
+A playbook that fits its share of the 8000 characters is given in full. A longer one is given
+as its opening part, followed by a numbered list of its section headings, within the same
+share. The executor then also gets a `read_playbook` tool, which returns one section by
+heading or number, or the text from an offset, at most 6000 characters at a time. It reads the
+stored text of the playbooks attached to that executor and nothing else. Clear Markdown
+headings make a long playbook easier to use.
 
 ## Attaching playbooks from the chat
 
