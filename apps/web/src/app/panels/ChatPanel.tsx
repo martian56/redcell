@@ -478,7 +478,7 @@ export function ChatPanel() {
   const compactionNotes = useCompactionNotes(sessionId, chatRunId);
   const { data: context } = useRunContext(chatRunId);
   const compactable = hasContext(context?.agent);
-  const { mutate: compact, isPending: compacting } = useCompactContext(chatRunId);
+  const { mutate: compact, mutateAsync: compactAsync, isPending: compacting } = useCompactContext(chatRunId);
   const runReveal = useUI((s) => s.runReveal);
   const questionFocus = useUI((s) => s.questionFocus);
   const questionHandled = useUI((s) => s.questionHandled);
@@ -498,8 +498,11 @@ export function ChatPanel() {
   const planning = session?.status === 'planning' && run?.kind === 'planning';
   const draftKey = sessionId ?? runId ?? '';
   const [text, setText] = useState(() => readDraft(draftKey));
+  const [caret, setCaret] = useState(0);
   const draftKeyRef = useRef(draftKey);
+  const typed = useRef(text);
   useEffect(() => {
+    typed.current = text;
     if (draftKeyRef.current !== draftKey) {
       draftKeyRef.current = draftKey;
       setText(readDraft(draftKey));
@@ -507,7 +510,16 @@ export function ChatPanel() {
     }
     useChatDrafts.getState().setDraft(draftKey, text);
   }, [draftKey, text]);
-  const [caret, setCaret] = useState(0);
+  useEffect(
+    () =>
+      useChatDrafts.subscribe(({ drafts }) => {
+        const saved = drafts[draftKey] ?? '';
+        if (!saved.trim() || typed.current.trim()) return;
+        setText(saved);
+        setCaret(saved.length);
+      }),
+    [draftKey],
+  );
   const [playbooks, setPlaybooks] = useState<string[]>([]);
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
@@ -865,16 +877,8 @@ export function ChatPanel() {
       setText('');
       setCaret(0);
       const askedFrom = draftKey;
-      compact(command.focus.slice(0, MAX_FOCUS) || undefined, {
-        onError: () => {
-          if (draftKeyRef.current !== askedFrom) {
-            if (!readDraft(askedFrom).trim()) useChatDrafts.getState().setDraft(askedFrom, text);
-            return;
-          }
-          if (draft.current.text.trim()) return;
-          setText(text);
-          setCaret(text.length);
-        },
+      compactAsync(command.focus.slice(0, MAX_FOCUS) || undefined).catch(() => {
+        if (!readDraft(askedFrom).trim()) useChatDrafts.getState().setDraft(askedFrom, text);
       });
       return;
     }

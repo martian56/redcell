@@ -3,6 +3,7 @@ import { act, configure, fireEvent, render, screen, waitFor, within } from '@tes
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { createMockClient, type Agent, type ApiClient, type ChatMessage, type Run } from '@redcell/api-client';
+import { readDraft, useChatDrafts } from '@/store/chatDrafts';
 import { useUI } from '@/store/ui';
 import { useToasts } from '@/components/ui/toast';
 
@@ -49,6 +50,7 @@ beforeEach(() => {
   search = '';
   Element.prototype.scrollTo = () => undefined;
   useToasts.setState({ toasts: [] });
+  useChatDrafts.setState({ drafts: {} });
   useUI.setState({ activeRunId: RUN, activeSessionId: 'ses-acme', selection: null });
 });
 
@@ -349,5 +351,41 @@ describe('a compaction refused after moving to another session', () => {
     expect(box()).toHaveValue('');
     act(() => useUI.setState({ activeSessionId: 'ses-acme' }));
     await waitFor(() => expect(box()).toHaveValue('/compact keep the admin notes'));
+  });
+});
+
+describe('a compaction refused after the chat was closed', () => {
+  async function ask() {
+    let fail: (e: Error) => void = () => undefined;
+    vi.spyOn(h.client.runs, 'compact').mockImplementation(() => new Promise((_, reject) => (fail = reject)));
+    const view = show(<ChatPanel />);
+    await meter();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(box, { target: { value: '/compact keep the admin notes' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(h.client.runs.compact).toHaveBeenCalled());
+    view.unmount();
+    return () => act(async () => fail(new Error('503')));
+  }
+
+  it('keeps the text for the session that asked', async () => {
+    const refuse = await ask();
+    await refuse();
+    expect(readDraft('ses-acme')).toBe('/compact keep the admin notes');
+  });
+
+  it('keeps newer text', async () => {
+    const refuse = await ask();
+    useChatDrafts.getState().setDraft('ses-acme', 'something else');
+    await refuse();
+    expect(readDraft('ses-acme')).toBe('something else');
+  });
+
+  it('shows the text when the chat was opened again before the answer', async () => {
+    const refuse = await ask();
+    show(<ChatPanel />);
+    await meter();
+    await refuse();
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('/compact keep the admin notes'));
   });
 });
