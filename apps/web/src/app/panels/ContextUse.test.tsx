@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { createMockClient, type Agent, type ApiClient, type Run } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
 import { useToasts } from '@/components/ui/toast';
@@ -209,5 +209,29 @@ describe('the total of a run', () => {
     render(<SpendLine root={part(1400)} executors={[]} run={{ tokens, costUsd: 0 } as Run} />);
     const totals = screen.getByLabelText('Tokens and cost of this run');
     expect(within(totals).getByText('Run').nextElementSibling).toHaveTextContent(shown);
+  });
+});
+
+describe('the watched agent in the URL', () => {
+  function Go({ to }: { to: string }) {
+    const navigate = useNavigate();
+    return <button onClick={() => navigate(to)}>go</button>;
+  }
+  const settle = (run: string) => act(() => useUI.setState({ activeRunId: run }));
+
+  it('stays when the address of another run brings it along', async () => {
+    show(<Go to="/?run=B&agent=agentB" />, '/?run=A&agent=agentA');
+    settle('A');
+    fireEvent.click(screen.getByRole('button', { name: 'go' }));
+    settle('B');
+    expect(param('agent')).toBe('agentB');
+  });
+
+  it('goes when it was left over from the previous run', () => {
+    show(<Go to="/?run=B&agent=agentA" />, '/?run=A&agent=agentA');
+    settle('A');
+    fireEvent.click(screen.getByRole('button', { name: 'go' }));
+    settle('B');
+    expect(param('agent')).toBeNull();
   });
 });

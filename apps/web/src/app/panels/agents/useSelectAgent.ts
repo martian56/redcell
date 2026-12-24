@@ -4,6 +4,7 @@ import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { writeUrlParams } from '@/lib/urlState';
+import { RUN_PARAM } from '../../useConsoleRun';
 
 export const AGENT_PARAM = 'agent';
 
@@ -34,6 +35,7 @@ export function useWatchedAgentParam(ready: boolean) {
   const runId = useUI((s) => s.activeRunId);
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const watched = new URLSearchParams(location.search).get(AGENT_PARAM);
+  const urlRun = new URLSearchParams(location.search).get(RUN_PARAM);
   const latest = useRef({ location, navigate });
   latest.current = { location, navigate };
 
@@ -47,6 +49,11 @@ export function useWatchedAgentParam(ready: boolean) {
     revealPanel('context');
   }, [ready, watched, select, revealPanel]);
 
+  const cameWith = useRef<{ agent: string | null; run: string | null }>({ agent: null, run: null });
+  useEffect(() => {
+    if (cameWith.current.agent !== watched) cameWith.current = { agent: watched, run: urlRun };
+  }, [watched, urlRun]);
+
   const before = useRef(selection);
   useEffect(() => {
     if (before.current !== selection && selection?.type !== 'agent') clear();
@@ -55,7 +62,7 @@ export function useWatchedAgentParam(ready: boolean) {
 
   const lastRun = useRef(runId);
   useEffect(() => {
-    if (lastRun.current && runId && lastRun.current !== runId) clear();
+    if (lastRun.current && runId && lastRun.current !== runId && cameWith.current.run !== runId) clear();
     lastRun.current = runId;
   }, [runId, clear]);
 }
