@@ -255,6 +255,13 @@ export function KnowledgePage() {
 
   const selectedNow = useRef(selected);
   selectedNow.current = selected;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const selectedRow = useRef<HTMLTableRowElement>(null);
   const shown = tab === 'knowledge' && knowList.some((k) => k.id === selected);
   useEffect(() => {
@@ -285,7 +292,7 @@ export function KnowledgePage() {
   const handleDelete = async (id: string) => {
     try {
       await deleteKnowledge.mutateAsync(id);
-      if (id === selectedNow.current) setSelected('');
+      if (mounted.current && id === selectedNow.current) setSelected('');
       toast('Knowledge entry deleted', 'success');
     } catch {
       toast('Failed to delete entry', 'error');

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
 import { useToasts } from '@/components/ui/toast';
 
@@ -125,6 +125,34 @@ describe('KnowledgePage origins', () => {
     fireEvent.click(within(screen.getByText(/^Ask for a test account/).closest('tr')!).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
     expect(remove).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not pull the operator back when a delete finishes after they left the page', async () => {
+    let finish: () => void = () => undefined;
+    vi.spyOn(h.client.memory, 'deleteKnowledge').mockReturnValueOnce(new Promise<void>((r) => (finish = r)));
+    const Path = () => <div data-testid="path">{useLocation().pathname}</div>;
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/knowledge?tab=knowledge&entry=ke-4']}>
+          <Link to="/sessions">Leave</Link>
+          <Routes>
+            <Route path="/knowledge" element={<KnowledgePage />} />
+            <Route path="/sessions" element={<p>Sessions</p>} />
+          </Routes>
+          <Path />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(h.client.memory.deleteKnowledge).toHaveBeenCalled());
+    fireEvent.click(screen.getByText('Leave'));
+    expect(screen.getByTestId('path')).toHaveTextContent('/sessions');
+    await act(async () => {
+      finish();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(screen.getByTestId('path')).toHaveTextContent('/sessions');
   });
 
   it('says so when the linked entry was deleted', async () => {
