@@ -105,6 +105,10 @@ def merge_playbook_names(current: list[str], extra: list[str]) -> list[str]:
     return out
 
 
+def _shorten(text: str, limit: int = 300) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + "..."
+
+
 def operator_playbooks_note(names: list[str]) -> str:
     noun = "playbook" if len(names) == 1 else "playbooks"
     return (f"[Operator attached the {noun}: {', '.join(names)}. They load automatically into the "
@@ -163,7 +167,7 @@ class ExecutorMixin:
         """Skill index filtered to this session's kind, for the orchestrator to choose from."""
         kind = self.kind
         rows = [
-            {"name": row["name"], "description": row["description"], "kinds": row["kinds"]}
+            {"name": row["name"], "description": _shorten(row["description"]), "kinds": row["kinds"]}
             for row in skill_index(self._run_playbooks())
             if not row["kinds"] or kind in row["kinds"]
         ]
