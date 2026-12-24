@@ -21,7 +21,6 @@ MAX_VALUES = 16000
 PROVIDER_TIMEOUT = 30.0
 KEYLESS = frozenset({"ollama"})
 WARN_EVERY = 600.0
-PROBLEM = "redcell:embed:problem"
 
 _log = get_logger("engine.embeddings")
 _warned: dict[str, float] = {}
@@ -44,6 +43,11 @@ class EmbeddingTarget:
     @property
     def ready(self) -> bool:
         return not self.reason
+
+
+def problem_key(target: EmbeddingTarget) -> str:
+    """Where the last failure of a model is kept, apart from those of other models."""
+    return f"redcell:embed:problem:{target.label}"
 
 
 def local_target() -> EmbeddingTarget:
@@ -125,7 +129,7 @@ async def embed_texts(texts: Sequence[str], target: EmbeddingTarget | None = Non
     except Exception as exc:
         _warn(target, type(exc).__name__)
         return None
-    await cache.drop(PROBLEM)
+    await cache.drop(problem_key(target))
     return [Embedding(v, target.label) for v in vectors]
 
 

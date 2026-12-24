@@ -21,7 +21,7 @@ async def clean(monkeypatch):
     monkeypatch.setattr(cache, "_r", client)
 
     async def wipe():
-        await client.delete(reindex.LOCK, reindex.PROBLEM)
+        await client.delete(reindex.LOCK, *map(embeddings.problem_key, (OTHER, embeddings.local_target())))
         async with session_scope() as s:
             await s.execute(delete(KnowledgeEntry))
             await s.execute(delete(EngagementMemory))
@@ -186,6 +186,14 @@ async def test_a_later_success_clears_the_reported_failure(monkeypatch):
     assert await reindex.problem(target)
     assert await embeddings.embed_texts(["a"], target)
     assert await reindex.problem(target) == ""
+
+
+async def test_a_success_of_one_model_keeps_the_failure_of_another(monkeypatch):
+    monkeypatch.setattr(local_embedder, "embedder", local_embedder.LocalEmbedder(
+        lambda: lambda texts: [[1.0] for _ in texts], idle_seconds=0))
+    await reindex._report(OTHER)
+    assert await embeddings.embed_texts(["a"], embeddings.local_target())
+    assert await reindex.problem(OTHER) == "the provider did not answer"
 
 
 async def test_text_changed_while_it_was_embedded_waits_for_the_next_round(model):

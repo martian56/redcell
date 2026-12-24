@@ -18,7 +18,7 @@ from .config import settings
 from .db import session_scope
 from .embedding_scores import LOCAL, Embedding
 from .engine import embeddings
-from .engine.embeddings import PROBLEM, EmbeddingTarget
+from .engine.embeddings import EmbeddingTarget, problem_key
 from .local_embedder import embedder
 from .logs import get_logger
 from .repositories import memory as memory_repo
@@ -58,7 +58,7 @@ async def _embed(texts: list[str], target: EmbeddingTarget) -> tuple[list[Embedd
 
 async def _report(target: EmbeddingTarget) -> None:
     reason = target.reason or (embedder.problem if target.provider == LOCAL else None)
-    await cache.set_json(PROBLEM, {"model": target.label, "reason": reason or "the provider did not answer"},
+    await cache.set_json(problem_key(target), {"reason": reason or "the provider did not answer"},
                          ttl=PROBLEM_SECONDS)
 
 
@@ -71,7 +71,7 @@ async def _index(client: redis.Redis, token: str) -> int:
         async with session_scope() as s:
             rows = await memory_repo.next_unindexed(s, target.label, position, BATCH)
         if not rows:
-            await cache.drop(PROBLEM)
+            await cache.drop(problem_key(target))
             return done
         started = time.monotonic()
         vectors, answers = await _embed([r.text for r in rows], target)
@@ -125,5 +125,5 @@ async def problem(target: EmbeddingTarget) -> str:
         return target.reason
     if target.provider == LOCAL and embedder.blocked_by:
         return embedder.blocked_by
-    seen = await cache.get_json(PROBLEM)
-    return str(seen.get("reason") or "") if seen and seen.get("model") == target.label else ""
+    seen = await cache.get_json(problem_key(target))
+    return str(seen.get("reason") or "") if seen else ""
