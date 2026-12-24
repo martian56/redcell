@@ -495,7 +495,7 @@ export function ChatPanel() {
 
   useEffect(() => {
     if (stick.current) toBottom(true);
-  }, [messages.length, pending, toBottom]);
+  }, [messages.length, knowledgeUses.length, pending, toBottom]);
 
   const placedFor = useRef<string | null>(null);
   const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;

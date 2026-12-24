@@ -930,6 +930,36 @@ describe('knowledge used by a run', () => {
     }
   });
 
+  it('follows the bottom when a line arrives, unless the operator scrolled up', async () => {
+    let push: (e: EventMsg) => void = () => undefined;
+    h.api.events.subscribe.mockImplementation(((_run: string, cb: (e: EventMsg) => void) => {
+      push = cb;
+      return () => undefined;
+    }) as never);
+    const scrollTo = vi.fn();
+    const original = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = scrollTo as unknown as typeof Element.prototype.scrollTo;
+    try {
+      renderPanel();
+      const scroller = (await screen.findByText('Retest which finding?')).closest('.overflow-auto')!;
+      await waitFor(() => expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'auto' })));
+      scrollTo.mockClear();
+      act(() => push(used('k-9', 'run-2', '2026-12-02T10:02:00Z', entry('ke-1'))));
+      await screen.findByRole('button', { name: 'Used 1 knowledge entry' });
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }));
+
+      Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 5000 });
+      fireEvent.scroll(scroller);
+      scrollTo.mockClear();
+      act(() => push(used('k-10', 'run-2', '2026-12-02T10:03:00Z', entry('ke-2'))));
+      await screen.findByRole('button', { name: 'Used 2 knowledge entries' });
+      expect(scrollTo).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollTo = original;
+      h.api.events.subscribe.mockImplementation(() => () => undefined);
+    }
+  });
+
   it('keeps each line inside its own run and moves the divider above an opening line', () => {
     const use = (id: string, runId: string, ts: string) => ({ id, runId, ts, objective: '', entries: [entry(id)] });
     const rows = withKnowledge(threadRows(h.thread, h.runs), [
