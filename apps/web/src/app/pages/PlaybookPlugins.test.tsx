@@ -193,6 +193,23 @@ describe('plugins on the playbooks page', () => {
     );
   });
 
+  it('names the playbooks an update kept because they were edited meanwhile', async () => {
+    renderAt('/playbooks?tab=plugins&update=plg-1');
+    const apply = await screen.findByRole('button', { name: 'Apply' });
+    const current = await h.api.plugins.update();
+    h.api.plugins.update.mockResolvedValueOnce({
+      ...current, applied: true,
+      kept: [...current.kept, { name: 'jwt-notes', reason: 'you edited this skill, so your version stays' }],
+    });
+    fireEvent.click(apply);
+    await waitFor(() =>
+      expect(h.toast).toHaveBeenCalledWith(
+        'Plugin updated. Kept jwt-notes: you edited this skill, so your version stays.',
+        'warning',
+      ),
+    );
+  });
+
   it('forgets the choices made for another repository when going back in the browser', async () => {
     const first = await h.api.plugins.preview();
     const path = first.skills.find((s) => s.name === 'broken')!.path;
