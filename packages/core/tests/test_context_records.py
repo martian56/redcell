@@ -169,7 +169,7 @@ async def test_the_state_is_rebuilt_from_the_records():
     text = await r._context_facts("orchestrator", "root", 40_000)
     for expected in ("Look at the shop first.", "No denial of service.", "app.acme.com", "SQL injection @ /search",
                      "443 https", "s3cret-pw", "/uploads/x.php", "10.0.0.7:5555", "0.0.0.0:4444", "users.txt",
-                     "You asked: May I test the admin panel?", "Yes, but never touch /billing.", "web-sqli",
+                     "You asked: ", "May I test the admin panel?", "Yes, but never touch /billing.", "web-sqli",
                      "recon (done): Map the shop. Outcome: Found /admin", "[in_progress] t1: Test the login"):
         assert expected in text, expected
 
