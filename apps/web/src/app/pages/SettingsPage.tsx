@@ -23,6 +23,7 @@ import { useUI } from '@/store/ui';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { EmbeddingModel } from './EmbeddingModel';
 import { HelperModels } from './HelperModels';
+import { ContextLimits } from './ContextLimits';
 import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { modelMetaText } from '@/lib/modelMeta';
@@ -330,6 +331,7 @@ export function SettingsPage() {
                     label="Learn from runs"
                   />
                 </div>
+                <ContextLimits value={draft.execution} onChange={setExec} />
                 <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
                   Save
                 </button>
