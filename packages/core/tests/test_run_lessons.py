@@ -132,6 +132,17 @@ def test_a_huge_value_does_not_hold_up_the_guard(filler):
     subprocess.run([sys.executable, "-c", code], check=True, timeout=60)
 
 
+@pytest.mark.parametrize("captured, text, private", [
+    (["api_key\n" + "filler " * 60], 'config api_key="meadowlarkvalue" was set', "meadowlarkvalue"),
+    (["alpha bravo charlie\nbravo charlie delta\n" + "filler " * 60], "saw alpha bravo charlie delta here", "delta"),
+    (["shop.acme.test serves tulips\n" + "filler " * 60], "saw shop.acme.test serves tulips here", "tulips"),
+])
+def test_values_that_overlap_are_all_masked(captured, text, private):
+    masked = LeakGuard(hosts=["shop.acme.test"], captured=captured).mask(text)
+    assert private not in masked and masked.count("[hidden]") == 1
+    assert masked.startswith(text.split()[0]) and masked.endswith(text.split()[-1])
+
+
 def test_lines_of_a_long_captured_file_are_masked():
     line = "Internal project codename is Meadowlark"
     captured = "\n".join([line, "tulips", *(f"Filler sentence number {i} of the file." for i in range(12))])

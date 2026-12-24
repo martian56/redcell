@@ -197,6 +197,16 @@ def _host_labels(host: str) -> list[str]:
     return [owner[-1], *machines]
 
 
+def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
+    """The text with the spans hidden. Spans that touch or overlap become one."""
+    out, shown = [], 0
+    for start, end in sorted(spans):
+        if start > shown or not out:
+            out += [text[shown:start], "[hidden]"]
+        shown = max(shown, end)
+    return "".join([*out, text[shown:]])
+
+
 class LeakGuard:
     """Knows what identifies one engagement, so none of it reaches the shared knowledge base."""
 
@@ -274,10 +284,11 @@ class LeakGuard:
 
     def mask(self, text: str) -> str:
         text = _plain(text)
-        for pattern in (self._dumped_in(text), self._pattern, *_SECRETS):
+        spans = [m.span() for pattern in _SECRETS for m in pattern.finditer(text)]
+        for pattern in (self._dumped_in(text), self._pattern):
             if pattern is not None:
-                text = pattern.sub("[hidden]", text)
-        return text
+                spans += [m.span(1) for m in re.finditer(rf"(?=({pattern.pattern}))", text, re.I)]
+        return _hide(text, spans)
 
 
 def reads_as_instruction(text: str) -> bool:
