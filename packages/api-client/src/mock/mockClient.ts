@@ -7,6 +7,8 @@ import type {
   ChatAttachment,
   ChatCard,
   ChatMessage,
+  EmbeddingOption,
+  EmbeddingStatus,
   HelperStatus,
   HelperTask,
   EventMsg,
@@ -158,6 +160,16 @@ const HELPER_NOUNS: Record<HelperTask, string> = {
   speak: 'read text aloud',
   draw: 'draw images',
 };
+
+const LOCAL_EMBEDDING: EmbeddingOption = {
+  provider: 'local', providerLabel: 'Runs on this server', model: 'sentence-transformers/all-MiniLM-L6-v2',
+  priceNote: 'free', dimension: 384,
+};
+const EMBEDDING_MODELS: EmbeddingOption[] = [
+  { provider: 'openai', providerLabel: 'OpenAI', model: 'text-embedding-3-small', priceNote: '$0.02 per million tokens', context: 8191, dimension: 1536 },
+  { provider: 'openai', providerLabel: 'OpenAI', model: 'text-embedding-3-large', priceNote: '$0.13 per million tokens', context: 8191, dimension: 3072 },
+  { provider: 'google', providerLabel: 'Google Gemini', model: 'gemini-embedding-001', priceNote: '$0.15 per million tokens', context: 2048, dimension: 3072 },
+];
 
 const HELPER_MODELS: Record<HelperTask, { provider: string; model: string }[]> = {
   see_image: [
@@ -522,6 +534,18 @@ export function createMockClient(): ApiClient {
         enableWith,
       };
     });
+  };
+  const embeddingStatus = (): EmbeddingStatus => {
+    const configured = settings.llm.embedding ?? { mode: 'automatic' as const };
+    const chosen = configured.mode === 'provider'
+      ? EMBEDDING_MODELS.find((m) => m.provider === configured.provider && m.model === configured.model)
+      : undefined;
+    const available = !chosen || mockKeys.includes(chosen.provider);
+    return {
+      configured, effective: chosen ?? LOCAL_EMBEDDING, local: LOCAL_EMBEDDING, available,
+      reason: available ? '' : `${chosen?.model} has no API key`,
+      options: EMBEDDING_MODELS.filter((m) => mockKeys.includes(m.provider)),
+    };
   };
   let mockNgrok = false;
   const knowledge = mockKnowledge();
@@ -1270,6 +1294,10 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(helperStatus(main));
       },
+      async embeddings() {
+        await delay();
+        return structuredClone(embeddingStatus());
+      },
       async ngrokStatus() {
         await delay();
         return { configured: mockNgrok };
@@ -1835,6 +1863,12 @@ export function createMockClient(): ApiClient {
     memory: {
       engagements: async () => { await delay(); return []; },
       ...createKnowledgeMock(knowledge, delay),
+      index: async () => {
+        await delay();
+        const { effective, available, reason } = embeddingStatus();
+        const total = knowledge.length;
+        return { model: effective.model, total, indexed: available ? total : 0, running: false, available, reason };
+      },
       search: async () => { await delay(); return []; },
     },
     skills: createSkillsMock(mockPlugins, mockSkillRows),

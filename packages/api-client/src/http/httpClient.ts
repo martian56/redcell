@@ -199,6 +199,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       availableModels: () => req('/models/available'),
       modelCatalog: () => req('/models/catalog'),
       helpers: (main) => req(`/capabilities/helpers${qs(main)}`),
+      embeddings: () => req('/capabilities/embeddings'),
       ngrokStatus: () => req('/integrations/ngrok'),
       setNgrokToken: (token) => req('/integrations/ngrok', json({ token })),
       clearNgrokToken: () => req('/integrations/ngrok', { method: 'DELETE' }),
@@ -342,6 +343,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
       deleteKnowledge: (id) => req(`/memory/knowledge/${id}`, { method: 'DELETE' }),
+      index: () => req('/memory/index'),
       search: (input) => req('/memory/search', json(input)),
     },
     skills: {

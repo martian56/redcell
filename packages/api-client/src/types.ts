@@ -401,6 +401,25 @@ export interface HelperStatus {
   options: AvailableModel[];
 }
 
+export interface EmbeddingChoice {
+  mode: 'automatic' | 'local' | 'provider';
+  provider?: string;
+  model?: string;
+}
+
+export interface EmbeddingOption extends AvailableModel {
+  dimension?: number | null;
+}
+
+export interface EmbeddingStatus {
+  configured: EmbeddingChoice;
+  effective: EmbeddingOption;
+  local: EmbeddingOption;
+  available: boolean;
+  reason: string;
+  options: EmbeddingOption[];
+}
+
 export interface ChatSendOptions {
   attachments?: ChatAttachment[];
   priority?: boolean;
@@ -537,6 +556,7 @@ export interface Settings {
     fallbacks?: { provider: string; model: string }[];
     rotation?: 'off' | 'executors';
     helpers?: Partial<Record<HelperTask, HelperModelRef>>;
+    embedding?: EmbeddingChoice;
   };
   execution: {
     backend: ExecutionBackendKind;
@@ -903,6 +923,15 @@ export interface KnowledgeEntry {
   url?: string | null;
   createdAt: ISODate;
   updatedAt: ISODate;
+}
+
+export interface EmbeddingIndex {
+  model: string;
+  total: number;
+  indexed: number;
+  running: boolean;
+  available: boolean;
+  reason: string;
 }
 
 export interface CreateKnowledgeInput {
