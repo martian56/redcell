@@ -74,9 +74,9 @@ from .run.objective import ObjectiveMixin
 from .run.operator_media import OperatorMediaMixin
 from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
-from .run.plan import PlanMixin, plan_context
+from .run.plan import PlanMixin, cut_short_message, cut_short_note, plan_context
 from .run.recording import RecordingMixin
-from .run.support import _parse_args as _parse_args
+from .run.support import bad_call_result, not_run_result, parse_tool_args
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
@@ -186,6 +186,7 @@ class LiveRunner(
         self._objective_stored: dict[str, Any] | None = None
         self._objective_met = False
         self._end_reason: str | None = None
+        self._limit_hit = False
         self._target_ready = False
         self._target_cleaned = False
 
@@ -202,7 +203,7 @@ class LiveRunner(
         return f"[REDCELL:UNTRUSTED {self._nonce}]\n{content}\n[REDCELL:/UNTRUSTED {self._nonce}]"
 
     def _over_budget(self, total_tokens: int) -> bool:
-        return bool(self.budget_tokens) and total_tokens >= self.budget_tokens
+        return runs_repo.over_budget(total_tokens, self.budget_tokens)
 
     async def run(self) -> None:
         outcome: str | None = "failed"
@@ -266,22 +267,29 @@ class LiveRunner(
             self._target_ready = True
             await self._orchestrate()
             await self._objective_closing(self._end_reason)
+            await self._limit_closing()
             await self._cleanup_target()
             await self._close_objective()
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
                 completing = not self._stop_requested and run is not None and run.status != "stopped"
-            outcome = "done" if completing else "idle"
+            cut_short = completing and self._limit_hit
+            outcome = "done" if completing and not cut_short else "idle"
             if completing:
-                await self._advance_phase("Reporting")
+                if not cut_short:
+                    await self._advance_phase("Reporting")
                 async with session_scope() as s:
-                    await runs_repo.set_status(s, self.run_id, "completed")
+                    if cut_short:
+                        await runs_repo.set_cut_short(s, self.run_id, self._limit_note())
+                    else:
+                        await runs_repo.set_status(s, self.run_id, "completed")
                     session = await sessions_repo.get(s, self.session_id)
                     await notifications_repo.notify(
                         s,
                         kind="run_completed",
-                        title="Run completed",
-                        body=f"{session.name} run finished." if session else "A run finished.",
+                        title="Run stopped at the budget limit" if cut_short else "Run completed",
+                        body=(f"{session.name if session else 'A run'}: {self._limit_note()}" if cut_short
+                              else f"{session.name} run finished." if session else "A run finished."),
                         link=f"sessions/{self.session_id}",
                     )
                 try:
@@ -371,6 +379,18 @@ class LiveRunner(
             return f"the token budget ran out ({self.budget_tokens:,} tokens)"
         return "the operator stopped the run"
 
+    def _limit_note(self) -> str:
+        return cut_short_note(self._end_reason or "", self._plan_state())
+
+    async def _limit_closing(self) -> None:
+        if not self._limit_hit or self._stop_requested or self._objective_active():
+            return
+        try:
+            await self._message_operator(cut_short_message(
+                self._limit_note(), self._plan_state(), can_continue=not self._budget_exhausted))
+        except Exception:
+            get_logger("engine.runner").warning("could not post the budget stop to chat for run %s", self.run_id)
+
     async def _book_elapsed(self, started: float) -> None:
         elapsed = int(time.monotonic() - started)
         if elapsed <= 0:
@@ -389,6 +409,7 @@ class LiveRunner(
             session = await sessions_repo.get(s, run.session_id)
             cfg = await settings_repo.get(s)
             self.session_id = session.id
+            run.failure_reason = None
             from .caught import clear as _clear_caught
             _clear_caught(self.session_id)
             self.scope = session.scope or []
@@ -404,7 +425,7 @@ class LiveRunner(
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)
             self._objective_stored = planner.get("objective") if isinstance(planner, dict) else None
-            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe))
+            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe, self.brief))
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
@@ -617,11 +638,13 @@ class LiveRunner(
         await self._gate()
         if await self._stopped():
             self._end_reason = self._stop_reason()
+            self._limit_hit = self._budget_exhausted and not self._objective_met
             return {**state, "done": True}
         if state.get("steps", 0) >= MAX_ORCH_STEPS:
             await self._event("orchestrator", "steer",
                               f"reached the {MAX_ORCH_STEPS}-step budget; concluding the run")
             self._end_reason = f"the orchestrator reached its {MAX_ORCH_STEPS}-step limit"
+            self._limit_hit = True
             return {**state, "done": True}
         directives = await steer.drain_steer(self.run_id)
         self._wake_event().clear()
@@ -693,23 +716,27 @@ class LiveRunner(
         carried: set[str] = set()
         for idx, call in enumerate(msg["tool_calls"]):
             name = call["name"]
-            args = _parse_args(call["arguments"])
+            args, problem = parse_tool_args(call["arguments"])
             if self._objective_met and name not in _AFTER_OBJECTIVE_TOOLS:
                 messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                         "content": json.dumps({"skipped": True, "note": _AFTER_OBJECTIVE_NOTE})}]
                 continue
             dec_id = await self._decision_open(
-                "orchestrator", name, args,
+                "orchestrator", name, call["arguments"] if problem else args,
                 rationale=thought or str(args.get("rationale") or "").strip(),
                 tokens=int(msg.get("usage_tokens") or 0) if idx == 0 else 0,
             )
             token = _current_decision.set(dec_id)
             carry = {"operator_playbooks": attached} if name == "delegate" and attached else {}
             try:
-                result = await self._dispatch(name, args, **carry)
+                result = (not_run_result(name, problem) if problem
+                          else await self._dispatch(name, args, **carry))
             except Exception as exc:
-                await self._decision_close(dec_id, {"error": str(exc)})
-                raise
+                result = bad_call_result(name, exc)
+                if result is None:
+                    await self._decision_close(dec_id, {"error": str(exc)})
+                    raise
+                get_logger("engine.runner").warning("%s failed in run %s", name, self.run_id, exc_info=True)
             finally:
                 _current_decision.reset(token)
             if name == "delegate" and result.get("launched"):
@@ -721,7 +748,7 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
-            if name == "finish" and not result.get("finish_deferred"):
+            if name == "finish" and not result.get("finish_deferred") and not result.get("error"):
                 done = True
                 self._end_reason = None
             if name == "objective_met" and result.get("ok"):
@@ -746,7 +773,9 @@ class LiveRunner(
         if name == "delegate":
             if self._objective_met:
                 return {"skipped": True, "note": _AFTER_OBJECTIVE_NOTE}
-            return self._launch_executor(args.get("agent", "executor"), args.get("objective", ""),
+            if not str(args.get("objective") or "").strip():
+                return {"error": "objective is required: say what the executor should do"}
+            return self._launch_executor(args.get("agent", "executor"), args["objective"],
                                          max_steps=args.get("max_steps"), skills=args.get("skills"),
                                          operator_playbooks=operator_playbooks)
         if name == "list_skills":
@@ -886,7 +915,8 @@ class LiveRunner(
         if msg.get("tool_calls"):
             out["tool_calls"] = [
                 {"id": tc["id"], "type": "function",
-                 "function": {"name": tc["name"], "arguments": tc["arguments"]}}
+                 "function": {"name": tc["name"],
+                              "arguments": tc["arguments"] if parse_tool_args(tc["arguments"])[0] else "{}"}}
                 for tc in msg["tool_calls"]
             ]
         return out

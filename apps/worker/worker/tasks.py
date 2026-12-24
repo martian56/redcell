@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+from collections import Counter
+from dataclasses import dataclass
+
 from redcell_core.bus import bus
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -11,13 +16,34 @@ from redcell_core.repositories import runs as runs_repo
 
 _log = get_logger("worker.tasks")
 
+RETEST_CONCURRENCY = 5
+RETEST_BROKEN = "Some retests could not finish, see the worker log."
+_VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
+_NEGATION = re.compile(r"\b(?:not|no|never|cannot|\w+n['\u2019]t)\b", re.I)
+
+
+def _verdict(reply: str) -> str:
+    text = re.sub(r"[*_`]", "", reply)
+    found = _VERDICT.search(text)
+    if found is None or found["non"] or found["asked"]:
+        return "inconclusive"
+    sentence = re.split(r"[.!?\n]", text[:found.start()])[-1]
+    if _NEGATION.search(sentence):
+        return "inconclusive"
+    return found["verdict"].lower()
+
+
+@dataclass(frozen=True)
+class RetestResult:
+    status: str
+    problem: str = ""
+
 
 async def run_engagement(ctx, run_id: str) -> None:
     async with session_scope() as s:
-        run = await runs_repo.get(s, run_id)
-        if run is None or run.kind == runs_repo.PLANNING:
+        if not await runs_repo.claim(s, run_id):
+            _log.info("run %s is not waiting to start, skipping its job", run_id)
             return
-        await runs_repo.set_status(s, run_id, "running")
     if settings.run_mode == "live":
         from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
         await LiveRunner(bus, run_id).run()
@@ -47,10 +73,26 @@ async def generate_report(ctx, report_id: str) -> None:
     await gen(report_id)
 
 
-async def retest_finding(ctx, finding_id: str) -> None:
-    from redcell_core.engine.llm import LlmClient
+async def _save_retest(finding_id: str, status: str, evidence: str, title: str, body: str,
+                       *, announce: bool, problem: str = "") -> RetestResult | None:
     from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import notifications as notifications_repo
+
+    async with session_scope() as s:
+        finding = await findings_repo.lock(s, finding_id)
+        if finding is None:
+            return None
+        changed = finding.retest_status != status
+        await findings_repo.set_retest(s, finding_id, status, evidence)
+        if announce and changed:
+            await notifications_repo.notify(s, kind="finding", title=title, body=body,
+                                            link=f"sessions/{finding.session_id}")
+    return RetestResult(status, problem)
+
+
+async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
+    from redcell_core.engine.llm import LlmClient
+    from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import provider_credentials as creds_repo
     from redcell_core.repositories import sessions as sessions_repo
     from redcell_core.repositories import settings as settings_repo
@@ -60,11 +102,11 @@ async def retest_finding(ctx, finding_id: str) -> None:
         finding = await findings_repo.get(s, finding_id)
         if finding is None:
             _log.warning("retest: finding %s not found", finding_id)
-            return
+            return None
         session = await sessions_repo.get(s, finding.session_id)
         if session is None:
             _log.warning("retest: session %s not found", finding.session_id)
-            return
+            return None
         cfg = await settings_repo.get(s)
         base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
         provider = session.provider or base.provider
@@ -75,11 +117,9 @@ async def retest_finding(ctx, finding_id: str) -> None:
 
     if not api_key:
         _log.warning("retest: no API key for provider %s", provider)
-        async with session_scope() as s:
-            await findings_repo.set_retest(s, finding_id, "inconclusive", f"No API key configured for {provider}")
-            await notifications_repo.notify(s, kind="finding", title=f"Retest skipped: {finding.title}",
-                                            body=f"No API key for {provider}", link=f"sessions/{finding.session_id}")
-        return
+        problem = f"No API key configured for {provider}"
+        return await _save_retest(finding_id, "inconclusive", problem, f"Retest skipped: {finding.title}",
+                                  f"No API key for {provider}", announce=announce, problem=problem)
 
     prompt = (
         f"You previously found this vulnerability: {finding.title} at {finding.location}. "
@@ -95,26 +135,47 @@ async def retest_finding(ctx, finding_id: str) -> None:
         out = await llm.complete([{"role": "user", "content": prompt}])
     except Exception as exc:
         _log.exception("retest LLM call failed for %s", finding_id)
-        async with session_scope() as s:
-            await findings_repo.set_retest(s, finding_id, "inconclusive", f"LLM call failed: {exc}")
-            await notifications_repo.notify(s, kind="finding", title=f"Retest failed: {finding.title}",
-                                            body=str(exc)[:200], link=f"sessions/{finding.session_id}")
-        return
+        problem = f"LLM call failed: {exc}"
+        return await _save_retest(finding_id, "inconclusive", problem, f"Retest failed: {finding.title}",
+                                  str(exc)[:200], announce=announce, problem=problem)
 
     content = (out.get("content") or "").strip()
-    upper = content.upper()
-    if "REPRODUCIBLE" in upper:
-        status = "reproducible"
-    elif "FIXED" in upper:
-        status = "fixed"
-    else:
-        status = "inconclusive"
+    status = _verdict(content)
 
+    return await _save_retest(finding_id, status, content, f"Retest: {finding.title} is {status}", content[:300],
+                              announce=announce)
+
+
+async def retest_finding(ctx, finding_id: str) -> None:
+    await _retest(finding_id, announce=True)
+
+
+async def retest_findings(ctx, session_id: str, finding_ids: list[str]) -> None:
+    from redcell_core.repositories import notifications as notifications_repo
+
+    slots = asyncio.Semaphore(RETEST_CONCURRENCY)
+
+    async def outcome(finding_id: str) -> tuple[str, str] | None:
+        async with slots:
+            try:
+                result = await _retest(finding_id, announce=False)
+            except Exception:
+                _log.exception("retest failed for %s", finding_id)
+                return "inconclusive", RETEST_BROKEN
+        return (result.status, result.problem) if result else None
+
+    outcomes = [o for o in await asyncio.gather(*(outcome(f) for f in finding_ids)) if o]
+    if not outcomes:
+        return
+    counts = Counter(status for status, _ in outcomes)
+    labels = (("reproducible", "still reproduces" if counts["reproducible"] == 1 else "still reproduce"),
+              ("fixed", "fixed"), ("inconclusive", "inconclusive"))
+    body = ", ".join(f"{counts[status]} {label}" for status, label in labels if counts[status])
+    problem = next((p for _, p in outcomes if p), "")
+    if problem:
+        body = f"{body}. {problem[:200]}"
+    total = len(outcomes)
     async with session_scope() as s:
-        await findings_repo.set_retest(s, finding_id, status, content)
-        await notifications_repo.notify(
-            s, kind="finding",
-            title=f"Retest: {finding.title} is {status}",
-            body=content[:300],
-            link=f"sessions/{finding.session_id}",
-        )
+        await notifications_repo.notify(s, kind="finding",
+                                        title=f"Retest finished: {total} finding{'' if total == 1 else 's'}",
+                                        body=body, link=f"sessions/{session_id}")
