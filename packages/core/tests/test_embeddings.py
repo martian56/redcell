@@ -129,3 +129,12 @@ async def test_long_text_is_cut_to_what_the_model_reads(choose, requests, local)
 def test_a_provider_choice_without_a_model_counts_as_automatic():
     assert not EmbeddingChoice(mode="provider").uses_provider
     assert LlmSettings().embedding.mode == "automatic"
+
+
+@pytest.mark.parametrize("stored, sent", [(("", "http://embed.test:11434"), "http://embed.test:11434"),
+                                          (None, "http://chat.test:11434")])
+async def test_a_stored_endpoint_without_a_key_is_kept_for_a_keyless_provider(choose, requests, stored, sent):
+    await choose(_provider("ollama", "nomic-embed-text"), {"ollama": stored} if stored else {},
+                 provider="ollama", api_base="http://chat.test:11434")
+    await embeddings.embed_text("x")
+    assert [c.get("api_base") for c in requests] == [sent]

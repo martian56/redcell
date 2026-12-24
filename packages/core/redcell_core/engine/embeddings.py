@@ -51,8 +51,13 @@ async def _provider_target(s, choice: EmbeddingChoice, llm: LlmSettings) -> Embe
     """A stored key goes only to the endpoint it was stored with."""
     from ..repositories import provider_credentials as creds_repo
 
-    api_key, api_base = await creds_repo.get_secret(s, choice.provider)
-    if not api_key and choice.provider == llm.provider:
+    try:
+        api_key, api_base = await creds_repo.get_secret(s, choice.provider)
+    except InvalidToken:
+        return EmbeddingTarget(choice.provider, choice.model,
+                               reason=f"the stored API key for {choice.provider} cannot be read, save it again")
+    keeps_endpoint = choice.provider in KEYLESS and api_base
+    if not api_key and not keeps_endpoint and choice.provider == llm.provider:
         api_key, api_base = llm.api_key, llm.api_base or None
     reason = "" if api_key or choice.provider in KEYLESS else f"{choice.model} has no API key"
     return EmbeddingTarget(choice.provider, choice.model, api_key, api_base, reason)
