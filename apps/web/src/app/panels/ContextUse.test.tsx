@@ -1,0 +1,180 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, useLocation } from 'react-router-dom';
+import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { useUI } from '@/store/ui';
+import { useToasts } from '@/components/ui/toast';
+
+const h = vi.hoisted(() => ({ client: null as unknown as ApiClient, mobile: false }));
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.client }));
+vi.mock('@/lib/useIsMobile', () => ({ useIsMobile: () => h.mobile }));
+
+import { AgentsPanel } from './AgentsPanel';
+import { ChatPanel } from './ChatPanel';
+import { ContextPanel } from './ContextPanel';
+import { useWatchedAgentParam } from './agents/useSelectAgent';
+
+configure({ asyncUtilTimeout: 8000 });
+vi.setConfig({ testTimeout: 20_000 });
+
+const RUN = 'run-acme-1';
+let search = '';
+
+function Console({ children }: { children: React.ReactNode }) {
+  search = useLocation().search;
+  useWatchedAgentParam(true);
+  return <>{children}</>;
+}
+
+function show(children: React.ReactNode, url = '/') {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <QueryClientProvider client={qc}>
+        <Console>{children}</Console>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+const param = (key: string) => new URLSearchParams(search).get(key);
+const meter = () => screen.findByRole('button', { name: /^Context: / });
+
+beforeEach(() => {
+  h.client = createMockClient();
+  h.mobile = false;
+  search = '';
+  Element.prototype.scrollTo = () => undefined;
+  useToasts.setState({ toasts: [] });
+  useUI.setState({ activeRunId: RUN, activeSessionId: 'ses-acme', selection: null });
+});
+
+describe('the context meter', () => {
+  it('shows how full the context is and opens the details', async () => {
+    show(<ChatPanel />);
+    const button = await meter();
+    expect(button).toHaveAccessibleName('Context: 56% used');
+    fireEvent.click(button);
+    const box = screen.getByRole('dialog', { name: 'Context' });
+    expect(within(box).getByText('147K of 262K tokens')).toBeInTheDocument();
+    expect(within(box).getByText('Compacts by itself at 210K. Compacted 2 times.')).toBeInTheDocument();
+    expect(await within(box).findByRole('button', { name: /web-exploit/ })).toBeInTheDocument();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Context' })).not.toBeInTheDocument();
+  });
+
+  it('opens a sub-agent from the details', async () => {
+    show(<ChatPanel />);
+    fireEvent.click(await meter());
+    fireEvent.click(await screen.findByRole('button', { name: /auth-tester/ }));
+    expect(param('agent')).toBe('ag-auth');
+    expect(screen.queryByRole('dialog', { name: 'Context' })).not.toBeInTheDocument();
+  });
+
+  it('asks for a compaction and waits for it', async () => {
+    const compact = vi.spyOn(h.client.runs, 'compact');
+    show(<ChatPanel />);
+    fireEvent.click(await meter());
+    fireEvent.click(screen.getByRole('button', { name: 'Compact now' }));
+    expect(await screen.findByRole('button', { name: 'Compacting before the next step' })).toBeDisabled();
+    expect(compact).toHaveBeenCalledWith(RUN, undefined);
+  });
+
+  it('shows tokens without a percentage when the size is not known', async () => {
+    useUI.setState({ activeRunId: 'run-globex-1', activeSessionId: 'ses-globex' });
+    show(<ChatPanel />);
+    expect(await meter()).toHaveAccessibleName('Context: 48K tokens');
+  });
+});
+
+describe('compactions in the chat', () => {
+  it('shows a line that opens to the summary and the facts', async () => {
+    show(<ChatPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Context compacted: 182K to 24K tokens' }));
+    expect(await screen.findByText('Asked to keep: keep the notes about the admin panel')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Facts kept from the run records' }));
+    expect(screen.getByText(/Open shells/)).toBeInTheDocument();
+  });
+
+  it('sends the text after /compact as what to keep, not as a message', async () => {
+    const compact = vi.spyOn(h.client.runs, 'compact');
+    const send = vi.spyOn(h.client.chat, 'send');
+    show(<ChatPanel />);
+    await meter();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(box, { target: { value: '/compact keep the admin notes' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(compact).toHaveBeenCalledWith(RUN, 'keep the admin notes'));
+    expect(send).not.toHaveBeenCalled();
+    expect(box).toHaveValue('');
+  });
+});
+
+describe('agents with their use', () => {
+  it('shows context, tokens and cost on each row and the totals of the run', async () => {
+    show(<AgentsPanel />);
+    const row = (await screen.findByText(/^Test JWT handling/)).closest('button')!;
+    expect(row.querySelector('[data-context="ag-auth"]')).toHaveTextContent(/^\d+%$/);
+    expect(row).toHaveTextContent(/\d+K tokens\$0\.\d\d/);
+    const totals = screen.getByLabelText('Tokens and cost of this run');
+    expect(within(totals).getByText('Orchestrator')).toBeInTheDocument();
+    expect(within(totals).getByText('Sub-agents')).toBeInTheDocument();
+  });
+
+  it('sorts by cost in one list and keeps the order in the URL', async () => {
+    show(<AgentsPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /Sort by status/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cost' }));
+    expect(param('agentSort')).toBe('cost');
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+    const names = screen.getAllByText(/^(content-mapper|recon|smtp-check)$/).map((n) => n.textContent);
+    expect(names).toEqual(['content-mapper', 'recon', 'smtp-check']);
+  });
+});
+
+describe('watching one agent', () => {
+  it('opens from the URL with its objective, steps, output and findings', async () => {
+    show(<ContextPanel />, '/?agent=ag-auth');
+    const view = await screen.findByRole('region', { name: 'Activity of auth-tester' });
+    expect(within(view).getByText(/^Test JWT handling on .oauth.token for/)).toBeInTheDocument();
+    expect((await within(view).findAllByText('$ hashcat -m 16500 token.txt wordlist.txt --quiet')).length).toBeGreaterThan(0);
+    expect(within(view).getAllByText('{"id":1,"email":"admin@acme-corp.io","role":"admin"}').length).toBeGreaterThan(0);
+    expect(within(view).getByText('Running', { selector: 'li span' })).toBeInTheDocument();
+    expect(within(view).getByText(/^Context: \d+K of 128K tokens/)).toBeInTheDocument();
+  });
+
+  it('is readable after the agent finished', async () => {
+    show(<ContextPanel />, '/?agent=ag-recon');
+    const view = await screen.findByRole('region', { name: 'Activity of recon' });
+    expect(await within(view).findByText('18 subdomains, 11 of them resolve')).toBeInTheDocument();
+    expect(within(view).queryByText('Follow live')).not.toBeInTheDocument();
+  });
+
+  it('stops following when scrolled up and follows again on request', async () => {
+    show(<ContextPanel />, '/?agent=ag-auth');
+    await screen.findAllByText(/hashcat/);
+    const list = screen.getByTestId('agent-timeline');
+    Object.defineProperty(list, 'scrollHeight', { value: 2000, configurable: true });
+    Object.defineProperty(list, 'clientHeight', { value: 400, configurable: true });
+    list.scrollTop = 100;
+    fireEvent.scroll(list);
+    fireEvent.click(screen.getByRole('button', { name: 'Follow live' }));
+    expect(list.scrollTop).toBe(2000);
+  });
+
+  it('leaves the URL when a finding is selected', async () => {
+    show(<ContextPanel />, '/?agent=ag-auth');
+    fireEvent.click(await screen.findByRole('button', { name: /Auth bypass via JWT/ }));
+    expect(useUI.getState().selection).toEqual({ type: 'finding', id: 'RC-002' });
+    expect(param('agent')).toBeNull();
+  });
+
+  it('opens the view in its own tab on a phone', async () => {
+    h.mobile = true;
+    show(<AgentsPanel />);
+    fireEvent.click(await screen.findByText(/^Test JWT handling/));
+    expect([param('agent'), param('tab')]).toEqual(['ag-auth', 'context']);
+  });
+});
