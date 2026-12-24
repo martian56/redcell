@@ -76,9 +76,25 @@ def _list_value(value: str, block: list[str]) -> list[str]:
 def _text_value(value: str, block: list[str]) -> str:
     if _BLOCK_SCALAR.match(value):
         return " ".join(" ".join(block).split())
-    open_quote = value[:1] in ('"', "'") and not (len(value) > 1 and value.endswith(value[0]))
-    lines = block if open_quote else [line for line in block if not line.startswith("#")]
+    quote = value[:1] if value[:1] in ('"', "'") else ""
+    is_open = bool(quote) and not _closes(value[1:], quote)
+    lines = []
+    for line in block:
+        if is_open:
+            lines.append(line)
+            is_open = not _closes(line, quote)
+        elif not line.startswith("#"):
+            lines.append(line)
     return _unquote(" ".join(part for part in [value, *lines] if part))
+
+
+def _closes(text: str, quote: str) -> bool:
+    if not text.endswith(quote):
+        return False
+    if quote == "'":
+        return (len(text) - len(text.rstrip("'"))) % 2 == 1
+    body = text[:-1]
+    return (len(body) - len(body.rstrip("\\"))) % 2 == 0
 
 
 def _parse_frontmatter(block: str) -> dict[str, object]:
