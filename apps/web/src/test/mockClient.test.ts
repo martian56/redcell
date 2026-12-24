@@ -32,6 +32,18 @@ describe('sessions', () => {
   });
 });
 
+describe('knowledge used by runs', () => {
+  it('stays in the session history after a run is paused or stopped', async () => {
+    const used = async () =>
+      (await client.events.sessionHistory('ses-acme', { type: 'knowledge' })).map((e) => e.runId);
+    expect(await used()).toContain('run-acme-1');
+    await client.runs.pause('run-acme-1');
+    expect(await used()).toContain('run-acme-1');
+    await client.runs.stop('run-acme-1');
+    expect(await used()).toContain('run-acme-1');
+  });
+});
+
 describe('plugins', () => {
   it.each([
     ['acme/lab', 'acme/lab'],
