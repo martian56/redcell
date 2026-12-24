@@ -7,10 +7,10 @@ import { usedPanels, useWorkspace } from '@/store/workspace';
 
 type FakeSession = { id: string; kind: string; status: string };
 
-const h = vi.hoisted(() => ({ sessions: {} as Record<string, unknown>, fetching: false }));
+const h = vi.hoisted(() => ({ sessions: {} as Record<string, unknown>, fetching: false, failed: false }));
 
 vi.mock('@/features/hooks', () => ({
-  useSession: (id: string | null) => ({ data: id ? h.sessions[id] : undefined, isLoading: false, isFetching: h.fetching }),
+  useSession: (id: string | null) => ({ data: id ? h.sessions[id] : undefined, isLoading: false, isFetching: h.fetching, isRefetchError: h.failed }),
 }));
 vi.mock('@/features/panelHints', () => ({ usePanelHints: () => undefined }));
 vi.mock('@/features/autoReadAloud', () => ({ useAutoReadAloud: () => undefined }));
@@ -59,6 +59,7 @@ function put(...sessions: FakeSession[]) {
 beforeEach(() => {
   h.sessions = {};
   h.fetching = false;
+  h.failed = false;
   frames.length = 0;
   useWorkspace.setState({ sessionId: null, saved: {}, carried: null, popped: {}, maximized: null });
   useUI.setState({ activeSessionId: null });
@@ -119,6 +120,21 @@ describe('ConsolePage layouts', () => {
     h.fetching = false;
     view.rerender(tree());
     expect(shown()).toBe('chat findings');
+  });
+
+  it('keeps a saved layout when refreshing an outdated planning status fails', () => {
+    useWorkspace.getState().openSession('a');
+    useWorkspace.getState().adoptKind('network');
+    useWorkspace.getState().revealPanel('findings');
+    useWorkspace.getState().openSession(null);
+    put({ id: 'a', kind: 'network', status: 'planning' });
+    h.fetching = true;
+    const view = render(tree());
+    h.fetching = false;
+    h.failed = true;
+    view.rerender(tree());
+    expect(shown()).toBe('chat findings');
+    expect(useWorkspace.getState().kind).toBe('network');
   });
 
   it('uses the layout of the new kind when the session kind is changed', () => {

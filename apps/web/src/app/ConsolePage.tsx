@@ -22,7 +22,7 @@ export function ConsolePage() {
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const seen = useRef<{ id: string; status: string } | null>(null);
   const activeRunId = useUI((s) => s.activeRunId);
-  const { data: session, isLoading, isFetching } = useSession(id ?? null);
+  const { data: session, isLoading, isFetching, isRefetchError } = useSession(id ?? null);
   useConsoleRun(id ?? null, session, isFetching);
   useAutoReadAloud();
   const workspaceKind = useWorkspace((s) => s.kind);
@@ -55,14 +55,14 @@ export function ConsolePage() {
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
     if (session.status === 'planning') {
-      if (!isFetching) applyKind(PLANNING_KIND);
+      if (!isFetching && !isRefetchError) applyKind(PLANNING_KIND);
     } else if (useWorkspace.getState().kind === PLANNING_KIND) {
       adoptKind(session.kind);
       if (before === 'planning') revealPanel('feed');
     } else {
       applyKind(session.kind);
     }
-  }, [session, isFetching, applyKind, adoptKind, revealPanel]);
+  }, [session, isFetching, isRefetchError, applyKind, adoptKind, revealPanel]);
 
   if (isLoading && !session) {
     return (
