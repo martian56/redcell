@@ -1,8 +1,10 @@
 import asyncio
 import uuid
 
+import pytest
 from app.main import app
 from fastapi.testclient import TestClient
+from redcell_core import seed
 from redcell_core.db import engine, session_scope
 from redcell_core.models import Event, Run, Session
 from redcell_core.repositories import events as events_repo
@@ -21,6 +23,11 @@ def _db(coro):
             await engine.dispose()
 
     return asyncio.run(go())
+
+
+@pytest.fixture(autouse=True)
+def _account():
+    _db(seed.bootstrap())
 
 
 def _login(c):
