@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import type { EventMsg } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
+import { arrangeTiles } from '@/test/arrangeTiles';
 import { useWorkspace, type PanelId } from '@/store/workspace';
 import { useToasts } from '@/components/ui/toast';
 
@@ -60,6 +61,7 @@ beforeEach(() => {
   useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
+  arrangeTiles();
   useUI.setState({ activeRunId: 'run-1', autoOpenPanels: true });
   useToasts.setState({ toasts: [] });
 });

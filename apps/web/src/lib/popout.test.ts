@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { arrangeTiles } from '@/test/arrangeTiles';
 import { useWorkspace, usedPanels } from '@/store/workspace';
 import { useToasts } from '@/components/ui/toast';
 import { useUI } from '@/store/ui';
@@ -61,6 +62,7 @@ beforeEach(() => {
   useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
+  arrangeTiles();
   useToasts.setState({ toasts: [] });
 });
 

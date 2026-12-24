@@ -86,27 +86,18 @@ type Node = MosaicNode<TileId>;
 
 type KindLayoutSpec = PanelId[][][]; // columns -> tiles -> tabs
 
+function chatBeside(...tabs: PanelId[]): KindLayoutSpec {
+  return [[['chat']], [tabs]];
+}
+
 export const KIND_LAYOUTS: Record<string, KindLayoutSpec> = {
-  network: [
-    [['agents'], ['feed']],
-    [['findings', 'context'], ['terminals', 'browser']],
-    [['chat', 'interceptions'], ['surface', 'coverage', 'loot', 'listeners', 'proxy']],
-  ],
-  code: [
-    [['agents'], ['feed']],
-    [['findings', 'context'], ['terminals', 'files']],
-    [['chat'], ['reports']],
-  ],
-  mobile: [
-    [['agents'], ['feed']],
-    [['findings', 'context'], ['device']],
-    [['chat'], ['terminals', 'files', 'reports']],
-  ],
-  osint: [
-    [['agents'], ['feed']],
-    [['intel', 'findings', 'context'], ['surface']],
-    [['chat'], ['loot', 'reports']],
-  ],
+  network: chatBeside(
+    'feed', 'agents', 'findings', 'context', 'terminals', 'browser',
+    'interceptions', 'surface', 'coverage', 'loot', 'listeners', 'proxy',
+  ),
+  code: chatBeside('feed', 'agents', 'findings', 'context', 'terminals', 'files', 'reports'),
+  mobile: chatBeside('feed', 'agents', 'findings', 'context', 'device', 'terminals', 'files', 'reports'),
+  osint: chatBeside('feed', 'agents', 'intel', 'findings', 'context', 'surface', 'loot', 'reports'),
 };
 KIND_LAYOUTS.general = KIND_LAYOUTS.network!;
 
@@ -152,11 +143,7 @@ function buildFromSpec(kind: string, spec: KindLayoutSpec): { tiles: Record<Tile
       'column',
     ),
   );
-  const layout =
-    columns.length <= 1
-      ? columns[0]!
-      : split('row', columns[0]!, foldTree(columns.slice(1), 'row'), 22);
-  return { tiles, layout };
+  return { tiles, layout: foldTree(columns, 'row') };
 }
 
 const DEFAULT_KIND = 'network';

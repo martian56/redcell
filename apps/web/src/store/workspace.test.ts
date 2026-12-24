@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getLeaves } from 'react-mosaic-component';
+import { arrangeTiles } from '@/test/arrangeTiles';
 import {
+  KIND_LAYOUTS,
   isPanelWindow,
   panelsFor,
   poppedFor,
@@ -15,6 +17,7 @@ beforeEach(() => {
   useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
+  arrangeTiles();
 });
 
 function tileWith(panel: string): string {
@@ -625,6 +628,45 @@ describe('useWorkspace across tabs', () => {
     otherTabSaves(withoutPanel(code, 'proxy'));
     expect(useWorkspace.getState().kind).toBe('network');
     expect(usedPanels(useWorkspace.getState().tiles).has('proxy')).toBe(true);
+  });
+});
+
+describe('default layout', () => {
+  const KINDS = Object.keys(KIND_LAYOUTS).filter((kind) => kind !== 'planning');
+
+  function expectChatBesideActivity() {
+    const { layout, tiles } = useWorkspace.getState();
+    expect(layout).toMatchObject({ type: 'split', direction: 'row', splitPercentages: [50, 50] });
+    const [chat, rest, ...others] = getLeaves(layout).map((id) => tiles[id]!);
+    expect(others).toEqual([]);
+    expect(chat).toEqual({ panels: ['chat'], active: 'chat' });
+    expect(rest!.active).toBe('feed');
+    expect(rest!.panels[0]).toBe('feed');
+    expect(rest!.panels.length).toBeGreaterThan(1);
+    expect(new Set(rest!.panels).size).toBe(rest!.panels.length);
+  }
+
+  it.each(KINDS)('puts the chat beside one group led by Activity for %s sessions', (kind) => {
+    useWorkspace.getState().freshLayout(kind);
+    expectChatBesideActivity();
+    useWorkspace.getState().addPanelAsTile('plan');
+    useWorkspace.getState().reset();
+    expectChatBesideActivity();
+    useWorkspace.getState().freshLayout('planning');
+    useWorkspace.getState().applyKind(kind);
+    expectChatBesideActivity();
+  });
+
+  it('keeps the panels of each kind as tabs', () => {
+    const panels = (kind: string) => {
+      useWorkspace.getState().freshLayout(kind);
+      return [...usedPanels(useWorkspace.getState().tiles)];
+    };
+    expect(panels('mobile')).toContain('device');
+    expect(panels('osint')).toContain('intel');
+    expect(panels('code')).toEqual(expect.arrayContaining(['files', 'reports']));
+    expect(panels('code')).not.toContain('proxy');
+    expect(panels('network')).toEqual(expect.arrayContaining(['proxy', 'browser', 'loot']));
   });
 });
 
