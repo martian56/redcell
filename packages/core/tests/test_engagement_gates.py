@@ -381,6 +381,23 @@ async def _session_with_run(name: str):
         return ses.id, run.id
 
 
+async def test_a_limit_written_in_the_brief_restricts_the_run():
+    sid, rid = await _session_with_run("roe-brief")
+    async with session_scope() as s:
+        ses = await sessions_repo.get(s, sid)
+        ses.brief = "Quarterly review of the shop. Vulnerability scan only."
+    r = LiveRunner(object(), rid)
+    r.llm = object()
+    r.backend = object()
+    try:
+        await r._load()
+        assert r._engagement_mode == NO_EXPLOIT
+        assert run_mode(rid) == NO_EXPLOIT
+        assert "in the engagement brief" in r._engagement_constraints()
+    finally:
+        clear_run_mode(rid)
+
+
 async def test_run_facts_reports_the_engine_record(monkeypatch):
     sid, rid = await _session_with_run("roe-facts")
     async with session_scope() as s:
