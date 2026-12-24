@@ -887,7 +887,7 @@ export function useKnowledgeUses(sessionId: string | null, runId: string | null)
     if (!sessionId) return;
     const unsub = runId ? api.events.subscribe(runId, (e) => add([e])) : undefined;
     api.events
-      .sessionHistory(sessionId, { type: 'knowledge', limit: 500 })
+      .sessionHistory(sessionId, { type: 'knowledge' })
       .then(add)
       .catch(() => undefined);
     return () => {

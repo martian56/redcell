@@ -904,7 +904,7 @@ describe('knowledge used by a run', () => {
     ]);
     renderPanel();
     const line = await screen.findByRole('button', { name: 'Used 3 knowledge entries' });
-    expect(h.api.events.sessionHistory).toHaveBeenCalledWith('ses-1', { type: 'knowledge', limit: 500 });
+    expect(h.api.events.sessionHistory).toHaveBeenCalledWith('ses-1', { type: 'knowledge' });
     expect(line).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByText('Lesson ke-1')).toBeNull();
     fireEvent.click(line);
