@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import { useUI } from '@/store/ui';
-import { useAgentGraph, useFindings, useRunEvents, useSession } from '@/features/hooks';
+import { useAgentGraph, useFindings, usePlan, useRunEvents, useSession } from '@/features/hooks';
+import { GROUP_LABEL, agentSeconds, callsText, findingsText, groupOf, isActive, timeOf } from '@/features/agents';
+import { fmtDuration } from '@/lib/format';
 import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
 import type { Agent, EventMsg, Finding } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
@@ -143,6 +145,17 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
 }
 
 function AgentDetail({ agent, recent }: { agent: Agent; recent: EventMsg[] }) {
+  const { data: plan } = usePlan(agent.objectiveId ? agent.runId : null);
+  const task = plan?.find((t) => t.id === agent.objectiveId);
+  const started = timeOf(agent.startedAt);
+  const seconds = agentSeconds(agent, Date.now());
+  const facts = [
+    GROUP_LABEL[groupOf(agent.status)],
+    callsText(agent),
+    findingsText(agent),
+    seconds === null ? '' : `${isActive(agent) ? 'running for' : 'took'} ${fmtDuration(seconds)}`,
+    started === null ? '' : `started at ${new Date(started).toLocaleTimeString()}`,
+  ].filter(Boolean);
   return (
     <div className="flex flex-col gap-3.5 p-3.5">
       <div className="flex items-center gap-2">
@@ -153,11 +166,24 @@ function AgentDetail({ agent, recent }: { agent: Agent; recent: EventMsg[] }) {
       <div>
         <Label>Status</Label>
         <p className="text-xs text-muted">
-          {agent.status} · {agent.calls} tool calls
+          {facts.join(', ')}
         </p>
       </div>
+      {agent.objective ? (
+        <div>
+          <Label>Objective</Label>
+          <p className="text-xs text-text">{agent.objective}</p>
+          {task ? <p className="mt-1 text-[11px] text-faint">Plan task: {task.title}</p> : null}
+        </div>
+      ) : null}
+      {agent.outcome ? (
+        <div>
+          <Label>Outcome</Label>
+          <p className="text-xs text-muted">{agent.outcome}</p>
+        </div>
+      ) : null}
       <div>
-        <Label>Current action</Label>
+        <Label>{isActive(agent) ? 'Current action' : 'Last action'}</Label>
         <Code>{agent.action || '-'}</Code>
       </div>
       <div>
