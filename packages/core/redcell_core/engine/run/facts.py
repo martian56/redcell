@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from ...db import session_scope
@@ -73,8 +74,9 @@ def _loot(x, hide: bool) -> str:
     return f"- {x.kind} {one_line(x.label, 160)}: {one_line(x.value, 300)}{source}"
 
 
-def _chat_lines(messages: list) -> list[str]:
-    """What the operator said, word for word, with the question each answer belongs to."""
+def _chat_lines(messages: list, mark: Callable[[str], str]) -> list[str]:
+    """What the operator said, word for word, with the question each answer belongs to. A question can quote
+    a target, so it goes through `mark`."""
     lines: list[str] = []
     question = None
     for m in messages:
@@ -84,7 +86,7 @@ def _chat_lines(messages: list) -> list[str]:
         if m.role != "operator":
             continue
         if question is not None:
-            lines.append(f"- You asked: {one_line(question.text, 400)}")
+            lines.append(f"- You asked: {mark(one_line(question.text, 400))}")
         text = str(m.text or "").strip()
         text = text if len(text) <= 2500 else text[:2500] + "..."
         books = f" [attached playbooks: {', '.join(m.playbooks)}]" if m.playbooks else ""
@@ -93,7 +95,7 @@ def _chat_lines(messages: list) -> list[str]:
         lines.append(f"- Operator{' (answer)' if question is not None else ''}: {text}{books}{sent}")
         question = None
     if question is not None:
-        lines.append(f"- You asked, no answer yet: {one_line(question.text, 400)}")
+        lines.append(f"- You asked, no answer yet: {mark(one_line(question.text, 400))}")
     return lines
 
 
@@ -110,13 +112,22 @@ def step_line(d) -> str:
 
 
 class FactsMixin:
+    def _captured(self, text: str) -> str:
+        return self._wrap_untrusted(without_markers(text)) if text else ""
+
+    def _records(self, text: str) -> str:
+        """A titled list with its entries marked as captured data. The title is REDCELL's own."""
+        title, _, entries = text.partition("\n")
+        return f"{title}\n{self._captured(entries)}" if entries else ""
+
     async def _context_facts(self, agent: str, role: str, room: int, agent_id: str = "") -> str:
         """Everything on record that this agent needs, in at most about `room` characters."""
         room = max(FACTS_MIN_CHARS, min(room, FACTS_MAX_CHARS))
         if role == "planner":
             async with session_scope() as s:
                 chat = await chat_repo.list_for_run(s, self.run_id)
-            return listed("Messages from the operator, oldest first:", _chat_lines(chat), room, newest=True)
+            return listed("Messages from the operator, oldest first:", _chat_lines(chat, self._captured), room,
+                          newest=True)
         async with session_scope() as s:
             findings = await findings_repo.list_for_session(s, self.session_id)
             hosts = await hosts_repo.list_for_session(s, self.session_id)
@@ -137,12 +148,14 @@ class FactsMixin:
         parts = [self._rules_text()]
         if main:
             tasks = self._plan_state()
-            parts.append("Plan:\n" + render_plan(tasks) if tasks else "Plan: none written yet.")
+            titles = without_markers(render_plan([{**t, "note": ""} for t in tasks]))
+            parts.append("Plan:\n" + titles if tasks else "Plan: none written yet.")
+            notes = [f"- {t.get('id', '')}: {one_line(t['note'], 600)}" for t in tasks if t.get("note")]
+            parts.append(self._records(listed("Notes on the tasks:", notes, room // 6)))
         else:
             steps = [step_line(d) for d in decisions if d.agent == agent and d.tool not in _BOOKKEEPING]
-            ran = listed("Steps you already ran, oldest first:", steps, room // 4, newest=True)
-            parts.append(self._wrap_untrusted(ran) if ran else "")
-        parts += [
+            parts.append(self._records(listed("Steps you already ran, oldest first:", steps, room // 4, newest=True)))
+        parts += [self._records(text) for text in (
             listed("Findings on record (do not record these again; to add to one, call record_finding with its "
                    "id):", [_finding(f) for f in live], room // 5),
             listed("Hosts and services:", [_host(h) for h in hosts], room // 6),
@@ -152,19 +165,22 @@ class FactsMixin:
             listed("Saved files (load_file restores an artifact by name):",
                    [f"- {f.filename} ({f.kind})" for f in files if f.kind in ("artifact", "assessment", "chat")],
                    room // 16),
-        ]
+        )]
         if main:
             others = [a for a in nodes if a.role == "executor"]
-            parts.append(listed("Executors, oldest first:", [_agent(a) for a in others], room // 6, newest=True))
+            parts.append(self._records(listed("Executors, oldest first:", [_agent(a) for a in others], room // 6,
+                                              newest=True)))
             parts.append(listed("Messages from the operator, word for word, oldest first. The newest instruction "
-                                "wins:", _chat_lines(chat), room // 4, newest=True))
+                                "wins:", _chat_lines(chat, self._captured), room // 4, newest=True))
         return "\n\n".join(p for p in parts if p)[:FACTS_MAX_CHARS + FACTS_MIN_CHARS]
 
     def _rules_text(self) -> str:
         state = self._objective_state()
         lines = [f"Run: {self.run_name}"]
         if state.text:
-            lines.append(f"Objective: {state.text} ({'met: ' + one_line(state.result, 600) if state.met else 'not met yet'})")
+            lines.append(f"Objective: {state.text} ({'met' if state.met else 'not met yet'})")
+            if state.met and state.result:
+                lines.append(f"Result: {self._captured(one_line(state.result, 600))}")
         if (self.instruction or "").strip():
             lines.append(f"Run instruction: {str(self.instruction).strip()[:3000]}")
         lines.append(f"Scope: {', '.join(self.scope) or 'not set'}")
