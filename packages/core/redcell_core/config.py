@@ -91,6 +91,13 @@ class Settings(BaseSettings):
 
     checkpoint_enabled: bool = True
 
+    # Local embedding model. An empty cache means ~/.cache/redcell/embed.
+    embed_cache: str = ""
+    embed_offline: bool = False
+    embed_threads: int = 1
+    embed_idle_seconds: int = 300
+    embed_min_free_mb: int = 200
+
     # Directory of user-supplied SKILL.md playbooks (issue #299). Empty means none.
     skills_dir: str = ""
     default_plugins: str = "martian56/redcell-skills"
