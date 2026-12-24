@@ -18,6 +18,7 @@ from redcell_core.models import Plugin, SkillRecord
 from redcell_core.repositories import plugins as plugins_repo
 from redcell_core.repositories import skills as skills_repo
 from redcell_core.skills import clear_cache
+from redcell_core.skills.plugins import read_plugin
 from sqlalchemy import delete
 
 BASE = "/api/v1/plugins"
@@ -254,6 +255,40 @@ def test_update_answers_404_when_the_plugin_is_removed_during_the_download(clien
     r = client.post(f"{BASE}/{plugin['id']}/update", json={"apply": True, "commit": C2})
     assert r.status_code == 404
     assert asyncio.run(_count(SkillRecord)) == 0
+
+
+async def _edit(name: str) -> None:
+    async with session_scope() as s:
+        await skills_repo.save_body(s, name, _skill(name, "Edited."))
+
+
+async def _update_around_edits(plugin_id: str) -> tuple[list[str], bool, str]:
+    await engine.dispose(close=False)
+    bundle = read_plugin(_zip(V2, "2.0.0"), "lab-skills")
+    async with session_scope() as s:
+        plugin = await plugins_repo.get(s, plugin_id)
+        held = await plugins_repo.skills_of(s, plugin_id)
+        await _edit("old-notes")
+        plan = await plugins_repo.plan_update(s, plugin, bundle, lock=True)
+        late = asyncio.create_task(_edit("jwt-notes"))
+        await asyncio.sleep(0.5)
+        waited = not late.done()
+        await plugins_repo.apply_update(s, plugin, bundle, plan, commit=C2, skills=[])
+        assert held
+    await late
+    async with session_scope() as s:
+        body = (await skills_repo.get_row(s, "jwt-notes")).body
+    await engine.dispose()
+    return [name for name, _ in plan.kept], waited, body
+
+
+def test_an_edit_saved_while_an_update_is_applied_is_kept(client, github):
+    plugin = _install(client)["plugin"]
+    kept, waited, body = asyncio.run(_update_around_edits(plugin["id"]))
+    assert kept == ["old-notes"]
+    assert waited
+    assert "Edited." in body
+    assert "Edited." in client.get("/api/v1/skills/old-notes").json()["body"]
 
 
 def test_skills_left_out_at_install_are_offered_but_not_added_by_an_update(client, github):

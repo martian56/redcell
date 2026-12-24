@@ -208,7 +208,7 @@ async def update_plugin(plugin_id: str, body: PluginUpdateInput,
     plugin = await _require(s, plugin_id, lock=True)
     before = plugin.commit
     taken = await plugins_repo.collisions(s, plugin.id)
-    plan = await plugins_repo.plan_update(s, plugin, bundle)
+    plan = await plugins_repo.plan_update(s, plugin, bundle, lock=body.apply)
     result = {
         "applied": body.apply, "current_commit": before, "commit": commit, "version": bundle.version,
         "added": [_preview_skill(k, taken) for k in plan.added],

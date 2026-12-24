@@ -38,10 +38,11 @@ async def get_by_name(s: AsyncSession, name: str) -> Plugin | None:
     return rows.scalars().first()
 
 
-async def skills_of(s: AsyncSession, plugin_id: str) -> list[SkillRecord]:
-    rows = await s.execute(select(SkillRecord).where(SkillRecord.plugin_id == plugin_id)
-                           .order_by(func.lower(SkillRecord.name)))
-    return list(rows.scalars().all())
+async def skills_of(s: AsyncSession, plugin_id: str, *, lock: bool = False) -> list[SkillRecord]:
+    stmt = select(SkillRecord).where(SkillRecord.plugin_id == plugin_id).order_by(func.lower(SkillRecord.name))
+    if lock:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    return list((await s.execute(stmt)).scalars().all())
 
 
 async def skill_counts(s: AsyncSession) -> dict[str, int]:
@@ -132,8 +133,9 @@ async def delete(s: AsyncSession, plugin: Plugin) -> None:
     await s.flush()
 
 
-async def plan_update(s: AsyncSession, plugin: Plugin, bundle: PluginBundle) -> UpdatePlan:
-    rows = {skill_slug(row.name): row for row in await skills_of(s, plugin.id)}
+async def plan_update(s: AsyncSession, plugin: Plugin, bundle: PluginBundle, *, lock: bool = False) -> UpdatePlan:
+    """Compare a plugin with a newer copy. Lock the skills when the plan will be applied."""
+    rows = {skill_slug(row.name): row for row in await skills_of(s, plugin.id, lock=lock)}
     known = set(plugin.known_skills or [])
     upstream: dict[str, PluginSkill] = {}
     for skill in bundle.skills:
