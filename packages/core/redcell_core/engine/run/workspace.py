@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any
 
 from ... import attachments
 from ...config import settings
 from ...db import session_scope
+from ...logs import get_logger
 from ...repositories import files as files_repo
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...storage import safe_filename, storage
 from .. import scope
+from .support import clip_output
 from .support import is_source_url as _is_source_url
 from .support import safe_source as _safe_source
 
@@ -125,6 +129,42 @@ class WorkspaceMixin:
             return {"loaded": False, "error": f"could not restore {name}: {exc}"}
         await self._event("orchestrator", "net", f"restored file {name} -> {dest}")
         return {"loaded": True, "path": dest, "size": len(data)}
+
+    _OUTPUT_DIR = "/tmp/redcell-output"
+
+    async def _save_output(self, text: str) -> str | None:
+        data = text.encode("utf-8", "replace")
+        path = f"{self._OUTPUT_DIR}/{hashlib.sha256(data).hexdigest()[:16]}.txt"
+        try:
+            if not await self.backend.file_exists(path):
+                await self.backend.stage_file(path, data)
+                if not await self.backend.file_exists(path):
+                    return None
+        except Exception:
+            get_logger("engine.workspace").warning("could not save long output for run %s", self.run_id,
+                                                   exc_info=True)
+            return None
+        return path
+
+    async def _clip_output(self, text: str, full: str | None = None) -> tuple[str, str]:
+        shown, omitted = clip_output(text)
+        if not omitted:
+            return text, ""
+        path = await self._save_output(full or text)
+        lead = f"This output was too long to show in full; {omitted} characters were left out of the middle. "
+        if path is None:
+            return shown, lead + ("The full output could not be saved. If you need the missing part, run it again "
+                                  "with a filter such as grep, head or tail.")
+        return shown, lead + (f"The full output is saved at {path} in your own execution environment, not on the "
+                              "target. Use run_command to grep it or read a slice of it.")
+
+    async def _clip_result(self, result: dict[str, Any]) -> str:
+        shown, note = await self._clip_output(json.dumps(result), json.dumps(result, indent=2))
+        return self._frame_output(shown, note)
+
+    def _frame_output(self, shown: str, note: str) -> str:
+        framed = self._wrap_untrusted(shown)
+        return f"{framed}\n[REDCELL] {note}" if note else framed
 
     async def _prepare_source(self) -> None:
         """For a code-scan run, make the source available at /src in the backend:

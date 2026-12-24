@@ -31,6 +31,7 @@ CAMEL = {"server_id": "serverId", "proxy_id": "proxyId", "vpn_profile_id": "vpnP
          "noise_profile": "noiseProfile", "interception_mode": "interceptionMode"}
 PROXY_OR_VPN = ("Choose either an egress proxy or a VPN, not both. A VPN already carries the session's traffic, "
                 "so a proxy on top of it would not be used.")
+PLACEHOLDERS = {"not set", "none", "n/a", "unknown"}
 _TEXT_LIMITS = {"name": 120, "client": 120, "source": 2000, "roe": 8000, "brief": 8000}
 _HOSTLIKE = re.compile(r"^(?:\*\.)?(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
                        r"(?::\d{1,5})?$", re.I)
@@ -113,6 +114,23 @@ def _entries(value: Any, field_name: str, errors: list[str]) -> list[str] | None
     return out
 
 
+def placeholder_errors(changes: dict[str, Any]) -> list[str]:
+    """Refuse text the planner uses to mean "nothing here" in place of an empty value."""
+    errors: list[str] = []
+    for key in (*_TEXT_LIMITS, "scope", "targets"):
+        value = changes.get(key)
+        if isinstance(value, str):
+            items = re.split(r"[\n,]", value) if key in ("scope", "targets") else [value]
+        else:
+            items = value if isinstance(value, list) else []
+        bad = next((x.strip() for x in items if isinstance(x, str) and x.strip().lower() in PLACEHOLDERS), None)
+        if bad:
+            clear = "" if key == "name" else ", or send an empty value to clear it"
+            errors.append(f"{key} is set to the placeholder {bad!r}. Leave the field out if there is no value yet"
+                          f"{clear}.")
+    return errors
+
+
 def _looks_like_target(item: str) -> bool:
     if "://" in item:
         return re.match(r"^https?://[^\s/]+", item, re.I) is not None
@@ -150,6 +168,10 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
     for key in changes:
         if key not in FIELDS:
             errors.append(f"Unknown setting {key}.")
+    wrong_type = [key for key in ("server_id", "proxy_id", "vpn_profile_id", "provider", "model")
+                  if changes.get(key) is not None and not isinstance(changes[key], str)]
+    if wrong_type:
+        return {}, errors + [f"{key} must be text." for key in wrong_type]
     for key, limit in _TEXT_LIMITS.items():
         if key not in changes:
             continue
@@ -221,7 +243,7 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
         errors.append("A VPN is not available for mobile sessions.")
     execution = clean.get("server_id", current.get("server_id") or "")
     if "servers" in changes:
-        raw = changes["servers"] or []
+        raw = [] if changes["servers"] is None else changes["servers"]
         extra: list[dict[str, str]] = []
         if not isinstance(raw, list):
             errors.append("Additional hosts must be a list.")

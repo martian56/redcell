@@ -267,6 +267,10 @@ describe('run dividers', () => {
   it('explains an empty run in one quiet line', () => {
     expect(emptyRunLine(failed)).toBe('Execution backend unavailable: docker is down');
     expect(emptyRunLine({ ...failed, failureReason: null })).toBe('No messages in this run.');
+    expect(emptyRunLine({ ...failed, status: 'stopped', failureReason: 'Stopped at the budget limit: the token budget ran out (100 tokens)' })).toBe(
+      'Stopped at the budget limit: the token budget ran out (100 tokens)',
+    );
+    expect(emptyRunLine({ ...failed, status: 'stopped', failureReason: null })).toBe('No messages in this run.');
     expect(emptyRunLine({ ...failed, status: 'completed' })).toBe('No messages in this run.');
     expect(emptyRunLine({ ...failed, status: 'running' })).toBeNull();
   });

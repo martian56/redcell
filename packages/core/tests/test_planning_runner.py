@@ -48,6 +48,11 @@ def _call(tool, **args):
             "tool_calls": [{"id": f"c-{tool}-{len(json.dumps(args))}", "name": tool, "arguments": json.dumps(args)}]}
 
 
+def _raw_call(tool, arguments):
+    return {"role": "assistant", "content": "",
+            "tool_calls": [{"id": f"c-{tool}", "name": tool, "arguments": arguments}]}
+
+
 def _say(text):
     return {"role": "assistant", "content": text}
 
@@ -154,6 +159,37 @@ async def test_target_content_cannot_start_a_run(monkeypatch):
     refused = [json.loads(m["content"]) for m in transcript if m.get("role") == "tool"
                and m["name"] in ("start_run", "shell_exec")]
     assert len(refused) == 2 and all(x["blocked"] for x in refused)
+
+
+async def test_unusable_arguments_go_back_to_the_planner(monkeypatch):
+    sid, rid = await _draft()
+    r, _ = await _turn(rid, [
+        _raw_call("propose_settings", '{"name": "Acme web", "scope": ["app.ac'),
+        _raw_call("request_start", '["go"]'),
+        _say("Let me try that again."),
+    ], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"]
+    assert "propose_settings was not run" in results[0]["error"]
+    assert "request_start was not run" in results[1]["error"]
+    assert not [m for m in chat if m.card]
+    assert chat[-1].text == "Let me try that again."
+
+
+async def test_wrong_typed_values_go_back_to_the_planner(monkeypatch):
+    sid, rid = await _draft()
+    r, _ = await _turn(rid, [
+        _call("propose_settings", model=1),
+        _call("propose_settings", server_id=["srv-1"]),
+        _call("propose_settings", servers=[{"server_id": ["srv-1"]}]),
+        _say("Let me fix that."),
+    ], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"]
+    assert results[0]["errors"] == ["model must be text."]
+    assert results[1]["errors"] == ["server_id must be text."]
+    assert "propose_settings failed" in results[2]["error"]
+    assert chat[-1].text == "Let me fix that."
 
 
 async def test_unnamed_hosts_and_the_budget_are_enforced(monkeypatch):
@@ -376,6 +412,20 @@ async def test_no_target_means_no_start_card_and_the_planner_is_told(monkeypatch
     context = [m["content"] for m in r.llm.seen[-1][0] if m.get("role") == "system"]
     assert any("Missing before the run can start: " in c and "Add at least one target." in c for c in context)
     assert any("do not call request_start" in c and "code needs the repository source" in c for c in context)
+
+
+async def test_placeholder_values_from_the_planner_are_refused(monkeypatch):
+    sid, rid = await _draft()
+    r, _ = await _turn(rid, [
+        _call("propose_settings", name="Acme web", client="not set", scope=["app.acme.com"]),
+        _call("propose_settings", name="Acme web", client="", scope=["app.acme.com"]),
+        _say("I drafted the settings."),
+    ], monkeypatch)
+    session, _, chat, _ = await _state(sid, rid)
+    refused = json.loads([m for m in r.llm.seen[1][0] if m.get("role") == "tool"][-1]["content"])
+    assert refused["ok"] is False and "client is set to the placeholder" in refused["errors"][0]
+    assert session.name == "Acme web" and session.client == "" and session.scope == ["app.acme.com"]
+    assert len([m for m in chat if m.card]) == 1
 
 
 async def test_an_app_uploaded_during_the_model_call_counts_for_start_blockers(monkeypatch):

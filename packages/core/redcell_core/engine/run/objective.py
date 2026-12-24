@@ -18,7 +18,7 @@ OBJECTIVE = "objective"
 FULL_ASSESSMENT = "full"
 OBJECTIVE_KEY = "objective"
 OBJECTIVE_TEXT_MAX = 400
-RESULT_MAX = 1000
+RESULT_MAX = 12000
 STEP_MAX = 300
 STEPS_SHOWN = 8
 TRIED_SHOWN = 8
@@ -100,6 +100,8 @@ _FULL_ASSESSMENT_RE = re.compile(
     r"\b(?:full|complete|comprehensive|broad|thorough|whole|entire|general)\b[^.\n]{0,40}?"
     r"\b(?:assessment|pentest|penetration\s+test|security\s+test|test(?:ing)?|review|audit)\b"
     r"|\b(?:assess|test|review|audit)\s+(?:everything|all\s+of\s+it|the\s+whole)\b", re.I)
+_RESULT_BREAK_RE = re.compile(
+    r"(?P<marker>(?:^|(?<=[.!?]\s))[ \t]*\d+\.(?=\s))|[.!?](?=\s)|(?=\n)", re.M)
 _SENTENCE_RE = re.compile(r"(?:[^.!?\n]|[.!?](?=\S))+[.!?]?")
 
 
@@ -140,6 +142,20 @@ class ObjectiveState:
 
 def _clean(text: Any, limit: int) -> str:
     return " ".join(str(text or "").split())[:limit]
+
+
+def clean_result(raw: Any) -> str:
+    text = "\n".join(line.rstrip() for line in str(raw or "").splitlines()).strip()
+    if len(text) <= RESULT_MAX:
+        return text
+    kept = text[:RESULT_MAX]
+    breaks = [m.end() for m in _RESULT_BREAK_RE.finditer(kept) if not m["marker"]]
+    if breaks and breaks[-1] > RESULT_MAX // 2:
+        kept = kept[:breaks[-1]]
+    else:
+        kept = kept[:kept.rfind(" ")] if " " in kept else kept
+    kept = kept.rstrip()
+    return f"{kept}\n\n[Result shortened: {len(text) - len(kept)} more characters not shown]"
 
 
 def heuristic_objective(instruction: str | None, brief: str | None) -> str | None:
@@ -235,7 +251,8 @@ def normalize_steps(raw: Any) -> list[str]:
 
 
 def result_message(objective: str, result: str, steps: list[str]) -> str:
-    lines = [f"Result: {result}", "", f"Objective met: {objective}"]
+    lead = "Result:\n\n" if "\n" in result else "Result: "
+    lines = [f"{lead}{result}", "", f"Objective met: {objective}"]
     if steps:
         lines.append("How it was done:")
         lines += [f"{i}. {s}" for i, s in enumerate(steps[:STEPS_SHOWN], start=1)]
@@ -407,7 +424,7 @@ class ObjectiveMixin:
             return {"error": "this run has no single objective to declare met; call finish when the work is done"}
         if not self._objective_active():
             return {"error": "the objective was already declared met; the run is ending"}
-        result = _clean(args.get("result"), RESULT_MAX)
+        result = clean_result(args.get("result"))
         steps = normalize_steps(args.get("steps"))
         if not result:
             return {"error": "result is required: give the result itself, for a flag the exact value"}
@@ -415,7 +432,7 @@ class ObjectiveMixin:
             return {"error": "steps are required: list the steps that got to the result, one line each"}
         self._objective_met = True
         state.met, state.result, state.steps = True, result, steps
-        await self._event("orchestrator", "steer", f"objective met: {result[:200]}")
+        await self._event("orchestrator", "steer", f"objective met: {_clean(result, 200)}")
         try:
             await self._save_objective()
         except Exception:

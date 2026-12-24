@@ -54,7 +54,9 @@ class PivotMixin:
             timeout = 30.0
         result = await pivot.FootholdRunner(self.bus, shell_id).run(command, timeout=min(timeout, 300))
         await self._advance_phase("Post-Exploitation")
-        return {"output": result.output[:4000], "exitCode": result.exit_code, "timedOut": result.timed_out}
+        output, note = await self._clip_output(result.output)
+        out = {"output": output, "exitCode": result.exit_code, "timedOut": result.timed_out}
+        return {**out, "note": note} if note else out
 
     async def _open_pivot(self, shell_id: str) -> dict[str, Any]:
         """Route tool traffic through a caught reverse shell so internal hosts

@@ -119,6 +119,32 @@ GitHub releases.
 - Fix the chat attachment crash, sqlite3 scope false-positive, heredoc destructive false-positive, re-fetch output dedupe, and duplicate-finding merge (#354, #355, #356, #357, #358)
 - Surface agent reasoning as live THINK events, code-split the web bundle, and make long reasoning rows collapsible (#359, #360, #361)
 
+## [0.13.3] - 2026-12-02
+
+- Escape HTML in PDF evidence (#325)
+- Enforce LF line endings via gitattributes (#323)
+- Model catalog sync (#322)
+
+## [0.13.2] - 2026-11-30
+
+- Dependency, Docker image and GitHub Actions updates (#268, #269, #270, #289, #318)
+
+## [0.13.1] - 2026-11-30
+
+- Auto-sync OpenRouter models and deploy the pgvector fix (#317)
+
+## [0.13.0] - 2026-11-28
+
+- Noise governor for request pacing (#257)
+- Coverage tracking for tested vs untested assets (#258)
+- Interception gate for human-in-the-loop tool approval (#259)
+- Retest loop and community docs (#260)
+- Evidence proxy with traffic capture and finding binding (#261)
+- Enhanced chat with file uploads and broader scope (#262)
+- Engagement memory with pgvector RAG (#263)
+- Terminal/output persistence, agent file save-load, and UX fixes (#265)
+- Add star history chart to README (#246); remove em-dashes from UI and docs (#256); add Dependabot config (#267)
+
 ## [0.12.19] - 2026-11-12
 
 - Maintenance release (container image refresh)
