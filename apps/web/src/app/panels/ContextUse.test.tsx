@@ -270,3 +270,30 @@ describe('a compaction that cannot be asked for', () => {
     expect(await refuse('something else')).toHaveValue('something else');
   });
 });
+
+describe('a request to compact in the chat', () => {
+  const push = (text: object, id: string) => ({
+    id, ts: new Date().toISOString(), runId: RUN, source: 'operator', type: 'compaction' as const, text: JSON.stringify(text),
+  });
+
+  it('shows what was asked and why nothing happened', async () => {
+    const history = h.client.events.sessionHistory;
+    h.client.events.sessionHistory = async (id, q) => [
+      ...(await history(id, q)),
+      push({ state: 'requested', agent: 'orchestrator', focus: 'the admin notes' }, 'q1'),
+      push({ state: 'skipped', agent: 'orchestrator', text: 'nothing to compact yet: the conversation is still short' }, 'q2'),
+    ];
+    show(<ChatPanel />);
+    expect(await screen.findByText('/compact the admin notes')).toBeInTheDocument();
+    expect(screen.getByText('Nothing to compact yet: the conversation is still short')).toBeInTheDocument();
+  });
+
+  it('appears in the chat as soon as it is sent', async () => {
+    show(<ChatPanel />);
+    await meter();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(box, { target: { value: '/compact the login notes' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    expect(await screen.findByText('/compact the login notes', { selector: 'div' })).toBeInTheDocument();
+  });
+});

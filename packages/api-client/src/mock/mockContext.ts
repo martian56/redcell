@@ -203,6 +203,7 @@ export function createContextMock({
   const listeners = new Map<string, Set<(e: EventMsg) => void>>();
   const pending = new Set<string>();
   const past = new Map<string, ContextCompaction[]>();
+  const requests = new Map<string, EventMsg[]>();
   let seq = 0;
 
   findings.forEach((f) => {
@@ -310,6 +311,7 @@ export function createContextMock({
     events: (runId) => [
       ...graph(runId).nodes.flatMap(agentEvents),
       ...(past.get(runId) ?? []).map(eventOf),
+      ...(requests.get(runId) ?? []),
     ].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts)),
     decorate(run) {
       if (run.id !== LIVE_RUN) return run;
@@ -354,6 +356,12 @@ export function createContextMock({
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'There is nothing to compact yet.' });
         }
         pending.add(runId);
+        const asked: EventMsg = {
+          id: `ev-ask-${++seq}`, ts: iso(Date.now()), runId, source: 'operator', type: 'compaction',
+          text: JSON.stringify({ state: 'requested', agent: rootOf(run)!.name, focus: focus ?? '' }),
+        };
+        requests.set(runId, [...(requests.get(runId) ?? []), asked]);
+        listeners.get(runId)?.forEach((cb) => cb(asked));
         setTimeout(() => compactNow(runId, focus), 2_600);
         return { status: run.status === 'running' || run.status === 'paused' ? 'next_step' : 'started' };
       },

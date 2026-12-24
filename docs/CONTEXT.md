@@ -27,13 +27,13 @@ The orchestrator, every sub-agent and the planner are compacted in the same way.
 
 ## What is kept
 
-- The system prompt and the newest messages, word for word. A tool call is never separated from its result.
+- The system prompt and the newest messages, word for word. Long results in them are shortened only when the next call would not fit otherwise. A tool call is never separated from its result.
 - **Facts**, read from the database and never written by a model: the objective and its state, scope and rules of engagement, the plan, findings, hosts and services, credentials and loot, changes left on the target, your messages and open questions, attached playbooks, open shells and listeners, and saved files.
 - **A summary**, written by the run's own model: what was tried and why it failed, what is in progress, decisions and next steps. Its cost is added to the run.
 
 If the summary call fails, the facts are used with the last recorded steps, and the compaction says so.
 
-Each compaction is recorded with its reason, the tokens before and after, the summary and the facts. The chat shows a line such as "Context compacted: 182K to 24K tokens" that opens to the summary. The Activity panel lists every compaction, including those of sub-agents.
+Each compaction is recorded with its reason, the tokens before and after, the summary and the facts. The chat shows a line such as "Context compacted: 182K to 24K tokens" that opens to the summary. When you asked for it, the chat also shows your request, and says so when there is nothing to compact yet. The Activity panel lists every compaction, including those of sub-agents.
 
 A compacted conversation is what a restarted or continued run starts from. When the saved conversation is not available, the run starts from the last compaction.
 

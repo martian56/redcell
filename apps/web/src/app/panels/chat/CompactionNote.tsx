@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ContextCompaction } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { fmtCost } from '@/lib/format';
-import { compactionLine, compactionReason, type CompactionNote } from '@/lib/compaction';
+import { compactionLine, compactionReason, type ChatCompaction, type CompactionNote } from '@/lib/compaction';
 import { useCompactions } from '@/features/contextHooks';
 import { Icon } from '@/components/ui/Icon';
 import { Markdown } from '@/components/ui/Markdown';
@@ -78,6 +78,18 @@ export function CompactionNoteRow({ note, inline = false }: { note: CompactionNo
           )}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+export function ChatCompactionRow({ entry }: { entry: ChatCompaction }) {
+  if ('before' in entry) return <CompactionNoteRow note={entry} />;
+  if (entry.skipped) return <p className="text-center text-[12px] text-faint">{entry.skipped}</p>;
+  return (
+    <div className="msg-in flex flex-col items-end">
+      <div className="max-w-[85%] whitespace-pre-wrap break-words rounded-[20px] bg-elev px-4 py-2.5 text-[14px] leading-[1.55] text-text">
+        {`/compact ${entry.asked ?? ''}`.trim()}
+      </div>
     </div>
   );
 }

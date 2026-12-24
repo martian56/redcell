@@ -132,3 +132,21 @@ describe('two agents with one name', () => {
     expect(buildTimeline(twin, [step('a', 'ag-1'), step('b', 'ag-2')], []).map((r) => r.id)).toEqual(['b']);
   });
 });
+
+describe('requests to compact', () => {
+  const line = (text: object) => compactionEventLine(JSON.stringify(text));
+
+  it('read as sentences in the activity feed', () => {
+    expect(line({ state: 'requested', agent: 'orchestrator', focus: '' })).toBe('Asked to compact the context');
+    expect(line({ state: 'requested', agent: 'orchestrator', focus: 'the notes' })).toBe('Asked to compact the context and keep: the notes');
+    expect(line({ state: 'skipped', agent: 'orchestrator', text: 'nothing to do' })).toBe('Nothing to do');
+  });
+
+  it('are answered in the chat even when only old output was shortened', () => {
+    const event: EventMsg = {
+      id: 'e', ts: '2026-01-01T00:00:00Z', runId: 'r', source: 'orchestrator', type: 'compaction',
+      text: JSON.stringify({ id: 'c', agent: 'orchestrator', before: 9000, after: 5000, trigger: 'manual', method: 'clip' }),
+    };
+    expect(parseMainCompaction(event)?.after).toBe(5000);
+  });
+});

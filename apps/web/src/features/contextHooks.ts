@@ -3,7 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { Agent, AgentGraph, EventMsg, Finding, RunContext } from '@redcell/api-client';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
-import { parseMainCompaction, type CompactionNote } from '@/lib/compaction';
+import { parseChatCompaction, type ChatCompaction } from '@/lib/compaction';
 import { toast } from '@/components/ui/toast';
 import { isActive } from './agents';
 import { withUsage } from './usage';
@@ -73,13 +73,13 @@ export function useCompactContext(runId: string | null) {
   });
 }
 
-export function useCompactionNotes(sessionId: string | null, runId: string | null): CompactionNote[] {
+export function useCompactionNotes(sessionId: string | null, runId: string | null): ChatCompaction[] {
   const api = useApi();
-  const [notes, setNotes] = useState<CompactionNote[]>([]);
+  const [notes, setNotes] = useState<ChatCompaction[]>([]);
   useEffect(() => {
     let active = true;
     const add = (events: EventMsg[]) => {
-      const parsed = events.map(parseMainCompaction).filter((n) => n !== null);
+      const parsed = events.map(parseChatCompaction).filter((n) => n !== null);
       if (!active || !parsed.length) return;
       setNotes((prev) => {
         const fresh = parsed.filter((n) => !prev.some((x) => x.id === n.id));

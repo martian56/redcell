@@ -55,12 +55,12 @@ import {
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
-import { CompactionNoteRow } from './chat/CompactionNote';
+import { ChatCompactionRow } from './chat/CompactionNote';
 import { ContextMeter } from './chat/ContextMeter';
 import { useCompactContext, useCompactionNotes, useRunContext } from '@/features/contextHooks';
 import { hasContext } from '@/features/usage';
 import type { KnowledgeUse } from '@/lib/knowledge';
-import { compactCommand, type CompactionNote } from '@/lib/compaction';
+import { compactCommand, type ChatCompaction } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
@@ -147,7 +147,7 @@ export type ThreadRow =
 export type ChatRow =
   | ThreadRow
   | { kind: 'knowledge'; runId: string; uses: KnowledgeUse[]; divider: boolean }
-  | { kind: 'compaction'; runId: string; note: CompactionNote };
+  | { kind: 'compaction'; runId: string; note: ChatCompaction };
 
 const LIVE_RUN = new Set<Run['status']>(['queued', 'running', 'paused']);
 
@@ -210,7 +210,7 @@ function placeOf(row: ChatRow): { runId: string; ts: string } {
   return { runId: row.runId, ts: row.note.ts };
 }
 
-export function withCompactions(rows: ChatRow[], notes: CompactionNote[]): ChatRow[] {
+export function withCompactions(rows: ChatRow[], notes: ChatCompaction[]): ChatRow[] {
   const out = [...rows];
   for (const note of notes) {
     const at = Date.parse(note.ts);
@@ -1189,7 +1189,7 @@ export function ChatPanel() {
                     </div>
                   );
                 }
-                if (row.kind === 'compaction') return <CompactionNoteRow key={`compaction-${row.note.id}`} note={row.note} />;
+                if (row.kind === 'compaction') return <ChatCompactionRow key={`compaction-${row.note.id}`} entry={row.note} />;
                 if (row.kind === 'knowledge') {
                   return (
                     <div key={`knowledge-${row.uses[0]!.id}`} className="flex flex-col gap-7">

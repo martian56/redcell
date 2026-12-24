@@ -36,6 +36,38 @@ function parseText(text: string): Omit<CompactionNote, 'runId' | 'ts'> | null {
   };
 }
 
+export interface CompactionReply {
+  id: string;
+  runId: string;
+  ts: string;
+  asked?: string;
+  skipped?: string;
+}
+
+export type ChatCompaction = CompactionNote | CompactionReply;
+
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+function parseState(text: string): { agent: string; asked?: string; skipped?: string } | null {
+  try {
+    const raw = JSON.parse(text) as Record<string, unknown> | null;
+    const agent = String(raw?.agent ?? '');
+    if (raw?.state === 'requested') return { agent, asked: String(raw.focus ?? '') };
+    if (raw?.state === 'skipped') return { agent, skipped: sentence(String(raw.text ?? 'nothing was compacted')) };
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function parseChatCompaction(e: EventMsg): ChatCompaction | null {
+  if (e.type !== 'compaction') return null;
+  const state = parseState(e.text);
+  if (!state) return parseMainCompaction(e);
+  const { agent, ...reply } = state;
+  return MAIN_AGENTS.has(agent) ? { id: e.id, runId: e.runId, ts: e.ts, ...reply } : null;
+}
+
 export function parseCompaction(e: EventMsg): CompactionNote | null {
   if (e.type !== 'compaction') return null;
   const parsed = parseText(e.text);
@@ -44,7 +76,7 @@ export function parseCompaction(e: EventMsg): CompactionNote | null {
 
 export function parseMainCompaction(e: EventMsg): CompactionNote | null {
   const note = parseCompaction(e);
-  return note && note.method !== 'clip' && MAIN_AGENTS.has(note.agent) ? note : null;
+  return note && (note.method !== 'clip' || note.trigger === 'manual') && MAIN_AGENTS.has(note.agent) ? note : null;
 }
 
 export function compactionLine(note: Pick<CompactionNote, 'before' | 'after' | 'method'>): string {
@@ -53,6 +85,9 @@ export function compactionLine(note: Pick<CompactionNote, 'before' | 'after' | '
 }
 
 export function compactionEventLine(text: string): string {
+  const state = parseState(text);
+  if (state?.skipped) return state.skipped;
+  if (state) return state.asked ? `Asked to compact the context and keep: ${state.asked}` : 'Asked to compact the context';
   const parsed = parseText(text);
   return parsed ? compactionLine(parsed) : 'Context compacted';
 }
