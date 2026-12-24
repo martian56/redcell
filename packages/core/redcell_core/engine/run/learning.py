@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from ...db import session_scope
+from ...embedding_scores import Embedding
 from ...logs import get_logger
 from ...repositories import decisions as decisions_repo
 from ...repositories import findings as findings_repo
@@ -20,11 +21,22 @@ from ...repositories import settings as settings_repo
 from ...schemas import ExecutionSettings
 from .. import scope
 from ..provider_errors import redact
-from .lessons import LESSON_SYSTEM, LESSON_TOOL, MATERIAL_MAX, LeakGuard, Lesson, check_lesson, parse_lessons
+from .lessons import (
+    LESSON_SYSTEM,
+    LESSON_TOOL,
+    MATERIAL_MAX,
+    LeakGuard,
+    Lesson,
+    check_lesson,
+    confirmed_note,
+    lesson_category,
+    parse_lessons,
+)
 
 KNOWLEDGE_EVENT = "knowledge"
 KNOWLEDGE_LIMIT = 3
 KNOWLEDGE_BUDGET = 1500
+KNOWN_LIMIT = 6
 ENTRY_MAX = 400
 EVENT_TEXT_MAX = 200
 QUERY_MAX = 2000
@@ -111,17 +123,14 @@ def pick_decisions(decisions: list, findings: list, budget: int) -> list[str]:
 
 
 class LearningMixin:
-    async def _embed(self, text: str) -> list[float] | None:
+    async def _embed(self, text: str) -> Embedding | None:
         from .. import embeddings
 
         if getattr(self, "_embed_failures", 0) >= MAX_EMBED_FAILURES:
             return None
         vector = None
         try:
-            cfg = await embeddings.run_config(getattr(self.llm, "cfg", None))
-            if cfg is None:
-                return None
-            vector = await asyncio.wait_for(embeddings.embed_text(text, cfg), EMBED_TIMEOUT)
+            vector = await asyncio.wait_for(embeddings.embed_text(text), EMBED_TIMEOUT)
         except Exception as exc:
             _log.warning("could not embed text for run %s: %s", self.run_id, type(exc).__name__)
         self._embed_failures = 0 if vector else getattr(self, "_embed_failures", 0) + 1
@@ -139,7 +148,7 @@ class LearningMixin:
         return "\n".join(p for p in parts if p)
 
     async def _use_knowledge(self, stage: str, source: str, objective: str, query: str,
-                             embedding: list[float] | None) -> str:
+                             embedding: Embedding | None) -> str:
         """Look up entries for an agent, tell the operator which ones were used, and return them as notes."""
         async with session_scope() as s:
             entries = await memory_repo.relevant_knowledge(s, query, embedding, KNOWLEDGE_LIMIT)
@@ -173,6 +182,11 @@ class LearningMixin:
                          redact(f"{type(exc).__name__}: {exc}", self._llm_secrets())[:300])
 
     async def _save_lesson(self, lesson: Lesson) -> str:
+        if lesson.confirms:
+            async with session_scope() as s:
+                outcome = await memory_repo.confirm_lesson(s, lesson.confirms, self.session_id)
+            if outcome or not lesson.text:
+                return outcome or "gone"
         embedding = await self._embed(lesson.text)
         async with session_scope() as s:
             _, outcome = await memory_repo.store_lesson(
@@ -199,10 +213,12 @@ class LearningMixin:
         material = self._lesson_material([f for f in findings if f.run_id in (None, self.run_id)], hosts, decisions)
         if not material:
             return []
+        known = await self._known_notes(guard, findings)
         msg = await asyncio.wait_for(self.llm.complete([
             {"role": "system", "content": LESSON_SYSTEM},
             {"role": "system", "content": self._untrusted_directive()},
-            {"role": "user", "content": "The run record:\n" + self._wrap_untrusted(guard.mask(material))},
+            {"role": "user", "content": "The run record:\n" + self._wrap_untrusted(guard.mask(material))
+             + self._render_known(known, guard)},
         ], tools=[LESSON_TOOL]), LESSON_TIMEOUT)
         await self._book_lesson_usage(msg)
         raw = parse_lessons(msg)
@@ -212,11 +228,34 @@ class LearningMixin:
         lessons = []
         for item in raw:
             lesson, refused = check_lesson(item, guard)
+            note = confirmed_note(item, known)
+            if note is not None:
+                lesson = lesson or Lesson("", lesson_category(item))
+                lesson.confirms = note.id
             if lesson is None:
                 _log.info("dropped a lesson from run %s: %s", self.run_id, refused)
             else:
                 lessons.append(lesson)
         return lessons
+
+    async def _known_notes(self, guard: LeakGuard, findings: list) -> dict[str, Any]:
+        """The stored entries closest to this run, by the short id the model sees."""
+        try:
+            titles = "\n".join(f.title for f in findings[:10])
+            query = guard.mask(f"{await self._plan_query()}\n{titles}")[:QUERY_MAX]
+            embedding = await self._embed(query)
+            async with session_scope() as s:
+                entries = await memory_repo.relevant_knowledge(s, query, embedding, KNOWN_LIMIT)
+        except Exception:
+            _log.warning("could not look up known notes for run %s", self.run_id, exc_info=True)
+            return {}
+        return {f"K{i}": entry for i, entry in enumerate(entries, 1)}
+
+    def _render_known(self, known: dict[str, Any], guard: LeakGuard) -> str:
+        if not known:
+            return ""
+        lines = [f"- {key} [{e.category}] {_one_line(guard.mask(e.content), ENTRY_MAX)}" for key, e in known.items()]
+        return "\n\nAlready known, reference data from the knowledge base:\n" + self._wrap_untrusted("\n".join(lines))
 
     async def _book_lesson_usage(self, msg: dict[str, Any]) -> None:
         tokens, cost = int(msg.get("usage_tokens") or 0), float(msg.get("cost") or 0.0)

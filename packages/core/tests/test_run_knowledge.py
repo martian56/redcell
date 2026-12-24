@@ -2,6 +2,7 @@ import json
 
 import pytest
 from redcell_core.db import session_scope
+from redcell_core.embedding_scores import LOCAL_LABEL, Embedding
 from redcell_core.engine import embeddings
 from redcell_core.engine.run import learning
 from redcell_core.engine.runner import LiveRunner
@@ -14,7 +15,6 @@ from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import memory as memory_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import settings as settings_repo
-from redcell_core.schemas import LlmSettings
 from sqlalchemy import delete, select
 from test_objective_mode import ScriptLLM, _call, _cleanup, _drive, _msg, _session_run
 
@@ -23,7 +23,7 @@ PITFALL = "Brute forcing a WordPress login wasted time because the lockout plugi
 
 
 def _vector(*parts):
-    return [*parts, *([0.0] * (embeddings.EMBEDDING_DIMENSIONS - len(parts)))]
+    return Embedding([*parts, *([0.0] * (3 - len(parts)))], LOCAL_LABEL)
 
 
 def _lessons(*items):
@@ -62,16 +62,12 @@ async def clean_knowledge():
 def vectors(monkeypatch):
     table = {}
 
-    async def run_config(cfg):
-        return LlmSettings(provider="openai", api_key="k") if table else None
-
-    async def embed_text(text, cfg):
+    async def embed_text(text, target=None):
         return next((v for key, v in table.items() if key in text), None)
 
     async def no_network():
         raise AssertionError("a test tried to load the model library")
 
-    monkeypatch.setattr(embeddings, "run_config", run_config)
     monkeypatch.setattr(embeddings, "embed_text", embed_text)
     monkeypatch.setattr(embeddings, "load_litellm", no_network)
     return table
@@ -169,6 +165,63 @@ async def test_confidence_stops_at_one_and_text_matches_without_an_embedding(ses
     await _runner(sid, rid, ScriptLLM([_lessons((SQLI.upper().replace(".", " !"), "technique", []))]))._learn_from_run()
     [entry] = await _entries()
     assert entry.confidence == 1.0 and entry.source_sessions == [sid] and entry.source is None
+
+
+def _confirming(text, category, known):
+    return _msg(_call("record_lessons", lessons=[
+        {"text": text, "category": category, "tags": [], "confirms": known}]))
+
+
+REWORDED = "PHP login pages that show database errors can be read out with an error based sqlmap run."
+
+
+async def test_a_lesson_that_confirms_a_known_note_raises_it_without_a_new_row(session):
+    sid, rid = session
+    kid = await _add(SQLI, tags=["php"], source="run", source_sessions=["ses-earlier"], confidence=0.6)
+    llm = ScriptLLM([_confirming(REWORDED, "technique", "K1")])
+    r = _runner(sid, rid, llm)
+    r.run_name = "PHP login test with sqlmap"
+    await r._learn_from_run()
+    prompt = llm.seen[0][0][-1]["content"]
+    known = prompt.split("Already known, reference data")[1]
+    assert f"[REDCELL:UNTRUSTED {r._nonce}]" in known and "- K1 [technique] " + SQLI in known
+    [entry] = await _entries()
+    assert (entry.id, entry.content, entry.confidence) == (kid, SQLI, pytest.approx(0.7))
+    assert entry.source_sessions == ["ses-earlier", sid]
+    assert r.events[-1][2] == "knowledge base: 0 new from this run, 1 confirmed again"
+
+
+@pytest.mark.parametrize("known, category", [("K9", "technique"), ("ke-anything", "technique"), (7, "technique"),
+                                             ("K1", "pitfall")])
+async def test_an_id_that_was_not_shown_or_the_opposite_outcome_confirms_nothing(session, known, category):
+    sid, rid = session
+    await _add(SQLI, tags=["php"], confidence=0.6)
+    r = _runner(sid, rid, ScriptLLM([_confirming(REWORDED, category, known)]))
+    r.run_name = "PHP login test with sqlmap"
+    await r._learn_from_run()
+    first, second = await _entries()
+    assert first.confidence == 0.6 and first.source_sessions == []
+    assert second.content == REWORDED
+
+
+async def test_a_lesson_that_neither_confirms_nor_repeats_is_stored(session, vectors):
+    sid, rid = session
+    vectors["Login forms"] = _vector(1.0)
+    vectors["Kerberoasting"] = _vector(0.0, 1.0)
+    await _add(SQLI, tags=["php"], embedding=_vector(1.0))
+    fresh = "Kerberoasting needs one valid domain account and works from any joined machine."
+    await _runner(sid, rid, ScriptLLM([_lessons((fresh, "technique", []))]))._learn_from_run()
+    assert [e.content for e in await _entries()] == [SQLI, fresh]
+
+
+async def test_a_confirmation_counts_even_when_its_wording_is_refused(session):
+    sid, rid = session
+    kid = await _add(SQLI, tags=["php"], confidence=0.6)
+    r = _runner(sid, rid, ScriptLLM([_confirming("The login on 10.0.0.5 was injectable with sqlmap.", "technique", "k1")]))
+    r.run_name = "PHP login test with sqlmap"
+    await r._learn_from_run()
+    [entry] = await _entries()
+    assert entry.id == kid and entry.confidence == pytest.approx(0.7) and "10.0.0.5" not in entry.content
 
 
 async def test_nothing_learned_stores_nothing(session):
@@ -304,13 +357,9 @@ def test_the_notes_stay_inside_the_budget():
 async def test_embedding_stops_after_repeated_failures(monkeypatch):
     calls = []
 
-    async def run_config(cfg):
-        return LlmSettings(provider="openai", api_key="k")
-
-    async def embed_text(text, cfg):
+    async def embed_text(text, target=None):
         calls.append(text)
 
-    monkeypatch.setattr(embeddings, "run_config", run_config)
     monkeypatch.setattr(embeddings, "embed_text", embed_text)
     r = LiveRunner(object(), "run-embed")
     assert [await r._embed("x") for _ in range(4)] == [None] * 4
