@@ -30,6 +30,7 @@ const ROUNDS: Array<[startedMinutesAgo: number, agents: Finished[]]> = [
     ['js-reviewer', 't1', 'Read the front-end bundles for endpoints, keys and debug flags', 6, 18, 1, 'Source maps are public'],
     ['cors-checker', null, 'Check the CORS policy of the API for credentialed wildcard origins', 3, 11, 1, 'Reflects any origin with credentials'],
     ['tls-checker', null, 'Review the TLS configuration of every public host', 3, 5, 1, 'TLS 1.0 still enabled on legacy.acme-corp.io'],
+    ['dns-review', null, 'Check the DNS records for dangling names that could be taken over', 4, 10, 0, 'No dangling records'],
   ]],
   [52, [
     ['sqli-search', 't2', 'Test the q parameter of /api/v2/search for SQL injection', 7, 22, 1, 'Error based injection confirmed'],
@@ -52,6 +53,7 @@ const ROUNDS: Array<[startedMinutesAgo: number, agents: Finished[]]> = [
     ['sqli-schema', 't2', 'Map the database schema through the search injection', 6, 26, 0, '4 databases, users table has 1284 rows'],
     ['jwt-inspect', 't3', 'Collect tokens from /oauth/token and inspect how they are signed', 5, 13, 1, 'Signed with HS256 and a short secret'],
     ['backup-review', null, 'Search the exposed backup for credentials', 4, 10, 1, 'Database and SMTP passwords in plain text'],
+    ['smtp-check', null, 'Check whether the mail server relays messages for outside senders', 3, 6, 0, 'Relaying is refused'],
   ]],
   [17, [
     ['cred-check', null, 'Check whether the passwords from the backup still work over SSH', 4, 7, 1, 'The deploy account still accepts its password'],
