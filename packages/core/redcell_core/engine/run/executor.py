@@ -285,6 +285,10 @@ class ExecutorMixin:
         context = await self._delegate_context()
         if context:
             messages.append({"role": "user", "content": context})
+        knowledge = await self._executor_knowledge(agent_name, objective) if hasattr(
+            self, "_executor_knowledge") else ""
+        if knowledge:
+            messages.append({"role": "user", "content": knowledge})
         if skills:
             playbooks = render_skills(skills)
             if playbooks:

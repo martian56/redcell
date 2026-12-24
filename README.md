@@ -229,7 +229,7 @@ deploy.sh                    self-host deploy, interactive or answered through t
 ## Documentation
 
 - [How it compares](docs/COMPARISON.md) - what REDCELL does differently from a single-agent loop, advisory assistants, and scripted scanners, and where it is weaker.
-- [Knowledge corpus](docs/KNOWLEDGE.md) - load MITRE ATT&CK, OWASP WSTG, ASVS or your own JSONL into the knowledge store the planner retrieves from.
+- [Knowledge base](docs/KNOWLEDGE.md) - what runs learn and how it is used, and loading MITRE ATT&CK, OWASP WSTG, ASVS or your own JSONL.
 - [Skills](docs/SKILLS.md) - composable per-technique playbooks the agent can select by objective, and how to add your own.
 - [Chat attachments and helper models](docs/CHAT-MEDIA.md) - images, files and voice in the chat, which model reads them, and how they are served safely.
 - [Architecture](docs/ARCHITECTURE.md) - the components, how a run flows, cross-process coordination.

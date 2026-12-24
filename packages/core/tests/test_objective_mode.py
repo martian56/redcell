@@ -336,7 +336,7 @@ async def test_an_objective_run_ends_completed_with_the_result_in_chat():
         assistant = [m.text for m in chat if m.role == "assistant"]
         assert assistant[-1].splitlines()[0] == f"Result: {FLAG}"
         assert "objective_met" in llm.seen[1][1]
-        assert len(llm.seen) == 2
+        assert [tools for _, tools in llm.seen[2:]] == [["record_lessons"]]
     finally:
         await _cleanup(sid)
 
@@ -441,7 +441,7 @@ async def test_a_recovered_met_run_completes_with_the_result_posted_once():
     llm = ScriptLLM([])
     try:
         run, chat = await _drive(rid, llm)
-        assert run.status == "completed" and llm.seen == []
+        assert run.status == "completed" and [tools for _, tools in llm.seen] == [["record_lessons"]]
         results = [m.text for m in chat if m.role == "assistant" and m.text.startswith("Result: ")]
         assert len(results) == 1 and FLAG in results[0]
         assert run.planner["objective"]["delivered"] is True and run.planner["objective"]["closed"] is True

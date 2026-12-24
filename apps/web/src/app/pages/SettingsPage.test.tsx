@@ -5,7 +5,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 const h = vi.hoisted(() => {
   const settings = {
     llm: { provider: 'openai', model: 'gpt', reasoningEffort: 'medium' },
-    execution: { dockerImage: 'kali', mobileDockerImage: 'mobile' },
+    execution: { dockerImage: 'kali', mobileDockerImage: 'mobile', learnFromRuns: true },
     scope: { allowPrivateTargets: false, requestsPerSecond: 5 },
     report: { companyName: '', classification: '', contact: '' },
     notifications: { runFinished: true, runFailed: true, criticalFindings: true, reportReady: true, infra: true, operatorQuestions: true, updates: true },
@@ -68,6 +68,20 @@ describe('SettingsPage tabs', () => {
     expect(tab('Execution')).toHaveClass('on');
     expect(tab('Providers & keys')).not.toHaveClass('on');
     expect(screen.getByRole('heading', { name: 'Execution' })).toBeInTheDocument();
+  });
+
+  it('turns learning from runs off and saves it', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    renderPage('/settings?tab=execution');
+    const toggle = screen.getByRole('switch', { name: 'Learn from runs' });
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ execution: expect.objectContaining({ learnFromRuns: false }) as unknown }),
+    );
+    save.mockRestore();
   });
 
   it('writes the tab into the URL on click and leaves the default out', () => {
