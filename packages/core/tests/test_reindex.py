@@ -146,6 +146,47 @@ async def test_a_text_the_provider_refuses_does_not_hold_up_the_rest(model, monk
     assert await _counts(OTHER.label) == (5, 4)
 
 
+async def test_texts_the_provider_refuses_never_block_the_entries_after_them(model, monkeypatch):
+    model.target = OTHER
+    async with session_scope() as s:
+        for i in range(20):
+            await memory_repo.create_knowledge(s, {"id": f"ke-{i:02}", "content": f"{'bad' if i < 17 else 'good'} {i}"})
+
+    async def embed_texts(texts, target=None):
+        if any(t.startswith("bad") for t in texts):
+            return None
+        return [Embedding([1.0], target.label) for _ in texts]
+
+    monkeypatch.setattr(embeddings, "embed_texts", embed_texts)
+    assert await reindex.reindex() == 3
+    assert await _counts(OTHER.label) == (20, 3)
+    assert await reindex.problem(OTHER) == ""
+
+
+async def test_a_provider_that_is_down_is_given_up_after_a_few_requests(model, monkeypatch):
+    model.target = OTHER
+    await _fill(knowledge=20)
+    calls = []
+
+    async def embed_texts(texts, target=None):
+        calls.append(texts)
+
+    monkeypatch.setattr(embeddings, "embed_texts", embed_texts)
+    assert await reindex.reindex() == 0
+    assert len(calls) == 4
+    assert await reindex.problem(OTHER) == "the provider did not answer"
+
+
+async def test_a_later_success_clears_the_reported_failure(monkeypatch):
+    target = embeddings.local_target()
+    monkeypatch.setattr(local_embedder, "embedder", local_embedder.LocalEmbedder(
+        lambda: lambda texts: [[1.0] for _ in texts], idle_seconds=0))
+    await reindex._report(target)
+    assert await reindex.problem(target)
+    assert await embeddings.embed_texts(["a"], target)
+    assert await reindex.problem(target) == ""
+
+
 async def test_text_changed_while_it_was_embedded_waits_for_the_next_round(model):
     await _fill(knowledge=1)
     async with session_scope() as s:
@@ -198,8 +239,7 @@ async def test_rows_that_wait_for_a_vector_are_found_by_keywords():
         assert [r.id for r in await memory_repo.search_knowledge(s, "sqlmap mysql", None)] == [waiting.id]
 
 
-@pytest.mark.parametrize("provider, label", [("openrouter", "openai/text-embedding-3-small"), ("custom", None)])
-async def test_the_migration_labels_old_vectors_and_can_be_undone(provider, label):
+async def test_the_migration_leaves_old_vectors_unlabelled_and_can_be_undone():
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
 
@@ -214,22 +254,19 @@ async def test_the_migration_labels_old_vectors_and_can_be_undone(provider, labe
         await c.execute(text("CREATE SCHEMA migration_check"))
         await c.execute(text("SET LOCAL search_path TO migration_check, public"))
         for statement in (
-            "CREATE TABLE app_settings (llm jsonb)", "CREATE TABLE runs (provider varchar)",
-            "CREATE TABLE sessions (provider varchar)",
-            "CREATE TABLE provider_credentials (provider_id varchar, api_base varchar)",
             "CREATE TABLE knowledge_entries (id varchar, embedding vector(1536))",
             "CREATE TABLE engagement_memories (id varchar, embedding vector(1536))",
-            f"INSERT INTO runs VALUES ('{provider}')",
             f"INSERT INTO knowledge_entries VALUES ('a', '{vector}'), ('b', NULL)",
         ):
             await c.execute(text(statement))
         await c.run_sync(run, step.upgrade)
         rows = (await c.execute(text("SELECT id, embedding_model FROM knowledge_entries ORDER BY id"))).all()
-        assert [tuple(r) for r in rows] == [("a", label), ("b", None)]
-        await c.execute(text("INSERT INTO knowledge_entries VALUES ('c', '[1,2,3]', 'local/x')"))
+        assert [tuple(r) for r in rows] == [("a", None), ("b", None)]
+        await c.execute(text("INSERT INTO knowledge_entries VALUES ('c', '[1,2,3]', 'local/x'), "
+                             f"('d', '{vector}', 'acme/other'), ('e', '{vector}', 'openai/text-embedding-3-small')"))
         await c.run_sync(run, step.downgrade)
-        kept = (await c.execute(text("SELECT id FROM knowledge_entries WHERE embedding IS NOT NULL"))).scalars().all()
-        assert kept == (["a"] if label else [])
+        kept = (await c.execute(text("SELECT id FROM knowledge_entries WHERE embedding IS NOT NULL ORDER BY id"))).scalars().all()
+        assert kept == ["a", "e"]
         await c.rollback()
 
 
