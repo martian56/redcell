@@ -20,7 +20,6 @@ from ...repositories import decisions as decisions_repo
 from ...repositories import runs as runs_repo
 from ...schemas import ExecutionSettings
 from .. import context_window as cw
-from ..pricing import estimate_cost
 from ..provider_errors import is_context_overflow, redact, reported_window
 from .executor import _executor_llm
 from .facts import step_line
@@ -123,20 +122,10 @@ class CompactionMixin:
         model = self._answering_model(client, out)
         meter = self._meter()
         guess = cw.estimate_tokens(messages, tools)
-        prompt = int(out.get("input_tokens") or 0)
-        estimated = prompt <= 0
-        if estimated:
-            total = int(out.get("usage_tokens") or 0)
-            reply = int(out.get("output_tokens") or 0) or cw.estimate_tokens([self._assistant_msg(out)])
-            prompt = max(total - reply, 0) or meter.scale(guess)
-            out.update({"input_tokens": prompt, "output_tokens": reply})
-            if not total:
-                out["usage_tokens"] = prompt + reply
-                if not out.get("cost") and model[1]:
-                    out["cost"] = estimate_cost(model[1], prompt, reply, model[0])
-        else:
-            meter.calibrate(prompt, guess)
-        out["context"] = {"tokens": prompt, "window": self._policy(model).window, "estimated": estimated,
+        estimated = cw.fill_usage(out, meter.scale(guess), model)
+        if not estimated:
+            meter.calibrate(out["input_tokens"], guess)
+        out["context"] = {"tokens": out["input_tokens"], "window": self._policy(model).window, "estimated": estimated,
                           "model": model[1] or None}
 
     async def _book_agent(self, s, out: dict[str, Any], source: str) -> dict[str, Any] | None:

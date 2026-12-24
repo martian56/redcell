@@ -246,6 +246,8 @@ def _usage(resp: Any) -> tuple[int, int, int]:
     completion = _int(_field(u, "completion_tokens"))
     if not total:
         total = prompt + completion
+    elif prompt and not completion:
+        completion = max(total - prompt, 0)
     return total, prompt, completion
 
 

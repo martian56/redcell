@@ -275,3 +275,22 @@ async def test_the_newest_results_are_shortened_when_they_alone_do_not_fit(monke
     history = [*_history(2), *_batch(6, 12_000)]
     _, kept = await r._complete_in_context(history, [])
     assert r.records[0][0].after < SMALL_WINDOW * 0.8 and _pairs_hold(kept)
+
+
+@pytest.mark.parametrize("reported, tokens, total", [
+    ({"usage_tokens": 1200, "input_tokens": 1000}, (1000, 200), 1200),
+    ({"usage_tokens": 1200, "input_tokens": 1000, "output_tokens": 150}, (1000, 150), 1200),
+])
+async def test_missing_output_tokens_follow_from_the_total(monkeypatch, reported, tokens, total):
+    r = make_runner(monkeypatch)
+    out = {"role": "assistant", "content": "an answer", **reported}
+    r._measure(out, _history(1), [], r.llm)
+    assert (out["input_tokens"], out["output_tokens"]) == tokens and out["usage_tokens"] == total
+
+
+async def test_missing_output_tokens_are_estimated_when_the_total_does_not_tell(monkeypatch):
+    r = make_runner(monkeypatch)
+    out = {"role": "assistant", "content": "word " * 100, "usage_tokens": 1000, "input_tokens": 1000}
+    r._measure(out, _history(1), [], r.llm)
+    assert out["output_tokens"] > 50 and out["usage_tokens"] == 1000 + out["output_tokens"]
+    assert out["context"] == {"tokens": 1000, "window": SMALL_WINDOW, "estimated": False, "model": None}

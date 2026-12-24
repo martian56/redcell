@@ -13,6 +13,7 @@ from typing import Any
 from ..model_caps import caps
 from ..schemas import ExecutionSettings
 from .media import KEEP_MEDIA, MEDIA_KEY
+from .pricing import estimate_cost
 
 BYTES_PER_TOKEN = 3.5
 MESSAGE_OVERHEAD = 4
@@ -64,6 +65,24 @@ def estimate_tokens(messages: list[dict[str, Any]], tools: list[dict[str, Any]] 
     media = sum(len(m.get(MEDIA_KEY) or []) for m in messages)
     total = sum(message_tokens(m) for m in messages) + min(media, KEEP_MEDIA) * MEDIA_TOKENS
     return total + (_text_tokens(json.dumps(tools, default=str)) if tools else 0)
+
+
+def fill_usage(out: dict[str, Any], prompt_guess: int, model: tuple[str, str]) -> bool:
+    """Complete the usage of one answer where the provider left counts out: from the total when that is
+    enough, else by estimate. Returns whether the prompt size is an estimate."""
+    total, prompt, reply = (int(out.get(k) or 0) for k in ("usage_tokens", "input_tokens", "output_tokens"))
+    estimated = prompt <= 0
+    said = {"content": out.get("content"), "tool_calls": out.get("tool_calls")}
+    if not reply and (said["content"] or said["tool_calls"]):
+        reply = total - prompt if 0 < prompt < total else message_tokens(said)
+    if estimated:
+        prompt = max(total - reply, 0) or prompt_guess
+    if (prompt, reply) == (int(out.get("input_tokens") or 0), int(out.get("output_tokens") or 0)):
+        return estimated
+    out.update({"input_tokens": prompt, "output_tokens": reply, "usage_tokens": max(total, prompt + reply)})
+    if not out.get("cost") and model[1]:
+        out["cost"] = estimate_cost(model[1], prompt, reply, model[0])
+    return estimated
 
 
 @dataclass(frozen=True)
