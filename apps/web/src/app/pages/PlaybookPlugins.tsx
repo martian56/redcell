@@ -381,8 +381,13 @@ function UpdateReview({ data, onClose }: { data: PluginUpdateResult; onClose: ()
     setError(null);
     try {
       const skills = offered.filter((s) => chosen.has(s.path)).map((s) => s.name);
-      const { skipped } = await apply.mutateAsync({ id: plugin.id, commit: data.commit, skills });
-      if (skipped.length) toast(`Plugin updated. Skipped ${skippedText(skipped)}.`, 'warning');
+      const { skipped, kept } = await apply.mutateAsync({ id: plugin.id, commit: data.commit, skills });
+      const known = new Set(data.kept.map((k) => k.name));
+      const notes = [
+        ...(skipped.length ? [`Skipped ${skippedText(skipped)}.`] : []),
+        ...(kept.some((k) => !known.has(k.name)) ? [`Kept ${skippedText(kept.filter((k) => !known.has(k.name)))}.`] : []),
+      ];
+      if (notes.length) toast(`Plugin updated. ${notes.join(' ')}`, 'warning');
       else toast('Plugin updated', 'success');
       onClose();
     } catch (err) {
