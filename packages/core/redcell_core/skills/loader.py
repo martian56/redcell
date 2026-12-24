@@ -76,7 +76,8 @@ def _list_value(value: str, block: list[str]) -> list[str]:
 def _text_value(value: str, block: list[str]) -> str:
     if _BLOCK_SCALAR.match(value):
         return " ".join(" ".join(block).split())
-    lines = [line for line in block if not line.startswith("#")]
+    open_quote = value[:1] in ('"', "'") and not (len(value) > 1 and value.endswith(value[0]))
+    lines = block if open_quote else [line for line in block if not line.startswith("#")]
     return _unquote(" ".join(part for part in [value, *lines] if part))
 
 
