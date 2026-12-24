@@ -20,6 +20,7 @@ import { Icon } from '@/components/ui/Icon';
 import { errorDetail } from '@/lib/errors';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { runPath, sessionPath } from '../useConsoleRun';
+import { IndexProgress } from './IndexProgress';
 
 const TAB_IDS = ['engagements', 'knowledge'] as const;
 type Tab = (typeof TAB_IDS)[number];
@@ -329,6 +330,8 @@ export function KnowledgePage() {
           </button>
         )}
       </div>
+
+      <IndexProgress />
 
       {(searchError || (hasSearched && searchResults)) && (
         <div className="card" style={{ marginBottom: 16 }}>

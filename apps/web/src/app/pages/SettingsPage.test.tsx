@@ -28,6 +28,7 @@ vi.mock('@/features/hooks', () => ({
   useModelCatalog: () => ({ data: [] }),
   useModelFacts: () => undefined,
   useHelpers: () => ({ data: [] }),
+  useEmbeddings: () => ({ data: undefined }),
 }));
 
 import { SettingsPage } from './SettingsPage';
