@@ -7,6 +7,8 @@ import type {
   ChatAttachment,
   ChatCard,
   ChatMessage,
+  EmbeddingOption,
+  EmbeddingStatus,
   HelperStatus,
   HelperTask,
   EventMsg,
@@ -24,6 +26,10 @@ import type {
   SessionKind,
   SessionSettingsValues,
   Settings,
+  PluginDetail,
+  PluginEntry,
+  PluginInput,
+  PluginPreview,
   Skill,
   SkillDetail,
   VpnKind,
@@ -32,6 +38,7 @@ import type {
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
 import { mockAgentGraph } from './mockAgents';
+import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
 import { createMockSystem } from './mockSystem';
 
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
@@ -156,6 +163,16 @@ const HELPER_NOUNS: Record<HelperTask, string> = {
   draw: 'draw images',
 };
 
+const LOCAL_EMBEDDING: EmbeddingOption = {
+  provider: 'local', providerLabel: 'Runs on this server', model: 'sentence-transformers/all-MiniLM-L6-v2',
+  priceNote: 'free', dimension: 384,
+};
+const EMBEDDING_MODELS: EmbeddingOption[] = [
+  { provider: 'openai', providerLabel: 'OpenAI', model: 'text-embedding-3-small', priceNote: '$0.02 per million tokens', context: 8191, dimension: 1536 },
+  { provider: 'openai', providerLabel: 'OpenAI', model: 'text-embedding-3-large', priceNote: '$0.13 per million tokens', context: 8191, dimension: 3072 },
+  { provider: 'google', providerLabel: 'Google Gemini', model: 'gemini-embedding-001', priceNote: '$0.15 per million tokens', context: 2048, dimension: 3072 },
+];
+
 const HELPER_MODELS: Record<HelperTask, { provider: string; model: string }[]> = {
   see_image: [
     { provider: 'anthropic', model: 'claude-haiku-5-5' },
@@ -204,7 +221,7 @@ function dataUrlBlob(url: string): Blob {
 
 const DEFAULT_SETTINGS: Settings = {
   llm: { provider: 'moonshot', model: 'kimi-k3', apiKey: '', apiBase: '', reasoningEffort: 'high' },
-  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root' },
+  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root', learnFromRuns: true },
   scope: { allowPrivateTargets: false, requestsPerSecond: 10 },
   proxy: { enabled: false, url: '', rotation: 'off' },
   report: { companyName: 'REDCELL', classification: 'CONFIDENTIAL', contact: '', logoDataUrl: undefined },
@@ -304,8 +321,147 @@ function skillSummary(skill: SkillDetail): Skill {
   return summary;
 }
 
-function createSkillsMock(): ApiClient['skills'] {
-  const rows = new Map<string, { name: string; body: string | null; enabled: boolean }>();
+const MOCK_COMMIT = '0123456789abcdef0123456789abcdef01234567';
+
+const skillSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+
+function mockPluginSource(text: string): string {
+  const raw = text.trim();
+  const match =
+    /^([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(raw) ??
+    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
+  if (!match) throw new Error('422 Enter a GitHub repository as owner/repo');
+  const [, owner, repo = '', ref] = match;
+  return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
+}
+
+const MOCK_ENTRIES: PluginEntry[] = [
+  { name: 'web-kit', description: 'Notes for web applications.', source: '', folder: '', note: '' },
+  { name: 'network-kit', description: 'Notes for internal networks.', source: '', folder: '', note: '' },
+  { name: 'cloud-kit', description: 'Notes for cloud accounts.', source: 'acme/cloud-kit@v1', folder: './plugins/cloud', note: '' },
+  {
+    name: 'package-kit', description: '', source: '', folder: '',
+    note: 'not kept in a GitHub repository, so it cannot be previewed here',
+  },
+];
+
+function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
+  const source = 'file' in input ? `zip:${input.file.name}` : mockPluginSource(input.source);
+  const skill = (name: string, description: string, text: string) => {
+    const body = `---\nname: ${name}\ndescription: ${description}\n---\n\n${text}\n`;
+    const taken = [...rows.values()].find((row) => skillSlug(row.name) === skillSlug(name));
+    const owner = taken?.pluginId ? 'another plugin' : 'a custom playbook';
+    return {
+      name, description, body, path: `skills/${name}/SKILL.md`, kind: 'skill' as const, size: body.length,
+      valid: true, collides: !!taken, reason: taken ? `${owner} already has this name` : null, extraFiles: 0,
+    };
+  };
+  const base = {
+    version: '1.0.0', author: 'martian56', license: 'MIT', homepage: '', source, commit: MOCK_COMMIT, installedId: null,
+    entry: '', entries: [], leftOut: [],
+  };
+  if (/marketplace/i.test(source)) {
+    const listed = { ...base, entries: MOCK_ENTRIES, format: 'Codex marketplace', name: 'lab-marketplace', description: '' };
+    const choice = input.plugin;
+    if (!choice) return { ...listed, version: '', author: '', license: '', skills: [] };
+    const entry = MOCK_ENTRIES.find((e) => e.name === choice && !e.source);
+    if (!entry) throw new Error(`422 the repository does not list a plugin named ${choice}`);
+    return {
+      ...listed,
+      name: entry.name,
+      description: entry.description,
+      format: 'Codex plugin',
+      entry: entry.name,
+      leftOut: [{ kind: 'hooks', count: 3 }, { kind: 'mcp', count: 2 }, { kind: 'scripts', count: 7 }],
+      skills: [
+        skill(`${entry.name}-notes`, entry.description, 'Start with the smallest check.'),
+        { ...skill(`${entry.name}-triage`, 'Sort the findings.', 'Rank each finding.'), kind: 'command', path: 'commands/triage.md' },
+      ],
+    };
+  }
+  return {
+    ...base,
+    name: 'redcell-skills',
+    description: 'Extra playbooks for web and network testing.',
+    format: 'REDCELL plugin',
+    skills: [
+      skill('graphql-testing', 'Check GraphQL endpoints for introspection and missing access checks.', 'Ask for the schema first, then test each query as another user.'),
+      skill('jwt-testing', 'Check how an application signs and verifies tokens.', 'Decode the token, then try an unsigned one.'),
+      {
+        ...skill('sql-injection-testing', 'Test parameters for SQL injection.', 'Compare true and false conditions.'),
+        collides: true, reason: 'a built-in playbook already has this name',
+      },
+    ],
+  };
+}
+
+type SkillRows = Map<string, { name: string; body: string | null; enabled: boolean; pluginId?: string }>;
+
+function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): ApiClient['plugins'] {
+  const find = (id: string): PluginDetail => {
+    const plugin = plugins.get(id);
+    if (!plugin) throw new Error(`404 plugin ${id} not found`);
+    const skills = plugin.skills
+      .filter((k) => rows.has(k.name))
+      .map((k) => ({ ...k, enabled: rows.get(k.name)?.enabled ?? true }));
+    return { ...structuredClone(plugin), skills, skillCount: skills.length };
+  };
+  return {
+    list: async () => { await delay(); return [...plugins.keys()].map(find); },
+    get: async (id) => { await delay(); return find(id); },
+    preview: async (input) => {
+      await delay();
+      const preview = mockPluginPreview(input, rows);
+      return { ...preview, installedId: [...plugins.values()].find((p) => p.name === preview.name)?.id ?? null };
+    },
+    install: async (input, commit, names) => {
+      await delay();
+      const {
+        skills, installedId: _installedId, format: _format, entries: _entries, leftOut: _leftOut, ...preview
+      } = mockPluginPreview(input, rows);
+      if ([...plugins.values()].some((p) => p.name === preview.name)) throw new Error('409 plugin already installed');
+      const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
+      if (!chosen.length) throw new Error('422 none of the chosen skills can be installed');
+      const now = new Date().toISOString();
+      const id = `plg-${plugins.size + 1}`;
+      for (const k of chosen) rows.set(k.name, { name: k.name, body: k.body, enabled: true, pluginId: id });
+      plugins.set(id, {
+        ...preview, id, commit, enabled: false, updatable: !preview.source.startsWith('zip:'),
+        skillCount: chosen.length, installedAt: now, updatedAt: now,
+        skills: chosen.map((k) => ({ name: k.name, description: k.description, enabled: true, edited: false })),
+      });
+      return {
+        plugin: find(id),
+        installed: chosen.map((k) => k.name),
+        skipped: skills
+          .filter((k) => names.includes(k.name) && k.reason)
+          .map((k) => ({ name: k.name, reason: k.reason ?? '' })),
+      };
+    },
+    setEnabled: async (id, enabled) => {
+      await delay();
+      find(id);
+      plugins.get(id)!.enabled = enabled;
+      return find(id);
+    },
+    update: async (id, input) => {
+      await delay();
+      const plugin = find(id);
+      return {
+        applied: input.apply, currentCommit: plugin.commit, commit: plugin.commit, version: plugin.version,
+        added: [], available: [], changed: [], removed: [], kept: [], skipped: [], plugin,
+      };
+    },
+    remove: async (id) => {
+      await delay();
+      find(id);
+      for (const [key, row] of rows) if (row.pluginId === id) rows.delete(key);
+      plugins.delete(id);
+    },
+  };
+}
+
+function createSkillsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): ApiClient['skills'] {
   const builtinKeys = new Set(BUILTIN_SKILLS.map((s) => s.name.toLowerCase()));
 
   const effective = (): SkillDetail[] => {
@@ -319,7 +475,13 @@ function createSkillsMock(): ApiClient['skills'] {
         skill = current ? { ...current } : undefined;
       }
       if (!skill) continue;
-      byKey.set(key, { ...skill, enabled: row.enabled, customized: true });
+      const plugin = row.pluginId ? plugins.get(row.pluginId) : undefined;
+      byKey.set(key, {
+        ...skill,
+        enabled: row.enabled && (plugin?.enabled ?? true),
+        customized: true,
+        ...(plugin ? { source: 'plugin', pluginId: plugin.id, pluginName: plugin.name, pluginEnabled: plugin.enabled } : {}),
+      });
     }
     return [...byKey.values()].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
   };
@@ -343,7 +505,7 @@ function createSkillsMock(): ApiClient['skills'] {
       await delay();
       const parsed = parseSkillDoc(name, body);
       const key = parsed.name.toLowerCase();
-      rows.set(key, { name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
+      rows.set(key, { ...rows.get(key), name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
       return find(parsed.name);
     },
     setEnabled: async (name, enabled) => {
@@ -364,6 +526,8 @@ function createSkillsMock(): ApiClient['skills'] {
 }
 
 export function createMockClient(): ApiClient {
+  const mockPlugins = new Map<string, PluginDetail>();
+  const mockSkillRows: SkillRows = new Map();
   const db = makeFixtures();
   const agentsBase = Date.now();
   let settings = structuredClone(DEFAULT_SETTINGS);
@@ -404,7 +568,20 @@ export function createMockClient(): ApiClient {
       };
     });
   };
+  const embeddingStatus = (): EmbeddingStatus => {
+    const configured = settings.llm.embedding ?? { mode: 'automatic' as const };
+    const chosen = configured.mode === 'provider'
+      ? EMBEDDING_MODELS.find((m) => m.provider === configured.provider && m.model === configured.model)
+      : undefined;
+    const available = !chosen || mockKeys.includes(chosen.provider);
+    return {
+      configured, effective: chosen ?? LOCAL_EMBEDDING, local: LOCAL_EMBEDDING, available,
+      reason: available ? '' : `${chosen?.model} has no API key`,
+      options: EMBEDDING_MODELS.filter((m) => mockKeys.includes(m.provider)),
+    };
+  };
   let mockNgrok = false;
+  const knowledge = mockKnowledge();
   const mockDismissed: string[] = [];
   const chatSubs = new Map<string, Set<(m: ChatMessage) => void>>();
   const chatProducers = new Map<string, () => void>();
@@ -1148,6 +1325,10 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(helperStatus(main));
       },
+      async embeddings() {
+        await delay();
+        return structuredClone(embeddingStatus());
+      },
       async ngrokStatus() {
         await delay();
         return { configured: mockNgrok };
@@ -1558,6 +1739,11 @@ export function createMockClient(): ApiClient {
           id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
         }));
       },
+      async sessionHistory(sessionId, params) {
+        await delay();
+        const events = knowledgeEvents(knowledge, db.runs.filter((r) => r.sessionId === sessionId));
+        return events.filter((e) => !params?.type || e.type === params.type);
+      },
       subscribe(runId, cb): Unsubscribe {
         const timer = setInterval(() => {
           const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
@@ -1707,19 +1893,17 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
-      knowledge: async () => { await delay(); return []; },
-      createKnowledge: async (input) => {
+      ...createKnowledgeMock(knowledge, delay),
+      index: async () => {
         await delay();
-        return { id: 'ke-mock', content: input.content, category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const { effective, available, reason } = embeddingStatus();
+        const total = knowledge.length;
+        return { model: effective.model, total, indexed: available ? total : 0, running: false, available, reason };
       },
-      updateKnowledge: async (_id, input) => {
-        await delay();
-        return { id: _id, content: input.content ?? '', category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      },
-      deleteKnowledge: async () => { await delay(); },
       search: async () => { await delay(); return []; },
     },
-    skills: createSkillsMock(),
+    skills: createSkillsMock(mockPlugins, mockSkillRows),
+    plugins: createPluginsMock(mockPlugins, mockSkillRows),
   };
 }
 

@@ -1,6 +1,7 @@
 // HTTP/WS implementation of ApiClient.
 
 import type { ApiClient, Unsubscribe } from '../client';
+import type { PluginInput } from '../types';
 
 function resolveWsUrl(url: string): string {
   if (/^wss?:\/\//i.test(url)) return url;
@@ -45,6 +46,15 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
   };
 
   const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
+
+  const pluginForm = (input: PluginInput, fields: Record<string, string> = {}): RequestInit => {
+    const fd = new FormData();
+    if ('file' in input) fd.append('file', input.file, input.file.name);
+    else fd.append('source', input.source);
+    if (input.plugin) fd.append('plugin', input.plugin);
+    for (const [k, v] of Object.entries(fields)) fd.append(k, v);
+    return { method: 'POST', body: fd, headers: {} };
+  };
 
   const qs = (params?: Record<string, string | number | boolean | undefined>): string => {
     if (!params) return '';
@@ -190,6 +200,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       availableModels: () => req('/models/available'),
       modelCatalog: () => req('/models/catalog'),
       helpers: (main) => req(`/capabilities/helpers${qs(main)}`),
+      embeddings: () => req('/capabilities/embeddings'),
       ngrokStatus: () => req('/integrations/ngrok'),
       setNgrokToken: (token) => req('/integrations/ngrok', json({ token })),
       clearNgrokToken: () => req('/integrations/ngrok', { method: 'DELETE' }),
@@ -253,6 +264,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     events: {
       history: (runId, params) => req(`/runs/${runId}/events${qs(params)}`),
+      sessionHistory: (sessionId, params) => req(`/sessions/${sessionId}/events${qs(params)}`),
       subscribe: (runId, cb) => subscribe('events', runId, (m) => cb(m as never)),
     },
     shellIO: {
@@ -328,9 +340,11 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     memory: {
       engagements: (params) => req(`/memory/engagements${qs(params)}`),
       knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      knowledgeEntry: (id) => req(`/memory/knowledge/${encodeURIComponent(id)}`),
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
       deleteKnowledge: (id) => req(`/memory/knowledge/${id}`, { method: 'DELETE' }),
+      index: () => req('/memory/index'),
       search: (input) => req('/memory/search', json(input)),
     },
     skills: {
@@ -341,6 +355,17 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       setEnabled: (name, enabled) =>
         req(`/skills/${encodeURIComponent(name)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
       remove: (name) => req(`/skills/${encodeURIComponent(name)}`, { method: 'DELETE' }),
+    },
+    plugins: {
+      list: () => req('/plugins'),
+      get: (id) => req(`/plugins/${encodeURIComponent(id)}`),
+      preview: (input) => req('/plugins/preview', pluginForm(input)),
+      install: (input, commit, skills) =>
+        req('/plugins/install', pluginForm(input, { commit, skills: JSON.stringify(skills) })),
+      setEnabled: (id, enabled) =>
+        req(`/plugins/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ enabled }) }),
+      update: (id, input) => req(`/plugins/${encodeURIComponent(id)}/update`, json(input)),
+      remove: (id) => req(`/plugins/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     },
   };
 }

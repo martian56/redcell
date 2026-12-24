@@ -741,6 +741,14 @@ async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = De
     return [EventMsg.model_validate(e) for e in rows]
 
 
+@router.get("/sessions/{sid}/events", response_model=list[EventMsg])
+async def session_events(sid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
+                         type: str | None = Query(None)) -> list[EventMsg]:
+    await _get_session(s, sid)
+    rows = await events_repo.list_for_session(s, sid, type=type, q=p.q, limit=p.limit, offset=p.offset)
+    return [EventMsg.model_validate(e) for e in rows]
+
+
 @router.get("/runs/{rid}/plan", response_model=list[PlanTask])
 async def run_plan(rid: str, s: AsyncSession = Depends(db)) -> list[PlanTask]:
     run = await _get_run(s, rid)

@@ -204,6 +204,8 @@ Backend config is one root `.env` (see `.env.example`), read by both the API and
 - `REDCELL_DATABASE_URL`, `REDCELL_REDIS_URL`, `REDCELL_S3_*`: infrastructure.
 - `REDCELL_SECRET_KEY`: Fernet key for encrypting stored credentials. Set a real one before you go to production.
 - `REDCELL_ATTACHMENT_IMAGE_MAX_MB`, `REDCELL_ATTACHMENT_FILE_MAX_MB`, `REDCELL_ATTACHMENT_AUDIO_MAX_MB`, `REDCELL_ATTACHMENT_VIDEO_MAX_MB`: size limits for chat attachments (10, 25, 25 and 25 MB).
+- `REDCELL_DEFAULT_PLUGINS`: plugins installed from GitHub on the first start (default `martian56/redcell-skills`). Leave it empty to install none.
+- `REDCELL_GITHUB_TOKEN`: optional GitHub token for higher rate limits when plugins are looked up. It needs no permissions.
 
 Provider API keys, the execution image, scope guardrails, and report branding live in the Settings page and are stored in the database, encrypted where they need to be.
 
@@ -228,7 +230,7 @@ deploy.sh                    self-host deploy, interactive or answered through t
 ## Documentation
 
 - [How it compares](docs/COMPARISON.md) - what REDCELL does differently from a single-agent loop, advisory assistants, and scripted scanners, and where it is weaker.
-- [Knowledge corpus](docs/KNOWLEDGE.md) - load MITRE ATT&CK, OWASP WSTG, ASVS or your own JSONL into the knowledge store the planner retrieves from.
+- [Knowledge base](docs/KNOWLEDGE.md) - what runs learn and how it is used, and loading MITRE ATT&CK, OWASP WSTG, ASVS or your own JSONL.
 - [Skills](docs/SKILLS.md) - composable per-technique playbooks the agent can select by objective, and how to add your own.
 - [Chat attachments and helper models](docs/CHAT-MEDIA.md) - images, files and voice in the chat, which model reads them, and how they are served safely.
 - [Architecture](docs/ARCHITECTURE.md) - the components, how a run flows, cross-process coordination.

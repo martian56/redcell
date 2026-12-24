@@ -16,6 +16,8 @@ import type {
   CreateKnowledgeInput,
   CreateReportInput,
   DecideInterceptionEventInput,
+  EmbeddingIndex,
+  EmbeddingStatus,
   EngagementMemory,
   EventMsg,
   FileMeta,
@@ -63,6 +65,13 @@ import type {
   UpdateServerInput,
   Settings,
   Shell,
+  Plugin,
+  PluginDetail,
+  PluginInput,
+  PluginInstallResult,
+  PluginPreview,
+  PluginUpdateInput,
+  PluginUpdateResult,
   Skill,
   SkillDetail,
   User,
@@ -263,6 +272,7 @@ export interface ApiClient {
     availableModels(): Promise<AvailableModel[]>;
     modelCatalog(): Promise<AvailableModel[]>;
     helpers(main?: { runId?: string; provider?: string; model?: string }): Promise<HelperStatus[]>;
+    embeddings(): Promise<EmbeddingStatus>;
     ngrokStatus(): Promise<NgrokStatus>;
     setNgrokToken(token: string): Promise<NgrokStatus>;
     clearNgrokToken(): Promise<void>;
@@ -305,6 +315,7 @@ export interface ApiClient {
   };
   events: {
     history(runId: string, params?: ListQuery): Promise<EventMsg[]>;
+    sessionHistory(sessionId: string, params?: ListQuery): Promise<EventMsg[]>;
     subscribe(runId: string, cb: (e: EventMsg) => void): Unsubscribe;
   };
   shellIO: {
@@ -345,9 +356,11 @@ export interface ApiClient {
   memory: {
     engagements(params?: ListQuery): Promise<EngagementMemory[]>;
     knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    knowledgeEntry(id: string): Promise<KnowledgeEntry>;
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
     deleteKnowledge(id: string): Promise<void>;
+    index(): Promise<EmbeddingIndex>;
     search(input: MemorySearchInput): Promise<Array<EngagementMemory | KnowledgeEntry>>;
   };
   skills: {
@@ -356,5 +369,14 @@ export interface ApiClient {
     save(name: string, body: string): Promise<SkillDetail>;
     setEnabled(name: string, enabled: boolean): Promise<SkillDetail>;
     remove(name: string): Promise<void>;
+  };
+  plugins: {
+    list(): Promise<Plugin[]>;
+    get(id: string): Promise<PluginDetail>;
+    preview(input: PluginInput): Promise<PluginPreview>;
+    install(input: PluginInput, commit: string, skills: string[]): Promise<PluginInstallResult>;
+    setEnabled(id: string, enabled: boolean): Promise<PluginDetail>;
+    update(id: string, input: PluginUpdateInput): Promise<PluginUpdateResult>;
+    remove(id: string): Promise<void>;
   };
 }

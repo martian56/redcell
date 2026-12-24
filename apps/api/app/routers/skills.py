@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
+from redcell_core.repositories import plugins as plugins_repo
 from redcell_core.repositories import skills as skills_repo
 from redcell_core.schemas import SkillDetail, SkillEnabledInput, SkillSaveInput, SkillSummary
 from redcell_core.security import current_user
@@ -24,6 +25,9 @@ def _summary_fields(skill: Skill) -> dict:
         "enabled": skill.enabled,
         "overrides_builtin": skill.overrides_builtin,
         "customized": skill.customized,
+        "plugin_id": skill.plugin_id,
+        "plugin_name": skill.plugin_name,
+        "plugin_enabled": skill.plugin_enabled,
     }
 
 
@@ -34,6 +38,17 @@ def _detail(skill: Skill) -> SkillDetail:
         public_targets_only=skill.public_targets_only,
         body=skill.text,
     )
+
+
+async def _refuse_shadowed(s: AsyncSession, name: str) -> None:
+    row = await skills_repo.get_row(s, name)
+    skill = await skills_repo.find(s, name)
+    if row is None or not row.plugin_id or skill is None or skill.plugin_id:
+        return
+    plugin = await plugins_repo.get(s, row.plugin_id)
+    owner = plugin.name if plugin else "another"
+    raise HTTPException(409, f"The {owner} plugin has a playbook with the same name. "
+                             "Remove the plugin to change this one.")
 
 
 async def _require(s: AsyncSession, name: str) -> Skill:
@@ -59,6 +74,7 @@ async def save_skill(name: str, body: SkillSaveInput, s: AsyncSession = Depends(
         parsed = validate_custom_skill(name, body.body)
     except SkillError as exc:
         raise HTTPException(422, str(exc)) from exc
+    await _refuse_shadowed(s, parsed.name)
     await skills_repo.save_body(s, parsed.name, parsed.text)
     return _detail(await _require(s, parsed.name))
 
@@ -66,6 +82,9 @@ async def save_skill(name: str, body: SkillSaveInput, s: AsyncSession = Depends(
 @router.patch("/skills/{name}", response_model=SkillDetail)
 async def set_skill_enabled(name: str, body: SkillEnabledInput, s: AsyncSession = Depends(db)) -> SkillDetail:
     skill = await _require(s, name)
+    if body.enabled and not skill.plugin_enabled:
+        raise HTTPException(409, f"Turn on the {skill.plugin_name} plugin to use this playbook.")
+    await _refuse_shadowed(s, skill.name)
     await skills_repo.set_enabled(s, skill.name, body.enabled)
     return _detail(await _require(s, skill.name))
 

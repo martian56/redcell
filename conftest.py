@@ -11,12 +11,15 @@ them:
   - Redis    : logical DB index 15 (the app uses 0)
   - SeaweedFS    : `test-*` buckets (the app uses uploads/loot/reports/public)
   - Checkpts : disabled (SQLite checkpoint store off during tests)
+  - Plugins  : no default plugin, so nothing is fetched from GitHub
+  - Embedding model : no files and no download, so knowledge is matched by keywords
 
 The redirection happens at import time, ahead of importing redcell_core.db, so
 the async engine binds to the test database from the start.
 """
 
 import asyncio
+from pathlib import Path
 
 import pytest
 
@@ -47,6 +50,15 @@ settings.run_mode = "sim"
 # The suite logs in many times from one client; rate limiting would cause spurious
 # 429s. The dedicated rate-limit test re-enables it explicitly.
 settings.rate_limit_enabled = False
+settings.default_plugins = ""
+_embed_cache = settings.embed_cache
+settings.embed_cache = str(Path(__file__).parent / ".no-embedding-model")
+settings.embed_offline = True
+
+
+@pytest.fixture
+def real_embed_cache() -> str:
+    return _embed_cache
 
 
 # 2) Create the test database + schema once, on a throwaway loop. -----------------

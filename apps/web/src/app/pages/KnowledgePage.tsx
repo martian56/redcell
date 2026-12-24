@@ -1,24 +1,45 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { EngagementMemory, KnowledgeEntry } from '@redcell/api-client';
+import { Link } from 'react-router-dom';
+import type { EngagementMemory, KnowledgeEntry, Session } from '@redcell/api-client';
 import {
   useCreateKnowledge,
   useDeleteKnowledge,
   useEngagementMemories,
   useKnowledge,
+  useKnowledgeEntry,
   useMemorySearch,
+  useSessions,
   useUpdateKnowledge,
 } from '@/features/hooks';
+import { KNOWLEDGE_ORIGINS, knowledgeOrigin, originLabel, type KnowledgeOrigin } from '@/lib/knowledge';
+import { errorStatus } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import { errorDetail } from '@/lib/errors';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { runPath, sessionPath } from '../useConsoleRun';
+import { IndexProgress } from './IndexProgress';
 
-const TAB_IDS = ['engagements', 'knowledge'] as const;
+const TAB_IDS = ['knowledge', 'engagements'] as const;
 type Tab = (typeof TAB_IDS)[number];
 
-const CATEGORIES = ['technique', 'vulnerability', 'configuration', 'credential', 'general'];
+const ORIGIN_FILTERS: { id: KnowledgeOrigin | 'all'; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'learned', label: 'Learned from runs' },
+  { id: 'imported', label: 'Imported' },
+  { id: 'operator', label: 'Written by the operator' },
+];
+
+const NOTHING_FROM: Record<KnowledgeOrigin | 'all', string> = {
+  all: 'No knowledge entries yet. Runs save what they learn here when they finish, and you can add your own.',
+  learned: 'No run has saved a lesson yet. Lessons are saved when a run finishes.',
+  imported: 'No imported references.',
+  operator: 'You have not written any entries yet.',
+};
+
+const CATEGORIES = ['technique', 'pitfall', 'vulnerability', 'configuration', 'credential', 'general'];
 
 function ConfidenceBar({ value }: { value: number }) {
   const pct = Math.round(value * 100);
@@ -50,6 +71,35 @@ function ConfidenceBar({ value }: { value: number }) {
       <span className="mono" style={{ color: 'var(--tx-3)' }}>{pct}%</span>
     </span>
   );
+}
+
+function Origin({ entry, sessions }: { entry: KnowledgeEntry; sessions: Session[] | undefined }) {
+  const learned = knowledgeOrigin(entry.source) === 'learned';
+  const count = entry.sourceSessions.length;
+  const session = learned ? sessions?.find((s) => s.id === entry.sourceSessions[0]) : undefined;
+  return (
+    <span className="flex flex-col gap-0.5" style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+      {learned && session ? (
+        <span>
+          Learned from a run in{' '}
+          <Link className="underline hover:text-text" to={runLink(session.id, entry.externalId)}>
+            {session.name}
+          </Link>
+        </span>
+      ) : entry.url ? (
+        <a className="underline hover:text-text" href={entry.url} target="_blank" rel="noopener noreferrer">
+          {originLabel(entry.source)}
+        </a>
+      ) : (
+        <span>{originLabel(entry.source)}</span>
+      )}
+      {count > 0 && <span>{learned ? 'Seen' : 'Confirmed'} in {count === 1 ? '1 session' : `${count} sessions`}</span>}
+    </span>
+  );
+}
+
+function runLink(sessionId: string, runId: string | null | undefined): string {
+  return runId ? runPath(sessionId, runId) : sessionPath(sessionId);
 }
 
 function KnowledgeDialog({
@@ -150,14 +200,20 @@ function KnowledgeDialog({
 }
 
 export function KnowledgePage() {
-  const [tab, setTab] = useUrlState<Tab>('tab', { default: 'engagements', parse: oneOf(TAB_IDS) });
+  const [tab, setTab] = useUrlState<Tab>('tab', { default: 'knowledge', parse: oneOf(TAB_IDS) });
   const [submitted, setSubmitted] = useUrlState<string>('q', { default: '' });
+  const [origin, setOrigin] = useUrlState<KnowledgeOrigin | 'all'>('origin', {
+    default: 'all',
+    parse: oneOf(KNOWLEDGE_ORIGINS),
+  });
+  const [selected, setSelected] = useUrlState<string>('entry', { default: '', history: 'replace' });
   const [searchQuery, setSearchQuery] = useState(submitted);
   const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
   const [adding, setAdding] = useState(false);
 
   const { data: engagements, isLoading: loadingEng } = useEngagementMemories();
-  const { data: knowledge, isLoading: loadingKnow } = useKnowledge();
+  const { data: knowledge, isLoading: loadingKnow } = useKnowledge(origin === 'all' ? undefined : origin);
+  const { data: sessions } = useSessions();
   const createKnowledge = useCreateKnowledge();
   const updateKnowledge = useUpdateKnowledge();
   const deleteKnowledge = useDeleteKnowledge();
@@ -189,7 +245,19 @@ export function KnowledgePage() {
   };
 
   const engList = useMemo(() => engagements ?? [], [engagements]);
-  const knowList = useMemo(() => knowledge ?? [], [knowledge]);
+  const listed = useMemo(() => knowledge ?? [], [knowledge]);
+  const unlisted = !!selected && !!knowledge && !listed.some((k) => k.id === selected);
+  const { data: linked, error: linkError } = useKnowledgeEntry(unlisted ? selected : null);
+  const knowList = useMemo(
+    () => (unlisted && linked && (origin === 'all' || knowledgeOrigin(linked.source) === origin) ? [linked, ...listed] : listed),
+    [unlisted, linked, listed, origin],
+  );
+
+  const selectedRow = useRef<HTMLTableRowElement>(null);
+  const shown = tab === 'knowledge' && knowList.some((k) => k.id === selected);
+  useEffect(() => {
+    if (shown) selectedRow.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [shown, selected]);
 
   const handleCreate = async (data: { content: string; category: string; tags: string[]; confidence: number }) => {
     try {
@@ -213,6 +281,7 @@ export function KnowledgePage() {
   };
 
   const handleDelete = async (id: string) => {
+    if (id === selected) setSelected('');
     try {
       await deleteKnowledge.mutateAsync(id);
       toast('Knowledge entry deleted', 'success');
@@ -227,17 +296,19 @@ export function KnowledgePage() {
         <div className="flex gap-2">
           <button
             type="button"
-            className={`chip${tab === 'engagements' ? ' active' : ''}`}
-            onClick={() => setTab('engagements')}
-          >
-            Engagement History
-          </button>
-          <button
-            type="button"
+            aria-pressed={tab === 'knowledge'}
             className={`chip${tab === 'knowledge' ? ' active' : ''}`}
             onClick={() => setTab('knowledge')}
           >
             Knowledge Base
+          </button>
+          <button
+            type="button"
+            aria-pressed={tab === 'engagements'}
+            className={`chip${tab === 'engagements' ? ' active' : ''}`}
+            onClick={() => setTab('engagements')}
+          >
+            Engagement History
           </button>
         </div>
         <div className="grow" />
@@ -261,6 +332,8 @@ export function KnowledgePage() {
           </button>
         )}
       </div>
+
+      <IndexProgress />
 
       {(searchError || (hasSearched && searchResults)) && (
         <div className="card" style={{ marginBottom: 16 }}>
@@ -354,13 +427,35 @@ export function KnowledgePage() {
       )}
 
       {tab === 'knowledge' && (
+        <div className="seg" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
+          {ORIGIN_FILTERS.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className={origin === f.id ? 'on' : ''}
+              aria-pressed={origin === f.id}
+              onClick={() => setOrigin(f.id)}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {tab === 'knowledge' && unlisted && errorStatus(linkError) === 404 && (
+        <div role="status" className="meta" style={{ marginBottom: 14 }}>
+          The linked entry no longer exists.
+        </div>
+      )}
+
+      {tab === 'knowledge' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
             {loadingKnow ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : knowList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
-                No knowledge entries yet. Add techniques, patterns, and findings for the AI to reference.
+                {NOTHING_FROM[origin]}
               </div>
             ) : (
               <table className="tbl">
@@ -368,6 +463,7 @@ export function KnowledgePage() {
                   <tr>
                     <th>Content</th>
                     <th style={{ width: 100 }}>Category</th>
+                    <th style={{ width: 170 }}>Origin</th>
                     <th style={{ width: 80 }}>Confidence</th>
                     <th style={{ width: 100 }}>Tags</th>
                     <th style={{ width: 90 }}>Updated</th>
@@ -376,15 +472,31 @@ export function KnowledgePage() {
                 </thead>
                 <tbody>
                   {knowList.map((k) => (
-                    <tr key={k.id} className="row">
+                    <tr
+                      key={k.id}
+                      ref={k.id === selected ? selectedRow : undefined}
+                      className={`row${k.id === selected ? ' sel' : ''}`}
+                      aria-current={k.id === selected ? 'true' : undefined}
+                    >
                       <td>
-                        <span style={{ display: 'block', maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        <button
+                          type="button"
+                          aria-expanded={k.id === selected}
+                          className="block text-left"
+                          style={
+                            k.id === selected
+                              ? { maxWidth: 400, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
+                              : { maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
+                          }
+                          onClick={() => setSelected(k.id === selected ? '' : k.id)}
+                        >
                           {k.content}
-                        </span>
+                        </button>
                       </td>
                       <td>
                         <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{k.category}</span>
                       </td>
+                      <td><Origin entry={k} sessions={sessions} /></td>
                       <td><ConfidenceBar value={k.confidence} /></td>
                       <td>
                         <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>

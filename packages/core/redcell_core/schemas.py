@@ -477,6 +477,16 @@ class HelperModelRef(Camel):
 HelperTask = Literal["see_image", "read_file", "hear_audio", "watch_video", "speak", "draw"]
 
 
+class EmbeddingChoice(Camel):
+    mode: Literal["automatic", "local", "provider"] = "automatic"
+    provider: str = ""
+    model: str = ""
+
+    @property
+    def uses_provider(self) -> bool:
+        return self.mode == "provider" and bool(self.provider and self.model)
+
+
 class LlmSettings(Camel):
     provider: str = "moonshot"
     model: str = "kimi-k3"
@@ -486,6 +496,7 @@ class LlmSettings(Camel):
     fallbacks: list[LlmFallback] = []
     rotation: Literal["off", "executors"] = "off"
     helpers: dict[HelperTask, HelperModelRef] = {}
+    embedding: EmbeddingChoice = EmbeddingChoice()
 
 
 class HelperStatus(Camel):
@@ -501,6 +512,20 @@ class HelperStatus(Camel):
     options: list[AvailableModel] = []
 
 
+class EmbeddingOption(AvailableModel):
+    dimension: int | None = None
+
+
+class EmbeddingStatus(Camel):
+    """The embedding choice, the model that embeds now, and what else the operator could pick."""
+    configured: EmbeddingChoice
+    effective: EmbeddingOption
+    local: EmbeddingOption
+    available: bool
+    reason: str = ""
+    options: list[EmbeddingOption] = []
+
+
 class ExecutionSettings(Camel):
     backend: str = "local-docker"
     docker_image: str = "ghcr.io/martian56/redcell-kali:latest"
@@ -509,6 +534,7 @@ class ExecutionSettings(Camel):
     redroid_screen: str = "720x1280"
     ssh_host: str | None = ""
     ssh_user: str | None = "root"
+    learn_from_runs: bool = True
 
 
 class ScopeSettings(Camel):
@@ -920,6 +946,16 @@ class UpdateKnowledgeInput(Camel):
     confidence: float | None = None
 
 
+class EmbeddingIndex(Camel):
+    """How many knowledge entries and run summaries have a vector from the model in use."""
+    model: str
+    total: int = 0
+    indexed: int = 0
+    running: bool = False
+    available: bool = True
+    reason: str = ""
+
+
 class MemorySearchInput(Camel):
     query: str
     limit: int = 5
@@ -936,6 +972,9 @@ class SkillSummary(Camel):
     enabled: bool = True
     overrides_builtin: bool = False
     customized: bool = False
+    plugin_id: str | None = None
+    plugin_name: str | None = None
+    plugin_enabled: bool = True
 
 
 class SkillDetail(SkillSummary):
@@ -950,3 +989,119 @@ class SkillSaveInput(Camel):
 
 class SkillEnabledInput(Camel):
     enabled: bool
+
+
+# ---- plugins ----
+class PluginOut(Camel):
+    id: str
+    name: str
+    description: str = ""
+    version: str = ""
+    source: str
+    entry: str = ""
+    commit: str
+    author: str = ""
+    license: str = ""
+    homepage: str = ""
+    enabled: bool = False
+    updatable: bool = True
+    skill_count: int = 0
+    installed_at: str
+    updated_at: str
+
+
+class PluginSkillRow(Camel):
+    name: str
+    description: str = ""
+    enabled: bool = True
+    edited: bool = False
+
+
+class PluginDetail(PluginOut):
+    skills: list[PluginSkillRow] = []
+
+
+class PluginEnabledInput(Camel):
+    enabled: bool
+
+
+class PluginSkillPreview(Camel):
+    name: str
+    path: str
+    kind: str = "skill"
+    description: str = ""
+    size: int = 0
+    valid: bool = True
+    collides: bool = False
+    reason: str | None = None
+    extra_files: int = 0
+    body: str = ""
+
+
+class PluginEntry(Camel):
+    name: str
+    description: str = ""
+    source: str = ""
+    folder: str = ""
+    note: str = ""
+
+
+class PluginLeftOut(Camel):
+    kind: str
+    count: int
+
+
+class PluginPreview(Camel):
+    name: str
+    description: str = ""
+    version: str = ""
+    author: str = ""
+    license: str = ""
+    homepage: str = ""
+    source: str
+    commit: str
+    installed_id: str | None = None
+    format: str = ""
+    entry: str = ""
+    entries: list[PluginEntry] = []
+    left_out: list[PluginLeftOut] = []
+    skills: list[PluginSkillPreview] = []
+
+
+class PluginSkillNote(Camel):
+    name: str
+    reason: str
+
+
+class PluginInstallResult(Camel):
+    plugin: PluginDetail
+    installed: list[str] = []
+    skipped: list[PluginSkillNote] = []
+
+
+class PluginUpdateInput(Camel):
+    apply: bool = False
+    commit: str | None = None
+    skills: list[str] | None = None
+
+
+class PluginSkillChange(Camel):
+    name: str
+    description: str = ""
+    enabled: bool = True
+    body: str = ""
+    current_body: str = ""
+
+
+class PluginUpdateResult(Camel):
+    applied: bool = False
+    current_commit: str
+    commit: str
+    version: str = ""
+    added: list[PluginSkillPreview] = []
+    available: list[PluginSkillPreview] = []
+    changed: list[PluginSkillChange] = []
+    removed: list[str] = []
+    kept: list[PluginSkillNote] = []
+    skipped: list[PluginSkillNote] = []
+    plugin: PluginDetail

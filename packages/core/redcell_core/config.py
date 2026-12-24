@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # repo-root .env (three levels up), loaded whatever dir a process starts in
@@ -91,8 +91,16 @@ class Settings(BaseSettings):
 
     checkpoint_enabled: bool = True
 
+    embed_cache: str = ""
+    embed_offline: bool = False
+    embed_threads: int = 1
+    embed_idle_seconds: int = 300
+    embed_min_free_mb: int = 200
+
     # Directory of user-supplied SKILL.md playbooks (issue #299). Empty means none.
     skills_dir: str = ""
+    default_plugins: str = "martian56/redcell-skills"
+    github_token: SecretStr = SecretStr("")
 
     bucket_uploads: str = "uploads"
     bucket_loot: str = "loot"

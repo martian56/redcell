@@ -118,3 +118,13 @@ def test_models_dev_speech_and_transcription_models_become_specialists():
                                                "modalities": {"input": ["text"], "output": ["audio"]}}}}}
     out = sync.specialists(payload)
     assert out["groq"] == {"whisper-x": {"kind": "transcription", "price": {"per_million_tokens": [0.1, 0.0]}}}
+
+
+def test_models_dev_embedding_models_carry_price_context_and_dimension():
+    text = {"input": ["text"], "output": ["text"]}
+    payload = {"openai": {"models": {
+        "text-embedding-3-small": {"id": "text-embedding-3-small", "family": "text-embedding", "modalities": text,
+                                   "cost": {"input": 0.02, "output": 0}, "limit": {"context": 8191}},
+        "gpt-x": {"id": "gpt-x", "family": "gpt", "modalities": text}}}}
+    assert sync.specialists(payload)["openai"] == {"text-embedding-3-small": {
+        "kind": "embedding", "price": {"per_million_input_tokens": 0.02}, "context": 8191, "dimension": 1536}}

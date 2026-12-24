@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, FindingStatus, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
 export function useSessions() {
   const api = useApi();
@@ -395,6 +396,11 @@ export function useHelpers(runId?: string | null, opts?: { enabled?: boolean }) 
   });
 }
 
+export function useEmbeddings() {
+  const api = useApi();
+  return useQuery({ queryKey: ['embeddings'], queryFn: () => api.settings.embeddings(), staleTime: 30_000 });
+}
+
 export function useSetProviderKey() {
   const api = useApi();
   const qc = useQueryClient();
@@ -404,6 +410,7 @@ export function useSetProviderKey() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
       qc.invalidateQueries({ queryKey: ['helpers'] });
+      qc.invalidateQueries({ queryKey: ['embeddings'] });
       qc.invalidateQueries({ queryKey: ['available-models'] });
     },
   });
@@ -417,6 +424,7 @@ export function useRemoveProviderKey() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
       qc.invalidateQueries({ queryKey: ['helpers'] });
+      qc.invalidateQueries({ queryKey: ['embeddings'] });
       qc.invalidateQueries({ queryKey: ['available-models'] });
     },
   });
@@ -472,6 +480,7 @@ export function useSaveSettings() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['settings'] });
       qc.invalidateQueries({ queryKey: ['helpers'] });
+      qc.invalidateQueries({ queryKey: ['embeddings'] });
     },
   });
 }
@@ -857,6 +866,39 @@ export function useRunEvents(runId: string | null, max = 60) {
   return events;
 }
 
+const byTime = (a: KnowledgeUse, b: KnowledgeUse) => Date.parse(a.ts) - Date.parse(b.ts);
+
+/** Which knowledge entries the runs of a session used, oldest first, with the live run's as they happen. */
+export function useKnowledgeUses(sessionId: string | null, runId: string | null) {
+  const api = useApi();
+  const [uses, setUses] = useState<KnowledgeUse[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    const add = (events: EventMsg[]) => {
+      const parsed = events.map(parseKnowledgeUse).filter((u) => u !== null);
+      if (!active || !parsed.length) return;
+      setUses((prev) => {
+        const fresh = parsed.filter((u) => !prev.some((x) => x.id === u.id));
+        return fresh.length ? [...prev, ...fresh].sort(byTime) : prev;
+      });
+    };
+    setUses([]);
+    if (!sessionId) return;
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e])) : undefined;
+    api.events
+      .sessionHistory(sessionId, { type: 'knowledge', limit: 500 })
+      .then(add)
+      .catch(() => undefined);
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [api, sessionId, runId]);
+
+  return uses;
+}
+
 export function usePlan(runId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
@@ -1080,11 +1122,30 @@ export function useEngagementMemories(sessionId?: string) {
   });
 }
 
-export function useKnowledge(category?: string) {
+export function useKnowledge(origin?: KnowledgeOrigin) {
   const api = useApi();
   return useQuery({
-    queryKey: ['memory', 'knowledge', category],
-    queryFn: () => api.memory.knowledge(category ? { category } : undefined),
+    queryKey: ['memory', 'knowledge', 'list', origin],
+    queryFn: () => api.memory.knowledge(origin ? { origin } : undefined),
+  });
+}
+
+export function useEmbeddingIndex() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'index'],
+    queryFn: () => api.memory.index(),
+    refetchInterval: ({ state: { data } }) => (data?.available && data.indexed < data.total ? 3_000 : 60_000),
+  });
+}
+
+export function useKnowledgeEntry(id: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'knowledge', 'entry', id],
+    queryFn: () => api.memory.knowledgeEntry(id as string),
+    enabled: !!id,
+    retry: false,
   });
 }
 
@@ -1166,9 +1227,92 @@ export function useSetSkillEnabled() {
 
 export function useRemoveSkill() {
   const api = useApi();
-  const invalidate = useInvalidateSkills();
+  const invalidate = useInvalidatePlugins();
   return useMutation({
     mutationFn: (name: string) => api.skills.remove(name),
+    onSuccess: invalidate,
+  });
+}
+
+export function usePlugins() {
+  const api = useApi();
+  return useQuery({ queryKey: ['plugins'], queryFn: () => api.plugins.list() });
+}
+
+const fileIds = new WeakMap<File, number>();
+let nextFileId = 1;
+
+function fileId(file: File): number {
+  const id = fileIds.get(file) ?? nextFileId++;
+  fileIds.set(file, id);
+  return id;
+}
+
+export function usePluginPreview(input: PluginInput | null) {
+  const api = useApi();
+  const key = !input ? null : 'file' in input ? fileId(input.file) : input.source;
+  return useQuery({
+    queryKey: ['plugin-preview', key, input?.plugin ?? ''],
+    queryFn: () => api.plugins.preview(input as PluginInput),
+    enabled: !!input,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+export function usePluginUpdateCheck(id: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['plugin-update', id],
+    queryFn: () => api.plugins.update(id as string, { apply: false }),
+    enabled: !!id,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+function useInvalidatePlugins() {
+  const qc = useQueryClient();
+  const invalidateSkills = useInvalidateSkills();
+  return () => Promise.all([qc.invalidateQueries({ queryKey: ['plugins'] }), invalidateSkills()]);
+}
+
+export function useInstallPlugin() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: ({ input, commit, skills }: { input: PluginInput; commit: string; skills: string[] }) =>
+      api.plugins.install(input, commit, skills),
+    onSuccess: invalidate,
+  });
+}
+
+export function useSetPluginEnabled() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.plugins.setEnabled(id, enabled),
+    onSuccess: invalidate,
+  });
+}
+
+export function useApplyPluginUpdate() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: ({ id, commit, skills }: { id: string; commit: string; skills: string[] }) =>
+      api.plugins.update(id, { apply: true, commit, skills }),
+    onSuccess: invalidate,
+  });
+}
+
+export function useRemovePlugin() {
+  const api = useApi();
+  const invalidate = useInvalidatePlugins();
+  return useMutation({
+    mutationFn: (id: string) => api.plugins.remove(id),
     onSuccess: invalidate,
   });
 }

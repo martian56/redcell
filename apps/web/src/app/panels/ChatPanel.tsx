@@ -9,6 +9,7 @@ import { readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
   useFindings,
   useHelpers,
+  useKnowledgeUses,
   useLoot,
   useRun,
   useRunControls,
@@ -53,6 +54,8 @@ import {
 } from './chat/Attachments';
 import { usePendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
+import { KnowledgeUsed } from './chat/KnowledgeUsed';
+import type { KnowledgeUse } from '@/lib/knowledge';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
@@ -131,8 +134,10 @@ export function startsRun(messages: ChatMessage[], i: number): boolean {
 }
 
 export type ThreadRow =
-  | { kind: 'message'; message: ChatMessage; index: number; divider: boolean }
+  | { kind: 'message'; message: ChatMessage; index: number; divider: boolean; opened?: boolean }
   | { kind: 'empty'; run: Run };
+
+export type ChatRow = ThreadRow | { kind: 'knowledge'; runId: string; uses: KnowledgeUse[]; divider: boolean };
 
 const LIVE_RUN = new Set<Run['status']>(['queued', 'running', 'paused']);
 
@@ -154,6 +159,38 @@ export function threadRows(messages: ChatMessage[], runs: Run[] | undefined): Th
   });
   while (q < quiet.length) rows.push({ kind: 'empty', run: quiet[q++]! });
   return rows;
+}
+
+const rowRun = (row: ThreadRow): string => (row.kind === 'message' ? row.message.runId : row.run.id);
+
+export function withKnowledge(rows: ThreadRow[], uses: KnowledgeUse[]): ChatRow[] {
+  if (!uses.length) return rows;
+  const after = new Map<number, KnowledgeUse[]>();
+  const opening = new Map<number, KnowledgeUse[]>();
+  for (const use of uses) {
+    const own = rows.flatMap((row, i) => (rowRun(row) === use.runId ? [i] : []));
+    if (!own.length) continue;
+    const at = Date.parse(use.ts);
+    const earlier = own.filter((i) => {
+      const row = rows[i]!;
+      return row.kind !== 'message' || Date.parse(row.message.ts) <= at;
+    });
+    const [slot, index] = earlier.length ? [after, earlier[earlier.length - 1]!] : [opening, own[0]!];
+    slot.set(index, [...(slot.get(index) ?? []), use]);
+  }
+  return rows.flatMap((row, i): ChatRow[] => {
+    const before = opening.get(i);
+    const next = after.get(i);
+    const out: ChatRow[] = [];
+    if (before && row.kind === 'message') {
+      out.push({ kind: 'knowledge', runId: row.message.runId, uses: before, divider: row.divider });
+      out.push({ ...row, divider: false, opened: true });
+    } else {
+      out.push(row);
+    }
+    if (next) out.push({ kind: 'knowledge', runId: rowRun(row), uses: next, divider: false });
+    return out;
+  });
 }
 
 export function emptyRunLine(run: Run): string | null {
@@ -395,6 +432,7 @@ export function ChatPanel() {
   const chatRunId = otherLive?.id ?? runId;
   const { messages, send, loaded } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
+  const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
   const runReveal = useUI((s) => s.runReveal);
   const questionFocus = useUI((s) => s.questionFocus);
   const questionHandled = useUI((s) => s.questionHandled);
@@ -810,7 +848,7 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
 
-  const rows = threadRows(messages, runs);
+  const rows = withKnowledge(threadRows(messages, runs), knowledgeUses);
   const onlySelectedRun = rows.every((r) => r.kind === 'empty' && r.run.id === runId);
   const empty =
     loaded &&
@@ -1087,6 +1125,20 @@ export function ChatPanel() {
                     </div>
                   );
                 }
+                if (row.kind === 'knowledge') {
+                  return (
+                    <div key={`knowledge-${row.uses[0]!.id}`} className="flex flex-col gap-7">
+                      {row.divider ? (
+                        <RunDivider
+                          label={runDividerLabel(runById.get(row.runId), row.uses[0]!.ts)}
+                          runId={row.runId}
+                          current={row.runId === runId}
+                        />
+                      ) : null}
+                      <KnowledgeUsed uses={row.uses} />
+                    </div>
+                  );
+                }
                 const m = row.message;
                 const i = row.index;
                 const isQuestion = m.role === 'assistant' && (!!m.options?.length || m.id === waitingOn);
@@ -1115,7 +1167,7 @@ export function ChatPanel() {
                         runId={m.runId}
                         current={m.runId === runId}
                       />
-                    ) : newDay && dayLabel(m.ts) ? (
+                    ) : newDay && !row.opened && dayLabel(m.ts) ? (
                       <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
                     ) : null}
                     {m.card && m.card.type !== 'retry' ? (

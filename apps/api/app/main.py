@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 
 from fastapi import FastAPI
@@ -13,7 +14,7 @@ from redcell_core.logs import configure as configure_logging
 from redcell_core.storage import storage
 from sqlalchemy import text
 
-from . import background
+from . import background, default_plugins
 from .routers import (
     auth,
     chat_media,
@@ -23,6 +24,7 @@ from .routers import (
     memory,
     notifications,
     planning,
+    plugins,
     reports,
     resources,
     skills,
@@ -57,10 +59,13 @@ async def _health_report() -> dict[str, object]:
 async def lifespan(app: FastAPI):
     configure_logging()
     await bus.connect()
+    defaults = asyncio.create_task(default_plugins.install_defaults())
     try:
         yield
     finally:
         try:
+            defaults.cancel()
+            await asyncio.gather(defaults, return_exceptions=True)
             await background.shutdown()
         finally:
             await bus.close()
@@ -81,7 +86,8 @@ def create_app() -> FastAPI:
     prefix = settings.api_prefix
     for r in (auth.router, planning.router, resources.router, settings_router.router, infra.router,
               files.router, reports.router, system.router,
-              notifications.router, interceptions.router, memory.router, skills.router, vpn.router,
+              notifications.router, interceptions.router, memory.router, skills.router,
+              plugins.router, vpn.router,
               chat_media.router, ws.router):
         app.include_router(r, prefix=prefix)
 

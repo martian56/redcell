@@ -77,7 +77,7 @@ const h = vi.hoisted(() => {
       availableModels: vi.fn(async () => [{ provider: 'p', providerLabel: 'P', model: 'm' }]),
     },
     skills: { list: vi.fn(async () => skills) },
-    events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []) },
+    events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []), sessionHistory: vi.fn(async (): Promise<EventMsg[]> => []) },
     findings: { list: vi.fn(async () => []) },
     loot: { list: vi.fn(async () => []) },
     files: { downloadUrl: (id: string) => `/files/${id}`, upload: vi.fn() },
@@ -112,6 +112,7 @@ import {
   runDividerLabel,
   startsRun,
   threadRows,
+  withKnowledge,
 } from './ChatPanel';
 
 beforeAll(() => {
@@ -887,5 +888,60 @@ describe('jumping to a waiting question', () => {
     await screen.findByText('Which host first?');
     const row = document.querySelector('[data-msg-id="m5"]') as HTMLElement;
     await waitFor(() => expect(within(row).getByText('Needs your answer')).toBeInTheDocument());
+  });
+});
+
+describe('knowledge used by a run', () => {
+  const entry = (id: string, source: string | null = 'run') => ({ id, text: `Lesson ${id}`, category: 'technique', source });
+  const used = (id: string, runId: string, ts: string, ...entries: ReturnType<typeof entry>[]): EventMsg => ({
+    id, runId, ts, source: 'web', type: 'knowledge', text: JSON.stringify({ stage: 'plan', objective: 'o', entries }),
+  });
+
+  it('shows a compact line that opens to the entries, each linking to the knowledge page', async () => {
+    h.api.events.sessionHistory.mockResolvedValueOnce([
+      used('k-2', 'run-2', '2026-12-02T10:00:20Z', entry('ke-2'), entry('ke-3', null)),
+      used('k-1', 'run-2', '2026-12-02T10:00:10Z', entry('ke-1'), entry('ke-2')),
+    ]);
+    renderPanel();
+    const line = await screen.findByRole('button', { name: 'Used 3 knowledge entries' });
+    expect(h.api.events.sessionHistory).toHaveBeenCalledWith('ses-1', { type: 'knowledge', limit: 500 });
+    expect(line).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('Lesson ke-1')).toBeNull();
+    fireEvent.click(line);
+    expect(screen.getByText('Lesson ke-1').closest('a')).toHaveAttribute('href', '/knowledge?tab=knowledge&entry=ke-1');
+    expect(screen.getAllByText('technique, learned from a run')).toHaveLength(2);
+    expect(screen.getByText('technique, written by the operator')).toBeInTheDocument();
+    expect(document.querySelectorAll('[data-run-divider="run-2"]')).toHaveLength(1);
+  });
+
+  it('adds a line when the live run looks something up', async () => {
+    let push: (e: EventMsg) => void = () => undefined;
+    h.api.events.subscribe.mockImplementation(((_run: string, cb: (e: EventMsg) => void) => {
+      push = cb;
+      return () => undefined;
+    }) as never);
+    try {
+      renderPanel();
+      await screen.findByText('Retest which finding?');
+      act(() => push(used('k-9', 'run-2', '2026-12-02T10:02:00Z', entry('ke-1'))));
+      expect(await screen.findByRole('button', { name: 'Used 1 knowledge entry' })).toBeInTheDocument();
+    } finally {
+      h.api.events.subscribe.mockImplementation(() => () => undefined);
+    }
+  });
+
+  it('keeps each line inside its own run and moves the divider above an opening line', () => {
+    const use = (id: string, runId: string, ts: string) => ({ id, runId, ts, objective: '', entries: [entry(id)] });
+    const rows = withKnowledge(threadRows(h.thread, h.runs), [
+      use('a', 'run-1', '2026-12-01T09:01:30Z'),
+      use('b', 'run-1', '2026-12-01T09:01:40Z'),
+      use('c', 'run-2', '2026-12-02T10:00:10Z'),
+      use('d', 'run-gone', '2026-12-02T10:00:10Z'),
+    ]);
+    expect(
+      rows.map((r) =>
+        r.kind === 'knowledge' ? `${r.uses.map((u) => u.id).join('+')}:${r.divider}` : r.kind === 'message' ? `${r.message.id}:${r.divider}` : r.kind,
+      ),
+    ).toEqual(['m1:true', 'a+b:false', 'm2:false', 'c:true', 'm4:false', 'm3:false']);
   });
 });

@@ -64,4 +64,12 @@ describe('timeAgo', () => {
     expect(timeAgo(ago(3 * 3_600_000))).toBe('3h ago');
     expect(timeAgo(ago(2 * 86_400_000))).toBe('2d ago');
   });
+
+  it('says just now for a time that is this second or ahead of the local clock', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-12T12:00:00Z'));
+    expect(timeAgo(new Date(Date.now()).toISOString())).toBe('just now');
+    expect(timeAgo(new Date(Date.now() + 3_000).toISOString())).toBe('just now');
+    expect(timeAgo(new Date(Date.now() + 90_000).toISOString())).toBe('just now');
+  });
 });

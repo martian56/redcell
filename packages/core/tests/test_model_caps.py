@@ -6,7 +6,7 @@ import json
 import sys
 from pathlib import Path
 
-from redcell_core import model_caps
+from redcell_core import model_caps, model_info
 
 _ROOT = Path(__file__).resolve().parents[3]
 
@@ -141,3 +141,18 @@ def test_caps_carry_the_context_window():
     ember = model_caps.caps("openrouter", "meta/muse-ember")
     assert ember.context and ember.context >= 1_000_000
     assert model_caps.caps("acme", "mystery-9").context is None
+
+
+def test_embedding_models_are_listed_apart_from_chat_models():
+    caps = model_caps.caps("openai", "text-embedding-3-small")
+    assert (caps.kind, caps.dimension, caps.context) == ("embedding", 1536, 8191)
+    assert caps.tasks == ("embeddings",) and caps.output == ()
+    assert model_info.describe("openai", "OpenAI", "text-embedding-3-small")["price_note"] == "$0.02 per million tokens"
+    assert model_caps.caps("ollama", "nomic-embed-text").price == {"free": True}
+
+
+def test_the_dimension_comes_from_the_known_table_or_the_description():
+    assert model_caps.embedding_dimension("openai/text-embedding-3-large") == 3072
+    assert model_caps.embedding_dimension("acme/e", "returns fixed 1,536-dimension vectors") == 1536
+    assert model_caps.embedding_dimension("acme/e", "maps text to a 768-dimensional space") == 768
+    assert model_caps.embedding_dimension("acme/e", "a good model") is None

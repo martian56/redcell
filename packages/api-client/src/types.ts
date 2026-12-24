@@ -318,7 +318,7 @@ export interface DecideInterceptionEventInput {
   decidedBy?: InterceptionDecider;
 }
 
-export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint';
+export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint' | 'knowledge';
 
 export interface EventMsg {
   id: ID;
@@ -327,6 +327,13 @@ export interface EventMsg {
   source: string;
   type: EventType;
   text: string;
+}
+
+export interface KnowledgeUseEntry {
+  id: ID;
+  text: string;
+  category: string;
+  source: string | null;
 }
 
 export type DecisionOutcome = 'pending' | 'ok' | 'error' | 'blocked' | 'interrupted';
@@ -398,6 +405,25 @@ export interface HelperStatus {
   reason: string;
   enableWith: string[];
   options: AvailableModel[];
+}
+
+export interface EmbeddingChoice {
+  mode: 'automatic' | 'local' | 'provider';
+  provider?: string;
+  model?: string;
+}
+
+export interface EmbeddingOption extends AvailableModel {
+  dimension?: number | null;
+}
+
+export interface EmbeddingStatus {
+  configured: EmbeddingChoice;
+  effective: EmbeddingOption;
+  local: EmbeddingOption;
+  available: boolean;
+  reason: string;
+  options: EmbeddingOption[];
 }
 
 export interface ChatSendOptions {
@@ -536,6 +562,7 @@ export interface Settings {
     fallbacks?: { provider: string; model: string }[];
     rotation?: 'off' | 'executors';
     helpers?: Partial<Record<HelperTask, HelperModelRef>>;
+    embedding?: EmbeddingChoice;
   };
   execution: {
     backend: ExecutionBackendKind;
@@ -543,6 +570,7 @@ export interface Settings {
     mobileDockerImage: string;
     sshHost?: string;
     sshUser?: string;
+    learnFromRuns: boolean;
   };
   scope: {
     allowPrivateTargets: boolean;
@@ -903,6 +931,15 @@ export interface KnowledgeEntry {
   updatedAt: ISODate;
 }
 
+export interface EmbeddingIndex {
+  model: string;
+  total: number;
+  indexed: number;
+  running: boolean;
+  available: boolean;
+  reason: string;
+}
+
 export interface CreateKnowledgeInput {
   content: string;
   category?: string;
@@ -923,7 +960,7 @@ export interface MemorySearchInput {
   category?: string;
 }
 
-export type SkillSource = 'builtin' | 'directory' | 'custom';
+export type SkillSource = 'builtin' | 'directory' | 'custom' | 'plugin';
 
 export interface Skill {
   name: string;
@@ -934,10 +971,128 @@ export interface Skill {
   enabled: boolean;
   overridesBuiltin: boolean;
   customized: boolean;
+  pluginId?: string | null;
+  pluginName?: string | null;
+  pluginEnabled?: boolean;
 }
 
 export interface SkillDetail extends Skill {
   tools: string[];
   publicTargetsOnly: boolean;
   body: string;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  source: string;
+  entry: string;
+  commit: string;
+  author: string;
+  license: string;
+  homepage: string;
+  enabled: boolean;
+  updatable: boolean;
+  skillCount: number;
+  installedAt: string;
+  updatedAt: string;
+}
+
+export interface PluginSkill {
+  name: string;
+  description: string;
+  enabled: boolean;
+  edited: boolean;
+}
+
+export interface PluginDetail extends Plugin {
+  skills: PluginSkill[];
+}
+
+export type PluginSkillKind = 'skill' | 'command' | 'rule' | 'context';
+
+export interface PluginSkillPreview {
+  name: string;
+  path: string;
+  kind: PluginSkillKind;
+  description: string;
+  size: number;
+  valid: boolean;
+  collides: boolean;
+  reason: string | null;
+  extraFiles: number;
+  body: string;
+}
+
+export interface PluginEntry {
+  name: string;
+  description: string;
+  source: string;
+  folder: string;
+  note: string;
+}
+
+export interface PluginLeftOut {
+  kind: 'hooks' | 'mcp' | 'agents' | 'scripts' | 'binaries' | 'other';
+  count: number;
+}
+
+export interface PluginPreview {
+  name: string;
+  description: string;
+  version: string;
+  author: string;
+  license: string;
+  homepage: string;
+  source: string;
+  commit: string;
+  installedId: string | null;
+  format: string;
+  entry: string;
+  entries: PluginEntry[];
+  leftOut: PluginLeftOut[];
+  skills: PluginSkillPreview[];
+}
+
+export type PluginInput = ({ source: string } | { file: File }) & { plugin?: string };
+
+export interface PluginSkillNote {
+  name: string;
+  reason: string;
+}
+
+export interface PluginInstallResult {
+  plugin: PluginDetail;
+  installed: string[];
+  skipped: PluginSkillNote[];
+}
+
+export interface PluginUpdateInput {
+  apply: boolean;
+  commit?: string;
+  skills?: string[];
+}
+
+export interface PluginSkillChange {
+  name: string;
+  description: string;
+  enabled: boolean;
+  body: string;
+  currentBody: string;
+}
+
+export interface PluginUpdateResult {
+  applied: boolean;
+  currentCommit: string;
+  commit: string;
+  version: string;
+  added: PluginSkillPreview[];
+  available: PluginSkillPreview[];
+  changed: PluginSkillChange[];
+  removed: string[];
+  kept: PluginSkillNote[];
+  skipped: PluginSkillNote[];
+  plugin: PluginDetail;
 }

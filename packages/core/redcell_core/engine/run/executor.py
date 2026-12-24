@@ -15,13 +15,13 @@ from ...repositories import shells as shells_repo
 from ...repositories import skills as skills_repo
 from ...repositories.ids import now_iso
 from ...shell_output import persist as persist_shell_output
-from ...skills import load_skills, render_skills, select_skills, skill_index
+from ...skills import load_skills, read_section, render_skills, select_skills, shortened_skills, skill_index
 from .. import scope
 from ..browser import result_limit as browser_result_limit
 from ..engagement import is_restricted
 from ..kinds import get_kind
 from ..llm import LlmClient
-from ..tools import EXECUTOR_TOOLS
+from ..tools import EXECUTOR_TOOLS, READ_PLAYBOOK_TOOL
 from .decisions import _current_decision
 from .support import bad_call_result, not_run_result, parse_tool_args
 
@@ -117,6 +117,10 @@ def merge_playbook_names(current: list[str], extra: list[str]) -> list[str]:
     return out
 
 
+def _shorten(text: str, limit: int = 300) -> str:
+    return text if len(text) <= limit else text[:limit].rstrip() + "..."
+
+
 def operator_playbooks_note(names: list[str]) -> str:
     noun = "playbook" if len(names) == 1 else "playbooks"
     return (f"[Operator attached the {noun}: {', '.join(names)}. They load automatically into the "
@@ -175,7 +179,7 @@ class ExecutorMixin:
         """Skill index filtered to this session's kind, for the orchestrator to choose from."""
         kind = self.kind
         rows = [
-            {"name": row["name"], "description": row["description"], "kinds": row["kinds"]}
+            {"name": row["name"], "description": _shorten(row["description"]), "kinds": row["kinds"]}
             for row in skill_index(self._run_playbooks())
             if not row["kinds"] or kind in row["kinds"]
         ]
@@ -300,6 +304,10 @@ class ExecutorMixin:
         context = await self._delegate_context()
         if context:
             messages.append({"role": "user", "content": context})
+        knowledge = await self._executor_knowledge(agent_name, objective) if hasattr(
+            self, "_executor_knowledge") else ""
+        if knowledge:
+            messages.append({"role": "user", "content": knowledge})
         if skills:
             playbooks = render_skills(skills)
             if playbooks:
@@ -390,6 +398,7 @@ class ExecutorMixin:
                               f"model rotation: using {assigned.cfg.provider}/{assigned.cfg.model}")
 
         messages = await self._executor_preamble(agent_name, objective, skills)
+        tools = [*EXECUTOR_TOOLS, READ_PLAYBOOK_TOOL] if skills and shortened_skills(skills) else EXECUTOR_TOOLS
         report: dict[str, Any] = {}
         outputs: list[str] = []
         findings_here: list[str] = []
@@ -405,7 +414,7 @@ class ExecutorMixin:
                 messages.append({"role": "user", "content": (
                     "Step budget reached. Call report now with a concise summary of what you found "
                     "and any finding.")})
-            msg = await self._complete(messages, EXECUTOR_TOOLS, source=agent_name)
+            msg = await self._complete(messages, tools, source=agent_name)
             messages.append(self._assistant_msg(msg))
             tool_calls = msg.get("tool_calls") or []
             if not tool_calls:
@@ -484,6 +493,13 @@ class ExecutorMixin:
                         if self._was_interrupted(res):
                             interrupted = True
                             break
+                    elif cname == "read_playbook":
+                        res = read_section(skills or [], cargs.get("playbook"), cargs.get("section"),
+                                           cargs.get("offset"))
+                        await self._event(agent_name, "tool", " ".join(
+                            f"[{cname}] {cargs.get('playbook') or ''} {cargs.get('section') or ''}".split())[:200])
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": json.dumps(res, ensure_ascii=False)})
                     elif cname == "report":
                         fnd = cargs.get("finding")
                         if fnd:

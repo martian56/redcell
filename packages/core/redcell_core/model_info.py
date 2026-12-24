@@ -11,7 +11,7 @@ def _price_note(caps: model_caps.ModelCaps) -> str | None:
     price = caps.price or {}
     if price.get("free"):
         return "free"
-    for key, unit in (("per_minute", "per minute"), ("per_million_chars", "per million characters"),
+    for key, unit in (("per_million_input_tokens", "per million tokens"), ("per_minute", "per minute"), ("per_million_chars", "per million characters"),
                       ("per_second", "per second of audio"), ("per_image", "per image"),
                       ("per_million_image_tokens", "per million image tokens")):
         if isinstance(price.get(key), (int, float)):

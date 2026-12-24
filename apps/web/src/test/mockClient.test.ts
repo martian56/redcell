@@ -32,6 +32,56 @@ describe('sessions', () => {
   });
 });
 
+describe('plugins', () => {
+  it.each([
+    ['acme/lab', 'acme/lab'],
+    ['https://github.com/acme/lab', 'acme/lab'],
+    ['https://github.com/acme/lab.git/', 'acme/lab'],
+    ['https://github.com/acme/lab/tree/feature/x', 'acme/lab@feature/x'],
+  ])('previews %s', async (source, expected) => {
+    expect((await client.plugins.preview({ source })).source).toBe(expected);
+  });
+
+  it('refuses an install when every chosen playbook collides', async () => {
+    await client.skills.save('GraphQL testing', '---\nname: GraphQL testing\ndescription: Mine.\n---\n\nMy own notes.\n');
+    const input = { source: 'acme/lab' };
+    const preview = await client.plugins.preview(input);
+    await expect(client.plugins.install(input, preview.commit, ['graphql-testing'])).rejects.toThrow('422');
+    expect(await client.plugins.list()).toEqual([]);
+  });
+
+  it('keeps a custom playbook that has the name of an imported one', async () => {
+    const body = '---\nname: GraphQL testing\ndescription: Mine.\n---\n\nMy own notes.\n';
+    await client.skills.save('GraphQL testing', body);
+    const input = { source: 'acme/lab' };
+    const preview = await client.plugins.preview(input);
+    expect(preview.skills.find((k) => k.name === 'graphql-testing')).toMatchObject({ collides: true });
+    const result = await client.plugins.install(input, preview.commit, ['graphql-testing', 'jwt-testing']);
+    expect(result.installed).toEqual(['jwt-testing']);
+    expect(result.skipped).toEqual([{ name: 'graphql-testing', reason: 'a custom playbook already has this name' }]);
+    await client.plugins.remove(result.plugin.id);
+    expect((await client.skills.get('GraphQL testing')).body).toBe(body);
+  });
+
+  it('lists the plugins of a marketplace and installs the chosen one', async () => {
+    const source = 'acme/marketplace';
+    const listed = await client.plugins.preview({ source });
+    expect(listed.skills).toEqual([]);
+    expect(listed.entries.map((e) => e.name)).toContain('web-kit');
+    const input = { source, plugin: 'web-kit' };
+    const preview = await client.plugins.preview(input);
+    expect(preview.entry).toBe('web-kit');
+    const { plugin } = await client.plugins.install(input, preview.commit, preview.skills.map((k) => k.name));
+    expect(plugin).toMatchObject({ name: 'web-kit', source, entry: 'web-kit', skillCount: 2 });
+    await client.plugins.remove(plugin.id);
+    await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
+  });
+
+  it('refuses an address outside GitHub', async () => {
+    await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
+  });
+});
+
 describe('runs', () => {
   it('moves a run through pause, resume, and stop', async () => {
     const [session] = await client.sessions.list();

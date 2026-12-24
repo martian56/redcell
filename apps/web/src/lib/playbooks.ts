@@ -17,16 +17,17 @@ export function kindsLabel(kinds: string[]): string {
   return kinds.length ? kinds.map(kindLabel).join(', ') : 'All kinds';
 }
 
-export function sourceLabel(skill: Pick<Skill, 'source' | 'overridesBuiltin'>): string {
+export function sourceLabel(skill: Pick<Skill, 'source' | 'overridesBuiltin' | 'pluginName'>): string {
   if (skill.overridesBuiltin || skill.source === 'builtin') return 'Built in';
   if (skill.source === 'directory') return 'From the skills folder';
+  if (skill.source === 'plugin') return `Plugin: ${skill.pluginName ?? 'unknown'}`;
   return 'Custom';
 }
 
 export type RemoveAction = 'delete' | 'reset' | null;
 
 export function removeAction(skill: Pick<Skill, 'source' | 'overridesBuiltin' | 'customized'>): RemoveAction {
-  if (skill.source === 'custom' && !skill.overridesBuiltin) return 'delete';
+  if ((skill.source === 'custom' || skill.source === 'plugin') && !skill.overridesBuiltin) return 'delete';
   return skill.customized ? 'reset' : null;
 }
 
