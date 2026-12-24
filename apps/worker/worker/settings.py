@@ -14,6 +14,7 @@ from redcell_core.queue import redis_settings
 from redcell_core.storage import storage
 
 from .tasks import (
+    compact_run,
     generate_report,
     operate_shell,
     plan_turn,
@@ -49,7 +50,7 @@ async def on_shutdown(ctx) -> None:
 
 class WorkerSettings:
     functions = [run_engagement, plan_turn, resume_running, operate_shell, generate_report, retest_finding,
-                 retest_findings, reindex_embeddings]
+                 retest_findings, reindex_embeddings, compact_run]
     cron_jobs = [cron(reindex_embeddings, minute=set(range(0, 60, 10)), run_at_startup=True, max_tries=1)]
     on_startup = on_startup
     on_shutdown = on_shutdown

@@ -18,30 +18,49 @@ const TAG: Record<FeedType, { label: string; color: string }> = {
   thought: { label: 'THINK', color: 'var(--color-info)' },
   plan: { label: 'PLAN', color: 'var(--color-muted)' },
   knowledge: { label: 'KNOW', color: 'var(--color-muted)' },
+  compaction: { label: 'CTX', color: 'var(--color-muted)' },
 };
 
 function tagFor(type: EventType) {
   return TAG[type as FeedType] ?? { label: String(type).toUpperCase().slice(0, 5), color: 'var(--color-muted)' };
 }
 
-function FeedRow({ e }: { e: EventMsg }) {
+function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
   const [open, setOpen] = useState(false);
   const t = tagFor(e.type);
   const isThought = e.type === 'thought';
   const collapsible = isThought && e.text.length > 180;
+  const time = hhmmss(e.ts);
   return (
-    <div className="grid grid-cols-[58px_96px_1fr] items-baseline gap-3 border-b border-border px-3 py-1.5 text-xs hover:bg-panel2">
-      <span className="font-mono text-[11px] text-faint">{hhmmss(e.ts)}</span>
-      <span className="truncate font-mono text-[11px] text-muted">{e.source}</span>
+    <div
+      className={cn(
+        'flex flex-col gap-0.5 px-3 py-1.5 text-xs hover:bg-panel2',
+        '@[560px]:grid @[560px]:grid-cols-[58px_96px_1fr] @[560px]:items-baseline @[560px]:gap-3',
+        !sameSource && 'border-t border-border first:border-t-0',
+      )}
+    >
       <span
         className={cn(
-          'text-text',
+          'flex items-baseline gap-2 font-mono text-[11px] @[560px]:contents',
+          sameSource && 'hidden @[560px]:contents',
+        )}
+      >
+        <span className="order-2 ml-auto text-faint @[560px]:order-none @[560px]:ml-0">
+          {time}
+        </span>
+        <span className={cn('order-1 truncate text-muted @[560px]:order-none', sameSource && '@[560px]:invisible')}>
+          {e.source}
+        </span>
+      </span>
+      <span
+        className={cn(
+          'min-w-0 text-text',
           isThought && 'italic text-muted',
           collapsible && 'cursor-pointer',
           collapsible && !open && 'line-clamp-3',
         )}
         onClick={collapsible ? () => setOpen((o) => !o) : undefined}
-        title={collapsible ? (open ? 'Click to collapse' : 'Click to expand reasoning') : undefined}
+        title={collapsible ? (open ? 'Click to collapse' : 'Click to expand reasoning') : time}
       >
         <span
           className="mr-2 rounded-[3px] px-1.5 py-0.5 font-mono text-[9px] font-bold not-italic"
@@ -63,9 +82,9 @@ export function LiveFeedPanel() {
   if (events.length === 0) return <Empty>Waiting for activity…</Empty>;
 
   return (
-    <div className="h-full overflow-auto">
-      {events.map((e) => (
-        <FeedRow key={e.id} e={e} />
+    <div className="@container h-full overflow-auto">
+      {events.map((e, i) => (
+        <FeedRow key={e.id} e={e} sameSource={events[i - 1]?.source === e.source} />
       ))}
     </div>
   );

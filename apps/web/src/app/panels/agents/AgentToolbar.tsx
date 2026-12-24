@@ -1,12 +1,22 @@
 import { cn } from '@/lib/cn';
 import { AGENT_GROUPS, GROUP_TONE, type AgentGroup } from '@/features/agents';
+import type { AgentSort } from '@/features/usage';
 import { StatusDot } from '@/components/ui/primitives';
+import { Dropdown, type DropdownOption } from '@/components/ui/Dropdown';
+import { Icon } from '@/components/ui/Icon';
 
 export type AgentView = 'list' | 'graph';
 
 const VIEWS: { value: AgentView; label: string }[] = [
   { value: 'list', label: 'List' },
   { value: 'graph', label: 'Graph' },
+];
+
+const SORTS: DropdownOption<AgentSort>[] = [
+  { value: 'status', label: 'Status' },
+  { value: 'tokens', label: 'Tokens' },
+  { value: 'cost', label: 'Cost' },
+  { value: 'context', label: 'Context' },
 ];
 
 export function AgentToolbar({
@@ -18,6 +28,8 @@ export function AgentToolbar({
   view,
   onView,
   showViews,
+  sort,
+  onSort,
 }: {
   counts: Record<AgentGroup, number>;
   groups: AgentGroup[];
@@ -27,6 +39,8 @@ export function AgentToolbar({
   view: AgentView;
   onView: (view: AgentView) => void;
   showViews: boolean;
+  sort: AgentSort;
+  onSort: (sort: AgentSort) => void;
 }) {
   const shown = AGENT_GROUPS.filter((g) => counts[g] > 0 || groups.includes(g));
   const toggle = (g: AgentGroup) =>
@@ -63,6 +77,21 @@ export function AgentToolbar({
         aria-label="Search agents by name, objective or action"
         className="h-7 min-w-[120px] flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
       />
+      {view === 'list' ? (
+        <Dropdown
+          value={sort}
+          options={SORTS}
+          onChange={onSort}
+          align="right"
+          width={128}
+          trigger={
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-muted hover:text-text">
+              Sort by {SORTS.find((s) => s.value === sort)?.label?.toString().toLowerCase()}
+              <Icon name="chevronDown" size={11} className="text-faint" />
+            </span>
+          }
+        />
+      ) : null}
       {showViews ? (
         <div className="flex h-7 flex-none items-center rounded-[var(--radius)] border border-border bg-bg p-0.5" role="group" aria-label="View">
           {VIEWS.map((v) => (

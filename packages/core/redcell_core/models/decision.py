@@ -14,6 +14,7 @@ class Decision(Base):
     session_id: Mapped[str] = mapped_column(String, index=True)
     parent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     agent: Mapped[str] = mapped_column(String)
+    agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
     intent: Mapped[str] = mapped_column(Text, default="")
     tool: Mapped[str] = mapped_column(String)
     args: Mapped[str] = mapped_column(Text, default="")

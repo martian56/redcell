@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Agent } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
-import { fmtDuration } from '@/lib/format';
+import { fmtCost, fmtDuration, fmtShort } from '@/lib/format';
 import {
   AGENT_GROUPS,
   GROUP_LABEL,
@@ -14,8 +14,10 @@ import {
   groupOf,
   type AgentGroup,
 } from '@/features/agents';
+import { agentTokens, hasContext, sortAgents, type AgentSort } from '@/features/usage';
 import { Empty, StatusDot } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
+import { ContextUse } from './ContextUse';
 
 export const COLLAPSE_DONE_ABOVE = 6;
 
@@ -67,6 +69,23 @@ function NarrowMeta({ agent }: { agent: Agent }) {
   );
 }
 
+function UsageLine({ agent }: { agent: Agent }) {
+  const tokens = agentTokens(agent);
+  if (!tokens && !hasContext(agent)) return <NarrowMeta agent={agent} />;
+  return (
+    <span className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-0.5 pl-4 font-mono text-[10.5px] tabular-nums text-faint">
+      <ContextUse agent={agent} />
+      {tokens ? <span>
+          {fmtShort(tokens)}
+          <span className="hidden @sm:inline"> tokens</span>
+        </span> : null}
+      {agent.costUsd ? <span>{fmtCost(agent.costUsd)}</span> : null}
+      <span className="@sm:hidden">{callsText(agent)}</span>
+      {findingsText(agent) ? <span className="@sm:hidden">{findingsText(agent)}</span> : null}
+    </span>
+  );
+}
+
 function OpenRow({ agent, now, selected, onSelect }: RowProps) {
   const group = groupOf(agent.status);
   const ended = group === 'failed' || group === 'stopped';
@@ -92,22 +111,27 @@ function OpenRow({ agent, now, selected, onSelect }: RowProps) {
           {last}
         </span>
       ) : null}
-      <NarrowMeta agent={agent} />
+      <UsageLine agent={agent} />
     </RowButton>
   );
 }
 
-function DoneRow({ agent, now, selected, onSelect }: RowProps) {
+function CompactRow({ agent, now, selected, onSelect }: RowProps) {
+  const group = groupOf(agent.status);
   const text = agent.objective || agent.action;
+  const tokens = agentTokens(agent);
   return (
     <RowButton agent={agent} selected={selected} onSelect={onSelect} className="py-1.5 phone:py-2.5">
       <span className="flex items-center gap-2" data-tip={agent.outcome || undefined}>
-        <StatusDot color={GROUP_TONE.done} className="flex-none" />
+        <StatusDot color={GROUP_TONE[group]} className="flex-none" />
         <span className="w-[104px] flex-none truncate @lg:w-[132px] font-mono text-[11px] text-muted">{agent.name}</span>
         <span className="min-w-0 flex-1 truncate text-[11px] text-faint">{text}</span>
         <span className="flex flex-none gap-2 font-mono text-[10.5px] tabular-nums text-faint">
-          <span className="hidden text-right text-muted @sm:inline @lg:w-[68px]">{findingsText(agent)}</span>
-          <span className="hidden w-[56px] text-right @lg:inline">{callsText(agent)}</span>
+          <span className="hidden text-right text-muted @lg:inline @lg:w-[68px]">{findingsText(agent)}</span>
+          <span className="hidden w-[56px] text-right @2xl:inline">{callsText(agent)}</span>
+          {hasContext(agent) ? <ContextUse agent={agent} className="hidden w-[76px] @xl:inline-flex" /> : null}
+          {tokens ? <span className="w-[38px] text-right">{fmtShort(tokens)}</span> : null}
+          {agent.costUsd ? <span className="w-[40px] text-right">{fmtCost(agent.costUsd)}</span> : null}
           <span className="w-[48px] text-right">{duration(agent, now)}</span>
         </span>
       </span>
@@ -141,6 +165,7 @@ export function AgentList({
   root,
   agents,
   filtered,
+  sort,
   now,
   doneOpen,
   onDoneOpen,
@@ -150,6 +175,7 @@ export function AgentList({
   root: Agent | null;
   agents: Agent[];
   filtered: boolean;
+  sort: AgentSort;
   now: number;
   doneOpen: boolean;
   onDoneOpen: (open: boolean) => void;
@@ -166,16 +192,22 @@ export function AgentList({
             <Meta agent={root} now={now} />
           </span>
           {root.action ? <span className="mt-1 block truncate pl-4 text-[11px] text-muted">{root.action}</span> : null}
+          <UsageLine agent={root} />
         </RowButton>
       ) : null}
-      {AGENT_GROUPS.map((group) => {
+      {sort !== 'status'
+        ? sortAgents(agents, sort).map((a) => (
+            <CompactRow key={a.id} agent={a} now={now} selected={selectedId === a.id} onSelect={onSelect} />
+          ))
+        : null}
+      {(sort === 'status' ? AGENT_GROUPS : []).map((group) => {
         const members = agents
           .filter((a) => groupOf(a.status) === group)
           .sort(group === 'running' || group === 'waiting' ? byStart : byLatestFinish);
         if (!members.length) return null;
         const collapsible = group === 'done' && !filtered && members.length > COLLAPSE_DONE_ABOVE;
         const open = !collapsible || doneOpen;
-        const Row = group === 'done' ? DoneRow : OpenRow;
+        const Row = group === 'done' ? CompactRow : OpenRow;
         return (
           <section key={group} aria-label={`${GROUP_LABEL[group]} agents`}>
             <GroupHeading group={group} count={members.length} open={open} onToggle={collapsible ? () => onDoneOpen(!doneOpen) : undefined} />

@@ -19,7 +19,7 @@ from ..repositories import runs as runs_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..schemas import LlmSettings
-from . import media
+from . import context_window, media
 from .llm import LlmClient
 
 _SYSTEM = (
@@ -215,6 +215,8 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
         out = await llm.complete(await media.hydrate(messages, main=(provider, model)), tools=[_CONTINUE_TOOL])
     except Exception as exc:
         return {"kind": "reply", "text": f"Chat model call failed: {exc}"}
+    context_window.fill_usage(out, context_window.estimate_tokens(messages, [_CONTINUE_TOOL]), (provider, model))
+    await _book_answer(run_id, out)
     lead = " ".join(notices)
 
     for tc in out.get("tool_calls") or []:
@@ -229,6 +231,19 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
                     "text": f"{lead}\n\n{reply}" if lead else reply}
     reply = out.get("content") or "(no response)"
     return {"kind": "reply", "text": f"{lead}\n\n{reply}" if lead else reply}
+
+
+async def _book_answer(run_id: str, out: dict[str, Any]) -> None:
+    """Book a chat answer on the run and on its main agent, which is who the operator is talking to."""
+    tokens, cost = int(out.get("usage_tokens") or 0), float(out.get("cost") or 0.0)
+    if not (tokens or cost):
+        return
+    used, reply = int(out.get("input_tokens") or 0), int(out.get("output_tokens") or 0)
+    async with session_scope() as s:
+        await runs_repo.set_meters(s, run_id, tokens, cost, 0, input_delta=used, output_delta=reply)
+        agent = await agents_repo.root(s, run_id)
+        if agent is not None:
+            await agents_repo.book_usage(s, agent.id, input_tokens=used, output_tokens=reply, cost_usd=cost)
 
 
 async def _keep_reading(run_id: str, message_id: str, prepared: media.Prepared) -> None:

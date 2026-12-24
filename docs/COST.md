@@ -22,6 +22,10 @@ If none apply (an unknown model on a direct provider), cost is 0 rather than a w
 
 The model catalog uses names like `glm-5.3`, `claude-opus-5`, and `deepseek-v4-pro`. LiteLLM has no prices for them, so `completion_cost` returned 0 and the run never accumulated any cost. The price-table fallback fixes this.
 
+## Per-agent accumulation
+
+Each agent keeps its own input tokens, output tokens and cost. The Agents panel shows who spent what. See [Context and compaction](CONTEXT.md).
+
 ## Per-run accumulation
 
 Each metered call adds its tokens and cost onto the run via `runs.set_meters`. The run's `tokens` and `cost_usd` grow as the engagement proceeds.
@@ -60,7 +64,7 @@ For non-OpenRouter providers the number is an estimate. It is only as accurate a
 
 Prompt caching, batch discounts, and provider promotions are not modeled in the table, so estimated cost can run high or low.
 
-If a provider omits usage, tokens and cost for that call are 0.
+If a provider omits usage, tokens are estimated from the messages and the reply, and the agent's context is marked as an estimate.
 
 ## Budgets
 

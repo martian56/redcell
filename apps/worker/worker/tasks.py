@@ -49,11 +49,21 @@ async def run_engagement(ctx, run_id: str) -> None:
         await LiveRunner(bus, run_id).run()
     else:
         await Simulator(bus).run_one(run_id)
+    await compact_run(ctx, run_id)
+
+
+async def compact_run(ctx, run_id: str) -> None:
+    from redcell_core.engine.run.compaction import compact_idle_run
+    try:
+        await compact_idle_run(bus, run_id)
+    except Exception:
+        _log.exception("could not compact the context of run %s", run_id)
 
 
 async def plan_turn(ctx, run_id: str) -> None:
     from redcell_core.engine.planning.runner import run_planning_turn
     await run_planning_turn(bus, run_id)
+    await compact_run(ctx, run_id)
 
 
 async def resume_running(ctx) -> None:

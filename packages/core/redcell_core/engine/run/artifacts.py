@@ -85,15 +85,17 @@ def cleanup_message(removed: list, left: list) -> str | None:
     return "\n".join(lines)
 
 
+OUTSTANDING = ("Changes earlier REDCELL runs made on the target that are still there. They were put there by "
+               "this engagement, so do not report them as findings. If you can, remove them and mark them removed "
+               "with record_target_artifact:")
+
+
+def outstanding_line(r) -> str:
+    return f"- {r.id} {_line(r)}: {r.description}" if r.description else f"- {r.id} {_line(r)}"
+
+
 def outstanding_note(rows: list) -> str | None:
-    if not rows:
-        return None
-    lines = ["Changes earlier REDCELL runs made on the target that are still there. They were put there by "
-             "this engagement, so do not report them as findings. If you can, remove them and mark them removed "
-             "with record_target_artifact:"]
-    for r in rows[:LISTED]:
-        lines.append(f"- {r.id} {_line(r)}: {r.description}" if r.description else f"- {r.id} {_line(r)}")
-    return "\n".join(lines)
+    return "\n".join([OUTSTANDING, *(outstanding_line(r) for r in rows[:LISTED])]) if rows else None
 
 
 class TargetArtifactsMixin:

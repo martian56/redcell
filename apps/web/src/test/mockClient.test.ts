@@ -417,3 +417,114 @@ describe('agents', () => {
     expect((await client.agents.graph('run-globex-1')).nodes).toEqual([]);
   });
 });
+
+describe('the usage of a demo run', () => {
+  const RUN = 'run-acme-1';
+  const HOUR = 3_600_000;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function settle<T>(work: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(500);
+    return work;
+  }
+
+  const read = async (c: ApiClient) => {
+    const { nodes } = await settle(c.agents.graph(RUN));
+    const run = await settle(c.runs.get(RUN));
+    return { nodes, tokens: run.tokens, costUsd: run.costUsd, past: await settle(c.runs.compactions(RUN)) };
+  };
+
+  it.each(['stop', 'pause'] as const)('stands still after %s and goes on from there', async (action) => {
+    vi.useFakeTimers();
+    const c = createMockClient();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle(c.runs[action](RUN));
+    const before = await read(c);
+    await vi.advanceTimersByTimeAsync(5 * HOUR);
+    expect(await read(c)).toEqual(before);
+    await settle(c.runs.resume(RUN));
+    const after = await read(c);
+    expect(after.past).toEqual(before.past);
+    expect(after.tokens - before.tokens).toBeLessThan(200_000);
+    await vi.advanceTimersByTimeAsync(5 * HOUR);
+    expect((await read(c)).tokens).toBeGreaterThan(after.tokens);
+  });
+});
+
+describe('the steps of a demo run after a pause', () => {
+  const RUN = 'run-acme-1';
+  const HOUR = 3_600_000;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('carry the time at which they happened', async () => {
+    vi.useFakeTimers();
+    const settle = async <T>(work: Promise<T>): Promise<T> => {
+      await vi.advanceTimersByTimeAsync(500);
+      return work;
+    };
+    const c = createMockClient();
+    const steps = async () => new Map((await settle(c.runs.decisions(RUN, { agentId: 'ag-orch' }))).map((d) => [d.id, d.ts]));
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle(c.runs.pause(RUN));
+    const paused = Date.now();
+    const before = await steps();
+    await vi.advanceTimersByTimeAsync(HOUR);
+    await settle(c.runs.resume(RUN));
+    const resumed = Date.now();
+    await vi.advanceTimersByTimeAsync(60_000);
+    const after = await steps();
+    const fresh = [...after].filter(([id]) => !before.has(id));
+    expect(fresh.length).toBeGreaterThan(5);
+    fresh.forEach(([, ts]) => expect(Date.parse(ts)).toBeGreaterThan(resumed - 1_000));
+    [...after].filter(([id]) => before.has(id)).forEach(([id, ts]) => expect(ts).toBe(before.get(id)));
+
+    await settle(c.runs.pause(RUN));
+    await vi.advanceTimersByTimeAsync(HOUR);
+    await settle(c.runs.resume(RUN));
+    const later = await steps();
+    fresh.filter(([id]) => later.has(id)).forEach(([id, ts]) => expect(later.get(id)).toBe(ts));
+
+    await vi.advanceTimersByTimeAsync(2 * HOUR);
+    const { nodes } = await settle(c.agents.graph(RUN));
+    const times = nodes.flatMap((n) => [n.startedAt, n.finishedAt]).filter((t) => t != null).map((t) => Date.parse(t));
+    expect(times.filter((t) => t > paused && t < resumed - 1_000)).toEqual([]);
+    expect(times.some((t) => t >= resumed)).toBe(true);
+  });
+});
+
+describe('the steps of a demo agent that finishes', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('keep the time they had while it worked', async () => {
+    vi.useFakeTimers();
+    const settle = async <T>(work: Promise<T>): Promise<T> => {
+      await vi.advanceTimersByTimeAsync(500);
+      return work;
+    };
+    const c = createMockClient();
+    const seen = new Map<string, string>();
+    const finished = new Set<string>();
+    const moved: string[] = [];
+    for (let round = 0; round < 40; round += 1) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      const { nodes } = await settle(c.agents.graph('run-acme-1'));
+      for (const n of nodes) {
+        if (n.finishedAt) finished.add(n.id);
+        for (const d of await settle(c.runs.decisions('run-acme-1', { agentId: n.id }))) {
+          if (d.id.endsWith('-report')) continue;
+          const had = seen.get(d.id);
+          if (had && had !== d.ts) moved.push(d.id);
+          seen.set(d.id, d.ts);
+        }
+      }
+    }
+    expect(finished.size).toBeGreaterThan(0);
+    expect(moved).toEqual([]);
+  });
+});

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,11 +19,14 @@ from redcell_core.bus import (
     vpn_control_channel,
 )
 from redcell_core.db import session_scope
+from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
+from redcell_core.events import emit
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import compactions as compactions_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
@@ -48,6 +52,9 @@ from redcell_core.schemas import (
     BrowserControlInput,
     ChatMessage,
     ChatSendInput,
+    CompactInput,
+    CompactOutput,
+    ContextCompaction,
     CoverageHostEntry,
     CoverageStats,
     CreateRunInput,
@@ -55,6 +62,7 @@ from redcell_core.schemas import (
     Decision,
     EventMsg,
     EvidenceEntry,
+    ExecutionSettings,
     Finding,
     Host,
     IntelEntity,
@@ -70,6 +78,7 @@ from redcell_core.schemas import (
     ProxyEntry,
     RecentRun,
     Run,
+    RunContext,
     Session,
     SessionServer,
     SetActiveRunInput,
@@ -486,6 +495,46 @@ async def agent_graph(rid: str, s: AsyncSession = Depends(db)) -> AgentGraph:
     )
 
 
+@router.get("/runs/{rid}/context", response_model=RunContext)
+async def run_context(rid: str, s: AsyncSession = Depends(db)) -> RunContext:
+    run = await _get_run(s, rid)
+    agent = await agents_repo.root(s, rid)
+    cfg = await settings_repo.get(s)
+    limits = ExecutionSettings(**(cfg.execution or {}))
+    provider = run.provider or LlmSettings(**(cfg.llm or {})).provider
+    policy = context_policy(provider, run.model, limits, agent.context_window if agent else None)
+    return RunContext(run_id=rid, agent=Agent.model_validate(agent) if agent else None,
+                      auto_compact=limits.auto_compact, compact_at_tokens=policy.trigger,
+                      pending=await steer.compact_requested(rid) or await steer.compacting(rid))
+
+
+@router.get("/runs/{rid}/compactions", response_model=list[ContextCompaction])
+async def list_compactions(rid: str, s: AsyncSession = Depends(db)) -> list[ContextCompaction]:
+    await _get_run(s, rid)
+    return [ContextCompaction.model_validate(row) for row in await compactions_repo.list_for_run(s, rid)]
+
+
+@router.post("/runs/{rid}/compact", response_model=CompactOutput, status_code=202)
+async def compact_context(rid: str, body: CompactInput, s: AsyncSession = Depends(db)) -> CompactOutput:
+    """Compact the main agent's context: before its next step when the run is live, right away when it is not."""
+    run = await _get_run(s, rid)
+    agent = await agents_repo.root(s, rid)
+    if agent is None or not agent.context_tokens:
+        raise HTTPException(409, "There is nothing to compact yet.")
+    if not await steer.request_compact(rid, body.focus):
+        raise HTTPException(503, "Could not ask the run to compact its context. Try again.")
+    try:
+        await emit(bus, rid, "operator", "compaction", json.dumps(
+            {"state": "requested", "agent": agent.name, "focus": (body.focus or "").strip()}))
+    except Exception:
+        get_logger("api.runs").warning("could not record a compaction request for run %s", rid, exc_info=True)
+    await s.refresh(run)
+    live = run.status in runs_repo.LIVE_STATUSES
+    if not live:
+        await queue.enqueue("compact_run", rid)
+    return CompactOutput(status="next_step" if live else "started")
+
+
 @router.get("/agents/{aid}", response_model=Agent)
 async def get_agent(aid: str, s: AsyncSession = Depends(db)) -> Agent:
     row = await agents_repo.get(s, aid)
@@ -497,9 +546,13 @@ async def get_agent(aid: str, s: AsyncSession = Depends(db)) -> Agent:
 # ---- findings ----
 @router.get("/sessions/{sid}/findings", response_model=list[Finding])
 async def list_findings(sid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
-                        severity: str | None = Query(None), status: str | None = Query(None)) -> list[Finding]:
+                        severity: str | None = Query(None), status: str | None = Query(None),
+                        agent_id: str | None = Query(None, alias="agentId")) -> list[Finding]:
     await _get_session(s, sid)
-    rows = await findings_repo.list_for_session(s, sid, severity=severity, status=status,
+    owner = await agents_repo.get(s, agent_id) if agent_id else None
+    if agent_id and owner is None:
+        return []
+    rows = await findings_repo.list_for_session(s, sid, severity=severity, status=status, owner=owner,
                                                 q=p.q, limit=p.limit, offset=p.offset)
     return [Finding.model_validate(f) for f in rows]
 
@@ -734,9 +787,13 @@ async def session_chat_history(sid: str, s: AsyncSession = Depends(db), p: ListP
 
 @router.get("/runs/{rid}/events", response_model=list[EventMsg])
 async def run_events(rid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
-                     source: str | None = Query(None), type: str | None = Query(None)) -> list[EventMsg]:
+                     source: str | None = Query(None), type: str | None = Query(None),
+                     agent_id: str | None = Query(None, alias="agentId")) -> list[EventMsg]:
     await _get_run(s, rid)
-    rows = await events_repo.list_for_run(s, rid, source=source, type=type,
+    owner = await agents_repo.get(s, agent_id) if agent_id else None
+    if agent_id and (owner is None or owner.run_id != rid):
+        return []
+    rows = await events_repo.list_for_run(s, rid, source=source, type=type, owner=owner,
                                           q=p.q, limit=p.limit, offset=p.offset)
     return [EventMsg.model_validate(e) for e in rows]
 
@@ -757,9 +814,13 @@ async def run_plan(rid: str, s: AsyncSession = Depends(db)) -> list[PlanTask]:
 
 @router.get("/runs/{rid}/decisions", response_model=list[Decision])
 async def run_decisions(rid: str, s: AsyncSession = Depends(db),
-                        p: ListParams = Depends(list_params)) -> list[Decision]:
+                        p: ListParams = Depends(list_params), newest: bool = Query(False),
+                        agent_id: str | None = Query(None, alias="agentId")) -> list[Decision]:
     await _get_run(s, rid)
-    rows = await decisions_repo.list_for_run(s, rid, limit=p.limit, offset=p.offset)
+    owner = await agents_repo.get(s, agent_id) if agent_id else None
+    if agent_id and (owner is None or owner.run_id != rid):
+        return []
+    rows = await decisions_repo.list_for_run(s, rid, owner=owner, newest=newest, limit=p.limit, offset=p.offset)
     return [Decision.model_validate(d) for d in rows]
 
 

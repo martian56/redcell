@@ -126,3 +126,28 @@ def test_answer_run_falls_back_without_checkpoint(monkeypatch):
     assert out["kind"] == "reply"
     system = captured["messages"][0]["content"]
     assert "REDCELL run assistant" in system
+
+
+async def test_a_chat_answer_without_usage_is_booked_as_an_estimate(monkeypatch):
+    class Silent:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            return {"role": "assistant", "content": "We read the config file.", "usage_tokens": 0}
+
+    async def key(s, provider):
+        return "test-key", None
+
+    monkeypatch.setattr(assistant, "LlmClient", Silent)
+    monkeypatch.setattr(assistant.creds_repo, "get_secret", key)
+    async with session_scope() as s:
+        ses = await sessions_repo.create(s, {"name": "Usage", "client": "QA", "scope": ["*.t"], "targets": ["https://t"]})
+        run = await runs_repo.create(s, {"session_id": ses.id, "name": "r", "status": "completed", "model": "kimi-k3",
+                                         "provider": "moonshot"})
+        rid = run.id
+    await assistant.answer_run(rid, "status?")
+    async with session_scope() as s:
+        run = await runs_repo.get(s, rid)
+        assert run.input_tokens > 100 and run.output_tokens > 0
+        assert run.tokens == run.input_tokens + run.output_tokens and run.cost_usd > 0

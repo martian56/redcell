@@ -7,6 +7,7 @@ class Base(DeclarativeBase):
 
 from .agent import Agent, AgentEdge  # noqa: E402
 from .chat import ChatMessage  # noqa: E402
+from .compaction import ContextCompaction  # noqa: E402
 from .coverage import CoverageEntry  # noqa: E402
 from .decision import Decision  # noqa: E402
 from .event import Event  # noqa: E402
@@ -45,5 +46,5 @@ __all__ = [
     "ProviderCredential", "Notification", "Secret", "SessionServer", "IntelEntity",
     "IntelRelation", "InterceptionRule", "InterceptionEvent",
     "EngagementMemory", "KnowledgeEntry", "Decision", "SkillRecord", "VpnProfile", "TargetArtifact",
-    "SystemUpdate", "Plugin",
+    "SystemUpdate", "Plugin", "ContextCompaction",
 ]

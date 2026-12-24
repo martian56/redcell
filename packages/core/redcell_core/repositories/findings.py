@@ -5,7 +5,7 @@ import re
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Finding
+from ..models import Agent, Decision, Finding
 from . import ids
 
 _HOST_ALIASES = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -47,12 +47,16 @@ async def list_for_session(
     severity: str | None = None,
     status: str | None = None,
     q: str | None = None,
+    owner: Agent | None = None,
     limit: int | None = None,
     offset: int = 0,
 ) -> list[Finding]:
-    from ._query import paginate, search
+    from ._query import owned_by, paginate, search
 
     stmt = select(Finding).where(Finding.session_id == sid)
+    if owner is not None:
+        stmt = stmt.where(Finding.decision_id.in_(select(Decision.id).where(
+            Decision.run_id == owner.run_id, owned_by(owner, Decision.agent_id, Decision.agent, Decision.ts))))
     if severity:
         stmt = stmt.where(Finding.severity == severity)
     if status:

@@ -38,6 +38,33 @@ async def update(s: AsyncSession, aid: str, **fields) -> None:
         await s.flush()
 
 
+async def book_usage(s: AsyncSession, aid: str, *, input_tokens: int = 0, output_tokens: int = 0,
+                     cost_usd: float = 0.0, compactions: int = 0, context: dict | None = None) -> Agent | None:
+    """Add what one model call used to an agent, and set how full its context is when `context` is given."""
+    values: dict = {
+        "input_tokens": Agent.input_tokens + input_tokens,
+        "output_tokens": Agent.output_tokens + output_tokens,
+        "cost_usd": Agent.cost_usd + cost_usd,
+        "compactions": Agent.compactions + compactions,
+    }
+    if context:
+        values.update({"context_tokens": context["tokens"], "context_window": context.get("window"),
+                       "context_estimated": bool(context.get("estimated"))})
+        if context.get("model"):
+            values["model"] = context["model"]
+    await s.execute(sql_update(Agent).where(Agent.id == aid).values(**values))
+    row = await s.get(Agent, aid)
+    if row is not None:
+        await s.refresh(row)
+    return row
+
+
+async def root(s: AsyncSession, run_id: str) -> Agent | None:
+    stmt = (select(Agent).where(Agent.run_id == run_id, Agent.role == "root")
+            .order_by(Agent.started_at.asc().nulls_first(), Agent.id).limit(1))
+    return (await s.scalars(stmt)).first()
+
+
 async def close_open(s: AsyncSession, run_id: str, status: str) -> int:
     values: dict = {"status": status, "finished_at": func.coalesce(Agent.finished_at, ids.now_iso())}
     if status in _CLOSED_OUTCOMES:

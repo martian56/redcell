@@ -3,23 +3,26 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Event, Run
+from ..models import Agent, Event, Run
 from . import ids
-from ._query import paginate, search
+from ._query import owned_by, paginate, search
 
 
-async def record(s: AsyncSession, run_id: str, source: str, type: str, text: str) -> Event:
+async def record(s: AsyncSession, run_id: str, source: str, type: str, text: str, *,
+                 agent_id: str | None = None) -> Event:
     row = Event(id=ids.new_id("ev"), run_id=run_id, source=source, type=type,
-                text=text, ts=ids.now_iso())
+                agent_id=agent_id, text=text, ts=ids.now_iso())
     s.add(row)
     await s.flush()
     return row
 
 
 async def list_for_run(s: AsyncSession, run_id: str, *, source: str | None = None,
-                       type: str | None = None, q: str | None = None,
+                       type: str | None = None, q: str | None = None, owner: Agent | None = None,
                        limit: int | None = None, offset: int = 0) -> list[Event]:
     stmt = select(Event).where(Event.run_id == run_id)
+    if owner is not None:
+        stmt = stmt.where(owned_by(owner, Event.agent_id, Event.source, Event.ts))
     if source:
         stmt = stmt.where(Event.source == source)
     if type:

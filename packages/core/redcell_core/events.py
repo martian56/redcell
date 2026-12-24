@@ -7,10 +7,10 @@ from .db import session_scope
 from .repositories import events as events_repo
 
 
-async def emit(bus, run_id: str, source: str, type: str, text: str) -> dict:
+async def emit(bus, run_id: str, source: str, type: str, text: str, agent_id: str | None = None) -> dict:
     async with session_scope() as s:
-        row = await events_repo.record(s, run_id, source, type, text)
+        row = await events_repo.record(s, run_id, source, type, text, agent_id=agent_id)
         payload = {"id": row.id, "ts": row.ts, "runId": run_id,
-                   "source": source, "type": type, "text": text}
+                   "source": source, "agentId": agent_id, "type": type, "text": text}
     await bus.publish_json(events_channel(run_id), payload)
     return payload

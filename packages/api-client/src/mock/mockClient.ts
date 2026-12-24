@@ -37,7 +37,7 @@ import type {
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
-import { mockAgentGraph } from './mockAgents';
+import { createContextMock } from './mockContext';
 import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
 import { createMockSystem } from './mockSystem';
 
@@ -221,7 +221,7 @@ function dataUrlBlob(url: string): Blob {
 
 const DEFAULT_SETTINGS: Settings = {
   llm: { provider: 'moonshot', model: 'kimi-k3', apiKey: '', apiBase: '', reasoningEffort: 'high' },
-  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root', learnFromRuns: true },
+  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root', learnFromRuns: true, autoCompact: true, compactAtPercent: 80, agentTokenCap: 0 },
   scope: { allowPrivateTargets: false, requestsPerSecond: 10 },
   proxy: { enabled: false, url: '', rotation: 'off' },
   report: { companyName: 'REDCELL', classification: 'CONFIDENTIAL', contact: '', logoDataUrl: undefined },
@@ -529,8 +529,10 @@ export function createMockClient(): ApiClient {
   const mockPlugins = new Map<string, PluginDetail>();
   const mockSkillRows: SkillRows = new Map();
   const db = makeFixtures();
-  const agentsBase = Date.now();
   let settings = structuredClone(DEFAULT_SETTINGS);
+  const context = createContextMock({
+    base: Date.now(), runs: () => db.runs, findings: db.findings, settings: () => settings, delay,
+  });
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
   const objectUrls = new Map<string, string>();
   const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
@@ -1020,7 +1022,7 @@ export function createMockClient(): ApiClient {
     runs: {
       async list(sessionId) {
         await delay();
-        return structuredClone(db.runs.filter((r) => r.sessionId === sessionId));
+        return structuredClone(db.runs.filter((r) => r.sessionId === sessionId).map(context.decorate));
       },
       async recent(limit = 8) {
         await delay();
@@ -1030,7 +1032,7 @@ export function createMockClient(): ApiClient {
         await delay();
         const run = db.runs.find((r) => r.id === id);
         if (!run) throw new Error(`run ${id} not found`);
-        return structuredClone(run);
+        return structuredClone(context.decorate(run));
       },
       async create(sessionId, input) {
         await delay(200);
@@ -1061,14 +1063,14 @@ export function createMockClient(): ApiClient {
         return structuredClone(run);
       },
       async pause(id) {
-        return setRunStatus(db, id, 'paused');
+        return setRunStatus(db, id, 'paused', context.statusChanged);
       },
       async resume(id) {
-        return setRunStatus(db, id, 'running');
+        return setRunStatus(db, id, 'running', context.statusChanged);
       },
       async stop(id) {
         clearWaiting(id);
-        return setRunStatus(db, id, 'stopped');
+        return setRunStatus(db, id, 'stopped', context.statusChanged);
       },
       async retryPlanning(runId) {
         await delay();
@@ -1084,26 +1086,31 @@ export function createMockClient(): ApiClient {
         if (!run) throw new Error(`run ${runId} not found`);
         return structuredClone(run.plan ?? []);
       },
+      ...context.client,
     },
 
     agents: {
       async graph(runId) {
         await delay();
-        return mockAgentGraph(runId, agentsBase, Date.now());
+        return context.graph(runId);
       },
       async get(id) {
         await delay();
-        const runs = db.runs.flatMap((r) => mockAgentGraph(r.id, agentsBase, Date.now()).nodes);
+        const runs = db.runs.flatMap((r) => context.graph(r.id).nodes);
         const agent = runs.find((a) => a.id === id);
         if (!agent) throw new Error(`agent ${id} not found`);
         return agent;
       },
+      subscribe: context.subscribe,
     },
 
     findings: {
-      async list(sessionId) {
+      async list(sessionId, params) {
         await delay();
-        return structuredClone(db.findings.filter((f) => f.sessionId === sessionId));
+        const mine = db.findings.filter((f) => f.sessionId === sessionId);
+        return structuredClone(
+          params?.agentId ? mine.filter((f) => f.decisionId?.startsWith(`dec-${params.agentId}-`)) : mine,
+        );
       },
       async get(id) {
         await delay();
@@ -1733,15 +1740,26 @@ export function createMockClient(): ApiClient {
     },
 
     events: {
-      async history(runId) {
+      async history(runId, params) {
         await delay();
+        if (params?.source || params?.type || params?.agentId) {
+          return context
+            .events(runId)
+            .filter((e) => (!params.source || e.source === params.source) && (!params.type || e.type === params.type))
+            .filter((e) => !params.agentId || e.agentId === params.agentId)
+            .slice(0, params.limit);
+        }
         return eventTemplates.slice(0, 8).map((tpl) => ({
           id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
         }));
       },
       async sessionHistory(sessionId, params) {
         await delay();
-        const events = knowledgeEvents(knowledge, db.runs.filter((r) => r.sessionId === sessionId));
+        const mine = db.runs.filter((r) => r.sessionId === sessionId);
+        const events = [
+          ...knowledgeEvents(knowledge, mine),
+          ...mine.flatMap((r) => context.events(r.id).filter((e) => e.type === 'compaction')),
+        ];
         return events.filter((e) => !params?.type || e.type === params.type);
       },
       subscribe(runId, cb): Unsubscribe {
@@ -1749,7 +1767,11 @@ export function createMockClient(): ApiClient {
           const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
           cb({ id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text });
         }, 2200);
-        return () => clearInterval(timer);
+        const off = context.onEvent(runId, cb);
+        return () => {
+          clearInterval(timer);
+          off();
+        };
       },
     },
 
@@ -1932,10 +1954,12 @@ async function setRunStatus(
   db: ReturnType<typeof makeFixtures>,
   id: string,
   status: Run['status'],
+  changed: () => void,
 ): Promise<Run> {
   await delay(120);
   const run = db.runs.find((r) => r.id === id);
   if (!run) throw new Error(`run ${id} not found`);
   run.status = status;
+  changed();
   return structuredClone(run);
 }

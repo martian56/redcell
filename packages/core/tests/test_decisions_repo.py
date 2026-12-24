@@ -1,7 +1,7 @@
 """Decision log repository: open, close, and per-run listing (issues #294, #296)."""
 
 import pytest
-from redcell_core.models import Decision
+from redcell_core.models import Agent, Decision
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import ids
 
@@ -64,3 +64,12 @@ async def test_list_for_run_is_ordered_oldest_first(session):
     assert [r.seq for r in rows] == sorted(r.seq for r in rows)
     page = await decisions_repo.list_for_run(session, rid, limit=1, offset=1)
     assert [r.tool for r in page] == ["delegate"]
+
+
+async def test_list_for_one_agent_newest_first(session):
+    rid = _run_id()
+    recon = Agent(id="ag-recon", run_id=rid, name="recon", role="executor")
+    for agent, tool in (("recon", "nmap_scan"), ("web", "run_command"), ("recon", "report")):
+        await decisions_repo.open(session, run_id=rid, session_id="ses-dec", agent=agent, tool=tool, args="{}")
+    rows = await decisions_repo.list_for_run(session, rid, owner=recon, newest=True)
+    assert [r.tool for r in rows] == ["report", "nmap_scan"]

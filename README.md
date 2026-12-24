@@ -236,6 +236,7 @@ deploy.sh                    self-host deploy, interactive or answered through t
 - [Architecture](docs/ARCHITECTURE.md) - the components, how a run flows, cross-process coordination.
 - [Hardening & threat model](docs/HARDENING.md) - deploy safely, secrets, scope, and data retention. Read this before running REDCELL anywhere but your own machine.
 - [Pre-authentication surface](docs/PRE-AUTH-SURFACE.md) - what an unauthenticated client can observe, and how to keep that minimal.
+- [Context and compaction](docs/CONTEXT.md) - how full each agent's context is, what is kept when it is compacted, and watching one agent.
 - [Cost & token accounting](docs/COST.md) - how run spend is measured, the price table, and OpenRouter real cost.
 - [Command palette & shortcuts](docs/SHORTCUTS.md) - Cmd/Ctrl+K to search sessions, servers, and proxies, and keyboard navigation.
 - [Updating](docs/UPDATING.md) - the in-app Update button and updating from the shell.

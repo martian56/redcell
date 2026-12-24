@@ -140,6 +140,8 @@ export interface Run {
   startedAt: ISODate;
   elapsedSec: number;
   tokens: number;
+  inputTokens?: number;
+  outputTokens?: number;
   costUsd: number;
   model: string;
   provider?: string | null;
@@ -186,6 +188,64 @@ export interface Agent {
   finishedAt?: ISODate | null;
   outcome?: string | null;
   findingsCount?: number | null;
+  model?: string | null;
+  contextTokens?: number | null;
+  contextWindow?: number | null;
+  contextEstimated?: boolean;
+  inputTokens?: number;
+  outputTokens?: number;
+  costUsd?: number;
+  compactions?: number;
+}
+
+export type AgentUsage = Pick<
+  Agent,
+  | 'id'
+  | 'runId'
+  | 'name'
+  | 'model'
+  | 'contextTokens'
+  | 'contextWindow'
+  | 'contextEstimated'
+  | 'inputTokens'
+  | 'outputTokens'
+  | 'costUsd'
+  | 'compactions'
+>;
+
+export type CompactionTrigger = 'auto' | 'manual' | 'overflow';
+export type CompactionMethod = 'summary' | 'clip' | 'facts';
+
+export interface ContextCompaction {
+  id: ID;
+  runId: ID;
+  agentId?: ID | null;
+  agent: string;
+  trigger: CompactionTrigger;
+  method: CompactionMethod;
+  focus?: string | null;
+  model?: string | null;
+  tokensBefore: number;
+  tokensAfter: number;
+  window?: number | null;
+  messagesDropped: number;
+  summary: string;
+  facts: string;
+  note?: string | null;
+  costUsd: number;
+  ts: ISODate;
+}
+
+export interface RunContext {
+  runId: ID;
+  agent: Agent | null;
+  autoCompact: boolean;
+  compactAtTokens: number | null;
+  pending: boolean;
+}
+
+export interface CompactResult {
+  status: 'next_step' | 'started';
 }
 
 export interface AgentEdge {
@@ -318,13 +378,14 @@ export interface DecideInterceptionEventInput {
   decidedBy?: InterceptionDecider;
 }
 
-export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint' | 'knowledge';
+export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint' | 'knowledge' | 'compaction';
 
 export interface EventMsg {
   id: ID;
   ts: ISODate;
   runId: ID;
   source: string;
+  agentId?: ID | null;
   type: EventType;
   text: string;
 }
@@ -344,6 +405,7 @@ export interface Decision {
   sessionId: ID;
   parentId?: ID | null;
   agent: string;
+  agentId?: ID | null;
   intent: string;
   tool: string;
   args: string;
@@ -571,6 +633,9 @@ export interface Settings {
     sshHost?: string;
     sshUser?: string;
     learnFromRuns: boolean;
+    autoCompact?: boolean;
+    compactAtPercent?: number;
+    agentTokenCap?: number;
   };
   scope: {
     allowPrivateTargets: boolean;

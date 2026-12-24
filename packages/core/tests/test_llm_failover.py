@@ -77,3 +77,18 @@ def test_settings_accept_a_fallback_list():
     s = LlmSettings(provider="openrouter", model="x", fallbacks=[{"provider": "deepseek", "model": "y"}])
     assert s.fallbacks[0].provider == "deepseek"
     assert LlmSettings().fallbacks == []
+
+
+@pytest.mark.asyncio
+async def test_a_context_refusal_names_the_model_that_refused():
+    a, b = _client("a", fail=True), _client("b")
+    chain = _chain(a, b)
+    chain.raise_overflow = True
+
+    async def refuse(messages, tools=None, tool_choice="auto"):
+        raise RuntimeError("This model's maximum context length is 16000 tokens.")
+
+    b._complete_once = refuse
+    with pytest.raises(RuntimeError) as caught:
+        await chain.complete([])
+    assert llm_mod.refused_by(caught.value) == ("openrouter", "b")

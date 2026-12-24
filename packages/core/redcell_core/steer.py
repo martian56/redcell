@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 
 import redis.asyncio as redis
 
@@ -152,6 +153,62 @@ async def get_browser_owner(session_id: str) -> str:
         return (await _r.get(_browser_owner_key(session_id))) or "agent"
     except Exception:
         return "agent"
+
+
+def _compact_key(run_id: str) -> str:
+    return f"compact:{run_id}"
+
+
+def _compacting_key(run_id: str) -> str:
+    return f"compacting:{run_id}"
+
+
+async def request_compact(run_id: str, focus: str | None = None) -> bool:
+    """Ask for the main agent's context to be compacted before its next model call."""
+    try:
+        await _r.set(_compact_key(run_id), json.dumps({"focus": (focus or "").strip()}), ex=86400)
+        return True
+    except Exception:
+        return False
+
+
+async def take_compact(run_id: str) -> dict | None:
+    try:
+        raw = await _r.getdel(_compact_key(run_id))
+        return {"focus": str(json.loads(raw).get("focus") or "")} if raw else None
+    except Exception:
+        return None
+
+
+async def compact_requested(run_id: str) -> bool:
+    try:
+        return bool(await _r.exists(_compact_key(run_id)))
+    except Exception:
+        return False
+
+
+async def begin_compacting(run_id: str) -> str | None:
+    """Hold a run's saved conversation while it is compacted outside the run. Returns the token that
+    releases it, or None when someone else holds it or Redis could not say."""
+    token = secrets.token_hex(8)
+    try:
+        return token if await _r.set(_compacting_key(run_id), token, nx=True, ex=600) else None
+    except Exception:
+        return None
+
+
+async def end_compacting(run_id: str, token: str) -> None:
+    try:
+        await _r.eval(_CLEAR_IF_SAME, 1, _compacting_key(run_id), token)
+    except Exception:
+        pass
+
+
+async def compacting(run_id: str) -> bool:
+    try:
+        return bool(await _r.exists(_compacting_key(run_id)))
+    except Exception:
+        return False
 
 
 def _planning_lock_key(run_id: str) -> str:

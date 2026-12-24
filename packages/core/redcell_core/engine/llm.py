@@ -11,7 +11,7 @@ from typing import Any
 from ..config import settings
 from ..schemas import LlmSettings
 from .pricing import estimate_cost
-from .provider_errors import is_fatal_provider_error
+from .provider_errors import is_context_overflow, is_fatal_provider_error
 
 # provider id -> LiteLLM model prefix. Providers LiteLLM does not route natively
 # fall back to an OpenAI-compatible base URL from settings.
@@ -45,9 +45,11 @@ FAILOVER_COOLDOWN_SECONDS = 300.0
 
 
 class LlmClient:
-    def __init__(self, cfg: LlmSettings, fallbacks: list[LlmClient] | None = None) -> None:
+    def __init__(self, cfg: LlmSettings, fallbacks: list[LlmClient] | None = None, *,
+                 raise_overflow: bool = False) -> None:
         self.cfg = cfg
         self.fallbacks = fallbacks or []
+        self.raise_overflow = raise_overflow
         self._active = 0
         self._retry_primary_at = 0.0
 
@@ -57,6 +59,10 @@ class LlmClient:
             self._active = 0
         return sorted(chain, key=lambda pair: pair[0] != self._active)
 
+    def current_cfg(self) -> LlmSettings:
+        """The model the next call goes to first."""
+        return self._chain()[0][1].cfg
+
     def rotate_to(self, position: int) -> LlmClient:
         """A client that starts on [self, *fallbacks][position] and fails over through the rest in order, wrapping."""
         pool = [self, *self.fallbacks]
@@ -64,7 +70,7 @@ class LlmClient:
         if position == 0:
             return self
         order = pool[position:] + pool[:position]
-        return LlmClient(order[0].cfg, fallbacks=order[1:])
+        return LlmClient(order[0].cfg, fallbacks=order[1:], raise_overflow=self.raise_overflow)
 
     def _model(self) -> str:
         prefix = _PREFIX.get(self.cfg.provider, "")
@@ -95,7 +101,9 @@ class LlmClient:
     ) -> dict[str, Any]:
         """Complete on the active model, failing over down the ordered fallback
         list when a call errors after its own retries. A fallback that answers stays
-        active for a cooldown so a dead primary is not retried on every call."""
+        active for a cooldown so a dead primary is not retried on every call. With
+        `raise_overflow` a conversation that is too long is handed back to the caller
+        to shorten instead of being sent to the next model."""
         if not self.fallbacks:
             return await self._complete_once(messages, tools, tool_choice)
         first_error: Exception | None = None
@@ -104,6 +112,9 @@ class LlmClient:
             try:
                 out = await client._complete_once(messages, tools, tool_choice)
             except Exception as exc:
+                if self.raise_overflow and is_context_overflow(exc):
+                    exc.refused_by = (client.cfg.provider, client.cfg.model)
+                    raise
                 first_error = first_error or exc
                 last_error = exc
                 continue
@@ -152,6 +163,9 @@ class LlmClient:
             ]
         total, prompt, completion = _usage(resp)
         out["usage_tokens"] = total
+        out["input_tokens"] = prompt
+        out["output_tokens"] = completion
+        out["answered_by"] = {"provider": self.cfg.provider, "model": self.cfg.model}
         out["cost"] = self._cost(resp, prompt, completion)
         return out
 
@@ -165,7 +179,7 @@ class LlmClient:
             try:
                 return await litellm.acompletion(model=self._model(), messages=messages, **call_kwargs)
             except Exception as exc:
-                if attempt == retries or is_fatal_provider_error(exc):
+                if attempt == retries or is_fatal_provider_error(exc) or is_context_overflow(exc):
                     raise
                 if attempt == 0:
                     backoff = isinstance(exc, getattr(litellm, "RateLimitError", ()))
@@ -189,6 +203,11 @@ class LlmClient:
             pass
         # 3. Our fallback table for the catalog models.
         return estimate_cost(self.cfg.model, prompt_tokens, completion_tokens, self.cfg.provider)
+
+
+def refused_by(exc: Exception) -> tuple[str, str] | None:
+    """The provider and model that refused a conversation for its length, when a fallback list was in use."""
+    return getattr(exc, "refused_by", None)
 
 
 def _reasoning(choice: Any) -> str:
@@ -233,6 +252,8 @@ def _usage(resp: Any) -> tuple[int, int, int]:
     completion = _int(_field(u, "completion_tokens"))
     if not total:
         total = prompt + completion
+    elif prompt and not completion:
+        completion = max(total - prompt, 0)
     return total, prompt, completion
 
 

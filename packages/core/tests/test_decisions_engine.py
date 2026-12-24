@@ -30,7 +30,7 @@ class TestDecisionSummary:
 
     def test_long_output_is_capped(self):
         out = _decision_summary(_frame("A" * 5000))
-        assert len(out) == 500
+        assert len(out) == 4000
 
     def test_empty_result(self):
         assert _decision_summary("") == ""

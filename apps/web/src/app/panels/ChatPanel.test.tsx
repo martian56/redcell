@@ -915,10 +915,11 @@ describe('knowledge used by a run', () => {
   });
 
   it('adds a line when the live run looks something up', async () => {
-    let push: (e: EventMsg) => void = () => undefined;
+    const listeners = new Set<(e: EventMsg) => void>();
+    const push = (e: EventMsg) => listeners.forEach((cb) => cb(e));
     h.api.events.subscribe.mockImplementation(((_run: string, cb: (e: EventMsg) => void) => {
-      push = cb;
-      return () => undefined;
+      listeners.add(cb);
+      return () => listeners.delete(cb);
     }) as never);
     try {
       renderPanel();
@@ -931,9 +932,10 @@ describe('knowledge used by a run', () => {
   });
 
   it('follows the bottom when a line arrives, unless the operator scrolled up', async () => {
-    let push: (e: EventMsg) => void = () => undefined;
+    const listeners: Array<(e: EventMsg) => void> = [];
+    const push = (e: EventMsg) => listeners.forEach((cb) => cb(e));
     h.api.events.subscribe.mockImplementation(((_run: string, cb: (e: EventMsg) => void) => {
-      push = cb;
+      listeners.push(cb);
       return () => undefined;
     }) as never);
     const scrollTo = vi.fn();

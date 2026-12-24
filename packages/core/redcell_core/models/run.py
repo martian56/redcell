@@ -17,6 +17,8 @@ class Run(Base):
     started_at: Mapped[str] = mapped_column(String)
     elapsed_sec: Mapped[int] = mapped_column(Integer, default=0)
     tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
+    output_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     model: Mapped[str] = mapped_column(String)
     budget_tokens: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
