@@ -10,7 +10,7 @@ from dataclasses import dataclass
 
 import pytest
 from redcell_core.engine.runner import LiveRunner
-from redcell_core.skills import MAX_SKILL_BYTES, clear_cache, resolve_skills, select_skills
+from redcell_core.skills import MAX_SKILL_BYTES, clear_cache, parse_skill_text, resolve_skills, select_skills
 from redcell_core.skills import plugins as plugins_mod
 from redcell_core.skills.plugins import PluginError, read_plugin
 
@@ -103,6 +103,13 @@ def test_third_party_frontmatter(front, expected):
     assert skill.reason is None
     assert skill.name == "x-skill"
     assert skill.description == expected
+
+
+def test_indented_comments_are_not_part_of_a_value():
+    text = ("---\nname: k\n  # the name\ndescription: >\n  # kept\n  Text\npublic_targets_only: true\n"
+            "  # Public assets only\n---\nBody.\n")
+    skill = parse_skill_text(text)
+    assert (skill.name, skill.description, skill.public_targets_only) == ("k", "# kept Text", True)
 
 
 def test_block_list_keywords_are_read():

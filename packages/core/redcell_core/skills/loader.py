@@ -76,7 +76,8 @@ def _list_value(value: str, block: list[str]) -> list[str]:
 def _text_value(value: str, block: list[str]) -> str:
     if _BLOCK_SCALAR.match(value):
         return " ".join(" ".join(block).split())
-    return _unquote(" ".join(part for part in [value, *block] if part))
+    lines = [line for line in block if not line.startswith("#")]
+    return _unquote(" ".join(part for part in [value, *lines] if part))
 
 
 def _parse_frontmatter(block: str) -> dict[str, object]:
