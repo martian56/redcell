@@ -63,6 +63,11 @@ async def resume_running(ctx) -> None:
         await ctx["redis"].enqueue_job("run_engagement", r.id)
 
 
+async def reindex_embeddings(ctx) -> None:
+    from redcell_core.reindex import reindex
+    await reindex()
+
+
 async def operate_shell(ctx, shell_id: str) -> None:
     from redcell_core.engine.opshell import run_operator_shell
     await run_operator_shell(bus, shell_id)
