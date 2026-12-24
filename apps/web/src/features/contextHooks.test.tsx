@@ -44,3 +44,23 @@ describe('the activity of one agent', () => {
     expect(view.result.current.events.map((e) => e.id)).toEqual(['e1']);
   });
 });
+
+describe('a long activity', () => {
+  it('keeps every event since the history was read', async () => {
+    const view = activity([]);
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    for (let n = 1; n <= 151; n += 1) view.live(event(n));
+    expect(view.result.current.events).toHaveLength(151);
+  });
+
+  it('hands old live events over to the stored history', async () => {
+    const view = activity([]);
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    for (let n = 1; n <= 160; n += 1) {
+      view.store(event(n));
+      view.live(event(n));
+    }
+    await waitFor(() => expect(view.result.current.events.length).toBeLessThanOrEqual(160));
+    expect(view.result.current.events.map((e) => e.id)).toContain('e160');
+  });
+});

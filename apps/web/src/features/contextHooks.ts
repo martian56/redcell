@@ -129,7 +129,7 @@ export function useAgentActivity(agent: Agent, limit: number) {
     setLive([]);
     return api.events.subscribe(runId, (e) => {
       if (e.agentId ? e.agentId !== id : e.source !== name) return;
-      setLive((prev) => (prev.some((x) => x.id === e.id) ? prev : [...prev, e].slice(-STEPS_PAGE)));
+      setLive((prev) => (prev.some((x) => x.id === e.id) ? prev : [...prev, e]));
       void qc.invalidateQueries({ queryKey: ['agent-steps', runId, id] }, { cancelRefetch: false });
     });
   }, [api, qc, runId, id, name]);
@@ -146,10 +146,24 @@ export function useAgentActivity(agent: Agent, limit: number) {
     placeholderData: keepPreviousData,
   });
 
+  const { data: stored, refetch } = history;
+  useEffect(() => {
+    if (live.length > STEPS_PAGE) void refetch({ cancelRefetch: false });
+  }, [live.length, refetch]);
+  useEffect(() => {
+    if (!stored?.length) return;
+    const ids = new Set(stored.map((e) => e.id));
+    const oldest = stored.length >= limit ? Math.min(...stored.map((e) => Date.parse(e.ts))) : -Infinity;
+    setLive((prev) => {
+      const left = prev.filter((e) => !ids.has(e.id) && Date.parse(e.ts) >= oldest);
+      return left.length === prev.length ? prev : left;
+    });
+  }, [stored, limit]);
+
   const events = useMemo(() => {
     const seen = new Set<string>();
-    return [...(history.data ?? []), ...live].filter((e) => !seen.has(e.id) && seen.add(e.id));
-  }, [history.data, live]);
+    return [...(stored ?? []), ...live].filter((e) => !seen.has(e.id) && seen.add(e.id));
+  }, [stored, live]);
 
   return {
     steps: steps.data ?? [],
