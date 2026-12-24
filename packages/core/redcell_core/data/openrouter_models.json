@@ -141,6 +141,7 @@
   "qwen/qwen4-max",
   "tencent/hy4",
   "tencent/hy4-flash",
+  "tencent/hy4.1-flash",
   "x-ai/grok-4.20",
   "x-ai/grok-4.3",
   "x-ai/grok-4.5",
