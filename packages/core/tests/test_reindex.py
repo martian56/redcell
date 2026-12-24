@@ -179,8 +179,9 @@ async def test_a_provider_that_is_down_is_given_up_after_a_few_requests(model, m
 
 async def test_a_later_success_clears_the_reported_failure(monkeypatch):
     target = embeddings.local_target()
-    monkeypatch.setattr(local_embedder, "embedder", local_embedder.LocalEmbedder(
-        lambda: lambda texts: [[1.0] for _ in texts], idle_seconds=0))
+    working = local_embedder.LocalEmbedder(lambda: lambda texts: [[1.0] for _ in texts], idle_seconds=0)
+    monkeypatch.setattr(local_embedder, "embedder", working)
+    monkeypatch.setattr(reindex, "embedder", working)
     await reindex._report(target)
     assert await reindex.problem(target)
     assert await embeddings.embed_texts(["a"], target)
