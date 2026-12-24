@@ -503,6 +503,7 @@ class ExecutionSettings(Camel):
     redroid_screen: str = "720x1280"
     ssh_host: str | None = ""
     ssh_user: str | None = "root"
+    learn_from_runs: bool = True
 
 
 class ScopeSettings(Camel):
