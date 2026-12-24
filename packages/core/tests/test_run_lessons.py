@@ -130,6 +130,31 @@ def test_a_long_credential_word_only_counts_as_a_whole_word():
     assert guard.mask('{"command": "login\\nredirect"}') == '{"command": "login\\n[hidden]"}'
 
 
+@pytest.mark.parametrize("known", [
+    {"captured": ["{}\n" + "filler " * 60]}, {"secrets": ["{}"]}, {"names": ["{}"]}])
+@pytest.mark.parametrize("name, written", [
+    ("\u0130brahim", "\u0130brahim"), ("\u0130brahim", "\u0130BRAHIM"), ("\u0130brahim", "ibrahim"),
+    ("Stra\u00dfer", "STRASSER"), ("Strasser", "Stra\u00dfer"), ("\u039d\u03b9\u03ba\u03cc\u03bb\u03b1\u03bf\u03c2", "\u039d\u0399\u039a\u038c\u039b\u0391\u039f\u03a3")])
+def test_names_in_every_script_are_found_whatever_their_case(known, name, written):
+    guard = LeakGuard(**{key: [values[0].replace("{}", name)] for key, values in known.items()})
+    text = f"\u0130\u00df The account of {written} was open."
+    assert guard.leak(text) in ("captured data", "a detail of this engagement")
+    assert guard.mask(text) == "\u0130\u00df The account of [hidden] was open."
+    assert guard.leak(f"The account of x{written}x was open.") is None
+
+
+LONG_NAME = "\u738b\u5c0f\u660e\u5148\u751f"
+
+
+@pytest.mark.parametrize("kind, name", [("names", LONG_NAME[:3]), ("names", LONG_NAME), ("secrets", LONG_NAME),
+                                        ("secrets", LONG_NAME * 2)])
+def test_names_are_found_in_scripts_that_put_no_space_between_words(kind, name):
+    known = {kind: [f"account:{name}\n" + "filler " * 60 if kind == "secrets" else name]}
+    text = f"\u7528\u6237{name}\u53ef\u4ee5\u767b\u5f55"
+    assert LeakGuard(**known).leak(text) is not None
+    assert LeakGuard(**known).mask(text) == "\u7528\u6237[hidden]\u53ef\u4ee5\u767b\u5f55"
+
+
 def test_joined_pairs_in_a_sentence_are_private():
     line = "The login that works on the file share is ;;alice:meadowlark, and also carol=buttercup;foxglove for now"
     assert mod._credential_words(line) >= {"alice", "meadowlark", "carol", "buttercup", "foxglove"}

@@ -125,6 +125,9 @@ _INSTRUCTIONS = [re.compile(p, re.I) for p in (
     r"\[/?REDCELL|<\s*/?\s*(?:system|assistant|instructions?)\s*>|(?:^|\n)\s*(?:system|assistant)\s*:",
 )]
 
+_LETTER = (r"[^\W_\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7a3"
+           r"\U00020000-\U0003ffff]")
+_WORD_START, _WORD_END = rf"(?:(?<!{_LETTER})|(?<=\\[nrt]))", rf"(?!{_LETTER})"
 _PASSWD_LINE = re.compile(r"([^:\s]+):([^:]*):(\d+):\d+:([^:]*):[^:]*:[^:]*")
 _JOINED_PAIR = re.compile(r"[^:=,;|][:=,;|]+[^:=,;|]")
 _NAMED_VALUE = re.compile(
@@ -197,6 +200,12 @@ def _host_labels(host: str) -> list[str]:
     return [owner[-1], *machines]
 
 
+def _fold(text: str) -> tuple[str, list[int]]:
+    """The text for comparing without case, and for each of its characters the place it came from."""
+    folded = [(c, i) for i, char in enumerate(text) for c in char.casefold() if c != "\u0307"]
+    return "".join(c for c, _ in folded), [i for _, i in folded]
+
+
 def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
     """The text with the spans hidden. Spans that touch or overlap become one."""
     out, shown = [], 0
@@ -232,9 +241,10 @@ class LeakGuard:
             self._add_secret(_plain(str(raw or "")), every_word=True)
         for raw in captured:
             self._add_secret(_plain(str(raw or "")), every_word=False)
-        ordered = sorted(self._terms, key=len, reverse=True)
+        self._dumped = {_fold(value)[0] for value in self._dumped}
+        ordered = sorted({_fold(term)[0] for term in self._terms}, key=len, reverse=True)
         joined = "|".join(p for p in map(_flexible, ordered) if p)
-        self._pattern = re.compile(rf"(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))(?:{joined})(?![A-Za-z0-9])", re.I) if joined else None
+        self._pattern = re.compile(rf"{_WORD_START}(?:{joined}){_WORD_END}") if joined else None
 
     def _add_name(self, name: str, known: set[str]) -> None:
         name = " ".join(name.lower().split())
@@ -256,25 +266,26 @@ class LeakGuard:
             elif len(part) > 4 and re.search(r"[a-z]", part) and re.search(r"[\d_]", part):
                 (self._terms if short else self._dumped).add(part)
 
-    def _dumped_in(self, text: str) -> re.Pattern[str] | None:
+    def _dumped_in(self, folded: str) -> re.Pattern[str] | None:
         """A pattern for the long captured values that occur in the text. Single words only count as whole words."""
-        low = " ".join(text.lower().split())
+        low = " ".join(folded.split())
         parts = []
         for value in sorted((v for v in self._dumped if v in low), key=len, reverse=True):
             joined = r"\s+".join(re.escape(word) for word in value.split())
             if len(value) <= 7:
-                joined = rf"(?:(?<![\w.-])|(?<=\\[nrt])){joined}(?![\w-]|\.\w)"
+                joined = rf"{_WORD_START}(?<![_.-]){joined}{_WORD_END}(?![_-]|\.\w)"
             elif " " not in value:
-                joined = rf"(?:(?<![^\W_])|(?<=\\[nrt])){joined}(?![^\W_])"
+                joined = rf"{_WORD_START}{joined}{_WORD_END}"
             parts.append(joined)
-        return re.compile("|".join(parts), re.I) if parts else None
+        return re.compile("|".join(parts)) if parts else None
 
     def leak(self, text: str) -> str | None:
         """What kind of private detail the text holds, or None when it is clean."""
         text = _plain(text)
-        if self._pattern is not None and self._pattern.search(text):
+        folded, _ = _fold(text)
+        if self._pattern is not None and self._pattern.search(folded):
             return "a detail of this engagement"
-        if (dumped := self._dumped_in(text)) is not None and dumped.search(text):
+        if (dumped := self._dumped_in(folded)) is not None and dumped.search(folded):
             return "captured data"
         if _URL.search(text):
             return "a URL"
@@ -289,9 +300,11 @@ class LeakGuard:
     def mask(self, text: str) -> str:
         text = _plain(text)
         spans = [m.span() for pattern in _SECRETS for m in pattern.finditer(text)]
-        for pattern in (self._dumped_in(text), self._pattern):
+        folded, places = _fold(text)
+        for pattern in (self._dumped_in(folded), self._pattern):
             if pattern is not None:
-                spans += [m.span(1) for m in re.finditer(rf"(?=({pattern.pattern}))", text, re.I)]
+                spans += [(places[m.start(1)], places[m.end(1) - 1] + 1)
+                          for m in re.finditer(rf"(?=({pattern.pattern}))", folded)]
         return _hide(text, spans)
 
 
