@@ -15,6 +15,7 @@ class Plugin(Base):
     description: Mapped[str] = mapped_column(Text, default="", server_default="")
     version: Mapped[str] = mapped_column(String, default="", server_default="")
     source: Mapped[str] = mapped_column(String)
+    entry: Mapped[str] = mapped_column(String, default="", server_default="")
     commit: Mapped[str] = mapped_column(String)
     author: Mapped[str] = mapped_column(String, default="", server_default="")
     license: Mapped[str] = mapped_column(String, default="", server_default="")

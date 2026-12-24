@@ -109,9 +109,9 @@ async def install(s: AsyncSession, bundle: PluginBundle, *, source: str, commit:
     """Store a plugin and the chosen skills. It starts off, so no run uses them yet."""
     now = ids.now_iso()
     plugin = Plugin(id=ids.new_id("plg"), name=bundle.name, description=bundle.description,
-                    version=bundle.version, source=source, commit=commit, author=bundle.author,
-                    license=bundle.license, homepage=bundle.homepage, enabled=False,
-                    known_skills=sorted({k.slug for k in bundle.skills}),
+                    version=bundle.version, source=source, entry=bundle.entry, commit=commit,
+                    author=bundle.author, license=bundle.license, homepage=bundle.homepage,
+                    enabled=False, known_skills=sorted({k.slug for k in bundle.skills}),
                     installed_at=now, updated_at=now)
     s.add(plugin)
     for skill in skills:
