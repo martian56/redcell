@@ -21,6 +21,7 @@ MAX_VALUES = 16000
 PROVIDER_TIMEOUT = 30.0
 KEYLESS = frozenset({"ollama"})
 WARN_EVERY = 600.0
+PROBLEM = "redcell:embed:problem"
 
 _log = get_logger("engine.embeddings")
 _warned: dict[str, float] = {}
@@ -124,6 +125,7 @@ async def embed_texts(texts: Sequence[str], target: EmbeddingTarget | None = Non
     except Exception as exc:
         _warn(target, type(exc).__name__)
         return None
+    await cache.drop(PROBLEM)
     return [Embedding(v, target.label) for v in vectors]
 
 

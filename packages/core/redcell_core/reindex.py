@@ -18,7 +18,7 @@ from .config import settings
 from .db import session_scope
 from .embedding_scores import LOCAL, Embedding
 from .engine import embeddings
-from .engine.embeddings import EmbeddingTarget
+from .engine.embeddings import PROBLEM, EmbeddingTarget
 from .local_embedder import embedder
 from .logs import get_logger
 from .repositories import memory as memory_repo
@@ -26,9 +26,9 @@ from .repositories import memory as memory_repo
 BATCH = 16
 LOCK = "redcell:embed:lock"
 LOCK_SECONDS = 180
-PROBLEM = "redcell:embed:problem"
 PROBLEM_SECONDS = 900
 MAX_PAUSE = 1.0
+PROBE = "test"
 
 _RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
 _RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
@@ -36,19 +36,24 @@ _RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del
 _log = get_logger("reindex")
 
 
-async def _embed(texts: list[str], target: EmbeddingTarget) -> list[Embedding | None]:
-    """One request for the batch, or one for each text when a single bad text spoils the batch."""
+async def _embed(texts: list[str], target: EmbeddingTarget) -> tuple[list[Embedding | None], bool]:
+    """A vector for each text, and whether the model still answers. When the batch fails its texts go one by one,
+    and a plain word tells a model that is down from texts it refuses."""
     found = await embeddings.embed_texts(texts, target)
     if found is not None:
-        return list(found)
-    if target.provider == LOCAL or len(texts) == 1:
-        return [None] * len(texts)
-    out: list[Embedding | None] = []
-    for text in texts:
-        out.append(await embeddings.embed_text(text, target))
-        if len(out) == 2 and not any(out):
-            return [None] * len(texts)
-    return out
+        return list(found), True
+    out: list[Embedding | None] = [None] * len(texts)
+    if target.provider == LOCAL:
+        return out, False
+    misses = 0
+    for i, text in enumerate(texts):
+        out[i] = await embeddings.embed_text(text, target)
+        misses = 0 if out[i] else misses + 1
+        if misses == 2 or (misses and i == len(texts) - 1):
+            if not await embeddings.embed_text(PROBE, target):
+                return out, False
+            misses = 0
+    return out, True
 
 
 async def _report(target: EmbeddingTarget) -> None:
@@ -69,14 +74,14 @@ async def _index(client: redis.Redis, token: str) -> int:
             await cache.drop(PROBLEM)
             return done
         started = time.monotonic()
-        vectors = await _embed([r.text for r in rows], target)
-        if not any(vectors):
-            await _report(target)
-            return done
+        vectors, answers = await _embed([r.text for r in rows], target)
         async with session_scope() as s:
             for row, vector in zip(rows, vectors, strict=True):
                 if vector:
                     done += await memory_repo.store_embedding(s, row, vector)
+        if not answers:
+            await _report(target)
+            return done
         position = memory_repo.position_of(rows[-1])
         if not await client.eval(_RENEW, 1, LOCK, token, LOCK_SECONDS):
             return done
