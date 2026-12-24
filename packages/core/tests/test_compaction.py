@@ -68,7 +68,7 @@ def make_runner(monkeypatch, llm=None, window=SMALL_WINDOW):
     async def facts(agent, role, room):
         return "Findings on record: f-1 SQL injection"
 
-    async def record(done, trigger, focus, meter, policy, client):
+    async def record(done, trigger, focus, meter, policy):
         r.records.append((done, trigger, focus, meter.name))
 
     async def book(out, source):
@@ -294,3 +294,20 @@ async def test_missing_output_tokens_are_estimated_when_the_total_does_not_tell(
     r._measure(out, _history(1), [], r.llm)
     assert out["output_tokens"] > 50 and out["usage_tokens"] == 1000 + out["output_tokens"]
     assert out["context"] == {"tokens": 1000, "window": SMALL_WINDOW, "estimated": False, "model": None}
+
+
+async def test_the_learned_size_belongs_to_the_model_that_refused(monkeypatch):
+    r = make_runner(monkeypatch, window=None)
+    complete, refused = r.llm.complete, []
+
+    async def refuse_once(messages, tools=None, tool_choice="auto"):
+        if not refused:
+            refused.append(True)
+            exc = RuntimeError("This model's maximum context length is 16000 tokens.")
+            exc.refused_by = ("p", "fallback")
+            raise exc
+        return await complete(messages, tools)
+
+    monkeypatch.setattr(r.llm, "complete", refuse_once)
+    await r._complete_in_context(_history(40), [])
+    assert r._windows == {("p", "fallback"): 16000} and r.records[0][0].model == "fallback"

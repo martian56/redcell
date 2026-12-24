@@ -20,6 +20,7 @@ from ...repositories import decisions as decisions_repo
 from ...repositories import runs as runs_repo
 from ...schemas import ExecutionSettings
 from .. import context_window as cw
+from ..llm import refused_by
 from ..provider_errors import is_context_overflow, redact, reported_window
 from .executor import _executor_llm
 from .facts import step_line
@@ -70,6 +71,7 @@ class Compaction:
     facts: str = ""
     note: str | None = None
     cost: float = 0.0
+    model: str | None = None
 
 
 def agent_usage_payload(agent: Agent) -> dict[str, Any]:
@@ -166,19 +168,19 @@ class CompactionMixin:
         except Exception as exc:
             if not is_context_overflow(exc):
                 raise
-            self._learn_window(exc)
+            model = refused_by(exc) or self._answering_model(_executor_llm.get() or self.llm)
+            self._learn_window(exc, model)
             await self._event(source, "steer", "the model refused the call because the conversation is too long; "
                                                "compacting it and trying again")
-            shorter = await self._compact(messages, tools, fixed, OVERFLOW)
+            shorter = await self._compact(messages, tools, fixed, OVERFLOW, model=model)
             if shorter is None:
                 raise
             messages = shorter
         return await self._complete([*fixed[0], *messages, *fixed[1]], tools, **named), messages
 
-    def _learn_window(self, exc: Exception) -> None:
+    def _learn_window(self, exc: Exception, model: tuple[str, str]) -> None:
         size = reported_window(exc)
         if size:
-            model = self._answering_model(_executor_llm.get() or self.llm)
             self._windows = {**(self._windows or {}), model: size}
 
     async def _keep_in_context(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
@@ -203,12 +205,14 @@ class CompactionMixin:
     async def _compact(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
                        fixed: tuple[list, list], trigger: str, focus: str | None = None,
                        save: Callable[[list[dict[str, Any]]], Awaitable[bool]] | None = None,
+                       model: tuple[str, str] | None = None,
                        ) -> list[dict[str, Any]] | None:
         """Shorten `messages` and keep a record of it. None when there is nothing worth removing, or when
         `save` finds that the conversation changed in the meantime."""
         meter = self._meter()
         client = _executor_llm.get() or self.llm
-        policy = self._policy(self._answering_model(client))
+        model = model or self._answering_model(client)
+        policy = self._policy(model)
         try:
             done = await self._shorten(messages, tools, fixed, trigger, focus, meter, policy, client)
         except Exception as exc:
@@ -224,9 +228,10 @@ class CompactionMixin:
             await self._event(meter.name, "steer", "the run went on while its context was being compacted, so the "
                                                    "full history was kept")
             return None
+        done.model = model[1] or None
         limit = policy.trigger or 0
         meter.floor = int(done.after * 1.1) if limit and done.after > limit * 0.8 else 0
-        await self._record_compaction(done, trigger, focus, meter, policy, client)
+        await self._record_compaction(done, trigger, focus, meter, policy)
         return done.messages
 
     async def _shorten(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None,
@@ -350,20 +355,19 @@ class CompactionMixin:
         return "\n\n".join(parts)
 
     async def _record_compaction(self, done: Compaction, trigger: str, focus: str | None, meter: cw.AgentMeter,
-                                 policy: cw.ContextPolicy, client: Any) -> None:
-        model = self._answering_model(client)[1] or None
+                                 policy: cw.ContextPolicy) -> None:
         try:
             async with session_scope() as s:
                 row = await compactions_repo.create(s, {
                     "run_id": self.run_id, "session_id": self.session_id, "agent_id": meter.agent_id or None,
-                    "agent": meter.name, "trigger": trigger, "method": done.method, "focus": focus, "model": model,
+                    "agent": meter.name, "trigger": trigger, "method": done.method, "focus": focus, "model": done.model,
                     "tokens_before": done.before, "tokens_after": done.after, "window": policy.window,
                     "messages_dropped": done.dropped, "summary": done.summary, "facts": done.facts,
                     "note": done.note, "cost_usd": done.cost})
                 row_id = row.id
                 agent = await agents_repo.book_usage(
                     s, meter.agent_id, compactions=1,
-                    context={"tokens": done.after, "window": policy.window, "estimated": True, "model": model},
+                    context={"tokens": done.after, "window": policy.window, "estimated": True, "model": done.model},
                 ) if meter.agent_id else None
                 payload = agent_usage_payload(agent) if agent is not None else None
             await self._publish_usage(payload)

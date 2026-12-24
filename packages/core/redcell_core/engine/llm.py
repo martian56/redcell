@@ -113,6 +113,7 @@ class LlmClient:
                 out = await client._complete_once(messages, tools, tool_choice)
             except Exception as exc:
                 if self.raise_overflow and is_context_overflow(exc):
+                    exc.refused_by = (client.cfg.provider, client.cfg.model)
                     raise
                 first_error = first_error or exc
                 last_error = exc
@@ -202,6 +203,11 @@ class LlmClient:
             pass
         # 3. Our fallback table for the catalog models.
         return estimate_cost(self.cfg.model, prompt_tokens, completion_tokens, self.cfg.provider)
+
+
+def refused_by(exc: Exception) -> tuple[str, str] | None:
+    """The provider and model that refused a conversation for its length, when a fallback list was in use."""
+    return getattr(exc, "refused_by", None)
 
 
 def _reasoning(choice: Any) -> str:
