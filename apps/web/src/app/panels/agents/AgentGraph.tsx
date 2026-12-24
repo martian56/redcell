@@ -329,7 +329,7 @@ export function AgentGraph({
                 <span className="flex w-full items-center gap-2">
                   <StatusDot color={GROUP_TONE[groupOf(root.agent.status)]} className="flex-none" />
                   <span className="min-w-0 truncate font-mono text-xs font-semibold">{root.agent.name}</span>
-                  <ContextUse agent={root.agent} className="ml-auto font-mono text-[10px] tabular-nums text-faint" />
+                  <ContextUse agent={root.agent} className="ml-auto flex-none font-mono text-[10px] tabular-nums text-faint" />
                 </span>
                 <span className="block w-full truncate text-[11px] text-muted">{root.agent.action}</span>
               </button>

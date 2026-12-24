@@ -6,7 +6,7 @@ export const FOLD_ABOVE = 4;
 export const CROWDED_ABOVE = 40;
 export const CROWDED_FOLD_ABOVE = 2;
 
-export const ROOT_W = 184;
+export const ROOT_W = 232;
 export const ROOT_H = 64;
 export const RAIL_Y = ROOT_H / 2;
 const CARD_W = 216;
