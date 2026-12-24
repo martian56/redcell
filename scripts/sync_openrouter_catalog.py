@@ -208,8 +208,10 @@ def _per(value) -> float:
 def specialist_price(kind: str, pricing: dict) -> dict:
     """The price of a model that is not a chat model, in the unit the source bills it in. Speech is
     billed per input character, per generated second, or per token; transcription per second of
-    audio or per token; image generation per image or per image token."""
+    audio or per token; image generation per image or per image token; embeddings per input token."""
     prompt, completion = _per(pricing.get("prompt")), _per(pricing.get("completion"))
+    if kind == "embedding":
+        return {"per_million_input_tokens": round(prompt * 1e6, 6)} if prompt else {"free": True}
     if kind == "speech":
         if prompt and completion:
             return {"per_million_tokens": [round(prompt * 1e6, 6), round(completion * 1e6, 6)]}
@@ -233,12 +235,24 @@ def specialist_price(kind: str, pricing: dict) -> dict:
     return out or {"free": True}
 
 
-_KINDS = {"speech": "speech", "transcription": "transcription", "image": "image"}
+_KINDS = {"speech": "speech", "transcription": "transcription", "image": "image", "embeddings": "embedding"}
+
+
+def embedding_details(model: dict) -> dict:
+    out: dict = {}
+    context = model_caps.limits_from_openrouter(model).get("context")
+    if context:
+        out["context"] = context
+    dimension = model_caps.embedding_dimension(model["id"], model.get("description"))
+    if dimension:
+        out["dimension"] = dimension
+    return out
 
 
 def specialists(live: list[dict], speech: list[dict]) -> dict:
-    """OpenRouter's speech, transcription and image generation models, with prices, and for speech
-    the voices and audio formats the speech models API publishes."""
+    """OpenRouter's speech, transcription, image generation and embedding models, with prices, for
+    speech the voices and audio formats the speech models API publishes, and for embeddings the
+    context window and the length of the vector where it is known."""
     voices = {}
     for m in speech:
         for out in m.get("output_modalities") or []:
@@ -258,6 +272,10 @@ def specialists(live: list[dict], speech: list[dict]) -> dict:
         entry = {"kind": kind, "price": specialist_price(kind, m.get("pricing") or {})}
         if kind == "speech":
             entry.update(voices.get(m["id"]) or {"voices": [], "formats": []})
+        if kind == "embedding":
+            if m["id"].endswith(":free"):
+                continue
+            entry.update(embedding_details(m))
         table[m["id"]] = entry
     return dict(sorted(table.items()))
 

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
@@ -52,5 +52,80 @@ describe('KnowledgePage search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
     expect(screen.getByPlaceholderText('Semantic search...')).toHaveValue('');
+  });
+});
+
+function Where() {
+  const location = useLocation();
+  return <div data-testid="where">{location.search}</div>;
+}
+
+function renderWithUrl(path: string) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[path]}>
+        <KnowledgePage />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('KnowledgePage origins', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+  });
+
+  it('shows where entries came from, with a link to the run they were learned in', async () => {
+    renderWithUrl('/knowledge?tab=knowledge');
+    const learned = (await screen.findByText(/^Search endpoints on Express/)).closest('tr')!;
+    const link = await within(learned).findByRole('link');
+    expect(link).toHaveAttribute('href', '/sessions/ses-initech?run=run-initech-1');
+    expect(within(learned).getByText('Seen in 2 sessions')).toBeInTheDocument();
+    expect(within(learned).getByText('70%')).toBeInTheDocument();
+    expect(screen.getByText('Imported from owasp-wstg')).toBeInTheDocument();
+    expect(screen.getAllByText('Written by the operator')).toHaveLength(2);
+  });
+
+  it('keeps the origin filter in the URL', async () => {
+    renderWithUrl('/knowledge?tab=knowledge&origin=learned');
+    expect(await screen.findByText(/^Brute forcing the login/)).toBeInTheDocument();
+    expect(screen.queryByText(/^WSTG-SESS-10/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Learned from runs' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Imported' }));
+    expect(await screen.findByText(/^WSTG-SESS-10/)).toBeInTheDocument();
+    expect(screen.getByTestId('where')).toHaveTextContent('?tab=knowledge&origin=imported');
+
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
+  });
+
+  it('selects the entry named in the URL, even when the list does not hold it', async () => {
+    const list = await h.client.memory.knowledge();
+    vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue(list.slice(0, 1));
+    renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
+    const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
+    expect(row).toHaveAttribute('aria-current', 'true');
+    fireEvent.click(within(row).getByRole('button', { name: /^Ask for a test account/ }));
+    expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge');
+  });
+
+  it('says so when the linked entry was deleted', async () => {
+    renderWithUrl('/knowledge?tab=knowledge&entry=ke-gone');
+    expect(await screen.findByText('The linked entry no longer exists.')).toBeInTheDocument();
+  });
+
+  it('still edits and deletes entries', async () => {
+    renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
+    const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByPlaceholderText(/^Describe the technique/), { target: { value: 'Ask for two accounts.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    const edited = (await screen.findByText('Ask for two accounts.', { selector: 'button' })).closest('tr')!;
+    fireEvent.click(within(edited).getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(screen.queryByText('Ask for two accounts.')).toBeNull());
+    expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge');
   });
 });

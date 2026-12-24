@@ -81,7 +81,9 @@ def test_specialists_come_from_the_full_list_with_voices():
         {"id": "acme/stt", "architecture": {"output_modalities": ["transcription"]}, "pricing": {"prompt": "0.0001"}},
         {"id": "acme/stt:batch", "architecture": {"output_modalities": ["transcription"]}, "pricing": {}},
         {"id": "acme/img", "architecture": {"output_modalities": ["image"]}, "pricing": {"image": "0.01"}},
-        {"id": "acme/embed", "architecture": {"output_modalities": ["embeddings"]}, "pricing": {}},
+        {"id": "acme/embed", "architecture": {"output_modalities": ["embeddings"]}, "context_length": 512,
+         "description": "Maps text to 1,024-dimension vectors.", "pricing": {"prompt": "0.00000002"}},
+        {"id": "acme/embed:free", "architecture": {"output_modalities": ["embeddings"]}, "pricing": {}},
         {"id": "acme/chat", "architecture": {"output_modalities": ["text"]}, "pricing": {}},
         {"id": "acme/music", "architecture": {"output_modalities": ["audio", "text"]}, "pricing": {}},
     ]
@@ -89,7 +91,9 @@ def test_specialists_come_from_the_full_list_with_voices():
         "voice": {"type": "enum", "values": ["nova", "echo"]},
         "response_format": {"type": "enum", "values": ["mp3", "pcm"]}}}]}]
     table = sync.specialists(live, speech)
-    assert set(table) == {"acme/tts", "acme/stt", "acme/img"}
+    assert set(table) == {"acme/tts", "acme/stt", "acme/img", "acme/embed"}
+    assert table["acme/embed"] == {"kind": "embedding", "price": {"per_million_input_tokens": 0.02}, "context": 512,
+                                   "dimension": 1024}
     assert table["acme/tts"] == {"kind": "speech", "price": {"per_million_chars": 10.0}, "voices": ["nova", "echo"],
                                  "formats": ["mp3", "pcm"]}
     assert table["acme/stt"]["kind"] == "transcription" and table["acme/img"]["price"] == {"per_image": 0.01}

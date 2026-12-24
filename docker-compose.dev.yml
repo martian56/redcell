@@ -35,6 +35,7 @@ x-python-app: &python-app
     REDCELL_CORS_ORIGINS: http://localhost:5183,http://127.0.0.1:5183
     REDCELL_COOKIE_SECURE: 'false'
     REDCELL_KNOWN_HOSTS: /var/lib/redcell/known_hosts
+    REDCELL_EMBED_CACHE: /var/lib/redcell/embed
 
 services:
   redis:

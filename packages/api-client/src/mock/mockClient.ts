@@ -7,6 +7,8 @@ import type {
   ChatAttachment,
   ChatCard,
   ChatMessage,
+  EmbeddingOption,
+  EmbeddingStatus,
   HelperStatus,
   HelperTask,
   EventMsg,
@@ -35,6 +37,7 @@ import type {
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
 import { makeFixtures, shellLines } from './fixtures';
+import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
 import { createMockSystem } from './mockSystem';
 
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
@@ -159,6 +162,16 @@ const HELPER_NOUNS: Record<HelperTask, string> = {
   draw: 'draw images',
 };
 
+const LOCAL_EMBEDDING: EmbeddingOption = {
+  provider: 'local', providerLabel: 'Runs on this server', model: 'sentence-transformers/all-MiniLM-L6-v2',
+  priceNote: 'free', dimension: 384,
+};
+const EMBEDDING_MODELS: EmbeddingOption[] = [
+  { provider: 'openai', providerLabel: 'OpenAI', model: 'text-embedding-3-small', priceNote: '$0.02 per million tokens', context: 8191, dimension: 1536 },
+  { provider: 'openai', providerLabel: 'OpenAI', model: 'text-embedding-3-large', priceNote: '$0.13 per million tokens', context: 8191, dimension: 3072 },
+  { provider: 'google', providerLabel: 'Google Gemini', model: 'gemini-embedding-001', priceNote: '$0.15 per million tokens', context: 2048, dimension: 3072 },
+];
+
 const HELPER_MODELS: Record<HelperTask, { provider: string; model: string }[]> = {
   see_image: [
     { provider: 'anthropic', model: 'claude-haiku-5-5' },
@@ -207,7 +220,7 @@ function dataUrlBlob(url: string): Blob {
 
 const DEFAULT_SETTINGS: Settings = {
   llm: { provider: 'moonshot', model: 'kimi-k3', apiKey: '', apiBase: '', reasoningEffort: 'high' },
-  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root' },
+  execution: { backend: 'local-docker', dockerImage: 'ghcr.io/martian56/redcell-kali:latest', mobileDockerImage: 'ghcr.io/martian56/redcell-mobile:latest', sshHost: '', sshUser: 'root', learnFromRuns: true },
   scope: { allowPrivateTargets: false, requestsPerSecond: 10 },
   proxy: { enabled: false, url: '', rotation: 'off' },
   report: { companyName: 'REDCELL', classification: 'CONFIDENTIAL', contact: '', logoDataUrl: undefined },
@@ -553,7 +566,20 @@ export function createMockClient(): ApiClient {
       };
     });
   };
+  const embeddingStatus = (): EmbeddingStatus => {
+    const configured = settings.llm.embedding ?? { mode: 'automatic' as const };
+    const chosen = configured.mode === 'provider'
+      ? EMBEDDING_MODELS.find((m) => m.provider === configured.provider && m.model === configured.model)
+      : undefined;
+    const available = !chosen || mockKeys.includes(chosen.provider);
+    return {
+      configured, effective: chosen ?? LOCAL_EMBEDDING, local: LOCAL_EMBEDDING, available,
+      reason: available ? '' : `${chosen?.model} has no API key`,
+      options: EMBEDDING_MODELS.filter((m) => mockKeys.includes(m.provider)),
+    };
+  };
   let mockNgrok = false;
+  const knowledge = mockKnowledge();
   const mockDismissed: string[] = [];
   const chatSubs = new Map<string, Set<(m: ChatMessage) => void>>();
   const chatProducers = new Map<string, () => void>();
@@ -1299,6 +1325,10 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(helperStatus(main));
       },
+      async embeddings() {
+        await delay();
+        return structuredClone(embeddingStatus());
+      },
       async ngrokStatus() {
         await delay();
         return { configured: mockNgrok };
@@ -1709,6 +1739,11 @@ export function createMockClient(): ApiClient {
           id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
         }));
       },
+      async sessionHistory(sessionId, params) {
+        await delay();
+        const events = knowledgeEvents(knowledge, db.runs.filter((r) => r.sessionId === sessionId));
+        return events.filter((e) => !params?.type || e.type === params.type);
+      },
       subscribe(runId, cb): Unsubscribe {
         const timer = setInterval(() => {
           const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
@@ -1858,16 +1893,13 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
-      knowledge: async () => { await delay(); return []; },
-      createKnowledge: async (input) => {
+      ...createKnowledgeMock(knowledge, delay),
+      index: async () => {
         await delay();
-        return { id: 'ke-mock', content: input.content, category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+        const { effective, available, reason } = embeddingStatus();
+        const total = knowledge.length;
+        return { model: effective.model, total, indexed: available ? total : 0, running: false, available, reason };
       },
-      updateKnowledge: async (_id, input) => {
-        await delay();
-        return { id: _id, content: input.content ?? '', category: input.category ?? 'technique', tags: input.tags ?? [], sourceSessions: [], confidence: input.confidence ?? 1.0, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
-      },
-      deleteKnowledge: async () => { await delay(); },
       search: async () => { await delay(); return []; },
     },
     skills: createSkillsMock(mockPlugins, mockSkillRows),

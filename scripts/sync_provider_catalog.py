@@ -166,11 +166,27 @@ def specialist_kind(model: dict) -> str | None:
         return "image"
     if inp == ["audio"] and out == ["text"]:
         return "transcription"
+    if "embed" in f"{model.get('id')} {model.get('family')}".lower():
+        return "embedding"
     return None
 
 
+def embedding_details(mid: str, model: dict) -> dict:
+    out: dict = {}
+    cost = (model.get("cost") or {}).get("input")
+    if isinstance(cost, (int, float)):
+        out["price"] = {"per_million_input_tokens": float(cost)} if cost else {"free": True}
+    context = model_caps.limits_from_models_dev(model).get("context")
+    if context:
+        out["context"] = context
+    dimension = model_caps.embedding_dimension(mid, model.get("description"))
+    if dimension:
+        out["dimension"] = dimension
+    return out
+
+
 def specialists(payload: dict) -> dict:
-    """Speech, transcription and image generation models models.dev lists for each provider."""
+    """Speech, transcription, image generation and embedding models models.dev lists for each provider."""
     out: dict[str, dict[str, dict]] = {}
     for provider, source in SOURCES.items():
         models = (payload.get(source) or {}).get("models") or {}
@@ -186,6 +202,8 @@ def specialists(payload: dict) -> dict:
             price = ({"per_million_tokens": [float(inp), float(outp)]}
                      if isinstance(inp, (int, float)) and isinstance(outp, (int, float)) else {})
             table[mid] = {"kind": kind, "price": price}
+            if kind == "embedding":
+                table[mid].update(embedding_details(mid, model))
         out[provider] = dict(sorted(table.items()))
     return out
 

@@ -3,6 +3,7 @@
 import uuid
 
 import pytest
+from redcell_core.embedding_scores import Embedding
 from redcell_core.knowledge_corpus import CorpusRecord
 from redcell_core.knowledge_ingest import ingest_records
 from redcell_core.models.memory import KnowledgeEntry
@@ -74,7 +75,7 @@ class TestIngest:
 
         async def fake_embed(text: str):
             calls.append(text)
-            return None if text.startswith("T2") else [0.1] * 1536
+            return None if text.startswith("T2") else Embedding([0.1] * 3, "acme/one")
 
         counts = await ingest_records(_records(source), embedder=fake_embed)
         assert (counts.created, counts.embedded, counts.embed_failed) == (2, 1, 1)
@@ -89,15 +90,23 @@ class TestIngest:
     async def test_default_embedder_is_patchable(self, source, monkeypatch):
         import redcell_core.knowledge_ingest as ki
 
+        label = "acme/one"
+
         async def fake_default():
             async def embed(text: str):
-                return [0.2] * 1536
-            return embed
+                return Embedding([0.2] * 4, label)
+            return embed, label
 
         monkeypatch.setattr(ki, "default_embedder", fake_default)
         counts = await ingest_records(_records(source))
         assert counts.embedded == 2
-        assert all(r.embedding is not None for r in await _rows(source))
+        assert all(r.embedding_model == label for r in await _rows(source))
+        assert (await ingest_records(_records(source))).embedded == 0
+
+        label = "acme/two"
+        counts = await ingest_records(_records(source))
+        assert (counts.embedded, counts.updated) == (2, 2)
+        assert all(r.embedding_model == label for r in await _rows(source))
 
     async def test_duplicate_ids_in_one_batch(self, source):
         recs = _records(source) + [CorpusRecord(source=source, external_id="T1", title="Dup", body="x")]

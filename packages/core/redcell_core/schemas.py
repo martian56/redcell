@@ -471,6 +471,16 @@ class HelperModelRef(Camel):
 HelperTask = Literal["see_image", "read_file", "hear_audio", "watch_video", "speak", "draw"]
 
 
+class EmbeddingChoice(Camel):
+    mode: Literal["automatic", "local", "provider"] = "automatic"
+    provider: str = ""
+    model: str = ""
+
+    @property
+    def uses_provider(self) -> bool:
+        return self.mode == "provider" and bool(self.provider and self.model)
+
+
 class LlmSettings(Camel):
     provider: str = "moonshot"
     model: str = "kimi-k3"
@@ -480,6 +490,7 @@ class LlmSettings(Camel):
     fallbacks: list[LlmFallback] = []
     rotation: Literal["off", "executors"] = "off"
     helpers: dict[HelperTask, HelperModelRef] = {}
+    embedding: EmbeddingChoice = EmbeddingChoice()
 
 
 class HelperStatus(Camel):
@@ -495,6 +506,20 @@ class HelperStatus(Camel):
     options: list[AvailableModel] = []
 
 
+class EmbeddingOption(AvailableModel):
+    dimension: int | None = None
+
+
+class EmbeddingStatus(Camel):
+    """The embedding choice, the model that embeds now, and what else the operator could pick."""
+    configured: EmbeddingChoice
+    effective: EmbeddingOption
+    local: EmbeddingOption
+    available: bool
+    reason: str = ""
+    options: list[EmbeddingOption] = []
+
+
 class ExecutionSettings(Camel):
     backend: str = "local-docker"
     docker_image: str = "ghcr.io/martian56/redcell-kali:latest"
@@ -503,6 +528,7 @@ class ExecutionSettings(Camel):
     redroid_screen: str = "720x1280"
     ssh_host: str | None = ""
     ssh_user: str | None = "root"
+    learn_from_runs: bool = True
 
 
 class ScopeSettings(Camel):
@@ -912,6 +938,16 @@ class UpdateKnowledgeInput(Camel):
     category: str | None = None
     tags: list[str] | None = None
     confidence: float | None = None
+
+
+class EmbeddingIndex(Camel):
+    """How many knowledge entries and run summaries have a vector from the model in use."""
+    model: str
+    total: int = 0
+    indexed: int = 0
+    running: bool = False
+    available: bool = True
+    reason: str = ""
 
 
 class MemorySearchInput(Camel):

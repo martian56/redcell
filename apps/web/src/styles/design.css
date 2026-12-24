@@ -488,6 +488,10 @@
   background: transparent;
   border: 1px solid transparent;
 }
+.chip.active {
+  background: var(--bg-hover);
+  color: var(--tx);
+}
 .chip:hover {
   background: var(--bg-hover);
   color: var(--tx);

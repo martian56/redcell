@@ -312,7 +312,7 @@ export interface DecideInterceptionEventInput {
   decidedBy?: InterceptionDecider;
 }
 
-export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint';
+export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint' | 'knowledge';
 
 export interface EventMsg {
   id: ID;
@@ -321,6 +321,13 @@ export interface EventMsg {
   source: string;
   type: EventType;
   text: string;
+}
+
+export interface KnowledgeUseEntry {
+  id: ID;
+  text: string;
+  category: string;
+  source: string | null;
 }
 
 export type DecisionOutcome = 'pending' | 'ok' | 'error' | 'blocked' | 'interrupted';
@@ -392,6 +399,25 @@ export interface HelperStatus {
   reason: string;
   enableWith: string[];
   options: AvailableModel[];
+}
+
+export interface EmbeddingChoice {
+  mode: 'automatic' | 'local' | 'provider';
+  provider?: string;
+  model?: string;
+}
+
+export interface EmbeddingOption extends AvailableModel {
+  dimension?: number | null;
+}
+
+export interface EmbeddingStatus {
+  configured: EmbeddingChoice;
+  effective: EmbeddingOption;
+  local: EmbeddingOption;
+  available: boolean;
+  reason: string;
+  options: EmbeddingOption[];
 }
 
 export interface ChatSendOptions {
@@ -530,6 +556,7 @@ export interface Settings {
     fallbacks?: { provider: string; model: string }[];
     rotation?: 'off' | 'executors';
     helpers?: Partial<Record<HelperTask, HelperModelRef>>;
+    embedding?: EmbeddingChoice;
   };
   execution: {
     backend: ExecutionBackendKind;
@@ -537,6 +564,7 @@ export interface Settings {
     mobileDockerImage: string;
     sshHost?: string;
     sshUser?: string;
+    learnFromRuns: boolean;
   };
   scope: {
     allowPrivateTargets: boolean;
@@ -895,6 +923,15 @@ export interface KnowledgeEntry {
   url?: string | null;
   createdAt: ISODate;
   updatedAt: ISODate;
+}
+
+export interface EmbeddingIndex {
+  model: string;
+  total: number;
+  indexed: number;
+  running: boolean;
+  available: boolean;
+  reason: string;
 }
 
 export interface CreateKnowledgeInput {

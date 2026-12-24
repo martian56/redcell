@@ -21,6 +21,13 @@ async def get_json(key: str) -> Any | None:
     return json.loads(raw) if raw else None
 
 
+async def drop(key: str) -> None:
+    try:
+        await _r.delete(key)
+    except Exception:
+        pass
+
+
 async def set_json(key: str, value: Any, ttl: int = 300) -> None:
     try:
         await _r.set(key, json.dumps(value), ex=ttl)

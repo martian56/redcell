@@ -1,4 +1,5 @@
 import type { EventMsg, PlanTask, PlanTaskStatus } from '@redcell/api-client';
+import { knowledgeEventLine } from './knowledge';
 
 const STATUSES: PlanTaskStatus[] = ['pending', 'in_progress', 'done', 'dropped'];
 
@@ -57,5 +58,6 @@ export function isFeedEvent(e: Pick<EventMsg, 'type'>): boolean {
 }
 
 export function eventText(e: Pick<EventMsg, 'type' | 'text'>): string {
+  if (e.type === 'knowledge') return knowledgeEventLine(e.text);
   return e.type === 'plan' ? planEventLine(e.text) : e.text;
 }
