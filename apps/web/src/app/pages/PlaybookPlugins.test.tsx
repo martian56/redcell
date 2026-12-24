@@ -159,6 +159,16 @@ describe('plugins on the playbooks page', () => {
     );
   });
 
+  it('opens the zip picker from a button the keyboard can reach', () => {
+    renderAt('/playbooks?tab=plugins&add=1');
+    const picker = vi.spyOn(screen.getByLabelText<HTMLInputElement>('Plugin zip'), 'click');
+    const button = screen.getByRole('button', { name: 'Upload a zip' });
+    button.focus();
+    expect(button).toHaveFocus();
+    fireEvent.click(button);
+    expect(picker).toHaveBeenCalledTimes(1);
+  });
+
   it('asks before removing a plugin', async () => {
     renderAt('/playbooks?tab=plugins');
     fireEvent.click(await screen.findByRole('button', { name: 'Remove lab-skills' }));

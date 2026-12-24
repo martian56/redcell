@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import type { Plugin, PluginInput, PluginSkillPreview, PluginUpdateResult } from '@redcell/api-client';
 import {
@@ -151,6 +151,7 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
   const [open, setOpen] = useUrlState<string>('skill', { default: '' });
   const [draft, setDraft] = useState(source || SUGGESTED_PLUGIN);
   const [file, setFile] = useState<File | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
   const input = useMemo<PluginInput | null>(() => (file ? { file } : source ? { source } : null), [file, source]);
   const preview = usePluginPreview(input);
@@ -312,27 +313,30 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
             ) : null}
           </span>
         </div>
-        <label
+        <button
+          type="button"
           className="btn sm ghost"
           style={{ borderStyle: 'dashed', borderColor: 'var(--line)', justifyContent: 'center', cursor: 'pointer' }}
+          onClick={() => fileRef.current?.click()}
         >
           <Icon name="upload" />
           Upload a zip
-          <input
-            type="file"
-            accept=".zip"
-            aria-label="Plugin zip"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const next = e.target.files?.[0];
-              e.target.value = '';
-              if (!next) return;
-              setSource('');
-              setFlipped(new Set());
-              setFile(next);
-            }}
-          />
-        </label>
+        </button>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".zip"
+          aria-label="Plugin zip"
+          style={{ display: 'none' }}
+          onChange={(e) => {
+            const next = e.target.files?.[0];
+            e.target.value = '';
+            if (!next) return;
+            setSource('');
+            setFlipped(new Set());
+            setFile(next);
+          }}
+        />
         {input && preview.isError && !busy ? (
           <ErrorLine>{message(preview.error, 'Could not read this plugin.')}</ErrorLine>
         ) : null}
