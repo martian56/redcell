@@ -35,7 +35,7 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
     <div
       className={cn(
         'flex flex-col gap-0.5 px-3 py-1.5 text-xs hover:bg-panel2',
-        '@[560px]:grid @[560px]:grid-cols-[38px_96px_1fr] @[560px]:items-baseline @[560px]:gap-3',
+        '@[560px]:grid @[560px]:grid-cols-[58px_96px_1fr] @[560px]:items-baseline @[560px]:gap-3',
         !sameSource && 'border-t border-border first:border-t-0',
       )}
     >
@@ -45,8 +45,8 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
           sameSource && 'hidden @[560px]:contents',
         )}
       >
-        <span className="order-2 ml-auto text-faint @[560px]:order-none @[560px]:ml-0" title={time}>
-          {time.slice(0, 5)}
+        <span className="order-2 ml-auto text-faint @[560px]:order-none @[560px]:ml-0">
+          {time}
         </span>
         <span className={cn('order-1 truncate text-muted @[560px]:order-none', sameSource && '@[560px]:invisible')}>
           {e.source}
