@@ -417,3 +417,38 @@ describe('agents', () => {
     expect((await client.agents.graph('run-globex-1')).nodes).toEqual([]);
   });
 });
+
+describe('the usage of a demo run', () => {
+  const RUN = 'run-acme-1';
+  const HOUR = 3_600_000;
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function settle<T>(work: Promise<T>): Promise<T> {
+    await vi.advanceTimersByTimeAsync(500);
+    return work;
+  }
+
+  const read = async (c: ApiClient) => {
+    const { nodes } = await settle(c.agents.graph(RUN));
+    const run = await settle(c.runs.get(RUN));
+    return { nodes, tokens: run.tokens, costUsd: run.costUsd, past: await settle(c.runs.compactions(RUN)) };
+  };
+
+  it.each(['stop', 'pause'] as const)('stands still after %s and goes on from there', async (action) => {
+    vi.useFakeTimers();
+    const c = createMockClient();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle(c.runs[action](RUN));
+    const before = await read(c);
+    await vi.advanceTimersByTimeAsync(5 * HOUR);
+    expect(await read(c)).toEqual(before);
+    await settle(c.runs.resume(RUN));
+    const after = await read(c);
+    expect(after.past).toEqual(before.past);
+    expect(after.tokens - before.tokens).toBeLessThan(200_000);
+    await vi.advanceTimersByTimeAsync(5 * HOUR);
+    expect((await read(c)).tokens).toBeGreaterThan(after.tokens);
+  });
+});

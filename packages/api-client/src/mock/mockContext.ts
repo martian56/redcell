@@ -178,6 +178,7 @@ export interface ContextMock {
   graph(runId: string): AgentGraph;
   events(runId: string): EventMsg[];
   decorate(run: Run): Run;
+  statusChanged(): void;
   onEvent(runId: string, cb: (e: EventMsg) => void): Unsubscribe;
   client: Pick<ApiClient['runs'], 'decisions' | 'context' | 'compactions' | 'compact'>;
   subscribe: ApiClient['agents']['subscribe'];
@@ -205,6 +206,21 @@ export function createContextMock({
   const past = new Map<string, ContextCompaction[]>();
   const requests = new Map<string, EventMsg[]>();
   let seq = 0;
+  let skipped = 0;
+  let stoppedAt: number | null = null;
+
+  const clock = (): number => {
+    const now = Date.now();
+    const status = runs().find((r) => r.id === LIVE_RUN)?.status;
+    if (status === 'running') {
+      if (stoppedAt !== null) skipped += now - stoppedAt;
+      stoppedAt = null;
+    } else {
+      stoppedAt ??= now;
+    }
+    return (stoppedAt ?? now) - skipped;
+  };
+  let compactedAt = base - 9 * MIN;
 
   findings.forEach((f) => {
     const agentId = FOUND_BY[f.id];
@@ -236,21 +252,22 @@ export function createContextMock({
   });
   const add = (c: ContextCompaction) => {
     past.set(c.runId, [...(past.get(c.runId) ?? []), c]);
+    if (c.agentId === ROOT.id) compactedAt = clock();
     listeners.get(c.runId)?.forEach((cb) => cb(eventOf(c)));
   };
 
   const liveTokens = (now: number): number => {
     const mine = (past.get(LIVE_RUN) ?? []).filter((c) => c.agentId === ROOT.id);
     const last = mine[mine.length - 1]!;
-    const tokens = last.tokensAfter + Math.max(0, Math.floor((now - Date.parse(last.ts)) / TICK_MS)) * PER_TICK;
+    const tokens = last.tokensAfter + Math.max(0, Math.floor((now - compactedAt) / TICK_MS)) * PER_TICK;
     if (limits().autoCompact === false || tokens < threshold(MODELS.main.window)) {
       return Math.min(tokens, MODELS.main.window - 6_000);
     }
-    add(row(LIVE_RUN, ROOT, now, tokens, FRESH, 'auto'));
+    add(row(LIVE_RUN, ROOT, Date.now(), tokens, FRESH, 'auto'));
     return FRESH;
   };
 
-  const rootOf = (run: Run, now = Date.now()): Agent | null => {
+  const rootOf = (run: Run, now = clock()): Agent | null => {
     if (run.id === LIVE_RUN) return graph(run.id, now).nodes[0] ?? null;
     if (!run.tokens) return null;
     const planning = run.kind === 'planning';
@@ -264,7 +281,7 @@ export function createContextMock({
     };
   };
 
-  const graph = (runId: string, now = Date.now()): AgentGraph => {
+  const graph = (runId: string, now = clock()): AgentGraph => {
     const g = mockAgentGraph(runId, base, now);
     if (!g.nodes.length) return g;
     const tokens = liveTokens(now);
@@ -320,6 +337,7 @@ export function createContextMock({
       const outputTokens = sum((a) => a.outputTokens ?? 0);
       return { ...run, inputTokens, outputTokens, tokens: inputTokens + outputTokens, costUsd: sum((a) => a.costUsd ?? 0) + HELPERS.cost };
     },
+    statusChanged: () => void clock(),
     onEvent(runId, cb) {
       const set = listeners.get(runId) ?? new Set();
       set.add(cb);
@@ -329,7 +347,7 @@ export function createContextMock({
     client: {
       async decisions(runId, params) {
         await delay();
-        const now = Date.now();
+        const now = clock();
         const rows = graph(runId, now).nodes
           .filter((a) => !params?.agentId || a.id === params.agentId)
           .flatMap((a) => mockDecisions(a, now))

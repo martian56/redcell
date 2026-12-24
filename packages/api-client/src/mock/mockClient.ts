@@ -1063,14 +1063,14 @@ export function createMockClient(): ApiClient {
         return structuredClone(run);
       },
       async pause(id) {
-        return setRunStatus(db, id, 'paused');
+        return setRunStatus(db, id, 'paused', context.statusChanged);
       },
       async resume(id) {
-        return setRunStatus(db, id, 'running');
+        return setRunStatus(db, id, 'running', context.statusChanged);
       },
       async stop(id) {
         clearWaiting(id);
-        return setRunStatus(db, id, 'stopped');
+        return setRunStatus(db, id, 'stopped', context.statusChanged);
       },
       async retryPlanning(runId) {
         await delay();
@@ -1954,10 +1954,12 @@ async function setRunStatus(
   db: ReturnType<typeof makeFixtures>,
   id: string,
   status: Run['status'],
+  changed: () => void,
 ): Promise<Run> {
   await delay(120);
   const run = db.runs.find((r) => r.id === id);
   if (!run) throw new Error(`run ${id} not found`);
   run.status = status;
+  changed();
   return structuredClone(run);
 }
