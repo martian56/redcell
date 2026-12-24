@@ -1,0 +1,92 @@
+"""The context of a run over the API: how full it is, asking for a compaction and reading past ones."""
+
+import asyncio
+
+import pytest
+from app.main import app
+from app.routers import resources
+from fastapi.testclient import TestClient
+from redcell_core import seed, steer
+from redcell_core.db import engine, session_scope
+from redcell_core.repositories import agents as agents_repo
+from redcell_core.repositories import compactions as compactions_repo
+from redcell_core.repositories import runs as runs_repo
+
+
+async def _boot():
+    await seed.bootstrap()
+    await engine.dispose()
+
+
+async def _run(sid, status, tokens=120_000):
+    async with session_scope() as s:
+        run = await runs_repo.create(s, {"session_id": sid, "name": "ctx", "phase": "Recon", "model": "kimi-k3",
+                                         "provider": "moonshot", "status": status})
+        agent = await agents_repo.add(s, {"run_id": run.id, "name": "orchestrator", "role": "root",
+                                          "status": "running", "action": "", "calls": 0})
+        if tokens:
+            await agents_repo.book_usage(s, agent.id, input_tokens=tokens, output_tokens=10, cost_usd=0.5,
+                                         context={"tokens": tokens, "window": 200_000, "model": "kimi-k3"})
+            await compactions_repo.create(s, {
+                "run_id": run.id, "session_id": sid, "agent_id": agent.id, "agent": "orchestrator",
+                "trigger": "auto", "method": "summary", "tokens_before": 182_000, "tokens_after": 24_000,
+                "window": 200_000, "messages_dropped": 40, "summary": "notes", "facts": "state"})
+        return run.id
+
+
+@pytest.fixture
+def api(monkeypatch):
+    queued = []
+
+    async def enqueue(name, *args):
+        queued.append((name, *args))
+
+    monkeypatch.setattr(resources.queue, "enqueue", enqueue)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        assert c.post("/api/v1/auth/login", json={"username": "admin", "password": "admin"}).status_code == 200
+        c.sid = c.post("/api/v1/sessions", json={"name": "Context", "client": "QA", "scope": ["*.t"],
+                                                 "targets": ["https://t"]}).json()["id"]
+        c.queued = queued
+        yield c
+        c.delete(f"/api/v1/sessions/{c.sid}")
+
+
+def test_context_shows_use_and_the_next_compaction(api):
+    rid = api.portal.call(_run, api.sid, "running")
+    body = api.get(f"/api/v1/runs/{rid}/context").json()
+    assert body["agent"]["contextTokens"] == 120_000 and body["agent"]["contextWindow"] == 200_000
+    assert body["autoCompact"] is True and body["compactAtTokens"] == 160_000 and body["pending"] is False
+
+
+def test_a_live_run_compacts_at_its_next_step(api):
+    rid = api.portal.call(_run, api.sid, "running")
+    r = api.post(f"/api/v1/runs/{rid}/compact", json={"focus": "the admin panel"})
+    assert r.status_code == 202 and r.json() == {"status": "next_step"} and not api.queued
+    assert api.get(f"/api/v1/runs/{rid}/context").json()["pending"] is True
+    assert api.portal.call(steer.take_compact, rid) == {"focus": "the admin panel"}
+
+
+def test_an_idle_run_is_compacted_by_the_worker(api):
+    rid = api.portal.call(_run, api.sid, "completed")
+    assert api.post(f"/api/v1/runs/{rid}/compact", json={}).json() == {"status": "started"}
+    assert api.queued == [("compact_run", rid)]
+
+
+def test_a_run_without_any_use_has_nothing_to_compact(api):
+    rid = api.portal.call(_run, api.sid, "completed", 0)
+    assert api.post(f"/api/v1/runs/{rid}/compact", json={}).status_code == 409
+    assert api.get(f"/api/v1/runs/{rid}/context").json()["agent"]["contextTokens"] is None
+
+
+def test_past_compactions_can_be_read(api):
+    rid = api.portal.call(_run, api.sid, "completed")
+    rows = api.get(f"/api/v1/runs/{rid}/compactions").json()
+    assert [(r["tokensBefore"], r["tokensAfter"], r["summary"]) for r in rows] == [(182_000, 24_000, "notes")]
+
+
+@pytest.mark.parametrize("percent", [10, 100])
+def test_the_threshold_setting_is_bounded(api, percent):
+    current = api.get("/api/v1/settings").json()["execution"]
+    r = api.patch("/api/v1/settings", json={"execution": {**current, "compactAtPercent": percent}})
+    assert r.status_code == 422

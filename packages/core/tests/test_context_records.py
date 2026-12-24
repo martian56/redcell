@@ -1,0 +1,274 @@
+"""Context use on record: usage per agent, the state rebuilt from the database, and compactions that last."""
+
+import json
+
+import pytest
+from langgraph.checkpoint.memory import MemorySaver
+from redcell_core import steer
+from redcell_core.bus import Bus, agents_channel
+from redcell_core.config import settings
+from redcell_core.db import session_scope
+from redcell_core.engine import checkpoint
+from redcell_core.engine import context_window as cw
+from redcell_core.engine.engagement import READ_ONLY
+from redcell_core.engine.execution import SimBackend
+from redcell_core.engine.planning.runner import PlanningRunner
+from redcell_core.engine.run import compaction
+from redcell_core.engine.run.compaction import compact_idle_run
+from redcell_core.engine.runner import LiveRunner
+from redcell_core.engine.simulator import Simulator
+from redcell_core.repositories import agents as agents_repo
+from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import compactions as compactions_repo
+from redcell_core.repositories import events as events_repo
+from redcell_core.repositories import files as files_repo
+from redcell_core.repositories import findings as findings_repo
+from redcell_core.repositories import hosts as hosts_repo
+from redcell_core.repositories import listeners as listeners_repo
+from redcell_core.repositories import loot as loot_repo
+from redcell_core.repositories import runs as runs_repo
+from redcell_core.repositories import sessions as sessions_repo
+from redcell_core.repositories import shells as shells_repo
+from redcell_core.repositories import target_artifacts as artifacts_repo
+
+
+class _Bus(Bus):
+    def __init__(self):
+        super().__init__("redis://unused")
+        self.sent = []
+
+    async def publish(self, channel, message):
+        self.sent.append((channel, json.loads(message) if message.startswith("{") else message))
+
+
+class _Llm:
+    def __init__(self, *script, usage=(1000, 50)):
+        self.script, self.usage, self.seen = list(script), usage, []
+
+    async def complete(self, messages, tools=None, tool_choice="auto"):
+        self.seen.append(list(messages))
+        if messages[0]["content"] == compaction.SUMMARY_SYSTEM:
+            out = {"role": "assistant", "content": "3. In progress: brute forcing /admin."}
+        else:
+            out = dict(self.script.pop(0)) if self.script else {"role": "assistant", "content": "ok"}
+        used, reply = self.usage
+        return {**out, "input_tokens": used, "output_tokens": reply, "usage_tokens": used + reply, "cost": 0.01}
+
+
+def _call(name, **args):
+    return {"role": "assistant", "content": "", "tool_calls": [
+        {"id": f"c-{name}", "name": name, "arguments": json.dumps(args)}]}
+
+
+def _history(turns):
+    out = [{"role": "system", "content": "You are the orchestrator."}, {"role": "user", "content": "Begin."}]
+    for i in range(turns):
+        out += [{"role": "assistant", "content": f"step {i}", "tool_calls": [
+                    {"id": f"c{i}", "type": "function", "function": {"name": "delegate", "arguments": "{}"}}]},
+                {"role": "tool", "tool_call_id": f"c{i}", "name": "delegate", "content": f"result {i} " + "x" * 1500}]
+    return out
+
+
+async def _run(status="running", kind="engagement", **session):
+    async with session_scope() as s:
+        ses = await sessions_repo.create(s, {"name": "Ctx", "client": "C", "scope": ["app.acme.com"],
+                                             "targets": ["https://app.acme.com"], **session})
+        run = await runs_repo.create(s, {"session_id": ses.id, "name": "Shop test", "status": status, "phase": "Recon",
+                                         "model": "kimi-k3", "provider": "moonshot", "kind": kind,
+                                         "instruction": "Look at the shop first."})
+        return ses.id, run.id
+
+
+async def _live(rid, llm=None, window=20_000):
+    r = LiveRunner(_Bus(), rid)
+    r.llm, r.backend = llm or _Llm(), SimBackend()
+    await r._load()
+    r._windows = {("", ""): window}
+    return r
+
+
+async def _agent(rid):
+    async with session_scope() as s:
+        return await agents_repo.root(s, rid)
+
+
+async def test_a_call_is_booked_on_the_agent_and_the_run_and_sent_live():
+    _, rid = await _run()
+    r = await _live(rid)
+    await r._complete(_history(2), [])
+    await r._complete(_history(3), [])
+    agent = await _agent(rid)
+    assert (agent.context_tokens, agent.context_window, agent.context_estimated) == (1000, 20_000, False)
+    assert (agent.input_tokens, agent.output_tokens) == (2000, 100) and agent.cost_usd == pytest.approx(0.02)
+    async with session_scope() as s:
+        run = await runs_repo.get(s, rid)
+    assert (run.input_tokens, run.output_tokens, run.tokens) == (2000, 100, 2100)
+    live = [p for c, p in r.bus.sent if c == agents_channel(rid)]
+    assert live[-1]["id"] == agent.id and live[-1]["contextTokens"] == 1000 and live[-1]["inputTokens"] == 2000
+
+
+async def test_an_executor_is_booked_on_its_own_row():
+    _, rid = await _run()
+    r = await _live(rid, _Llm(_call("report", summary="nothing here")))
+    await r._delegate("recon", "Map the shop")
+    async with session_scope() as s:
+        nodes, _ = await agents_repo.graph(s, rid)
+    root, recon = [next(a for a in nodes if a.role == role) for role in ("root", "executor")]
+    assert recon.input_tokens == 1000 and recon.context_tokens == 1000 and root.input_tokens == 0
+
+
+async def test_an_executor_that_reaches_its_token_cap_is_asked_for_its_report():
+    _, rid = await _run()
+    llm = _Llm(_call("list_shells"), _call("report", summary="stopped early"))
+    r = await _live(rid, llm)
+    r._exec_settings.agent_token_cap = 1000
+    report = await r._delegate("recon", "Map the shop", budget=10)
+    assert report["summary"] == "stopped early" and len(llm.seen) == 2
+    assert "Token budget reached" in llm.seen[1][-1]["content"]
+
+
+async def _fill(sid, rid):
+    async with session_scope() as s:
+        await findings_repo.create(s, {"session_id": sid, "run_id": rid, "title": "SQL injection", "severity": "high",
+                                       "location": "/search", "status": "confirmed"})
+        await hosts_repo.create(s, {"session_id": sid, "host": "app.acme.com", "tech": ["nginx"],
+                                    "ports": [{"port": 443, "service": "https"}], "source": "agent"})
+        await loot_repo.create(s, {"session_id": sid, "kind": "credential", "label": "db admin", "value": "s3cret-pw",
+                                   "source": "config.php"})
+        await artifacts_repo.create(s, {"session_id": sid, "run_id": rid, "host": "app.acme.com",
+                                        "location": "/uploads/x.php", "description": "test shell"})
+        await shells_repo.create(s, {"session_id": sid, "kind": "reverse", "label": "revsh", "status": "running",
+                                     "remote_addr": "10.0.0.7:5555"})
+        await listeners_repo.create(s, {"session_id": sid, "kind": "tcp", "bind": "0.0.0.0:4444",
+                                        "status": "listening", "sessions_count": 0})
+        await files_repo.create(s, {"session_id": sid, "bucket": "b", "object_key": "k", "filename": "users.txt",
+                                    "kind": "artifact", "content_type": "text/plain", "size": 1})
+        await chat_repo.create(s, rid, "assistant", "May I test the admin panel?", ["Yes", "No"])
+        await chat_repo.create(s, rid, "operator", "Yes, but never touch /billing.", playbooks=["web-sqli"])
+        await agents_repo.add(s, {"run_id": rid, "name": "recon", "role": "executor", "status": "done",
+                                  "objective": "Map the shop", "outcome": "Found /admin"})
+        await runs_repo.set_plan(s, rid, [{"id": "t1", "title": "Test the login", "status": "in_progress", "note": ""}])
+
+
+async def test_the_state_is_rebuilt_from_the_records():
+    sid, rid = await _run(roe="No denial of service.")
+    await _fill(sid, rid)
+    r = await _live(rid)
+    text = await r._context_facts("orchestrator", "root", 40_000)
+    for expected in ("Look at the shop first.", "No denial of service.", "app.acme.com", "SQL injection @ /search",
+                     "443 https", "s3cret-pw", "/uploads/x.php", "10.0.0.7:5555", "0.0.0.0:4444", "users.txt",
+                     "You asked: May I test the admin panel?", "Yes, but never touch /billing.", "web-sqli",
+                     "recon (done): Map the shop. Outcome: Found /admin", "[in_progress] t1: Test the login"):
+        assert expected in text, expected
+
+
+async def test_credentials_stay_hidden_in_a_restricted_mode():
+    sid, rid = await _run()
+    await _fill(sid, rid)
+    r = await _live(rid)
+    r._engagement_mode = READ_ONLY
+    text = await r._context_facts("orchestrator", "root", 40_000)
+    assert "db admin" in text and "s3cret-pw" not in text
+
+
+async def test_a_long_record_is_cut_to_its_room_and_says_so():
+    sid, rid = await _run()
+    async with session_scope() as s:
+        for i in range(300):
+            await findings_repo.create(s, {"session_id": sid, "run_id": rid, "title": f"Finding number {i} " + "y" * 80,
+                                           "severity": "low", "location": f"/p{i}"})
+    r = await _live(rid)
+    text = await r._context_facts("orchestrator", "root", 8000)
+    assert len(text) < 9000 and "more on record" in text
+
+
+async def test_a_compaction_is_recorded_and_announced():
+    _, rid = await _run()
+    r = await _live(rid)
+    _, kept = await r._complete_in_context(_history(60), [])
+    async with session_scope() as s:
+        rows = await compactions_repo.list_for_run(s, rid)
+        events = await events_repo.list_for_run(s, rid, type="compaction")
+    assert len(rows) == 1 and rows[0].trigger == "auto" and rows[0].method == "summary"
+    assert "brute forcing /admin" in rows[0].summary and "Look at the shop first." in rows[0].facts
+    assert rows[0].tokens_after < rows[0].tokens_before and rows[0].cost_usd == pytest.approx(0.01)
+    text = json.loads(events[0].text)
+    assert text["id"] == rows[0].id and text["before"] == rows[0].tokens_before
+    assert (await _agent(rid)).compactions == 1 and len(kept) < 122
+
+
+async def test_a_restart_without_a_saved_conversation_starts_from_the_last_compaction(monkeypatch):
+    _, rid = await _run()
+    await (await _live(rid))._complete_in_context(_history(60), [])
+    r = await _live(rid, _Llm(_call("finish", summary="done")))
+    await r._orchestrate()
+    first = json.dumps(r.llm.seen[0])
+    assert "brute forcing /admin" in first and cw.FACTS_HEADER in first and "Carry on from where" in first
+
+
+async def test_an_idle_run_is_compacted_in_its_saved_conversation(monkeypatch):
+    _, rid = await _run(status="completed")
+    saver = MemorySaver()
+
+    async def checkpointer():
+        return saver
+
+    monkeypatch.setattr(checkpoint, "get_checkpointer", checkpointer)
+    monkeypatch.setattr(settings, "run_mode", "live")
+    config = {"configurable": {"thread_id": rid}}
+    app, _ = await (await _live(rid))._compile()
+    await app.aupdate_state(config, {"messages": _history(60), "steps": 60, "done": True}, as_node="plan")
+
+    load = LiveRunner._load
+
+    async def load_with_fake(self):
+        await load(self)
+        self.llm = _Llm()
+
+    monkeypatch.setattr(LiveRunner, "_load", load_with_fake)
+    assert await steer.request_compact(rid, "the admin panel")
+    await compact_idle_run(_Bus(), rid)
+
+    saved = (await app.aget_state(config)).values
+    assert len(saved["messages"]) < 122 and "brute forcing /admin" in json.dumps(saved["messages"])
+    assert saved["done"] is True and not await steer.compact_requested(rid) and not await steer.compacting(rid)
+    async with session_scope() as s:
+        rows = await compactions_repo.list_for_run(s, rid)
+        run = await runs_repo.get(s, rid)
+    assert rows[0].trigger == "manual" and rows[0].focus == "the admin panel" and run.status == "completed"
+
+
+async def test_a_live_run_keeps_the_request_for_itself(monkeypatch):
+    _, rid = await _run(status="running")
+    await steer.request_compact(rid, None)
+    await compact_idle_run(_Bus(), rid)
+    assert await steer.take_compact(rid) == {"focus": ""}
+
+
+async def test_the_planning_chat_has_an_agent_and_can_be_compacted(monkeypatch):
+    _, rid = await _run(status="planning", kind="planning")
+    async with session_scope() as s:
+        await chat_repo.create(s, rid, "operator", "Only test the shop, not the blog.")
+        await runs_repo.merge_planner(s, rid, {"messages": _history(40)[1:]})
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = _Llm()
+    await steer.request_compact(rid, None)
+    assert await r.compact_saved()
+    async with session_scope() as s:
+        run = await runs_repo.get(s, rid)
+        rows = await compactions_repo.list_for_run(s, rid)
+    text = json.dumps(run.planner["messages"])
+    assert "Only test the shop, not the blog." in text and "brute forcing /admin" in text
+    assert rows[0].agent == "planner" and (await _agent(rid)).name == "planner"
+
+
+async def test_the_simulator_books_context_and_honours_a_request():
+    _, rid = await _run()
+    sim = Simulator(_Bus(), tick_sec=0)
+    await sim._book_call(rid)
+    before = (await _agent(rid)).context_tokens
+    await steer.request_compact(rid, None)
+    await sim.compact(rid)
+    agent = await _agent(rid)
+    assert agent.context_tokens < before and agent.compactions == 1
