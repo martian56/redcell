@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -19,6 +21,7 @@ MAX_CHARS = 8000
 CHARS_PER_TOKEN = 3
 MAX_VALUES = 16000
 PROVIDER_TIMEOUT = 30.0
+CLEANUP_TIMEOUT = 1.0
 KEYLESS = frozenset({"ollama"})
 WARN_EVERY = 600.0
 
@@ -129,7 +132,9 @@ async def embed_texts(texts: Sequence[str], target: EmbeddingTarget | None = Non
     except Exception as exc:
         _warn(target, type(exc).__name__)
         return None
-    await cache.drop(problem_key(target))
+    with contextlib.suppress(Exception):
+        async with asyncio.timeout(CLEANUP_TIMEOUT):
+            await cache.drop(problem_key(target))
     return [Embedding(v, target.label) for v in vectors]
 
 

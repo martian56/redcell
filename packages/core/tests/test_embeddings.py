@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -124,6 +125,20 @@ async def test_long_text_is_cut_to_what_the_model_reads(choose, requests, local)
     await choose(_provider("openrouter", "thenlper/gte-base"), {"openrouter": ("k", None)})
     await embeddings.embed_text("a" * 50_000)
     assert len(requests[0]["input"][0]) == 512 * embeddings.CHARS_PER_TOKEN
+
+
+@pytest.mark.parametrize("fails", [False, True])
+async def test_vectors_are_returned_when_redis_does_not_answer(choose, local, monkeypatch, fails):
+    async def drop(key):
+        if fails:
+            raise ConnectionError("redis is down")
+        await asyncio.Event().wait()
+
+    await choose()
+    monkeypatch.setattr(embeddings.cache, "drop", drop)
+    monkeypatch.setattr(embeddings, "CLEANUP_TIMEOUT", 0.05, raising=False)
+    async with asyncio.timeout(10):
+        assert await embeddings.embed_text("sql injection") == ([1.0, 0.0], LOCAL_LABEL)
 
 
 def test_a_provider_choice_without_a_model_counts_as_automatic():
