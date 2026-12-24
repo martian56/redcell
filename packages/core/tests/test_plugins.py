@@ -159,7 +159,7 @@ def test_invalid_skills_are_reported_with_a_reason():
         "skills/fine/SKILL.md": _skill("fine"),
     }), "repo")
     by_path = {k.path.split("/")[-2]: k for k in bundle.skills}
-    assert "larger than 64 KB" in by_path["big"].reason
+    assert "larger than 1 MB" in by_path["big"].reason
     assert by_path["big"].name == "big-one" and by_path["big"].text == ""
     assert "frontmatter" in by_path["broken"].reason and by_path["broken"].name == "broken"
     assert by_path["unclosed"].reason

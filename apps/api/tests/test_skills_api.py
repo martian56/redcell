@@ -182,7 +182,7 @@ def test_put_validation_failures():
         ("Widget audit", _doc(name="Something else"), "does not match"),
         ("Widget audit", _doc(kinds="network, web"), "unknown kinds: web"),
         ("Widget audit", _doc(body=""), "body after the frontmatter is empty"),
-        ("Widget audit", _doc(body="x" * (64 * 1024 + 1)), "larger than 64 KB"),
+        ("Widget audit", _doc(body="x" * (1024 * 1024 + 1)), "larger than 1 MB"),
         ("..bad", _doc(name=None), "name must be"),
         ("bad name ", _doc(name=None), "name must be"),
     ]

@@ -27,6 +27,7 @@ import type {
   SessionSettingsValues,
   Settings,
   PluginDetail,
+  PluginEntry,
   PluginInput,
   PluginPreview,
   Skill,
@@ -333,6 +334,16 @@ function mockPluginSource(text: string): string {
   return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
 }
 
+const MOCK_ENTRIES: PluginEntry[] = [
+  { name: 'web-kit', description: 'Notes for web applications.', source: '', folder: '', note: '' },
+  { name: 'network-kit', description: 'Notes for internal networks.', source: '', folder: '', note: '' },
+  { name: 'cloud-kit', description: 'Notes for cloud accounts.', source: 'acme/cloud-kit@v1', folder: './plugins/cloud', note: '' },
+  {
+    name: 'package-kit', description: '', source: '', folder: '',
+    note: 'not kept in a GitHub repository, so it cannot be previewed here',
+  },
+];
+
 function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
   const source = 'file' in input ? `zip:${input.file.name}` : mockPluginSource(input.source);
   const skill = (name: string, description: string, text: string) => {
@@ -340,20 +351,38 @@ function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
     const taken = [...rows.values()].find((row) => skillSlug(row.name) === skillSlug(name));
     const owner = taken?.pluginId ? 'another plugin' : 'a custom playbook';
     return {
-      name, description, body, path: `skills/${name}/SKILL.md`, size: body.length,
+      name, description, body, path: `skills/${name}/SKILL.md`, kind: 'skill' as const, size: body.length,
       valid: true, collides: !!taken, reason: taken ? `${owner} already has this name` : null, extraFiles: 0,
     };
   };
+  const base = {
+    version: '1.0.0', author: 'martian56', license: 'MIT', homepage: '', source, commit: MOCK_COMMIT, installedId: null,
+    entry: '', entries: [], leftOut: [],
+  };
+  if (/marketplace/i.test(source)) {
+    const listed = { ...base, entries: MOCK_ENTRIES, format: 'Codex marketplace', name: 'lab-marketplace', description: '' };
+    const choice = input.plugin;
+    if (!choice) return { ...listed, version: '', author: '', license: '', skills: [] };
+    const entry = MOCK_ENTRIES.find((e) => e.name === choice && !e.source);
+    if (!entry) throw new Error(`422 the repository does not list a plugin named ${choice}`);
+    return {
+      ...listed,
+      name: entry.name,
+      description: entry.description,
+      format: 'Codex plugin',
+      entry: entry.name,
+      leftOut: [{ kind: 'hooks', count: 3 }, { kind: 'mcp', count: 2 }, { kind: 'scripts', count: 7 }],
+      skills: [
+        skill(`${entry.name}-notes`, entry.description, 'Start with the smallest check.'),
+        { ...skill(`${entry.name}-triage`, 'Sort the findings.', 'Rank each finding.'), kind: 'command', path: 'commands/triage.md' },
+      ],
+    };
+  }
   return {
+    ...base,
     name: 'redcell-skills',
     description: 'Extra playbooks for web and network testing.',
-    version: '1.0.0',
-    author: 'martian56',
-    license: 'MIT',
-    homepage: '',
-    source,
-    commit: MOCK_COMMIT,
-    installedId: null,
+    format: 'REDCELL plugin',
     skills: [
       skill('graphql-testing', 'Check GraphQL endpoints for introspection and missing access checks.', 'Ask for the schema first, then test each query as another user.'),
       skill('jwt-testing', 'Check how an application signs and verifies tokens.', 'Decode the token, then try an unsigned one.'),
@@ -386,7 +415,9 @@ function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows):
     },
     install: async (input, commit, names) => {
       await delay();
-      const { skills, installedId: _installedId, ...preview } = mockPluginPreview(input, rows);
+      const {
+        skills, installedId: _installedId, format: _format, entries: _entries, leftOut: _leftOut, ...preview
+      } = mockPluginPreview(input, rows);
       if ([...plugins.values()].some((p) => p.name === preview.name)) throw new Error('409 plugin already installed');
       const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
       if (!chosen.length) throw new Error('422 none of the chosen skills can be installed');

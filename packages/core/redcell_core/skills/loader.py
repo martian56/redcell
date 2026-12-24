@@ -126,6 +126,14 @@ def _parse_frontmatter(block: str) -> dict[str, object]:
     return fields
 
 
+def split_frontmatter(text: str) -> tuple[dict[str, object], str]:
+    """The frontmatter fields and the rest of a document. Without frontmatter, all of it is the rest."""
+    match = _FRONTMATTER.match(text)
+    if not match:
+        return {}, text.removeprefix("\ufeff").strip()
+    return _parse_frontmatter(match.group(1)), (match.group(2) or "").strip()
+
+
 def parse_skill_text(text: str, *, default_name: str | None = None) -> Skill:
     """Parse playbook markdown, raising SkillError with a readable reason."""
     match = _FRONTMATTER.match(text)

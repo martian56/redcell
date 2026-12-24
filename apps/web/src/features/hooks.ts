@@ -1252,7 +1252,7 @@ export function usePluginPreview(input: PluginInput | null) {
   const api = useApi();
   const key = !input ? null : 'file' in input ? fileId(input.file) : input.source;
   return useQuery({
-    queryKey: ['plugin-preview', key],
+    queryKey: ['plugin-preview', key, input?.plugin ?? ''],
     queryFn: () => api.plugins.preview(input as PluginInput),
     enabled: !!input,
     retry: false,

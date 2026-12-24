@@ -1,28 +1,42 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
-import type { Plugin, PluginPreview, PluginSkillPreview, PluginUpdateResult, Skill } from '@redcell/api-client';
+import type { Plugin, PluginEntry, PluginInput, PluginPreview, PluginSkillPreview, PluginUpdateResult, Skill } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const plugin: Plugin = {
-    id: 'plg-1', name: 'lab-skills', description: 'Lab playbooks.', version: '1.0.0', source: 'acme/lab-skills',
+    id: 'plg-1', name: 'lab-skills', description: 'Lab playbooks.', version: '1.0.0', source: 'acme/lab-skills', entry: '',
     commit: 'a'.repeat(40), author: '', license: '', homepage: '', enabled: false, updatable: true, skillCount: 2,
     installedAt: '', updatedAt: '',
   };
   const skill = (name: string, over: Partial<PluginSkillPreview> = {}): PluginSkillPreview => ({
-    name, path: `skills/${name}/SKILL.md`, description: `About ${name}.`, size: 2048, valid: true, collides: false,
+    name, path: `skills/${name}/SKILL.md`, kind: 'skill', description: `About ${name}.`, size: 2048, valid: true, collides: false,
     reason: null, extraFiles: 0, body: `---\nname: ${name}\n---\n<!-- raw ${name} -->`, ...over,
   });
   const preview: PluginPreview = {
     name: 'lab-skills', description: 'Lab playbooks.', version: '1.0.0', author: 'Lab team', license: 'MIT', homepage: '',
     source: 'acme/lab-skills', commit: 'a'.repeat(40), installedId: null,
+    format: 'REDCELL plugin', entry: '', entries: [], leftOut: [],
     skills: [
       skill('graphql-notes', { extraFiles: 3 }),
       skill('jwt-notes'),
       skill('sqli', { collides: true, reason: 'a built-in playbook already has this name' }),
       skill('broken', { valid: false, reason: 'frontmatter is missing a description', body: '' }),
     ],
+  };
+  const entry = (name: string, over: Partial<PluginEntry> = {}): PluginEntry => ({
+    name, description: `About ${name}.`, source: '', folder: '', note: '', ...over,
+  });
+  const entries = [
+    entry('web-kit'), entry('net-kit'), entry('far-kit', { source: 'other/far@v2', folder: './kits/far' }),
+    entry('odd-kit', { note: 'not kept in a GitHub repository, so it cannot be previewed here' }),
+  ];
+  const market: PluginPreview = { ...preview, name: 'lab-market', format: 'Codex marketplace', entries, skills: [] };
+  const picked: PluginPreview = {
+    ...preview, name: 'web-kit', format: 'Codex plugin', entry: 'web-kit', entries,
+    leftOut: [{ kind: 'hooks', count: 3 }, { kind: 'mcp', count: 2 }, { kind: 'scripts', count: 1 }],
+    skills: [skill('graphql-notes'), skill('triage', { kind: 'command', path: 'commands/triage.md' })],
   };
   const update: PluginUpdateResult = {
     applied: false, currentCommit: 'a'.repeat(40), commit: 'b'.repeat(40), version: '2.0.0',
@@ -39,14 +53,14 @@ const h = vi.hoisted(() => {
     },
     plugins: {
       list: vi.fn(async () => state.plugins),
-      preview: vi.fn(async () => preview),
+      preview: vi.fn(async (_input?: PluginInput) => preview),
       install: vi.fn(async () => ({ plugin: { ...plugin, skills: [] }, installed: ['graphql-notes'], skipped: [] })),
       setEnabled: vi.fn(async () => ({ ...plugin, enabled: true, skills: [] })),
       update: vi.fn(async () => update),
       remove: vi.fn(async () => undefined),
     },
   };
-  return { plugin, state, api, toast: vi.fn() };
+  return { plugin, preview, market, picked, state, api, toast: vi.fn() };
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
@@ -237,6 +251,73 @@ describe('plugins on the playbooks page', () => {
     await screen.findByRole('checkbox', { name: 'graphql-notes' });
     expect(h.api.plugins.preview).toHaveBeenCalledTimes(2);
     expect((h.api.plugins.preview.mock.lastCall as unknown as [{ file: File }])[0].file).toBe(two);
+  });
+
+  it('says which format was recognised', async () => {
+    renderAt('/playbooks?tab=plugins&add=1&source=acme%2Flab-skills');
+    expect(await screen.findByText('Format: REDCELL plugin')).toBeInTheDocument();
+    expect(screen.queryByText('Choose a plugin')).toBeNull();
+    expect(screen.queryByText(/files? not imported:/)).toBeNull();
+  });
+
+  describe('a repository that lists several plugins', () => {
+    beforeEach(() => {
+      h.api.plugins.preview.mockImplementation(async (input?: PluginInput) => (input?.plugin ? h.picked : h.market));
+    });
+    afterEach(() => {
+      h.api.plugins.preview.mockImplementation(async () => h.preview);
+    });
+
+    it('asks for one, keeps the choice in the address and installs only that one', async () => {
+      renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket');
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose a plugin' }));
+      expect(screen.queryByRole('button', { name: /^Install/ })).toBeNull();
+      expect(document.querySelector('select')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: /^web-kit/ }));
+      expect(await screen.findByText('Format: Codex plugin')).toBeInTheDocument();
+      expect(url().get('pick')).toBe('web-kit');
+      expect(screen.getByText('6 files not imported: 3 hooks, 2 MCP servers, 1 script')).toBeInTheDocument();
+      expect(screen.getByText('Slash command, 2 KB')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Install 2 playbooks' }));
+      await waitFor(() =>
+        expect(h.api.plugins.install).toHaveBeenCalledWith(
+          { source: 'acme/market', plugin: 'web-kit' }, 'a'.repeat(40), ['graphql-notes', 'triage'],
+        ),
+      );
+      await waitFor(() => expect(url().toString()).toBe('tab=plugins'));
+    });
+
+    it('closes only the open list with Escape, then the dialog', async () => {
+      renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket');
+      fireEvent.click(await screen.findByRole('button', { name: 'Choose a plugin' }));
+      fireEvent.keyDown(screen.getByPlaceholderText('Search plugins'), { key: 'Escape' });
+      expect(screen.queryByPlaceholderText('Search plugins')).toBeNull();
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('opens the chosen plugin again after a refresh and goes back to the list', async () => {
+      renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket&pick=web-kit');
+      expect(await screen.findByRole('button', { name: 'Install 2 playbooks' })).toBeInTheDocument();
+      expect(h.api.plugins.preview).toHaveBeenCalledWith({ source: 'acme/market', plugin: 'web-kit' });
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(await screen.findByRole('button', { name: 'Choose a plugin' })).toBeInTheDocument();
+      expect(url().get('pick')).toBeNull();
+      expect(url().get('source')).toBe('acme/market');
+    });
+
+    it('previews a plugin kept elsewhere only when asked', async () => {
+      renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket');
+      const link = await screen.findByRole('button', { name: 'Preview other/far@v2, folder kits/far' });
+      expect(screen.getByText('Not kept in a GitHub repository, so it cannot be previewed here')).toBeInTheDocument();
+      expect(h.api.plugins.preview).toHaveBeenCalledTimes(1);
+      fireEvent.click(link);
+      await waitFor(() =>
+        expect(h.api.plugins.preview).toHaveBeenLastCalledWith({ source: 'other/far@v2', plugin: './kits/far' }),
+      );
+      expect([url().get('source'), url().get('pick')]).toEqual(['other/far@v2', './kits/far']);
+    });
   });
 
   it('asks before removing a plugin', async () => {

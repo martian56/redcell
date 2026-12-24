@@ -68,6 +68,7 @@ Open http://localhost:5183 and sign in with `admin` / `admin`. Health check:
 | `REDCELL_ADMIN_USERNAME` / `_PASSWORD` | admin / admin | seeded admin |
 | `REDCELL_CORS_ORIGINS` | `http://localhost:5183` | comma-separated |
 | `REDCELL_DEFAULT_PLUGINS` | `martian56/redcell-skills` | comma-separated `owner/repo[@ref]`, installed once on first start; empty installs none |
+| `REDCELL_GITHUB_TOKEN` | empty | optional; raises GitHub's rate limit for plugin lookups that need its API |
 
 ## Tests
 

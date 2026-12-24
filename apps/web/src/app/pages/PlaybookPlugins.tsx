@@ -1,6 +1,6 @@
 import { useCallback, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import type { Plugin, PluginInput, PluginSkillPreview, PluginUpdateResult } from '@redcell/api-client';
+import type { Plugin, PluginEntry, PluginInput, PluginPreview, PluginSkillPreview, PluginUpdateResult } from '@redcell/api-client';
 import {
   useApplyPluginUpdate,
   useInstallPlugin,
@@ -16,6 +16,8 @@ import {
   capitalize,
   countLabel,
   installable,
+  kindPrefix,
+  leftOutText,
   pluginSourceLabel,
   pluginVersion,
   shortCommit,
@@ -23,9 +25,10 @@ import {
 } from '@/lib/plugins';
 import { useUrlState, writeUrlParams } from '@/lib/urlState';
 import { Checkbox } from '@/components/ui/Checkbox';
+import { Combobox } from '@/components/ui/Combobox';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
-import { Segmented } from '@/components/ui/fields';
+import { SelectTrigger, Segmented } from '@/components/ui/fields';
 import { Switch } from '@/components/ui/Switch';
 import { toast } from '@/components/ui/toast';
 
@@ -89,7 +92,7 @@ function SkillLine({ name, description, meta, note, onOpen, children }: {
 
 function skillMeta(skill: PluginSkillPreview): string {
   const extra = skill.extraFiles ? `, ${countLabel(skill.extraFiles, 'extra file')} not imported` : '';
-  return `${sizeLabel(skill.size)}${extra}`;
+  return `${kindPrefix(skill)}${sizeLabel(skill.size)}${extra}`;
 }
 
 function SkillChoices({ skills, chosen, onToggle, onOpen }: {
@@ -147,28 +150,128 @@ function useChoice(initial: PluginSkillPreview[]) {
   return { chosen, toggle, setFlipped, base };
 }
 
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <div className="label">{title}</div>
+      {children}
+    </div>
+  );
+}
+
 const NO_SKILLS: PluginSkillPreview[] = [];
+
+const shorten = (text: string) => (text.length > 90 ? `${text.slice(0, 90).trimEnd()}...` : text);
+
+function PluginPicker({ data, onPick, onFollow }: {
+  data: PluginPreview;
+  onPick: (name: string) => void;
+  onFollow: (entry: PluginEntry) => void;
+}) {
+  const here = data.entries.filter((e) => !e.source && !e.note);
+  const elsewhere = data.entries.filter((e) => e.source || e.note);
+  return (
+    <>
+      {here.length ? (
+        <div className="field" style={{ marginBottom: 0 }}>
+          <span className="label">Plugin</span>
+          <Combobox
+            block
+            items={here}
+            current={here.find((e) => e.name === data.entry)}
+            getKey={(e) => e.name}
+            getLabel={(e) => e.name}
+            getSublabel={(e) => shorten(e.description)}
+            minWidth={320}
+            placeholder="Search plugins"
+            onSelect={(e) => onPick(e.name)}
+            trigger={<SelectTrigger>{data.entry || 'Choose a plugin'}</SelectTrigger>}
+          />
+          {data.entry ? null : (
+            <span className="hint">
+              {`This repository lists ${countLabel(data.entries.length, 'plugin')}. Each one is installed on its own.`}
+            </span>
+          )}
+        </div>
+      ) : null}
+      {!data.entry && elsewhere.length ? (
+        <Section title="Other plugins">
+          <div className="overflow-y-auto" style={{ maxHeight: '40vh' }}>
+            {elsewhere.map((e) => (
+              <div
+                key={e.name}
+                className="flex items-start gap-3"
+                style={{ padding: '9px 0', borderBottom: '1px solid var(--line-soft)' }}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="name">
+                    <span className="nn">{e.name}</span>
+                  </div>
+                  {e.description ? (
+                    <div className="meta truncate" title={e.description}>
+                      {e.description}
+                    </div>
+                  ) : null}
+                  {e.source ? (
+                    <button type="button" className="meta underline break-all text-left" onClick={() => onFollow(e)}>
+                      {`Preview ${e.source}${e.folder ? `, folder ${e.folder.slice(2)}` : ''}`}
+                    </button>
+                  ) : (
+                    <div className="hint">{capitalize(e.note)}</div>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Section>
+      ) : null}
+    </>
+  );
+}
 
 function AddPluginDialog({ onClose }: { onClose: () => void }) {
   const uid = useId();
   const [source, setSource] = useUrlState<string>('source', { default: '' });
+  const [pick, setPick] = useUrlState<string>('pick', { default: '' });
   const [open, setOpen] = useUrlState<string>('skill', { default: '' });
   const [draft, setDraft] = useState(source || SUGGESTED_PLUGIN);
   const [file, setFile] = useState<File | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
-  const input = useMemo<PluginInput | null>(() => (file ? { file } : source ? { source } : null), [file, source]);
+  const input = useMemo<PluginInput | null>(() => {
+    const plugin = pick ? { plugin: pick } : {};
+    return file ? { file, ...plugin } : source ? { source, ...plugin } : null;
+  }, [file, source, pick]);
   const preview = usePluginPreview(input);
   const install = useInstallPlugin();
   const data = input && !preview.isError ? preview.data : undefined;
   const { chosen, toggle, setFlipped, base } = useChoice(data?.skills ?? NO_SKILLS);
   const reading = data?.skills.find((s) => s.path === open);
 
-  const back = () => {
-    setFile(null);
-    setSource('');
+  const choosing = !!data && data.entries.length > 0 && !data.entry;
+  const listed = !!data && data.entries.length > 1;
+
+  const choose = (name: string) => {
+    setPick(name);
     setFlipped(new Set());
     setError(null);
+  };
+
+  const back = () => {
+    if (listed && pick) {
+      choose('');
+      return;
+    }
+    setFile(null);
+    setSource('');
+    choose('');
+  };
+
+  const follow = (entry: PluginEntry) => {
+    setFile(null);
+    setDraft(entry.source);
+    setSource(entry.source);
+    choose(entry.folder);
   };
 
   const start = () => {
@@ -176,8 +279,9 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
     if (!next) return;
     setFlipped(new Set());
     setFile(null);
-    if (next === source && !file) void preview.refetch();
+    if (next === source && !file && !pick) void preview.refetch();
     else setSource(next);
+    setPick('');
   };
 
   const submit = async () => {
@@ -213,26 +317,29 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
   }
 
   if (data) {
+    const leftOut = leftOutText(data.leftOut);
     const all = base.size > 0 && chosen.size === base.size;
     return (
       <Dialog
         open
         onClose={onClose}
-        title={`Add ${data.name}`}
+        title={choosing ? 'Choose a plugin' : `Add ${data.name}`}
         width={760}
         footer={
           <>
             <button type="button" className="btn" onClick={back}>
               Back
             </button>
-            <button
-              type="button"
-              className="btn pri"
-              disabled={install.isPending || chosen.size === 0 || !!data.installedId}
-              onClick={() => void submit()}
-            >
-              {install.isPending ? 'Installing...' : `Install ${countLabel(chosen.size, 'playbook')}`}
-            </button>
+            {choosing ? null : (
+              <button
+                type="button"
+                className="btn pri"
+                disabled={install.isPending || chosen.size === 0 || !!data.installedId}
+                onClick={() => void submit()}
+              >
+                {install.isPending ? 'Installing...' : `Install ${countLabel(chosen.size, 'playbook')}`}
+              </button>
+            )}
           </>
         }
       >
@@ -249,21 +356,28 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
               .filter(Boolean)
               .join(' · ')}
           </div>
+          {data.format ? <div className="meta">{`Format: ${data.format}`}</div> : null}
+          {leftOut ? <div className="meta">{leftOut}</div> : null}
+          {listed || choosing ? <PluginPicker data={data} onPick={choose} onFollow={follow} /> : null}
           {data.installedId ? <ErrorLine>This plugin is already installed. Update it, or remove it first.</ErrorLine> : null}
-          <div className="flex items-center gap-2">
-            <span className="hint flex-1">The agent follows this text as instructions. Read it before you install.</span>
-            <button
-              type="button"
-              className="btn sm ghost"
-              disabled={base.size === 0}
-              onClick={() => setFlipped(all ? new Set(base) : new Set())}
-            >
-              {all ? 'Clear all' : 'Select all'}
-            </button>
-          </div>
-          <div className="overflow-y-auto" style={{ maxHeight: '45vh' }}>
-            <SkillChoices skills={data.skills} chosen={chosen} onToggle={toggle} onOpen={(s) => setOpen(s.path)} />
-          </div>
+          {choosing ? null : (
+            <>
+              <div className="flex items-center gap-2">
+                <span className="hint flex-1">The agent follows this text as instructions. Read it before you install.</span>
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  disabled={base.size === 0}
+                  onClick={() => setFlipped(all ? new Set(base) : new Set())}
+                >
+                  {all ? 'Clear all' : 'Select all'}
+                </button>
+              </div>
+              <div className="overflow-y-auto" style={{ maxHeight: '45vh' }}>
+                <SkillChoices skills={data.skills} chosen={chosen} onToggle={toggle} onOpen={(s) => setOpen(s.path)} />
+              </div>
+            </>
+          )}
           {error ? <ErrorLine>{error}</ErrorLine> : null}
         </div>
       </Dialog>
@@ -271,6 +385,14 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
   }
 
   const busy = !!input && preview.isFetching;
+  if (busy && pick) {
+    return (
+      <Dialog open onClose={onClose} title="Add plugin" width={760}>
+        <Loading>Reading the plugin...</Loading>
+      </Dialog>
+    );
+  }
+
   return (
     <Dialog
       open
@@ -337,7 +459,7 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
             e.target.value = '';
             if (!next) return;
             setSource('');
-            setFlipped(new Set());
+            choose('');
             setFile(next);
           }}
         />
@@ -346,15 +468,6 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
         ) : null}
       </div>
     </Dialog>
-  );
-}
-
-function Section({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div>
-      <div className="label">{title}</div>
-      {children}
-    </div>
   );
 }
 
@@ -521,7 +634,7 @@ export function PluginsTab({ tabs }: { tabs: ReactNode }) {
   const list = plugins ?? [];
 
   const close = useCallback(
-    () => writeUrlParams(location, navigate, { add: null, source: null, skill: null, update: null }, 'push'),
+    () => writeUrlParams(location, navigate, { add: null, source: null, pick: null, skill: null, update: null }, 'push'),
     [location, navigate],
   );
 
@@ -599,6 +712,7 @@ export function PluginsTab({ tabs }: { tabs: ReactNode }) {
                     </td>
                     <td className="meta" data-label="Source">
                       {pluginSourceLabel(p.source)}
+                      {p.entry && p.entry !== p.name ? ` (${p.entry.replace(/^\.\//, '')})` : null}
                     </td>
                     <td className="meta" data-label="Playbooks">
                       {p.skillCount}

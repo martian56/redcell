@@ -992,6 +992,7 @@ class PluginOut(Camel):
     description: str = ""
     version: str = ""
     source: str
+    entry: str = ""
     commit: str
     author: str = ""
     license: str = ""
@@ -1021,6 +1022,7 @@ class PluginEnabledInput(Camel):
 class PluginSkillPreview(Camel):
     name: str
     path: str
+    kind: str = "skill"
     description: str = ""
     size: int = 0
     valid: bool = True
@@ -1028,6 +1030,19 @@ class PluginSkillPreview(Camel):
     reason: str | None = None
     extra_files: int = 0
     body: str = ""
+
+
+class PluginEntry(Camel):
+    name: str
+    description: str = ""
+    source: str = ""
+    folder: str = ""
+    note: str = ""
+
+
+class PluginLeftOut(Camel):
+    kind: str
+    count: int
 
 
 class PluginPreview(Camel):
@@ -1040,6 +1055,10 @@ class PluginPreview(Camel):
     source: str
     commit: str
     installed_id: str | None = None
+    format: str = ""
+    entry: str = ""
+    entries: list[PluginEntry] = []
+    left_out: list[PluginLeftOut] = []
     skills: list[PluginSkillPreview] = []
 
 

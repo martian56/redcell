@@ -240,4 +240,4 @@ def test_there_is_one_migration_head():
 
     config = Config()
     config.set_main_option("script_location", str(cli._CORE_DIR / "redcell_core" / "alembic"))
-    assert ScriptDirectory.from_config(config).get_heads() == ["c1d2e3f4a5b6"]
+    assert len(ScriptDirectory.from_config(config).get_heads()) == 1
