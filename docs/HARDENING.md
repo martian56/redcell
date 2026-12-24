@@ -36,8 +36,10 @@ address each.
   run REDCELL on a host you control and segment it from anything you care about.
 - **Scope every engagement.** Set the session scope; the engine enforces it in code
   at the tool boundary (out-of-scope targets are refused, and an obviously
-  destructive `run_command` is blocked). An empty scope is unrestricted by design:
-  only leave it empty on a lab you own.
+  destructive `run_command` is blocked). Scope is matched by host, never by port: an
+  entry such as `example.com:8080` puts the whole host `example.com` in scope, on
+  every port. An empty scope is unrestricted by design: only leave it empty on a lab
+  you own.
 - **Rotate provider keys** you add in Settings if the host is ever compromised;
   they are encrypted at rest with `REDCELL_SECRET_KEY`, so that key is as sensitive
   as the keys themselves.

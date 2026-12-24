@@ -1,3 +1,4 @@
+import pytest
 from redcell_core.engine.scope import in_scope, is_destructive, target_host
 
 
@@ -6,6 +7,8 @@ def test_target_host_forms():
     assert target_host("app.example.com:8080") == "app.example.com"
     assert target_host("http://10.1.2.3:80") == "10.1.2.3"
     assert target_host("EXAMPLE.com.") == "example.com"
+    assert target_host("[2001:db8::1]:8443") == "2001:db8::1"
+    assert target_host("2001:db8::1") == "2001:db8::1"
 
 
 def test_empty_scope_is_unrestricted():
@@ -34,6 +37,57 @@ def test_cidr():
     assert in_scope("http://10.0.1.1:8080", scope) is True
     assert in_scope("10.1.0.1", scope) is False
     assert in_scope("example.com", scope) is False
+
+
+def test_scope_entry_with_port_and_no_scheme():
+    assert in_scope("http://example.com:8080", ["example.com:8080"]) is True
+    assert in_scope("example.com", ["example.com:8080/app"]) is True
+    assert in_scope("https://api.example.com", ["*.example.com:8443"]) is True
+    assert in_scope("http://localhost:8081/x", ["localhost:8081"]) is True
+    assert in_scope("10.0.0.5", ["10.0.0.5:8443"]) is True
+    assert in_scope("http://[2001:db8::1]:8443/", ["[2001:db8::1]:8443"]) is True
+
+
+def test_scope_entry_with_port_still_excludes_other_hosts():
+    assert in_scope("notexample.com:8080", ["example.com:8080"]) is False
+    assert in_scope("evil.com:8080", ["example.com:8080"]) is False
+    assert in_scope("10.0.0.6:8443", ["10.0.0.5:8443"]) is False
+    assert in_scope("http://[2001:db8::2]:8443/", ["[2001:db8::1]:8443"]) is False
+
+
+def test_port_in_a_scope_entry_does_not_limit_the_port():
+    assert in_scope("http://example.com:9000", ["http://example.com:8080"]) is True
+    assert in_scope("http://example.com:9000", ["example.com:8080"]) is True
+
+
+@pytest.mark.parametrize("target,entry", [
+    ("[example.com]@evil.com", "example.com"),
+    ("[10.0.0.5]evil.com", "10.0.0.5"),
+    ("[2001:db8::1]@outside.example", "2001:db8::1"),
+    ("[2001:db8::1]:80@outside.example", "2001:db8::1"),
+    ("[example.com", "example.com"),
+    ("http://[2001:db8::1]evil.com/", "2001:db8::1"),
+    ("http://[example.com]/", "example.com"),
+    ("http://[2001:db8::1", "2001:db8::1"),
+])
+def test_malformed_brackets_are_out_of_scope(target, entry):
+    assert target_host(target) == ""
+    assert in_scope(target, [entry]) is False
+
+
+def test_malformed_scope_entry_is_skipped():
+    assert in_scope("evil.com", ["http://[bad", "example.com"]) is False
+    assert in_scope("example.com", ["http://[bad", "example.com"]) is True
+
+
+def test_userinfo_with_a_colon_does_not_hide_the_real_host():
+    assert in_scope("example.com:80@evil.com", ["example.com"]) is False
+
+
+def test_ipv6_spellings_match_the_same_address():
+    assert in_scope("http://[2001:0db8:0:0::1]:8443/", ["[2001:db8::1]:8443"]) is True
+    assert in_scope("2001:db8::1", ["2001:0DB8:0::1"]) is True
+    assert in_scope("2001:0db8:0::2", ["2001:db8::1"]) is False
 
 
 def test_out_of_scope_when_unparseable():

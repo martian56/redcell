@@ -21,6 +21,11 @@ def test_hosts_in_command_bare_hostname_and_ipv6():
     assert scope.hosts_in_command("curl http://[2001:db8::1]:8080/") == ["2001:db8::1"]
 
 
+def test_hosts_in_command_keeps_bracketed_hosts_after_userinfo():
+    assert scope.hosts_in_command("curl http://x@[1-3].evil.com/") != []
+    assert scope.hosts_in_command("curl http://x@[evil.com]:80/") == ["evil.com"]
+
+
 def test_encoded_ipv4_is_scoped():
     # integer-encoded IPv4 (2130706433 == 127.0.0.1) is extracted and canonicalised
     assert scope.hosts_in_command("curl http://2130706433/") == ["2130706433"]
