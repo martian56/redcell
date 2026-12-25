@@ -77,7 +77,7 @@ describe('agents list', () => {
   it('selects the agent and brings a background Context tab to the front', async () => {
     useWorkspace.getState().reset();
     const contextTile = () => Object.values(useWorkspace.getState().tiles).find((t) => t.panels.includes('context'));
-    expect(contextTile()?.active).toBe('findings');
+    expect(contextTile()?.active).toBe('feed');
     await renderPanel();
     fireEvent.click(screen.getByText('Test the login form'));
     expect(useUI.getState().selection).toEqual({ type: 'agent', id: 'web' });

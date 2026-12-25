@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render } from '@testing-library/react';
 import type { EventMsg } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
+import { arrangeTiles } from '@/test/arrangeTiles';
 import { useWorkspace, type PanelId } from '@/store/workspace';
 import { useToasts } from '@/components/ui/toast';
 
@@ -60,6 +61,7 @@ beforeEach(() => {
   useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
+  arrangeTiles();
   useUI.setState({ activeRunId: 'run-1', autoOpenPanels: true });
   useToasts.setState({ toasts: [] });
 });
@@ -234,6 +236,20 @@ describe('usePanelHints', () => {
     useWorkspace.getState().closeTab(ctxTile, 'plan');
     emit(hint('plan'));
     expect(tileOf('plan')).toBeUndefined();
+  });
+
+  it('opens the plan in another session after it was closed in this one', () => {
+    useWorkspace.getState().openSession('ses-1');
+    useWorkspace.getState().freshLayout('network');
+    render(<Probe runId="run-1" kind="network" />);
+    const [tile] = tileOf('context')!;
+    useWorkspace.getState().addTab(tile, 'plan');
+    useWorkspace.getState().closeTab(tile, 'plan');
+    useWorkspace.getState().openSession('ses-2');
+    useWorkspace.getState().adoptKind('network');
+    emit(hint('plan'));
+    expect(tileOf('plan')).toBeDefined();
+    useWorkspace.getState().openSession(null);
   });
 
   it('leaves a popped out panel in its window and says nothing', () => {

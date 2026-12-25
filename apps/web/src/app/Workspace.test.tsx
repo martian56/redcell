@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
+import { arrangeTiles } from '@/test/arrangeTiles';
 import { useWorkspace, usedPanels } from '@/store/workspace';
 import { useUI } from '@/store/ui';
 import { useToasts } from '@/components/ui/toast';
@@ -50,6 +51,7 @@ beforeEach(() => {
   useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
+  arrangeTiles();
 });
 
 describe('Workspace maximize', () => {
