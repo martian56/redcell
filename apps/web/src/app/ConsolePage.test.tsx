@@ -137,6 +137,43 @@ describe('ConsolePage layouts', () => {
     expect(useWorkspace.getState().kind).toBe('network');
   });
 
+  function saveOsintLayout() {
+    useWorkspace.getState().openSession('a');
+    useWorkspace.getState().adoptKind('osint');
+    useWorkspace.getState().revealPanel('intel');
+    useWorkspace.getState().openSession(null);
+  }
+
+  it('keeps a saved layout while an outdated kind is refreshed', () => {
+    saveOsintLayout();
+    h.fetching = true;
+    const view = render(tree());
+    expect(shown()).toBe('chat intel');
+    put({ id: 'a', kind: 'osint', status: 'active' });
+    h.fetching = false;
+    view.rerender(tree());
+    expect(shown()).toBe('chat intel');
+    expect(useWorkspace.getState().saved.a!.kind).toBe('osint');
+  });
+
+  it('keeps a saved layout when refreshing an outdated kind fails', () => {
+    saveOsintLayout();
+    h.failed = true;
+    render(tree());
+    expect(shown()).toBe('chat intel');
+    expect(useWorkspace.getState().kind).toBe('osint');
+  });
+
+  it('applies a changed kind once the refresh has succeeded', () => {
+    saveOsintLayout();
+    h.fetching = true;
+    const view = render(tree());
+    h.fetching = false;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('network');
+    expect(shown()).toContain('proxy');
+  });
+
   it('uses the layout of the new kind when the session kind is changed', () => {
     const view = render(tree());
     put({ id: 'a', kind: 'osint', status: 'active' });

@@ -54,12 +54,13 @@ export function ConsolePage() {
     if (!session) return;
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
+    const upToDate = !isFetching && !isRefetchError;
     if (session.status === 'planning') {
-      if (!isFetching && !isRefetchError) applyKind(PLANNING_KIND);
+      if (upToDate) applyKind(PLANNING_KIND);
     } else if (useWorkspace.getState().kind === PLANNING_KIND) {
       adoptKind(session.kind);
       if (before === 'planning') revealPanel('feed');
-    } else {
+    } else if (upToDate) {
       applyKind(session.kind);
     }
   }, [session, isFetching, isRefetchError, applyKind, adoptKind, revealPanel]);
