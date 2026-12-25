@@ -469,13 +469,17 @@ function usable(value: unknown): value is Arrangement {
   return consistent(a.layout, a.tiles);
 }
 
+function savedFor(saved: Record<string, SavedArrangement>, sessionId: string): SavedArrangement | undefined {
+  return Object.hasOwn(saved, sessionId) ? saved[sessionId] : undefined;
+}
+
 function remember(
   saved: Record<string, SavedArrangement>,
   sessionId: string,
   arrangement: Arrangement,
   touch: boolean,
 ): Record<string, SavedArrangement> {
-  const known = saved[sessionId];
+  const known = savedFor(saved, sessionId);
   const newest = Math.max(0, ...Object.values(saved).map((a) => a.at));
   const at = known && !touch ? known.at : Math.max(Date.now(), newest + 1);
   const next = { ...saved, [sessionId]: { ...arrangementOf(arrangement), at } };
@@ -485,7 +489,7 @@ function remember(
 }
 
 function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<WorkspaceState> {
-  if (s.sessionId == null || !s.saved[s.sessionId] || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
+  if (s.sessionId == null || !savedFor(s.saved, s.sessionId) || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
   return { ...patch, saved: remember(s.saved, s.sessionId, { ...s, ...patch }, false) };
 }
 
@@ -538,21 +542,22 @@ export const useWorkspace = create<WorkspaceState>()(
         write((s) => {
           if (sessionId === s.sessionId) return {};
           if (sessionId == null) return { sessionId, maximized: null };
+          const known = savedFor(s.saved, sessionId);
           const carried = fresh ? null : s.carried;
           const next = arrangementOf(
-            s.saved[sessionId] ?? carried ?? { kind: PLANNING_KIND, ...defaultsForKind(PLANNING_KIND) },
+            known ?? carried ?? { kind: PLANNING_KIND, ...defaultsForKind(PLANNING_KIND) },
           );
           return {
             ...next,
             sessionId,
             saved: remember(s.saved, sessionId, next, true),
-            carried: fresh || s.saved[sessionId] ? s.carried : null,
+            carried: fresh || known ? s.carried : null,
             maximized: null,
           };
         }),
       forgetSession: (sessionId) =>
         write((s) => {
-          if (!s.saved[sessionId]) return {};
+          if (!savedFor(s.saved, sessionId)) return {};
           const saved = { ...s.saved };
           delete saved[sessionId];
           return { saved };
@@ -693,7 +698,7 @@ export const useWorkspace = create<WorkspaceState>()(
         version === 0 ? { saved: {}, carried: old as Arrangement } : (old as PersistedWorkspace),
       merge: (persisted, current) => {
         const { saved, carried } = usablePart(persisted);
-        const own = current.sessionId != null ? saved[current.sessionId] : undefined;
+        const own = current.sessionId != null ? savedFor(saved, current.sessionId) : undefined;
         const live = arrangementOf(own ?? current);
         return { ...current, ...live, saved, carried, maximized: keepMaximized(current.maximized, live.layout) };
       },

@@ -137,6 +137,29 @@ describe('a layout per session', () => {
     expect(Object.keys(stored().saved)).toEqual(['b']);
   });
 
+  it.each(['constructor', 'toString', '__proto__'])('treats %s as an ordinary session id', async (id) => {
+    ws().forgetSession(id);
+    ws().openSession(id);
+    expect(ws().kind).toBe('planning');
+    expect(panels()).toEqual(['chat']);
+    ws().adoptKind('network');
+    ws().revealPanel('findings');
+    const saved = live();
+    await reload();
+    ws().openSession(id);
+    expect(live()).toEqual(saved);
+    ws().forgetSession(id);
+    expect(Object.keys(stored().saved)).toEqual([]);
+  });
+
+  it('gives the layout of an earlier version to a session named like a built-in property', async () => {
+    saveOldLayout();
+    await reload();
+    ws().openSession('constructor');
+    expect(live()).toEqual(oldLayout);
+    expect(ws().carried).toBeNull();
+  });
+
   it('ignores a damaged saved layout', async () => {
     visit('a');
     const state = stored();
