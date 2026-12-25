@@ -3,6 +3,33 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.21.0] - 2026-12-25
+
+- Plugins: import a set of playbooks from a GitHub repository or a zip, pinned to a commit, with preview, update and removal on the new Plugins tab of the Playbooks page. Plugin layouts of other tools and marketplace lists are read too, and one plugin can be chosen from a marketplace. An optional GitHub token raises the download limit (#626, #631)
+- The redcell-skills plugin is installed on first start. If the download fails the start carries on and the next start tries again. Set `REDCELL_DEFAULT_PLUGINS` to change or switch it off (#627)
+- Playbooks of up to 1 MB. A long playbook shows its sections and an executor reads the ones it needs (#631)
+- The knowledge base is now filled by runs: a finished run saves what it learned, confirms lessons that were already known, and the chat shows which entries a run used. Lessons are checked for private details and for instructions before they are saved. The Knowledge page shows where each entry came from, and learning from runs can be switched off in Settings (#629, #634)
+- A local embedding model ships in the API and worker images, so the knowledge base works without an embeddings provider and on small servers. Settings offer Automatic, Local or a provider model, and stored knowledge is indexed again in the background when the choice changes (#630, #634)
+- Context meter in the chat: how much of the model's context window the run uses, from the provider's own token counts (#635)
+- Automatic compaction when a run nears the limit (80% by default, adjustable in Settings) and `/compact` on request. Old tool output is shortened first; then the conversation is replaced by a summary plus the scope, plan, findings, hosts and loot rebuilt from the database, so key context is kept. Compactions show in the chat and the Activity panel (#635)
+- Per-agent usage: context, input and output tokens, cost and compactions for every agent, with run totals (#635)
+- Agents panel: list and graph views, agents grouped by status and laid out in delegation rounds, and a live view of one agent's steps, events and findings. The Context panel shows an agent's objective, outcome and timing (#632, #635)
+- Each session keeps its own panel layout. A new session starts with the chat, and the default layout is the chat beside one group of tabs led by Activity (#641)
+- The Activity panel groups rows by agent and gives the text more room in a narrow panel (#635)
+- A run cut short by a budget limit shows as stopped, with the reason in the chat and the report (#616)
+- A malformed tool call goes back to the model instead of failing the run (#621)
+- Cut tool output is marked and the full text is saved for the agent (#618). The full objective result and its line breaks are kept in the chat (#617)
+- More ways of asking for no exploitation are recognised (#620)
+- Scope entries written as host:port match the host (#613)
+- Target cleanup counts only 404 and 410 as removed (#545). Only the newest upload of each file name is staged (#605)
+- Pause, resume and stop are refused for runs in the wrong state (#622). Retest all sends one notification (#623)
+- Knowledge searches use the stored provider key and report failures (#615)
+- SARIF locations have a clean file path and line region (#614)
+- Placeholder values are refused in planner settings (#612)
+- A time ahead of the local clock shows as just now (#628)
+- Docs: UPDATING, HARDENING, ARCHITECTURE and the API README brought up to date (#609), new guides for plugins, the knowledge base and context management
+- Model catalog refreshed (#493, #611, #619, #625, #633, #640)
+
 ## [0.20.0] - 2026-12-21
 
 - New Updates page: installed and latest version, release notes for every release you are behind, checks before updating (runs in progress, free disk space, database migrations), update from the console with step progress, update history, the Kali image version, and the manual commands for installs that cannot update themselves. A notification is sent when a new release is found (#487)
