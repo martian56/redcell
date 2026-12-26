@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
@@ -86,8 +87,8 @@ export function ProxyPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const { data, isLoading } = useProxy(engId);
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [q, setQ] = useState('');
-  const [method, setMethod] = useState('');
+  const [q, setQ] = useUrlState('proxyQuery', { default: '', debounce: 250 });
+  const [method, setMethod] = useUrlState('proxyMethod', { default: '', parse: oneOf(METHOD_OPTIONS.map((o) => o.value)), history: 'replace' });
 
   const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
 

@@ -7,10 +7,10 @@ import { usedPanels, useWorkspace } from '@/store/workspace';
 
 type FakeSession = { id: string; kind: string; status: string };
 
-const h = vi.hoisted(() => ({ sessions: {} as Record<string, unknown>, fetching: false, failed: false }));
+const h = vi.hoisted(() => ({ sessions: {} as Record<string, unknown>, fetching: false, failed: false, error: null as unknown }));
 
 vi.mock('@/features/hooks', () => ({
-  useSession: (id: string | null) => ({ data: id ? h.sessions[id] : undefined, isLoading: false, isFetching: h.fetching, isRefetchError: h.failed }),
+  useSession: (id: string | null) => ({ data: id ? h.sessions[id] : undefined, isLoading: false, isFetching: h.fetching, isRefetchError: h.failed, error: h.error }),
 }));
 vi.mock('@/features/panelHints', () => ({ usePanelHints: () => undefined }));
 vi.mock('@/features/autoReadAloud', () => ({ useAutoReadAloud: () => undefined }));
@@ -60,6 +60,7 @@ beforeEach(() => {
   h.sessions = {};
   h.fetching = false;
   h.failed = false;
+  h.error = null;
   frames.length = 0;
   useWorkspace.setState({ sessionId: null, saved: {}, carried: null, popped: {}, maximized: null });
   useUI.setState({ activeSessionId: null });
@@ -181,4 +182,14 @@ describe('ConsolePage layouts', () => {
     expect(useWorkspace.getState().kind).toBe('osint');
     expect(shown()).toContain('intel');
   });
+});
+
+it('says so when the session does not exist', () => {
+  h.sessions = {};
+  h.error = Object.assign(new Error('404'), { status: 404 });
+  render(tree());
+  expect(screen.getByText('This session was not found. It may have been deleted.')).toBeInTheDocument();
+  expect(screen.queryByTestId('panels')).toBeNull();
+  act(() => screen.getByRole('link', { name: 'Go to sessions' }).click());
+  expect(screen.getByText('list')).toBeInTheDocument();
 });

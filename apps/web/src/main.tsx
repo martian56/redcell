@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/query';
 import { ApiProvider } from '@/lib/api';
 import { App } from '@/App';
+import { trackUnsavedInput, whenFree } from '@/lib/appUpdate';
 import { applyStoredTheme } from '@/lib/theme';
 import { watchPhoneClass } from '@/lib/useIsMobile';
 import { registerSW } from 'virtual:pwa-register';
@@ -17,6 +18,8 @@ import '@/styles/mobile.css';
 applyStoredTheme();
 watchPhoneClass();
 
+const unsaved = trackUnsavedInput();
+
 const updateSW = registerSW({
   immediate: true,
   onRegisteredSW(_swUrl, registration) {
@@ -25,7 +28,7 @@ const updateSW = registerSW({
     }
   },
   onNeedRefresh() {
-    void updateSW(true);
+    whenFree(unsaved, () => void updateSW(true));
   },
 });
 

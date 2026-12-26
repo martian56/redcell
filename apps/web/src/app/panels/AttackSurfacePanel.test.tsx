@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { CoverageHostEntry, Finding, Host, LootItem } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -37,7 +38,9 @@ function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <AttackSurfacePanel />
+      <MemoryRouter>
+        <AttackSurfacePanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
