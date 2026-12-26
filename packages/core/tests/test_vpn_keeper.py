@@ -1,6 +1,7 @@
 import asyncio
 import json
 
+import pytest
 from redcell_core.bus import vpn_control_channel
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -232,18 +233,19 @@ async def test_operator_terminal_opens_in_the_session_vpn_container(monkeypatch)
         built.update(kw)
         return Probe()
 
-    from redcell_core.engine import execution
-    monkeypatch.setattr(execution, "build_backend", fake_build)
+    monkeypatch.setattr(opshell, "build_backend", fake_build)
     monkeypatch.setattr(settings, "run_mode", "live")
     try:
         async with session_scope() as s:
             sh = await shells_repo.create(s, {"session_id": sid, "kind": "operator", "label": "op",
                                               "status": "running", "pty": True})
-        assert await opshell._vpn_session_backend(sh.id, opshell.ExecutionSettings()) is None
+        with pytest.raises(opshell.TerminalError, match="VPN that is not connected"):
+            await opshell._make_backend(sh.id)
+        assert not built
         async with session_scope() as s:
             await sessions_repo.update(s, sid, {"vpn_state": {"status": "connected", "kind": "openvpn",
                                                               "profile_id": vid}})
-        backend = await opshell._vpn_session_backend(sh.id, opshell.ExecutionSettings())
+        backend = await opshell._make_backend(sh.id)
         assert isinstance(backend, Probe)
         assert built["name"] == f"redcell-exec-{sid[:12]}" and built["vpn"] == "openvpn" and built["server"] is None
     finally:
