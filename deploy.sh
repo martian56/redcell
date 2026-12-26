@@ -167,7 +167,7 @@ if [ -n "$password" ]; then
   say " Log in and change the password in Settings."
 else
   say " The admin password was generated on the first run. Read it with:"
-  say "   docker compose logs init-secrets"
+  say "   docker compose exec api cat /run/redcell/admin_password"
   say " If you have already changed it, use your own."
 fi
 say "=================================================="
