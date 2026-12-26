@@ -146,6 +146,7 @@ def test_empty_settings_are_shown_without_a_value_to_copy():
     ({"provider": "moonshot", "model": "vendor/text-model"}, ("moonshot", "vendor/text-model")),
     ({"provider": "custom", "model": "text-model"}, ("custom", "text-model")),
     ({"model": "anthropic/text-model"}, ("anthropic", "text-model")),
+    ({"model": "anthropic/" + "x" * 200}, ("anthropic", "x" * 200)),
 ])
 def test_an_unlisted_model_of_a_provider_that_is_set_up_is_accepted(changes, expected):
     clean, errors = validate(changes, BASE, CAT)

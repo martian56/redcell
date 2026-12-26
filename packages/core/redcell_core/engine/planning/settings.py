@@ -276,7 +276,7 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
             clean["provider"] = ""
         else:
             hit = _match_model(provider, model, catalog)
-            if bad := model_ids.problem(model):
+            if bad := model_ids.problem(hit[1] if hit else model):
                 errors.append(bad)
             elif hit is None:
                 sample = ", ".join(f"{p}/{m}" for p, m in catalog.models[:8]) or "none"
