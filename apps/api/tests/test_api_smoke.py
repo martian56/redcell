@@ -92,7 +92,8 @@ def test_api_smoke():
         check("shell-close", c.delete(f"/api/v1/shells/{shid}").status_code == 204)
 
         r = c.post(f"/api/v1/sessions/{sid}/listeners", json={"kind": "tcp", "bind": "0.0.0.0:9001"})
-        check("listener-start", r.status_code == 200 and r.json()["status"] == "listening")
+        check("listener-not-faked", r.status_code == 405)
+        check("listener-list", c.get(f"/api/v1/sessions/{sid}/listeners").json() == [])
 
         check("proxy-history", c.get(f"/api/v1/sessions/{sid}/proxy").status_code == 200)
         check("hosts", c.get(f"/api/v1/sessions/{sid}/hosts").status_code == 200)

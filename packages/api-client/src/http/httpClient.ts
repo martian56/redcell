@@ -170,7 +170,6 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     listeners: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/listeners${qs(params)}`),
-      start: (sessionId, input) => req(`/sessions/${sessionId}/listeners`, json(input)),
     },
     proxy: {
       history: (sessionId, params) => req(`/sessions/${sessionId}/proxy${qs(params)}`),

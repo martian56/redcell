@@ -1,8 +1,6 @@
-import { useQueryClient } from '@tanstack/react-query';
 import { useUI } from '@/store/ui';
-import { useApi } from '@/lib/api';
 import { useListeners } from '@/features/hooks';
-import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
@@ -10,22 +8,11 @@ const th =
 export function ListenersPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const { data, isLoading } = useListeners(engId);
-  const api = useApi();
-  const qc = useQueryClient();
-
-  const start = async () => {
-    if (!engId) return;
-    await api.listeners.start(engId, { kind: 'tls', bind: '0.0.0.0:4445' });
-    qc.invalidateQueries({ queryKey: ['listeners', engId] });
-  };
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-2">
         <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Catchers</span>
-        <Button variant="subtle" className="ml-auto h-6 px-2 text-[11px]" onClick={start}>
-          + New listener
-        </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {isLoading ? (

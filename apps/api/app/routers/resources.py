@@ -85,7 +85,6 @@ from redcell_core.schemas import (
     SetFindingStatusInput,
     Shell,
     ShellWriteInput,
-    StartListenerInput,
     UpdateSessionInput,
 )
 from redcell_core.security import current_user
@@ -674,14 +673,6 @@ async def list_listeners(sid: str, s: AsyncSession = Depends(db), p: ListParams 
     await _get_session(s, sid)
     rows = await listeners_repo.list_for_session(s, sid, status=status, q=p.q, limit=p.limit, offset=p.offset)
     return [_listener_schema(row) for row in rows]
-
-
-@router.post("/sessions/{sid}/listeners", response_model=Listener)
-async def start_listener(sid: str, body: StartListenerInput, s: AsyncSession = Depends(db)) -> Listener:
-    await _get_session(s, sid)
-    row = await listeners_repo.create(s, {"session_id": sid, "kind": body.kind, "bind": body.bind,
-                                          "status": "listening", "sessions_count": 0})
-    return _listener_schema(row)
 
 
 # ---- proxy history / hosts / loot ----
