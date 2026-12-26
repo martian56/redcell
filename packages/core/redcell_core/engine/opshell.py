@@ -128,10 +128,12 @@ async def _open_backend(bus: Bus, shell_id: str):
     try:
         return await _make_backend(shell_id, status)
     except Exception as exc:
-        async with session_scope() as s:
-            await shells_repo.set_status(s, shell_id, "closed")
-        await bus.publish(shell_channel(shell_id),
-                          f"\x1b[31m# could not open this terminal: {str(exc) or type(exc).__name__}\x1b[0m\r\n")
+        reason = str(exc) or type(exc).__name__
+        try:
+            await bus.publish(shell_channel(shell_id), f"\x1b[31m# could not open this terminal: {reason}\x1b[0m\r\n")
+        finally:
+            async with session_scope() as s:
+                await shells_repo.set_status(s, shell_id, "closed")
         return None
 
 

@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 import pytest
 from redcell_core.bus import Bus, shell_input_channel
@@ -181,19 +182,7 @@ async def test_a_failed_terminal_is_closed_even_when_the_reason_cannot_be_sent(t
 
 async def test_stopping_an_image_transfer_kills_it_instead_of_waiting(monkeypatch):
     sending = asyncio.Event()
-    ended = asyncio.Event()
-
-    class Local:
-        class stdout:
-            @staticmethod
-            async def read(n):
-                return b"x"
-
-        def kill(self):
-            ended.set()
-
-        async def wait(self):
-            await ended.wait()
+    started = []
 
     class Remote:
         closed = False
@@ -210,9 +199,6 @@ async def test_stopping_an_image_transfer_kills_it_instead_of_waiting(monkeypatc
         def close(self):
             self.closed = True
 
-        async def wait(self):
-            await asyncio.Event().wait()
-
     remote = Remote()
 
     class Connection:
@@ -222,15 +208,39 @@ async def test_stopping_an_image_transfer_kills_it_instead_of_waiting(monkeypatc
     async def connection():
         return Connection()
 
-    async def spawn(*args, **kwargs):
-        return Local()
+    spawn = asyncio.create_subprocess_exec
+
+    async def endless(*args, **kwargs):
+        code = "import sys\nwhile True: sys.stdout.buffer.write(b'x' * 65536)"
+        started.append(await spawn(sys.executable, "-c", code, **kwargs))
+        return started[0]
 
     backend = RemoteDockerBackend("203.0.113.7", "root")
     monkeypatch.setattr(backend, "connection", connection)
-    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", endless)
     transfer = asyncio.create_task(backend._transfer_image())
-    await asyncio.wait_for(sending.wait(), timeout=5)
+    await asyncio.wait_for(sending.wait(), timeout=10)
+    await asyncio.sleep(0.5)
     transfer.cancel()
     _, pending = await asyncio.wait({transfer}, timeout=5)
     assert not pending and transfer.cancelled()
-    assert ended.is_set() and remote.closed
+    assert started[0].returncode is not None and remote.closed
+
+
+async def test_the_reason_is_shown_before_the_closed_status_ends_the_job(terminal, monkeypatch):
+    bus, _, shell_id = terminal
+    publish = bus.publish
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("no such server")
+
+    async def slow_publish(channel, data):
+        await asyncio.sleep(0.3)
+        await publish(channel, data)
+
+    monkeypatch.setattr(opshell, "_make_backend", fail)
+    monkeypatch.setattr(bus, "publish", slow_publish)
+    await asyncio.wait_for(opshell.run_operator_shell(bus, shell_id), timeout=10)
+    assert "could not open this terminal: no such server" in await bus.get_shell_buffer(shell_id)
+    async with session_scope() as s:
+        assert (await shells_repo.get(s, shell_id)).status == "closed"
