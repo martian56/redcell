@@ -1082,6 +1082,7 @@ export function useCreateInterceptionRule() {
     mutationFn: ({ sessionId, input }: { sessionId: string; input: Parameters<typeof api.interceptions.createRule>[1] }) =>
       api.interceptions.createRule(sessionId, input),
     onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-rules', sessionId] }),
+    onError: (err) => toast(errorDetail(err) ?? 'The rule could not be saved.', 'error'),
   });
 }
 

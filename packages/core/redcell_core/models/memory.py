@@ -23,7 +23,7 @@ class KnowledgeEntry(Base):
     __tablename__ = "knowledge_entries"
     id: Mapped[str] = mapped_column(String, primary_key=True)
     content: Mapped[str] = mapped_column(Text)
-    category: Mapped[str] = mapped_column(String, default="technique")
+    category: Mapped[str] = mapped_column(String, default="technique", index=True)
     tags: Mapped[list] = mapped_column(JSONB, default=list)
     source_sessions: Mapped[list] = mapped_column(JSONB, default=list)
     confidence: Mapped[float] = mapped_column(Float, default=1.0)
