@@ -27,7 +27,12 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       } catch {
         detail = undefined;
       }
-      throw Object.assign(new Error(`${res.status} ${res.statusText} on ${path}`), { status: res.status, detail });
+      const wait = Number(res.headers.get('retry-after'));
+      throw Object.assign(new Error(`${res.status} ${res.statusText} on ${path}`), {
+        status: res.status,
+        detail,
+        ...(wait > 0 ? { retryAfter: wait } : {}),
+      });
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
