@@ -128,7 +128,9 @@ the run chat as the closing message.
   for the duration you keep them, and purge a session's data when the engagement
   ends if you do not need the record.
 - **Reports** (PDF/JSON/SARIF) live in the `reports` bucket; delete them when no
-  longer needed.
+  longer needed. Deleting a report also deletes its files. In 0.21.0 and earlier the
+  files stayed behind: list them with `GET /sessions/{id}/files?kind=report` and remove
+  the ones you do not need with `DELETE /files/{id}`.
 - **Checkpoints** contain run conversation state and live in the same Postgres
   database (the checkpoints tables managed by LangGraph), not in a local worker
   file. They are included in every `pg_dump`, so treat database backups as
