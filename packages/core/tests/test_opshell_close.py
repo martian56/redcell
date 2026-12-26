@@ -123,8 +123,7 @@ async def test_a_terminal_uses_the_server_and_proxy_of_its_session(terminal, mon
     monkeypatch.setattr(settings, "run_mode", "live")
     monkeypatch.setattr(opshell, "build_backend", build)
     async with session_scope() as s:
-        server = await servers_repo.create(s, {"name": "vps", "host": "203.0.113.7", "username": "root",
-                                               "auth": "password"}, "pw")
+        server = await servers_repo.create(s, {"name": "vps", "host": "203.0.113.7", "username": "root"}, "pw")
         proxy = await proxies_repo.create(s, {"label": "exit", "url": "socks5://203.0.113.9:1080", "kind": "socks5"})
         await session_servers_repo.attach(s, sid, server.id, "execution")
         await sessions_repo.update(s, sid, {"proxy_id": proxy.id})
