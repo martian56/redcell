@@ -26,11 +26,25 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 
 ## Prerequisites
 
-- A Linux server you can SSH into as root (or a sudo user). 2 GB RAM is enough to start; more helps when engagements run.
+- A Linux server you can SSH into as root (or a sudo user), with enough disk and memory:
+
+  | | Minimum | Recommended |
+  | --- | --- | --- |
+  | Free disk | 20 GB | 40 GB or more |
+  | RAM | 2 GB | 4 GB or more |
+
 - Docker Engine with the Compose plugin. `deploy.sh` installs both if they are missing.
 - Ports 80 and 443 free on the host (nothing else bound to them).
 
+### Disk space
+
+The stack needs about 3.5 GB for its images. The Kali image is a 2.8 GB download and takes about 8 GB once unpacked. It is not part of the install: the first run downloads it, so a small disk can pass the install and fail on the first run. Mobile sessions download a second image of 2.1 GB, which is also larger once unpacked. The database, uploaded files and reports come on top.
+
+`deploy.sh` checks the free space before it starts. It warns below 20 GB, or below 5 GB when the Kali image is already there, and asks whether to continue when it runs with questions. If a run cannot download an image because the disk is full, the run stops and says so. Remove old images with `docker image prune -a`, which deletes every image that no container uses, including the Kali image when no run is active.
+
 ### Small servers
+
+2 GB of RAM is enough for the stack to start. Each run adds a Kali container with tools such as Chromium and Metasploit, so plan for 4 GB or more if you use REDCELL regularly.
 
 Knowledge search uses a small embedding model that is part of the api and worker images and runs on the CPU, with no API key and no download. It adds about 80 to 110 MB to each of the two processes while it is loaded and is dropped after five minutes without use. When less than 200 MB of memory is free it is not loaded: the log has one warning, entries are matched by keywords instead, and everything else works as before. To take the work off the server, choose a provider model in **Settings > Providers & keys > Embedding model**. [Knowledge base](KNOWLEDGE.md#the-embedding-model) has the details and the environment variables.
 
