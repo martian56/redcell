@@ -324,3 +324,5 @@ async def test_direct_speech_uses_the_model_voice_not_alloy(monkeypatch):
     r = hm.Resolution("speak", "groq", "canopylabs/orpheus-v1-english", kind="speech", source="automatic")
     await media.speak(r, "hello")
     assert seen["voice"] == "troy" and seen["model"] == "groq/canopylabs/orpheus-v1-english"
+    await media.speak(hm.Resolution("speak", "openai", "acme-voice-9", source="explicit"), "hello")
+    assert seen["voice"] == "alloy" and seen["model"] == "acme-voice-9"

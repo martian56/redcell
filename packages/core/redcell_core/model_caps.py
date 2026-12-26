@@ -280,6 +280,10 @@ _DEFAULT_VOICE = {"openai": "alloy", "google": "Kore", "qwen": "Cherry", "mistra
                   "groq": "troy"}
 
 
+def default_voice(provider: str) -> str | None:
+    return _DEFAULT_VOICE.get(provider)
+
+
 @lru_cache(maxsize=1)
 def _synced_specialists() -> dict[str, dict[str, dict]]:
     try:

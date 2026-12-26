@@ -11,6 +11,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ... import model_ids
 from ...repositories import files as files_repo
 from ...repositories import providers as providers_repo
 from ...repositories import proxies as proxies_repo
@@ -44,6 +45,7 @@ class Catalog:
     vpns: dict[str, dict[str, Any]] = field(default_factory=dict)
     models: list[tuple[str, str]] = field(default_factory=list)
     default_model: tuple[str, str] = ("", "")
+    providers: set[str] = field(default_factory=set)
 
 
 async def load_catalog(s: AsyncSession) -> Catalog:
@@ -56,6 +58,7 @@ async def load_catalog(s: AsyncSession) -> Catalog:
         vpns={r.id: {"name": r.name, "kind": r.kind} for r in await vpn_repo.list_all(s)},
         models=[(p, m) for p, _, m in await providers_repo.available(s)],
         default_model=(base.provider, base.model),
+        providers=await providers_repo.ready_ids(s),
     )
 
 
@@ -149,13 +152,13 @@ def _looks_like_target(item: str) -> bool:
 
 def _match_model(provider: str, model: str, catalog: Catalog) -> tuple[str, str] | None:
     if provider:
-        return (provider, model) if (provider, model) in catalog.models else None
+        return (provider, model) if provider in catalog.providers else None
     hits = [pm for pm in catalog.models if pm[1] == model]
     if len(hits) == 1:
         return hits[0]
     if "/" in model:
         head, _, tail = model.partition("/")
-        if (head, tail) in catalog.models:
+        if (head, tail) in catalog.models or (not hits and tail and head in catalog.providers):
             return (head, tail)
     return hits[0] if hits else None
 
@@ -273,10 +276,13 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
             clean["provider"] = ""
         else:
             hit = _match_model(provider, model, catalog)
-            if hit is None:
+            if bad := model_ids.problem(model):
+                errors.append(bad)
+            elif hit is None:
                 sample = ", ".join(f"{p}/{m}" for p, m in catalog.models[:8]) or "none"
                 errors.append(f"The model {provider + '/' if provider else ''}{model} is not available. Only "
-                              f"models with an API key can be used, for example: {sample}.")
+                              f"models with an API key can be used, for example: {sample}. For a model that is not "
+                              "listed, name its provider too.")
             else:
                 clean["provider"], clean["model"] = hit
     return ({} if errors else clean), errors
@@ -339,9 +345,9 @@ def start_problems(snap: dict[str, Any], catalog: Catalog, *, has_app_file: bool
             problems.append("A VPN is not available for mobile sessions.")
     model = (snap.get("provider") or "", snap.get("model") or "")
     if model[1]:
-        if model not in catalog.models:
+        if model[0] not in catalog.providers:
             problems.append(f"The model {model[1]} has no API key. Add one in Settings or pick another model.")
-    elif not any(p == catalog.default_model[0] for p, _ in catalog.models):
+    elif catalog.default_model[0] not in catalog.providers:
         problems.append(f"The default model {catalog.default_model[1]} has no API key. Add one in Settings or "
                         "pick a model.")
     return problems

@@ -272,7 +272,7 @@ async def speak(resolution, text: str) -> tuple[bytes, str, float]:
         litellm = await load_litellm()
         client = LlmClient(cfg)
         kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
-        voice = pick_voice(spec)
+        voice = pick_voice(spec) if spec else model_caps.default_voice(resolution.provider or "")
         if voice:
             kwargs["voice"] = voice
         resp = await litellm.aspeech(model=client._model(), input=text, **kwargs)

@@ -39,6 +39,7 @@ NOUNS = {
 
 _INPUT = {"see_image": "image", "read_file": "file", "hear_audio": "audio", "watch_video": "video"}
 _SPECIALIST_TAG = {"hear_audio": "speech_to_text", "speak": "text_to_speech", "draw": "image_generation"}
+_TRANSCRIBES = ("whisper", "transcri")
 KEYLESS = frozenset({"ollama", "custom"})
 ROUTERS = ("openrouter/",)
 
@@ -78,6 +79,13 @@ def can_do(caps: model_caps.ModelCaps, task: str) -> bool:
         return bool(tag) and tag in caps.tasks
     modality = _INPUT.get(task)
     return bool(modality) and caps.takes(modality)
+
+
+def _chosen_kind(caps: model_caps.ModelCaps, task: str) -> str:
+    """How to call the operator's own choice. An unlisted transcription model is told apart by its name."""
+    if task == "hear_audio" and not caps.known and any(m in caps.model.lower() for m in _TRANSCRIBES):
+        return "transcription"
+    return caps.kind
 
 
 def _specialist_estimate(caps: model_caps.ModelCaps) -> float:
@@ -161,7 +169,7 @@ def resolve_helper(task: str, *, main: tuple[str, str], providers: list[Provider
         cp, cm = str(choice["provider"]), str(choice["model"])
         caps = model_caps.caps(cp, cm)
         if cp in keyed or cp in KEYLESS:
-            return Resolution(task, cp, cm, kind=caps.kind, native=(cp, cm) == (main_provider, main_model),
+            return Resolution(task, cp, cm, kind=_chosen_kind(caps, task), native=(cp, cm) == (main_provider, main_model),
                               source="explicit", reason=f"Chosen in Settings: {cm}.", main_unknown=unknown)
         note = f"The model chosen in Settings, {cm}, has no API key, so REDCELL picks one. "
     if unknown:
