@@ -6,6 +6,7 @@ import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { ASK_PARAM } from '../useJumpToQuestion';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 
 export function onActivate(fn: () => void) {
   return (e: KeyboardEvent) => {
@@ -37,75 +38,84 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
   const dot = waiting ? 'waiting' : s.status === 'active' ? 'live' : 'done';
   const update = useUpdateSession();
   const remove = useDeleteSession();
+  const [confirm, confirmDialog] = useConfirm();
   const archived = s.status === 'archived';
   const planning = s.status === 'planning';
   return (
-    <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
-      <td>
-        <div className="name">
-          <span className={`sd ${dot}`} />
-          <span>
-            <span className="nn">{s.name}</span>
-            {s.client ? <span className="cl"> / {s.client}</span> : null}
+    <>
+      <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
+        <td>
+          <div className="name">
+            <span className={`sd ${dot}`} />
+            <span>
+              <span className="nn">{s.name}</span>
+              {s.client ? <span className="cl"> / {s.client}</span> : null}
+            </span>
+          </div>
+        </td>
+        <td data-label="Type">
+          <span className="kind" style={{ textTransform: 'capitalize' }}>
+            {s.kind}
           </span>
-        </div>
-      </td>
-      <td data-label="Type">
-        <span className="kind" style={{ textTransform: 'capitalize' }}>
-          {s.kind}
-        </span>
-      </td>
-      <td data-label="Status">
-        {waiting ? (
-          <span className="status waiting">Waiting for you</span>
-        ) : (
-          <span className={`status${s.status === 'active' ? ' live' : ''}`} style={{ textTransform: 'capitalize' }}>
-            {s.status}
-          </span>
-        )}
-      </td>
-      <td data-label="Findings">
-        <div className="sevbar">{sevBar(s.severityCounts)}</div>
-      </td>
-      <td className="meta mono" data-label="Targets">
-        {s.targets.length || '-'}
-      </td>
-      <td data-label="Model">
-        <span className="model">{s.model ?? '-'}</span>
-        {s.model ? <ModelFactsLine provider={s.provider} model={s.model} className="block" /> : null}
-      </td>
-      <td className="tright meta" data-label="Last active">
-        {timeAgo(s.createdAt)}
-      </td>
-      <td className="tright" data-label="Actions">
-        <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
-          {planning ? null : (
-          <button
-            type="button"
-            className="font-mono text-[11px] text-faint hover:text-text"
-            data-tip={archived ? 'Restore to active' : 'Archive session'}
-            onClick={(e) => {
-              e.stopPropagation();
-              update.mutate({ id: s.id, input: { status: archived ? 'active' : 'archived' } });
-            }}
-          >
-            {archived ? 'Restore' : 'Archive'}
-          </button>
+        </td>
+        <td data-label="Status">
+          {waiting ? (
+            <span className="status waiting">Waiting for you</span>
+          ) : (
+            <span className={`status${s.status === 'active' ? ' live' : ''}`} style={{ textTransform: 'capitalize' }}>
+              {s.status}
+            </span>
           )}
-          <button
-            type="button"
-            className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
-            data-tip="Delete session"
-            onClick={(e) => {
-              e.stopPropagation();
-              if (confirm(`Delete session "${s.name}"? This cannot be undone.`)) remove.mutate(s.id);
-            }}
-          >
-            Delete
-          </button>
-        </div>
-      </td>
-    </tr>
+        </td>
+        <td data-label="Findings">
+          <div className="sevbar">{sevBar(s.severityCounts)}</div>
+        </td>
+        <td className="meta mono" data-label="Targets">
+          {s.targets.length || '-'}
+        </td>
+        <td data-label="Model">
+          <span className="model">{s.model ?? '-'}</span>
+          {s.model ? <ModelFactsLine provider={s.provider} model={s.model} className="block" /> : null}
+        </td>
+        <td className="tright meta" data-label="Last active">
+          {timeAgo(s.createdAt)}
+        </td>
+        <td className="tright" data-label="Actions">
+          <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
+            {planning ? null : (
+            <button
+              type="button"
+              className="font-mono text-[11px] text-faint hover:text-text"
+              data-tip={archived ? 'Restore to active' : 'Archive session'}
+              onClick={(e) => {
+                e.stopPropagation();
+                update.mutate({ id: s.id, input: { status: archived ? 'active' : 'archived' } });
+              }}
+            >
+              {archived ? 'Restore' : 'Archive'}
+            </button>
+            )}
+            <button
+              type="button"
+              className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
+              data-tip="Delete session"
+              onClick={(e) => {
+                e.stopPropagation();
+                confirm({
+                  title: 'Delete session',
+                  body: `Delete session "${s.name}"? This cannot be undone.`,
+                  action: 'Delete',
+                  run: () => remove.mutate(s.id),
+                });
+              }}
+            >
+              Delete
+            </button>
+          </div>
+        </td>
+      </tr>
+      {confirmDialog}
+    </>
   );
 }
 

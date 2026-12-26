@@ -120,9 +120,11 @@ describe('KnowledgePage origins', () => {
     renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain('Failed to delete entry'));
     expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge&entry=ke-4');
     fireEvent.click(within(screen.getByText(/^Ask for a test account/).closest('tr')!).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
     expect(remove).toHaveBeenCalledTimes(2);
   });
@@ -145,6 +147,7 @@ describe('KnowledgePage origins', () => {
     );
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(h.client.memory.deleteKnowledge).toHaveBeenCalled());
     fireEvent.click(screen.getByText('Leave'));
     expect(screen.getByTestId('path')).toHaveTextContent('/sessions');
@@ -168,6 +171,7 @@ describe('KnowledgePage origins', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     const edited = (await screen.findByText('Ask for two accounts.', { selector: 'button' })).closest('tr')!;
     fireEvent.click(within(edited).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Ask for two accounts.')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
   });

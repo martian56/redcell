@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveServer, useServer, useTestServer, useUpdateServer } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { PageShell } from './PageShell';
@@ -21,6 +22,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function ServerDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
+  const [confirm, confirmDialog] = useConfirm();
   const { data: server, isLoading } = useServer(id);
   const test = useTestServer();
   const update = useUpdateServer();
@@ -75,6 +77,14 @@ export function ServerDetailPage() {
     nav('/servers');
   };
 
+  const askDelete = () =>
+    confirm({
+      title: 'Delete server',
+      body: `Delete "${server.name}"? Its saved SSH credentials are removed too. This cannot be undone.`,
+      action: 'Delete',
+      run: () => void del(),
+    });
+
   return (
     <PageShell
       title={server.name}
@@ -91,7 +101,7 @@ export function ServerDetailPage() {
           <Button variant="primary" disabled={test.isPending} onClick={() => void runTest()}>
             {test.isPending ? 'Testing…' : 'Test connection'}
           </Button>
-          <Button onClick={() => void del()}>Delete</Button>
+          <Button onClick={askDelete}>Delete</Button>
         </>
       }
     >
@@ -204,6 +214,7 @@ export function ServerDetailPage() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </PageShell>
   );
 }

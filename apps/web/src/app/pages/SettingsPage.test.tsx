@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 
 const h = vi.hoisted(() => {
@@ -11,20 +11,21 @@ const h = vi.hoisted(() => {
     notifications: { runFinished: true, runFailed: true, criticalFindings: true, reportReady: true, infra: true, operatorQuestions: true, updates: true },
   };
   const mutation = { mutateAsync: async () => undefined, isPending: false };
-  return { settings, mutation };
+  const removal = { mutateAsync: vi.fn(async () => undefined), isPending: false };
+  return { settings, mutation, removal, keys: [] as unknown[], ngrok: false };
 });
 
 vi.mock('@/features/hooks', () => ({
   useSettings: () => ({ data: h.settings }),
   useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'] }] }),
-  useProviderKeys: () => ({ data: [] }),
+  useProviderKeys: () => ({ data: h.keys }),
   useCapabilities: () => ({ data: undefined }),
-  useNgrokStatus: () => ({ data: { configured: false } }),
+  useNgrokStatus: () => ({ data: { configured: h.ngrok } }),
   useSaveSettings: () => h.mutation,
   useSetProviderKey: () => h.mutation,
-  useRemoveProviderKey: () => h.mutation,
+  useRemoveProviderKey: () => h.removal,
   useSetNgrokToken: () => h.mutation,
-  useClearNgrokToken: () => h.mutation,
+  useClearNgrokToken: () => h.removal,
   useModelCatalog: () => ({ data: [] }),
   useModelFacts: () => undefined,
   useHelpers: () => ({ data: [] }),
@@ -103,5 +104,25 @@ describe('SettingsPage tabs', () => {
     expect(where()).toBe('/settings?tab=notifications');
     expect(tab('Notifications')).toHaveClass('on');
     expect(screen.getByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+  });
+});
+
+describe('removing saved credentials', () => {
+  it.each([
+    ['a provider key', '/settings', 'Remove the saved key for OpenAI?'],
+    ['the ngrok token', '/settings?tab=integrations', 'Remove the saved ngrok token?'],
+  ])('asks before removing %s', async (_what, url, says) => {
+    h.keys = [{ providerId: 'openai', hasKey: true }];
+    h.ngrok = true;
+    h.removal.mutateAsync.mockClear();
+    renderPage(url);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(says);
+    expect(h.removal.mutateAsync).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    });
+    expect(h.removal.mutateAsync).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 
@@ -21,10 +22,12 @@ export function AssessmentFiles({ sessionId }: { sessionId: string }) {
   const { data } = useFiles(sessionId);
   const remove = useDeleteFile(sessionId);
   const add = useAssessmentUpload(sessionId);
+  const [confirm, confirmDialog] = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
   const files = (data ?? []).filter((f) => f.kind === 'assessment');
   return (
     <div className="field">
+      {confirmDialog}
       <span className="label">
         Assessment files <span className="opt">(staged at /root/assessment)</span>
       </span>
@@ -32,7 +35,18 @@ export function AssessmentFiles({ sessionId }: { sessionId: string }) {
         {files.map((f) => (
           <div key={f.id} className="formrow" style={{ padding: '8px 0' }}>
             <span className="mono meta">{f.filename}</span>
-            <button type="button" className="btn sm ghost" onClick={() => remove.mutate(f.id)}>
+            <button
+              type="button"
+              className="btn sm ghost"
+              onClick={() =>
+                confirm({
+                  title: 'Remove file',
+                  body: `Remove "${f.filename}"? This cannot be undone.`,
+                  action: 'Remove',
+                  run: () => remove.mutate(f.id),
+                })
+              }
+            >
               Remove
             </button>
           </div>

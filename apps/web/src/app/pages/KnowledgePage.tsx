@@ -15,6 +15,7 @@ import { KNOWLEDGE_ORIGINS, knowledgeOrigin, originLabel, type KnowledgeOrigin }
 import { errorStatus } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import { errorDetail } from '@/lib/errors';
@@ -218,6 +219,7 @@ export function KnowledgePage() {
   const updateKnowledge = useUpdateKnowledge();
   const deleteKnowledge = useDeleteKnowledge();
   const searchMutation = useMemorySearch();
+  const [confirm, confirmDialog] = useConfirm();
 
   const searchResults = searchMutation.data;
   const isSearching = searchMutation.isPending;
@@ -299,8 +301,17 @@ export function KnowledgePage() {
     }
   };
 
+  const askDelete = (entry: { id: string; content: string }) =>
+    confirm({
+      title: 'Delete knowledge entry',
+      body: `Delete "${entry.content.length > 160 ? `${entry.content.slice(0, 160).trimEnd()}...` : entry.content}"? This cannot be undone.`,
+      action: 'Delete',
+      run: () => void handleDelete(entry.id),
+    });
+
   return (
     <div className="wrap">
+      {confirmDialog}
       <div className="filters">
         <div className="flex gap-2">
           <button
@@ -525,7 +536,7 @@ export function KnowledgePage() {
                           <button
                             type="button"
                             className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
-                            onClick={() => handleDelete(k.id)}
+                            onClick={() => askDelete(k)}
                           >
                             Delete
                           </button>
