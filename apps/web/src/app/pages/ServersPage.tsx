@@ -53,7 +53,7 @@ export function ServersPage() {
         r.ok ? 'success' : 'error',
       );
     } catch {
-      toast('Could not test the server', 'error');
+      return;
     }
   };
 
@@ -70,15 +70,19 @@ export function ServersPage() {
 
   const submit = async () => {
     if (!form.name.trim() || !form.host.trim()) return;
-    await create.mutateAsync({
-      name: form.name.trim(),
-      host: form.host.trim(),
-      region: form.region.trim(),
-      username: form.username.trim(),
-      authMethod: form.authMethod,
-      password: form.authMethod === 'password' ? form.password : undefined,
-      privateKey: form.authMethod === 'key' ? form.privateKey : undefined,
-    });
+    try {
+      await create.mutateAsync({
+        name: form.name.trim(),
+        host: form.host.trim(),
+        region: form.region.trim(),
+        username: form.username.trim(),
+        authMethod: form.authMethod,
+        password: form.authMethod === 'password' ? form.password : undefined,
+        privateKey: form.authMethod === 'key' ? form.privateKey : undefined,
+      });
+    } catch {
+      return;
+    }
     setOpen(false);
     setForm({ name: '', host: '', region: '', username: 'root', authMethod: 'key', password: '', privateKey: '' });
     toast('Server added', 'success');

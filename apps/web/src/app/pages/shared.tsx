@@ -4,6 +4,8 @@ import { sevVar, timeAgo } from '@/lib/format';
 import { useDeleteSession, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { ASK_PARAM } from '../useJumpToQuestion';
 
@@ -86,7 +88,13 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
             data-tip={archived ? 'Restore to active' : 'Archive session'}
             onClick={(e) => {
               e.stopPropagation();
-              update.mutate({ id: s.id, input: { status: archived ? 'active' : 'archived' } });
+              update.mutate(
+                { id: s.id, input: { status: archived ? 'active' : 'archived' } },
+                {
+                  onError: (err) =>
+                    toast(errorDetail(err) ?? `Could not ${archived ? 'restore' : 'archive'} the session.`, 'error'),
+                },
+              );
             }}
           >
             {archived ? 'Restore' : 'Archive'}

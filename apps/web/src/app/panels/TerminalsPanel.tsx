@@ -40,12 +40,20 @@ export function TerminalsPanel() {
   }, [shells]);
 
   const newTerminal = async () => {
-    const shell = await openShell.mutateAsync(undefined);
-    setActive(shell.id);
+    try {
+      const shell = await openShell.mutateAsync(undefined);
+      setActive(shell.id);
+    } catch {
+      return;
+    }
   };
 
   const closeTab = async (id: string) => {
-    await closeShell.mutateAsync(id);
+    try {
+      await closeShell.mutateAsync(id);
+    } catch {
+      return;
+    }
     disposeTerminal(id);
     if (active === id) setActive(null);
   };

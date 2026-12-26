@@ -1,6 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { useListeners } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 
@@ -15,7 +17,12 @@ export function ListenersPanel() {
 
   const start = async () => {
     if (!engId) return;
-    await api.listeners.start(engId, { kind: 'tls', bind: '0.0.0.0:4445' });
+    try {
+      await api.listeners.start(engId, { kind: 'tls', bind: '0.0.0.0:4445' });
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not start the listener.', 'error');
+      return;
+    }
     qc.invalidateQueries({ queryKey: ['listeners', engId] });
   };
 

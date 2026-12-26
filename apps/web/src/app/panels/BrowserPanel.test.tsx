@@ -53,6 +53,7 @@ vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: { activeSessionId: string }) => unknown) => sel({ activeSessionId: 'ses-1' }),
 }));
 
+import { useToasts } from '@/components/ui/toast';
 import { BrowserPanel } from './BrowserPanel';
 
 describe('BrowserPanel', () => {
@@ -73,6 +74,17 @@ describe('BrowserPanel', () => {
     fireEvent.click(takeBtn);
     expect(await screen.findByRole('button', { name: /release control/i })).toBeInTheDocument();
     expect(h.control).toHaveBeenCalledWith('ses-1', 'operator');
+  });
+
+  it('says so when control could not be taken', async () => {
+    useToasts.setState({ toasts: [] });
+    h.control.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+    await vi.waitFor(() =>
+      expect(useToasts.getState().toasts.map((t) => t.title)).toEqual(['Could not take control of the browser.']),
+    );
+    expect(screen.getByRole('button', { name: /take control/i })).toBeInTheDocument();
   });
 
   it('does not touch the noVNC client after the server closed it when the panel is left', async () => {

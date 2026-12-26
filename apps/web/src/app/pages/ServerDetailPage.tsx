@@ -34,9 +34,13 @@ export function ServerDetailPage() {
   if (!server) return <Empty>Server not found.</Empty>;
 
   const runTest = async () => {
-    const r = await test.mutateAsync(server.id);
-    setResult(r);
-    toast(r.ok ? `Connected (${r.latencyMs ?? '?'} ms)` : `Connection failed: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    try {
+      const r = await test.mutateAsync(server.id);
+      setResult(r);
+      toast(r.ok ? `Connected (${r.latencyMs ?? '?'} ms)` : `Connection failed: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    } catch {
+      return;
+    }
   };
 
   const startEdit = () => {
@@ -53,24 +57,32 @@ export function ServerDetailPage() {
   };
 
   const saveEdit = async () => {
-    await update.mutateAsync({
-      id: server.id,
-      input: {
-        name: form.name.trim(),
-        host: form.host.trim(),
-        region: form.region.trim(),
-        username: form.username.trim(),
-        ...(form.authMethod === 'password' && form.password ? { authMethod: 'password', password: form.password } : {}),
-        ...(form.authMethod === 'key' && form.privateKey ? { authMethod: 'key', privateKey: form.privateKey } : {}),
-      },
-    });
+    try {
+      await update.mutateAsync({
+        id: server.id,
+        input: {
+          name: form.name.trim(),
+          host: form.host.trim(),
+          region: form.region.trim(),
+          username: form.username.trim(),
+          ...(form.authMethod === 'password' && form.password ? { authMethod: 'password', password: form.password } : {}),
+          ...(form.authMethod === 'key' && form.privateKey ? { authMethod: 'key', privateKey: form.privateKey } : {}),
+        },
+      });
+    } catch {
+      return;
+    }
     setEdit(false);
     setResult(null);
     toast('Server updated', 'success');
   };
 
   const del = async () => {
-    await remove.mutateAsync(server.id);
+    try {
+      await remove.mutateAsync(server.id);
+    } catch {
+      return;
+    }
     toast('Server removed', 'success');
     nav('/servers');
   };

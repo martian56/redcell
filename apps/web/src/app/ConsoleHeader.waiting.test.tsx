@@ -23,7 +23,7 @@ const h = vi.hoisted(() => {
   return {
     state,
     make,
-    controls: { pause: ctl(), resume: ctl(), stop: ctl() },
+    controls: { pause: ctl(), resume: ctl(), stop: ctl(), stopping: [] },
     mobile: { on: false },
     openPanel: vi.fn(() => true),
   };

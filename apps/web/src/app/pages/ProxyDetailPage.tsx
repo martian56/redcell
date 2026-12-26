@@ -40,9 +40,13 @@ export function ProxyDetailPage() {
   if (!proxy) return <Empty>Proxy not found.</Empty>;
 
   const runTest = async () => {
-    const r = await test.mutateAsync(proxy.id);
-    setResult(r);
-    toast(r.ok ? `Healthy (${r.latencyMs ?? '?'} ms)` : `Proxy dead: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    try {
+      const r = await test.mutateAsync(proxy.id);
+      setResult(r);
+      toast(r.ok ? `Healthy (${r.latencyMs ?? '?'} ms)` : `Proxy dead: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    } catch {
+      return;
+    }
   };
 
   const startEdit = () => {
@@ -58,24 +62,32 @@ export function ProxyDetailPage() {
   };
 
   const saveEdit = async () => {
-    await update.mutateAsync({
-      id: proxy.id,
-      input: {
-        label: form.label.trim(),
-        url: form.url.trim(),
-        kind: form.kind,
-        auth: form.auth,
-        username: form.auth === 'credentials' ? form.username.trim() : undefined,
-        ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
-      },
-    });
+    try {
+      await update.mutateAsync({
+        id: proxy.id,
+        input: {
+          label: form.label.trim(),
+          url: form.url.trim(),
+          kind: form.kind,
+          auth: form.auth,
+          username: form.auth === 'credentials' ? form.username.trim() : undefined,
+          ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
+        },
+      });
+    } catch {
+      return;
+    }
     setEdit(false);
     setResult(null);
     toast('Proxy updated', 'success');
   };
 
   const del = async () => {
-    await remove.mutateAsync(proxy.id);
+    try {
+      await remove.mutateAsync(proxy.id);
+    } catch {
+      return;
+    }
     toast('Proxy removed', 'success');
     nav('/proxies');
   };
