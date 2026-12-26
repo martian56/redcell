@@ -468,6 +468,22 @@ async def test_an_interrupted_run_gets_edited_settings_after_its_open_tool_call(
     assert sent[at - 1]["role"] == "tool" and sent[at - 1]["name"] == "list_shells"
 
 
+async def test_the_settings_message_is_written_when_it_is_sent():
+    _, rid = await _run()
+    llm = _Llm(_call("finish", summary="done"))
+    r = await _live(rid, llm)
+    r._settings_changed = True
+    r._engagement_mode = READ_ONLY
+    await r._plan({"messages": _history(1), "steps": 1})
+    assert "Engagement mode: read_only" in json.dumps(llm.seen[0]) and r._settings_changed is False
+
+
+async def test_empty_rules_do_not_replace_the_defaults_of_the_session_type():
+    _, rid = await _run()
+    text = (await _live(rid))._settings_text()
+    assert "none written, so the defaults for this type of session apply" in text
+
+
 async def test_a_run_compacted_while_idle_is_told_its_settings_again(monkeypatch):
     _, rid = await _finished(monkeypatch)
     app, _ = await (await _live(rid))._compile()
