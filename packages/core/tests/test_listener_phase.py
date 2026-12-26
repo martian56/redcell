@@ -11,8 +11,10 @@ from redcell_core.engine.listeners import ListenerManager
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.models import Event, Listener, Run, Session, Shell
 from redcell_core.repositories import events as events_repo
+from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
+from redcell_core.repositories import shells as shells_repo
 from sqlalchemy import delete
 
 
@@ -49,7 +51,7 @@ async def _listen(r):
         out = await r._start_listener(port, method="direct")
         if out["status"] == "listening":
             return port
-    pytest.skip("no free callback port")
+    pytest.fail("no callback port could be opened")
 
 
 async def _catch(port):
@@ -93,3 +95,43 @@ async def test_a_shell_caught_after_the_run_ended_leaves_it_alone(runner):
         await runs_repo.set_status(s, runner.run_id, "stopped")
     await live.get_listener_manager()._announce(runner.session_id, "caught reverse shell sh-1 from 10.0.0.5:1")
     assert await _phase(runner) == "Reconnaissance"
+
+
+class _Lines:
+    def __init__(self, *lines):
+        self.lines = list(lines)
+
+    async def read(self, n):
+        return self.lines.pop(0) if self.lines else b""
+
+
+class _RemoteCatch:
+    def __init__(self):
+        self.stdout, self.stderr = _Lines(), _Lines(b"LISTENING 4444\nCONNECT 10.0.0.5:51000\n")
+
+    async def wait(self):
+        return 0
+
+    def close(self):
+        return None
+
+
+@pytest.mark.parametrize("status,phase", [("running", "Post-Exploitation"), ("stopped", "Reconnaissance")])
+async def test_a_remote_catch_moves_the_phase_of_a_live_run_only(runner, status, phase):
+    async with session_scope() as s:
+        await runs_repo.set_status(s, runner.run_id, status)
+        shell = await shells_repo.create(s, {"session_id": runner.session_id, "kind": "reverse", "label": "revsh",
+                                             "status": "running"})
+        listener = await listeners_repo.create(s, {"session_id": runner.session_id, "kind": "tcp",
+                                                   "bind": "0.0.0.0:4444", "status": "listening",
+                                                   "sessions_count": 0})
+
+    class Backend:
+        async def open_stream(self, args):
+            return _RemoteCatch()
+
+    runner.backend = Backend()
+    await runner._remote_listener_bridge(4444, listener.id, shell.id)
+    async with session_scope() as s:
+        assert (await shells_repo.get(s, shell.id)).remote_addr == "10.0.0.5:51000"
+    assert await _phase(runner) == phase
