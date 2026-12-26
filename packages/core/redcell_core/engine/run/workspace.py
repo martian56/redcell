@@ -14,6 +14,7 @@ from ...logs import get_logger
 from ...repositories import files as files_repo
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
+from ...repositories.ids import new_id
 from ...storage import safe_filename, storage
 from .. import scope
 from .support import clip_output
@@ -75,35 +76,62 @@ class WorkspaceMixin:
         if len(data) > self._ARTIFACT_MAX_BYTES:
             return {"saved": False, "error": f"file too large ({len(data)} bytes, max {self._ARTIFACT_MAX_BYTES})"}
         ctype = attachments.content_type_for(name, None, data[:64])
-        key = f"artifacts/{self.session_id}/{name}"
+        file_id = new_id("file")
+        key = f"artifacts/{self.session_id}/{file_id}/{name}"
         finding_id = str(args.get("findingId") or args.get("finding_id") or "").strip() or None
+        same = await self._saved_before(path, name, data, finding_id)
+        if same is not None:
+            return same
         try:
             await storage.put(settings.bucket_uploads, key, data, ctype)
         except Exception as exc:
             return {"saved": False, "error": f"storage error: {exc}"}
+        wanted = name
         async with session_scope() as s:
             if finding_id is not None:
                 finding = await findings_repo.get(s, finding_id)
                 if finding is None or finding.session_id != self.session_id:
                     finding_id = None
-            existing = await files_repo.find_artifact(s, self.session_id, name)
-            if existing is not None:
-                await files_repo.update(s, existing.id, {
-                    "object_key": key, "content_type": ctype, "size": len(data), "source": "agent",
-                    "finding_id": finding_id or existing.finding_id,
-                })
-                fid = existing.id
-            else:
-                row = await files_repo.create(s, {
-                    "session_id": self.session_id, "bucket": settings.bucket_uploads,
-                    "object_key": key, "filename": name, "kind": "artifact",
-                    "content_type": ctype, "size": len(data), "source": "agent",
-                    "finding_id": finding_id,
-                })
-                fid = row.id
+            await files_repo.lock_artifacts(s, self.session_id)
+            name = await files_repo.free_artifact_name(s, self.session_id, wanted)
+            await files_repo.create(s, {
+                "id": file_id, "session_id": self.session_id, "bucket": settings.bucket_uploads,
+                "object_key": key, "filename": name, "kind": "artifact",
+                "content_type": ctype, "size": len(data), "source": "agent",
+                "finding_id": finding_id,
+            })
+        self._saved_paths()[path] = file_id
         bound = f" (bound to {finding_id})" if finding_id else ""
         await self._event("orchestrator", "net", f"saved file {name} ({len(data)} bytes){bound}")
-        return {"saved": True, "id": fid, "name": name, "size": len(data), "findingId": finding_id}
+        out = {"saved": True, "id": file_id, "name": name, "size": len(data), "findingId": finding_id}
+        if name != wanted:
+            out["note"] = (f"The name {wanted} is already used by another saved file, so this one is called {name}. "
+                           "Use that name to load it.")
+        return out
+
+    def _saved_paths(self) -> dict[str, str]:
+        return self.__dict__.setdefault("_saved_path_ids", {})
+
+    async def _saved_before(self, path: str, name: str, data: bytes, finding_id: str | None) -> dict[str, Any] | None:
+        """The answer for a file that was saved from this path before and has not changed since."""
+        known = self._saved_paths().get(path)
+        async with session_scope() as s:
+            row = await files_repo.get(s, known) if known else await files_repo.find_artifact(s, self.session_id, name)
+            if row is None or row.session_id != self.session_id or row.size != len(data):
+                return None
+            if finding_id and row.finding_id not in (None, finding_id):
+                return None
+            try:
+                if await storage.get_bytes(row.bucket, row.object_key) != data:
+                    return None
+            except Exception:
+                return None
+            if finding_id and row.finding_id is None:
+                finding = await findings_repo.get(s, finding_id)
+                if finding is not None and finding.session_id == self.session_id:
+                    row.finding_id = finding_id
+            return {"saved": True, "id": row.id, "name": row.filename, "size": row.size,
+                    "findingId": row.finding_id, "unchanged": True}
 
     async def _load_file(self, args: dict[str, Any]) -> dict[str, Any]:
         name = str(args.get("name", "")).strip()

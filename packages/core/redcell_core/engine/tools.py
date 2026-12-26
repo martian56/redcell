@@ -136,7 +136,8 @@ ORCHESTRATOR_TOOLS = [
                 "the run). Use for anything crucial you want to keep: exfiltrated data, a working PoC or "
                 "exploit script, a credential dump, a large tool output, or evidence for a finding. Saved "
                 "files are session-scoped, auto-restored into /root/artifacts/ at the start of future "
-                "runs, and shown in the operator's Files panel. Optionally bind the file to a finding so "
+                "runs, and shown in the operator's Files panel. When the name is already used in this session, "
+                "the new file gets a numbered name, which the result tells you. Optionally bind the file to a finding so "
                 "it travels with that finding as evidence."),
             "parameters": {
                 "type": "object",

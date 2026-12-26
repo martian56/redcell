@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+import os
+
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import File
@@ -33,9 +35,24 @@ async def list_for_finding(s: AsyncSession, session_id: str, finding_id: str) ->
     return list((await s.scalars(stmt)).all())
 
 
+async def lock_artifacts(s: AsyncSession, sid: str) -> None:
+    """Hold off other artifact saves in this session until the transaction ends, so two saves cannot take one name."""
+    await s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"artifacts:{sid}"))))
+
+
+async def free_artifact_name(s: AsyncSession, sid: str, filename: str) -> str:
+    """The name itself, or the first of name-2.ext, name-3.ext and so on that the session has not used."""
+    taken = set((await s.scalars(select(File.filename).where(File.session_id == sid, File.kind == "artifact"))).all())
+    stem, ext = os.path.splitext(filename)
+    name, n = filename, 1
+    while name in taken:
+        n += 1
+        name = f"{stem}-{n}{ext}"
+    return name
+
+
 async def find_artifact(s: AsyncSession, sid: str, filename: str) -> File | None:
-    """Return a session's saved artifact by filename, if any (artifacts are unique
-    per (session, filename) so saving the same name overwrites)."""
+    """Return a session's saved artifact by filename, if any. A name is used once per session."""
     stmt = select(File).where(
         File.session_id == sid, File.kind == "artifact", File.filename == filename,
     )
