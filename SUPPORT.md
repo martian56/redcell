@@ -5,7 +5,7 @@ Start with the README quickstart, `ARCHITECTURE.md` and the guides in `docs/`.
 ## Before opening an issue
 
 - Try the local practice targets or set `REDCELL_RUN_MODE=sim` to check whether the problem is in the stack or in a live run.
-- For the dev stack, run `make ps` and check `make logs` for the service that failed. For the self-host deploy, run `docker compose ps` and `docker compose logs -f`. For the host setup, check the output in the terminal where the app is running.
+- For the dev stack, run `make ps` and check `make logs` for the service that failed. For the self-host deploy, change to the installation directory first (`cd "${REDCELL_DIR:-$HOME/redcell}"`), then run `docker compose ps` and `docker compose logs -f`. For the host setup, check the output in the terminal where the app is running.
 - Note whether you used the dev stack, the host setup or the self-host deploy.
 
 ## What to include
