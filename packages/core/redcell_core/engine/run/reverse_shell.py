@@ -97,6 +97,7 @@ class ReverseShellMixin:
             await self._event("listener", "steer", f"remote listener failed: {exc}")
             async with session_scope() as s:
                 await shells_repo.set_status(s, shell_id, "closed")
+                await listeners_repo.set_status(s, listener_id, "closed")
             return
 
         async def pump_out() -> None:
@@ -167,3 +168,4 @@ class ReverseShellMixin:
             async with session_scope() as s:
                 await persist_shell_output(self.bus, s, shell_id)
                 await shells_repo.set_status(s, shell_id, "closed")
+                await listeners_repo.set_status(s, listener_id, "closed")

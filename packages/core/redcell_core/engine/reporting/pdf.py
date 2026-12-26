@@ -29,6 +29,7 @@ from reportlab.platypus import (
 )
 from reportlab.platypus.tableofcontents import TableOfContents
 
+from .footholds import left_summary
 from .text import humanize
 
 INK = colors.HexColor("#14181f")
@@ -168,7 +169,7 @@ def _cover(st, ctx) -> list:
         ("Engagement", ctx["session"].name),
         ("Targets", ", ".join(ctx["session"].targets or []) or "unset"),
         ("Report ID", ctx["report_id"]),
-        ("Date", ctx["generated_at"][:10]),
+        ("Date", _utc_date(ctx["generated_at"])),
         ("Classification", ctx["classification"]),
     ]
     if ctx.get("contact"):
@@ -221,6 +222,10 @@ def _sev_summary_table(st, findings) -> Table:
     t = Table(rows, colWidths=[40 * mm, None])
     t.setStyle(TableStyle(style))
     return t
+
+
+def _utc_date(generated_at: str) -> str:
+    return f"{generated_at[:10]} {generated_at[11:16]} UTC" if len(generated_at) > 15 else f"{generated_at[:10]} UTC"
 
 
 def _findings_index(st, findings) -> Table:
@@ -375,6 +380,9 @@ def build_pdf(ctx: dict) -> bytes:
     story.append(_p("Executive Summary", st["h1"]))
     story.append(_p(narrative.get("executive_summary"), st["body"]))
     story.append(_p(narrative.get("posture"), st["body"]))
+    left = ctx.get("left_on_target") or []
+    if left:
+        story.append(_p(left_summary(left), st["body"]))
     story.append(Spacer(1, 4))
     story.append(_sev_summary_table(st, findings))
     story.append(PageBreak())
@@ -446,12 +454,12 @@ def build_pdf(ctx: dict) -> bytes:
                                ("LEFTPADDING", (0, 0), (-1, -1), 6), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
         story.append(t)
 
-    left = ctx.get("left_on_target") or []
     if left:
         story.append(PageBreak())
         story.append(_p("Left on Target", st["h1"]))
-        story.append(_p("Changes this engagement made on the targets that were not removed when its runs ended. "
-                        "Remove them, or have the system owner remove them.", st["small"]))
+        story.append(_p("Changes this engagement made on the targets that were not removed, and connections that "
+                        "were still open when this report was written. Remove or close them, or have the system "
+                        "owner do it.", st["small"]))
         rows = [[_p("Type", st["label"]), _p("Where", st["label"]), _p("What", st["label"]),
                  _p("Why it is still there", st["label"])]]
         for a in left:
