@@ -651,6 +651,8 @@ async def write_shell(shell_id: str, body: ShellWriteInput, s: AsyncSession = De
         raise HTTPException(404, "shell not found")
     if sh.kind == "reverse" and sh.status == "closed":
         raise HTTPException(409, "this reverse shell is closed; its connection is gone and it cannot take input")
+    if sh.kind == "interactive" and sh.status == "closed":
+        raise HTTPException(409, "this terminal is closed and cannot take input; open a new one")
     if sh.kind not in ("reverse", "interactive"):
         # Line-mode echo for non-PTY shells (reverse shells echo remotely, the
         # operator shell echoes as it consumes input).
