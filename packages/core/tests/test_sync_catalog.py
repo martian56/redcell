@@ -97,3 +97,55 @@ def test_specialists_come_from_the_full_list_with_voices():
     assert table["acme/tts"] == {"kind": "speech", "price": {"per_million_chars": 10.0}, "voices": ["nova", "echo"],
                                  "formats": ["mp3", "pcm"]}
     assert table["acme/stt"]["kind"] == "transcription" and table["acme/img"]["price"] == {"per_image": 0.01}
+
+
+def _snapshot(mid: str, slug: str, age_days: int) -> dict:
+    return {**_model(mid, age_days=age_days), "canonical_slug": slug}
+
+
+def _kept(live: list[dict]) -> set[str]:
+    fresh = sync.fresh_snapshots(live)
+    return {m["id"] for m in live if sync.keep(m, CUTOFF, fresh)}
+
+
+def test_a_dated_copy_of_the_rolling_model_is_dropped():
+    live = [_snapshot("openai/gpt-x", "openai/gpt-x-20260910", 90), _snapshot("openai/gpt-x-0910", "openai/gpt-x-20260910", 90)]
+    assert _kept(live) == {"openai/gpt-x"}
+
+
+def test_the_newest_snapshot_is_kept_when_the_rolling_model_is_older():
+    live = [
+        _snapshot("deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-20260910", 100),
+        _snapshot("deepseek/deepseek-v4.1-flash-1017", "deepseek/deepseek-v4.1-flash-20261017", 60),
+        _snapshot("deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-20261214", 5),
+    ]
+    assert _kept(live) == {"deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-1214"}
+
+
+def test_a_variant_follows_the_same_rule_as_the_plain_id():
+    live = [
+        _snapshot("deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash-20260910", 100),
+        _snapshot("deepseek/deepseek-v4.1-flash-1017:tee", "deepseek/deepseek-v4.1-flash-20261017", 60),
+        _snapshot("deepseek/deepseek-v4.1-flash-1214:tee", "deepseek/deepseek-v4.1-flash-20261214", 5),
+        _snapshot("deepseek/deepseek-v4.1-flash-1214", "deepseek/deepseek-v4.1-flash-20261214", 5),
+    ]
+    assert _kept(live) == {
+        "deepseek/deepseek-v4.1-flash",
+        "deepseek/deepseek-v4.1-flash-1214",
+        "deepseek/deepseek-v4.1-flash-1214:tee",
+    }
+
+
+def test_a_dated_model_without_a_rolling_id_is_kept_once():
+    live = [_snapshot("mistralai/new-2611", "mistralai/new-2611", 20), _snapshot("mistralai/new-2609", "mistralai/new-2609", 80)]
+    assert _kept(live) == {"mistralai/new-2611"}
+
+
+def test_an_older_snapshot_than_the_rolling_model_is_dropped():
+    live = [_snapshot("openai/gpt-x", "openai/gpt-x-20261201", 20), _snapshot("openai/gpt-x-0910", "openai/gpt-x-20260910", 100)]
+    assert _kept(live) == {"openai/gpt-x"}
+
+
+def test_a_dated_id_is_dropped_without_the_list_of_fresh_snapshots():
+    assert sync.keep(_model("openai/gpt-x-0910"), CUTOFF) is False
+    assert sync.keep(_model("openai/gpt-x-0910:tee"), CUTOFF) is False
