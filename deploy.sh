@@ -84,13 +84,16 @@ fi
 check_disk() {
   local root free need yn
   root=$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || true)
+  case "$(docker info --format '{{.DriverStatus}}' 2>/dev/null || true)" in
+    *io.containerd.snapshotter*) root="/var/lib/containerd" ;;
+  esac
   [ -d "$root" ] || root="/"
   free=$(df -Pk "$root" 2>/dev/null | awk 'NR==2 {print int($4 / 1048576)}' || true)
   case "$free" in ''|*[!0-9]*) return 0 ;; esac
   need=$DISK_GB_FIRST_RUN
   if docker image inspect ghcr.io/martian56/redcell-kali:latest >/dev/null 2>&1; then need=$DISK_GB_UPDATE; fi
   if [ "$free" -ge "$need" ]; then return 0; fi
-  say "WARNING: only ${free} GB is free on the disk that holds Docker's data (${root}). REDCELL needs about ${need} GB."
+  say "WARNING: only ${free} GB is free on the disk that holds Docker's images (${root}). REDCELL needs about ${need} GB."
   if [ "$need" = "$DISK_GB_FIRST_RUN" ]; then
     say "The first run downloads the Kali image, and it fails when the disk is full."
   fi
