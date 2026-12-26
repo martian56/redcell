@@ -33,5 +33,5 @@ class Session(Base):
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
     noise_profile: Mapped[str] = mapped_column(String, default="balanced")
-    interception_mode: Mapped[str] = mapped_column(String, default="autonomous")
+    interception_mode: Mapped[str] = mapped_column(String, default="autonomous", nullable=True)
     created_at: Mapped[str] = mapped_column(String)
