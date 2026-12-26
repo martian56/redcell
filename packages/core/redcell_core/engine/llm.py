@@ -185,8 +185,10 @@ class LlmClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str = "auto",
     ) -> dict[str, Any]:
-        if self.cfg.provider == "custom" and not self.cfg.api_base:
-            raise ValueError("Custom provider requires an explicit api_base URL")
+        if not has_usable_credentials(self.cfg.provider, self.cfg.api_key, self.cfg.api_base):
+            if self.cfg.provider == "custom":
+                raise ValueError("Custom provider requires an explicit api_base URL")
+            raise ValueError(f"No API key configured for provider {self.cfg.provider}")
         litellm = await load_litellm()
 
         kwargs = self._kwargs()

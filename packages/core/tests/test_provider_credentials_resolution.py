@@ -138,6 +138,13 @@ async def test_llm_client_rejects_custom_provider_without_api_base(monkeypatch):
         await client.complete([{"role": "user", "content": "ping"}])
     assert called is False
 
+    keyless_openai = LlmClient(
+        LlmSettings(provider="openai", model="gpt-5", api_key="", api_base="https://proxy.test/v1")
+    )
+    with pytest.raises(ValueError, match="No API key configured for provider openai"):
+        await keyless_openai.complete([{"role": "user", "content": "ping"}])
+    assert called is False
+
 
 def test_llm_client_kwargs_sets_placeholder_key_for_keyless_custom_endpoint():
     client = LlmClient(LlmSettings(provider="custom", model="local", api_key="", api_base="http://vllm:8000/v1"))
