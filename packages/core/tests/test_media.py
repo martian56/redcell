@@ -326,3 +326,36 @@ async def test_direct_speech_uses_the_model_voice_not_alloy(monkeypatch):
     assert seen["voice"] == "troy" and seen["model"] == "groq/canopylabs/orpheus-v1-english"
     await media.speak(hm.Resolution("speak", "openai", "acme-voice-9", source="explicit"), "hello")
     assert seen["voice"] == "alloy" and seen["model"] == "acme-voice-9"
+
+
+@pytest.mark.parametrize("task", ["speak", "hear_audio"])
+async def test_a_custom_endpoint_without_an_address_is_never_called(monkeypatch, task):
+    called = []
+
+    async def call(**kwargs):
+        called.append(kwargs)
+        return types.SimpleNamespace(content=b"ID3" + b"\x00" * 40, text="hi")
+
+    async def fake_settings(provider, model):
+        return media.LlmSettings(provider=provider, model=model, api_key="", api_base=base)
+
+    monkeypatch.setitem(sys.modules, "litellm", types.SimpleNamespace(aspeech=call, atranscription=call))
+    monkeypatch.setattr(media, "llm_settings", fake_settings)
+    from redcell_core.engine.llm import LlmClient
+
+    monkeypatch.setattr(media, "LlmClient", LlmClient)
+    r = hm.Resolution(task, "custom", "acme-whisper", kind="transcription", source="explicit")
+
+    async def run():
+        if task == "speak":
+            return await media.speak(r, "hello")
+        return await media.transcribe(r, WAV, "audio/wav", "a.wav")
+
+    base = None
+    with pytest.raises(media.HelperError, match="custom"):
+        await run()
+    assert not called
+    base = "http://localhost:9000/v1"
+    await run()
+    assert called[0]["api_base"] == base
+    assert task != "speak" or called[0]["voice"] == "alloy"

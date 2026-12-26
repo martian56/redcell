@@ -83,7 +83,7 @@ def can_do(caps: model_caps.ModelCaps, task: str) -> bool:
 
 def _chosen_kind(caps: model_caps.ModelCaps, task: str) -> str:
     """How to call the operator's own choice. An unlisted transcription model is told apart by its name."""
-    if task == "hear_audio" and not caps.known and any(m in caps.model.lower() for m in _TRANSCRIBES):
+    if task == "hear_audio" and caps.source != "catalog" and any(m in caps.model.lower() for m in _TRANSCRIBES):
         return "transcription"
     return caps.kind
 

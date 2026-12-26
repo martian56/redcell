@@ -21,7 +21,7 @@ from ..logs import get_logger
 from ..repositories import files as files_repo
 from ..schemas import LlmSettings
 from ..storage import storage
-from .llm import LlmClient, load_litellm, resolve_provider_credentials
+from .llm import LlmClient, has_usable_credentials, load_litellm, resolve_provider_credentials
 
 MEDIA_KEY = "rc_media"
 KEEP_MEDIA = 3
@@ -186,6 +186,11 @@ async def _openrouter_transcribe(cfg, model: str, data: bytes, mime: str) -> tup
     return (str(out.get("text") or "").strip(), float(usage.get("cost") or 0.0), float(usage.get("seconds") or 0.0))
 
 
+def _check_endpoint(cfg) -> None:
+    if not has_usable_credentials(cfg.provider, cfg.api_key, cfg.api_base):
+        raise HelperError(f"{cfg.provider} has no API key or address to call")
+
+
 def pick_voice(caps: model_caps.ModelCaps | None) -> str | None:
     return caps.voices[0] if caps and caps.voices else None
 
@@ -251,6 +256,7 @@ async def transcribe(resolution, data: bytes, mime: str, name: str, duration_ms:
             minutes = seconds / 60 if seconds else _minutes(duration_ms, len(data), mime, None)
             cost = round(per_minute * minutes, 6)
         return HelperOut(text, resolution.label, cost, 0)
+    _check_endpoint(cfg)
     litellm = await load_litellm()
     client = LlmClient(cfg)
     kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}
@@ -269,6 +275,7 @@ async def speak(resolution, text: str) -> tuple[bytes, str, float]:
     if resolution.provider == "openrouter":
         audio = await _openrouter_speak(cfg, spec, resolution.model or "", text)
     else:
+        _check_endpoint(cfg)
         litellm = await load_litellm()
         client = LlmClient(cfg)
         kwargs = {k: v for k, v in client._kwargs().items() if k in ("api_key", "api_base", "timeout")}

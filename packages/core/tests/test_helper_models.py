@@ -252,5 +252,8 @@ def test_an_unlisted_helper_choice_is_used_as_typed():
     r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"openai"},
                 {"provider": "openai", "model": "acme-transcribe-9"})
     assert r.kind == "transcription"
+    r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"openai"},
+                {"provider": "openai", "model": "gpt-4o-mini-transcribe-2099-01-01"})
+    assert r.kind == "transcription"
     r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"openai"}, {"provider": "openai", "model": "text-model"})
     assert r.kind == "chat"
