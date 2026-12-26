@@ -520,7 +520,8 @@ class RemoteDockerBackend(ExecutionBackend):
             with contextlib.suppress(ProcessLookupError):
                 local.kill()
             remote.close()
-            await local.wait()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(local.communicate(), timeout=10)
             raise
         await local.wait()
         await remote.wait()
