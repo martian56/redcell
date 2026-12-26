@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProxyById, useRemoveProxy, useTestProxy, useUpdateProxy } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
-import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { proxyTone } from './parts';
 import type { Proxy, ProxyTestResult } from '@redcell/api-client';
@@ -27,6 +28,7 @@ export function ProxyDetailPage() {
   const remove = useRemoveProxy();
   const [result, setResult] = useState<ProxyTestResult | null>(null);
   const [edit, setEdit] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     label: '',
     url: '',
@@ -54,21 +56,28 @@ export function ProxyDetailPage() {
       username: proxy.username ?? '',
       password: '',
     });
+    setError(null);
     setEdit(true);
   };
 
   const saveEdit = async () => {
-    await update.mutateAsync({
-      id: proxy.id,
-      input: {
-        label: form.label.trim(),
-        url: form.url.trim(),
-        kind: form.kind,
-        auth: form.auth,
-        username: form.auth === 'credentials' ? form.username.trim() : undefined,
-        ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
-      },
-    });
+    setError(null);
+    try {
+      await update.mutateAsync({
+        id: proxy.id,
+        input: {
+          label: form.label.trim(),
+          url: form.url.trim(),
+          kind: form.kind,
+          auth: form.auth,
+          username: form.auth === 'credentials' ? form.username.trim() : undefined,
+          ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
+        },
+      });
+    } catch (err) {
+      setError(errorDetail(err) ?? 'Could not save the proxy.');
+      return;
+    }
     setEdit(false);
     setResult(null);
     toast('Proxy updated', 'success');
@@ -186,6 +195,7 @@ export function ProxyDetailPage() {
                   </Field>
                 </div>
               ) : null}
+              <FormError message={error} />
               <div className="flex items-center gap-2">
                 <Button variant="primary" disabled={update.isPending} onClick={() => void saveEdit()}>
                   Save
