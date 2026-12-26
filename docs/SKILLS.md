@@ -72,6 +72,11 @@ Set `REDCELL_SKILLS_DIR` to a directory of skills. Each skill is either a
 `*.md` file or a `*/SKILL.md` file in a subdirectory. A user skill with the same
 `name` as a built-in replaces it.
 
+On a server, set it in `.env` to a folder on that server, as a full path or one
+that starts with `./`, and run `docker compose up -d`. Compose mounts the folder
+read-only into the API and the worker. Files are read once, so run
+`docker compose restart api worker` after you change them.
+
 ## Managing playbooks
 
 Operators can manage playbooks from the API (and the console) without touching the
