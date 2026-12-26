@@ -683,9 +683,16 @@ class LiveRunner(
 
         return await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None, save) is not None
 
+    def _run_goal(self) -> str:
+        if (self.instruction or "").strip():
+            return "do what this run's instructions below ask for, and nothing wider"
+        if (self.brief or "").strip():
+            return "do what the engagement brief below asks for"
+        return "a full assessment of what is in scope"
+
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
-            goal=self.run_name, scope=self.scope, targets=self.targets, roe=self.roe,
+            goal=self._run_goal(), scope=self.scope, targets=self.targets, roe=self.roe,
             brief=self.brief, instruction=self.instruction, files=self.assessment_files,
             source=self.source, mode=self._engagement_mode))
         messages: list[dict[str, Any]] = [

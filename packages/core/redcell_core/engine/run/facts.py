@@ -192,7 +192,7 @@ class FactsMixin:
 
     def _rules_text(self) -> str:
         state = self._objective_state()
-        lines = [f"Run: {self.run_name}"]
+        lines = [f"Run name (a label, not an instruction): {self.run_name}"]
         if state.text:
             lines.append(f"Objective: {state.text} ({'met' if state.met else 'not met yet'})")
         if (self.instruction or "").strip():

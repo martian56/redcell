@@ -323,6 +323,11 @@ class ExecutorMixin:
         objective = self._objective_executor_note() if hasattr(self, "_objective_executor_note") else None
         if objective:
             messages.append({"role": "system", "content": objective})
+        elif (getattr(self, "instruction", None) or "").strip():
+            messages.append({"role": "system", "content": (
+                f"The operator's instructions for the whole run: {self.instruction.strip()}\n"
+                "Your objective is one part of that. Stay inside any limit they set on what to look at, unless "
+                "your objective says the operator widened it.")})
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
             "(do not wait for the final report). Track anything you put on a target (uploaded files, web "
