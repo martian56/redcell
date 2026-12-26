@@ -133,6 +133,7 @@ describe('VpnDetailPage', () => {
     renderAt('/vpn/vpn-2');
     await screen.findByText('Connection');
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() =>
       expect(h.toast).toHaveBeenCalledWith('1 session uses this VPN profile. Pick another VPN for them first.', 'error'),
     );

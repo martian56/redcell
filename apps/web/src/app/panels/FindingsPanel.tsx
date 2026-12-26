@@ -7,6 +7,7 @@ import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, 
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 function formatBytes(n: number): string {
@@ -177,6 +178,7 @@ export function FindingsPanel() {
   const { data, isLoading } = useFindings(engId);
   const setStatus = useSetFindingStatus();
   const merge = useMergeFindings();
+  const [confirm, confirmDialog] = useConfirm();
   const retest = useRetestFinding();
   const retestAll = useRetestAllFindings();
   const busy = setStatus.isPending || merge.isPending || retest.isPending || retestAll.isPending;
@@ -207,8 +209,29 @@ export function FindingsPanel() {
     setStatus.mutate({ id, status });
   };
 
+  const askMerge = (kept: Finding, duplicates: Finding[]) =>
+    confirm({
+      title: 'Merge findings',
+      body: (
+        <>
+          <p className="m-0">{`Keep ${kept.id} "${kept.title}" at ${kept.location} and dismiss these as duplicates of it?`}</p>
+          <ul className="mb-0 mt-2 max-h-60 list-none overflow-auto p-0">
+            {duplicates.map((d) => (
+              <li key={d.id} className="border-t border-border py-1.5">
+                <span className="text-text">{`${d.id} "${d.title}"`}</span>
+                <span className="block font-mono text-[11px]">{d.location}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ),
+      action: `Merge ${duplicates.length}`,
+      run: () => merge.mutate({ primaryId: kept.id, duplicateIds: duplicates.map((d) => d.id) }),
+    });
+
   return (
     <div className="flex h-full flex-col">
+      {confirmDialog}
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
         <input
           value={q}
@@ -341,7 +364,7 @@ export function FindingsPanel() {
                         disabled={busy}
                         onClick={(e) => {
                           e.stopPropagation();
-                          merge.mutate({ primaryId: f.id, duplicateIds: dupIds });
+                          askMerge(f, data.filter((d) => dupIds.includes(d.id)));
                         }}
                         data-tip="Dismiss the likely duplicates of this finding"
                       >
