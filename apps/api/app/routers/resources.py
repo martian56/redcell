@@ -109,6 +109,7 @@ async def _session_schema(s: AsyncSession, row) -> Session:
     sch.severity_counts = await sessions_repo.severity_counts(s, row.id)
     attached = await session_servers_repo.list_for_session(s, row.id)
     sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
+    sch.run_status = await runs_repo.latest_status(s, row.id)
     live = [r.id for r in await runs_repo.live_for_session(s, row.id) if r.status in _WAITING_STATUSES]
     waits = await steer.awaiting_many(live)
     waiting = row.active_run_id if row.active_run_id in waits else next(iter(waits), None)

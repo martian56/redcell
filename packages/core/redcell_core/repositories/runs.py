@@ -47,6 +47,13 @@ async def live_for_session(s: AsyncSession, sid: str) -> list[Run]:
     return list((await s.scalars(stmt)).all())
 
 
+async def latest_status(s: AsyncSession, sid: str) -> str | None:
+    """The status of the session's live run, or of its newest run when none is live."""
+    rank = case((Run.status == "running", 0), (Run.status == "queued", 1), (Run.status == "paused", 2), else_=3)
+    return await s.scalar(select(Run.status).where(Run.session_id == sid, Run.kind != PLANNING)
+                          .order_by(rank, Run.started_at.desc(), Run.id.desc()).limit(1))
+
+
 async def get(s: AsyncSession, rid: str) -> Run | None:
     return await s.get(Run, rid)
 

@@ -100,6 +100,7 @@ class Session(Camel):
     findings_count: int = 0
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
+    run_status: str | None = None
     waiting_run_id: str | None = None
     waiting_for_operator: OperatorWait | None = None
 
