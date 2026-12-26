@@ -49,8 +49,8 @@ beforeEach(() => {
   useUI.setState({ activeRunId: 'run-1' });
 });
 
-function Chat() {
-  const { messages } = useSessionChat('ses-1', 'run-1');
+function Chat({ run = 'run-1' }: { run?: string }) {
+  const { messages } = useSessionChat('ses-1', run);
   return (
     <div>
       <Reconnecting link="chat:run-1" />
@@ -80,6 +80,34 @@ it('shows that the chat is offline and loads what was missed when it is back', a
   view.unmount();
   render(<Reconnecting link="chat:run-1" />);
   expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('tries again when what was missed could not be loaded', async () => {
+  render(<Chat />);
+  await settle();
+  vi.useFakeTimers();
+  const load = vi.spyOn(h.api.chat, 'sessionHistory').mockRejectedValueOnce(new Error('503'));
+  act(() => h.chatLinks[0]!(false));
+  h.store.chat = [...h.store.chat, message('missed', '2026-12-01T09:01:00Z')];
+  act(() => h.chatLinks[0]!(true));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.queryByText('missed')).toBeNull();
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  vi.useRealTimers();
+  expect(screen.getByText('missed')).toBeInTheDocument();
+  load.mockRestore();
+});
+
+it('loads what an earlier run missed when a new run starts while the chat is offline', async () => {
+  const history = vi.spyOn(h.api.chat, 'history').mockResolvedValue([]);
+  const view = render(<Chat />);
+  await settle();
+  act(() => h.chatLinks[0]!(false));
+  h.store.chat = [...h.store.chat, message('missed', '2026-12-01T09:01:00Z')];
+  view.rerender(<Chat run="run-2" />);
+  await settle();
+  expect(screen.getByText('missed')).toBeInTheDocument();
+  history.mockRestore();
 });
 
 it('puts missed activity in its place, newest first', async () => {

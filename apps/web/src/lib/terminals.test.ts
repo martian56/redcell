@@ -54,7 +54,7 @@ vi.mock('@/lib/query', () => ({
   },
 }));
 
-import { acquireTerminal, disposeTerminal, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
+import { acquireTerminal, disposeTerminal, notYetIn, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
 
 beforeEach(() => {
   disposeTerminal('sh-1');
@@ -261,5 +261,64 @@ describe('after a dropped connection', () => {
     h.link.cb?.('two\n');
     await settle();
     expect(h.written.join('')).toBe('one\ntwo\n');
+  });
+
+  it('tries again when the saved output could not be loaded', async () => {
+    vi.useFakeTimers();
+    h.list.mockRejectedValueOnce(new Error('503'));
+    acquireTerminal('sh-1', 'root@target', 'one\n');
+    h.link.onLink?.(true);
+    h.link.cb?.('three\n');
+    await vi.advanceTimersByTimeAsync(0);
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'one\ntwo\nthree\n' }]);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('does not hold new output back when the request hangs', async () => {
+    vi.useFakeTimers();
+    h.list.mockImplementation(() => new Promise(() => undefined));
+    acquireTerminal('sh-1', 'root@target', 'one\n');
+    h.link.onLink?.(true);
+    h.link.cb?.('two\n');
+    await vi.advanceTimersByTimeAsync(10_000);
+    vi.useRealTimers();
+    expect(h.written.join('')).toBe('one\ntwo\n');
+  });
+
+  it('uses the newest saved output when the connection drops again during a refill', async () => {
+    const answers: ((shells: unknown[]) => void)[] = [];
+    h.list.mockImplementation(() => new Promise((r) => answers.push(r)));
+    acquireTerminal('sh-1', 'root@target', 'one\n');
+    h.link.onLink?.(true);
+    h.link.onLink?.(false);
+    h.link.onLink?.(true);
+    answers[0]!([{ id: 'sh-1', buffer: 'one\n' }]);
+    await settle();
+    answers[1]!([{ id: 'sh-1', buffer: 'one\ntwo\n' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\n');
+  });
+
+  it('keeps older lines on screen that the server no longer has', async () => {
+    const early = 'early\n';
+    const recent = Array.from({ length: 900 }, (_, i) => `line ${i}\n`).join('');
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: `${recent}missed\n` }]);
+    acquireTerminal('sh-1', 'root@target', early + recent);
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe(`${early}${recent}missed\n`);
+  });
+
+  it('finds the repeated part of long output quickly', () => {
+    const n = 65_536;
+    const chunks = `${'a'.repeat(n / 2)}b${'a'.repeat(n / 2 - 1)}`;
+    const started = performance.now();
+    expect(notYetIn('a'.repeat(n), chunks)).toBe(chunks.slice(n / 2));
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(notYetIn('xabab', 'ababc')).toBe('c');
+    expect(notYetIn('abc', 'abc')).toBe('');
+    expect(notYetIn('', 'abc')).toBe('abc');
   });
 });

@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { Agent, AgentGraph, EventMsg, Finding, RunContext } from '@redcell/api-client';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
+import { trackLink } from '@/lib/liveLink';
 import { parseChatCompaction, type ChatCompaction } from '@/lib/compaction';
 import { toast } from '@/components/ui/toast';
 import { isActive } from './agents';
@@ -88,16 +89,14 @@ export function useCompactionNotes(sessionId: string | null, runId: string | nul
     };
     setNotes([]);
     if (!sessionId) return;
-    const load = () =>
-      void api.events
-        .sessionHistory(sessionId, { type: 'compaction', limit: 500 })
-        .then(add)
-        .catch(() => undefined);
-    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), (up) => up && load()) : undefined;
-    load();
+    const load = () => api.events.sessionHistory(sessionId, { type: 'compaction', limit: 500 }).then(add);
+    const link = trackLink(`compactions:${runId}`, load);
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), link.report) : undefined;
+    load().catch(() => undefined);
     return () => {
       active = false;
       unsub?.();
+      link.release();
     };
   }, [api, sessionId, runId]);
   return notes;

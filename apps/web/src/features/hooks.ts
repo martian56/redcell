@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
@@ -791,6 +791,9 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const shownSession = useRef(sessionId);
+  shownSession.current = sessionId;
+  const behind = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -814,14 +817,12 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   useEffect(() => {
     if (!runId) return;
     let active = true;
-    const load = () =>
-      void api.chat
-        .history(runId)
-        .then((h) => {
-          if (active) setMessages((prev) => mergeChat(prev, h));
-        })
-        .catch(() => undefined);
-    const link = trackLink(`chat:${runId}`, load);
+    const recover = async () => {
+      const session = shownSession.current;
+      const h = await (session ? api.chat.sessionHistory(session) : api.chat.history(runId));
+      if (active && shownSession.current === session) setMessages((prev) => mergeChat(prev, h));
+    };
+    const link = trackLink(`chat:${runId}`, recover);
     const unsub = api.chat.subscribe(
       runId,
       (m) => {
@@ -829,11 +830,19 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
       },
       link.report,
     );
-    load();
+    const own = shownSession.current;
+    if (own && behind.current === own) link.catchUp();
+    behind.current = null;
+    api.chat
+      .history(runId)
+      .then((h) => {
+        if (active) setMessages((prev) => mergeChat(prev, h));
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       unsub();
-      link.release();
+      if (link.release()) behind.current = own;
     };
   }, [api, runId]);
 
@@ -855,16 +864,13 @@ export function useRunEvents(runId: string | null, max = 60) {
     setEvents([]);
     if (!runId) return;
     const load = (merge: (live: EventMsg[], older: EventMsg[]) => EventMsg[]) =>
-      void api.events
-        .history(runId, { limit: max })
-        .then((h) => {
-          if (!active) return;
-          setEvents((live) => {
-            const seen = new Set(live.map((e) => e.id));
-            return merge(live, h.filter((e) => !seen.has(e.id))).slice(0, max);
-          });
-        })
-        .catch(() => {});
+      api.events.history(runId, { limit: max }).then((h) => {
+        if (!active) return;
+        setEvents((live) => {
+          const seen = new Set(live.map((e) => e.id));
+          return merge(live, h.filter((e) => !seen.has(e.id))).slice(0, max);
+        });
+      });
     const link = trackLink(`events:${runId}`, () =>
       load((live, missed) => [...live, ...missed].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))),
     );
@@ -876,7 +882,7 @@ export function useRunEvents(runId: string | null, max = 60) {
       },
       link.report,
     );
-    load((live, older) => [...live, ...older]);
+    load((live, older) => [...live, ...older]).catch(() => undefined);
     return () => {
       active = false;
       unsub();
@@ -905,16 +911,14 @@ export function useKnowledgeUses(sessionId: string | null, runId: string | null)
     };
     setUses([]);
     if (!sessionId) return;
-    const load = () =>
-      void api.events
-        .sessionHistory(sessionId, { type: 'knowledge' })
-        .then(add)
-        .catch(() => undefined);
-    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), (up) => up && load()) : undefined;
-    load();
+    const load = () => api.events.sessionHistory(sessionId, { type: 'knowledge' }).then(add);
+    const link = trackLink(`knowledge:${runId}`, load);
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), link.report) : undefined;
+    load().catch(() => undefined);
     return () => {
       active = false;
       unsub?.();
+      link.release();
     };
   }, [api, sessionId, runId]);
 

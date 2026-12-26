@@ -2,8 +2,28 @@ import { create } from 'zustand';
 
 const useLiveLink = create<{ down: Record<string, number> }>(() => ({ down: {} }));
 
-export function trackLink(key: string, onBack: () => void) {
+const MAX_WAIT = 30_000;
+
+export function trackLink(key: string, recover: () => Promise<unknown>) {
   let down = false;
+  let behind = false;
+  let attempt = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    attempt += 1;
+    clearTimeout(timer);
+  };
+  const load = (wait: number) => {
+    const mine = ++attempt;
+    recover().then(
+      () => {
+        if (attempt === mine) behind = false;
+      },
+      () => {
+        if (attempt === mine) timer = setTimeout(() => load(Math.min(wait * 2, MAX_WAIT)), wait);
+      },
+    );
+  };
   const set = (next: boolean) => {
     if (next === down) return;
     down = next;
@@ -11,10 +31,20 @@ export function trackLink(key: string, onBack: () => void) {
   };
   return {
     report: (up: boolean) => {
+      stop();
       set(!up);
-      if (up) onBack();
+      behind = true;
+      if (up) load(1000);
     },
-    release: () => set(false),
+    catchUp: () => {
+      behind = true;
+      load(1000);
+    },
+    release: () => {
+      stop();
+      set(false);
+      return behind;
+    },
   };
 }
 

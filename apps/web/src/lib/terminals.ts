@@ -89,10 +89,29 @@ async function savedOutput(shellId: string): Promise<string> {
   return fresh.find((s) => s.id === shellId)?.buffer ?? '';
 }
 
-function notYetIn(saved: string, chunks: string): string {
-  let overlap = Math.min(saved.length, chunks.length);
-  while (overlap > 0 && !saved.endsWith(chunks.slice(0, overlap))) overlap -= 1;
-  return chunks.slice(overlap);
+const REMEMBERED = 4096;
+const REFILL_LIMIT_MS = 10_000;
+
+export function notYetIn(saved: string, chunks: string): string {
+  const back = new Array<number>(chunks.length).fill(0);
+  for (let i = 1, n = 0; i < chunks.length; i += 1) {
+    while (n > 0 && chunks[i] !== chunks[n]) n = back[n - 1]!;
+    if (chunks[i] === chunks[n]) n += 1;
+    back[i] = n;
+  }
+  let n = 0;
+  for (let i = Math.max(0, saved.length - chunks.length); i < saved.length; i += 1) {
+    while (n > 0 && (n === chunks.length || saved[i] !== chunks[n])) n = back[n - 1]!;
+    if (saved[i] === chunks[n]) n += 1;
+  }
+  return chunks.slice(n);
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timed out')), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 export function acquireTerminal(shellId: string, prompt: string, buffer?: string): TerminalEntry {
@@ -114,31 +133,54 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
   term.loadAddon(fit);
   term.open(el);
 
+  let shown = '';
+  let trimmed = false;
+  const print = (text: string) => {
+    if (!text) return;
+    term.write(text);
+    shown += text;
+    trimmed ||= shown.length > REMEMBERED;
+    shown = shown.slice(-REMEMBERED);
+  };
+
   if (buffer) {
-    term.write(buffer);
+    print(buffer);
   } else if (apiMode === 'mock') {
     term.write(`\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
   }
 
   let disposed = false;
   let held: string[] | null = null;
+  let refills = 0;
   const refill = async () => {
-    const chunks: string[] = held ?? [];
-    held = chunks;
-    const saved = await savedOutput(shellId).catch(() => '');
-    if (disposed || held !== chunks) return;
-    held = null;
-    const live = chunks.join('');
-    if (saved) term.reset();
-    const text = saved + notYetIn(saved, live);
-    if (text) term.write(text);
+    const mine = ++refills;
+    held ??= [];
+    let saved = '';
+    try {
+      saved = await withTimeout(savedOutput(shellId), REFILL_LIMIT_MS);
+    } finally {
+      if (!disposed && mine === refills) {
+        const live = held.join('');
+        held = null;
+        if (saved) {
+          const at = trimmed ? saved.lastIndexOf(shown) : saved.startsWith(shown) ? 0 : -1;
+          if (at < 0) {
+            term.reset();
+            print(saved);
+          } else {
+            print(saved.slice(at + shown.length));
+          }
+        }
+        print(notYetIn(saved, live));
+      }
+    }
   };
-  const link = trackLink(`shell:${shellId}`, () => void refill());
+  const link = trackLink(`shell:${shellId}`, refill);
   const unsub = apiClient.shellIO.subscribe(
     shellId,
     (chunk) => {
       if (held) held.push(chunk);
-      else term.write(chunk);
+      else print(chunk);
     },
     link.report,
   );
