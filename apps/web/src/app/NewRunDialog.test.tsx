@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
   ] as AvailableModel[];
   return {
     models,
+    loaded: models as AvailableModel[] | undefined,
     ready: [{ id: 'meta', label: 'Meta' }, { id: 'openai', label: 'OpenAI' }, { id: 'openrouter', label: 'OpenRouter' }],
     session: { data: undefined as Partial<Session> | undefined, isPending: false },
     runs: { data: [] as Run[], isPending: false },
@@ -19,7 +20,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/features/hooks', () => ({
-  useAvailableModels: () => ({ data: h.models }),
+  useAvailableModels: () => ({ data: h.loaded }),
   useReadyProviders: () => h.ready,
   useCreateRun: () => h.create,
   useSettings: () => h.settings,
@@ -64,6 +65,18 @@ describe('NewRunDialog model', () => {
     await vi.waitFor(() =>
       expect(h.create.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ provider: 'openrouter', model: 'vendor/text-model' })),
     );
+  });
+
+  it('shows the real price once the list loads for a model that was typed before', () => {
+    h.loaded = undefined;
+    const { rerender } = render(dialog());
+    fireEvent.click(screen.getByText('select model'));
+    fireEvent.change(screen.getByPlaceholderText('Search models…'), { target: { value: 'deepseek/deepseek-v4.1-flash-1214:tee' } });
+    const offers = screen.getAllByRole('button', { name: /^Use / });
+    fireEvent.click(offers.find((o) => o.textContent?.includes('OpenRouter'))!);
+    h.loaded = h.models;
+    rerender(dialog());
+    expect(screen.getByText('$0.10 in, $0.50 out, 128K context')).toBeInTheDocument();
   });
 
   it('opens on a session model that is not in the catalog', () => {

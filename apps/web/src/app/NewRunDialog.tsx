@@ -64,7 +64,7 @@ export function NewRunDialog({
   };
 
   const noModels = models?.length === 0 && ready?.length === 0;
-  const listed = models?.some((m) => m.provider === selected?.provider && m.model === selected.model);
+  const listed = models?.find((m) => m.provider === selected?.provider && m.model === selected.model);
 
   const submit = async () => {
     if (!sessionId || !name.trim() || !selected) return;
@@ -129,7 +129,7 @@ export function NewRunDialog({
               trigger={<SelectTrigger>{selected ? selected.model : 'select model'}</SelectTrigger>}
             />
           )}
-          {selected && !noModels ? <ModelMeta facts={listed ? selected : null} /> : null}
+          {selected && !noModels ? <ModelMeta facts={listed ?? null} /> : null}
         </Field>
         <Field label="Instruction" hint="Optional. Scope focus, exclusions, objectives.">
           <textarea

@@ -6,7 +6,7 @@ const MAX_LENGTH = 200;
 
 export function customModelId(text: string): string | null {
   const id = text.trim();
-  return id && id.length <= MAX_LENGTH && !/[\s\p{C}]/u.test(id) ? id : null;
+  return id && [...id].length <= MAX_LENGTH && !/[\s\p{C}]/u.test(id) ? id : null;
 }
 
 export function customModel(provider: ProviderRef, model: string): AvailableModel {

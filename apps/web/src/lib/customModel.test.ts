@@ -9,6 +9,8 @@ describe('customModelId', () => {
   it('trims the text and refuses what cannot be an id', () => {
     expect(customModelId('  vendor/text-model:free ')).toBe('vendor/text-model:free');
     expect(customModelId('x'.repeat(200))).toHaveLength(200);
+    expect(customModelId('\u{20BB7}'.repeat(200))).not.toBeNull();
+    expect(customModelId('\u{20BB7}'.repeat(201))).toBeNull();
     for (const bad of ['', '   ', 'text model', 'text\u0000model', 'text\u200bmodel', 'x'.repeat(201)]) {
       expect(customModelId(bad)).toBeNull();
     }
