@@ -1198,19 +1198,6 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(db.listeners.filter((l) => l.sessionId === sessionId));
       },
-      async start(sessionId, input) {
-        await delay(160);
-        const listener = {
-          id: nid('ls'),
-          sessionId,
-          kind: input.kind,
-          bind: input.bind,
-          status: 'listening' as const,
-          sessions: 0,
-        };
-        db.listeners.push(listener);
-        return structuredClone(listener);
-      },
     },
 
     proxy: {

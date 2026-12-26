@@ -153,11 +153,6 @@ export interface OpenShellInput {
   label?: string;
 }
 
-export interface StartListenerInput {
-  kind: Listener['kind'];
-  bind: string;
-}
-
 export interface CreateServerInput {
   name: string;
   host: string;
@@ -249,7 +244,6 @@ export interface ApiClient {
   };
   listeners: {
     list(sessionId: string, params?: ListQuery): Promise<Listener[]>;
-    start(sessionId: string, input: StartListenerInput): Promise<Listener>;
   };
   proxy: {
     history(sessionId: string, params?: ListQuery): Promise<ProxyEntry[]>;
