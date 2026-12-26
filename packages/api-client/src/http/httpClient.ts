@@ -41,7 +41,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
 
   const subscribe = (channel: string, id: string, cb: (msg: unknown) => void): Unsubscribe =>
     subscribeRaw(channel, id, (frame) => {
-      let msg: unknown = frame;
+      let msg: unknown;
       try {
         msg = JSON.parse(frame);
       } catch {
