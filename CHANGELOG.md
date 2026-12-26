@@ -160,7 +160,7 @@ GitHub releases.
 
 - Auto-sync OpenRouter models and deploy the pgvector fix (#317)
 
-## [0.13.0] - 2026-11-28
+## [0.13.0] - 2026-11-29
 
 - Noise governor for request pacing (#257)
 - Coverage tracking for tested vs untested assets (#258)

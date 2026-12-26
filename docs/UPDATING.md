@@ -15,7 +15,7 @@ The Updates page shows the running version and, when available, the latest relea
 - The installed and latest versions, when GitHub was last checked, and a Check now button.
 - Release notes for every release newer than the installed one, with earlier releases collapsed and paged.
 - Pre-update checks: runs in progress, free disk space, and whether the target release adds database migrations (from GitHub's compare API; it says so when this can't be known).
-- The update itself with live steps: download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts.
+- The update itself with live steps: download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts. If the API cannot find a named data volume, the steps are written inside the updater container instead and the page shows no progress. In that case, check the update on the server itself.
 - Update history, stored in the `system_updates` table: when, from and to which version, who started it, the result and the error.
 - The Kali image in use next to the version this release expects (`docker/kali/VERSION`, shipped in the api image).
 
@@ -94,7 +94,7 @@ curl -s https://your-domain/api/v1/system/version
 
 ## Troubleshooting
 
-**No Update badge.** Either you are already up to date, the build is `dev`, or `REDCELL_COMPOSE_DIR` is unset. Set it and redeploy to enable in-app updates.
+**No Update badge.** Either you are already up to date or the build is `dev`. The badge only depends on a newer release existing. `REDCELL_COMPOSE_DIR` does not affect the badge; it decides whether the in-app updater can run once you open the Updates page.
 
 **"In-app update is not available on this deployment."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
 
