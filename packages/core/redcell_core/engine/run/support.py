@@ -91,7 +91,7 @@ class SourceError(RuntimeError):
     pass
 
 
-_BARE_URL_RE = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?/\S+$", re.I)
+_BARE_URL_RE = re.compile(r"^[a-z0-9-]+\.[a-z0-9.-]+(?::\d+)?/\S+$", re.I)
 _FOLDER_RE = re.compile(r"^(?:/|[a-z]:[\\/])[^:\n]*$", re.I)
 _URL_LOGIN_RE = re.compile(r"(?<=://)[^/@\s]+@")
 
