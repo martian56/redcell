@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 __all__ = ["db", "current_user", "ListParams", "list_params"]
 
 
-async def db() -> AsyncIterator[AsyncSession]:
+async def _transaction() -> AsyncIterator[AsyncSession]:
     async with SessionLocal() as session:
         try:
             yield session
@@ -19,6 +19,10 @@ async def db() -> AsyncIterator[AsyncSession]:
         except Exception:
             await session.rollback()
             raise
+
+
+async def db(session: AsyncSession = Depends(_transaction, scope="function")) -> AsyncSession:
+    return session
 
 
 @dataclass
