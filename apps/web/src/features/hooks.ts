@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
+import { STOP_RUN_KEY, useStoppingRuns } from './stoppingRuns';
 
 export function useSessions() {
   const api = useApi();
@@ -354,8 +355,6 @@ export function useCreateRun() {
   });
 }
 
-const STOP_RUN_KEY = ['stop-run'];
-
 export function useRunControls() {
   const api = useApi();
   const qc = useQueryClient();
@@ -377,10 +376,7 @@ export function useRunControls() {
     },
     onError: failed('stop'),
   });
-  const stopping = useMutationState({
-    filters: { mutationKey: STOP_RUN_KEY, status: 'pending' },
-    select: (m) => m.state.variables as string,
-  });
+  const stopping = useStoppingRuns();
   return { pause, resume, stop, stopping };
 }
 

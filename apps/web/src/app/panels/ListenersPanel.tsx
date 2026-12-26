@@ -1,10 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
-import { useListeners } from '@/features/hooks';
-import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
+import { useListeners } from '@/features/hooks';
+import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
