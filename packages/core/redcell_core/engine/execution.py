@@ -9,6 +9,7 @@ Backends stream output line by line through an async callback."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import tempfile
 import uuid
@@ -515,9 +516,14 @@ class RemoteDockerBackend(ExecutionBackend):
                 remote.stdin.write(chunk)
                 await remote.stdin.drain()
             remote.stdin.write_eof()
-        finally:
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                local.kill()
+            remote.close()
             await local.wait()
-            await remote.wait()
+            raise
+        await local.wait()
+        await remote.wait()
 
     async def ensure(self, on_status: OnOutput | None = None) -> None:
         await self.connection()
