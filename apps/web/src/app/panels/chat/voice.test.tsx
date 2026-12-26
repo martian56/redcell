@@ -15,6 +15,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
 
+import { useToasts } from '@/components/ui/toast';
 import { MicButton, VoiceBar, canRecord, clock, useVoiceMessage } from './voice';
 
 class FakeRecorder {
@@ -40,8 +41,16 @@ class FakeRecorder {
 const track = { stop: vi.fn() };
 const getUserMedia = vi.fn(async () => ({ getTracks: () => [track] }) as unknown as MediaStream);
 
-function Harness({ available = true, onSend }: { available?: boolean; onSend: (t: string, a: ChatAttachment) => void }) {
-  const voice = useVoiceMessage({ sessionId: 'ses-1', runId: 'run-1', onSend });
+function Harness({
+  available = true,
+  sessionId = 'ses-1',
+  onSend,
+}: {
+  available?: boolean;
+  sessionId?: string;
+  onSend: (t: string, a: ChatAttachment) => void;
+}) {
+  const voice = useVoiceMessage({ sessionId, runId: 'run-1', onSend });
   return (
     <div>
       <VoiceBar voice={voice} />
@@ -58,6 +67,7 @@ beforeEach(() => {
   h.api.files.attach.mockClear();
   h.api.chat.transcribe.mockClear();
   getUserMedia.mockClear();
+  track.stop.mockClear();
 });
 
 afterEach(() => {
@@ -158,5 +168,96 @@ describe('voice messages', () => {
     });
     fireEvent.pointerUp(screen.getByRole('button', { name: 'Stop and send the voice message' }));
     await waitFor(() => expect(onSend).toHaveBeenCalled());
+  });
+});
+
+describe('while the browser asks for the microphone', () => {
+  function ask() {
+    const answers: { allow: () => void; deny: () => void; stop: ReturnType<typeof vi.fn> }[] = [];
+    getUserMedia.mockImplementation(
+      () =>
+        new Promise<MediaStream>((resolve, reject) => {
+          const stop = vi.fn();
+          answers.push({
+            allow: () => resolve({ getTracks: () => [{ stop }] } as unknown as MediaStream),
+            deny: () => reject(new Error('denied')),
+            stop,
+          });
+        }),
+    );
+    return answers;
+  }
+  const answer = (fn: () => void) => act(async () => fn());
+  const mic = () => screen.getByRole('button', { name: 'Record a voice message' });
+
+  afterEach(() => {
+    getUserMedia.mockImplementation(async () => ({ getTracks: () => [track] }) as unknown as MediaStream);
+    useToasts.setState({ toasts: [] });
+  });
+
+  it('does not record after the chat was closed', async () => {
+    const answers = ask();
+    const view = render(<Harness onSend={vi.fn()} />);
+    fireEvent.click(mic());
+    view.unmount();
+    await answer(answers[0]!.allow);
+    expect(FakeRecorder.instances).toHaveLength(0);
+    expect(answers[0]!.stop).toHaveBeenCalled();
+  });
+
+  it('does not record after switching to another session', async () => {
+    const answers = ask();
+    const view = render(<Harness onSend={vi.fn()} />);
+    fireEvent.click(mic());
+    view.rerender(<Harness sessionId="ses-2" onSend={vi.fn()} />);
+    await answer(answers[0]!.allow);
+    expect(FakeRecorder.instances).toHaveLength(0);
+    expect(answers[0]!.stop).toHaveBeenCalled();
+    expect(screen.queryByText('Recording')).toBeNull();
+  });
+
+  it('does not record when a held button was released before the answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answers = ask();
+    render(<Harness onSend={vi.fn()} />);
+    fireEvent.pointerDown(mic());
+    act(() => {
+      vi.advanceTimersByTime(900);
+    });
+    fireEvent.pointerUp(mic());
+    fireEvent.click(mic());
+    await answer(answers[0]!.allow);
+    expect(FakeRecorder.instances).toHaveLength(0);
+    expect(answers[0]!.stop).toHaveBeenCalled();
+  });
+
+  it('still records after a short press', async () => {
+    const answers = ask();
+    render(<Harness onSend={vi.fn()} />);
+    fireEvent.pointerDown(mic());
+    fireEvent.pointerUp(mic());
+    fireEvent.click(mic());
+    await answer(answers[0]!.allow);
+    expect(screen.getByText('Recording')).toBeInTheDocument();
+  });
+
+  it('keeps one microphone open when the button is pressed twice', async () => {
+    const answers = ask();
+    render(<Harness onSend={vi.fn()} />);
+    fireEvent.click(mic());
+    fireEvent.click(mic());
+    await answer(() => answers.forEach((a) => a.allow()));
+    expect(FakeRecorder.instances).toHaveLength(1);
+    expect(answers[0]!.stop).toHaveBeenCalled();
+    expect(answers[1]!.stop).not.toHaveBeenCalled();
+  });
+
+  it('says nothing about a refusal once the chat is closed', async () => {
+    const answers = ask();
+    const view = render(<Harness onSend={vi.fn()} />);
+    fireEvent.click(mic());
+    view.unmount();
+    await answer(answers[0]!.deny);
+    expect(useToasts.getState().toasts).toHaveLength(0);
   });
 });
