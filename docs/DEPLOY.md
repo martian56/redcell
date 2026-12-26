@@ -191,7 +191,9 @@ Browsers treat `http://localhost` as a secure context, so a local `docker compos
 
 ## First login
 
-The first run generates an admin password. Read it with:
+If you set `REDCELL_ADMIN_USERNAME` or `REDCELL_ADMIN_PASSWORD` in `.env` before the first deploy, sign in with those. They are used when the account is first created, so changing the password there later does not change the login.
+
+Otherwise the first run generates an admin password. Read it with:
 
 ```bash
 docker compose logs init-secrets

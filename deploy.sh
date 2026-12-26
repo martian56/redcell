@@ -154,6 +154,13 @@ docker compose pull
 say "Starting the stack..."
 docker compose up -d
 
+api_id=$(docker compose ps -a -q api 2>/dev/null || true)
+app_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$api_id" 2>/dev/null || true)
+app_value() { printf '%s\n' "$app_env" | sed -n "s/^$1=//p"; }
+username=$(app_value REDCELL_ADMIN_USERNAME)
+username="${username:-admin}"
+own_password=$(app_value REDCELL_ADMIN_PASSWORD | tr -d '[:space:]')
+
 password=$(docker compose logs --no-log-prefix init-secrets 2>/dev/null \
   | awk '/generated an admin password/ {getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}' || true)
 
@@ -161,8 +168,11 @@ say ""
 say "=================================================="
 say " REDCELL is starting at: ${url}"
 say ""
-if [ -n "$password" ]; then
-  say " Username: admin"
+say " Username: ${username}"
+if [ -n "$own_password" ]; then
+  say " Password: using the password from REDCELL_ADMIN_PASSWORD"
+  say " It is set when the account is first created. If you have changed it since, use your own."
+elif [ -n "$password" ]; then
   say " Password: ${password}"
   say " Log in and change the password in Settings."
 else
