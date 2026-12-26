@@ -121,6 +121,7 @@ class _State(TypedDict, total=False):
     done: bool
     pending: dict[str, Any] | None
     operator_playbooks: list[str]
+    settings: str
 
 
 class LiveRunner(
@@ -212,6 +213,7 @@ class LiveRunner(
         self._target_cleaned = False
         self._learn_due = False
         self._embed_failures = 0
+        self._settings_changed = False
 
     def _untrusted_directive(self) -> str:
         return (
@@ -634,13 +636,16 @@ class LiveRunner(
         messages.append({"role": "user", "content": "Begin the engagement."})
         if restored:
             messages += [*restored, {"role": "user", "content": "Carry on from where these notes leave off."}]
-        init: _State = {"messages": messages, "steps": 0, "done": False}
+        settings_now = self._settings_text()
+        init: _State = {"messages": messages, "steps": 0, "done": False, "settings": settings_now}
         if not saver:
             await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4})
             return
 
         if snap is not None and snap.values:
             self._nonce = context_window.marker_nonce(snap.values.get("messages") or []) or self._nonce
+            if snap.values.get("settings") != settings_now:
+                self._settings_changed = True
         if snap is None or not snap.values:
             # Never started: run from the top.
             await app.ainvoke(init, config=config)
@@ -678,7 +683,7 @@ class LiveRunner(
         async def save(shorter: list[dict[str, Any]]) -> bool:
             if (await app.aget_state(config)).config != snap.config:
                 return False
-            await app.aupdate_state(config, {"messages": shorter}, as_node=node)
+            await app.aupdate_state(config, {"messages": shorter, "settings": ""}, as_node=node)
             return True
 
         return await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None, save) is not None
@@ -704,6 +709,23 @@ class LiveRunner(
             messages.append({"role": "system", "content": objective})
         return messages
 
+    def _settings_text(self) -> str:
+        """The settings the operator can edit between runs, as the orchestrator is told about them."""
+        lines = [
+            f"Scope: {', '.join(self.scope) or 'unspecified'}",
+            f"Targets: {', '.join(self.targets) or 'unspecified'}",
+            f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
+            f"Engagement brief: {self.brief or 'none'}",
+            f"Engagement mode: {self._engagement_mode}",
+        ]
+        if self.source:
+            lines.append(f"Source: {self.source}")
+        lines.append(self._vpn_note() or "VPN: none")
+        constraints = self._engagement_constraints("orchestrator")
+        if constraints:
+            lines.append(constraints)
+        return "\n".join(lines)
+
     async def _plan(self, state: _State) -> _State:
         await self._gate()
         if await self._stopped():
@@ -719,6 +741,12 @@ class LiveRunner(
         directives = await steer.drain_steer(self.run_id)
         self._wake_event().clear()
         messages_in = state["messages"]
+        settings_now = state.get("settings", "")
+        if self._settings_changed:
+            settings_now, self._settings_changed = self._settings_text(), False
+            messages_in = messages_in + [{"role": "user", "content": (
+                "[REDCELL] The session settings now, as the run continues. They replace the scope, targets, rules, "
+                "brief, engagement mode and VPN details given earlier in this conversation.\n" + settings_now)}]
         reopened = self._objective_reopened_note()
         if reopened:
             messages_in = messages_in + [{"role": "user", "content": reopened}]
@@ -766,7 +794,7 @@ class LiveRunner(
         msg, messages_in = await self._complete_in_context(messages_in, tools, after=[plan_msg])
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
-                "operator_playbooks": attached_pending}
+                "operator_playbooks": attached_pending, "settings": settings_now}
 
     async def _act(self, state: _State) -> _State:
         msg = state.get("pending")
