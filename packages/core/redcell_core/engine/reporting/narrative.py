@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .remediation import remediation_for
 from .text import humanize
 
 _SYSTEM = (
@@ -31,7 +32,8 @@ _SYSTEM = (
     '  "findings": {"<finding_id>": {"impact": "business/technical impact in 1-3 sentences", '
     '"remediation": "concrete remediation steps in 1-4 sentences"}}\n'
     "}\n"
-    "Provide a findings entry for every finding id given. Keep each field tight."
+    "Provide a findings entry for every finding id given. Keep each field tight. Never say that the targets were "
+    "cleaned up or that access was removed: left_on_target lists what is still there, and a separate section shows it."
 )
 
 
@@ -77,16 +79,24 @@ _FALLBACK_METHOD = {
 }
 
 
+def _count_sentence(findings) -> str:
+    n = len(findings)
+    if not n:
+        return "The engagement recorded no findings."
+    counts = [(sum(1 for f in findings if f.severity == sev), sev) for sev in ("critical", "high")]
+    worst = [f"{c} {sev} severity {'issue' if c == 1 else 'issues'}" for c, sev in counts if c]
+    total = f"The engagement identified {n} {'finding' if n == 1 else 'findings'}"
+    if not worst:
+        return f"{total}, none of them critical or high severity."
+    return f"{total}, including {' and '.join(worst)}. Fix the critical and high severity issues first."
+
+
 def _fallback(session, findings) -> dict:
     """Deterministic prose when no LLM key is configured."""
-    n = len(findings)
-    crit = sum(1 for f in findings if f.severity == "critical")
-    high = sum(1 for f in findings if f.severity == "high")
     return {
         "executive_summary": humanize(
             f"This report covers the security assessment of {session.name} for {session.client}. "
-            f"The engagement identified {n} findings, including {crit} critical and {high} high severity "
-            f"issues. Remediation of the high and critical items should be prioritized."),
+            f"{_count_sentence(findings)}"),
         "overview": humanize(
             "The team enumerated the in-scope targets, mapped the attack surface, and validated "
             "exploitable conditions. Findings below are recorded with evidence and remediation guidance."),
@@ -96,12 +106,12 @@ def _fallback(session, findings) -> dict:
         "recommendations": [humanize("Prioritize remediation of critical and high severity findings."),
                             humanize("Re-test after fixes to confirm closure.")],
         "findings": {f.id: {"impact": humanize(f"See finding: {f.title}."),
-                            "remediation": humanize(f.remediation or "Apply standard remediation for this issue class.")}
+                            "remediation": humanize(remediation_for(f))}
                      for f in findings},
     }
 
 
-async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60) -> dict:
+async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60, left_on_target=None) -> dict:
     if llm is None:
         return _fallback(session, findings)
     subset = findings[:max_findings]
@@ -114,6 +124,7 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         "findings": [_finding_brief(f) for f in subset],
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts[:40]],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot[:40]],
+        "left_on_target": [{"type": a.kind, "where": a.location, "why": a.note} for a in (left_on_target or [])[:20]],
     }
     messages = [
         {"role": "system", "content": _SYSTEM},
@@ -143,8 +154,7 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
     # Guarantee every finding has an entry.
     data.setdefault("findings", {})
     for f in findings:
-        data["findings"].setdefault(f.id, {
-            "impact": humanize(f"Impact relates to: {f.title}."),
-            "remediation": humanize(f.remediation or "Apply standard remediation for this issue class."),
-        })
+        entry = data["findings"].setdefault(f.id, {"impact": humanize(f"Impact relates to: {f.title}.")})
+        if isinstance(entry, dict) and not entry.get("remediation"):
+            entry["remediation"] = humanize(remediation_for(f))
     return data
