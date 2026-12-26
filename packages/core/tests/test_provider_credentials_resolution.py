@@ -36,6 +36,28 @@ from redcell_core.schemas import LlmSettings
             ("", "http://cred-custom:8080/v1"),
         ),
         (
+            "custom",
+            ("", "http://same-custom:8080/v1"),
+            LlmSettings(
+                provider="custom",
+                model="local",
+                api_key="sk-legacy-custom",
+                api_base="http://same-custom:8080/v1",
+            ),
+            ("sk-legacy-custom", "http://same-custom:8080/v1"),
+        ),
+        (
+            "custom",
+            ("", "http://new-custom:8080/v1"),
+            LlmSettings(
+                provider="custom",
+                model="local",
+                api_key="sk-legacy-custom",
+                api_base="http://old-custom:8080/v1",
+            ),
+            ("", "http://new-custom:8080/v1"),
+        ),
+        (
             "openai",
             ("sk-stored", None),
             LlmSettings(provider="openai", model="gpt-5", api_key="sk-settings", api_base="https://proxy.test/v1"),
@@ -57,6 +79,18 @@ from redcell_core.schemas import LlmSettings
 )
 def test_resolve_provider_credentials(provider, stored, base, expected):
     assert resolve_provider_credentials(provider, stored[0], stored[1], base) == expected
+
+
+def test_resolve_provider_credentials_inherits_same_provider_proxy_when_opted_in():
+    base = LlmSettings(provider="openai", model="gpt-5", api_key="sk-settings", api_base="https://proxy.test/v1")
+    assert (
+        resolve_provider_credentials("openai", "sk-stored", None, base, inherit_same_provider_base=True)
+        == ("sk-stored", "https://proxy.test/v1")
+    )
+    assert (
+        resolve_provider_credentials("anthropic", "sk-anth", None, base, inherit_same_provider_base=True)
+        == ("sk-anth", None)
+    )
 
 
 @pytest.mark.asyncio

@@ -45,12 +45,18 @@ def resolve_provider_credentials(
     stored_key: str,
     stored_base: str | None,
     base: LlmSettings,
+    *,
+    inherit_same_provider_base: bool = False,
 ) -> tuple[str, str | None]:
+    same_provider = provider == base.provider
     if stored_key:
-        return stored_key, stored_base or None
+        fallback_base = base.api_base if (inherit_same_provider_base and same_provider) else None
+        return stored_key, stored_base or fallback_base or None
     if provider in KEYLESS_PROVIDERS and stored_base:
+        if same_provider and base.api_key and base.api_base and stored_base == base.api_base:
+            return base.api_key, stored_base
         return "", stored_base
-    if provider == base.provider:
+    if same_provider:
         return base.api_key, base.api_base or None
     return "", stored_base or None
 

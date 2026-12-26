@@ -20,7 +20,7 @@ from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..schemas import LlmSettings
 from . import context_window, media
-from .llm import LlmClient, resolve_provider_credentials
+from .llm import KEYLESS_PROVIDERS, LlmClient, resolve_provider_credentials
 
 _SYSTEM = (
     "You are the REDCELL run assistant for an AUTHORIZED red-team engagement (the operator owns or "
@@ -178,9 +178,11 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
         provider = run.provider or base.provider
         model = run.model or base.model
         stored_key, stored_base = await creds_repo.get_secret(s, provider)
-        api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
+        api_key, api_base = resolve_provider_credentials(
+            provider, stored_key, stored_base, base, inherit_same_provider_base=True,
+        )
 
-    if not api_key:
+    if not api_key and provider not in KEYLESS_PROVIDERS:
         return {"kind": "reply",
                 "text": f"No API key is set for {provider}. Add one in Settings and I can analyze and continue this run."}
 

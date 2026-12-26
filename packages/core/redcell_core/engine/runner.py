@@ -467,7 +467,9 @@ class LiveRunner(
             provider = run.provider or base.provider
             model = run.model or base.model
             stored_key, stored_base = await creds_repo.get_secret(s, provider)
-            api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
+            api_key, api_base = resolve_provider_credentials(
+                provider, stored_key, stored_base, base, inherit_same_provider_base=True,
+            )
             llm_cfg = LlmSettings(
                 provider=provider, model=model,
                 api_key=api_key,

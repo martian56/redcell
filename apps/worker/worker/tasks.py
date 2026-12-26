@@ -106,7 +106,7 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
 
 
 async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
-    from redcell_core.engine.llm import LlmClient, resolve_provider_credentials
+    from redcell_core.engine.llm import KEYLESS_PROVIDERS, LlmClient, resolve_provider_credentials
     from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import provider_credentials as creds_repo
     from redcell_core.repositories import sessions as sessions_repo
@@ -127,9 +127,11 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
         provider = session.provider or base.provider
         model = session.model or base.model
         stored_key, stored_base = await creds_repo.get_secret(s, provider)
-        api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
+        api_key, api_base = resolve_provider_credentials(
+            provider, stored_key, stored_base, base, inherit_same_provider_base=True,
+        )
 
-    if not api_key:
+    if not api_key and provider not in KEYLESS_PROVIDERS:
         _log.warning("retest: no API key for provider %s", provider)
         problem = f"No API key configured for {provider}"
         return await _save_retest(finding_id, "inconclusive", problem, f"Retest skipped: {finding.title}",
