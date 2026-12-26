@@ -148,6 +148,7 @@ Or by hand:
 ```bash
 docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
 cp .env.example .env
+sed 's/^VITE_API_MODE=.*/VITE_API_MODE=http/' apps/web/.env.example > apps/web/.env
 uv sync --group live
 uv run rc db upgrade
 uv run rc seed
@@ -156,7 +157,7 @@ cd apps/worker && uv run arq worker.settings.WorkerSettings
 cd apps/web    && bun install && bun run dev
 ```
 
-Set `VITE_API_MODE=http` in `apps/web/.env` (see `apps/web/.env.example`) so the web app talks to the API. Do not run these next to the full dev stack: both use ports 8080 and 5183.
+`VITE_API_MODE=http` in `apps/web/.env` makes the web app talk to the API. Without it the web app shows demo data and accepts any login. `dev.sh` writes that file when it is missing and leaves an existing one alone. Do not run these next to the full dev stack: both use ports 8080 and 5183.
 
 ### Practice targets
 
