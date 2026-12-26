@@ -75,6 +75,11 @@ async def lock(s: AsyncSession, fid: str) -> Finding | None:
     return await s.scalar(stmt)
 
 
+async def lock_session(s: AsyncSession, session_id: str) -> None:
+    """Hold off other recordings of findings in this session until the transaction ends."""
+    await s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"findings:{session_id}"))))
+
+
 async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
     if not run_ids:
         return {}
