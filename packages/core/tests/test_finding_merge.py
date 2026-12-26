@@ -286,11 +286,9 @@ async def test_dismissed_exact_restatement_is_still_refused(runner):
 @pytest.mark.asyncio
 async def test_merge_does_not_take_another_findings_traffic(runner):
     from redcell_core.repositories import proxy_entries as proxy_repo
+    await runner._capture_traffic("browser_open", {"url": f"{HOST}/search?q='"}, {"title": "sql error", "status": 500})
     async with session_scope() as s:
-        row = await proxy_repo.create_full(s, runner.session_id, {
-            "method": "GET", "url": f"{HOST}/search?q='", "status": 500, "length": "1",
-            "request_body": None, "response_body": "sql error", "content_type": None, "response_status": 500})
-        entry_id = row.id
+        [entry_id] = [e.id for e in await proxy_repo.list_for_session(s, runner.session_id)]
     a = await runner._record_finding({"title": "SQL injection", "severity": "high",
                                       "location": f"{HOST}/search", "cwe": "CWE-89"})
     async with session_scope() as s:
