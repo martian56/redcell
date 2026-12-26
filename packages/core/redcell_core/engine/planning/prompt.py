@@ -31,6 +31,8 @@ SYSTEM = (
     "spans several. The operator can change it.\n"
     "- Use a VPN profile when the target is only reachable through one (TryHackMe, Hack The Box and similar labs "
     "use private 10.x addresses). A session uses either an egress proxy or a VPN, never both.\n"
+    "- Leave provider and model out of propose_settings unless the operator asks for a different model. The run "
+    "uses the default model on its own.\n"
     "- The brief is a few sentences of objectives, constraints and specifics for the agents that run the "
     "engagement. Rules of engagement hold the testing window, exclusions and limits.\n"
     "- When the operator wants one specific result rather than a broad assessment (capture a flag, prove one "
@@ -79,8 +81,9 @@ PROPOSE = {
                         "server_id": {"type": "string"},
                         "role": {"type": "string", "enum": ["pivot", "mobile"]}}},
                     "description": "Extra servers: a pivot host or a mobile device host."},
-                "provider": {"type": "string", "description": "Model provider id."},
-                "model": {"type": "string", "description": "Model for the run, or empty for the default."},
+                "provider": {"type": "string", "description": "Model provider id. Only when the operator asked to change it."},
+                "model": {"type": "string", "description": ("Model for the run, or empty for the default. Only when "
+                                                             "the operator asked to change it.")},
                 "noise_profile": {"type": "string", "enum": ["quiet", "balanced", "aggressive"]},
                 "interception_mode": {"type": "string", "enum": ["autonomous", "supervised", "rules"]},
                 "roe": {"type": "string", "description": "Rules of engagement."},
@@ -187,8 +190,8 @@ def context(snap: dict[str, Any], catalog: Catalog, named: Named, budget: Budget
         *([f"- {pid}: {label}" for pid, label in catalog.proxies.items()] or ["- none saved"]),
         "VPN profiles (id: name, type):",
         *([f"- {vid}: {v['name']}, {v['kind']}" for vid, v in catalog.vpns.items()] or ["- none saved"]),
-        "Models with an API key (provider/model):",
-        *([f"- {p}/{m}" for p, m in catalog.models[:40]] or ["- none; the operator must add a key in Settings"]),
+        "Models that are set up (provider/model), for when the operator asks to change it:",
+        *([f"- {p}/{m}" for p, m in catalog.set_up_models()[:40]] or ["- none; the operator must add a key in Settings"]),
         "",
         "Hosts the operator named, the only ones you may footprint: "
         + (", ".join(sorted(named.hosts | named.networks)) or "none yet"),
