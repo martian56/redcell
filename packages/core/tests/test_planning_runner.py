@@ -1,6 +1,7 @@
 """The planning chat: the planner footprints only what the operator named, fills the draft, and can
 never start a run, whatever the target's content tells it."""
 
+import asyncio
 import json
 
 from redcell_core.config import settings
@@ -10,6 +11,8 @@ from redcell_core.engine.planning import runner as planning_runner
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.planning.runner import PlanningRunner, run_planning_turn
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import provider_credentials as creds_repo
+from redcell_core.repositories import providers as providers_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.schemas import LlmSettings
@@ -190,6 +193,64 @@ async def test_wrong_typed_values_go_back_to_the_planner(monkeypatch):
     assert results[1]["errors"] == ["server_id must be text."]
     assert "propose_settings failed" in results[2]["error"]
     assert chat[-1].text == "Let me fix that."
+
+
+async def _ollama(s, api_base):
+    await providers_repo.upsert_many(s, [{"id": "ollama", "label": "Ollama (local)", "models": ["qwen3"],
+                                          "needs_key": False}])
+    await creds_repo.set_key(s, "ollama", "", api_base)
+
+
+async def test_a_local_model_nothing_serves_is_refused(monkeypatch):
+    sid, rid = await _draft()
+    async with session_scope() as s:
+        await _ollama(s, "http://127.0.0.1:9")
+    try:
+        await _turn(rid, [_call("propose_settings", name="Acme", provider="ollama", model="qwen3"),
+                          _say("I kept the default model.")], monkeypatch)
+        session, run, chat, _ = await _state(sid, rid)
+    finally:
+        async with session_scope() as s:
+            await creds_repo.delete(s, "ollama")
+    result = json.loads([m["content"] for m in run.planner["messages"] if m.get("role") == "tool"][0])
+    assert "nothing answers at the ollama endpoint http://127.0.0.1:9" in result["errors"][0]
+    assert session.name == "Draft" and not session.provider and not session.model
+    assert not [m for m in chat if m.card]
+
+
+async def test_a_local_model_that_answers_can_be_picked(monkeypatch):
+    server = await asyncio.start_server(_answer, "127.0.0.1", 0)
+    url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    sid, rid = await _draft("Use my local qwen3 for this.")
+    async with session_scope() as s:
+        await _ollama(s, url)
+    try:
+        await _turn(rid, [_call("propose_settings", provider="ollama", model="qwen3"), _say("Done.")], monkeypatch)
+        session, _, _, _ = await _state(sid, rid)
+    finally:
+        server.close()
+        async with session_scope() as s:
+            await creds_repo.delete(s, "ollama")
+    assert (session.provider, session.model) == ("ollama", "qwen3")
+
+
+async def _answer(reader, writer):
+    await reader.readuntil(b"\r\n\r\n")
+    writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    await writer.drain()
+    writer.close()
+
+
+async def test_the_start_card_names_the_model(monkeypatch):
+    monkeypatch.setattr(draft, "start_problems", lambda *a, **k: [])
+    sid, rid = await _draft()
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"provider": "moonshot", "model": "kimi-k3"})
+    await _turn(rid, [_call("request_start", summary="Test the web app."), _say("Confirm to start.")], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    card = [m.card for m in chat if m.card][0]
+    assert card["summary"] == "Test the web app. Model: moonshot/kimi-k3."
+    assert run.planner["start_summary"] == "Test the web app."
 
 
 async def test_unnamed_hosts_and_the_budget_are_enforced(monkeypatch):
