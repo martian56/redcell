@@ -8,10 +8,13 @@ import ipaddress
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...repositories import files as files_repo
+from ...repositories import provider_credentials as creds_repo
 from ...repositories import providers as providers_repo
 from ...repositories import proxies as proxies_repo
 from ...repositories import servers as servers_repo
@@ -20,6 +23,7 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
+from ..llm import OLLAMA_URL
 
 KINDS = ("general", "network", "osint", "code", "mobile")
 NOISE = ("quiet", "balanced", "aggressive")
@@ -44,11 +48,27 @@ class Catalog:
     vpns: dict[str, dict[str, Any]] = field(default_factory=dict)
     models: list[tuple[str, str]] = field(default_factory=list)
     default_model: tuple[str, str] = ("", "")
+    keyless: dict[str, str] = field(default_factory=dict)
+    not_set_up: frozenset[str] = frozenset()
+
+    def set_up_models(self) -> list[tuple[str, str]]:
+        """Models the planner may suggest: a provider without a key counts only once its endpoint is set."""
+        return [(p, m) for p, m in self.models if p not in self.not_set_up]
 
 
 async def load_catalog(s: AsyncSession) -> Catalog:
     cfg = await settings_repo.get(s)
     base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
+    keyless: dict[str, str] = {}
+    not_set_up: set[str] = set()
+    for p in await providers_repo.list_all(s):
+        if not p.needs_key:
+            key, saved = await creds_repo.get_secret(s, p.id)
+            if not saved and p.id != base.provider:
+                not_set_up.add(p.id)
+            if not key and p.id == base.provider:
+                saved = None
+            keyless[p.id] = saved or base.api_base or OLLAMA_URL
     return Catalog(
         servers={r.id: {"name": r.name, "status": r.status, "vpn_ready": r.vpn_ready}
                  for r in await servers_repo.list_all(s)},
@@ -56,7 +76,35 @@ async def load_catalog(s: AsyncSession) -> Catalog:
         vpns={r.id: {"name": r.name, "kind": r.kind} for r in await vpn_repo.list_all(s)},
         models=[(p, m) for p, _, m in await providers_repo.available(s)],
         default_model=(base.provider, base.model),
+        keyless=keyless,
+        not_set_up=frozenset(not_set_up),
     )
+
+
+def _origin(url: str) -> str:
+    """The endpoint without a login, path or query, which can hold secrets."""
+    try:
+        parts = urlsplit(url)
+        host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        host = None
+    return f"{parts.scheme}://{host}{port}" if host else "that is saved for it"
+
+
+async def endpoint_error(clean: dict[str, Any], current: dict[str, Any], catalog: Catalog) -> str | None:
+    """Why a newly picked model that needs no API key cannot be used, or None when its endpoint answers."""
+    provider = clean.get("provider") or ""
+    if provider not in catalog.keyless or provider == current.get("provider"):
+        return None
+    url = catalog.keyless[provider]
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            await client.get(url)
+        return None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return (f"The model {provider}/{clean['model']} cannot be used: nothing answers at the {provider} endpoint "
+                f"{_origin(url)}. Leave provider and model out to keep the current model.")
 
 
 async def snapshot(s: AsyncSession, session) -> dict[str, Any]:
@@ -274,7 +322,7 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
         else:
             hit = _match_model(provider, model, catalog)
             if hit is None:
-                sample = ", ".join(f"{p}/{m}" for p, m in catalog.models[:8]) or "none"
+                sample = ", ".join(f"{p}/{m}" for p, m in catalog.set_up_models()[:8]) or "none"
                 errors.append(f"The model {provider + '/' if provider else ''}{model} is not available. Only "
                               f"models with an API key can be used, for example: {sample}.")
             else:

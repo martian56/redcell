@@ -36,6 +36,8 @@ _PREFIX = {
     "custom": "openai/",
 }
 
+OLLAMA_URL = "http://localhost:11434"
+
 
 async def load_litellm() -> Any:
     return await asyncio.to_thread(importlib.import_module, "litellm")
@@ -84,7 +86,7 @@ class LlmClient:
         if self.cfg.api_base:
             kw["api_base"] = self.cfg.api_base
         elif self.cfg.provider == "ollama":
-            kw["api_base"] = "http://localhost:11434"
+            kw["api_base"] = OLLAMA_URL
         if self.cfg.reasoning_effort and self.cfg.provider in ("openai", "anthropic", "openrouter"):
             kw["reasoning_effort"] = self.cfg.reasoning_effort
         kw["num_retries"] = 0

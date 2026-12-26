@@ -1,5 +1,7 @@
 """Settings proposed by the planner or changed by the operator are checked the same way."""
 
+from dataclasses import replace
+
 import pytest
 from redcell_core.engine.planning import prompt
 from redcell_core.engine.planning import settings as draft
@@ -130,6 +132,23 @@ def test_real_and_empty_values_are_not_placeholders():
     assert placeholder_errors({"name": "Unknown Worlds review", "client": "", "source": None, "scope": [],
                                "targets": ["none.example.com"], "roe": "None of the staging hosts.",
                                "vpn_profile_id": "none"}) == []
+
+
+LOCAL = Catalog(models=[("ollama", "qwen3"), *CAT.models], default_model=("moonshot", "kimi-k3"),
+                keyless={"ollama": "http://localhost:11434"}, not_set_up=frozenset({"ollama"}))
+
+
+def test_a_local_provider_without_an_endpoint_is_not_offered_to_the_planner():
+    text = prompt.context(BASE, LOCAL, Named(), Budget(5), files=[], confirm_pending=False)
+    assert "- moonshot/kimi-k3" in text and "ollama" not in text
+    _, errors = validate({"model": "gpt-99"}, BASE, LOCAL)
+    assert "ollama" not in errors[0]
+    ready = replace(LOCAL, not_set_up=frozenset())
+    assert "- ollama/qwen3" in prompt.context(BASE, ready, Named(), Budget(5), files=[], confirm_pending=False)
+
+
+def test_the_planner_is_told_to_leave_the_model_alone():
+    assert "Leave provider and model out of propose_settings" in prompt.SYSTEM
 
 
 def test_empty_settings_are_shown_without_a_value_to_copy():
