@@ -459,6 +459,7 @@ def message(text: str, prepared: Prepared) -> dict[str, Any]:
 
 
 Loader = Callable[[str], Awaitable[bytes | None]]
+Reader = Callable[[dict[str, Any]], Awaitable[str]]
 
 
 async def load_bytes(file_id: str) -> bytes | None:
@@ -467,9 +468,10 @@ async def load_bytes(file_id: str) -> bytes | None:
 
 
 async def hydrate(messages: list[dict[str, Any]], *, main: tuple[str, str], loader: Loader | None = None,
-                  keep: int = KEEP_MEDIA) -> list[dict[str, Any]]:
+                  keep: int = KEEP_MEDIA, reader: Reader | None = None) -> list[dict[str, Any]]:
     """Messages ready for the model: the newest `keep` media references become content parts the
-    main model accepts, older or unsupported ones become a short note. Never mutates the input."""
+    main model accepts, older or unsupported ones become a short note. With `reader`, the model is a
+    fallback: it gets the reader's text for what it cannot take. Never mutates the input."""
     if not any(MEDIA_KEY in m for m in messages):
         return messages
     loader = loader or load_bytes
@@ -483,8 +485,8 @@ async def hydrate(messages: list[dict[str, Any]], *, main: tuple[str, str], load
             wanted = item.get("kind") == "image" and caps.takes("image")
             if item.get("kind") == "file":
                 wanted = caps.takes("video" if str(item.get("mime", "")).startswith("video/") else "file")
-            wanted = wanted or bool(item.get("forced"))
-            send = wanted and budget > 0
+            wanted = wanted or (reader is None and bool(item.get("forced")))
+            send = (wanted or reader is not None) and budget > 0
             if send:
                 budget -= 1
             chosen.append((item, send, wanted))
@@ -500,11 +502,14 @@ async def hydrate(messages: list[dict[str, Any]], *, main: tuple[str, str], load
         notes: list[str] = []
         for item, send, wanted in plans.get(idx, []):
             name = str(item.get("name") or "file")
-            if not wanted:
+            if not wanted and reader is None:
                 notes.append(f"[{name} cannot be passed to this model.]")
                 continue
             if not send:
                 notes.append(f"[{name} was shared earlier and is not repeated here.]")
+                continue
+            if not wanted:
+                notes.append(await reader(item))
                 continue
             data = await loader(str(item.get("fileId") or ""))
             if data is None:
