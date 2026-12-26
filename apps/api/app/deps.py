@@ -3,12 +3,13 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-from fastapi import Depends, Query
+from fastapi import Depends, HTTPException, Query
 from redcell_core.db import SessionLocal
+from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.security import current_user  # noqa: F401  re-exported
 from sqlalchemy.ext.asyncio import AsyncSession
 
-__all__ = ["db", "current_user", "ListParams", "list_params"]
+__all__ = ["db", "current_user", "ListParams", "list_params", "require_session"]
 
 
 async def db() -> AsyncIterator[AsyncSession]:
@@ -38,3 +39,8 @@ def list_params(
 
 
 ListDep = Depends(list_params)
+
+
+async def require_session(s: AsyncSession, sid: str) -> None:
+    if await sessions_repo.get(s, sid) is None:
+        raise HTTPException(404, "session not found")
