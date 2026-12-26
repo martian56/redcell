@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ..model_caps import undated
+
 _DATA = Path(__file__).resolve().parents[1] / "data"
 
 
@@ -82,6 +84,8 @@ def price_for(model: str, provider: str | None = None) -> tuple[float, float] | 
     low = model.strip().lower()
     if low in table:
         return table[low]
+    if undated(low) in table:
+        return table[undated(low)]
     n = _norm(model)
     if n in PRICES:
         return PRICES[n]

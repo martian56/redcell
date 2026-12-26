@@ -360,6 +360,15 @@ def specialist(provider: str, model: str) -> ModelCaps | None:
     return _provider_lookup(provider).get(model)
 
 
+_DATE = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2})$")
+
+
+def undated(model: str) -> str:
+    """The id without a date at its end, keeping a variant such as ":tee"."""
+    base, sep, variant = model.partition(":")
+    return _DATE.sub("", base) + sep + variant
+
+
 def caps(provider: str, model: str) -> ModelCaps:
     return _caps(provider, model)
 
@@ -369,7 +378,8 @@ def _caps(provider: str, model: str) -> ModelCaps:
     special = specialist(provider, model)
     if special is not None:
         return special
-    entry = (_synced().get(provider) or {}).get(model.lower())
+    table = _synced().get(provider) or {}
+    entry = table.get(model.lower()) or table.get(undated(model.lower()))
     source = "catalog"
     if entry is None:
         entry = family(model)
