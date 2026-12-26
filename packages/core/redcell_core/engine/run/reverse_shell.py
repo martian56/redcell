@@ -61,7 +61,6 @@ class ReverseShellMixin:
                     await self._event("listener", "steer",
                                       f"ngrok tunnel failed, using direct callback: {exc}")
         await self._event("listener", "net", f"listener {bind} ({status}); reverse-shell callback -> {callback}")
-        await self._advance_phase("Post-Exploitation")
         self._listener_callbacks[port] = {"listener_id": lid, "callback": callback,
                                           "status": status, "bind": bind}
         return {"listenerId": lid, "bind": bind, "status": status, "callback": callback,
