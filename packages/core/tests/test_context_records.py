@@ -407,6 +407,89 @@ async def _idle(monkeypatch, llm):
     return rid, app, config
 
 
+async def _finished(monkeypatch, **session):
+    sid, rid = await _run(**session)
+    saver = MemorySaver()
+
+    async def checkpointer():
+        return saver
+
+    monkeypatch.setattr(checkpoint, "get_checkpointer", checkpointer)
+    await (await _live(rid, _Llm(_call("finish", summary="done"))))._orchestrate()
+    return sid, rid
+
+
+async def _resumed(rid):
+    r = await _live(rid, _Llm(_call("finish", summary="done")))
+    await r._orchestrate()
+    return [m for m in r.llm.seen[0] if "The session settings now" in str(m.get("content"))]
+
+
+async def test_a_continued_run_is_told_about_edited_settings_once(monkeypatch):
+    sid, rid = await _finished(monkeypatch, roe="No denial of service.", brief="Test the shop.")
+    assert await _resumed(rid) == []
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"scope": ["api.acme.com"], "roe": "Read-only: do not change data.",
+                                            "brief": "Test the API."})
+    notes = await _resumed(rid)
+    assert len(notes) == 1
+    for expected in ("Scope: api.acme.com\n", "Rules of engagement: Read-only", "Engagement brief: Test the API.",
+                     "HARD CONSTRAINTS"):
+        assert expected in notes[0]["content"], expected
+    assert len(await _resumed(rid)) == 1
+
+
+async def test_a_new_tunnel_address_reaches_a_continued_run(monkeypatch):
+    _, rid = await _finished(monkeypatch)
+    monkeypatch.setattr(LiveRunner, "_vpn_note", lambda self: "tunnel address 10.8.0.9")
+    assert "tunnel address 10.8.0.9" in (await _resumed(rid))[0]["content"]
+
+
+async def test_an_interrupted_run_gets_edited_settings_after_its_open_tool_call(monkeypatch):
+    sid, rid = await _run()
+    saver = MemorySaver()
+
+    async def checkpointer():
+        return saver
+
+    monkeypatch.setattr(checkpoint, "get_checkpointer", checkpointer)
+    r = await _live(rid)
+    app, _ = await r._compile()
+    call = _call("list_shells")
+    await app.aupdate_state({"configurable": {"thread_id": rid}}, {
+        "messages": [*_history(1), r._assistant_msg(call)], "steps": 1, "done": False, "pending": call,
+        "settings": r._settings_text()}, as_node="plan")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"scope": ["api.acme.com"]})
+    r = await _live(rid, _Llm(_call("finish", summary="done")))
+    await r._orchestrate()
+    sent = r.llm.seen[0]
+    at = next(i for i, m in enumerate(sent) if "The session settings now" in str(m.get("content")))
+    assert sent[at - 1]["role"] == "tool" and sent[at - 1]["name"] == "list_shells"
+
+
+async def test_a_run_compacted_while_idle_is_told_its_settings_again(monkeypatch):
+    _, rid = await _finished(monkeypatch)
+    app, _ = await (await _live(rid))._compile()
+    config = {"configurable": {"thread_id": rid}}
+    await app.aupdate_state(config, {"messages": _history(60)}, as_node="plan")
+    llm, load = _Llm(), LiveRunner._load
+
+    async def load_with_fake(self):
+        await load(self)
+        self.llm = llm
+
+    async with session_scope() as s:
+        (await runs_repo.get(s, rid)).status = "completed"
+    with monkeypatch.context() as m:
+        m.setattr(settings, "run_mode", "live")
+        m.setattr(LiveRunner, "_load", load_with_fake)
+        await steer.request_compact(rid, None)
+        await compact_idle_run(_Bus(), rid)
+    assert (await app.aget_state(config)).values["settings"] == ""
+    assert len(await _resumed(rid)) == 1
+
+
 async def test_messages_saved_while_an_idle_run_was_compacted_are_not_lost(monkeypatch):
     llm = _Llm()
     rid, app, config = await _idle(monkeypatch, llm)
