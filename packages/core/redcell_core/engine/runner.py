@@ -79,6 +79,7 @@ from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, cut_short_message, cut_short_note, plan_context
 from .run.recording import RecordingMixin
+from .run.stopping import StoppingMixin
 from .run.support import bad_call_result, not_run_result, parse_tool_args
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
@@ -146,6 +147,7 @@ class LiveRunner(
     TargetArtifactsMixin,
     FactsMixin,
     CompactionMixin,
+    StoppingMixin,
 ):
     def __init__(self, bus: Bus, run_id: str) -> None:
         self.bus = bus
@@ -293,6 +295,7 @@ class LiveRunner(
             await self._orchestrate()
             await self._objective_closing(self._end_reason)
             await self._limit_closing()
+            await self._stop_closing()
             await self._cleanup_target()
             await self._close_objective()
             async with session_scope() as s:
