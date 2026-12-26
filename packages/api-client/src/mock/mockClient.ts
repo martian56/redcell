@@ -607,6 +607,14 @@ export function createMockClient(): ApiClient {
     return found;
   };
 
+  const withRunStatus = (session: Session): Session => {
+    const runs = db.runs
+      .filter((r) => r.sessionId === session.id && r.kind !== 'planning')
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    const live = (['running', 'queued', 'paused'] as const).find((status) => runs.some((r) => r.status === status));
+    return { ...session, runStatus: live ?? runs[0]?.status ?? null };
+  };
+
   const requireVpn = (id: string): VpnProfile => {
     const found = db.vpnProfiles.find((p) => p.id === id);
     if (!found) throw Object.assign(new Error('404 VPN profile not found'), { status: 404 });
@@ -772,11 +780,11 @@ export function createMockClient(): ApiClient {
     sessions: {
       async list() {
         await delay();
-        return structuredClone(db.sessions);
+        return structuredClone(db.sessions.map(withRunStatus));
       },
       async get(id) {
         await delay();
-        return structuredClone(requireSession(id));
+        return structuredClone(withRunStatus(requireSession(id)));
       },
       async create(input) {
         await delay(200);

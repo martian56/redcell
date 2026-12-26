@@ -79,6 +79,8 @@ export interface Session {
   severityCounts: Record<Severity, number>;
   /** Servers attached to this session by role. */
   servers: SessionServer[];
+  /** Status of the live run, or of the newest run when none is live. Empty before the first run. */
+  runStatus?: RunStatus | null;
   waitingRunId?: ID | null;
   waitingForOperator?: OperatorWait | null;
 }

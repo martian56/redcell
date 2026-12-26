@@ -4,6 +4,7 @@ import { sevVar, timeAgo } from '@/lib/format';
 import { useDeleteSession, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
+import { sessionState } from '@/lib/sessionState';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { ASK_PARAM } from '../useJumpToQuestion';
 
@@ -33,8 +34,7 @@ export function sessionHref(s: Session): string {
 }
 
 export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
-  const waiting = !!s.waitingRunId;
-  const dot = waiting ? 'waiting' : s.status === 'active' ? 'live' : 'done';
+  const state = sessionState(s);
   const update = useUpdateSession();
   const remove = useDeleteSession();
   const archived = s.status === 'archived';
@@ -43,7 +43,7 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
     <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
       <td>
         <div className="name">
-          <span className={`sd ${dot}`} />
+          <span className={`sd ${state.dot}`} />
           <span>
             <span className="nn">{s.name}</span>
             {s.client ? <span className="cl"> / {s.client}</span> : null}
@@ -56,13 +56,7 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
         </span>
       </td>
       <td data-label="Status">
-        {waiting ? (
-          <span className="status waiting">Waiting for you</span>
-        ) : (
-          <span className={`status${s.status === 'active' ? ' live' : ''}`} style={{ textTransform: 'capitalize' }}>
-            {s.status}
-          </span>
-        )}
+        <span className={state.tone ? `status ${state.tone}` : 'status'}>{state.label}</span>
       </td>
       <td data-label="Findings">
         <div className="sevbar">{sevBar(s.severityCounts)}</div>

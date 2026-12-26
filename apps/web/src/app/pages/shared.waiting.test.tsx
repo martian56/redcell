@@ -16,6 +16,7 @@ const base = {
   client: 'Acme',
   kind: 'network',
   status: 'active',
+  runStatus: 'running',
   scope: [],
   targets: [],
   createdAt: '2026-12-01T09:00:00Z',
@@ -45,7 +46,7 @@ function renderRow(s: Session) {
 describe('SessionRow waiting for the operator', () => {
   it('shows the plain status when no run is waiting', () => {
     renderRow(base);
-    expect(screen.getByText('active')).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.queryByText('Waiting for you')).toBeNull();
     expect(sessionHref(base)).toBe('/sessions/ses-1');
   });

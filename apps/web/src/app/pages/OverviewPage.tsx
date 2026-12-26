@@ -3,6 +3,7 @@ import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
 import { AreaChart } from '@/components/ui/AreaChart';
+import { hasLiveRun } from '@/lib/sessionState';
 import { SessionRow, sessionHref } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -41,7 +42,7 @@ export function OverviewPage() {
     ? RECOMMENDED.filter((r) => !r.satisfied(setup) && !setup.dismissed.includes(r.key))
     : [];
 
-  const activeCount = list.filter((s) => s.status === 'active').length;
+  const activeCount = list.filter(hasLiveRun).length;
   const totalFindings = list.reduce((a, s) => a + s.findingsCount, 0);
   const sevTotals = SEVERITIES.reduce(
     (acc, sev) => {
