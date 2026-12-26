@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
@@ -791,6 +791,8 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const shownSession = useRef(sessionId);
+  shownSession.current = sessionId;
 
   useEffect(() => {
     let active = true;
@@ -832,7 +834,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const send = async (text: string, opts?: ChatSendOptions) => {
     if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
     const msg = await api.chat.send(runId, text.trim(), opts);
-    setMessages((prev) => mergeChat(prev, [msg]));
+    if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
   };
 
   return { messages, send, loaded };
