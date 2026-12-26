@@ -67,6 +67,11 @@ describe('ConsoleHeader run selection', () => {
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
   });
 
+  it('names the menu with the report, panels and layout', () => {
+    renderHeader();
+    expect(screen.getByRole('button', { name: 'Report, panels and layout' })).toHaveAttribute('aria-haspopup', 'listbox');
+  });
+
   it('keeps the plain controls when the live run is the one on screen', () => {
     useUI.setState({ activeRunId: 'run-2' });
     renderHeader();
@@ -74,11 +79,6 @@ describe('ConsoleHeader run selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     expect(h.pause.mutate).toHaveBeenCalledWith('run-2');
     expect(screen.getByRole('button', { name: 'Stop' })).not.toHaveAttribute('data-tip');
-  });
-
-  it('names the menu with the report, panels and layout', () => {
-    renderHeader();
-    expect(screen.getByRole('button', { name: 'Report, panels and layout' })).toHaveAttribute('aria-haspopup', 'listbox');
   });
 
   it('falls back to the server active run when the selection belongs to no run of this session', () => {
