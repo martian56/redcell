@@ -86,9 +86,41 @@ VENDOR_PREFIXES = (
 # because an agent cannot drive them.
 MEDIA_MARKERS = ("-image", "-audio", "-tts", "nano-banana", "lyria", "voxtral", "pixtral", "-vl", "-vision")
 
-# Pinned date snapshots (…-2512, …-0902, …-2026-04-20) duplicate the rolling
-# alias, so only the alias is kept.
+# Pinned date snapshots (…-2512, …-0902, …-2026-04-20) usually duplicate the
+# rolling alias, so only the alias is kept. The exception is a snapshot newer
+# than the one the alias serves: see fresh_snapshots.
 DATE_SNAPSHOT = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2})$")
+
+
+def split_id(mid: str) -> tuple[str, str, bool]:
+    """The id without its date, its variant suffix (":tee", "" for none) and whether it had a date."""
+    base, sep, variant = mid.partition(":")
+    rolling = DATE_SNAPSHOT.sub("", base)
+    return rolling, sep + variant, rolling != base
+
+
+def fresh_snapshots(live: list[dict]) -> frozenset[str]:
+    """Dated ids worth listing: for each model and variant, the newest dated snapshot when the rolling
+    alias is missing or still serves an older snapshot."""
+    by_id = {m["id"]: m for m in live}
+    newest: dict[tuple[str, str], dict] = {}
+    for model in live:
+        rolling, variant, dated = split_id(model["id"])
+        if not dated:
+            continue
+        key = (rolling, variant)
+        if key not in newest or (model.get("created") or 0) > (newest[key].get("created") or 0):
+            newest[key] = model
+    fresh = set()
+    for (rolling, variant), model in newest.items():
+        alias = by_id.get(rolling + variant)
+        if alias is None:
+            fresh.add(model["id"])
+            continue
+        same = alias.get("canonical_slug") and alias.get("canonical_slug") == model.get("canonical_slug")
+        if not same and (model.get("created") or 0) > (alias.get("created") or 0):
+            fresh.add(model["id"])
+    return frozenset(fresh)
 
 # Only models released within this window, so retired generations drop off.
 # A full year keeps the catalog broad while still shedding stale snapshots.
@@ -117,7 +149,7 @@ def fetch_models() -> list[dict]:
     return [m for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)]
 
 
-def keep(model: dict, cutoff: dt.datetime) -> bool:
+def keep(model: dict, cutoff: dt.datetime, fresh: frozenset[str] = frozenset()) -> bool:
     mid = model["id"]
     if not mid.startswith(VENDOR_PREFIXES):
         return False
@@ -125,7 +157,7 @@ def keep(model: dict, cutoff: dt.datetime) -> bool:
         return False
     if any(marker in mid for marker in MEDIA_MARKERS):
         return False
-    if DATE_SNAPSHOT.search(mid):
+    if split_id(mid)[2] and mid not in fresh:
         return False
     if "tools" not in (model.get("supported_parameters") or []):
         return False
@@ -296,7 +328,8 @@ def main() -> int:
         return 1
 
     cutoff = dt.datetime.now(dt.UTC) - dt.timedelta(days=RECENT_DAYS)
-    kept = sorted({m["id"] for m in live if keep(m, cutoff)})
+    fresh = fresh_snapshots(live)
+    kept = sorted({m["id"] for m in live if keep(m, cutoff, fresh)})
     if not kept:
         print("no tracked models in the OpenRouter response, refusing to clear the catalog", file=sys.stderr)
         return 1
