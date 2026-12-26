@@ -2,8 +2,8 @@ import { useNavigate } from 'react-router-dom';
 import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
-import { hasLiveRun } from '@/lib/sessionState';
 import { AreaChart } from '@/components/ui/AreaChart';
+import { hasLiveRun } from '@/lib/sessionState';
 import { SessionRow, sessionHref } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
