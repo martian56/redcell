@@ -52,7 +52,7 @@ describe('LiveNotifier', () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    await waitFor(() => expect(h.chat).toHaveBeenLastCalledWith('run-2', expect.any(Function)));
+    await waitFor(() => expect(h.chat).toHaveBeenLastCalledWith('run-2', expect.any(Function), expect.any(Function)));
   });
 
   it('alerts in the tab and the browser when a run starts waiting for an answer', async () => {
