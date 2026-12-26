@@ -101,6 +101,20 @@ describe('Workspace maximize', () => {
     expect(useWorkspace.getState().maximized).toBeNull();
   });
 
+  it('restores on Escape while a section on the page is expanded', () => {
+    render(
+      <>
+        <button type="button" aria-expanded="true">
+          Done
+        </button>
+        <Workspace />
+      </>,
+    );
+    fireEvent.click(buttonFor(chatTile(), 'Maximize panel'));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useWorkspace.getState().maximized).toBeNull();
+  });
+
   it('toggles on double click of the empty tab strip only', () => {
     render(<Workspace />);
     const id = chatTile();
