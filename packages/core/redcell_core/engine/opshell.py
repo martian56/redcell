@@ -23,6 +23,7 @@ from .run.support import proxy_url_with_creds
 
 _PROMPT = "\x1b[38;5;43moperator@kali\x1b[0m:~$ "
 _CLOSE_POLL_SECONDS = 1.0
+_starting: dict[str, asyncio.Lock] = {}
 
 
 class TerminalError(RuntimeError):
@@ -74,7 +75,8 @@ async def _make_backend(shell_id: str, on_status: OnOutput | None = None):
         return backend
     backend = build_backend(exec_cfg, server=server, server_secret=secret, proxy_url=proxy_url, name="redcell-opsh")
     try:
-        await backend.ensure(on_status=on_status)
+        async with _starting.setdefault(getattr(backend, "host", "local"), asyncio.Lock()):
+            await backend.ensure(on_status=on_status)
     except BaseException:
         await _release(backend)
         raise
@@ -126,10 +128,10 @@ async def _open_backend(bus: Bus, shell_id: str):
     try:
         return await _make_backend(shell_id, status)
     except Exception as exc:
-        await bus.publish(shell_channel(shell_id),
-                          f"\x1b[31m# could not open this terminal: {str(exc) or type(exc).__name__}\x1b[0m\r\n")
         async with session_scope() as s:
             await shells_repo.set_status(s, shell_id, "closed")
+        await bus.publish(shell_channel(shell_id),
+                          f"\x1b[31m# could not open this terminal: {str(exc) or type(exc).__name__}\x1b[0m\r\n")
         return None
 
 
