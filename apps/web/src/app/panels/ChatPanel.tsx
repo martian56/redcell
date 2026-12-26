@@ -671,7 +671,7 @@ export function ChatPanel() {
     [api, sessionId],
   );
   const pendingFiles = usePendingFiles(upload);
-  const { files, add: addFiles, remove: removeFile, restore: restoreFiles } = pendingFiles;
+  const { files, add: addFiles, remove: removeFile, restore: restoreFiles, settle: settleFiles } = pendingFiles;
 
   const unsent = useRef(new Map<string, UnsentExtras>());
   const giveBack = useCallback(
@@ -688,6 +688,13 @@ export function ChatPanel() {
     unsent.current.delete(draftKey);
     giveBack(extras);
   }, [draftKey, giveBack]);
+  useEffect(() => {
+    const held = unsent.current;
+    return () => {
+      held.forEach((extras) => settleFiles(extras.files));
+      held.clear();
+    };
+  }, [settleFiles]);
 
   const sendVoice = useCallback(
     async (said: string, att: ChatAttachment) => {
@@ -929,10 +936,11 @@ export function ChatPanel() {
       if (!fromComposer) return;
       const here = draftKeyRef.current === sentFrom;
       const unused = !readDraft(sentFrom).trim() && !(here && draft.current.playbooks.length);
+      const kept = unsent.current.get(sentFrom);
       const extras = {
-        playbooks: unused ? attached : [],
-        priority: unused && draftPriority,
-        files: ready,
+        playbooks: unused ? attached : (kept?.playbooks ?? []),
+        priority: unused ? draftPriority : !!kept?.priority,
+        files: [...(kept?.files ?? []), ...ready],
       };
       if (unused) useChatDrafts.getState().setDraft(sentFrom, draftText);
       if (here) giveBack(extras);

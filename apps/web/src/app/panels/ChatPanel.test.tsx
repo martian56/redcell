@@ -839,6 +839,26 @@ describe('a message refused after leaving its session', () => {
     expect(screen.getByRole('button', { name: 'Priority message' })).toHaveAttribute('aria-pressed', 'true');
   });
 
+  it('keeps the playbooks of the first refusal when a second message is refused too', async () => {
+    const refuseFirst = holdSend();
+    const { go } = openPanel();
+    type(await box(), '/sql');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    key(await box(), 'Enter');
+    type(await box(), 'test the login form');
+    key(await box(), 'Enter');
+    const refuseSecond = holdSend();
+    type(await box(), 'and the search box');
+    key(await box(), 'Enter');
+
+    go('ses-2');
+    await refuseFirst();
+    await refuseSecond();
+    go('ses-1');
+    await waitFor(async () => expect((await box()).value).toBe('test the login form'));
+    expect(screen.getByRole('button', { name: 'Remove playbook SQL injection testing' })).toBeInTheDocument();
+  });
+
   it('is kept when the chat was closed before the answer', async () => {
     const refuse = holdSend();
     const { unmount } = openPanel();
