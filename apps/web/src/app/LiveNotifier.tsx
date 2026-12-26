@@ -61,7 +61,13 @@ export function LiveNotifier() {
         });
       }
       const failed = question || n.kind === 'run_failed' || n.kind === 'report_failed';
-      const tone = failed ? 'critical' : n.title === BUDGET_STOP_TITLE ? 'warning' : 'success';
+      const severity = n.kind === 'finding' ? /^(critical|high) finding/i.exec(n.title)?.[1]?.toLowerCase() : undefined;
+      const tone =
+        failed || severity === 'critical'
+          ? 'critical'
+          : severity === 'high' || n.title === BUDGET_STOP_TITLE
+            ? 'warning'
+            : 'success';
       notifyToast({ title: n.title, body: n.body?.slice(0, 160), tone, onClick: open });
     };
     return api.notifications.subscribe(onNotif);
@@ -83,12 +89,6 @@ export function LiveNotifier() {
       } else if (e.type === 'finding') {
         const sev = severityFromText(text);
         if (sev === 'critical' || sev === 'high') {
-          notifyToast({
-            title: `New ${sev} finding`,
-            body: text.replace(/^\[[^\]]+\]\s*/, ''),
-            tone: sev === 'critical' ? 'critical' : 'warning',
-            onClick: focusSession,
-          });
           browserNotify(`REDCELL: ${sev} finding`, { body: text, tag: `f-${e.id}`, onClick: focusSession });
         }
       }

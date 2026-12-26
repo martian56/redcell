@@ -197,6 +197,19 @@ describe('session thread', () => {
     expect(screen.getByText('Retest which finding?')).toBeInTheDocument();
   });
 
+  it('sends an answer once when it is clicked twice, and again after a refusal', async () => {
+    renderPanel();
+    const chip = await screen.findByRole('button', { name: 'F-1' });
+    h.send.mockClear();
+    h.send.mockRejectedValueOnce(new Error('500'));
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+    expect(h.send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(useToasts.getState().toasts.length).toBeGreaterThan(0));
+    fireEvent.click(chip);
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps answer options of an older run inert and the selected run clickable', async () => {
     renderPanel();
     const option = (label: string) => screen.getByText(label).closest('button');

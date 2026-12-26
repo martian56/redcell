@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useUI } from '@/store/ui';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import {
   useInterceptionRules,
   useInterceptionEvents,
@@ -13,7 +14,8 @@ import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import type { InterceptionAction, InterceptionPatternType } from '@redcell/api-client';
 
-type Tab = 'pending' | 'rules' | 'history';
+const TAB_IDS = ['pending', 'rules', 'history'] as const;
+type Tab = (typeof TAB_IDS)[number];
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
@@ -273,7 +275,7 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
 
 export function InterceptionPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
-  const [tab, setTab] = useState<Tab>('pending');
+  const [tab, setTab] = useUrlState<Tab>('interception', { default: 'pending', parse: oneOf(TAB_IDS), history: 'replace' });
 
   if (!sessionId) return <Empty>Select a session.</Empty>;
 

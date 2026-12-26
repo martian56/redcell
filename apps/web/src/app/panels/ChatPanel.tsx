@@ -868,7 +868,12 @@ export function ChatPanel() {
     }
   };
 
+  const answering = useRef(false);
   const submit = async (value?: string) => {
+    if (value !== undefined) {
+      if (answering.current) return;
+      answering.current = true;
+    }
     const t = (value ?? text).trim();
     const fromComposer = value === undefined;
     const attached = fromComposer ? playbooks : [];
@@ -900,6 +905,8 @@ export function ChatPanel() {
       ...(attachments ? { attachments } : {}),
       ...(priority ? { priority: true } : {}),
       ...(attached.length ? { playbooks: attached } : {}),
+    }).finally(() => {
+      if (!fromComposer) answering.current = false;
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');

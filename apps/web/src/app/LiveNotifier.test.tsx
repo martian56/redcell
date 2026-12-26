@@ -16,6 +16,7 @@ const h = vi.hoisted(() => {
   return {
     runs,
     chat,
+    events,
     notifications,
     api: {
       chat: { subscribe: chat },
@@ -100,6 +101,27 @@ describe('LiveNotifier', () => {
     expect(notifyToast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'warning' }));
     push({ ...base, title: 'Run completed', body: 'Acme run finished.' });
     expect(notifyToast).toHaveBeenLastCalledWith(expect.objectContaining({ tone: 'success' }));
+  });
+
+  it('shows one toast for a new finding, in the color of its severity', async () => {
+    h.notifications.mockClear();
+    h.events.mockClear();
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(h.events).toHaveBeenCalled());
+    const push = h.notifications.mock.calls[0]![0] as (n: Notification) => void;
+    const event = h.events.mock.calls[0]![1] as (e: unknown) => void;
+    push({ id: 'ntf-f', kind: 'finding', title: 'Critical finding', body: 'SQL injection', read: false, createdAt: '2026-12-02T10:05:00Z' });
+    event({ id: 'ev-1', type: 'finding', source: 'orchestrator', text: '[critical] SQL injection @ /login' });
+    expect(notifyToast).toHaveBeenCalledTimes(1);
+    expect(notifyToast).toHaveBeenCalledWith(expect.objectContaining({ title: 'Critical finding', tone: 'critical' }));
+    expect(browserNotify).toHaveBeenCalledTimes(1);
   });
 
   const REASON = 'Stopped at the budget limit: the token budget ran out (100 tokens), 2 plan items not done';
