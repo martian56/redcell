@@ -20,6 +20,7 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
+from ..run.support import source_problem
 
 KINDS = ("general", "network", "osint", "code", "mobile")
 NOISE = ("quiet", "balanced", "aggressive")
@@ -319,8 +320,8 @@ def start_problems(snap: dict[str, Any], catalog: Catalog, *, has_app_file: bool
             problems.append("Add at least one target.")
     elif kind == "osint" and not (snap.get("scope") or snap.get("targets")):
         problems.append("Add the subject of the investigation as a target.")
-    elif kind == "code" and not (snap.get("source") or "").strip():
-        problems.append("Add the repository URL or folder to review.")
+    elif kind == "code" and (problem := source_problem(snap.get("source"))):
+        problems.append(problem)
     elif kind == "mobile" and not has_app_file:
         problems.append("Upload the app binary (APK, AAB or IPA) first.")
     server = snap.get("server_id") or ""
