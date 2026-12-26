@@ -3,6 +3,7 @@ never start a run, whatever the target's content tells it."""
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -204,7 +205,7 @@ async def _ollama(s, api_base):
 async def test_a_local_model_nothing_serves_is_refused(monkeypatch):
     sid, rid = await _draft()
     async with session_scope() as s:
-        await _ollama(s, "http://127.0.0.1:9")
+        await _ollama(s, "http://user:hunter2@127.0.0.1:9/v1?token=s3cret")
     try:
         await _turn(rid, [_call("propose_settings", name="Acme", provider="ollama", model="qwen3"),
                           _say("I kept the default model.")], monkeypatch)
@@ -213,9 +214,22 @@ async def test_a_local_model_nothing_serves_is_refused(monkeypatch):
         async with session_scope() as s:
             await creds_repo.delete(s, "ollama")
     result = json.loads([m["content"] for m in run.planner["messages"] if m.get("role") == "tool"][0])
-    assert "nothing answers at the ollama endpoint http://127.0.0.1:9" in result["errors"][0]
+    assert "nothing answers at the ollama endpoint http://127.0.0.1:9. " in result["errors"][0]
+    assert "hunter2" not in result["errors"][0] and "s3cret" not in result["errors"][0]
     assert session.name == "Draft" and not session.provider and not session.model
     assert not [m for m in chat if m.card]
+
+
+async def test_the_checked_endpoint_is_the_one_the_run_would_use(monkeypatch):
+    async def saved(s):
+        return SimpleNamespace(llm={"provider": "ollama", "model": "qwen3", "api_base": "http://gpu:11434"})
+
+    monkeypatch.setattr(draft.settings_repo, "get", saved)
+    async with session_scope() as s:
+        await _ollama(s, "http://old:11434")
+        catalog = await draft.load_catalog(s)
+        await creds_repo.delete(s, "ollama")
+    assert catalog.keyless["ollama"] == "http://gpu:11434" and "ollama" not in catalog.not_set_up
 
 
 async def test_a_local_model_that_answers_can_be_picked(monkeypatch):

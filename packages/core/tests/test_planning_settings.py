@@ -135,7 +135,7 @@ def test_real_and_empty_values_are_not_placeholders():
 
 
 LOCAL = Catalog(models=[("ollama", "qwen3"), *CAT.models], default_model=("moonshot", "kimi-k3"),
-                keyless={"ollama": ""})
+                keyless={"ollama": "http://localhost:11434"}, not_set_up=frozenset({"ollama"}))
 
 
 def test_a_local_provider_without_an_endpoint_is_not_offered_to_the_planner():
@@ -143,7 +143,7 @@ def test_a_local_provider_without_an_endpoint_is_not_offered_to_the_planner():
     assert "- moonshot/kimi-k3" in text and "ollama" not in text
     _, errors = validate({"model": "gpt-99"}, BASE, LOCAL)
     assert "ollama" not in errors[0]
-    ready = replace(LOCAL, keyless={"ollama": "http://gpu:11434"})
+    ready = replace(LOCAL, not_set_up=frozenset())
     assert "- ollama/qwen3" in prompt.context(BASE, ready, Named(), Budget(5), files=[], confirm_pending=False)
 
 
