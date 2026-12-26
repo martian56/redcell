@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from redcell_core.engine import runner as runner_mod
-from redcell_core.engine.llm import resolve_provider_credentials
+from redcell_core.engine.llm import LlmClient, has_usable_credentials, resolve_provider_credentials
 from redcell_core.schemas import LlmSettings
 
 
@@ -91,6 +91,57 @@ def test_resolve_provider_credentials_inherits_same_provider_proxy_when_opted_in
         resolve_provider_credentials("anthropic", "sk-anth", None, base, inherit_same_provider_base=True)
         == ("sk-anth", None)
     )
+
+
+def test_resolve_provider_credentials_matches_trailing_slash_for_custom_legacy_key():
+    base = LlmSettings(
+        provider="custom",
+        model="local",
+        api_key="sk-legacy-custom",
+        api_base="http://same-custom:8080/v1/",
+    )
+    assert resolve_provider_credentials("custom", "", "http://same-custom:8080/v1", base) == (
+        "sk-legacy-custom",
+        "http://same-custom:8080/v1",
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider", "api_key", "api_base", "expected"),
+    [
+        ("ollama", "", None, True),
+        ("ollama", "", "http://cred-ollama:11434", True),
+        ("custom", "", None, False),
+        ("custom", "", "http://cred-custom:8080/v1", True),
+        ("custom", "sk-custom", None, True),
+        ("openai", "", None, False),
+        ("openai", "sk-openai", None, True),
+    ],
+)
+def test_has_usable_credentials(provider, api_key, api_base, expected):
+    assert has_usable_credentials(provider, api_key, api_base) is expected
+
+
+def test_llm_client_kwargs_sets_placeholder_key_for_keyless_custom_endpoint():
+    client = LlmClient(LlmSettings(provider="custom", model="local", api_key="", api_base="http://vllm:8000/v1"))
+    kw = client._kwargs()
+    assert kw["api_base"] == "http://vllm:8000/v1"
+    assert kw["api_key"] == "not-required"
+
+
+def test_llm_client_kwargs_keeps_real_key_and_avoids_placeholder_without_custom_endpoint():
+    auth_custom = LlmClient(
+        LlmSettings(provider="custom", model="local", api_key="sk-real", api_base="http://vllm:8000/v1")
+    )
+    assert auth_custom._kwargs()["api_key"] == "sk-real"
+
+    unresolved_custom = LlmClient(LlmSettings(provider="custom", model="local", api_key="", api_base=None))
+    assert "api_key" not in unresolved_custom._kwargs()
+
+    keyless_ollama = LlmClient(LlmSettings(provider="ollama", model="llama3", api_key="", api_base=None))
+    ollama_kw = keyless_ollama._kwargs()
+    assert ollama_kw["api_base"] == "http://localhost:11434"
+    assert "api_key" not in ollama_kw
 
 
 @pytest.mark.asyncio

@@ -168,7 +168,7 @@ async def generate_report(report_id: str) -> None:
             brand = ReportSettings(**cfg.report) if cfg.report else ReportSettings()
             provider = session.provider or base.provider
             model = session.model or base.model
-            from ..llm import KEYLESS_PROVIDERS, LlmClient, resolve_provider_credentials
+            from ..llm import LlmClient, has_usable_credentials, resolve_provider_credentials
             stored_key, stored_base = await creds_repo.get_secret(s, provider)
             api_key, api_base = resolve_provider_credentials(
                 provider, stored_key, stored_base, base, inherit_same_provider_base=True,
@@ -178,7 +178,7 @@ async def generate_report(report_id: str) -> None:
             sid = report.session_id
 
         llm = None
-        if api_key or provider in KEYLESS_PROVIDERS:
+        if has_usable_credentials(provider, api_key, api_base):
             llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
                                         api_base=api_base,
                                         reasoning_effort=base.reasoning_effort))

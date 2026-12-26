@@ -53,12 +53,31 @@ def resolve_provider_credentials(
         fallback_base = base.api_base if (inherit_same_provider_base and same_provider) else None
         return stored_key, stored_base or fallback_base or None
     if provider in KEYLESS_PROVIDERS and stored_base:
-        if same_provider and base.api_key and base.api_base and stored_base == base.api_base:
+        if (
+            same_provider
+            and base.api_key
+            and base.api_base
+            and stored_base.rstrip("/") == base.api_base.rstrip("/")
+        ):
             return base.api_key, stored_base
         return "", stored_base
     if same_provider:
         return base.api_key, base.api_base or None
     return "", stored_base or None
+
+
+def has_usable_credentials(provider: str, api_key: str, api_base: str | None) -> bool:
+    """Whether a resolved credential pair can safely construct an LlmClient.
+
+    Ollama can run keyless against its explicit localhost default; `custom`
+    requires an explicit resolved endpoint when keyless so LiteLLM's OpenAI
+    routing never falls back to OpenAI's default host or `OPENAI_API_KEY`.
+    """
+    if api_key:
+        return True
+    if provider == "ollama":
+        return True
+    return provider == "custom" and bool(api_base)
 
 
 async def load_litellm() -> Any:
@@ -105,6 +124,11 @@ class LlmClient:
         kw: dict[str, Any] = {}
         if self.cfg.api_key:
             kw["api_key"] = self.cfg.api_key
+        elif self.cfg.provider == "custom" and self.cfg.api_base:
+            # OpenAI SDK rejects an omitted api_key and otherwise reads
+            # OPENAI_API_KEY from the environment; pass a non-secret sentinel
+            # so keyless OpenAI-compatible endpoints work without leaking env keys.
+            kw["api_key"] = "not-required"
         if self.cfg.api_base:
             kw["api_base"] = self.cfg.api_base
         elif self.cfg.provider == "ollama":
