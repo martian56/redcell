@@ -49,6 +49,7 @@ export function makeFixtures(): Fixtures {
       status: 'active',
       roe: 'Production in scope, no DoS. Testing window 09:00-18:00 UTC.',
       createdAt: minutesAgo(180),
+      lastActiveAt: minutesAgo(1),
       activeRunId: runId,
       serverId: 'srv-1',
       servers: [
@@ -69,6 +70,7 @@ export function makeFixtures(): Fixtures {
       targets: ['10.0.0.0/16'],
       status: 'active',
       createdAt: minutesAgo(4320),
+      lastActiveAt: minutesAgo(1500),
       serverId: 'srv-2',
       servers: [{ serverId: 'srv-2', role: 'execution' }],
       noiseProfile: 'quiet',

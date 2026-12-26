@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
+import { newestActivityFirst } from '@/lib/lastActive';
 import { AreaChart } from '@/components/ui/AreaChart';
 import { SessionRow, sessionHref } from './shared';
 
@@ -195,8 +196,7 @@ export function OverviewPage() {
               </tr>
             </thead>
             <tbody>
-              {[...chron]
-                .reverse()
+              {newestActivityFirst(list)
                 .slice(0, 8)
                 .map((s) => (
                   <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />

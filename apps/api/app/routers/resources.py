@@ -103,8 +103,11 @@ router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 _WAITING_STATUSES = frozenset({"running", "paused", "queued"})
 
 
-async def _session_schema(s: AsyncSession, row) -> Session:
+async def _session_schema(s: AsyncSession, row, activity: dict[str, str] | None = None) -> Session:
     sch = Session.model_validate(row)
+    if activity is None:
+        activity = await sessions_repo.last_activity(s, [row.id])
+    sch.last_active_at = activity.get(row.id) or row.created_at
     sch.findings_count = await sessions_repo.findings_count(s, row.id)
     sch.severity_counts = await sessions_repo.severity_counts(s, row.id)
     attached = await session_servers_repo.list_for_session(s, row.id)
@@ -158,7 +161,8 @@ async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
 async def list_sessions(s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
                         status: str | None = Query(None), kind: str | None = Query(None)) -> list[Session]:
     rows = await sessions_repo.list_all(s, status=status, kind=kind, q=p.q, limit=p.limit, offset=p.offset)
-    return [await _session_schema(s, r) for r in rows]
+    activity = await sessions_repo.last_activity(s, [r.id for r in rows])
+    return [await _session_schema(s, r, activity) for r in rows]
 
 
 @router.get("/sessions/{sid}", response_model=Session)
