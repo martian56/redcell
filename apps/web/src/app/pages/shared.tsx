@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
+import { lastActive } from '@/lib/lastActive';
 import { useDeleteSession, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
@@ -75,7 +76,7 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
         {s.model ? <ModelFactsLine provider={s.provider} model={s.model} className="block" /> : null}
       </td>
       <td className="tright meta" data-label="Last active">
-        {timeAgo(s.createdAt)}
+        {timeAgo(lastActive(s))}
       </td>
       <td className="tright" data-label="Actions">
         <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>

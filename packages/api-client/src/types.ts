@@ -63,6 +63,8 @@ export interface Session {
   roe?: string;
   brief?: string;
   createdAt: ISODate;
+  /** Latest run start, activity entry or chat message; the creation time before any run. */
+  lastActiveAt?: ISODate | null;
   activeRunId?: ID;
   /** Saved server where runs execute (undefined = local). */
   serverId?: ID;

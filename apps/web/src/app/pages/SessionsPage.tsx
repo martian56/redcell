@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { useSessions } from '@/features/hooks';
+import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
 
@@ -12,7 +13,7 @@ export function SessionsPage() {
   const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
 
-  const rows = (sessions ?? []).filter(
+  const rows = newestActivityFirst(sessions ?? []).filter(
     (s) => (status === 'all' || s.status === status) && (kind === 'all' || s.kind === kind),
   );
 
