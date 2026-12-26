@@ -38,6 +38,12 @@ set_env() {
   fi
 }
 
+env_value() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$1[[:space:]]*=//p" "$ENV_FILE" | tail -n 1 \
+    | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
+}
+
 ask_domain() {
   local d="${REDCELL_DOMAIN:-}"
   if [ -n "$d" ] && ! valid_domain "$d"; then
@@ -57,6 +63,13 @@ ask_domain() {
 server_ip() {
   curl -fsS --connect-timeout 5 --max-time 8 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "your-server-ip"
 }
+
+admin_password="${REDCELL_ADMIN_PASSWORD-$(env_value REDCELL_ADMIN_PASSWORD)}"
+if [ "$admin_password" = "admin" ]; then
+  say "REDCELL_ADMIN_PASSWORD is set to \"admin\", which only works in development." >&2
+  say "Set your own password in .env, or remove the line to have one generated, and run this again." >&2
+  exit 1
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   say "Docker is not installed."
