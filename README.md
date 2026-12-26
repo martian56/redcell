@@ -171,7 +171,7 @@ They run as a separate compose project (`redcell-targets`), so starting, stoppin
 
 ## Deploy (self-host)
 
-Run REDCELL on a server with the published images behind a Caddy reverse proxy, so the web app and API share one origin (no CORS) and HTTPS is handled for you. On a fresh Linux server, one command does it:
+Run REDCELL on a server with the published images behind a Caddy reverse proxy, so the web app and API share one origin (no CORS) and HTTPS is handled for you. On a fresh Linux server with at least 20 GB of free disk and 2 GB of RAM (40 GB and 4 GB recommended), one command does it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash
