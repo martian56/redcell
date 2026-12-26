@@ -106,7 +106,7 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
 
 
 async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
-    from redcell_core.engine.llm import LlmClient
+    from redcell_core.engine.llm import LlmClient, resolve_provider_credentials
     from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import provider_credentials as creds_repo
     from redcell_core.repositories import sessions as sessions_repo
@@ -126,9 +126,8 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
         base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
         provider = session.provider or base.provider
         model = session.model or base.model
-        api_key, api_base = await creds_repo.get_secret(s, provider)
-        if not api_key and provider == base.provider:
-            api_key, api_base = base.api_key, base.api_base
+        stored_key, stored_base = await creds_repo.get_secret(s, provider)
+        api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
 
     if not api_key:
         _log.warning("retest: no API key for provider %s", provider)
@@ -145,7 +144,7 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
     )
 
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
-                                 api_base=api_base or base.api_base, reasoning_effort=base.reasoning_effort))
+                                 api_base=api_base, reasoning_effort=base.reasoning_effort))
     try:
         out = await llm.complete([{"role": "user", "content": prompt}])
     except Exception as exc:

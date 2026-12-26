@@ -37,6 +37,24 @@ _PREFIX = {
 }
 
 
+KEYLESS_PROVIDERS = frozenset({"ollama", "custom"})
+
+
+def resolve_provider_credentials(
+    provider: str,
+    stored_key: str,
+    stored_base: str | None,
+    base: LlmSettings,
+) -> tuple[str, str | None]:
+    if stored_key:
+        return stored_key, stored_base or None
+    if provider in KEYLESS_PROVIDERS and stored_base:
+        return "", stored_base
+    if provider == base.provider:
+        return base.api_key, base.api_base or None
+    return "", stored_base or None
+
+
 async def load_litellm() -> Any:
     return await asyncio.to_thread(importlib.import_module, "litellm")
 
