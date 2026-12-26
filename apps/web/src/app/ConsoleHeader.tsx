@@ -272,7 +272,8 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const isRunning = status === 'running';
   const canResume = ['paused', 'failed', 'stopped'].includes(status);
   const canStop = status === 'running' || status === 'paused';
-  const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
+  const stopping = !!controlRunId && controls.stopping.includes(controlRunId);
+  const busy = controls.pause.isPending || controls.resume.isPending || stopping;
   const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
   const pillTxt = shownStatus === 'running' ? (run?.phase ?? 'Live') : runStatusWord(shownStatus);
   const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
@@ -336,7 +337,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           disabled={busy || !canStop || !controlRunId}
           onClick={() => controlRunId && controls.stop.mutate(controlRunId)}
         >
-          {otherLive ? 'Stop live run' : 'Stop'}
+          {stopping ? (otherLive ? 'Stopping live run' : 'Stopping') : otherLive ? 'Stop live run' : 'Stop'}
         </button>
       )}
       {planning ? (
