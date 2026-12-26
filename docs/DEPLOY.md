@@ -216,6 +216,25 @@ You can also update from the console: see [UPDATING.md](UPDATING.md) for the in-
 
 Re-run `./deploy.sh` and pick a different option, or edit `SITE_ADDRESS`, `CADDYFILE`, `REDCELL_COOKIE_SECURE`, and `REDCELL_CORS_ORIGINS` in `.env` and run `docker compose up -d`.
 
+## Settings in .env
+
+`docker-compose.yml` passes only the settings it lists to the API and the worker. Put the ones you want to change in `.env` and run `docker compose up -d`. Leave the others out to keep the defaults.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `REDCELL_WORKER_MAX_JOBS` | `10` | Jobs the worker runs at the same time: runs, reports and open terminals |
+| `REDCELL_SKILLS_DIR` | not set | Folder on the server with your own playbooks. See [Skills](SKILLS.md#adding-your-own) |
+| `REDCELL_JWT_TTL_HOURS` | `168` | Hours until a login expires |
+| `REDCELL_RATE_LIMIT_ENABLED` | `true` | Limits repeated requests, such as login attempts. Keep it on |
+| `REDCELL_LLM_NUM_RETRIES` | `2` | Retries after a failed model call |
+| `REDCELL_LLM_TIMEOUT_SECONDS` | `120` | Time limit for one model call |
+| `REDCELL_PLANNING_FOOTPRINT_CALLS` | `20` | Most footprint commands in one planning chat |
+| `REDCELL_PLANNING_COST_CAP_USD` | `0.5` | Model spend at which a planning chat stops running commands |
+| `REDCELL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `REDCELL_LOG_FORMAT` | `text` | `text`, or `json` for one JSON object per line |
+
+`.env.example` describes these and the rest. The database, Redis and storage addresses are fixed in `docker-compose.yml`.
+
 ## Backups
 
 State lives in named volumes: `redcell_pg` (database), `redcell_seaweed` (files), and `redcell_secrets` (keys and admin password). Back these up.
