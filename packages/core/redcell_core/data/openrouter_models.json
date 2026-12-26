@@ -120,6 +120,7 @@
   "openrouter/free",
   "openrouter/pareto-code",
   "qwen/qwen3-coder-next",
+  "qwen/qwen3-coder-next:tee",
   "qwen/qwen3.5-122b-a10b",
   "qwen/qwen3.5-27b",
   "qwen/qwen3.5-27b:tee",

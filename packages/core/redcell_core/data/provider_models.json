@@ -86,7 +86,9 @@
     "qwen4-max",
     "kimi-k3.1-pro-prime",
     "kimi-k3.1-pro",
+    "mindlab/macaron-v1.1-venti-ultra",
     "mindlab/macaron-v1.1-venti-pro",
+    "mindlab/macaron-v1.1-venti-max",
     "mindlab/macaron-v1.1-venti",
     "mindlab/macaron-v1.1-coding-venti",
     "qwen3.8-flash",
@@ -101,9 +103,7 @@
     "glm-5.2-fast-preview",
     "glm-5.2",
     "ZHIPU/GLM-5.2",
-    "qwen3.7-plus",
-    "qwen3.7-max",
-    "qwen3.6-flash"
+    "qwen3.7-plus"
   ],
   "mistral": [
     "mistral-5-nano",
@@ -140,7 +140,9 @@
     "Qwen/Qwen3.5-9B"
   ],
   "fireworks": [
+    "accounts/fireworks/models/hy4p1-flash",
     "accounts/fireworks/models/minimax-m4",
+    "accounts/fireworks/models/glm-5p4",
     "accounts/fireworks/models/inkling-2-mini",
     "accounts/fireworks/models/qwen4-max",
     "accounts/fireworks/models/hy4-flash",
