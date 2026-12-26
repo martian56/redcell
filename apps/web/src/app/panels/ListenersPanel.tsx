@@ -3,13 +3,15 @@ import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useListeners } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
 
 export function ListenersPanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useListeners(engId);
+  const query = useListeners(engId);
+  const { data, isLoading } = query;
   const api = useApi();
   const qc = useQueryClient();
 
@@ -28,7 +30,9 @@ export function ListenersPanel() {
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {isLoading ? (
+        {loadFailed(query) ? (
+          <LoadError what="the listeners" onRetry={query.refetch} />
+        ) : isLoading ? (
           <div className="grid h-full place-items-center"><Spinner /></div>
         ) : !data || data.length === 0 ? (
           <Empty>No listeners yet.</Empty>

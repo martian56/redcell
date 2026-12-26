@@ -31,6 +31,7 @@ import {
   slashToken,
 } from '@/lib/slashCommands';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError } from '@/components/ui/LoadError';
 import { Markdown } from '@/components/ui/Markdown';
 import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
@@ -472,7 +473,7 @@ export function ChatPanel() {
   const liveRun = liveRunOf(runs);
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
-  const { messages, send, loaded } = useSessionChat(sessionId, chatRunId);
+  const { messages, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
   const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
   const compactionNotes = useCompactionNotes(sessionId, chatRunId);
@@ -1160,7 +1161,9 @@ export function ChatPanel() {
         <>
           <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges] phone-short:pb-2 phone-short:pt-3">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-              {!loaded && messages.length === 0 ? (
+              {failed ? (
+                <LoadError what="the earlier messages" onRetry={reload} />
+              ) : !loaded && messages.length === 0 ? (
                 <div className="flex justify-center py-6" role="status" aria-label="Loading messages">
                   <Spinner />
                 </div>

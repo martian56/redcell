@@ -11,10 +11,19 @@ function resolveWsUrl(url: string): string {
   return `${scheme}//${window.location.host}${path}`;
 }
 
-export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
+export interface HttpClientOptions {
+  onUnauthorized?: () => void;
+}
+
+export function createHttpClient(baseUrl: string, rawWsUrl: string, options: HttpClientOptions = {}): ApiClient {
   const wsUrl = resolveWsUrl(rawWsUrl);
+  const call = async (path: string, init: RequestInit): Promise<Response> => {
+    const res = await fetch(`${baseUrl}${path}`, init);
+    if (res.status === 401 && path !== '/auth/login') options.onUnauthorized?.();
+    return res;
+  };
   const req = async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await call(path, {
       headers: { 'content-type': 'application/json' },
       credentials: 'include',
       ...init,
@@ -96,7 +105,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         const fd = new FormData();
         fd.append('file', file);
         if (kind) fd.append('kind', kind);
-        const res = await fetch(`${baseUrl}/sessions/${sessionId}/files`, {
+        const res = await call(`/sessions/${sessionId}/files`, {
           method: 'POST',
           credentials: 'include',
           body: fd,
@@ -108,7 +117,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         const fd = new FormData();
         fd.append('file', file, name);
         if (opts?.voice) fd.append('voice', 'true');
-        const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
+        const res = await call(`/sessions/${encodeURIComponent(sessionId)}/attachments`, {
           method: 'POST',
           credentials: 'include',
           body: fd,
@@ -249,7 +258,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       })),
       transcribe: (runId, fileId) => req(`/runs/${runId}/chat/transcribe`, json({ fileId })),
       speech: async (messageId) => {
-        const res = await fetch(`${baseUrl}/chat/${encodeURIComponent(messageId)}/speech`, {
+        const res = await call(`/chat/${encodeURIComponent(messageId)}/speech`, {
           method: 'POST',
           credentials: 'include',
         });

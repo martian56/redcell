@@ -4,6 +4,7 @@ import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
 import { Empty, Spinner, Button } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
 
@@ -84,13 +85,15 @@ const METHOD_OPTIONS = [
 
 export function ProxyPanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useProxy(engId);
+  const query = useProxy(engId);
+  const { data, isLoading } = query;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [q, setQ] = useState('');
   const [method, setMethod] = useState('');
 
   const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
 
+  if (loadFailed(query)) return <LoadError what="the traffic" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No proxy activity yet.</Empty>;
 

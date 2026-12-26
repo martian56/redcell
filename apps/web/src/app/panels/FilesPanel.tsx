@@ -4,6 +4,7 @@ import { useApi } from '@/lib/api';
 import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { Icon } from '@/components/ui/Icon';
 
@@ -17,7 +18,8 @@ function formatBytes(n: number): string {
 export function FilesPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
   const api = useApi();
-  const { data, isLoading } = useFiles(sessionId);
+  const query = useFiles(sessionId);
+  const { data, isLoading } = query;
   const upload = useUploadFile(sessionId ?? '');
   const remove = useDeleteFile(sessionId ?? '');
   const fileRef = useRef<HTMLInputElement>(null);
@@ -56,7 +58,9 @@ export function FilesPanel() {
           {upload.isPending ? 'Uploading…' : 'Upload'}
         </Button>
       </div>
-      {isLoading ? (
+      {loadFailed(query) ? (
+        <LoadError what="the files" onRetry={query.refetch} />
+      ) : isLoading ? (
         <div className="grid flex-1 place-items-center">
           <Spinner />
         </div>

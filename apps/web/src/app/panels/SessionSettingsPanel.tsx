@@ -3,6 +3,7 @@ import type { SessionSettingsValues } from '@redcell/api-client';
 import { useSession, useUpdateSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { Empty } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { SessionSettingsForm } from '../session/SessionSettingsForm';
@@ -12,7 +13,8 @@ import { useStartRun } from '../session/useStartRun';
 
 export function SessionSettingsPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
-  const { data: session } = useSession(sessionId);
+  const query = useSession(sessionId);
+  const { data: session } = query;
   const update = useUpdateSession();
   const lookups = useSettingsLookups();
   const { start, pending: starting } = useStartRun(sessionId);
@@ -26,6 +28,7 @@ export function SessionSettingsPanel() {
     setSaved(server);
   }
 
+  if (loadFailed(query)) return <LoadError what="the session" onRetry={query.refetch} />;
   if (!sessionId || !session || !values || !saved) return <Empty>No active session.</Empty>;
 
   const planning = session.status === 'planning';
