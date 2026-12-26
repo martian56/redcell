@@ -194,8 +194,10 @@ Browsers treat `http://localhost` as a secure context, so a local `docker compos
 The first run generates an admin password. Read it with:
 
 ```bash
-docker compose logs init-secrets
+docker compose exec api cat /run/redcell/admin_password
 ```
+
+This reads it from the `redcell_secrets` volume, so it keeps working after an update. The log of `init-secrets` shows the password only until that container is created again.
 
 Sign in as `admin` with that password, then change it in Settings. The password persists in the `redcell_secrets` volume across redeploys.
 
