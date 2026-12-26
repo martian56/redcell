@@ -21,7 +21,7 @@ from ..logs import get_logger
 from ..repositories import files as files_repo
 from ..schemas import LlmSettings
 from ..storage import storage
-from .llm import LlmClient, load_litellm
+from .llm import LlmClient, load_litellm, resolve_provider_credentials
 
 MEDIA_KEY = "rc_media"
 KEEP_MEDIA = 3
@@ -82,10 +82,9 @@ async def llm_settings(provider: str, model: str) -> LlmSettings:
     async with session_scope() as s:
         cfg = await settings_repo.get(s)
         base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
-        key, api_base = await creds_repo.get_secret(s, provider)
-    if not key and provider == base.provider:
-        key, api_base = base.api_key, base.api_base
-    return LlmSettings(provider=provider, model=model, api_key=key or "", api_base=api_base or None,
+        stored_key, stored_base = await creds_repo.get_secret(s, provider)
+    key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
+    return LlmSettings(provider=provider, model=model, api_key=key or "", api_base=api_base,
                        reasoning_effort="")
 
 

@@ -168,18 +168,17 @@ async def generate_report(report_id: str) -> None:
             brand = ReportSettings(**cfg.report) if cfg.report else ReportSettings()
             provider = session.provider or base.provider
             model = session.model or base.model
-            api_key, api_base = await creds_repo.get_secret(s, provider)
-            if not api_key and provider == base.provider:
-                api_key, api_base = base.api_key, base.api_base
+            from ..llm import LlmClient, resolve_provider_credentials
+            stored_key, stored_base = await creds_repo.get_secret(s, provider)
+            api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
             formats = report.formats or ["pdf", "json", "sarif"]
             title = report.title
             sid = report.session_id
 
         llm = None
         if api_key:
-            from ..llm import LlmClient
             llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
-                                        api_base=api_base or base.api_base,
+                                        api_base=api_base,
                                         reasoning_effort=base.reasoning_effort))
 
         narrative = await write_narrative(llm, session, findings, hosts, loot)

@@ -37,7 +37,7 @@ from .execution import ExecResult, build_backend, build_device_backend, build_lo
 from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .kinds.base import DELEGATION
-from .llm import LlmClient
+from .llm import LlmClient, resolve_provider_credentials
 from .provider_errors import describe_provider_error, redact
 from .run import ReverseShellMixin
 from .run.artifacts import TargetArtifactsMixin
@@ -466,14 +466,12 @@ class LiveRunner(
             # credential, falling back to the legacy single key.
             provider = run.provider or base.provider
             model = run.model or base.model
-            api_key, api_base = await creds_repo.get_secret(s, provider)
-            # Legacy single key only belongs to the default (base) provider.
-            if not api_key and provider == base.provider:
-                api_key, api_base = base.api_key, base.api_base
+            stored_key, stored_base = await creds_repo.get_secret(s, provider)
+            api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
             llm_cfg = LlmSettings(
                 provider=provider, model=model,
                 api_key=api_key,
-                api_base=api_base or base.api_base,
+                api_base=api_base,
                 reasoning_effort=base.reasoning_effort,
             )
             fallback_cfgs: list[LlmSettings] = []

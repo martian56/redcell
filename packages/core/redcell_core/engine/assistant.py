@@ -20,7 +20,7 @@ from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..schemas import LlmSettings
 from . import context_window, media
-from .llm import LlmClient
+from .llm import LlmClient, resolve_provider_credentials
 
 _SYSTEM = (
     "You are the REDCELL run assistant for an AUTHORIZED red-team engagement (the operator owns or "
@@ -177,9 +177,8 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
         base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
         provider = run.provider or base.provider
         model = run.model or base.model
-        api_key, api_base = await creds_repo.get_secret(s, provider)
-        if not api_key and provider == base.provider:
-            api_key, api_base = base.api_key, base.api_base
+        stored_key, stored_base = await creds_repo.get_secret(s, provider)
+        api_key, api_base = resolve_provider_credentials(provider, stored_key, stored_base, base)
 
     if not api_key:
         return {"kind": "reply",
@@ -210,7 +209,7 @@ async def answer_run(run_id: str, question: str) -> dict[str, Any]:
         messages.append({"role": "user", "content": question})
 
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
-                                api_base=api_base or base.api_base, reasoning_effort=base.reasoning_effort))
+                                api_base=api_base, reasoning_effort=base.reasoning_effort))
     try:
         out = await llm.complete(await media.hydrate(messages, main=(provider, model)), tools=[_CONTINUE_TOOL])
     except Exception as exc:
