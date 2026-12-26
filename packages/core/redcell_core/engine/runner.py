@@ -213,7 +213,7 @@ class LiveRunner(
         self._target_cleaned = False
         self._learn_due = False
         self._embed_failures = 0
-        self._settings_update: str | None = None
+        self._settings_changed = False
 
     def _untrusted_directive(self) -> str:
         return (
@@ -645,7 +645,7 @@ class LiveRunner(
         if snap is not None and snap.values:
             self._nonce = context_window.marker_nonce(snap.values.get("messages") or []) or self._nonce
             if snap.values.get("settings") != settings_now:
-                self._settings_update = settings_now
+                self._settings_changed = True
         if snap is None or not snap.values:
             # Never started: run from the top.
             await app.ainvoke(init, config=config)
@@ -693,7 +693,7 @@ class LiveRunner(
         lines = [
             f"Scope: {', '.join(self.scope) or 'unspecified'}",
             f"Targets: {', '.join(self.targets) or 'unspecified'}",
-            f"Rules of engagement: {self.roe or 'standard, no DoS, no data destruction'}",
+            f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
             f"Engagement brief: {self.brief or 'none'}",
             f"Engagement mode: {self._engagement_mode}",
         ]
@@ -742,8 +742,8 @@ class LiveRunner(
         self._wake_event().clear()
         messages_in = state["messages"]
         settings_now = state.get("settings", "")
-        if self._settings_update is not None:
-            settings_now, self._settings_update = self._settings_update, None
+        if self._settings_changed:
+            settings_now, self._settings_changed = self._settings_text(), False
             messages_in = messages_in + [{"role": "user", "content": (
                 "[REDCELL] The session settings now, as the run continues. They replace the scope, targets, rules, "
                 "brief, engagement mode and VPN details given earlier in this conversation.\n" + settings_now)}]
