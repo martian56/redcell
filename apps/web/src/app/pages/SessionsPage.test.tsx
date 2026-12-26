@@ -4,7 +4,8 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
   sessions: [
-    { id: 's1', name: 'Acme web', status: 'active', kind: 'network' },
+    { id: 's1', name: 'Acme web', status: 'active', runStatus: 'running', kind: 'network' },
+    { id: 's4', name: 'Umbrella done', status: 'active', runStatus: 'completed', kind: 'network' },
     { id: 's2', name: 'Globex osint', status: 'archived', kind: 'osint' },
     { id: 's3', name: 'Initech draft', status: 'planning', kind: 'general' },
   ],
@@ -88,5 +89,12 @@ describe('SessionsPage', () => {
     expect(status).toHaveAttribute('data-value', 'planning');
     expect(type).toHaveAttribute('data-value', 'all');
     expect(names()).toEqual(['Initech draft']);
+  });
+
+  it('lists a session as active only while it has a live run', () => {
+    renderPage('/sessions?status=active');
+    expect(names()).toEqual(['Acme web']);
+    fireEvent.click(screen.getByRole('button', { name: 'Status: Idle' }));
+    expect(names()).toEqual(['Umbrella done']);
   });
 });
