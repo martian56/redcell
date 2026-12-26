@@ -688,23 +688,6 @@ class LiveRunner(
 
         return await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None, save) is not None
 
-    def _settings_text(self) -> str:
-        """The settings the operator can edit between runs, as the orchestrator is told about them."""
-        lines = [
-            f"Scope: {', '.join(self.scope) or 'unspecified'}",
-            f"Targets: {', '.join(self.targets) or 'unspecified'}",
-            f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
-            f"Engagement brief: {self.brief or 'none'}",
-            f"Engagement mode: {self._engagement_mode}",
-        ]
-        if self.source:
-            lines.append(f"Source: {self.source}")
-        lines.append(self._vpn_note() or "VPN: none")
-        constraints = self._engagement_constraints("orchestrator")
-        if constraints:
-            lines.append(constraints)
-        return "\n".join(lines)
-
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
             goal=self.run_name, scope=self.scope, targets=self.targets, roe=self.roe,
@@ -725,6 +708,23 @@ class LiveRunner(
         if objective:
             messages.append({"role": "system", "content": objective})
         return messages
+
+    def _settings_text(self) -> str:
+        """The settings the operator can edit between runs, as the orchestrator is told about them."""
+        lines = [
+            f"Scope: {', '.join(self.scope) or 'unspecified'}",
+            f"Targets: {', '.join(self.targets) or 'unspecified'}",
+            f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
+            f"Engagement brief: {self.brief or 'none'}",
+            f"Engagement mode: {self._engagement_mode}",
+        ]
+        if self.source:
+            lines.append(f"Source: {self.source}")
+        lines.append(self._vpn_note() or "VPN: none")
+        constraints = self._engagement_constraints("orchestrator")
+        if constraints:
+            lines.append(constraints)
+        return "\n".join(lines)
 
     async def _plan(self, state: _State) -> _State:
         await self._gate()
