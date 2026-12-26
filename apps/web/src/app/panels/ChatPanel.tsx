@@ -52,7 +52,7 @@ import {
   referencedIds,
   showsInline,
 } from './chat/Attachments';
-import { useDraftPendingFiles } from './chat/pending';
+import { useDraftFiles, useDraftPendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
 import { ChatCompactionRow } from './chat/CompactionNote';
@@ -908,12 +908,19 @@ export function ChatPanel() {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
       const drafts = useChatDrafts.getState();
-      if (fromComposer && !readDraft(sentFrom).trim() && draftPlaybooks(drafts, sentFrom).length === 0) {
+      const untouched =
+        !readDraft(sentFrom).trim() &&
+        draftPlaybooks(drafts, sentFrom).length === 0 &&
+        !drafts.priority[sentFrom] &&
+        !useDraftFiles.getState().files[sentFrom]?.length;
+      if (fromComposer && untouched) {
         drafts.setDraft(sentFrom, draftText);
         drafts.setPlaybooks(sentFrom, attached);
         if (draftPriority) drafts.setPriority(sentFrom, true);
+        pendingFiles.restore(ready);
+      } else {
+        pendingFiles.settle(ready);
       }
-      pendingFiles.restore(ready);
     });
     useReadAloud.getState().stop();
     setPriority(false);

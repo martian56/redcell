@@ -535,6 +535,44 @@ describe('the draft of each session', () => {
     h.ui.activeSessionId = 'ses-1';
   });
 
+  const sendWithFile = async (box: HTMLTextAreaElement) => {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(
+      () =>
+        new Promise<ChatMessage>((_, no) => {
+          reject = no;
+        }),
+    );
+    attach('scope.txt');
+    await screen.findByText('scope.txt');
+    type(box, 'first try');
+    await act(async () => {
+      await Promise.all(h.api.files.attach.mock.results.map((r) => r.value));
+    });
+    key(box, 'Enter');
+    expect(h.send.mock.calls.at(-1)?.[2]).toMatchObject({ attachments: [{ fileId: 'f-scope.txt' }] });
+    return (err: unknown) => reject(err);
+  };
+
+  it('gets the files of a rejected message back when nothing new was written', async () => {
+    const { box } = await open();
+    const reject = await sendWithFile(box);
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(box.value).toBe('first try'));
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+  });
+
+  it('does not add the files of a rejected message to a newer draft', async () => {
+    const { box } = await open();
+    const reject = await sendWithFile(box);
+    type(box, 'second thought');
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
+    expect(box.value).toBe('second thought');
+    expect(screen.queryByText('scope.txt')).toBeNull();
+  });
+
   it('stays with its session', async () => {
     const { box, goTo } = await open();
     await fill(box);
