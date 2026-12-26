@@ -23,6 +23,7 @@ from .tasks import (
     retest_finding,
     retest_findings,
     run_engagement,
+    watch_for_lost_runs,
 )
 
 
@@ -34,15 +35,17 @@ async def on_startup(ctx) -> None:
     await reconcile_live_connections()
     await bus.mark_buffered_shells_dirty()
     ctx["shell_flush"] = asyncio.create_task(shell_output.flush_forever(bus))
+    ctx["lost_runs"] = asyncio.create_task(watch_for_lost_runs(ctx))
     await ctx["redis"].enqueue_job("resume_running")
 
 
 async def on_shutdown(ctx) -> None:
-    flusher = ctx.pop("shell_flush", None)
-    if flusher is not None:
-        flusher.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await flusher
+    for name in ("lost_runs", "shell_flush"):
+        task = ctx.pop(name, None)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
     with contextlib.suppress(Exception):
         await shell_output.flush_pending(bus)
     await bus.close()

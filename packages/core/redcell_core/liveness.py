@@ -1,0 +1,101 @@
+"""Which running runs still have a worker behind them, told through Redis."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator, Iterable
+
+import redis.asyncio as redis
+from arq.constants import default_queue_name, in_progress_key_prefix
+from arq.jobs import Job
+
+from .config import settings
+from .logs import get_logger
+
+BEAT_EVERY = 20
+BEAT_EXPIRES = 120
+SUSPECT_EXPIRES = 300
+CHECK_EVERY = 60
+_CHECK_KEY = "run-lost-check"
+
+_r = redis.from_url(settings.redis_url)
+_here: set[str] = set()
+
+
+def _beat_key(run_id: str) -> str:
+    return f"run-beat:{run_id}"
+
+
+def _suspect_key(run_id: str) -> str:
+    return f"run-suspect:{run_id}"
+
+
+async def _beat(run_id: str) -> None:
+    try:
+        await _r.set(_beat_key(run_id), "1", ex=BEAT_EXPIRES)
+    except Exception as exc:
+        get_logger("liveness").warning("could not record that run %s is alive: %s", run_id, exc)
+
+
+async def _keep_beating(run_id: str) -> None:
+    while True:
+        await asyncio.sleep(BEAT_EVERY)
+        await _beat(run_id)
+
+
+@contextlib.asynccontextmanager
+async def beating(run_id: str) -> AsyncIterator[None]:
+    """Mark the run as alive for as long as the block runs. The first mark is there before the block starts."""
+    _here.add(run_id)
+    await _beat(run_id)
+    task = asyncio.create_task(_keep_beating(run_id))
+    try:
+        yield
+    finally:
+        _here.discard(run_id)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+async def alive(r, run_id: str) -> bool:
+    return run_id in _here or bool(await r.exists(_beat_key(run_id)))
+
+
+async def my_turn_to_check(r) -> bool:
+    """One worker does each check, so the two checks a lost run needs are really a minute apart."""
+    return bool(await r.set(_CHECK_KEY, "1", nx=True, ex=CHECK_EVERY - 5))
+
+
+async def _waiting_for_a_worker(r) -> set[str]:
+    waiting: set[str] = set()
+    for raw in await r.zrange(default_queue_name, 0, -1):
+        job_id = raw.decode() if isinstance(raw, bytes) else raw
+        if await r.exists(in_progress_key_prefix + job_id):
+            continue
+        job = await Job(job_id, r).info()
+        if job is not None and job.function == "run_engagement" and job.args:
+            waiting.add(job.args[0])
+    return waiting
+
+
+async def lost(r, run_ids: Iterable[str]) -> list[str]:
+    """The runs that had no worker and no waiting job on two checks in a row."""
+    silent = []
+    for run_id in run_ids:
+        if await alive(r, run_id):
+            await r.delete(_suspect_key(run_id))
+        else:
+            silent.append(run_id)
+    if not silent:
+        return []
+    waiting = await _waiting_for_a_worker(r)
+    found = []
+    for run_id in silent:
+        if run_id in waiting:
+            await r.delete(_suspect_key(run_id))
+        elif not await r.set(_suspect_key(run_id), "1", nx=True, ex=SUSPECT_EXPIRES):
+            await r.delete(_suspect_key(run_id))
+            found.append(run_id)
+    return found
