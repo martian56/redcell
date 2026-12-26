@@ -784,6 +784,73 @@ describe('slash menu', () => {
   });
 });
 
+describe('a message refused after leaving its session', () => {
+  afterEach(() => {
+    h.ui.activeSessionId = 'ses-1';
+  });
+
+  function holdSend() {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(() => new Promise<ChatMessage>((_, no) => (reject = no)));
+    return () => act(async () => reject({ detail: 'nope' }));
+  }
+
+  function openPanel() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ChatPanel />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    return {
+      ...view,
+      go: (id: string) => {
+        h.ui.activeSessionId = id;
+        view.rerender(tree());
+      },
+    };
+  }
+
+  const box = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+
+  it('goes back to the session it was written in, with its playbooks and priority', async () => {
+    const refuse = holdSend();
+    const { go } = openPanel();
+    type(await box(), '/sql');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    key(await box(), 'Enter');
+    fireEvent.click(screen.getByRole('button', { name: 'Priority message' }));
+    type(await box(), 'test the login form');
+    key(await box(), 'Enter');
+    expect(h.send).toHaveBeenCalled();
+
+    go('ses-2');
+    await refuse();
+    expect((await box()).value).toBe('');
+    expect(screen.queryByRole('button', { name: 'Remove playbook SQL injection testing' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Priority message' })).toHaveAttribute('aria-pressed', 'false');
+
+    go('ses-1');
+    await waitFor(async () => expect((await box()).value).toBe('test the login form'));
+    expect(screen.getByRole('button', { name: 'Remove playbook SQL injection testing' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Priority message' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('is kept when the chat was closed before the answer', async () => {
+    const refuse = holdSend();
+    const { unmount } = openPanel();
+    type(await box(), 'look at the export');
+    key(await box(), 'Enter');
+    unmount();
+    await refuse();
+    openPanel();
+    expect((await box()).value).toBe('look at the export');
+  });
+});
+
 describe('viewing an earlier run while another run is live', () => {
   beforeEach(() => {
     h.ui.activeRunId = 'run-1';
