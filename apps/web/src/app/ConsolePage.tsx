@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/primitives';
 import { Workspace } from './Workspace';
 import { useConsoleRun } from './useConsoleRun';
 import { useAskParam } from './useJumpToQuestion';
+import { useMaximizedParam } from './useMaximizedParam';
 import { useWatchedAgentParam } from './panels/agents/useSelectAgent';
 
 export function ConsolePage() {
@@ -28,8 +29,9 @@ export function ConsolePage() {
   const workspaceKind = useWorkspace((s) => s.kind);
   const sessionKind = session?.status === 'planning' ? PLANNING_KIND : session?.kind;
   const settled = !!session && session.id === id && openedSession === id && workspaceKind === sessionKind;
-  useAskParam(settled);
   useWatchedAgentParam(settled);
+  useMaximizedParam(session, settled);
+  useAskParam(settled);
   usePanelHints(
     session?.id === id && session?.status !== 'planning' ? activeRunId : null,
     session?.status === 'planning' ? undefined : session?.kind,
