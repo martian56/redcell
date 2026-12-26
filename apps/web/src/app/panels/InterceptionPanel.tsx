@@ -8,11 +8,9 @@ import {
   useDecideInterceptionEvent,
 } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
-import { errorDetail } from '@/lib/errors';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
-import { toast } from '@/components/ui/toast';
 import type { InterceptionAction, InterceptionPatternType } from '@redcell/api-client';
 
 type Tab = 'pending' | 'rules' | 'history';
@@ -122,7 +120,6 @@ function RulesTab({ sessionId }: { sessionId: string }) {
           setPattern((current) => (current === pattern ? '' : current));
           setToolFilter((current) => (current === toolFilter ? '' : current));
         },
-        onError: (err) => toast(errorDetail(err) ?? 'The rule could not be saved.', 'error'),
       },
     );
   };

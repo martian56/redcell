@@ -58,6 +58,17 @@ describe('InterceptionPanel add rule form', () => {
     expect(addButton()).toBeEnabled();
   });
 
+  it('shows the reason when the rule is refused after leaving the tab', async () => {
+    let refuse: (err: unknown) => void = () => undefined;
+    h.api.interceptions.createRule.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject; }));
+    const user = await submitRule();
+    await user.click(screen.getByRole('button', { name: 'Pending' }));
+
+    await act(async () => refuse(new Error('500')));
+    await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
+    expect(useToasts.getState().toasts[0]).toMatchObject({ title: 'The rule could not be saved.', tone: 'error' });
+  });
+
   it('clears the text only after the rule is saved', async () => {
     let save: (rule: unknown) => void = () => undefined;
     h.api.interceptions.createRule.mockReturnValue(new Promise((resolve) => { save = resolve; }));
