@@ -302,9 +302,17 @@
       1.837,
       9.611
     ],
+    "mindlab/macaron-v1.1-venti-ultra": [
+      4.0,
+      20.0
+    ],
     "mindlab/macaron-v1.1-venti-pro": [
       2.0,
       10.0
+    ],
+    "mindlab/macaron-v1.1-venti-max": [
+      4.0,
+      20.0
     ],
     "mindlab/macaron-v1.1-venti": [
       1.19,
@@ -365,14 +373,6 @@
     "qwen3.7-plus": [
       0.276,
       1.101
-    ],
-    "qwen3.7-max": [
-      2.5,
-      7.5
-    ],
-    "qwen3.6-flash": [
-      0.25,
-      1.5
     ]
   },
   "mistral": {
@@ -494,9 +494,17 @@
     ]
   },
   "fireworks": {
+    "accounts/fireworks/models/hy4p1-flash": [
+      0.07,
+      0.281
+    ],
     "accounts/fireworks/models/minimax-m4": [
       0.8,
       3.1
+    ],
+    "accounts/fireworks/models/glm-5p4": [
+      1.4,
+      4.4
     ],
     "accounts/fireworks/models/inkling-2-mini": [
       0.15,
