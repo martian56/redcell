@@ -33,17 +33,22 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     return (await res.json()) as T;
   };
 
-  const subscribe = (channel: string, id: string, cb: (msg: unknown) => void): Unsubscribe => {
+  const subscribeRaw = (channel: string, id: string, cb: (frame: string) => void): Unsubscribe => {
     const ws = new WebSocket(`${wsUrl}/${channel}/${encodeURIComponent(id)}`);
-    ws.onmessage = (ev) => {
-      try {
-        cb(JSON.parse(ev.data as string));
-      } catch {
-        cb(ev.data);
-      }
-    };
+    ws.onmessage = (ev) => cb(ev.data as string);
     return () => ws.close();
   };
+
+  const subscribe = (channel: string, id: string, cb: (msg: unknown) => void): Unsubscribe =>
+    subscribeRaw(channel, id, (frame) => {
+      let msg: unknown = frame;
+      try {
+        msg = JSON.parse(frame);
+      } catch {
+        msg = frame;
+      }
+      cb(msg);
+    });
 
   const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 
@@ -273,8 +278,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       subscribe: (runId, cb) => subscribe('events', runId, (m) => cb(m as never)),
     },
     shellIO: {
-      subscribe: (shellId, cb) =>
-        subscribe('shell', shellId, (m) => cb(typeof m === 'string' ? m : String(m))),
+      subscribe: (shellId, cb) => subscribeRaw('shell', shellId, cb),
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),
