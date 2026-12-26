@@ -69,7 +69,7 @@ async def test_plan_formats_operator_message_prefix(monkeypatch):
     monkeypatch.setattr(r, "_stopped", not_stopped)
     monkeypatch.setattr(r, "_event", noop)
     monkeypatch.setattr(r, "_complete", fake_complete)
-    monkeypatch.setattr(runner_mod.steer, "drain_steer", fake_drain)
+    monkeypatch.setattr(runner_mod.steer, "read_steer", fake_drain)
 
     await r._plan({"messages": [], "steps": 0})
     texts = [m["content"] for m in captured["messages"]]

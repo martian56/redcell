@@ -144,7 +144,7 @@ async def test_plan_raises_report_cap_and_appends_command_record(monkeypatch):
     monkeypatch.setattr(r, "_stopped", not_stopped)
     monkeypatch.setattr(r, "_event", noop)
     monkeypatch.setattr(r, "_complete", fake_complete)
-    monkeypatch.setattr(runner_mod.steer, "drain_steer", fake_drain)
+    monkeypatch.setattr(runner_mod.steer, "read_steer", fake_drain)
 
     r._executor_reports = [{"agent": "recon", "report": {
         "summary": "x" * 5000,
