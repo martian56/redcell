@@ -102,6 +102,18 @@ def test_start_needs_scope_targets_and_usable_settings():
     assert "no API key" in start_problems(BASE, no_keys, has_app_file=False)[0]
 
 
+@pytest.mark.parametrize("source", ["https://github.com/acme/app", "github.com/acme/app", "git@github.com:acme/app.git",
+                                    "/srv/app (old)", "C:\\code\\app", "C:/code/app"])
+def test_a_usable_source_can_start(source):
+    assert start_problems({**BASE, "kind": "code", "source": source}, CAT, has_app_file=False) == []
+
+
+@pytest.mark.parametrize("source", ["  ", "app", "./app", "~/app", "https://github.com/acme/app; id",
+                                    "https://github.com/acme/my app", "/srv/app:/etc"])
+def test_an_unusable_source_is_named_before_the_start(source):
+    assert len(start_problems({**BASE, "kind": "code", "source": source}, CAT, has_app_file=False)) == 1
+
+
 def test_card_values_are_camel_case_and_changes_are_listed():
     after = {**BASE, "targets": ["https://acme.com", "https://api.acme.com"], "vpn_profile_id": "vpn-1"}
     assert draft.changed_fields(BASE, after) == ["targets", "vpn_profile_id"]

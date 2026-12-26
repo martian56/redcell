@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shlex
 from typing import Any
 
 from ... import attachments
@@ -16,9 +17,8 @@ from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...storage import safe_filename, storage
 from .. import scope
-from .support import clip_output
+from .support import SourceError, clip_output, hide_url_login
 from .support import is_source_url as _is_source_url
-from .support import safe_source as _safe_source
 
 
 class WorkspaceMixin:
@@ -168,27 +168,29 @@ class WorkspaceMixin:
 
     async def _prepare_source(self) -> None:
         """For a code-scan run, make the source available at /src in the backend:
-        clone a public git repo, or rely on the read-only mount for a local folder."""
-        if not self.source:
-            await self._event("orchestrator", "steer", "no source configured for the code scan")
-            return
-        if not _safe_source(self.source):
-            await self._event("orchestrator", "steer", "source path rejected (unsafe characters)")
-            return
-        if _is_source_url(self.source):
-            await self._event("recon", "tool", f"cloning {self.source}")
-            try:
-                res = await self._exec(
-                    f"rm -rf /src && git clone --depth 1 {self.source} /src && "
-                    f"echo CLONED && (find /src -type f | wc -l) ",
-                    on_output=lambda line: self._event("recon", "tool", line.rstrip()))
-                ok = "CLONED" in (res.output or "")
-                await self._event("recon", "steer",
-                                  "source ready at /src" if ok else "clone may have failed; check output")
-            except Exception as exc:
-                await self._event("orchestrator", "steer", f"clone failed: {exc}")
-        else:
-            await self._event("recon", "steer", f"reviewing mounted source at /src ({self.source})")
+        clone a public git repo, or rely on the read-only mount for a local folder.
+        Raises SourceError when there is nothing to review."""
+        shown = hide_url_login(self.source)
+        cloned = _is_source_url(self.source)
+        if cloned:
+            await self._event("recon", "tool", f"cloning {shown}")
+            res = await self._exec(
+                f"rm -rf /src && GIT_TERMINAL_PROMPT=0 git clone --depth 1 -- {shlex.quote(self.source)} /src",
+                on_output=lambda line: self._event("recon", "tool", hide_url_login(line.rstrip())))
+            if res.exit_code != 0:
+                lines = [x.strip() for x in hide_url_login(res.output or "").splitlines() if x.strip()]
+                raise SourceError(f"The repository {shown} could not be cloned: "
+                                  f"{lines[-1][:300] if lines else 'git gave no reason'}. Check the URL, and that "
+                                  "the repository can be read without signing in.")
+        res = await self._exec("find /src -path /src/.git -prune -o \\( -type f -o -type l \\) -print -quit")
+        if res.exit_code != 0 or not (res.output or "").strip():
+            if cloned:
+                raise SourceError(f"The repository {shown} has no files to review.")
+            where = f"on the execution server {self.server.name}" if self.server is not None else "on this host"
+            raise SourceError(f"The folder {shown} is empty or does not exist {where}, where the review runs. Use a "
+                              "folder that exists there, or a repository URL.")
+        await self._event("recon", "steer",
+                          "source ready at /src" if cloned else f"reviewing mounted source at /src ({shown})")
 
     _HOSTNAME_RE = re.compile(r"^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$")
 

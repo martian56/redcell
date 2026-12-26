@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from sqlalchemy.exc import DBAPIError
@@ -84,6 +85,39 @@ def resolve_cvss(args: dict[str, Any]) -> float:
 def is_source_url(source: str) -> bool:
     s = source.strip().lower()
     return "://" in s or s.startswith("git@")
+
+
+class SourceError(RuntimeError):
+    pass
+
+
+_BARE_URL_RE = re.compile(r"^[a-z0-9-]+\.[a-z0-9.-]+(?::\d+)?/\S+$", re.I)
+_FOLDER_RE = re.compile(r"^(?:/|[a-z]:[\\/])[^:\n]*$", re.I)
+_URL_LOGIN_RE = re.compile(r"(?<=://)[^/@\s]+@")
+
+
+def normalize_source(source: str | None) -> str:
+    """The source as it is used: a repository address typed without a scheme gets https."""
+    text = (source or "").strip()
+    return f"https://{text}" if _BARE_URL_RE.match(text) else text
+
+
+def source_problem(source: str | None) -> str | None:
+    """Why a code review cannot use this source, or None when it can be tried."""
+    text = normalize_source(source)
+    if not text:
+        return "Add the repository URL or folder to review."
+    if is_source_url(text):
+        if re.search(r"\s", text) or not safe_source(text):
+            return "The repository URL contains a space or a character that is not allowed in it."
+        return None
+    if not _FOLDER_RE.match(text):
+        return "The source must be a repository URL or the full path of a folder."
+    return None
+
+
+def hide_url_login(text: str) -> str:
+    return _URL_LOGIN_RE.sub("", text)
 
 
 def safe_source(source: str) -> bool:
