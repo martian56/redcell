@@ -183,3 +183,12 @@ def test_the_listed_snapshot_keeps_its_own_price():
 
     assert pricing.price_for("deepseek/deepseek-v4.1-flash-1214", "openrouter") == (0.02, 0.1)
     assert model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash-1214").context == 1048576
+
+
+def test_a_dated_variant_that_left_the_list_uses_the_plain_model():
+    from redcell_core import model_caps
+    from redcell_core.engine import pricing
+
+    gone = "deepseek/deepseek-v4.1-flash-1017:tee"
+    assert model_caps.caps("openrouter", gone).context == model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash").context
+    assert pricing.price_for(gone, "openrouter") == pricing.price_for("deepseek/deepseek-v4.1-flash", "openrouter")

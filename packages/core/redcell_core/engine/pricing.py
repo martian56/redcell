@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ..model_caps import undated
+from ..model_caps import nearest_listed
 
 _DATA = Path(__file__).resolve().parents[1] / "data"
 
@@ -82,10 +82,9 @@ def _norm(model: str) -> str:
 def price_for(model: str, provider: str | None = None) -> tuple[float, float] | None:
     table = SYNCED.get(provider or "", {})
     low = model.strip().lower()
-    if low in table:
-        return table[low]
-    if undated(low) in table:
-        return table[undated(low)]
+    listed = nearest_listed(table, low)
+    if listed is not None:
+        return listed
     n = _norm(model)
     if n in PRICES:
         return PRICES[n]

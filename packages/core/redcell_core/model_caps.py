@@ -369,6 +369,15 @@ def undated(model: str) -> str:
     return _DATE.sub("", base) + sep + variant
 
 
+def nearest_listed(table: dict, model: str):
+    """The entry for this id, else for the same id without its date, else for the plain undated model."""
+    low = model.lower()
+    for key in (low, undated(low), undated(low).partition(":")[0]):
+        if key in table:
+            return table[key]
+    return None
+
+
 def caps(provider: str, model: str) -> ModelCaps:
     return _caps(provider, model)
 
@@ -379,7 +388,7 @@ def _caps(provider: str, model: str) -> ModelCaps:
     if special is not None:
         return special
     table = _synced().get(provider) or {}
-    entry = table.get(model.lower()) or table.get(undated(model.lower()))
+    entry = nearest_listed(table, model)
     source = "catalog"
     if entry is None:
         entry = family(model)
