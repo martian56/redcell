@@ -37,7 +37,7 @@ export function ReportsPage() {
       await create.mutateAsync({ title: `Assessment of ${session?.name ?? 'the session'}`, formats: ALL_FORMATS });
       toast('Report queued', 'success');
     } catch {
-      toast('Could not generate the report', 'error');
+      return;
     }
   };
 

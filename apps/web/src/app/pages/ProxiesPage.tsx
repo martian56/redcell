@@ -40,7 +40,7 @@ export function ProxiesPage() {
         r.ok ? 'success' : 'error',
       );
     } catch {
-      toast('Could not test the proxy', 'error');
+      return;
     }
   };
   const [form, setForm] = useState<{
@@ -54,14 +54,18 @@ export function ProxiesPage() {
 
   const submit = async () => {
     if (!form.label.trim() || !form.url.trim()) return;
-    await create.mutateAsync({
-      label: form.label.trim(),
-      url: form.url.trim(),
-      kind: form.kind,
-      auth: form.auth,
-      username: form.auth === 'credentials' ? form.username : undefined,
-      password: form.auth === 'credentials' ? form.password : undefined,
-    });
+    try {
+      await create.mutateAsync({
+        label: form.label.trim(),
+        url: form.url.trim(),
+        kind: form.kind,
+        auth: form.auth,
+        username: form.auth === 'credentials' ? form.username : undefined,
+        password: form.auth === 'credentials' ? form.password : undefined,
+      });
+    } catch {
+      return;
+    }
     setOpen(false);
     setForm({ label: '', url: '', kind: 'http', auth: 'open', username: '', password: '' });
     toast('Proxy added', 'success');

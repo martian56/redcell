@@ -3,6 +3,8 @@ import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useListeners } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
@@ -15,7 +17,12 @@ export function ListenersPanel() {
 
   const start = async () => {
     if (!engId) return;
-    await api.listeners.start(engId, { kind: 'tls', bind: '0.0.0.0:4445' });
+    try {
+      await api.listeners.start(engId, { kind: 'tls', bind: '0.0.0.0:4445' });
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not start the listener.', 'error');
+      return;
+    }
     qc.invalidateQueries({ queryKey: ['listeners', engId] });
   };
 

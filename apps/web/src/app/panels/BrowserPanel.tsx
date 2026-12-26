@@ -3,6 +3,8 @@ import RFB from '@novnc/novnc';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { Button, Empty } from '@/components/ui/primitives';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 
 type Status = 'idle' | 'starting' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
@@ -87,6 +89,8 @@ export function BrowserPanel() {
       operatorRef.current = next;
       if (rfbRef.current) rfbRef.current.viewOnly = !next;
       setOperator(next);
+    } catch (err) {
+      toast(errorDetail(err) ?? `Could not ${next ? 'take' : 'release'} control of the browser.`, 'error');
     } finally {
       busyRef.current = false;
     }

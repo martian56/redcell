@@ -56,7 +56,7 @@ export function FindingsPage() {
         next === 'dismissed' ? 'warning' : 'success',
       );
     } catch {
-      toast('Could not update the finding', 'error');
+      return;
     }
   };
 

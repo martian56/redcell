@@ -52,7 +52,11 @@ export function ReportsPanel() {
 
   const generate = async () => {
     if (!sid || formats.length === 0) return;
-    await create.mutateAsync({ title: title.trim() || defaultTitle, formats });
+    try {
+      await create.mutateAsync({ title: title.trim() || defaultTitle, formats });
+    } catch {
+      return;
+    }
     setTitle('');
     toast('Generating report…', 'success');
   };
