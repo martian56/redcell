@@ -22,9 +22,25 @@ _KIND_PREF = {
 }
 
 
-async def list_recent(s: AsyncSession, limit: int = 50) -> list[Notification]:
-    rows = await s.execute(select(Notification).order_by(Notification.created_at.desc()).limit(limit))
+async def list_recent(
+    s: AsyncSession, limit: int = 50, *, unread: bool = False, kinds: list[str] | None = None
+) -> list[Notification]:
+    stmt = select(Notification).order_by(Notification.created_at.desc()).limit(limit)
+    if unread:
+        stmt = stmt.where(Notification.read.is_(False))
+    if kinds:
+        stmt = stmt.where(Notification.kind.in_(kinds))
+    rows = await s.execute(stmt)
     return list(rows.scalars().all())
+
+
+def finding_link(session_id: str, finding_id: str) -> str:
+    return f"findings?session={session_id}&finding={finding_id}"
+
+
+def short(text: str, limit: int = 120) -> str:
+    line = " ".join((text or "").split())
+    return line if len(line) <= limit else f"{line[:limit - 3].rstrip()}..."
 
 
 async def unread_count(s: AsyncSession) -> int:

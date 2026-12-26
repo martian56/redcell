@@ -43,7 +43,7 @@ async def _session(*titles, severity="info"):
 
 async def _notes(sid):
     async with session_scope() as s:
-        stmt = select(Notification).where(Notification.link == f"sessions/{sid}").order_by(Notification.created_at)
+        stmt = select(Notification).where(Notification.link.startswith(f"findings?session={sid}")).order_by(Notification.created_at)
         return list((await s.scalars(stmt)).all())
 
 
@@ -98,7 +98,7 @@ async def test_a_single_retest_only_reports_a_change(model):
         model["one"] = answer
         await tasks.retest_finding({}, fid)
         assert len(await _notes(sid)) == expected
-    assert [n.title for n in await _notes(sid)] == ["Retest: one is reproducible", "Retest: one is fixed"]
+    assert [n.title for n in await _notes(sid)] == ["Retest reproducible: one", "Retest fixed: one"]
 
 
 @pytest.mark.parametrize("reply,status", [
@@ -140,7 +140,7 @@ async def test_an_overlapping_retest_is_compared_with_the_status_it_replaces(mod
     monkeypatch.setattr(llm.LlmClient, "complete", overtaken)
     await tasks.retest_finding({}, fid)
     assert await _status(fid) == "fixed"
-    assert [n.title for n in await _notes(sid)] == ["Retest: one is reproducible", "Retest: one is fixed"]
+    assert [n.title for n in await _notes(sid)] == ["Retest reproducible: one", "Retest fixed: one"]
 
 
 @pytest.mark.parametrize("answer", ["FIXED", RuntimeError("model offline")])
@@ -166,6 +166,15 @@ async def test_a_single_retest_that_keeps_failing_is_reported_once(model):
     await tasks.retest_finding({}, fid)
     await tasks.retest_finding({}, fid)
     assert [n.title for n in await _notes(sid)] == ["Retest failed: one"]
+
+
+async def test_a_retest_notification_leaves_the_model_reply_out(model):
+    model["one"] = 'INCONCLUSIVE **:{"analysis":{"summary":"Review the source code'
+    sid, (fid,) = await _session("one")
+    await tasks.retest_finding({}, fid)
+    (note,) = await _notes(sid)
+    assert note.body == tasks.RETEST_BODY["inconclusive"]
+    assert note.link == f"findings?session={sid}&finding={fid}"
 
 
 def test_the_worker_runs_bulk_retests():

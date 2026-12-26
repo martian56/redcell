@@ -88,6 +88,13 @@ async def generate_report(ctx, report_id: str) -> None:
     await gen(report_id)
 
 
+RETEST_BODY = {
+    "reproducible": "The problem is still there.",
+    "fixed": "The problem no longer reproduces.",
+    "inconclusive": "The retest gave no clear answer. Open the finding to see what it found.",
+}
+
+
 async def _save_retest(finding_id: str, status: str, evidence: str, title: str, body: str,
                        *, announce: bool, problem: str = "") -> RetestResult | None:
     from redcell_core.repositories import findings as findings_repo
@@ -100,8 +107,8 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
         changed = finding.retest_status != status
         await findings_repo.set_retest(s, finding_id, status, evidence)
         if announce and changed:
-            await notifications_repo.notify(s, kind="finding", title=title, body=body,
-                                            link=f"sessions/{finding.session_id}")
+            await notifications_repo.notify(s, kind="finding", title=notifications_repo.short(title), body=body,
+                                            link=notifications_repo.finding_link(finding.session_id, finding_id))
     return RetestResult(status, problem)
 
 
@@ -157,7 +164,7 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
     content = (out.get("content") or "").strip()
     status = _verdict(content)
 
-    return await _save_retest(finding_id, status, content, f"Retest: {finding.title} is {status}", content[:300],
+    return await _save_retest(finding_id, status, content, f"Retest {status}: {finding.title}", RETEST_BODY[status],
                               announce=announce)
 
 
@@ -193,4 +200,4 @@ async def retest_findings(ctx, session_id: str, finding_ids: list[str]) -> None:
     async with session_scope() as s:
         await notifications_repo.notify(s, kind="finding",
                                         title=f"Retest finished: {total} finding{'' if total == 1 else 's'}",
-                                        body=body, link=f"sessions/{session_id}")
+                                        body=body, link=f"findings?session={session_id}")

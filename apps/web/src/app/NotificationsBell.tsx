@@ -69,7 +69,7 @@ export function NotificationRow({
   );
 }
 
-export function NotificationsBell() {
+export function NotificationsBell({ below = false }: { below?: boolean }) {
   const { data: feed } = useNotifications();
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
@@ -80,7 +80,7 @@ export function NotificationsBell() {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
   const open = pos !== null;
 
   const place = useCallback(() => {
@@ -88,8 +88,8 @@ export function NotificationsBell() {
     if (!el) return;
     const r = el.getBoundingClientRect();
     const left = Math.max(8, Math.min(r.left, window.innerWidth - WIDTH - 8));
-    setPos({ left, bottom: window.innerHeight - r.top + 6 });
-  }, []);
+    setPos(below ? { left, top: r.bottom + 6 } : { left, bottom: window.innerHeight - r.top + 6 });
+  }, [below]);
   const close = useCallback(() => setPos(null), []);
 
   useEffect(() => {
@@ -138,7 +138,7 @@ export function NotificationsBell() {
               role="dialog"
               aria-label="Notifications"
               className="ntf-panel"
-              style={{ position: 'fixed', left: pos.left, bottom: pos.bottom, width: WIDTH }}
+              style={{ position: 'fixed', ...pos, width: WIDTH }}
             >
               <div className="ntf-head">
                 <span className="ntf-title">Notifications</span>

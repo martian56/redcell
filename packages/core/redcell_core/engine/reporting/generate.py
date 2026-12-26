@@ -233,7 +233,7 @@ async def generate_report(report_id: str) -> None:
                 kind="report_ready",
                 title="Report ready",
                 body=f"{title} is ready to download." if title else "A report is ready.",
-                link="reports",
+                link=f"reports?session={sid}&report={report_id}",
             )
     except Exception as exc:
         async with session_scope() as s:
@@ -243,6 +243,6 @@ async def generate_report(report_id: str) -> None:
                 kind="report_failed",
                 title="Report generation failed",
                 body=f"{report.title if report else 'A report'} could not be generated: {str(exc)[:160]}",
-                link="reports",
+                link=f"reports?session={report.session_id}&report={report_id}" if report else "reports",
             )
         raise

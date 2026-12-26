@@ -21,6 +21,8 @@ export function ReportsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
+  const [reportParam] = useUrlState<string>('report', { default: '' });
+
   const { data: reports } = useReports(sessionId || null);
   const { data: findings } = useFindings(sessionId || null);
   const create = useCreateReport(sessionId || null);
@@ -83,7 +85,11 @@ export function ReportsPage() {
                   </tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.id}>
+                    <tr
+                      key={r.id}
+                      className={r.id === reportParam ? 'row sel' : undefined}
+                      aria-current={r.id === reportParam ? 'true' : undefined}
+                    >
                       <td>
                         <span className="nn" style={{ fontWeight: 510 }}>
                           {r.title}

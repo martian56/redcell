@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, NotificationFeed, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
@@ -27,12 +27,27 @@ export function useNotifications() {
   });
 }
 
+export function useNotificationList(params: { limit: number; unread?: boolean; kind?: string }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['notifications', 'list', params],
+    queryFn: () => api.notifications.list(params),
+    refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+function takeFeed(qc: QueryClient, feed: NotificationFeed) {
+  qc.setQueryData(['notifications'], feed);
+  return qc.invalidateQueries({ queryKey: ['notifications', 'list'] });
+}
+
 export function useMarkNotificationRead() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.notifications.markRead(id),
-    onSuccess: (feed) => qc.setQueryData(['notifications'], feed),
+    onSuccess: (feed) => takeFeed(qc, feed),
   });
 }
 
@@ -41,7 +56,7 @@ export function useMarkAllNotificationsRead() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.notifications.markAllRead(),
-    onSuccess: (feed) => qc.setQueryData(['notifications'], feed),
+    onSuccess: (feed) => takeFeed(qc, feed),
   });
 }
 

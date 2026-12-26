@@ -300,8 +300,8 @@ class RecordingMixin:
                         s,
                         kind="finding",
                         title=f"{str(sev).capitalize()} finding",
-                        body=f"{title} @ {loc}" if loc else title,
-                        link=f"sessions/{self.session_id}",
+                        body=notifications_repo.short(title),
+                        link=notifications_repo.finding_link(self.session_id, fid),
                     )
         await self._hint_panel("findings", "the agent recorded a finding")
         if target is not None:
