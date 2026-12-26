@@ -1,20 +1,14 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
+import { onActivate } from '@/lib/onActivate';
 import { useDeleteSession, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { ASK_PARAM } from '../useJumpToQuestion';
 
-export function onActivate(fn: () => void) {
-  return (e: KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      fn();
-    }
-  };
-}
+export { onActivate };
 
 export function sevBar(counts: Record<Severity, number>) {
   const bars = (['critical', 'high', 'medium', 'low'] as Severity[])

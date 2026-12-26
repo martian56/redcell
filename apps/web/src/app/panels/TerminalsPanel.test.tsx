@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { Shell } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' as string | null };
   const shellsStore = { active: null as string | null, setActive: (id: string | null) => { shellsStore.active = id; } };
   const state = { shells: [] as Shell[] };
-  return { ui, shellsStore, state };
+  return { ui, shellsStore, state, close: vi.fn(async () => undefined) };
 });
 
 vi.mock('@/store/ui', () => ({
@@ -18,7 +18,7 @@ vi.mock('@/store/shells', () => ({
 vi.mock('@/features/hooks', () => ({
   useShellList: () => ({ data: h.state.shells, isLoading: false }),
   useOpenShell: () => ({ mutateAsync: vi.fn(), isPending: false }),
-  useCloseShell: () => ({ mutateAsync: vi.fn() }),
+  useCloseShell: () => ({ mutateAsync: h.close }),
 }));
 vi.mock('@/lib/terminals', () => ({
   disposeTerminal: vi.fn(),
@@ -93,4 +93,14 @@ describe('TerminalsPanel', () => {
     expect(screen.queryByText(CLOSED_LINE)).not.toBeInTheDocument();
     expect(screen.getByTestId('terminal')).toHaveAttribute('data-closed', 'false');
   });
+});
+
+it('gives each terminal its own labelled close button', () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  render(<TerminalsPanel />);
+  const close = screen.getByRole('button', { name: 'Close sh-2' });
+  expect(close).not.toHaveAttribute('tabindex', '-1');
+  expect(close.parentElement!.closest('button')).toBeNull();
+  fireEvent.click(close);
+  expect(h.close).toHaveBeenCalledWith('sh-2');
 });

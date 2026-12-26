@@ -166,6 +166,7 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
               if (v.startsWith(WINDOW_PREFIX)) openWindow(v.slice(WINDOW_PREFIX.length) as PanelId);
               else addTab(tileId, v as PanelId);
             }}
+            label="Add a tab to this panel"
             trigger={
               <span className="tiletb-btn" data-tip="Add a tab to this panel">
                 <Icon name="plus" size={13} />
@@ -173,7 +174,7 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
             }
           />
         )}
-        <button type="button" className="tiletb-btn" data-tip="Close panel" onClick={closeTile}>
+        <button type="button" className="tiletb-btn" data-tip="Close panel" aria-label="Close panel" onClick={closeTile}>
           <Icon name="close" size={13} />
         </button>
       </div>

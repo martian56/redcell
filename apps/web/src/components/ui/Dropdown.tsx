@@ -50,11 +50,13 @@ export function Dropdown<T extends string>({
   width = 190,
   block = false,
   disabled = false,
+  label,
 }: {
   value?: T;
   options: DropdownOption<T>[];
   onChange: (value: T) => void;
   trigger: ReactNode;
+  label?: string;
   align?: 'left' | 'right';
   width?: number;
   block?: boolean;
@@ -85,6 +87,7 @@ export function Dropdown<T extends string>({
         type="button"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-label={label}
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
         className={cn('flex items-center', block && 'w-full', disabled && 'cursor-not-allowed opacity-50')}
