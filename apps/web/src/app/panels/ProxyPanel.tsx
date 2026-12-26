@@ -3,6 +3,7 @@ import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
+import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner, Button } from '@/components/ui/primitives';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
@@ -131,7 +132,10 @@ export function ProxyPanel() {
           {filtered.map((p) => (
             <Fragment key={p.id}>
               <tr
+                tabIndex={0}
+                aria-expanded={expandedId === p.id}
                 onClick={() => setExpandedId(expandedId === p.id ? null : p.id)}
+                onKeyDown={onActivate(() => setExpandedId(expandedId === p.id ? null : p.id))}
                 className="cursor-pointer border-b border-border hover:bg-panel2"
               >
                 <td className="px-3 py-2 font-mono text-[11px] text-faint">

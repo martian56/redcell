@@ -353,6 +353,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       <Dropdown
         align="right"
         width={210}
+        label="Report, panels and layout"
         options={[
           { value: '__settings', label: 'Session settings' },
           { value: '__report', label: 'Report' },

@@ -55,32 +55,35 @@ export function TerminalsPanel() {
       {ordered.map((s) => {
         const closed = isShellClosed(s);
         return (
-          <button type="button"
+          <div
             key={s.id}
-            onClick={() => setActive(s.id)}
             className={cn(
-              'group flex flex-none items-center gap-2 rounded-[var(--radius)] border py-1.5 pl-3 pr-2 font-mono text-xs',
+              'group flex flex-none items-center rounded-[var(--radius)] border font-mono text-xs',
               s.id === active
                 ? cn('border-border2 bg-panel2', closed ? 'text-muted' : 'text-text')
                 : cn('border-transparent hover:bg-panel', closed ? 'text-faint' : 'text-muted'),
             )}
           >
-            <StatusDot color={closed ? 'var(--color-faint)' : KIND_TONE[s.kind]} glow={s.status === 'running'} />
-            {s.label}
-            {closed && <span className="font-mono text-[10px] text-faint">closed</span>}
-            <span
-              role="button"
-              tabIndex={-1}
+            <button
+              type="button"
+              aria-pressed={s.id === active}
+              onClick={() => setActive(s.id)}
+              className="flex items-center gap-2 py-1.5 pl-3 pr-2"
+            >
+              <StatusDot color={closed ? 'var(--color-faint)' : KIND_TONE[s.kind]} glow={s.status === 'running'} />
+              {s.label}
+              {closed && <span className="font-mono text-[10px] text-faint">closed</span>}
+            </button>
+            <button
+              type="button"
               data-tip="Close terminal"
-              onClick={(e) => {
-                e.stopPropagation();
-                void closeTab(s.id);
-              }}
-              className="rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel group-hover:opacity-100"
+              aria-label={`Close ${s.label}`}
+              onClick={() => void closeTab(s.id)}
+              className="mr-2 rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel focus-visible:opacity-100 group-hover:opacity-100"
             >
               <Icon name="close" size={12} />
-            </span>
-          </button>
+            </button>
+          </div>
         );
       })}
       <button type="button"

@@ -76,6 +76,11 @@ describe('ConsoleHeader run selection', () => {
     expect(screen.getByRole('button', { name: 'Stop' })).not.toHaveAttribute('data-tip');
   });
 
+  it('names the menu with the report, panels and layout', () => {
+    renderHeader();
+    expect(screen.getByRole('button', { name: 'Report, panels and layout' })).toHaveAttribute('aria-haspopup', 'listbox');
+  });
+
   it('falls back to the server active run when the selection belongs to no run of this session', () => {
     useUI.setState({ activeRunId: 'run-elsewhere' });
     renderHeader();
