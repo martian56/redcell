@@ -22,6 +22,7 @@ from ...repositories import settings as settings_repo
 from ...schemas import ExecutionSettings, LlmSettings
 from .. import context_window, media
 from ..execution import build_backend
+from ..llm import has_usable_credentials
 from ..provider_errors import describe_provider_error
 from ..run.compaction import MANUAL
 from ..run.support import bad_call_result, not_run_result, parse_tool_args, proxy_url_with_creds
@@ -224,7 +225,12 @@ class PlanningRunner(LiveRunner):
             if settings.run_mode != "live":
                 transcript = await self._simulated(transcript, fresh)
             elif not self._has_key():
-                await self._post_failure(f"No API key is set for {self.llm.cfg.provider}.")
+                reason = (
+                    "No custom endpoint is set for custom."
+                    if self.llm.cfg.provider == "custom"
+                    else f"No API key is set for {self.llm.cfg.provider}."
+                )
+                await self._post_failure(reason)
                 await self._save(previous, seen)
                 return
             else:
@@ -253,8 +259,10 @@ class PlanningRunner(LiveRunner):
         self._files = [f.filename for f in files]
 
     def _has_key(self) -> bool:
-        cfg = self.llm.cfg
-        return bool(cfg.api_key) or cfg.provider in ("ollama", "custom")
+        return any(
+            has_usable_credentials(client.cfg.provider, client.cfg.api_key, client.cfg.api_base)
+            for client in (self.llm, *self.llm.fallbacks)
+        )
 
     async def _save(self, transcript: list[dict[str, Any]], seen: set[str]) -> None:
         patch = {"messages": _trim_transcript(transcript), "seen": sorted(seen),
