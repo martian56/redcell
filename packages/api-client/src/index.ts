@@ -2,6 +2,7 @@ export * from './types';
 export type {
   ApiClient,
   Unsubscribe,
+  LinkListener,
   CreateSessionInput,
   UpdateSessionInput,
   CreateDraftSessionInput,

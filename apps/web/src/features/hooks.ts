@@ -4,6 +4,7 @@ import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import { trackLink } from '@/lib/liveLink';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
@@ -813,18 +814,26 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   useEffect(() => {
     if (!runId) return;
     let active = true;
-    const unsub = api.chat.subscribe(runId, (m) => {
-      if (active) setMessages((prev) => mergeChat(prev, [m]));
-    });
-    api.chat
-      .history(runId)
-      .then((h) => {
-        if (active) setMessages((prev) => mergeChat(prev, h));
-      })
-      .catch(() => undefined);
+    const load = () =>
+      void api.chat
+        .history(runId)
+        .then((h) => {
+          if (active) setMessages((prev) => mergeChat(prev, h));
+        })
+        .catch(() => undefined);
+    const link = trackLink(`chat:${runId}`, load);
+    const unsub = api.chat.subscribe(
+      runId,
+      (m) => {
+        if (active) setMessages((prev) => mergeChat(prev, [m]));
+      },
+      link.report,
+    );
+    load();
     return () => {
       active = false;
       unsub();
+      link.release();
     };
   }, [api, runId]);
 
@@ -845,23 +854,33 @@ export function useRunEvents(runId: string | null, max = 60) {
     let active = true;
     setEvents([]);
     if (!runId) return;
+    const load = (merge: (live: EventMsg[], older: EventMsg[]) => EventMsg[]) =>
+      void api.events
+        .history(runId, { limit: max })
+        .then((h) => {
+          if (!active) return;
+          setEvents((live) => {
+            const seen = new Set(live.map((e) => e.id));
+            return merge(live, h.filter((e) => !seen.has(e.id))).slice(0, max);
+          });
+        })
+        .catch(() => {});
+    const link = trackLink(`events:${runId}`, () =>
+      load((live, missed) => [...live, ...missed].sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts))),
+    );
     // Subscribe first so no live event is lost while history loads.
-    const unsub = api.events.subscribe(runId, (e) => {
-      setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, max)));
-    });
-    api.events
-      .history(runId, { limit: max })
-      .then((h) => {
-        if (!active) return;
-        setEvents((live) => {
-          const seen = new Set(live.map((e) => e.id));
-          return [...live, ...h.filter((e) => !seen.has(e.id))].slice(0, max);
-        });
-      })
-      .catch(() => {});
+    const unsub = api.events.subscribe(
+      runId,
+      (e) => {
+        setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, max)));
+      },
+      link.report,
+    );
+    load((live, older) => [...live, ...older]);
     return () => {
       active = false;
       unsub();
+      link.release();
     };
   }, [api, runId, max]);
   return events;
@@ -886,11 +905,13 @@ export function useKnowledgeUses(sessionId: string | null, runId: string | null)
     };
     setUses([]);
     if (!sessionId) return;
-    const unsub = runId ? api.events.subscribe(runId, (e) => add([e])) : undefined;
-    api.events
-      .sessionHistory(sessionId, { type: 'knowledge' })
-      .then(add)
-      .catch(() => undefined);
+    const load = () =>
+      void api.events
+        .sessionHistory(sessionId, { type: 'knowledge' })
+        .then(add)
+        .catch(() => undefined);
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), (up) => up && load()) : undefined;
+    load();
     return () => {
       active = false;
       unsub?.();
@@ -908,10 +929,8 @@ export function usePlan(runId: string | null) {
 
   useEffect(() => {
     if (!runId) return;
-    const unsub = api.events.subscribe(runId, (e) => {
-      if (e.type === 'plan') void qc.invalidateQueries({ queryKey: ['plan', runId] });
-    });
-    return unsub;
+    const refresh = () => void qc.invalidateQueries({ queryKey: ['plan', runId] });
+    return api.events.subscribe(runId, (e) => e.type === 'plan' && refresh(), (up) => up && refresh());
   }, [api, qc, runId]);
 
   return useQuery({

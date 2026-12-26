@@ -92,6 +92,8 @@ import type {
 
 export type Unsubscribe = () => void;
 
+export type LinkListener = (up: boolean) => void;
+
 export interface CreateSessionInput {
   name: string;
   client: string;
@@ -230,7 +232,7 @@ export interface ApiClient {
   agents: {
     graph(runId: string): Promise<AgentGraph>;
     get(id: string): Promise<Agent>;
-    subscribe(runId: string, cb: (usage: AgentUsage) => void): Unsubscribe;
+    subscribe(runId: string, cb: (usage: AgentUsage) => void, onLink?: LinkListener): Unsubscribe;
   };
   findings: {
     list(sessionId: string, params?: ListQuery): Promise<Finding[]>;
@@ -321,15 +323,15 @@ export interface ApiClient {
     send(runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage>;
     transcribe(runId: string, fileId: string): Promise<Transcription>;
     speech(messageId: string): Promise<Blob>;
-    subscribe(runId: string, cb: (m: ChatMessage) => void): Unsubscribe;
+    subscribe(runId: string, cb: (m: ChatMessage) => void, onLink?: LinkListener): Unsubscribe;
   };
   events: {
     history(runId: string, params?: ListQuery): Promise<EventMsg[]>;
     sessionHistory(sessionId: string, params?: ListQuery): Promise<EventMsg[]>;
-    subscribe(runId: string, cb: (e: EventMsg) => void): Unsubscribe;
+    subscribe(runId: string, cb: (e: EventMsg) => void, onLink?: LinkListener): Unsubscribe;
   };
   shellIO: {
-    subscribe(shellId: string, cb: (chunk: string) => void): Unsubscribe;
+    subscribe(shellId: string, cb: (chunk: string) => void, onLink?: LinkListener): Unsubscribe;
   };
   browser: {
     start(sessionId: string): Promise<{ ok: boolean; detail?: string }>;

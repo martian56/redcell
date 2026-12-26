@@ -5,6 +5,7 @@ import { hhmmss } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { eventText, isFeedEvent } from '@/lib/plan';
 import { Empty } from '@/components/ui/primitives';
+import { Reconnecting } from '@/components/ui/Reconnecting';
 import type { EventMsg, EventType } from '@redcell/api-client';
 
 type FeedType = Exclude<EventType, 'panel_hint'>;
@@ -79,13 +80,16 @@ export function LiveFeedPanel() {
   const events = useRunEvents(runId, 80).filter(isFeedEvent);
 
   if (!runId) return <Empty>No active run.</Empty>;
-  if (events.length === 0) return <Empty>Waiting for activity…</Empty>;
 
   return (
-    <div className="@container h-full overflow-auto">
-      {events.map((e, i) => (
-        <FeedRow key={e.id} e={e} sameSource={events[i - 1]?.source === e.source} />
-      ))}
+    <div className="flex h-full flex-col">
+      <Reconnecting link={`events:${runId}`} />
+      <div className="@container min-h-0 flex-1 overflow-auto">
+        {events.length === 0 ? <Empty>Waiting for activity…</Empty> : null}
+        {events.map((e, i) => (
+          <FeedRow key={e.id} e={e} sameSource={events[i - 1]?.source === e.source} />
+        ))}
+      </div>
     </div>
   );
 }

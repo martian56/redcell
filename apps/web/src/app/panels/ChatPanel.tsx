@@ -63,6 +63,7 @@ import type { KnowledgeUse } from '@/lib/knowledge';
 import { compactCommand, type ChatCompaction } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
+import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const MAX_FOCUS = 1000;
@@ -991,6 +992,7 @@ export function ChatPanel() {
         }}
       />
       <ReadAloudBar />
+      <Reconnecting link={`chat:${chatRunId}`} />
       {otherLive ? (
         <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
