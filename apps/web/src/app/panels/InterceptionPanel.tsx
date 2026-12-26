@@ -8,9 +8,11 @@ import {
   useDecideInterceptionEvent,
 } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
+import { errorDetail } from '@/lib/errors';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
+import { toast } from '@/components/ui/toast';
 import type { InterceptionAction, InterceptionPatternType } from '@redcell/api-client';
 
 type Tab = 'pending' | 'rules' | 'history';
@@ -105,17 +107,24 @@ function RulesTab({ sessionId }: { sessionId: string }) {
 
   const handleAdd = () => {
     if (!pattern.trim()) return;
-    createRule.mutate({
-      sessionId,
-      input: {
-        pattern: pattern.trim(),
-        patternType,
-        toolFilter: toolFilter.trim() || undefined,
-        action,
+    createRule.mutate(
+      {
+        sessionId,
+        input: {
+          pattern: pattern.trim(),
+          patternType,
+          toolFilter: toolFilter.trim() || undefined,
+          action,
+        },
       },
-    });
-    setPattern('');
-    setToolFilter('');
+      {
+        onSuccess: () => {
+          setPattern((current) => (current === pattern ? '' : current));
+          setToolFilter((current) => (current === toolFilter ? '' : current));
+        },
+        onError: (err) => toast(errorDetail(err) ?? 'The rule could not be saved.', 'error'),
+      },
+    );
   };
 
   return (
@@ -169,7 +178,12 @@ function RulesTab({ sessionId }: { sessionId: string }) {
             />
           </div>
         </div>
-        <Button variant="primary" className="h-7 px-3 text-[11px]" onClick={handleAdd}>
+        <Button
+          variant="primary"
+          className="h-7 px-3 text-[11px]"
+          disabled={createRule.isPending}
+          onClick={handleAdd}
+        >
           + Add rule
         </Button>
       </div>
