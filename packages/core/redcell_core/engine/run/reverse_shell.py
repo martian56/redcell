@@ -8,6 +8,7 @@ from ...bus import shell_channel, shell_input_channel
 from ...config import settings
 from ...db import session_scope
 from ...repositories import listeners as listeners_repo
+from ...repositories import runs as runs_repo
 from ...repositories import secrets as secrets_repo
 from ...repositories import shells as shells_repo
 from ...shell_output import persist as persist_shell_output
@@ -140,13 +141,16 @@ class ReverseShellMixin:
                             lst = await listeners_repo.get(s, listener_id)
                             if lst:
                                 lst.sessions_count += 1
+                            run = await runs_repo.get(s, self.run_id)
+                            live = run is not None and run.status in runs_repo.LIVE_STATUSES
                         from .. import caught
                         caught.record(self.session_id, shell_id, remote)
                         await self._event("listener", "net",
                                           f"caught reverse shell {shell_id} from {remote} on "
                                           f"{self._listener_where()}:{port}")
                         await self._hint_panel("terminals", "the agent caught a reverse shell")
-                        await self._advance_phase("Post-Exploitation")
+                        if live:
+                            await self._advance_phase("Post-Exploitation")
 
         out_t = asyncio.create_task(pump_out())
         in_t = asyncio.create_task(pump_in())
