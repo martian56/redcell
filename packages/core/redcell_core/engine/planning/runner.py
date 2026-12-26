@@ -225,7 +225,12 @@ class PlanningRunner(LiveRunner):
             if settings.run_mode != "live":
                 transcript = await self._simulated(transcript, fresh)
             elif not self._has_key():
-                await self._post_failure(f"No API key is set for {self.llm.cfg.provider}.")
+                reason = (
+                    "No custom endpoint is set for custom."
+                    if self.llm.cfg.provider == "custom"
+                    else f"No API key is set for {self.llm.cfg.provider}."
+                )
+                await self._post_failure(reason)
                 await self._save(previous, seen)
                 return
             else:
@@ -254,8 +259,10 @@ class PlanningRunner(LiveRunner):
         self._files = [f.filename for f in files]
 
     def _has_key(self) -> bool:
-        cfg = self.llm.cfg
-        return has_usable_credentials(cfg.provider, cfg.api_key, cfg.api_base)
+        return any(
+            has_usable_credentials(client.cfg.provider, client.cfg.api_key, client.cfg.api_base)
+            for client in (self.llm, *self.llm.fallbacks)
+        )
 
     async def _save(self, transcript: list[dict[str, Any]], seen: set[str]) -> None:
         patch = {"messages": _trim_transcript(transcript), "seen": sorted(seen),
