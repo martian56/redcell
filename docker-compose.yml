@@ -87,12 +87,18 @@ services:
         python -c 'import json,sys; ak,sk=open(sys.argv[1]).read().strip(),open(sys.argv[2]).read().strip(); print(json.dumps({"identities":[{"name":"redcell","credentials":[{"accessKey":ak,"secretKey":sk}],"actions":["Admin","Read","Write","List","Tagging"]}]}))' "$$d/s3_access_key" "$$d/s3_secret_key" > "$$d/s3.json.tmp" && mv "$$d/s3.json.tmp" "$$d/s3.json"
         if [ ! -s "$$d/admin_password" ]; then
           umask 077; python -c 'import secrets; print(secrets.token_urlsafe(18))' > "$$d/admin_password"
-          echo "=================================================================="
-          echo " REDCELL first run: generated an admin password:"
-          echo "     $$(cat "$$d/admin_password")"
-          echo " Stored in the redcell_secrets volume. Log in and change it."
-          echo "=================================================================="
+          if [ -n "$$(printf '%s' "$$REDCELL_ADMIN_PASSWORD" | tr -d '[:space:]')" ]; then
+            echo " REDCELL first run: using the password from REDCELL_ADMIN_PASSWORD."
+          else
+            echo "=================================================================="
+            echo " REDCELL first run: generated an admin password:"
+            echo "     $$(cat "$$d/admin_password")"
+            echo " Stored in the redcell_secrets volume. Log in and change it."
+            echo "=================================================================="
+          fi
         fi
+    environment:
+      REDCELL_ADMIN_PASSWORD: ${REDCELL_ADMIN_PASSWORD:-}
     volumes:
       - redcell_secrets:/run/redcell
     restart: 'no'
