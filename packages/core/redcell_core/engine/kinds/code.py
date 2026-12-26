@@ -17,7 +17,7 @@ CODE = Kind(
     id="code",
     label="Code review",
     orchestrator_sections=(
-        "code_role", "objective", "code_source", "code_review",
+        "code_role", "objective", "run_brief", "code_source", "code_review",
         "operator_comms", "task_plan", "finish_review", "plain_text",
     ),
     executor_sections=("code_role", "code_read_only"),
