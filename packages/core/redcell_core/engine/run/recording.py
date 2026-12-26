@@ -16,6 +16,7 @@ from ...repositories import intel as intel_repo
 from ...repositories import loot as loot_repo
 from ...repositories import notifications as notifications_repo
 from ...repositories import proxy_entries as proxy_repo
+from ..host_merge import clean_ports, find_host, merge_host, merge_tech, split_host
 from ..scope import SHELLS, command_start, shell_c_script, shell_commands
 from .decisions import _current_decision
 
@@ -418,16 +419,27 @@ class RecordingMixin:
         await self._event("orchestrator", "net", f"loot: {args.get('kind', 'item')} {label}")
         return {"recorded": True}
 
-    async def _record_host(self, args: dict[str, Any]) -> dict[str, Any]:
-        host = args.get("host", "")
+    async def _record_host(self, args: dict[str, Any], *, by_address: bool = False) -> dict[str, Any]:
+        host, port = split_host(args.get("host", ""))
         if not host:
             return {"recorded": False}
+        ip = args.get("ip")
+        ports = clean_ports(args.get("ports"))
+        if port is not None and all(p["port"] != port for p in ports):
+            ports.append({"port": port, "service": ""})
+        tech = merge_tech([], args.get("tech"))
         async with session_scope() as s:
-            if await hosts_repo.exists(s, self.session_id, host):
+            await hosts_repo.lock_session(s, self.session_id)
+            row = find_host(await hosts_repo.list_for_session(s, self.session_id), host, ip, by_address=by_address)
+            if row is None:
+                await hosts_repo.create(s, {"session_id": self.session_id, "host": host, "ip": ip,
+                                            "ports": ports, "tech": tech, "source": args.get("source", "")})
+            elif not merge_host(row, ip, ports, tech):
                 return {"recorded": False, "duplicate": True}
-            await hosts_repo.create(s, {"session_id": self.session_id, "host": host, "ip": args.get("ip"),
-                                        "ports": args.get("ports") or [], "tech": args.get("tech") or [],
-                                        "source": args.get("source", "")})
+            known, count = (row.host, len(row.ports or [])) if row is not None else (None, 0)
+        if known is not None:
+            await self._event("recon", "net", f"host updated: {known} ({count} ports known)")
+            return {"recorded": True, "merged_into": known}
         await self._event("recon", "net", f"host: {host}")
         return {"recorded": True}
 
