@@ -1,5 +1,7 @@
 """A run records one finding per weakness and merges restatements (issue #454)."""
 
+import asyncio
+
 import pytest
 from redcell_core.bus import Bus
 from redcell_core.db import session_scope
@@ -76,10 +78,10 @@ class TestMatches:
         assert not matches(_c("Input injection!", f"{HOST}/run", "CWE-78"), a)
 
     def test_hostless_location_is_not_a_wildcard(self):
-        a = _c("CSRF on profile", "http://10.0.0.5/profile")
-        b = _c("CSRF on settings", "/settings")
+        a = _c("JWT alg none accepted", "http://10.0.0.5/profile")
+        b = _c("Unsigned JWT accepted", "/settings")
         assert not matches(b, a)
-        resolved = candidate("CSRF on settings", "/settings", None, "10.0.0.5")
+        resolved = candidate("Unsigned JWT accepted", "/settings", None, "10.0.0.5")
         assert matches(resolved, a)
 
     def test_default_host_needs_exactly_one_target(self):
@@ -100,6 +102,45 @@ class TestMatches:
         assert matches(_c("Server banner leak", f"{HOST}/", "CWE-200"), a)
         assert not matches(_c("Server banner leak", f"{HOST}/", None), a)
         assert matches(_c("verbose  banner!", f"{HOST}/"), a)
+
+
+class TestDifferentWeaknessesStayApart:
+    @pytest.mark.parametrize("first,second", [
+        (("Session fixation", "/login", "CWE-384"), ("Session cookie missing HttpOnly", "/login", "CWE-1004")),
+        (("Session fixation", "/", None), ("Cookie missing HttpOnly flag", "/", None)),
+        (("Session fixation", "/", None), ("Session cookie problem", "/", "CWE-1004")),
+        (("JWT alg none accepted", "/api/login", "CWE-347"), ("Weak JWT signing secret", "/api/login", "CWE-347")),
+        (("CSRF on password change", "/pw", "CWE-352"), ("CSRF on transfer", "/transfer", "CWE-352")),
+        (("CSRF on /pw", "", "CWE-352"), ("CSRF on /transfer", "", "CWE-352")),
+        (("No rate limit on OTP", "/login", "CWE-307"), ("Login brute force possible", "/login", "CWE-307")),
+        (("No rate limit on OTP", "/otp", "CWE-307"), ("Login brute force possible", "/login", "CWE-307")),
+        (("SQL injection", "/items?sort=1", "CWE-89"), ("SQL injection", "/items?q=1", "CWE-89")),
+        (("SQL injection in sort parameter", "/items", "CWE-89"), ("SQL injection in q parameter", "/items", "CWE-89")),
+        (("Reflected XSS in `name`  parameter", "/hi?name=1&lang=2", None), ("XSS in 'lang' parameter", "/hi", None)),
+        (("Clickjacking", "/", None), ("HSTS not set", "/", None)),
+    ])
+    def test_both_ways(self, first, second):
+        a, b = (_c(title, HOST + path, cwe) for title, path, cwe in (first, second))
+        assert not matches(b, a) and not matches(a, b)
+
+
+class TestRestatementsStillMerge:
+    @pytest.mark.parametrize("first,second", [
+        (("Session cookie missing HttpOnly", "/login", "CWE-1004"), ("No HttpOnly or Secure on session cookie", "/", None)),
+        (("Weak JWT signing secret", "/api/login", None), ("JWT secret key is guessable", "/api/me", "CWE-347")),
+        (("CSRF on password change", "/pw", "CWE-352"), ("Password form has no CSRF token", "/pw/", None)),
+        (("CSRF on password change", "/pw", None), ("No CSRF protection in the app", "", None)),
+        (("Login brute force possible", "/login", "CWE-307"), ("No account lockout", "/login", None)),
+        (("Missing rate limiting", "/login", None), ("Login brute force", "/login", None)),
+        (("SQL injection", "/items?q=1", "CWE-89"), ("Blind SQLi via the vulnerable parameter", "/items?q=2&page=1", None)),
+        (("SQL injection in search parameter", "/items?q=1", None), ("SQL injection", "/items?q='", None)),
+        (("SQL injection in id parameter", "/items", None), ("SQL injection (UNION)", "/items", "CWE-89")),
+        (("Command injection", "/ping?ip=1&Submit=Submit", None), ("OS command injection in ip", "/ping", "CWE-78")),
+        (("Clickjacking", "/", None), ("Missing security headers", "/x", None)),
+    ])
+    def test_both_ways(self, first, second):
+        a, b = (_c(title, HOST + path, cwe) for title, path, cwe in (first, second))
+        assert matches(b, a) and matches(a, b)
 
 
 def test_finding_line():
@@ -161,6 +202,22 @@ async def test_jwt_issue_is_recorded_once(runner):
     assert row.title == "JWT algorithm confusion (alg:none accepted)"
     assert (row.severity, row.cvss) == ("critical", 9.8)
     assert "document.cookie" in row.evidence_response and "credits 99999" in row.evidence_response
+
+
+@pytest.mark.asyncio
+async def test_agents_recording_the_same_issue_together_make_one_finding(runner):
+    titles = ["Command injection in ip", "OS command injection", "cmdi on ping", "Command injection (RCE)"]
+    out = await asyncio.gather(*(runner._record_finding({
+        "title": t, "severity": "critical", "location": f"{HOST}/ping", "cwe": "CWE-78"}) for t in titles))
+    assert len({r["id"] for r in out}) == 1 and len(await _open(runner)) == 1
+
+
+@pytest.mark.asyncio
+async def test_two_parameters_of_one_page_are_two_findings(runner):
+    for name in ("sort", "q"):
+        await runner._record_finding({"title": "SQL injection", "severity": "high",
+                                      "location": f"{HOST}/items?{name}=1", "cwe": "CWE-89"})
+    assert [f.location for f in await _open(runner)] == [f"{HOST}/items?sort=1", f"{HOST}/items?q=1"]
 
 
 @pytest.mark.asyncio
