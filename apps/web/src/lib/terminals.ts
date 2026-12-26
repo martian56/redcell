@@ -1,7 +1,9 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
+import type { Shell } from '@redcell/api-client';
 import { errorStatus } from '@/lib/errors';
+import { trackLink } from '@/lib/liveLink';
 import { queryClient } from '@/lib/query';
 import { createShellInputSender, type ShellInputSender } from '@/lib/shellInput';
 
@@ -79,6 +81,20 @@ const THEME = {
   brightWhite: '#ffffff',
 };
 
+async function savedOutput(shellId: string): Promise<string> {
+  const cached = queryClient.getQueriesData<Shell[]>({ queryKey: ['shells'] });
+  const shell = cached.flatMap(([, list]) => list ?? []).find((s) => s.id === shellId);
+  if (!shell) return '';
+  const fresh = await apiClient.shells.list(shell.sessionId);
+  return fresh.find((s) => s.id === shellId)?.buffer ?? '';
+}
+
+function notYetIn(saved: string, chunks: string): string {
+  let overlap = Math.min(saved.length, chunks.length);
+  while (overlap > 0 && !saved.endsWith(chunks.slice(0, overlap))) overlap -= 1;
+  return chunks.slice(overlap);
+}
+
 export function acquireTerminal(shellId: string, prompt: string, buffer?: string): TerminalEntry {
   const existing = registry.get(shellId);
   if (existing) return existing;
@@ -104,7 +120,28 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     term.write(`\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
   }
 
-  const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
+  let disposed = false;
+  let held: string[] | null = null;
+  const refill = async () => {
+    const chunks: string[] = held ?? [];
+    held = chunks;
+    const saved = await savedOutput(shellId).catch(() => '');
+    if (disposed || held !== chunks) return;
+    held = null;
+    const live = chunks.join('');
+    if (saved) term.reset();
+    const text = saved + notYetIn(saved, live);
+    if (text) term.write(text);
+  };
+  const link = trackLink(`shell:${shellId}`, () => void refill());
+  const unsub = apiClient.shellIO.subscribe(
+    shellId,
+    (chunk) => {
+      if (held) held.push(chunk);
+      else term.write(chunk);
+    },
+    link.report,
+  );
 
   const input = attachInput(shellId);
 
@@ -125,7 +162,9 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     teardown: (keepInput) => {
       onData.dispose();
       detachInput(shellId, !keepInput);
+      disposed = true;
       unsub();
+      link.release();
       term.dispose();
       el.remove();
     },

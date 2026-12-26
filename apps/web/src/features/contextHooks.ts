@@ -34,11 +34,11 @@ export function useRunContext(runId: string | null) {
   useLiveUsage(runId);
   useEffect(() => {
     if (!runId) return;
-    return api.events.subscribe(runId, (e) => {
-      if (e.type !== 'compaction') return;
+    const refresh = () => {
       void qc.invalidateQueries({ queryKey: ['context', runId] });
       void qc.invalidateQueries({ queryKey: ['compactions', runId] });
-    });
+    };
+    return api.events.subscribe(runId, (e) => e.type === 'compaction' && refresh(), (up) => up && refresh());
   }, [api, qc, runId]);
   return useQuery({
     queryKey: ['context', runId],
@@ -88,11 +88,13 @@ export function useCompactionNotes(sessionId: string | null, runId: string | nul
     };
     setNotes([]);
     if (!sessionId) return;
-    const unsub = runId ? api.events.subscribe(runId, (e) => add([e])) : undefined;
-    api.events
-      .sessionHistory(sessionId, { type: 'compaction', limit: 500 })
-      .then(add)
-      .catch(() => undefined);
+    const load = () =>
+      void api.events
+        .sessionHistory(sessionId, { type: 'compaction', limit: 500 })
+        .then(add)
+        .catch(() => undefined);
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), (up) => up && load()) : undefined;
+    load();
     return () => {
       active = false;
       unsub?.();

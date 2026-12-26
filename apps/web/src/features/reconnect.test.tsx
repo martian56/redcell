@@ -1,0 +1,104 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import { act, render, screen } from '@testing-library/react';
+import type { ChatMessage, EventMsg, LinkListener } from '@redcell/api-client';
+
+const h = vi.hoisted(() => {
+  const chatLinks: LinkListener[] = [];
+  const eventLinks: LinkListener[] = [];
+  const store = { chat: [] as ChatMessage[], events: [] as EventMsg[] };
+  const api = {
+    chat: {
+      sessionHistory: async () => [...store.chat],
+      history: async () => [...store.chat],
+      subscribe: (_run: string, _cb: unknown, onLink: LinkListener) => {
+        chatLinks.push(onLink);
+        return () => undefined;
+      },
+    },
+    events: {
+      history: async () => [...store.events],
+      subscribe: (_run: string, _cb: unknown, onLink: LinkListener) => {
+        eventLinks.push(onLink);
+        return () => undefined;
+      },
+    },
+  };
+  return { api, store, chatLinks, eventLinks };
+});
+
+vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+
+import { LiveFeedPanel } from '@/app/panels/LiveFeedPanel';
+import { Reconnecting } from '@/components/ui/Reconnecting';
+import { useUI } from '@/store/ui';
+import { useSessionChat } from './hooks';
+
+const message = (id: string, ts: string) =>
+  ({ id, runId: 'run-1', role: 'assistant', text: id, ts }) as unknown as ChatMessage;
+const event = (id: string, ts: string) =>
+  ({ id, runId: 'run-1', source: 'orchestrator', type: 'tool', text: id, ts }) as unknown as EventMsg;
+
+const LOST = 'Connection lost. Reconnecting...';
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)));
+
+beforeEach(() => {
+  h.chatLinks.length = 0;
+  h.eventLinks.length = 0;
+  h.store.chat = [message('first', '2026-12-01T09:00:00Z')];
+  h.store.events = [event('scan started', '2026-12-01T09:00:00Z')];
+  useUI.setState({ activeRunId: 'run-1' });
+});
+
+function Chat() {
+  const { messages } = useSessionChat('ses-1', 'run-1');
+  return (
+    <div>
+      <Reconnecting link="chat:run-1" />
+      {messages.map((m) => (
+        <p key={m.id}>{m.text}</p>
+      ))}
+    </div>
+  );
+}
+
+it('shows that the chat is offline and loads what was missed when it is back', async () => {
+  const view = render(<Chat />);
+  await settle();
+  expect(screen.queryByRole('status')).toBeNull();
+
+  act(() => h.chatLinks[0]!(false));
+  expect(screen.getByRole('status')).toHaveTextContent(LOST);
+
+  h.store.chat = [...h.store.chat, message('missed', '2026-12-01T09:01:00Z')];
+  act(() => h.chatLinks[0]!(true));
+  await settle();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByText('missed')).toBeInTheDocument();
+  expect(screen.getAllByText('first')).toHaveLength(1);
+
+  act(() => h.chatLinks[0]!(false));
+  view.unmount();
+  render(<Reconnecting link="chat:run-1" />);
+  expect(screen.queryByRole('status')).toBeNull();
+});
+
+it('puts missed activity in its place, newest first', async () => {
+  render(<LiveFeedPanel />);
+  await settle();
+  act(() => h.eventLinks[0]!(false));
+  expect(screen.getByRole('status')).toHaveTextContent(LOST);
+
+  h.store.events = [
+    event('port 80 open', '2026-12-01T09:02:00Z'),
+    event('port 22 open', '2026-12-01T09:01:00Z'),
+    ...h.store.events,
+  ];
+  act(() => h.eventLinks[0]!(true));
+  await settle();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getAllByText(/scan started|open$/).map((e) => e.textContent!.replace('TOOL', ''))).toEqual([
+    'port 80 open',
+    'port 22 open',
+    'scan started',
+  ]);
+});

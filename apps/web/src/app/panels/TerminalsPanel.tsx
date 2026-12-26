@@ -8,6 +8,7 @@ import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
+import { Reconnecting } from '@/components/ui/Reconnecting';
 import type { ShellKind } from '@redcell/api-client';
 
 const KIND_TONE: Record<ShellKind, string> = {
@@ -108,6 +109,7 @@ export function TerminalsPanel() {
           This shell is closed and no longer takes input.
         </div>
       )}
+      {current ? <Reconnecting link={`shell:${current.id}`} /> : null}
       <div className="min-h-0 flex-1">
         {current ? (
           <Terminal

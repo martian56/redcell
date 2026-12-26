@@ -5,7 +5,10 @@ const h = vi.hoisted(() => {
   const terms: { options: Record<string, unknown> }[] = [];
   const write = vi.fn(async (_id: string, _data: string): Promise<void> => undefined);
   const invalidate = vi.fn();
-  return { handlers, terms, write, invalidate };
+  const written: string[] = [];
+  const link: { cb?: (chunk: string) => void; onLink?: (up: boolean) => void } = {};
+  const list = vi.fn(async (_sessionId: string): Promise<unknown[]> => []);
+  return { handlers, terms, write, invalidate, written, link, list };
 });
 
 vi.mock('@xterm/xterm', () => ({
@@ -17,7 +20,12 @@ vi.mock('@xterm/xterm', () => ({
     }
     loadAddon() {}
     open() {}
-    write() {}
+    write(text: string) {
+      h.written.push(text);
+    }
+    reset() {
+      h.written.length = 0;
+    }
     dispose() {}
     onData(cb: (data: string) => void) {
       h.handlers.push(cb);
@@ -29,11 +37,22 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit() {} } }));
 vi.mock('@/lib/api', () => ({
   apiMode: 'http',
   apiClient: {
-    shells: { write: h.write },
-    shellIO: { subscribe: () => () => undefined },
+    shells: { write: h.write, list: h.list },
+    shellIO: {
+      subscribe: (_id: string, cb: (chunk: string) => void, onLink: (up: boolean) => void) => {
+        h.link.cb = cb;
+        h.link.onLink = onLink;
+        return () => undefined;
+      },
+    },
   },
 }));
-vi.mock('@/lib/query', () => ({ queryClient: { invalidateQueries: h.invalidate } }));
+vi.mock('@/lib/query', () => ({
+  queryClient: {
+    invalidateQueries: h.invalidate,
+    getQueriesData: () => [[['shells', 'ses-1'], [{ id: 'sh-1', sessionId: 'ses-1' }]]],
+  },
+}));
 
 import { acquireTerminal, disposeTerminal, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
 
@@ -45,6 +64,9 @@ beforeEach(() => {
   h.write.mockReset();
   h.write.mockImplementation(async () => undefined);
   h.invalidate.mockClear();
+  h.written.length = 0;
+  h.list.mockReset();
+  h.list.mockImplementation(async () => []);
 });
 
 describe('setTerminalInput', () => {
@@ -209,5 +231,35 @@ describe('terminal input ordering', () => {
     await settle();
     expect(h.write.mock.calls).toEqual([['sh-1', 'a']]);
     expect(shellInputsInUse()).toEqual([]);
+  });
+});
+
+describe('after a dropped connection', () => {
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('fills in the output that was missed without repeating any', async () => {
+    let answer: (shells: unknown[]) => void = () => undefined;
+    h.list.mockImplementation(() => new Promise((r) => (answer = r)));
+    acquireTerminal('sh-1', 'root@target', 'one\n');
+    h.link.onLink?.(false);
+    h.link.onLink?.(true);
+    h.link.cb?.('three\n');
+    h.link.cb?.('four\n');
+    expect(h.written.join('')).toBe('one\n');
+    answer([{ id: 'sh-1', buffer: 'one\ntwo\nthree\n' }]);
+    await settle();
+    expect(h.list).toHaveBeenCalledWith('ses-1');
+    expect(h.written.join('')).toBe('one\ntwo\nthree\nfour\n');
+    h.link.cb?.('five\n');
+    expect(h.written.join('')).toBe('one\ntwo\nthree\nfour\nfive\n');
+  });
+
+  it('keeps the screen and the new output when the saved output cannot be loaded', async () => {
+    h.list.mockRejectedValue(new Error('500'));
+    acquireTerminal('sh-1', 'root@target', 'one\n');
+    h.link.onLink?.(true);
+    h.link.cb?.('two\n');
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\n');
   });
 });
