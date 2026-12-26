@@ -16,6 +16,7 @@ from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...storage import safe_filename, storage
 from .. import scope
+from ..host_merge import find_host, split_host
 from .support import clip_output
 from .support import is_source_url as _is_source_url
 from .support import safe_source as _safe_source
@@ -233,10 +234,11 @@ class WorkspaceMixin:
         """Seed the attack surface with the in-scope targets."""
         import urllib.parse
         for t in self.targets:
-            host = urllib.parse.urlparse(t).hostname or t
+            host = urllib.parse.urlparse(t).hostname or split_host(t)[0] or t
             try:
                 async with session_scope() as s:
-                    if not await hosts_repo.exists(s, self.session_id, host):
+                    await hosts_repo.lock_session(s, self.session_id)
+                    if find_host(await hosts_repo.list_for_session(s, self.session_id), host, None) is None:
                         await hosts_repo.create(s, {"session_id": self.session_id, "host": host,
                                                     "tech": [], "ports": [], "source": "target"})
             except Exception:
