@@ -4,7 +4,7 @@ import { useAgentGraph, useFindings, useSession } from '@/features/hooks';
 import { useLiveUsage } from '@/features/contextHooks';
 import { isActive } from '@/features/agents';
 import { useNow } from '@/lib/useNow';
-import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
+import { Empty, Pill, SeverityTag } from '@/components/ui/primitives';
 import type { Finding } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
 import { AgentWatch } from './agents/AgentWatch';
@@ -144,10 +144,6 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
           {finding.retestEvidence && <Code>{finding.retestEvidence}</Code>}
         </div>
       ) : null}
-      <div className="flex flex-wrap gap-2 pt-1">
-        <Button variant="primary">Add to report</Button>
-        <Button>Open in proxy</Button>
-      </div>
     </div>
   );
 }
