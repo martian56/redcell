@@ -12,9 +12,9 @@ from redcell_core.engine.runner import LiveRunner
 from redcell_core.schemas import LlmSettings
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 64
-VISION, TEXT_ONLY = ("anthropic", "claude-opus-5-5"), ("deepseek", "deepseek-v4-pro")
+VISION, TEXT_ONLY = ("openai", "gpt-5.5"), ("deepseek", "deepseek-v4-pro")
 SHOT = {"kind": "image", "fileId": "f1", "mime": "image/png", "name": "login.png"}
-PROVIDERS = [hm.ProviderInfo("anthropic", "Anthropic", ("claude-opus-5-5", "claude-haiku-5-5")),
+PROVIDERS = [hm.ProviderInfo("openai", "OpenAI", ("gpt-5.5", "gpt-5.4-mini")),
              hm.ProviderInfo("deepseek", "DeepSeek", ("deepseek-v4-pro",)),
              hm.ProviderInfo("google", "Google", ("gemini-3.6-flash",))]
 
@@ -35,7 +35,7 @@ def _client(model, sent, down):
 @pytest.fixture
 def run(monkeypatch):
     state = types.SimpleNamespace(sent=[], down={VISION}, helpers=[], events=[], chat=[], booked=[], choices={},
-                                  keyed={"anthropic", "deepseek", "google"})
+                                  keyed={"openai", "deepseek", "google"})
     monkeypatch.setattr(settings, "run_mode", "live")
     primary = _client(VISION, state.sent, state.down)
     primary.fallbacks = [_client(TEXT_ONLY, state.sent, state.down)]
@@ -99,9 +99,9 @@ async def test_the_failed_primary_is_not_the_helper(run, choice):
 
 
 async def test_another_model_of_the_primary_provider_helps_when_nothing_else_can(run):
-    run.keyed = {"anthropic", "deepseek"}
+    run.keyed = {"openai", "deepseek"}
     await run.runner._complete(_messages(), [])
-    assert run.helpers == [("anthropic", "claude-haiku-5-5")]
+    assert run.helpers == [("openai", "gpt-5.4-mini")]
 
 
 async def test_an_image_forced_on_the_primary_is_not_forced_on_the_fallback(run):
