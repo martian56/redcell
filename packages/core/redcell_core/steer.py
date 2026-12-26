@@ -1,6 +1,7 @@
 """Cross-process coordination between the API and the worker (requires shared Redis).
 
-- steer queue: operator directives the orchestrator drains at each plan step.
+- steer queue: operator directives the orchestrator reads at each plan step. They leave the
+  queue once that step is saved. Executor reports are held the same way.
 - awaiting flag: set while blocked on an ask_operator question, so the next
   operator message is routed as the answer, not a new directive."""
 
@@ -8,6 +9,8 @@ from __future__ import annotations
 
 import json
 import secrets
+import time
+import uuid
 
 import redis.asyncio as redis
 
@@ -15,9 +18,15 @@ from .config import settings
 
 _r = redis.from_url(settings.redis_url, decode_responses=True)
 
+REPORTS_TTL = 30 * 24 * 3600
+
 
 def _steer_key(run_id: str) -> str:
     return f"steer:{run_id}"
+
+
+def _reports_key(run_id: str) -> str:
+    return f"executor-reports:{run_id}"
 
 
 def _awaiting_key(run_id: str) -> str:
@@ -31,7 +40,7 @@ async def push_steer(run_id: str, text: str, *,
                      message_id: str | None = None) -> bool:
     """Queue an operator directive; False when Redis did not keep it."""
     try:
-        payload = json.dumps({"text": text, "attachments": attachments or [],
+        payload = json.dumps({"id": uuid.uuid4().hex, "text": text, "attachments": attachments or [],
                               "priority": priority, "playbooks": playbooks or [],
                               "message_id": message_id})
         await _r.rpush(_steer_key(run_id), payload)
@@ -40,24 +49,59 @@ async def push_steer(run_id: str, text: str, *,
         return False
 
 
-async def drain_steer(run_id: str) -> list[dict]:
-    out: list[dict] = []
+async def read_steer(run_id: str) -> list[dict]:
+    """The queued directives in order. They stay queued until `ack_steer` gets their ids."""
     try:
-        while True:
-            v = await _r.lpop(_steer_key(run_id))
-            if v is None:
-                break
-            try:
-                parsed = json.loads(v)
-                if isinstance(parsed, dict):
-                    out.append(parsed)
-                else:
-                    out.append({"text": str(v), "attachments": [], "priority": False})
-            except (json.JSONDecodeError, TypeError):
-                out.append({"text": str(v), "attachments": [], "priority": False})
+        values = await _r.lrange(_steer_key(run_id), 0, -1)
+    except Exception:
+        return []
+    return [_directive(v) for v in values]
+
+
+def _directive(value: str) -> dict:
+    try:
+        parsed = json.loads(value)
+    except (json.JSONDecodeError, TypeError):
+        parsed = None
+    if not isinstance(parsed, dict):
+        parsed = {"text": str(value), "attachments": [], "priority": False}
+    return {**parsed, "id": parsed.get("id") or value}
+
+
+async def ack_steer(run_id: str, ids: list[str]) -> None:
+    done = set(ids)
+    try:
+        for value in await _r.lrange(_steer_key(run_id), 0, -1):
+            if _directive(value)["id"] in done:
+                await _r.lrem(_steer_key(run_id), 1, value)
     except Exception:
         pass
-    return out
+
+
+async def keep_report(run_id: str, entry: dict) -> bool:
+    """Hold an executor report until the orchestrator has used it; False when Redis did not keep it."""
+    try:
+        key = _reports_key(run_id)
+        await _r.hset(key, entry["id"], json.dumps({**entry, "at": time.time()}, default=str))
+        await _r.expire(key, REPORTS_TTL)
+        return True
+    except Exception:
+        return False
+
+
+async def kept_reports(run_id: str) -> list[dict]:
+    try:
+        entries = [json.loads(v) for v in (await _r.hgetall(_reports_key(run_id))).values()]
+    except Exception:
+        return []
+    return sorted(entries, key=lambda e: e.get("at") or 0)
+
+
+async def ack_reports(run_id: str, ids: list[str]) -> None:
+    try:
+        await _r.hdel(_reports_key(run_id), *ids)
+    except Exception:
+        pass
 
 
 async def set_awaiting(run_id: str, on: bool, *, message_id: str | None = None,

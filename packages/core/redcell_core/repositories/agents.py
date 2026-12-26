@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Agent, AgentEdge
 from . import ids
 
+STOPPED_EARLY = "Stopped before it finished"
+LOST = "Did not finish before the run stopped"
 _CLOSED_OUTCOMES = {"idle": "The run was stopped", "failed": "The run failed"}
 
 
@@ -76,6 +78,24 @@ async def close_open(s: AsyncSession, run_id: str, status: str) -> int:
     )
     await s.flush()
     return result.rowcount or 0
+
+
+async def unreported(s: AsyncSession, run_id: str) -> list[Agent]:
+    """Executors that ended with their run instead of finishing, and that nobody was told about yet."""
+    stmt = (select(Agent)
+            .where(Agent.run_id == run_id, Agent.role == "executor",
+                   or_(Agent.status.in_(("running", "waiting")),
+                       Agent.outcome.in_((STOPPED_EARLY, *_CLOSED_OUTCOMES.values()))))
+            .order_by(Agent.started_at.asc().nulls_first(), Agent.id))
+    return list((await s.scalars(stmt)).all())
+
+
+async def close_unreported(s: AsyncSession, row: Agent) -> None:
+    if row.status in ("running", "waiting"):
+        row.status = "idle"
+    row.finished_at = row.finished_at or ids.now_iso()
+    row.outcome = LOST
+    await s.flush()
 
 
 async def add_edge(s: AsyncSession, run_id: str, from_id: str, to_id: str) -> AgentEdge:
