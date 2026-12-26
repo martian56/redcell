@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { AvailableModel } from '@redcell/api-client';
-import { useAvailableModels, useCreateRun, useRuns, useSession, useSettings } from '@/features/hooks';
+import { useAvailableModels, useCreateRun, useReadyProviders, useRuns, useSession, useSettings } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { Dialog } from '@/components/ui/Dialog';
 import { Field, SelectTrigger, TextInput } from '@/components/ui/fields';
@@ -8,7 +8,8 @@ import { Combobox } from '@/components/ui/Combobox';
 import { toast } from '@/components/ui/toast';
 import { runConflictMessage } from '@/lib/errors';
 import { useOpenRun } from './useConsoleRun';
-import { modelMetaText } from '@/lib/modelMeta';
+import { customModels } from '@/lib/customModel';
+import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 import { ModelMeta } from '@/components/ui/ModelMeta';
 import { initialRunModel } from '@/lib/runModel';
 
@@ -27,6 +28,7 @@ export function NewRunDialog({
   const sessionQuery = useSession(sessionId);
   const runsQuery = useRuns(sessionId);
   const { data: models } = useAvailableModels();
+  const ready = useReadyProviders();
   const pickedFor = useRef<{ sessionId: string | null } | null>(null);
 
   const [name, setName] = useState('Full assessment');
@@ -39,7 +41,7 @@ export function NewRunDialog({
   }, [open]);
 
   const contextPending =
-    settingsQuery.isPending || (!!sessionId && (sessionQuery.isPending || runsQuery.isPending));
+    !ready || settingsQuery.isPending || (!!sessionId && (sessionQuery.isPending || runsQuery.isPending));
 
   useEffect(() => {
     if (!open) {
@@ -51,17 +53,18 @@ export function NewRunDialog({
       pickedFor.current = null;
       setSelected(null);
     }
-    if (!models || models.length === 0 || contextPending) return;
+    if (!models || contextPending || (models.length === 0 && ready.length === 0)) return;
     pickedFor.current = { sessionId };
-    setSelected(initialRunModel(models, sessionQuery.data, runsQuery.data, settingsQuery.data?.llm));
-  }, [open, sessionId, models, contextPending, sessionQuery.data, runsQuery.data, settingsQuery.data]);
+    setSelected(initialRunModel(models, sessionQuery.data, runsQuery.data, settingsQuery.data?.llm, ready));
+  }, [open, sessionId, models, contextPending, ready, sessionQuery.data, runsQuery.data, settingsQuery.data]);
 
   const choose = (m: AvailableModel) => {
     pickedFor.current = { sessionId };
     setSelected(m);
   };
 
-  const noModels = models && models.length === 0;
+  const noModels = models?.length === 0 && ready?.length === 0;
+  const listed = models?.some((m) => m.provider === selected?.provider && m.model === selected.model);
 
   const submit = async () => {
     if (!sessionId || !name.trim() || !selected) return;
@@ -118,11 +121,15 @@ export function NewRunDialog({
               getMeta={modelMetaText}
               minWidth={320}
               placeholder="Search models…"
+              custom={{
+                items: (text) => customModels(text, models ?? [], ready ?? [], selected?.provider),
+                note: () => NOT_IN_CATALOG,
+              }}
               onSelect={choose}
               trigger={<SelectTrigger>{selected ? selected.model : 'select model'}</SelectTrigger>}
             />
           )}
-          {selected && !noModels ? <ModelMeta facts={selected} /> : null}
+          {selected && !noModels ? <ModelMeta facts={listed ? selected : null} /> : null}
         </Field>
         <Field label="Instruction" hint="Optional. Scope focus, exclusions, objectives.">
           <textarea

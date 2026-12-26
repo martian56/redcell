@@ -10,6 +10,7 @@ const h = vi.hoisted(() => {
   ] as AvailableModel[];
   return {
     models,
+    ready: [{ id: 'meta', label: 'Meta' }, { id: 'openai', label: 'OpenAI' }, { id: 'openrouter', label: 'OpenRouter' }],
     session: { data: undefined as Partial<Session> | undefined, isPending: false },
     runs: { data: [] as Run[], isPending: false },
     settings: { data: { llm: { provider: 'meta', model: 'meta/muse-ember' } }, isPending: false },
@@ -19,6 +20,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('@/features/hooks', () => ({
   useAvailableModels: () => ({ data: h.models }),
+  useReadyProviders: () => h.ready,
   useCreateRun: () => h.create,
   useSettings: () => h.settings,
   useSession: () => h.session,
@@ -47,6 +49,28 @@ describe('NewRunDialog model', () => {
     expect(h.create.mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'ses-1', model: 'deepseek/deepseek-v4.1-flash-1214:tee', provider: 'openrouter' }),
     );
+  });
+
+  it('starts a run on a typed model id', async () => {
+    render(dialog());
+    fireEvent.click(screen.getByText('deepseek/deepseek-v4.1-flash-1214:tee'));
+    fireEvent.change(screen.getByPlaceholderText('Search models…'), { target: { value: 'vendor/text-model' } });
+    const offers = screen.getAllByRole('button', { name: /Use "vendor\/text-model"/ });
+    expect(offers[0]).toHaveTextContent('OpenRouter');
+    expect(offers).toHaveLength(3);
+    fireEvent.click(offers[0]!);
+    expect(screen.getByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() =>
+      expect(h.create.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ provider: 'openrouter', model: 'vendor/text-model' })),
+    );
+  });
+
+  it('opens on a session model that is not in the catalog', () => {
+    h.session = { data: { id: 'ses-1', provider: 'openai', model: 'text-model' }, isPending: false };
+    render(dialog());
+    expect(screen.getByText('text-model')).toBeInTheDocument();
+    expect(screen.getByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
   });
 
   it('waits for the session before picking so the default never flashes in', () => {
