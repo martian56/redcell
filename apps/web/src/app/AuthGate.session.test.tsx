@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 
 const me = vi.hoisted(() => vi.fn());
+const login = vi.hoisted(() => vi.fn());
 const api = vi.hoisted(() => ({
   auth: {
     firstRun: async () => ({ adminPasswordHint: undefined }),
     me,
-    login: async () => ({}),
+    login,
   },
 }));
 
@@ -82,6 +83,46 @@ describe('AuthGate session check', () => {
       await vi.advanceTimersByTimeAsync(60_000);
     });
     expect(me).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a refused sign in', () => {
+  beforeEach(() => {
+    login.mockReset();
+    useSession.setState({ authed: false });
+  });
+
+  async function attempt(err: unknown): Promise<string | null> {
+    login.mockRejectedValueOnce(err);
+    renderGate();
+    fireEvent.click(await screen.findByRole('button', { name: /sign in/i }));
+    const text = (await screen.findByRole('alert')).textContent;
+    cleanup();
+    return text;
+  }
+
+  it('says the password is wrong only when the server says so', async () => {
+    expect(await attempt(httpError(401))).toBe('That username and password do not match.');
+  });
+
+  it('says how long to wait after too many attempts', async () => {
+    expect(await attempt(Object.assign(httpError(429), { retryAfter: 42 }))).toBe(
+      'Too many attempts. Try again in 42 seconds.',
+    );
+    expect(await attempt(Object.assign(httpError(429), { retryAfter: 1 }))).toBe(
+      'Too many attempts. Try again in 1 second.',
+    );
+    expect(await attempt(httpError(429))).toBe('Too many attempts. Wait a minute and try again.');
+  });
+
+  it('says the server cannot be reached when it is down or restarting', async () => {
+    const down = 'Could not reach the server. It may be restarting, so try again in a moment.';
+    expect(await attempt(new TypeError('Failed to fetch'))).toBe(down);
+    expect(await attempt(httpError(502))).toBe(down);
+  });
+
+  it('blames the server for its own errors', async () => {
+    expect(await attempt(httpError(500))).toBe('The server could not sign you in. Try again in a moment.');
   });
 });
 
