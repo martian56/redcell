@@ -52,7 +52,7 @@ import {
   referencedIds,
   showsInline,
 } from './chat/Attachments';
-import { usePendingFiles } from './chat/pending';
+import { usePendingFiles, type PendingFile } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
 import { ChatCompactionRow } from './chat/CompactionNote';
@@ -464,6 +464,12 @@ function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }
   );
 }
 
+interface UnsentExtras {
+  playbooks: string[];
+  priority: boolean;
+  files: PendingFile[];
+}
+
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
@@ -665,7 +671,23 @@ export function ChatPanel() {
     [api, sessionId],
   );
   const pendingFiles = usePendingFiles(upload);
-  const { files, add: addFiles, remove: removeFile } = pendingFiles;
+  const { files, add: addFiles, remove: removeFile, restore: restoreFiles } = pendingFiles;
+
+  const unsent = useRef(new Map<string, UnsentExtras>());
+  const giveBack = useCallback(
+    (extras: UnsentExtras) => {
+      if (extras.playbooks.length) setPlaybooks(extras.playbooks);
+      if (extras.priority) setPriority(true);
+      restoreFiles(extras.files);
+    },
+    [restoreFiles],
+  );
+  useEffect(() => {
+    const extras = unsent.current.get(draftKey);
+    if (!extras) return;
+    unsent.current.delete(draftKey);
+    giveBack(extras);
+  }, [draftKey, giveBack]);
 
   const sendVoice = useCallback(
     async (said: string, att: ChatAttachment) => {
@@ -884,6 +906,7 @@ export function ChatPanel() {
     }
     const draftText = text;
     const draftPriority = priority;
+    const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
@@ -903,14 +926,17 @@ export function ChatPanel() {
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
-      const now = draft.current;
-      if (fromComposer && !now.text.trim() && now.playbooks.length === 0) {
-        setText(draftText);
-        setCaret(draftText.length);
-        setPlaybooks(attached);
-        if (draftPriority) setPriority(true);
-      }
-      pendingFiles.restore(ready);
+      if (!fromComposer) return;
+      const here = draftKeyRef.current === sentFrom;
+      const unused = !readDraft(sentFrom).trim() && !(here && draft.current.playbooks.length);
+      const extras = {
+        playbooks: unused ? attached : [],
+        priority: unused && draftPriority,
+        files: ready,
+      };
+      if (unused) useChatDrafts.getState().setDraft(sentFrom, draftText);
+      if (here) giveBack(extras);
+      else unsent.current.set(sentFrom, extras);
     });
     useReadAloud.getState().stop();
     setPriority(false);
