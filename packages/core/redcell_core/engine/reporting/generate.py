@@ -214,20 +214,28 @@ async def generate_report(report_id: str) -> None:
             key = f"{sid}/{ids.new_id('f')}/{_slug(title)}.{_EXT[fmt]}"
             await storage.put(settings.bucket_reports, key, data, _CT[fmt])
             async with session_scope() as s:
-                row = await files_repo.create(s, {
-                    "session_id": sid, "bucket": settings.bucket_reports, "object_key": key,
-                    "filename": f"{_slug(title)}.{_EXT[fmt]}", "kind": "report",
-                    "content_type": _CT[fmt], "size": len(data), "visibility": "private",
-                    "source": "report-generator",
-                })
-                artifacts[fmt] = row.id
+                kept = await reports_repo.get(s, report_id, lock=True) is not None
+                if kept:
+                    row = await files_repo.create(s, {
+                        "session_id": sid, "bucket": settings.bucket_reports, "object_key": key,
+                        "filename": f"{_slug(title)}.{_EXT[fmt]}", "kind": "report",
+                        "content_type": _CT[fmt], "size": len(data), "visibility": "private",
+                        "source": "report-generator",
+                    })
+                    artifacts[fmt] = row.id
+                    await reports_repo.update(s, report_id, {"artifacts": dict(artifacts)})
+            if not kept:
+                await storage.delete(settings.bucket_reports, key)
+                return
 
         async with session_scope() as s:
-            await reports_repo.update(s, report_id, {
+            done = await reports_repo.update(s, report_id, {
                 "status": "ready", "artifacts": artifacts,
                 "file_id": artifacts.get("pdf"), "summary": narrative.get("executive_summary"),
                 "error": None,
             })
+            if done is None:
+                return
             await notifications_repo.notify(
                 s,
                 kind="report_ready",

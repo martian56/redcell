@@ -12,8 +12,12 @@ async def list_for_session(s: AsyncSession, sid: str) -> list[Report]:
         select(Report).where(Report.session_id == sid).order_by(Report.created_at.desc()))).all())
 
 
-async def get(s: AsyncSession, rid: str) -> Report | None:
-    return await s.get(Report, rid)
+async def get(s: AsyncSession, rid: str, *, lock: bool = False) -> Report | None:
+    return await s.get(Report, rid, with_for_update=lock or None)
+
+
+def file_ids(row: Report) -> list[str]:
+    return list(dict.fromkeys(f for f in (*(row.artifacts or {}).values(), row.file_id) if f))
 
 
 async def create(s: AsyncSession, sid: str, title: str, formats: list[str] | None = None) -> Report:
