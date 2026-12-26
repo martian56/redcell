@@ -31,12 +31,35 @@ def build_nmap_command(target: str, ports: str | None = None,
     return " ".join(shlex.quote(p) for p in parts)
 
 
-def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
-    """Return up hosts with their open ports/services from nmap -oX output."""
-    hosts: list[dict[str, Any]] = []
+def _report(output: str) -> ET.Element | None:
+    start = output.find("<?xml")
+    if start < 0:
+        start = output.find("<nmaprun")
+    end = output.rfind("</nmaprun>")
+    if start < 0 or end < start:
+        return None
     try:
-        root = ET.fromstring(xml)
+        return ET.fromstring(output[start:end + len("</nmaprun>")])
     except ET.ParseError:
+        return None
+
+
+def scan_problem(output: str) -> str | None:
+    """Why the output does not show a finished scan, or None when it does."""
+    root = _report(output)
+    if root is None:
+        return "nmap wrote no readable report"
+    total = root.find("./runstats/hosts")
+    if total is not None and total.get("total") == "0":
+        return "nmap scanned no host, so the target did not resolve or is not valid"
+    return None
+
+
+def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
+    """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored."""
+    hosts: list[dict[str, Any]] = []
+    root = _report(xml)
+    if root is None:
         return hosts
     for host in root.findall("host"):
         status = host.find("status")

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import shlex
 from typing import Any
 
@@ -72,10 +73,11 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
 # ---- ffuf / gobuster -> discovered paths ----
 
 def build_ffuf_command(url: str, wordlist: str | None = None, vhost: bool = False) -> str:
-    """ffuf writing a JSON report to a temp file, then cat it, so parsing gets clean
-    JSON without ffuf's progress noise on stdout."""
+    """ffuf writing a JSON report to a temp file of its own, then cat it, so parsing gets clean
+    JSON without ffuf's progress noise on stdout. A failed scan prints its log instead and keeps its exit code."""
     wl = wordlist or DEFAULT_WORDLIST
-    out = "/tmp/rc-ffuf.json"
+    base_path = f"/tmp/rc-ffuf-{secrets.token_hex(8)}"
+    out, log = f"{base_path}.json", f"{base_path}.log"
     if vhost:
         base = url.rstrip("/")
         host = re.sub(r"^https?://", "", base)
@@ -84,21 +86,30 @@ def build_ffuf_command(url: str, wordlist: str | None = None, vhost: bool = Fals
         target = ["-u", url.rstrip("/") + "/FUZZ"]
     parts = ["ffuf", *target, "-w", wl, "-mc", _MATCH_CODES, "-of", "json", "-o", out, "-s"]
     cmd = " ".join(shlex.quote(p) for p in parts)
-    return f"{cmd} >/dev/null 2>&1; cat {out}"
+    return (f"({cmd} >{log} 2>&1; code=$?; if [ $code -eq 0 ]; then cat {out} || code=1; else tail -c 2000 {log}; fi; "
+            f"rm -f {out} {log}; exit $code)")
+
+
+def _ffuf_report(output: str) -> dict[str, Any] | None:
+    text = output.strip()
+    start = text.find("{")
+    if start < 0:
+        return None
+    try:
+        doc = json.loads(text[start:])
+    except json.JSONDecodeError:
+        return None
+    return doc if "results" in doc else None
+
+
+def has_ffuf_report(output: str) -> bool:
+    return _ffuf_report(output) is not None
 
 
 def parse_ffuf_json(output: str) -> list[dict[str, Any]]:
     """ffuf JSON report: {results: [{url, status, length, ...}]}."""
-    text = output.strip()
-    start = text.find("{")
-    if start < 0:
-        return []
-    try:
-        doc = json.loads(text[start:])
-    except json.JSONDecodeError:
-        return []
     out: list[dict[str, Any]] = []
-    for r in doc.get("results") or []:
+    for r in (_ffuf_report(output) or {}).get("results") or []:
         out.append({
             "url": r.get("url", ""),
             "status": r.get("status", 0),
