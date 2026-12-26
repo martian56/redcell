@@ -13,7 +13,7 @@ export function SessionsPage() {
   const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
 
-  const rows = newestActivityFirst(sessions ?? []).filter(
+  const rows = (sessions ?? []).filter(
     (s) => (status === 'all' || s.status === status) && (kind === 'all' || s.kind === kind),
   );
 
@@ -75,7 +75,7 @@ export function SessionsPage() {
                   </td>
                 </tr>
               ) : (
-                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
+                newestActivityFirst(rows).map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
               )}
             </tbody>
           </table>
