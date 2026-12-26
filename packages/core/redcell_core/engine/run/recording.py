@@ -249,6 +249,7 @@ class RecordingMixin:
         loc = args.get("location", "")
         rating = rate(args.get("severity", "info"), args.get("cvss"), args.get("cvss_vector"))
         async with session_scope() as s:
+            await findings_repo.lock_session(s, self.session_id)
             wanted = str(args.get("id") or "").strip()
             if wanted:
                 target = await findings_repo.get(s, wanted)
