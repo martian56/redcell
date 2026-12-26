@@ -303,7 +303,8 @@ class LiveRunner(
             await self._close_objective()
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
-                completing = not self._stop_requested and run is not None and run.status != "stopped"
+                completing = not self._stop_requested and run is not None and (
+                    run.status not in ("stopped", "failed"))
             cut_short = completing and self._limit_hit
             outcome = "done" if completing and not cut_short else "idle"
             if completing:

@@ -42,11 +42,11 @@ class RetestResult:
 
 
 async def run_engagement(ctx, run_id: str) -> None:
-    async with session_scope() as s:
-        if not await runs_repo.claim(s, run_id):
-            _log.info("run %s is not waiting to start, skipping its job", run_id)
-            return
     async with liveness.beating(run_id):
+        async with session_scope() as s:
+            if not await runs_repo.claim(s, run_id):
+                _log.info("run %s is not waiting to start, skipping its job", run_id)
+                return
         if settings.run_mode == "live":
             from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
             await LiveRunner(bus, run_id).run()
@@ -80,10 +80,20 @@ async def fail_lost_runs(ctx) -> None:
     async with session_scope() as s:
         running = [r.id for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
     for run_id in await liveness.lost(ctx["redis"], running):
-        await _fail_lost_run(run_id)
+        await _fail_lost_run(ctx["redis"], run_id)
 
 
-async def _fail_lost_run(run_id: str) -> None:
+async def watch_for_lost_runs(ctx) -> None:
+    while True:
+        await asyncio.sleep(liveness.CHECK_EVERY)
+        try:
+            if await liveness.my_turn_to_check(ctx["redis"]):
+                await fail_lost_runs(ctx)
+        except Exception:
+            _log.exception("could not check for runs without a worker")
+
+
+async def _fail_lost_run(redis, run_id: str) -> None:
     from redcell_core.repositories import agents as agents_repo
     from redcell_core.repositories import chat as chat_repo
     from redcell_core.repositories import notifications as notifications_repo
@@ -91,6 +101,9 @@ async def _fail_lost_run(run_id: str) -> None:
 
     async with session_scope() as s:
         if not await runs_repo.change_status(s, run_id, "failed", allowed=("running",)):
+            return
+        if await liveness.alive(redis, run_id):
+            await s.rollback()
             return
         run = await runs_repo.set_failed(s, run_id, LOST_RUN)
         await agents_repo.close_open(s, run_id, "failed")

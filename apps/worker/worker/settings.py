@@ -15,7 +15,6 @@ from redcell_core.storage import storage
 
 from .tasks import (
     compact_run,
-    fail_lost_runs,
     generate_report,
     operate_shell,
     plan_turn,
@@ -24,6 +23,7 @@ from .tasks import (
     retest_finding,
     retest_findings,
     run_engagement,
+    watch_for_lost_runs,
 )
 
 
@@ -35,15 +35,17 @@ async def on_startup(ctx) -> None:
     await reconcile_live_connections()
     await bus.mark_buffered_shells_dirty()
     ctx["shell_flush"] = asyncio.create_task(shell_output.flush_forever(bus))
+    ctx["lost_runs"] = asyncio.create_task(watch_for_lost_runs(ctx))
     await ctx["redis"].enqueue_job("resume_running")
 
 
 async def on_shutdown(ctx) -> None:
-    flusher = ctx.pop("shell_flush", None)
-    if flusher is not None:
-        flusher.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await flusher
+    for name in ("lost_runs", "shell_flush"):
+        task = ctx.pop(name, None)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
     with contextlib.suppress(Exception):
         await shell_output.flush_pending(bus)
     await bus.close()
@@ -52,8 +54,7 @@ async def on_shutdown(ctx) -> None:
 class WorkerSettings:
     functions = [run_engagement, plan_turn, resume_running, operate_shell, generate_report, retest_finding,
                  retest_findings, reindex_embeddings, compact_run]
-    cron_jobs = [cron(reindex_embeddings, minute=set(range(0, 60, 10)), run_at_startup=True, max_tries=1),
-                 cron(fail_lost_runs, second=30, max_tries=1)]
+    cron_jobs = [cron(reindex_embeddings, minute=set(range(0, 60, 10)), run_at_startup=True, max_tries=1)]
     on_startup = on_startup
     on_shutdown = on_shutdown
     redis_settings = redis_settings()

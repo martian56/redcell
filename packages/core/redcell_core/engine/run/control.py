@@ -165,4 +165,4 @@ class ControlMixin:
             return True
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)
-        return run is None or run.status == "stopped"
+        return run is None or run.status in ("stopped", "failed")
