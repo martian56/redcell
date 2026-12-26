@@ -243,6 +243,12 @@ deploy.sh                    self-host deploy, interactive or answered through t
 - [Console shell](docs/APP-SHELL.md) - the sidebar, menus, and dropdown positioning rules.
 - [Form controls](docs/FORMS.md) - the searchable combobox and when to use it over a native select.
 
+## Contributors
+
+<a href="https://github.com/martian56/redcell/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=martian56/redcell" alt="Contributors" />
+</a>
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and conventions, and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately through [SECURITY.md](SECURITY.md), not public issues.
