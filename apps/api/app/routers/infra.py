@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from redcell_core.endpoints import clean_host, clean_name, clean_proxy_kind, clean_proxy_url
 from redcell_core.keys import normalize_private_key
 from redcell_core.probe import probe_proxy, probe_server
 from redcell_core.repositories import ids
@@ -26,6 +29,21 @@ from ..deps import ListParams, db, list_params
 
 router = APIRouter(tags=["infra"], dependencies=[Depends(current_user)])
 
+_CLEAN: dict[str, Callable[[str], str]] = {
+    "name": lambda v: clean_name(v, "Name"),
+    "label": lambda v: clean_name(v, "Label"),
+    "host": clean_host,
+    "url": clean_proxy_url,
+    "kind": clean_proxy_kind,
+}
+
+
+def _checked(data: dict) -> dict:
+    try:
+        return {k: _CLEAN[k](v) if k in _CLEAN else v for k, v in data.items()}
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
 
 # ---- servers ----
 @router.get("/servers", response_model=list[Server])
@@ -46,15 +64,16 @@ async def get_server(sid: str, s: AsyncSession = Depends(db)) -> Server:
 @router.post("/servers", response_model=Server)
 async def create_server(body: CreateServerInput, s: AsyncSession = Depends(db)) -> Server:
     secret = normalize_private_key(body.private_key) or body.password
-    row = await servers_repo.create(s, {"name": body.name, "host": body.host, "username": body.username,
-                                        "region": body.region, "status": "unchecked"}, secret_plain=secret)
+    data = _checked({"name": body.name, "host": body.host, "username": body.username,
+                     "region": body.region, "status": "unchecked"})
+    row = await servers_repo.create(s, data, secret_plain=secret)
     return Server.model_validate(row)
 
 
 @router.patch("/servers/{sid}", response_model=Server)
 async def update_server(sid: str, body: UpdateServerInput, s: AsyncSession = Depends(db)) -> Server:
-    data = {k: v for k, v in {"name": body.name, "host": body.host, "username": body.username,
-                              "region": body.region}.items() if v is not None}
+    data = _checked({k: v for k, v in {"name": body.name, "host": body.host, "username": body.username,
+                                       "region": body.region}.items() if v is not None})
     secret = normalize_private_key(body.private_key) or body.password
     if secret or data:
         data["status"] = "unchecked"  # config changed; re-test to confirm
@@ -134,16 +153,16 @@ async def get_proxy(pid: str, s: AsyncSession = Depends(db)) -> Proxy:
 
 @router.post("/proxies", response_model=Proxy)
 async def create_proxy(body: CreateProxyInput, s: AsyncSession = Depends(db)) -> Proxy:
-    row = await proxies_repo.create(s, {"label": body.label, "url": body.url, "kind": body.kind,
-                                        "auth": body.auth, "username": body.username, "status": "unchecked"},
-                                    secret_plain=body.password)
+    data = _checked({"label": body.label, "url": body.url, "kind": body.kind,
+                     "auth": body.auth, "username": body.username, "status": "unchecked"})
+    row = await proxies_repo.create(s, data, secret_plain=body.password)
     return Proxy.model_validate(row)
 
 
 @router.patch("/proxies/{pid}", response_model=Proxy)
 async def update_proxy(pid: str, body: UpdateProxyInput, s: AsyncSession = Depends(db)) -> Proxy:
-    data = {k: v for k, v in {"label": body.label, "url": body.url, "kind": body.kind,
-                              "auth": body.auth, "username": body.username}.items() if v is not None}
+    data = _checked({k: v for k, v in {"label": body.label, "url": body.url, "kind": body.kind,
+                                       "auth": body.auth, "username": body.username}.items() if v is not None})
     if data or body.password:
         data["status"] = "unchecked"
     row = await proxies_repo.update(s, pid, data, secret_plain=body.password)
