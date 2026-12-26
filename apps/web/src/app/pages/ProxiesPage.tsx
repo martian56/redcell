@@ -4,8 +4,9 @@ import type { Proxy, ProxyHealth } from '@redcell/api-client';
 import { useCreateProxy, useProxies, useTestProxy } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { Dialog } from '@/components/ui/Dialog';
-import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { onActivate } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
@@ -31,6 +32,7 @@ export function ProxiesPage() {
   const create = useCreateProxy();
   const test = useTestProxy();
   const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const runTest = async (id: string) => {
     try {
@@ -52,16 +54,34 @@ export function ProxiesPage() {
     password: string;
   }>({ label: '', url: '', kind: 'http', auth: 'open', username: '', password: '' });
 
+  const openForm = () => {
+    setError(null);
+    setOpen(true);
+  };
+
   const submit = async () => {
-    if (!form.label.trim() || !form.url.trim()) return;
-    await create.mutateAsync({
-      label: form.label.trim(),
-      url: form.url.trim(),
-      kind: form.kind,
-      auth: form.auth,
-      username: form.auth === 'credentials' ? form.username : undefined,
-      password: form.auth === 'credentials' ? form.password : undefined,
-    });
+    if (!form.label.trim()) {
+      setError('Give the proxy a label.');
+      return;
+    }
+    if (!form.url.trim()) {
+      setError('Enter the URL of the proxy.');
+      return;
+    }
+    setError(null);
+    try {
+      await create.mutateAsync({
+        label: form.label.trim(),
+        url: form.url.trim(),
+        kind: form.kind,
+        auth: form.auth,
+        username: form.auth === 'credentials' ? form.username : undefined,
+        password: form.auth === 'credentials' ? form.password : undefined,
+      });
+    } catch (err) {
+      setError(errorDetail(err) ?? 'Could not add the proxy.');
+      return;
+    }
     setOpen(false);
     setForm({ label: '', url: '', kind: 'http', auth: 'open', username: '', password: '' });
     toast('Proxy added', 'success');
@@ -73,7 +93,7 @@ export function ProxiesPage() {
     <div className="wrap">
       <div className="filters">
         <div className="grow" />
-        <button type="button" className="btn pri sm" onClick={() => setOpen(true)}>
+        <button type="button" className="btn pri sm" onClick={openForm}>
           <Icon name="plus" />
           Add proxy
         </button>
@@ -201,6 +221,7 @@ export function ProxiesPage() {
               </Field>
             </div>
           ) : null}
+          <FormError message={error} />
         </div>
       </Dialog>
     </div>
