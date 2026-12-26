@@ -295,7 +295,7 @@ async def test_access_reminder_follows_executor_reports(monkeypatch):
         monkeypatch.setattr(r, "_event", noop)
         monkeypatch.setattr(r, "_stall_nudge", noop)
         monkeypatch.setattr(r, "_complete", fake_complete)
-        monkeypatch.setattr(runner_mod.steer, "drain_steer", no_steer)
+        monkeypatch.setattr(runner_mod.steer, "read_steer", no_steer)
         r._executor_reports = [{"agent": "web", "report": {"summary": "caught a reverse shell as www-data"}}]
         await r._plan({"messages": [], "steps": 0})
         texts = [m["content"] for m in captured["messages"]]

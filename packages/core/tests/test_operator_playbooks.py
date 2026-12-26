@@ -82,7 +82,7 @@ def _plan_hooks(monkeypatch, r: LiveRunner, directives: list[dict]) -> list[list
     async def quiet_event(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(steer, "drain_steer", fake_drain)
+    monkeypatch.setattr(steer, "read_steer", fake_drain)
     r._event = quiet_event
     r._complete = fake_complete
     r._stall_nudge = no_nudge
@@ -191,10 +191,12 @@ async def test_an_answer_with_new_playbooks_does_not_rearm_carried_ones(monkeypa
 @pytest.mark.asyncio
 async def test_steer_round_trip_keeps_playbooks():
     r = await _runner()
-    await steer.drain_steer(r.run_id)
+    await steer.read_steer(r.run_id)
     await steer.push_steer(r.run_id, "go", playbooks=[SQLI])
-    drained = await steer.drain_steer(r.run_id)
-    assert drained and drained[0]["playbooks"] == [SQLI]
+    queued = await steer.read_steer(r.run_id)
+    assert queued and queued[-1]["playbooks"] == [SQLI]
+    await steer.ack_steer(r.run_id, [d["id"] for d in queued])
+    assert await steer.read_steer(r.run_id) == []
 
 
 class _BrokenRedis:

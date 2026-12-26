@@ -241,7 +241,7 @@ class ExecutorMixin:
             report = {"executor": agent_name, "summary": f"executor error: {exc}"}
         finally:
             _executor_llm.reset(token)
-        self._executor_reports.append({"agent": agent_name, "report": report})
+        await self._keep_report(agent_name, report)
 
     async def _forced_closing_report(self, messages: list[dict[str, Any]], agent_name: str) -> str:
         """Ask an executor that ran out of steps for a closing summary, with no tools."""
@@ -254,11 +254,15 @@ class ExecutorMixin:
     def _drain_reports(self) -> list[dict[str, Any]]:
         reports = self._executor_reports
         self._executor_reports = []
+        self._used_reports = [*(getattr(self, "_used_reports", None) or []),
+                              *(r["id"] for r in reports if r.get("id"))]
+        reports = [{k: v for k, v in r.items() if k not in ("id", "at")} for r in reports]
         if reports and hasattr(self, "_objective_watch"):
             self._objective_watch(json.dumps(reports, default=str))
         return reports
 
-    async def _await_executors(self) -> dict[str, Any]:
+    async def _wait_executors(self) -> tuple[bool, set[asyncio.Task]]:
+        """Wait for the running executors. Returns early, with the ones still running, when the operator writes."""
         wake = self._wake_event()
         woken = False
         pending = {t for t in self._executor_tasks if not t.done()}
@@ -272,6 +276,10 @@ class ExecutorMixin:
             woken = wake.is_set()
             pending = {t for t in pending if not t.done()}
         wake.clear()
+        return woken, pending
+
+    async def _await_executors(self) -> dict[str, Any]:
+        woken, pending = await self._wait_executors()
         reports = self._drain_reports()
         out: dict[str, Any] = {"executor_reports": reports} if reports else {}
         if reports:
@@ -367,7 +375,7 @@ class ExecutorMixin:
             status, outcome = "done", _short_outcome(report.get("summary"))
             return report
         except asyncio.CancelledError:
-            status, outcome = "idle", "Stopped before it finished"
+            status, outcome = "idle", agents_repo.STOPPED_EARLY
             raise
         except Exception as exc:
             outcome = _short_outcome(exc) or type(exc).__name__

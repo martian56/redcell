@@ -275,7 +275,7 @@ async def test_plan_step_shows_the_plan_and_the_nudge(monkeypatch):
     monkeypatch.setattr(r, "_event", noop)
     monkeypatch.setattr(r, "_complete", fake_complete)
     monkeypatch.setattr(r, "_stall_nudge", nudge)
-    monkeypatch.setattr(runner_mod.steer, "drain_steer", no_directives)
+    monkeypatch.setattr(runner_mod.steer, "read_steer", no_directives)
     r._plan_tasks = [{"id": "t1", "title": "map hosts", "status": "in_progress", "note": ""}]
 
     out = await r._plan({"messages": [], "steps": 0})
