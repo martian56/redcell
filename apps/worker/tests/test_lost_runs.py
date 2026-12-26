@@ -1,5 +1,7 @@
 """Runs with no worker behind them are marked as failed."""
 
+import asyncio
+
 import pytest
 import redis.asyncio as redis
 from arq import create_pool
@@ -10,8 +12,8 @@ from redcell_core.queue import redis_settings
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
+from worker import settings as worker_settings
 from worker import tasks
-from worker.settings import WorkerSettings
 
 
 @pytest.fixture
@@ -78,10 +80,10 @@ async def test_a_run_with_a_worker_is_left_alone(pool, only, monkeypatch):
     rid = await _run()
     only.append(rid)
     async with liveness.beating(rid):
+        assert 0 < await pool.ttl(f"run-beat:{rid}") <= liveness.BEAT_EXPIRES
         for _ in range(3):
             await tasks.fail_lost_runs({"redis": pool})
-    assert await _status(rid) == "running"
-    await pool.set(f"run-beat:{rid}", "1", ex=30)
+    assert rid not in liveness._here
     for _ in range(3):
         await tasks.fail_lost_runs({"redis": pool})
     assert await _status(rid) == "running"
@@ -129,5 +131,47 @@ async def test_a_run_is_alive_while_its_job_works(pool, monkeypatch):
     assert seen == [True] and rid not in liveness._here
 
 
-def test_the_check_is_scheduled():
-    assert tasks.fail_lost_runs in [job.coroutine for job in WorkerSettings.cron_jobs]
+async def test_the_mark_is_renewed(pool, monkeypatch):
+    monkeypatch.setattr(liveness, "BEAT_EVERY", 0.05)
+    rid = await _run()
+    async with liveness.beating(rid):
+        await pool.delete(f"run-beat:{rid}")
+        for _ in range(40):
+            if await pool.exists(f"run-beat:{rid}"):
+                break
+            await asyncio.sleep(0.05)
+        assert await pool.exists(f"run-beat:{rid}")
+
+
+async def test_a_worker_that_takes_the_run_during_the_check_keeps_it(pool, posted):
+    rid = await _run()
+    async with liveness.beating(rid):
+        await tasks._fail_lost_run(pool, rid)
+    assert await _status(rid) == "running" and posted == []
+
+
+async def test_one_worker_does_each_check(pool):
+    await pool.delete(liveness._CHECK_KEY)
+    assert await liveness.my_turn_to_check(pool)
+    assert not await liveness.my_turn_to_check(pool)
+    await pool.delete(liveness._CHECK_KEY)
+
+
+async def test_the_check_keeps_going_without_taking_a_job_slot(pool, monkeypatch):
+    checks = []
+
+    async def check(ctx):
+        checks.append(1)
+        raise RuntimeError("redis is away")
+
+    async def always(r):
+        return True
+
+    monkeypatch.setattr(liveness, "CHECK_EVERY", 0.01)
+    monkeypatch.setattr(liveness, "my_turn_to_check", always)
+    monkeypatch.setattr(tasks, "fail_lost_runs", check)
+    task = asyncio.create_task(tasks.watch_for_lost_runs({"redis": pool}))
+    await asyncio.sleep(0.3)
+    task.cancel()
+    assert len(checks) > 1
+    assert "watch_for_lost_runs" in worker_settings.on_startup.__code__.co_names

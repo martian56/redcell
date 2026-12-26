@@ -17,7 +17,7 @@ from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import runs as runs_repo
 from sqlalchemy import delete
 from sqlalchemy.exc import OperationalError
-from test_objective_mode import ScriptLLM, _cleanup, _session_run
+from test_objective_mode import ScriptLLM, _call, _cleanup, _msg, _session_run
 
 
 class ClosableBackend(SimBackend):
@@ -98,5 +98,29 @@ async def test_a_kept_vpn_container_survives_a_loading_error(monkeypatch, sent):
     try:
         runner, run, _, _ = await _run(rid)
         assert run.status == "failed" and not runner.backend.closed
+    finally:
+        await _cleanup(sid)
+
+
+async def test_a_run_marked_as_failed_elsewhere_stops_and_stays_failed(sent):
+    sid, rid = await _session_run("Assess the shop.")
+
+    class FailedMeanwhile(ScriptLLM):
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            async with session_scope() as s:
+                await runs_repo.set_failed(s, rid, "The worker behind this run is gone.")
+            return await super().complete(messages, tools, tool_choice)
+
+    bus = Bus("redis://127.0.0.1:1")
+    await bus.connect()
+    runner = LiveRunner(bus, rid)
+    runner.llm = FailedMeanwhile([_msg(_call("decide_objective", objective_driven=False))])
+    runner.backend = ClosableBackend()
+    try:
+        await asyncio.wait_for(runner.run(), timeout=30)
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert (run.status, run.failure_reason) == ("failed", "The worker behind this run is gone.")
+        assert sent == []
     finally:
         await _cleanup(sid)
