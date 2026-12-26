@@ -67,16 +67,6 @@ beforeEach(() => {
   put({ id: 'a', kind: 'network', status: 'active' }, { id: 'b', kind: 'code', status: 'active' });
 });
 
-it('says so when the session does not exist', () => {
-  h.sessions = {};
-  h.error = Object.assign(new Error('404'), { status: 404 });
-  render(tree());
-  expect(screen.getByText('This session was not found. It may have been deleted.')).toBeInTheDocument();
-  expect(screen.queryByTestId('panels')).toBeNull();
-  act(() => screen.getByRole('link', { name: 'Go to sessions' }).click());
-  expect(screen.getByText('list')).toBeInTheDocument();
-});
-
 describe('ConsolePage layouts', () => {
   it('opens a session with no saved layout on the chat and keeps its kind', () => {
     render(tree());
@@ -192,4 +182,14 @@ describe('ConsolePage layouts', () => {
     expect(useWorkspace.getState().kind).toBe('osint');
     expect(shown()).toContain('intel');
   });
+});
+
+it('says so when the session does not exist', () => {
+  h.sessions = {};
+  h.error = Object.assign(new Error('404'), { status: 404 });
+  render(tree());
+  expect(screen.getByText('This session was not found. It may have been deleted.')).toBeInTheDocument();
+  expect(screen.queryByTestId('panels')).toBeNull();
+  act(() => screen.getByRole('link', { name: 'Go to sessions' }).click());
+  expect(screen.getByText('list')).toBeInTheDocument();
 });

@@ -578,6 +578,7 @@ export function ChatPanel() {
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
   }, [questionFocus, runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
 
+  const answering = useRef(false);
   const focusedFor = useRef(0);
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
@@ -868,7 +869,6 @@ export function ChatPanel() {
     }
   };
 
-  const answering = useRef(false);
   const submit = async (value?: string) => {
     if (value !== undefined) {
       if (answering.current) return;

@@ -1,9 +1,9 @@
 import { Fragment, useMemo, useState } from 'react';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
-import { oneOf, useUrlState } from '@/lib/urlState';
 import { Empty, Spinner, Button } from '@/components/ui/primitives';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
