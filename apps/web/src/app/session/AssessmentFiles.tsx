@@ -1,5 +1,6 @@
 import { useRef } from 'react';
 import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
+import { errorDetail } from '@/lib/errors';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 
@@ -10,8 +11,8 @@ export function useAssessmentUpload(sessionId: string) {
       try {
         await upload.mutateAsync({ file, kind: 'assessment' });
         toast(`Added ${file.name} to the assessment files`, 'success');
-      } catch {
-        toast(`Could not upload ${file.name}`, 'error');
+      } catch (err) {
+        toast(errorDetail(err) ?? `Could not upload ${file.name}`, 'error');
       }
     }
   };

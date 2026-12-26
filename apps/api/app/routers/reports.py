@@ -9,18 +9,20 @@ from redcell_core.schemas import CreateReportInput, Report
 from redcell_core.security import current_user
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..deps import db
+from ..deps import db, require_session
 
 router = APIRouter(tags=["reports"], dependencies=[Depends(current_user)])
 
 
 @router.get("/sessions/{sid}/reports", response_model=list[Report])
 async def list_reports(sid: str, s: AsyncSession = Depends(db)) -> list[Report]:
+    await require_session(s, sid)
     return [Report.model_validate(r) for r in await reports_repo.list_for_session(s, sid)]
 
 
 @router.post("/sessions/{sid}/reports", response_model=Report)
 async def create_report(sid: str, body: CreateReportInput, s: AsyncSession = Depends(db)) -> Report:
+    await require_session(s, sid)
     row = await reports_repo.create(s, sid, body.title, body.formats)
     schema = Report.model_validate(row)
     await s.commit()  # commit before enqueue; worker reads the report

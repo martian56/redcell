@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
+import { errorDetail } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
@@ -29,8 +30,8 @@ export function FilesPanel() {
     for (const file of Array.from(files)) {
       try {
         await upload.mutateAsync({ file, kind: 'assessment' });
-      } catch {
-        toast(`Could not upload ${file.name}`, 'error');
+      } catch (err) {
+        toast(errorDetail(err) ?? `Could not upload ${file.name}`, 'error');
       }
     }
     if (fileRef.current) fileRef.current.value = '';
