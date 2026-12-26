@@ -247,6 +247,8 @@ deploy.sh                    self-host deploy, interactive or answered through t
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, tests, and conventions, and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately through [SECURITY.md](SECURITY.md), not public issues.
 
+New here? Issues labelled [good first issue](https://github.com/martian56/redcell/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and self-contained, and [help wanted](https://github.com/martian56/redcell/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22) marks the ones we would like a hand with. Comment on an issue before you start so two people do not do the same work.
+
 ## Legal notice and responsible use
 
 REDCELL is intended solely for education, research, and legal, authorized security testing. Acceptable use includes your own systems and labs, deliberately vulnerable practice targets, capture-the-flag events, and engagements you are contracted to perform with the target owner's explicit written permission and a defined scope.
