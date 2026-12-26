@@ -37,7 +37,7 @@ def test_socks_wait_command_probes_the_port():
 def test_proxychains_wrap_only_wraps_when_active():
     assert pivot.proxychains_wrap("nmap -sT x", False) == "nmap -sT x"
     wrapped = pivot.proxychains_wrap("nmap -sT x", True)
-    assert wrapped.startswith("proxychains4 -f ")
+    assert wrapped.startswith("proxychains4 -q -f ")
     assert wrapped.endswith("nmap -sT x")
 
 
