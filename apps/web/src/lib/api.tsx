@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { createApiClient, type ApiClient, type ApiMode } from '@redcell/api-client';
+import { useSession } from '@/store/session';
 
 const mode: ApiMode = (import.meta.env.VITE_API_MODE ?? 'mock') as ApiMode;
 
@@ -8,6 +9,7 @@ export const apiClient: ApiClient = createApiClient({
   mode,
   baseUrl: import.meta.env.VITE_API_BASE_URL,
   wsUrl: import.meta.env.VITE_WS_URL,
+  onUnauthorized: () => useSession.getState().signOut(),
 });
 
 export const apiMode = mode;
