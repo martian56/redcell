@@ -113,13 +113,30 @@ def test_resolve_provider_credentials_matches_trailing_slash_for_custom_legacy_k
         ("ollama", "", "http://cred-ollama:11434", True),
         ("custom", "", None, False),
         ("custom", "", "http://cred-custom:8080/v1", True),
-        ("custom", "sk-custom", None, True),
+        ("custom", "sk-custom", None, False),
+        ("custom", "sk-custom", "http://cred-custom:8080/v1", True),
         ("openai", "", None, False),
         ("openai", "sk-openai", None, True),
     ],
 )
 def test_has_usable_credentials(provider, api_key, api_base, expected):
     assert has_usable_credentials(provider, api_key, api_base) is expected
+
+
+@pytest.mark.asyncio
+async def test_llm_client_rejects_custom_provider_without_api_base(monkeypatch):
+    called = False
+
+    async def fail_load():
+        nonlocal called
+        called = True
+        raise AssertionError("litellm should not be loaded without a custom api_base")
+
+    monkeypatch.setattr("redcell_core.engine.llm.load_litellm", fail_load)
+    client = LlmClient(LlmSettings(provider="custom", model="local", api_key="sk-real", api_base=None))
+    with pytest.raises(ValueError, match="api_base"):
+        await client.complete([{"role": "user", "content": "ping"}])
+    assert called is False
 
 
 def test_llm_client_kwargs_sets_placeholder_key_for_keyless_custom_endpoint():

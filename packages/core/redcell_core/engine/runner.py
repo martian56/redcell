@@ -37,7 +37,7 @@ from .execution import ExecResult, build_backend, build_device_backend, build_lo
 from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .kinds.base import DELEGATION
-from .llm import LlmClient, resolve_provider_credentials
+from .llm import LlmClient, has_usable_credentials, resolve_provider_credentials
 from .provider_errors import describe_provider_error, redact
 from .run import ReverseShellMixin
 from .run.artifacts import TargetArtifactsMixin
@@ -481,7 +481,7 @@ class LiveRunner(
                 if (fb.provider, fb.model) == (provider, model):
                     continue
                 fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
-                if not fb_key and fb.provider not in ("ollama", "custom"):
+                if not has_usable_credentials(fb.provider, fb_key, fb_base):
                     continue
                 fallback_cfgs.append(LlmSettings(
                     provider=fb.provider, model=fb.model, api_key=fb_key or "",

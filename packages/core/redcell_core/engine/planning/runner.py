@@ -22,6 +22,7 @@ from ...repositories import settings as settings_repo
 from ...schemas import ExecutionSettings, LlmSettings
 from .. import context_window, media
 from ..execution import build_backend
+from ..llm import has_usable_credentials
 from ..provider_errors import describe_provider_error
 from ..run.compaction import MANUAL
 from ..run.support import bad_call_result, not_run_result, parse_tool_args, proxy_url_with_creds
@@ -254,7 +255,7 @@ class PlanningRunner(LiveRunner):
 
     def _has_key(self) -> bool:
         cfg = self.llm.cfg
-        return bool(cfg.api_key) or cfg.provider in ("ollama", "custom")
+        return has_usable_credentials(cfg.provider, cfg.api_key, cfg.api_base)
 
     async def _save(self, transcript: list[dict[str, Any]], seen: set[str]) -> None:
         patch = {"messages": _trim_transcript(transcript), "seen": sorted(seen),

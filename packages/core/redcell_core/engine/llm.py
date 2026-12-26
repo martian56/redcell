@@ -70,14 +70,14 @@ def has_usable_credentials(provider: str, api_key: str, api_base: str | None) ->
     """Whether a resolved credential pair can safely construct an LlmClient.
 
     Ollama can run keyless against its explicit localhost default; `custom`
-    requires an explicit resolved endpoint when keyless so LiteLLM's OpenAI
+    always requires an explicit resolved endpoint so LiteLLM's OpenAI
     routing never falls back to OpenAI's default host or `OPENAI_API_KEY`.
     """
+    if provider == "custom":
+        return bool(api_base)
     if api_key:
         return True
-    if provider == "ollama":
-        return True
-    return provider == "custom" and bool(api_base)
+    return provider == "ollama"
 
 
 async def load_litellm() -> Any:
@@ -185,6 +185,8 @@ class LlmClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str = "auto",
     ) -> dict[str, Any]:
+        if self.cfg.provider == "custom" and not self.cfg.api_base:
+            raise ValueError("Custom provider requires an explicit api_base URL")
         litellm = await load_litellm()
 
         kwargs = self._kwargs()
