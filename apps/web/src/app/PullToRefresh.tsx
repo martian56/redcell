@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
 import { useIsMobile } from '@/lib/useIsMobile';
+import { refreshApp } from '@/lib/refreshApp';
 
 const THRESHOLD = 70;
 const MAX = 110;
@@ -8,7 +8,6 @@ const DAMP = 0.5;
 
 export function PullToRefresh({ className, children }: { className?: string; children: ReactNode }) {
   const isMobile = useIsMobile();
-  const qc = useQueryClient();
   const ref = useRef<HTMLDivElement>(null);
   const startY = useRef<number | null>(null);
   const pullRef = useRef(0);
@@ -56,11 +55,7 @@ export function PullToRefresh({ className, children }: { className?: string; chi
       refreshingRef.current = true;
       setRefreshing(true);
       setDist(THRESHOLD);
-      void qc.invalidateQueries().finally(() => {
-        refreshingRef.current = false;
-        setRefreshing(false);
-        setDist(0);
-      });
+      void refreshApp();
     };
     const onCancel = () => {
       startY.current = null;
@@ -77,7 +72,7 @@ export function PullToRefresh({ className, children }: { className?: string; chi
       el.removeEventListener('touchend', onEnd);
       el.removeEventListener('touchcancel', onCancel);
     };
-  }, [isMobile, qc]);
+  }, [isMobile]);
 
   return (
     <div ref={ref} className={className}>
