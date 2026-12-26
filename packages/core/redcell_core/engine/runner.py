@@ -175,7 +175,7 @@ class LiveRunner(
         self._executor_tasks: set[asyncio.Task] = set()
         self._executor_reports: list[dict[str, Any]] = []
         self._tool_catalog: str | None = None
-        self._failover_label = ""
+        self._failover_labels: dict[tuple[str, str], str] = {}
         self._llm_rotation = "off"
         self._executor_slot = 0
         self._nonce = secrets.token_hex(8)
@@ -949,12 +949,19 @@ class LiveRunner(
                         source: str = "orchestrator") -> dict[str, Any]:
         """LLM call that books token/cost usage onto the run and surfaces the model's reasoning."""
         client = _executor_llm.get() or self.llm
-        out = await client.complete(await self._hydrate(messages, client), tools=tools)
+        if getattr(client, "fallbacks", None) and any(media.MEDIA_KEY in m for m in messages):
+            out = await client.complete(messages, tools=tools, prepare=lambda c: self._hydrate(messages, c))
+        else:
+            out = await client.complete(await self._hydrate(messages, client), tools=tools)
+        first = self._main_model(client)
+        by = out.get("answered_by") or {}
+        if (by.get("provider"), by.get("model")) == first and self._failover_labels.pop(first, None):
+            await self._event(source, "steer", f"model failover over: back on {first[0]}/{first[1]}")
         failover = out.get("failover")
         if failover:
             label = f"{failover['provider']}/{failover['model']}"
-            if label != self._failover_label:
-                self._failover_label = label
+            if label != self._failover_labels.get(first):
+                self._failover_labels[first] = label
                 failed = "primary" if client is self.llm else f"{client.cfg.provider}/{client.cfg.model}"
                 await self._event(source, "steer",
                                   f"model failover: now using {label} ({failed} failed: {failover['error'][:120]})")

@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from ..config import settings
@@ -98,19 +99,24 @@ class LlmClient:
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str = "auto",
+        *,
+        prepare: Callable[[LlmClient], Awaitable[list[dict[str, Any]]]] | None = None,
     ) -> dict[str, Any]:
         """Complete on the active model, failing over down the ordered fallback
         list when a call errors after its own retries. A fallback that answers stays
         active for a cooldown so a dead primary is not retried on every call. With
         `raise_overflow` a conversation that is too long is handed back to the caller
-        to shorten instead of being sent to the next model."""
+        to shorten instead of being sent to the next model. `prepare` builds the messages
+        for the model that is about to be called, in place of `messages`."""
         if not self.fallbacks:
-            return await self._complete_once(messages, tools, tool_choice)
+            sent = await prepare(self) if prepare else messages
+            return await self._complete_once(sent, tools, tool_choice)
         first_error: Exception | None = None
         last_error: Exception | None = None
         for index, client in self._chain():
             try:
-                out = await client._complete_once(messages, tools, tool_choice)
+                sent = await prepare(client) if prepare else messages
+                out = await client._complete_once(sent, tools, tool_choice)
             except Exception as exc:
                 if self.raise_overflow and is_context_overflow(exc):
                     exc.refused_by = (client.cfg.provider, client.cfg.model)
