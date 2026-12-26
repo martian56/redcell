@@ -916,9 +916,11 @@ export function ChatPanel() {
     setPriority(false);
   };
 
+  const lastSettingsId = [...messages].reverse().find((m) => m.card?.type === 'settings')?.id;
+  const thread = messages.filter((m) => m.card?.type !== 'settings' || m.id === lastSettingsId);
   const answeredBefore = (idx: number) => {
-    const owner = messages[idx]?.runId;
-    return messages.slice(idx + 1).some((m) => m.role === 'operator' && m.runId === owner);
+    const owner = thread[idx]?.runId;
+    return thread.slice(idx + 1).some((m) => m.role === 'operator' && m.runId === owner);
   };
   const runById = new Map((runs ?? []).map((r) => [r.id, r]));
 
@@ -927,7 +929,7 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
 
-  const rows = withCompactions(withKnowledge(threadRows(messages, runs), knowledgeUses), compactionNotes);
+  const rows = withCompactions(withKnowledge(threadRows(thread, runs), knowledgeUses), compactionNotes);
   const onlySelectedRun = rows.every((r) => r.kind === 'empty' && r.run.id === runId);
   const empty =
     loaded &&
@@ -1242,7 +1244,7 @@ export function ChatPanel() {
                 const isPriority = m.role === 'operator' && m.priority;
                 const isUser = m.role === 'operator';
                 const usedPlaybooks = isUser ? (m.playbooks ?? []) : [];
-                const prev = messages[i - 1];
+                const prev = thread[i - 1];
                 const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
                 const newRun = row.divider;
                 const refs = !isUser && m.attachments?.length ? referencedIds(m.text) : null;

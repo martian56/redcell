@@ -352,7 +352,7 @@ export function SettingsCard({
   if (!latest || !session) {
     return (
       <div className="text-[12.5px] text-faint">
-        Settings: {summaryLine(card.values, lookups)}
+        Settings: {summaryLine(session ? valuesOf(session) : card.values, lookups)}
       </div>
     );
   }
