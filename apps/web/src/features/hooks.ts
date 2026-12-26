@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
@@ -1059,6 +1060,7 @@ export function useDeleteSession() {
     mutationFn: (id: string) => api.sessions.remove(id),
     onSuccess: (_result, id) => {
       useWorkspace.getState().forgetSession(id);
+      forgetDraftFiles(id);
       return qc.invalidateQueries({ queryKey: ['sessions'] });
     },
   });

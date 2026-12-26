@@ -39,6 +39,12 @@ const NO_FILES: PendingFile[] = [];
 
 export const useDraftFiles = create<{ files: Record<string, PendingFile[]> }>()(() => ({ files: {} }));
 
+export function forgetDraftFiles(draftKey: string): void {
+  const { [draftKey]: dropped, ...files } = useDraftFiles.getState().files;
+  dropped?.forEach((f) => dropPreview(f.preview));
+  useDraftFiles.setState({ files });
+}
+
 export function useDraftPendingFiles(draftKey: string, upload: Upload) {
   const files = useDraftFiles((s) => s.files[draftKey] ?? NO_FILES);
   const setFiles = useCallback<SetFiles>(
