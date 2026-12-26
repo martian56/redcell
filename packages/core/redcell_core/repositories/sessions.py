@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import Finding, Session
+from ..models import ChatMessage, Event, Finding, Run, Session
 from . import ids
 
 
@@ -61,7 +61,8 @@ async def set_active_run(s: AsyncSession, sid: str, run_id: str) -> None:
 async def severity_counts(s: AsyncSession, sid: str) -> dict[str, int]:
     base = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
     rows = await s.execute(
-        select(Finding.severity, func.count()).where(Finding.session_id == sid).group_by(Finding.severity))
+        select(Finding.severity, func.count())
+        .where(Finding.session_id == sid, Finding.status != "dismissed").group_by(Finding.severity))
     for sev, n in rows.all():
         if sev in base:
             base[sev] = int(n)
@@ -70,4 +71,16 @@ async def severity_counts(s: AsyncSession, sid: str) -> dict[str, int]:
 
 async def findings_count(s: AsyncSession, sid: str) -> int:
     return int(await s.scalar(
-        select(func.count()).select_from(Finding).where(Finding.session_id == sid)) or 0)
+        select(func.count()).select_from(Finding)
+        .where(Finding.session_id == sid, Finding.status != "dismissed")) or 0)
+
+
+async def last_activity(s: AsyncSession, sids: list[str]) -> dict[str, str]:
+    """When each session last had a run start, log an event or get a chat message."""
+    if not sids:
+        return {}
+    event = select(func.max(Event.ts)).where(Event.run_id == Run.id).correlate(Run).scalar_subquery()
+    message = select(func.max(ChatMessage.ts)).where(ChatMessage.run_id == Run.id).correlate(Run).scalar_subquery()
+    rows = await s.execute(select(Run.session_id, func.max(func.greatest(Run.started_at, event, message)))
+                           .where(Run.session_id.in_(sids)).group_by(Run.session_id))
+    return {sid: at for sid, at in rows.all()}
