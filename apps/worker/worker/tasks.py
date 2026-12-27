@@ -113,7 +113,7 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
 
 
 async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
-    from redcell_core.engine.llm import LlmClient
+    from redcell_core.engine.llm import LlmClient, has_usable_credentials, resolve_provider_credentials
     from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import provider_credentials as creds_repo
     from redcell_core.repositories import sessions as sessions_repo
@@ -133,15 +133,20 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
         base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
         provider = session.provider or base.provider
         model = session.model or base.model
-        api_key, api_base = await creds_repo.get_secret(s, provider)
-        if not api_key and provider == base.provider:
-            api_key, api_base = base.api_key, base.api_base
+        stored_key, stored_base = await creds_repo.get_secret(s, provider)
+        api_key, api_base = resolve_provider_credentials(
+            provider, stored_key, stored_base, base, inherit_same_provider_base=True,
+        )
 
-    if not api_key:
-        _log.warning("retest: no API key for provider %s", provider)
-        problem = f"No API key configured for {provider}"
+    if not has_usable_credentials(provider, api_key, api_base):
+        _log.warning("retest: missing usable credentials for provider %s", provider)
+        problem = (
+            "No custom endpoint configured for custom"
+            if provider == "custom"
+            else f"No API key configured for {provider}"
+        )
         return await _save_retest(finding_id, "inconclusive", problem, f"Retest skipped: {finding.title}",
-                                  f"No API key for {provider}", announce=announce, problem=problem)
+                                  problem, announce=announce, problem=problem)
 
     prompt = (
         f"You previously found this vulnerability: {finding.title} at {finding.location}. "
@@ -152,7 +157,7 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
     )
 
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
-                                 api_base=api_base or base.api_base, reasoning_effort=base.reasoning_effort))
+                                 api_base=api_base, reasoning_effort=base.reasoning_effort))
     try:
         out = await llm.complete([{"role": "user", "content": prompt}])
     except Exception as exc:
