@@ -15,7 +15,7 @@ dependencies = [
     "cryptography>=51.0.1",
     "PyJWT>=2.9",
     "bcrypt>=4.0",
-    "typer>=0.15",
+    "typer>=0.29.5",
     "httpx>=0.29.0",
     "socksio>=1.0",
     "reportlab>=4.2",
@@ -30,7 +30,7 @@ live = [
     "langchain-core>=0.3",
     "asyncssh>=2.17",
     "langgraph-checkpoint-postgres>=2.0",
-    "psycopg[binary]>=3.3.10",
+    "psycopg[binary]>=3.3.11",
     "psycopg-pool>=3.2",
 ]
 

@@ -16,6 +16,7 @@ import {
 } from '@/lib/playbooks';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Markdown } from '@/components/ui/Markdown';
 import { Switch } from '@/components/ui/Switch';
 import { toast } from '@/components/ui/toast';
@@ -347,7 +348,8 @@ export function PlaybooksPage() {
 }
 
 function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
-  const { data: skills, isLoading } = useSkills();
+  const skillsQuery = useSkills();
+  const { data: skills, isLoading } = skillsQuery;
   const setEnabled = useSetSkillEnabled();
   const remove = useRemoveSkill();
 
@@ -476,7 +478,11 @@ function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
         </button>
       </div>
 
-      {isLoading ? (
+      {loadFailed(skillsQuery) ? (
+        <div className="card">
+          <LoadError what="the playbooks" onRetry={skillsQuery.refetch} />
+        </div>
+      ) : isLoading ? (
         <div className="card">
           <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
             Loading...

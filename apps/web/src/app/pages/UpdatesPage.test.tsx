@@ -162,6 +162,26 @@ describe('UpdatesPage', () => {
     expect(screen.getByText(/Can't locate revision/)).toBeInTheDocument();
   });
 
+  it('shows a skipped file refresh without calling the update failed', async () => {
+    vi.spyOn(h.client.system, 'updateStatus').mockResolvedValue({
+      current: '0.3.3',
+      update: running({
+        status: 'succeeded',
+        finishedAt: new Date().toISOString(),
+        steps: [
+          { key: 'files', label: 'Refresh the install files', state: 'skipped' },
+          ...running().steps.map((s) => ({ ...s, state: 'done' as const })),
+        ],
+      }),
+    });
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Updated to v0.3.3' })).toBeInTheDocument();
+    const step = screen.getByText('Refresh the install files').closest('.updstep') as HTMLElement;
+    expect(within(step).getByText('Skipped')).toBeInTheDocument();
+    expect(screen.getAllByText('Skipped')).toHaveLength(1);
+    expect(screen.getByText(/used the files already on the server/)).toBeInTheDocument();
+  });
+
   it('does not announce an earlier finished update as the result of a new one', async () => {
     const earlier = running({ id: 'upd-0000000e', status: 'failed', error: 'old failure', finishedAt: new Date().toISOString() });
     const fresh = running({ id: 'upd-0000000f' });

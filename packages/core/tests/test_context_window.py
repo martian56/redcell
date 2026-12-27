@@ -50,9 +50,16 @@ def test_trigger_leaves_room_for_the_reply_and_tool_results(window, expected):
     assert window - policy.trigger >= policy.reserve
 
 
-def test_no_trigger_without_a_known_window_or_when_turned_off():
-    assert cw.ContextPolicy(None).trigger is None
+def test_an_unknown_window_compacts_at_a_default_size():
+    policy = cw.ContextPolicy(None)
+    assert policy.window is None and cw.UNKNOWN_WINDOW == 128_000
+    assert policy.trigger == cw.ContextPolicy(cw.UNKNOWN_WINDOW).trigger == 102_400
+    assert policy.reserve > 0 and policy.tail_tokens(100_000) > 0
+
+
+def test_no_trigger_when_turned_off():
     assert cw.ContextPolicy(200_000, auto=False).trigger is None
+    assert cw.ContextPolicy(None, auto=False).trigger is None
 
 
 def test_policy_follows_the_settings():

@@ -3,6 +3,7 @@ import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
 import { AreaChart } from '@/components/ui/AreaChart';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { hasLiveRun } from '@/lib/sessionState';
 import { SessionRow, sessionHref } from './shared';
 
@@ -33,10 +34,19 @@ const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: 
 
 export function OverviewPage() {
   const nav = useNavigate();
-  const { data: sessions } = useSessions();
+  const sessionsQuery = useSessions();
+  const { data: sessions } = sessionsQuery;
   const { data: setup } = useSetupStatus();
   const dismissAction = useDismissSetupAction();
   const list = sessions ?? [];
+
+  if (loadFailed(sessionsQuery)) {
+    return (
+      <div className="wrap">
+        <LoadError what="the sessions" onRetry={sessionsQuery.refetch} />
+      </div>
+    );
+  }
 
   const recs = setup
     ? RECOMMENDED.filter((r) => !r.satisfied(setup) && !setup.dismissed.includes(r.key))

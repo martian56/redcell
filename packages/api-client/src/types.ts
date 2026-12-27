@@ -897,7 +897,7 @@ export interface UpdateChecks {
   checks: UpdateCheck[];
 }
 
-export type UpdateStepState = 'pending' | 'active' | 'done' | 'failed';
+export type UpdateStepState = 'pending' | 'active' | 'done' | 'failed' | 'skipped';
 
 export interface UpdateStep {
   key: string;
@@ -996,6 +996,10 @@ export interface KnowledgeEntry {
   url?: string | null;
   createdAt: ISODate;
   updatedAt: ISODate;
+}
+
+export interface MemoryCount {
+  total: number;
 }
 
 export interface EmbeddingIndex {

@@ -32,6 +32,20 @@ export function contextText(m: ModelFacts | null | undefined): string | null {
   return m?.context ? `${formatContext(m.context)} context` : 'context unknown';
 }
 
+export const NOT_IN_CATALOG = 'Not in the catalog. Price and context size are unknown.';
+
 export function modelMetaText(m: ModelFacts | null | undefined): string {
+  if (m === null) return NOT_IN_CATALOG;
   return [priceText(m), contextText(m)].filter(Boolean).join(', ');
+}
+
+export function costUnknown(
+  usd: number,
+  tokens: number,
+  facts: (ModelFacts & { provider?: string }) | null | undefined,
+  provider?: string | null,
+): boolean {
+  if (usd > 0 || tokens <= 0 || facts === undefined) return false;
+  if ((provider || facts?.provider) === 'ollama') return false;
+  return facts?.inputPrice == null;
 }

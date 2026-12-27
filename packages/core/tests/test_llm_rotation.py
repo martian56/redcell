@@ -126,9 +126,9 @@ async def test_rotation_prices_with_the_model_that_answered(monkeypatch):
 
     monkeypatch.setattr(litellm, "completion_cost", fake_cost)
     monkeypatch.setattr(litellm, "acompletion", fake_acompletion)
-    primary = LlmClient(LlmSettings(provider="moonshot", model="kimi-k3"), fallbacks=[
-        LlmClient(LlmSettings(provider="deepseek", model="deepseek-v4-pro")),
-        LlmClient(LlmSettings(provider="xai", model="gpt-5.6")),
+    primary = LlmClient(LlmSettings(provider="moonshot", model="kimi-k3", api_key="k1"), fallbacks=[
+        LlmClient(LlmSettings(provider="deepseek", model="deepseek-v4-pro", api_key="k2")),
+        LlmClient(LlmSettings(provider="xai", model="gpt-5.6", api_key="k3")),
     ])
     r = _runner(primary)
     booked: list[dict] = []
