@@ -114,6 +114,7 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
 
 async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
     from redcell_core.engine.llm import LlmClient, has_usable_credentials, resolve_provider_credentials
+    from redcell_core.engine.usage import book_session_call
     from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import provider_credentials as creds_repo
     from redcell_core.repositories import sessions as sessions_repo
@@ -158,14 +159,16 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
 
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
                                  api_base=api_base, reasoning_effort=base.reasoning_effort))
+    messages = [{"role": "user", "content": prompt}]
     try:
-        out = await llm.complete([{"role": "user", "content": prompt}])
+        out = await llm.complete(messages)
     except Exception as exc:
         _log.exception("retest LLM call failed for %s", finding_id)
         problem = f"LLM call failed: {exc}"
         return await _save_retest(finding_id, "inconclusive", problem, f"Retest failed: {finding.title}",
                                   str(exc)[:200], announce=announce, problem=problem)
 
+    await book_session_call(finding.session_id, out, messages, (provider, model), finding.run_id)
     content = (out.get("content") or "").strip()
     status = _verdict(content)
 

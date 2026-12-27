@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import Numeric, case, cast, func, select, update
+from sqlalchemy import case, cast, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -129,6 +129,14 @@ async def set_phase(s: AsyncSession, rid: str, phase: str) -> str | None:
     return row.phase
 
 
+async def to_charge(s: AsyncSession, sid: str, rid: str | None = None) -> str | None:
+    """The run a call made outside any run is booked on: `rid` while it exists, else the session's latest
+    engagement run. Planning runs are left out because their cost counts toward the planning cap."""
+    stmt = (select(Run.id).where(Run.session_id == sid, Run.kind != PLANNING)
+            .order_by(case((Run.id == rid, 0), else_=1), Run.started_at.desc(), Run.id.desc()).limit(1))
+    return await s.scalar(stmt)
+
+
 async def set_meters(s: AsyncSession, rid: str, tokens_delta: int, cost_delta: float, elapsed_delta: int,
                      *, input_delta: int = 0, output_delta: int = 0) -> int:
     stmt = (
@@ -138,7 +146,7 @@ async def set_meters(s: AsyncSession, rid: str, tokens_delta: int, cost_delta: f
             tokens=func.coalesce(Run.tokens, 0) + tokens_delta,
             input_tokens=func.coalesce(Run.input_tokens, 0) + input_delta,
             output_tokens=func.coalesce(Run.output_tokens, 0) + output_delta,
-            cost_usd=func.round(cast(func.coalesce(Run.cost_usd, 0.0) + cost_delta, Numeric(18, 6)), 4),
+            cost_usd=func.coalesce(Run.cost_usd, 0.0) + cost_delta,
             elapsed_sec=func.coalesce(Run.elapsed_sec, 0) + elapsed_delta,
         )
         .returning(Run.tokens)
