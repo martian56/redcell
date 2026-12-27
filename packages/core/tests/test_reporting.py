@@ -199,4 +199,4 @@ def test_pdf_cover_drops_a_missing_client_and_contents_does_not_list_itself(monk
     build_pdf(_base_ctx([], _narrative(with_findings=False), session=session))
 
     assert "Client" not in [text for text, _ in shown]
-    assert dict(shown)["Contents"] != "H1"
+    assert dict(shown)["Contents"] not in ("H1", "H2")
