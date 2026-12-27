@@ -151,11 +151,13 @@ class Bus:
         live = settings.run_mode == "live"
         attempts = max(1, settings.redis_connect_attempts) if live else 1
         for attempt in range(1, attempts + 1):
-            client = redis.from_url(self._url, decode_responses=True)
+            client = None
             try:
+                client = redis.from_url(self._url, decode_responses=True)
                 await client.ping()
             except Exception as exc:
-                await client.aclose()
+                if client is not None:
+                    await client.aclose()
                 if attempt < attempts:
                     _log.warning("redis unavailable (attempt %d/%d): %s", attempt, attempts, exc)
                     await asyncio.sleep(settings.redis_connect_delay)

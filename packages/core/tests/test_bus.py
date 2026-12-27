@@ -71,6 +71,16 @@ async def test_live_connect_retries_until_redis_answers(live_fast_retry, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_invalid_redis_url_in_sim_mode_falls_back_without_raising(monkeypatch):
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    bus = Bus("foo://x")
+    await bus.connect()
+    assert bus.transport == "memory"
+    assert not bus.is_fallback
+    assert await bus.ping()
+
+
+@pytest.mark.asyncio
 async def test_sim_mode_memory_bus_is_healthy(monkeypatch):
     monkeypatch.setattr(settings, "run_mode", "sim")
     bus = Bus("redis://127.0.0.1:1")
