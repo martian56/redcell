@@ -600,6 +600,10 @@
     ]
   },
   "deepinfra": {
+    "inclusionAI/Ling-3.3-flash": [
+      0.3,
+      0.9
+    ],
     "tencent/Hy4.1-flash": [
       0.056,
       0.2248
@@ -691,10 +695,6 @@
     "moonshotai/Kimi-K3": [
       2.85,
       14.25
-    ],
-    "zai-org/GLM-5.2": [
-      0.5625,
-      1.8
     ]
   }
 }
