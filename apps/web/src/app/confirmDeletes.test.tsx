@@ -85,28 +85,28 @@ describe('deletes ask first', () => {
     {
       what: 'a server', ui: <ServerDetailPage />, open: () => screen.getByRole('button', { name: 'Delete' }),
       says: 'Delete "Attack box"? Its saved SSH credentials are removed too. This cannot be undone.',
-      call: h.removeServer.mutateAsync,
+      call: h.removeServer.mutateAsync, id: 'srv-1',
     },
     {
       what: 'a proxy', ui: <ProxyDetailPage />, open: () => screen.getByRole('button', { name: 'Delete' }),
-      says: 'Delete "Exit node"? This cannot be undone.', call: h.removeProxy.mutateAsync,
+      says: 'Delete "Exit node"? This cannot be undone.', call: h.removeProxy.mutateAsync, id: 'px-1',
     },
     {
       what: 'a session', ui: <table><tbody><SessionRow s={session} onOpen={vi.fn()} /></tbody></table>,
       open: () => screen.getByRole('button', { name: 'Delete' }),
-      says: 'Delete session "Acme web"? This cannot be undone.', call: h.removeSession.mutate,
+      says: 'Delete session "Acme web"? This cannot be undone.', call: h.removeSession.mutate, id: 'ses-1',
     },
     {
       what: 'a report', ui: <ReportsPanel />, open: () => document.querySelector('[data-tip="Delete report"]')!,
-      says: 'Delete "Final report"? This cannot be undone.', call: h.removeReport.mutate,
+      says: 'Delete "Final report"? This cannot be undone.', call: h.removeReport.mutate, id: 'rep-1',
     },
     {
       what: 'a file', ui: <FilesPanel />, open: () => document.querySelector('[data-tip="Delete file"]')!,
-      says: 'Delete "app.apk"? This cannot be undone.', call: h.removeFile.mutate,
+      says: 'Delete "app.apk"? This cannot be undone.', call: h.removeFile.mutate, id: 'f-1',
     },
   ];
 
-  it.each(cases)('before removing $what', async ({ ui, open, says, call }) => {
+  it.each(cases)('before removing $what', async ({ ui, open, says, call, id }) => {
     show(ui);
     fireEvent.click(open());
     expect(screen.getByRole('dialog')).toHaveTextContent(says);
@@ -118,6 +118,7 @@ describe('deletes ask first', () => {
     fireEvent.click(open());
     fireEvent.click(inDialog('Delete'));
     await waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+    expect(call).toHaveBeenCalledWith(id);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
