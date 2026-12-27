@@ -156,3 +156,39 @@ def test_the_dimension_comes_from_the_known_table_or_the_description():
     assert model_caps.embedding_dimension("acme/e", "returns fixed 1,536-dimension vectors") == 1536
     assert model_caps.embedding_dimension("acme/e", "maps text to a 768-dimensional space") == 768
     assert model_caps.embedding_dimension("acme/e", "a good model") is None
+
+
+def test_a_dated_id_that_is_not_listed_uses_the_entry_without_the_date():
+    from redcell_core import model_caps
+    from redcell_core.engine import pricing
+
+    assert model_caps.undated("vendor/model-x-1214") == "vendor/model-x"
+    assert model_caps.undated("vendor/model-x-1214:tee") == "vendor/model-x:tee"
+    assert model_caps.undated("vendor/model-x-2026-04-20") == "vendor/model-x"
+    assert model_caps.undated("vendor/model-x") == "vendor/model-x"
+
+    listed = model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash")
+    dated = model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash-0101")
+    assert listed.context and dated.context == listed.context
+    assert dated.source == "catalog"
+
+    assert pricing.price_for("deepseek/deepseek-v4.1-flash-0101", "openrouter") == pricing.price_for(
+        "deepseek/deepseek-v4.1-flash", "openrouter")
+    assert pricing.exact_price("deepseek/deepseek-v4.1-flash-0101", "openrouter") is None
+
+
+def test_the_listed_snapshot_keeps_its_own_price():
+    from redcell_core import model_caps
+    from redcell_core.engine import pricing
+
+    assert pricing.price_for("deepseek/deepseek-v4.1-flash-1214", "openrouter") == (0.02, 0.1)
+    assert model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash-1214").context == 1048576
+
+
+def test_a_dated_variant_that_left_the_list_uses_the_plain_model():
+    from redcell_core import model_caps
+    from redcell_core.engine import pricing
+
+    gone = "deepseek/deepseek-v4.1-flash-1017:tee"
+    assert model_caps.caps("openrouter", gone).context == model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash").context
+    assert pricing.price_for(gone, "openrouter") == pricing.price_for("deepseek/deepseek-v4.1-flash", "openrouter")

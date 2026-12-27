@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { contextText, formatContext, formatPrice, modelMetaText, priceText } from './modelMeta';
+import { contextText, costUnknown, formatContext, formatPrice, modelMetaText, priceText } from './modelMeta';
 
 describe('model meta', () => {
   it('rounds prices per million tokens', () => {
@@ -26,7 +26,22 @@ describe('model meta', () => {
     expect(modelMetaText({ inputPrice: 0, outputPrice: 0, context: 32768 })).toBe('free, 32K context');
     expect(modelMetaText({ inputPrice: null, outputPrice: null, context: null })).toBe('price unknown, context unknown');
     expect(modelMetaText(undefined)).toBe('price unknown, context unknown');
+    expect(modelMetaText(null)).toBe('Not in the catalog. Price and context size are unknown.');
     expect(priceText({ inputPrice: null, outputPrice: null, priceNote: '$0.006 per minute' })).toBe('$0.006 per minute');
     expect(contextText({ inputPrice: null, outputPrice: null, priceNote: '$0.006 per minute', context: null })).toBeNull();
+  });
+});
+
+describe('costUnknown', () => {
+  const priced = { inputPrice: 1, outputPrice: 2, context: 1000 };
+
+  it('is unknown only when tokens were used, nothing was charged and there is no price', () => {
+    expect(costUnknown(0, 500, null)).toBe(true);
+    expect(costUnknown(0, 500, { ...priced, inputPrice: null })).toBe(true);
+    expect(costUnknown(0.2, 500, null)).toBe(false);
+    expect(costUnknown(0, 0, null)).toBe(false);
+    expect(costUnknown(0, 500, priced)).toBe(false);
+    expect(costUnknown(0, 500, undefined)).toBe(false);
+    expect(costUnknown(0, 500, null, 'ollama')).toBe(false);
   });
 });

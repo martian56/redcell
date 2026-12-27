@@ -277,7 +277,11 @@ _SHAPES = {
     "embedding": (["text"], [], ["embeddings"]),
 }
 _DEFAULT_VOICE = {"openai": "alloy", "google": "Kore", "qwen": "Cherry", "mistral": "en_paul_neutral",
-                  "groq": "troy"}
+                  "groq": "troy", "custom": "alloy"}
+
+
+def default_voice(provider: str) -> str | None:
+    return _DEFAULT_VOICE.get(provider)
 
 
 @lru_cache(maxsize=1)
@@ -360,6 +364,24 @@ def specialist(provider: str, model: str) -> ModelCaps | None:
     return _provider_lookup(provider).get(model)
 
 
+_DATE = re.compile(r"-(?:\d{4}-\d{2}-\d{2}|\d{8}|\d{6}|\d{4}|\d{2}-\d{2})$")
+
+
+def undated(model: str) -> str:
+    """The id without a date at its end, keeping a variant such as ":tee"."""
+    base, sep, variant = model.partition(":")
+    return _DATE.sub("", base) + sep + variant
+
+
+def nearest_listed(table: dict, model: str):
+    """The entry for this id, else for the same id without its date, else for the plain undated model."""
+    low = model.lower()
+    for key in (low, undated(low), undated(low).partition(":")[0]):
+        if key in table:
+            return table[key]
+    return None
+
+
 def caps(provider: str, model: str) -> ModelCaps:
     return _caps(provider, model)
 
@@ -369,7 +391,8 @@ def _caps(provider: str, model: str) -> ModelCaps:
     special = specialist(provider, model)
     if special is not None:
         return special
-    entry = (_synced().get(provider) or {}).get(model.lower())
+    table = _synced().get(provider) or {}
+    entry = nearest_listed(table, model)
     source = "catalog"
     if entry is None:
         entry = family(model)
