@@ -140,8 +140,9 @@ _PASSWORD_WORD = r"([^\s\"'`\\,;:|<>(){}\[\]]+)"
 _PASSWORD_VALUE = re.compile(rf"(?:{_PASSWORD_CUE}|(?<=[^\W_]):)[\s\"'`(]*{_PASSWORD_WORD}", re.I)
 _PASSWORD_USE = re.compile(rf"(?:(?:{_PASSWORD_CUE})[\s\"'`(]*|(?<=[^\W_]):[\"'`]*){_PASSWORD_WORD}", re.I)
 _ESCAPES = re.compile(r"\\+(\"?)")
-_CODE_POINT = re.compile(r"(?<!\\)\\u([0-9a-fA-F]{4})")
-_STATED = re.compile(r"\b(?:is|was)\b[\s\"'`(]*$")
+_CODE_POINT = re.compile(r"(?<!\\)\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2})|"
+                         r"(?<!\\)\\u([0-9a-fA-F]{4})")
+_STATED = re.compile(r"\b(?:is|was)\b\s*$")
 _CHANGES = frozenset({"reset", "changed", "rotated", "updated", "expired", "removed", "cleared", "disabled", "reused",
                       "leaked", "cracked", "guessed", "found", "stored", "hashed", "unchanged", "missing", "empty"})
 _QUOTED_WORD = re.compile(r"[\"'`]([^\s\"'`]+)[\"'`]")
@@ -230,15 +231,23 @@ def _host_labels(host: str) -> list[str]:
     return [owner[-1], *machines]
 
 
+def _code_point(match: re.Match[str]) -> str:
+    high, low, single = match.groups()
+    char = chr(int(single, 16)) if single else chr(0x10000 + ((int(high, 16) - 0xD800) << 10) + int(low, 16) - 0xDC00)
+    if 0xD800 <= ord(char) <= 0xDFFF:
+        return ""
+    return "".join(c for c in unicodedata.normalize("NFKC", char) if unicodedata.category(c) != "Cf")
+
+
 def _fold(text: str) -> tuple[str, list[int], list[int]]:
     """The text for comparing without case, escaped quotes or escaped code points, and for each of its characters
     where it starts and ends in the text."""
     skipped = {i for m in _ESCAPES.finditer(text) if m.group(1) for i in range(m.start(), m.end() - 1)}
-    decoded = {m.start(): chr(int(m.group(1), 16)) for m in _CODE_POINT.finditer(text)}
-    skipped |= {i for start in decoded for i in range(start + 1, start + 6)}
-    folded = [("i" if c == "\u0131" else c, i, i + (6 if i in decoded else 1))
+    decoded = {m.start(): (_code_point(m), m.end()) for m in _CODE_POINT.finditer(text)}
+    skipped |= {i for start, (_, end) in decoded.items() for i in range(start + 1, end)}
+    folded = [("i" if c == "\u0131" else c, i, decoded[i][1] if i in decoded else i + 1)
               for i, char in enumerate(text) if i not in skipped
-              for c in decoded.get(i, char).casefold() if c != "\u0307"]
+              for c in (decoded[i][0] if i in decoded else char).casefold() if c != "\u0307"]
     return "".join(c for c, _, _ in folded), [i for _, i, _ in folded], [e for _, _, e in folded]
 
 

@@ -360,3 +360,21 @@ def test_a_password_change_is_not_read_as_a_password():
     lesson = "The password was reset by the administrator before testing continued."
     assert guard.mask(lesson) == lesson
     assert "reset" not in guard.mask("password: reset")
+
+
+@pytest.mark.parametrize(("name", "encoded"), [
+    ("pa\U0001f600ssQ7x", '"pa\\ud83d\\ude00ssQ7x"'),
+    ("\uff21cmecorp", '"\\uff21cmecorp"'),
+    ("acmecorp", '"ac\\u200bmecorp"'),
+])
+def test_an_escaped_code_point_is_decoded_the_way_plain_text_is_read(name, encoded):
+    guard = LeakGuard(secrets=[name])
+    assert guard.mask(encoded) == '"[hidden]"'
+    assert guard.leak(encoded)
+
+
+def test_a_quoted_word_after_the_password_cue_is_still_a_password():
+    guard = LeakGuard(secrets=["bob:d\u0131sabled\n" + "filler " * 60])
+    assert "sabled" not in guard.mask('The password was "d\u0131sabled" and it opened the management panel.')
+    lesson = "The password was disabled by the administrator before testing continued."
+    assert guard.mask(lesson) == lesson
