@@ -1,18 +1,18 @@
 # Frequently asked questions
 
-Redcell is an AI red team platform for authorised security testing. This FAQ answers common setup and support questions and lists first checks for common failures.
+REDCELL is an AI red team platform for authorised security testing. This FAQ answers common setup and support questions and lists first checks for common failures.
 
-## Who should use Redcell?
+## Who should use REDCELL?
 
-Use Redcell only on systems you own or have explicit written permission to test. Keep the authorised scope, target list and testing window with your engagement records.
+Use REDCELL only on systems you own or have explicit written permission to test. Keep the authorised scope, target list and testing window with your engagement records.
 
 ## What do I need before I start?
 
-Follow the README for the current Docker, model provider and environment requirements. Start from `.env.example`, keep real keys in a local environment file, and never commit them.
+You need Docker and an API key for a model provider, or a local model through Ollama. Follow the [README](README.md) quickstart, then add the provider key in the app under Settings, where it is stored encrypted. Provider keys do not go in `.env`. That file is for backend settings (see `.env.example`) and should never be committed.
 
 ## Which model providers can I use?
 
-Redcell is provider agnostic through LiteLLM. Record the provider and model name when you report a problem, but do not include the API key.
+REDCELL is provider agnostic through LiteLLM. Record the provider and model name when you report a problem, but do not include the API key.
 
 ## What report formats are available?
 
@@ -20,7 +20,7 @@ The project can produce PDF, JSON and SARIF output. Note the format you selected
 
 ## How do I get support?
 
-Search existing issues first. Include the commit, operating system, Docker version, model provider, selected mode, target type and exact error text. Redact target addresses, credentials, tokens and report contents that are not safe to share.
+See [SUPPORT.md](SUPPORT.md) for what to check first and what to include in an issue.
 
 ## Troubleshooting
 
@@ -30,7 +30,7 @@ Check Docker is running, confirm the required ports are free, and read the logs 
 
 ### The model provider rejects requests
 
-Confirm the key is present locally, the model name is valid for that provider, and the account has quota. Try a small request outside a full engagement to separate provider errors from target errors.
+Confirm the key is saved in the app under Settings, the model name is valid for that provider, and the account has quota. Try a small request outside a full engagement to separate provider errors from target errors.
 
 ### A run cannot reach the target
 
@@ -42,4 +42,4 @@ Save the run identifier and the last visible step, check provider rate limits, a
 
 ### A report is empty or incomplete
 
-Check whether the run finished, whether findings were recorded before export, and whether the selected output format completed. Keep the JSON output if available because it helps maintainers inspect the structure without sensitive PDF content.
+Check whether the run finished, whether findings were recorded before export, and whether the report shows as failed. Dismissed findings are left out of reports. Keep the JSON output if available because it helps maintainers inspect the structure, but it contains targets, finding locations and request and response evidence, so remove anything sensitive before sharing it.
