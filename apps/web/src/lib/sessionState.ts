@@ -13,8 +13,8 @@ export function hasLiveRun(s: Stateful): boolean {
 }
 
 export function sessionGroup(s: Stateful): 'planning' | 'active' | 'idle' | 'archived' {
-  if (s.status !== 'active') return s.status;
-  return hasLiveRun(s) ? 'active' : 'idle';
+  if (hasLiveRun(s)) return 'active';
+  return s.status === 'active' ? 'idle' : s.status;
 }
 
 export function sessionState(s: Stateful): SessionState {

@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
     { id: 's1', name: 'Acme web', status: 'active', runStatus: 'running', kind: 'network' },
     { id: 's4', name: 'Umbrella done', status: 'active', runStatus: 'completed', kind: 'network' },
     { id: 's2', name: 'Globex osint', status: 'archived', kind: 'osint' },
+    { id: 's5', name: 'Hooli live', status: 'archived', runStatus: 'running', kind: 'network' },
     { id: 's3', name: 'Initech draft', status: 'planning', kind: 'general' },
   ],
 }));
@@ -93,8 +94,10 @@ describe('SessionsPage', () => {
 
   it('lists a session as active only while it has a live run', () => {
     renderPage('/sessions?status=active');
-    expect(names()).toEqual(['Acme web']);
+    expect(names()).toEqual(['Acme web', 'Hooli live']);
     fireEvent.click(screen.getByRole('button', { name: 'Status: Idle' }));
     expect(names()).toEqual(['Umbrella done']);
+    fireEvent.click(screen.getByRole('button', { name: 'Status: Archived' }));
+    expect(names()).toEqual(['Globex osint']);
   });
 });

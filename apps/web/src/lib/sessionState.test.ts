@@ -16,6 +16,8 @@ describe('session state', () => {
     [s('active'), 'Idle', 'idle'],
     [s('planning'), 'Planning', 'planning'],
     [s('archived', 'completed'), 'Archived', 'archived'],
+    [s('archived', 'running'), 'Running', 'active'],
+    [s('archived', 'paused'), 'Paused', 'active'],
   ])('%o reads %s', (session, label, group) => {
     expect(sessionState(session).label).toBe(label);
     expect(sessionGroup(session)).toBe(group);

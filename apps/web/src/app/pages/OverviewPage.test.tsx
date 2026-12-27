@@ -15,6 +15,8 @@ const h = vi.hoisted(() => {
       session('three', 'active', 'completed'),
       session('four', 'active', null),
       session('five', 'planning', null),
+      session('six', 'archived', 'running'),
+      session('seven', 'archived', 'completed'),
     ],
   };
 });
@@ -37,8 +39,9 @@ it('counts only sessions with a live run as active', () => {
     </MemoryRouter>,
   );
   const card = screen.getByText('Active sessions').closest('.kpi') as HTMLElement;
-  expect(card.querySelector('.v')).toHaveTextContent('2');
-  expect(card).toHaveTextContent('5 total');
+  expect(card.querySelector('.v')).toHaveTextContent('3');
+  expect(card).toHaveTextContent('7 total');
+  expect(screen.getByText('1 archived')).toBeInTheDocument();
   expect(screen.getByText('Idle · completed')).toBeInTheDocument();
   expect(screen.getByText('Paused')).toBeInTheDocument();
 });
