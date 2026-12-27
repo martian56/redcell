@@ -220,8 +220,10 @@ def test_updater_script_covers_every_service():
         "soft_step files refresh_files",
         "step pull docker compose pull",
         "step migrate docker compose run --rm -T migrate",
-        "step restart docker compose up -d",
+        "step restart restart_all",
     ]
+    assert "  docker compose up -d || return 1" in lines
+    assert any("--force-recreate --no-deps caddy" in line for line in lines)
 
 
 FAKE_DOCKER = """#!/bin/sh

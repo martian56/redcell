@@ -40,19 +40,46 @@ step() {
 soft_step() {
   k="$1"; shift
   mark "$k" start
-  if "$@" > "$d/$k.log" 2>&1; then mark "$k" ok; else mark "$k" skip; fi
+  "$@" > "$d/$k.log" 2>&1
+  case $? in
+    0) mark "$k" ok ;;
+    2) mark "$k" fail; exit 1 ;;
+    *) mark "$k" skip ;;
+  esac
 }
+repo() { git -c safe.directory="$PWD" "$@"; }
 refresh_files() {
   if ! command -v git >/dev/null; then echo "git is not available in the updater image"; return 1; fi
   if [ ! -e .git ]; then echo "$PWD is not a git checkout"; return 1; fi
   owner=$(stat -c %u:%g .)
-  timeout 300 git -c safe.directory="$PWD" pull --ff-only
-  code=$?
+  before=$(repo rev-parse HEAD)
+  state=$(repo status --porcelain | cksum)
+  code=0
+  if ! timeout 300 git -c safe.directory="$PWD" fetch; then
+    code=1
+  elif ! repo merge --ff-only '@{u}'; then
+    code=1
+    if [ "$(repo status --porcelain | cksum)" != "$state" ]; then
+      echo "The checkout was left partly updated. Run git status in $PWD and fix it before updating again."
+      code=2
+    fi
+  fi
+  after=$(repo rev-parse HEAD)
+  if [ "$before" != "$after" ] && repo diff --name-only "$before" "$after" -- docker/caddy | grep -q .; then
+    caddy_changed=1
+  fi
   if [ "$owner" != "$(id -u):$(id -g)" ]; then
-    chown -R "$owner" .git
-    git -c safe.directory="$PWD" ls-tree -r -t -z --name-only HEAD | xargs -0 chown -h "$owner"
+    if ! chown -R "$owner" .git ||
+       ! repo ls-tree -r -t -z --name-only HEAD | xargs -0 chown -h "$owner"; then
+      echo "Could not give the files back to their owner. Run chown -R $owner $PWD on the server."
+      [ "$code" -ne 0 ] || code=1
+    fi
   fi
   return "$code"
+}
+restart_all() {
+  docker compose up -d || return 1
+  if [ -n "${caddy_changed:-}" ]; then docker compose up -d --force-recreate --no-deps caddy; fi
 }
 worker_files() {
   if grep -qsE '^(export[[:space:]]+)?COMPOSE_FILE=.' .env; then return; fi
@@ -76,7 +103,7 @@ files=$(worker_files)
 if [ -n "$files" ]; then export COMPOSE_FILE="$files"; fi
 step pull docker compose pull
 step migrate docker compose run --rm -T migrate
-step restart docker compose up -d
+step restart restart_all
 mark done ok
 """
 
