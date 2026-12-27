@@ -201,7 +201,7 @@ class SetActiveRunInput(Camel):
 
 
 class CreateRunInput(Camel):
-    name: str
+    name: str | None = None
     model: str | None = None
     provider: str | None = None
     instruction: str | None = None

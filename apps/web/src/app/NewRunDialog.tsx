@@ -31,7 +31,7 @@ export function NewRunDialog({
   const ready = useReadyProviders();
   const pickedFor = useRef<{ sessionId: string | null } | null>(null);
 
-  const [name, setName] = useState('Full assessment');
+  const [name, setName] = useState('');
   const [selected, setSelected] = useState<AvailableModel | null>(null);
   const [instruction, setInstruction] = useState('');
   const [conflict, setConflict] = useState<string | null>(null);
@@ -67,12 +67,12 @@ export function NewRunDialog({
   const listed = models?.find((m) => m.provider === selected?.provider && m.model === selected.model);
 
   const submit = async () => {
-    if (!sessionId || !name.trim() || !selected) return;
+    if (!sessionId || !selected) return;
     setConflict(null);
     try {
       const run = await create.mutateAsync({
         sessionId,
-        name: name.trim(),
+        name: name.trim() || undefined,
         model: selected.model,
         provider: selected.provider,
         instruction,
@@ -95,14 +95,14 @@ export function NewRunDialog({
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={create.isPending || !name.trim() || !selected} onClick={submit}>
+          <Button variant="primary" disabled={create.isPending || !selected} onClick={submit}>
             Start run
           </Button>
         </>
       }
     >
       <div className="grid gap-3.5">
-        <Field label="Name">
+        <Field label="Name" hint="Optional. Left empty, the run is named from its instruction, or by its number and date.">
           <TextInput value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Model" hint="Only models you have an API key for. Manage keys in Settings.">

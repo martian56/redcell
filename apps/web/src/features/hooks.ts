@@ -330,7 +330,7 @@ export function useCreateRun() {
       ...input
     }: {
       sessionId: string;
-      name: string;
+      name?: string;
       model?: string;
       provider?: string;
       instruction?: string;

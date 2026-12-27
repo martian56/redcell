@@ -35,13 +35,13 @@ export function RecentRuns({ consoleSessionId }: { consoleSessionId: string | nu
             type="button"
             className={`run ${DOT_CLASS[run.status] ?? 'stopped'}${wait ? ' waiting' : ''}${current ? ' on' : ''}`}
             aria-current={current ? 'page' : undefined}
-            aria-label={`${run.name}, ${run.sessionName}, ${wait ? 'Waiting for you' : runStatusWord(run.status)}`}
+            aria-label={`${run.sessionName}, ${run.name}, ${wait ? 'Waiting for you' : runStatusWord(run.status)}`}
             data-tip={wait ? `${run.name} is waiting for your answer` : `${run.name} in ${run.sessionName}`}
             onClick={() => openRun(run.sessionId, run.id, wait?.messageId)}
           >
             <span className="d" />
             <span className="rt">
-              {run.name} <span style={{ color: 'var(--tx-4)' }}>{run.sessionName}</span>
+              <span>{run.sessionName}</span> <span style={{ color: 'var(--tx-4)' }}>{run.name}</span>
             </span>
             {wait ? <span className="rw">Waiting</span> : null}
           </button>
