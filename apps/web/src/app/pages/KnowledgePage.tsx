@@ -17,6 +17,7 @@ import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { errorDetail } from '@/lib/errors';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { runPath, sessionPath } from '../useConsoleRun';
@@ -211,8 +212,10 @@ export function KnowledgePage() {
   const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const { data: engagements, isLoading: loadingEng } = useEngagementMemories();
-  const { data: knowledge, isLoading: loadingKnow } = useKnowledge(origin === 'all' ? undefined : origin);
+  const engagementsQuery = useEngagementMemories();
+  const { data: engagements, isLoading: loadingEng } = engagementsQuery;
+  const knowledgeQuery = useKnowledge(origin === 'all' ? undefined : origin);
+  const { data: knowledge, isLoading: loadingKnow } = knowledgeQuery;
   const { data: sessions } = useSessions();
   const createKnowledge = useCreateKnowledge();
   const updateKnowledge = useUpdateKnowledge();
@@ -387,7 +390,9 @@ export function KnowledgePage() {
       {tab === 'engagements' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
-            {loadingEng ? (
+            {loadFailed(engagementsQuery) ? (
+              <LoadError what="the engagement history" onRetry={engagementsQuery.refetch} />
+            ) : loadingEng ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : engList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
@@ -460,7 +465,9 @@ export function KnowledgePage() {
       {tab === 'knowledge' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
-            {loadingKnow ? (
+            {loadFailed(knowledgeQuery) ? (
+              <LoadError what="the knowledge entries" onRetry={knowledgeQuery.refetch} />
+            ) : loadingKnow ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : knowList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
