@@ -329,3 +329,19 @@ def test_captured_lines_with_quotes_are_masked_inside_json(line):
         masked = guard.mask(text)
         assert "[hidden]" in masked and "Meadow" not in masked and "tulips" not in masked
     assert guard.mask(once).startswith('{"command": "echo [hidden]') and guard.mask(once).endswith(' > notes"}')
+
+
+@pytest.mark.parametrize("value", ["CORP\\svc_backup", "caf\u00e9-Zx91pw", "tok\tQ7zzLm"])
+def test_a_captured_value_is_masked_in_its_json_encoded_form(value):
+    guard = LeakGuard(secrets=[value])
+    for encoded in (json.dumps({"arg": value}), json.dumps({"arg": value}, ensure_ascii=False)):
+        masked = guard.mask(encoded)
+        assert json.dumps(value)[1:-1] not in masked
+        assert json.dumps(value, ensure_ascii=False)[1:-1] not in masked
+        assert guard.leak(encoded)
+
+
+def test_a_client_name_is_masked_in_its_json_encoded_form():
+    guard = LeakGuard(names=["Caf\u00e9 M\u00fcller"])
+    assert "m\\u00fcller" not in guard.mask(json.dumps("Report for Caf\u00e9 M\u00fcller")).lower()
+    assert guard.mask("The login form reflects input.") == "The login form reflects input."

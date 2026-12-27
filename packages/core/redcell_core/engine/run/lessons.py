@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
@@ -237,6 +238,12 @@ def _folded(raw: Any) -> str:
     return _fold(_plain(str(raw or "")))[0]
 
 
+def _forms(raw: Any) -> list[str]:
+    text = str(raw or "")
+    encoded = {json.dumps(text, ensure_ascii=ascii_only)[1:-1] for ascii_only in (True, False)} - {text}
+    return [_folded(form) for form in (text, *sorted(encoded))]
+
+
 def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
     """The text with the spans hidden. Spans that touch or overlap become one."""
     out, shown = [], 0
@@ -268,11 +275,14 @@ class LeakGuard:
                 for label in _host_labels(host):
                     self._add_name(label, known)
         for raw in names:
-            self._add_name(_folded(raw), known)
+            for form in _forms(raw):
+                self._add_name(form, known)
         for raw in secrets:
-            self._add_secret(_folded(raw), every_word=True)
+            for form in _forms(raw):
+                self._add_secret(form, every_word=True)
         for raw in captured:
-            self._add_secret(_folded(raw), every_word=False)
+            for form in _forms(raw):
+                self._add_secret(form, every_word=False)
         ordered = sorted(self._terms, key=len, reverse=True)
         joined = "|".join(p for p in map(_flexible, ordered) if p)
         self._pattern = re.compile(rf"{_WORD_START}(?:{joined}){_WORD_END}") if joined else None
