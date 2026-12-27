@@ -1,5 +1,7 @@
 """The planning gate lets through only light footprinting of hosts the operator named."""
 
+import time
+
 import pytest
 from redcell_core.engine.planning import gate
 from redcell_core.engine.planning.gate import Budget, Named, Probe, check
@@ -279,6 +281,13 @@ def test_a_bare_excluded_label_only_matches_itself():
     "The following hosts are out of scope:\n- a.example.com\n- b.example.com",
     "Do not touch these hosts:\n- a.example.com\n- b.example.com",
     "Out of scope: a.example.com,\nb.example.com",
+    "Out of scope:\n- a.example.com\n\n- b.example.com",
+    "Never touch a.example.com,\nb.example.com",
+    "Never touch a.example.com and\nb.example.com",
+    "Never touch a.example.com,\n- b.example.com",
+    "The hosts a.example.com, b.example.com are out of scope",
+    "a.example.com, b.example.com are out of scope",
+    "Our servers a.example.com, https://b.example.com/x and the host a.example.com are off limits",
     "Out of scope:\nDatabases:\n- a.example.com\n- b.example.com",
 ])
 def test_every_line_of_an_exclusion_list_is_excluded(text):
@@ -338,6 +347,97 @@ def test_an_ipv4_mapped_network_also_covers_plain_ipv4():
     n = _named("Exclude 192.0.2.0/24")
     n.add_values(["::ffff:192.0.2.5"])
     assert not n.hosts
+
+
+@pytest.mark.parametrize("text", [
+    "Out of scope: a.example.com and test b.example.com",
+    "Out of scope: a.example.com, test b.example.com",
+    "Out of scope: a.example.com; please scan https://b.example.com/",
+    "Never touch a.example.com,\nbut test b.example.com",
+    "Never touch a.example.com\nb.example.com",
+    "Test b.example.com, a.example.com is out of scope",
+    "In scope: b.example.com, a.example.com is out of scope",
+])
+def test_targets_beside_an_exclusion_stay_named(text):
+    n = _named(text)
+    assert n.excluded_hosts == {"a.example.com"}
+    assert n.hosts == {"b.example.com"}
+
+
+def test_an_instruction_inside_a_labelled_list_only_covers_its_own_item():
+    n = _named("Out of scope: a.example.com, test b.example.com, c.example.com")
+    assert n.excluded_hosts == {"a.example.com", "c.example.com"} and n.hosts == {"b.example.com"}
+
+
+def test_values_in_a_valid_url_are_not_excluded_hosts():
+    n = _named("Out of scope: https://a.example.com/search?tags=x,b.example.com")
+    assert n.excluded_hosts == {"a.example.com"}
+
+
+@pytest.mark.parametrize("network", ["::ffff:0:0/95", "::/0", "::ffff:0:0/96"])
+def test_an_ipv6_supernet_of_the_mapped_range_covers_plain_ipv4(network):
+    n = _named(f"Exclude {network}")
+    n.add_values(["192.0.2.5", "10.0.0.0/24"])
+    assert not n.hosts and not n.networks
+    other = _named("Exclude 2001:db8::/32")
+    other.add_values(["192.0.2.5"])
+    assert other.hosts == {"192.0.2.5"}
+
+
+ADVERSARIAL = {
+    "host and": "host and " * 200,
+    "host and, long": "host and " * 3000,
+    "host": "host " * 4000,
+    "host and with cue": "host and " * 2000 + "x are out of scope",
+    "commas": "a, " * 2000,
+    "skip x": "skip " + "x " * 3000,
+    "skip list": "skip " + "db1, " * 4000,
+    "bullets": "out of scope: " + "- a.b\n" * 2000,
+    "domain bullets": "out of scope:\n" + "- a.bc\n" * 2800,
+    "spaces": "skip" + " " * 19000 + "x",
+    "newlines": "skip:" + "\n" * 19000 + "x",
+    "mixed blanks": "skip:" + " \n\t" * 6000 + "x",
+    "colons": "skip " + ":" * 19000 + "g",
+    "comma run": "skip " + "," * 19000 + "g",
+    "slashes": "skip " + "/" * 19000 + "g",
+    "underscores": "skip " + "_" * 19000 + ".",
+    "hyphens": "skip a" + "-" * 19000 + " x",
+    "dots": "skip a" + "." * 19000 + "b c",
+    "labels": "a." * 9900 + "1",
+    "hyphen labels": "a-" * 9900 + ".",
+    "quotes": "skip " + "'\"" * 9000 + "x",
+    "parentheses": "skip a (b " * 1900,
+    "cues": "x is out of scope, " * 1000,
+    "never touch": "never touch a, " * 1300,
+    "skip": "skip " * 3900,
+    "label words": "exclude " + "the hosts " * 1900,
+    "please": "please " * 2800,
+    "ips": "Test " + "10.0.0.1 " * 1000 + "\nSkip " + "10.0.0.2 " * 1000,
+    "networks": "Skip " + " ".join(f"10.{i % 256}.{i // 256}.0/24" for i in range(700)) + "\nTest "
+                + " ".join(f"11.{i % 256}.{i // 256}.1" for i in range(700)),
+    "domains": "Skip " + " ".join(f"a{i}.bc" for i in range(1200)) + "\nTest "
+               + " ".join(f"b{i}.cd" for i in range(1000)),
+    "urls": "skip https://" + "a.bc,https://" * 1500,
+    "ipv6": "skip " + ":." * 9500 + "g",
+    "oversized": "skip db01, " * 100000,
+}
+
+
+@pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
+def test_exclusion_parsing_time_is_bounded(text):
+    for parse in (Named().add_text, Named().exclude_text):
+        started = time.perf_counter()
+        parse(text)
+        assert time.perf_counter() - started < 1
+
+
+def test_text_past_the_cap_is_ignored_without_cutting_a_host():
+    n = _named("Test " + "a.example.com " * 1428 + "payments.example.com")
+    assert n.hosts == {"a.example.com"}
+
+
+def test_control_characters_in_the_text_are_harmless():
+    assert _named("Test app.example.com \x007\x00 \x01 \x02").hosts == {"app.example.com"}
 
 
 def test_the_call_cap_and_the_cost_cap_stop_lookups():

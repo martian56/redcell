@@ -10,12 +10,14 @@ import ipaddress
 import json
 import re
 import shlex
+from bisect import bisect_left
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from .heuristics import CIDR_RE, DOMAIN_RE, URL_RE, domains_in
+from .heuristics import CIDR_RE, URL_RE, domains_in
 
 COMMON_WEB_PORTS = (80, 443, 8000, 8080, 8443, 8888)
 PROBE_PATHS = ("", "/", "/robots.txt", "/sitemap.xml", "/.well-known/security.txt", "/favicon.ico")
@@ -24,6 +26,8 @@ PLANNING_TOOLS = FOOTPRINT_TOOLS | {"propose_settings", "request_start"}
 DEFAULT_CALL_CAP = 20
 DEFAULT_COST_CAP = 0.5
 OUTPUT_CAP = 6000
+TEXT_CAP = 20000
+SUBJECT_CAP = 200
 
 _HOST_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _ARGS: dict[str, frozenset[str]] = {
@@ -34,6 +38,10 @@ _ARGS: dict[str, frozenset[str]] = {
     "port_check": frozenset({"host"}),
 }
 _UA = "Mozilla/5.0 (compatible; REDCELL planning)"
+_DOMAIN_RE = re.compile(
+    r"\b(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,126}[a-z]{2,63}\b", re.I)
+_MAPPED_IPV4 = ipaddress.ip_network("::ffff:0:0/96")
+_CONTROL_RE = re.compile(r"[\x00-\x02]")
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
 _CLAUSE_SPLIT = re.compile(r"(?:\s*[,;]\s*|\s+(but|except|excepting|excluding|however|whereas)\s+)", re.I)
 _INSTRUCTION_BOUNDARY = re.compile(
@@ -52,7 +60,7 @@ _PLACEHOLDER_RE = re.compile(r"\x00(\d+)\x00")
 _BARE_FILLER = re.compile(r"\b(?:and|or|also|then|plus|too|as\s+well|only|just)\b", re.I)
 _HOST_NOUN = (r"(?:hosts?|hostnames?|servers?|machines?|box(?:es)?|vms?|nodes?|instances?|databases?|domains?|"
               r"sites?|systems?|targets?|ips?)")
-_LABEL_WORDS = r"(?:\s+(?:the|these|any|of|following|are|assets?|items?|list|" + _HOST_NOUN + r"))*"
+_LABEL_WORDS = r"(?:\s+(?:the|these|any|of|following|are|assets?|items?|list|" + _HOST_NOUN + r")){0,8}"
 _LABELLED_EXCLUSIONS = re.compile(
     r"\b(?:exclusions?|excluded|out[- ]of[- ]scope|not\s+in\s+scope|off[- ]limits|"
     r"(?:do\s+not|don't|dont|never|must\s+not|should\s+not)\s+"
@@ -73,52 +81,51 @@ _POS_CUE = re.compile(
     r"add|focus|start|use|allowed|permitted|authorized|in\s+scope|okay|ok|fine|"
     r"you\s+(?:can|may|should)|please|go\s+ahead)\b", re.I)
 _POS_INSTRUCTION = re.compile(
-    r"^(?:(?:please|also|then|you\s+(?:can|may|should)|go\s+ahead(?:\s+and)?)\s+)*"
+    r"^(?:(?:please|also|then|you\s+(?:can|may|should)|go\s+ahead(?:\s+and)?)\s+){0,4}"
     r"(?:test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|"
     r"add|focus|start|use)\b(?!-)|"
     r"\b(?:is|are|remains?|stays?)\s+(?:(?:still|also)\s+)?"
     r"(?:allowed|permitted|authorized|in\s+scope|okay|ok|fine)\b", re.I)
+_LISTED_INSTRUCTION = re.compile(
+    r"^(?:(?:please|also|then|you\s+(?:can|may|should))\s+){0,4}"
+    r"(?:test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|"
+    r"add|focus\s+on|start\s+with|use)\s+(?:(?:only|just|the)\s+)?\x00", re.I)
+_TRAILING_SEPARATOR = re.compile(r"(?:[,;&]|\b(?:and|or|nor))$", re.I)
 _CONTRASTS = frozenset({"but", "except", "excepting", "excluding", "however", "whereas"})
 _LIST_MARKER = re.compile(r"^\s*(?:[-*+\u2022]|\(?(?:\d+|[a-z])[.)])\s+", re.I)
 _LABEL_LINE = re.compile(
     r"(?:the\s+following\s+(?:\w+\s+)?(?:is|are)\s+)?" + _NEG_CUE.pattern + _LABEL_WORDS, re.I)
 _POSITIVE_LABEL = re.compile(
-    r"^(?:(?:the|our|main|primary)\s+)*(?:in[- ]scope|scope|targets?|included?|inclusions?|allowed|permitted|"
+    r"^(?:(?:the|our|main|primary)\s+){0,3}(?:in[- ]scope|scope|targets?|included?|inclusions?|allowed|permitted|"
     r"authorized|test|scan|focus(?:\s+on)?)" + _LABEL_WORDS + r"[*_\s]*(?::|$)", re.I)
 _DESCRIPTION = re.compile(r"^(?:test|scan|target)\s+(?:environments?|envs?|accounts?|" + _HOST_NOUN + r")\b", re.I)
 _NARRATIVE = re.compile(
     r"^(?:we|i|you|let's|(?:the\s+)?(?:goal|objective|main|primary|focus|scope|target)\b.*\s(?:is|are))\b", re.I)
-_SUBJECT_LIST = re.compile(
-    r"^(?:the\s+)?\x00\d+\x00(?:\s*,|\s+(?:and|or|the|both|all|" + _HOST_NOUN + r")\b|\s*\x00\d+\x00)*"
-    r"\s+(?:is|are|isn't|aren't|remains?|stays?)\b", re.I)
 _URL_LIST_SPLIT = re.compile(r"[,;|]+")
+_JOINED_URL = re.compile(r"[,;|]+(?=https?://)", re.I)
+_BARE_OPEN = re.compile(r"(?:\s*[:=]|\s+-+(?=\s))?[\s\"'`*(]*")
 _BARE_LEAD = re.compile(
-    r"(?:\s*[:=]|\s+-+(?=\s))?[\s\"'`*(]*"
-    r"(?:(?:the|an?|any|all|our|my|your|their|this|that|these|those|called|named|on|to|at|with|from|of|against|"
+    r"(?:the|an?|any|all|our|my|your|their|this|that|these|those|called|named|on|to|at|with|from|of|against|"
     r"is|are|testing|scanning|probing|touching|attacking|contacting|hitting|visiting|"
     r"following|assets?|items?|list|" + _HOST_NOUN +
-    r")(?![\w-]|\.\w)[\s:\"'`*(]*)*", re.I)
-_BARE_TOKEN = re.compile(r"\x01+(?:/[^\s,;]*)?|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9])?", re.I)
+    r")(?![\w-]|\.\w)[\s:\"'`*(]*", re.I)
+_BARE_TOKEN = re.compile(r"\x01+(?:/[^\s,;]*)?|[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*", re.I)
 _BARE_TAIL = re.compile(r"(?::\d+)?[\"'`*)]*(?:\s+" + _HOST_NOUN + r"\b(?!-))?", re.I)
-_BARE_SEPARATOR = re.compile(r"\s*(?:[,;&/]\s*)*(?:(?:and|or|nor|plus|also|as\s+well\s+as)\b\s*)*", re.I)
+_BARE_SEPARATOR = re.compile(r"[\s,;&/]*(?:(?:and|or|nor|plus|also|as\s+well\s+as)\b\s*){0,3}", re.I)
 _BARE_FOLLOW = re.compile(
     r"\s*(?:$|[,;:!?&/)\]]|\.(?!\w)|-+\s|\x02)|"
     r"\s+(?:and|or|nor|plus|also|but|except|excepting|excluding|however|whereas|then|on|in|at|for|from|with|"
     r"because|since|as|until|during|while|if|unless|when|it|they|that|which|is|are|please|now|today|too|"
     r"either|entirely|completely|" + _HOST_NOUN + r")\b", re.I)
-_BARE_ASIDE = re.compile(
-    r"\s*\([^()\x02]*\)|"
-    r"\s+(?:for\s+(?:now|today|the\s+moment)|at\s+the\s+moment|at\s+all|until\s+further\s+notice|if\s+possible|"
-    r"right\s+now|today|now|too|please|entirely|completely)\b|"
-    r"(?:\s+[\w'-]+){1,4}(?=\s*[,;])", re.I)
-_BARE_ITEM = (r"(?:(?:the|our|my|your|both|" + _HOST_NOUN + r")\s+)*"
-              r"(?:\x01+|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9])?)(?:\s+" + _HOST_NOUN + r")?")
-_BARE_SUBJECT = re.compile(
-    r"(?:^|[.;:!?,\x02(]|\b(?:but|however|whereas|while|and)\b)[\s\"'`*-]*"
-    r"(" + _BARE_ITEM + r"(?:(?:\s*,\s*(?:(?:and|or)\s+)?|\s*&\s*|\s+(?:and|or)\s+)" + _BARE_ITEM + r")*)"
-    r"[\"'`*]*\s+(?:(?:is|are|remains?|stays?)\s+(?:(?:also|now|still|currently|strictly|completely|all|both)\s+)*)?$",
-    re.I)
-_COPULA = re.compile(r"\b(?:is|are|remains?|stays?)\b|n't\b", re.I)
+_ASIDE = (r"(?:\s*\([^()\x02]*\)|"
+          r"\s+(?:for\s+(?:now|today|the\s+moment)|at\s+the\s+moment|at\s+all|until\s+further\s+notice|"
+          r"if\s+possible|right\s+now|today|now|too|please|entirely|completely)\b)")
+_BARE_ASIDE = re.compile(_ASIDE + r"|(?:\s+[\w'-]+){1,4}(?=\s*[,;])", re.I)
+_TRAILING_ASIDE = re.compile(_ASIDE + r"\W*$", re.I)
+_SUBJECT_TOKEN = re.compile(r"\x01+|[a-z0-9_]+(?:[.'-]+[a-z0-9_]+)*|[^\s\"'`*]", re.I)
+_SUBJECT_MODIFIER = re.compile(r"(?:the|these|those|our|my|your|both|all|following|" + _HOST_NOUN + r")", re.I)
+_SUBJECT_ADVERBS = frozenset("also now still currently strictly completely all both".split())
+_COPULAS = frozenset("is are remain remains stay stays".split())
 _ITEM_SPLIT = re.compile(r"\s+(?:and|or|nor|plus)\s+|\s*[&/]\s*", re.I)
 _NOT_HOSTS = frozenset(
     "it them they this that these those the a an any anything anyone all everything everyone nothing none "
@@ -126,7 +133,7 @@ _NOT_HOSTS = frozenset(
     "network networks subnet range ranges data users user customers downtime logins login credentials passwords "
     "exploitation exploits dos ddos i we you he she who what which there here now today yet too again ever "
     "entirely completely in on at for from to of with without by as if unless until when while during because "
-    "since so is are was be not no only just moment notice possible testing scanning access load and or nor".split())
+    "since so is are was be not no only just moment notice possible testing scanning access load and or nor in-scope following asset assets item items list".split())
 
 NOT_PLANNING = ("{tool} is not available while planning. Before the operator starts the run you can only "
                 "do light footprinting of hosts they named (dns_lookup, whois_lookup, ct_lookup, http_probe, "
@@ -178,6 +185,7 @@ class _TargetSpan:
     urls: frozenset[str]
     networks: frozenset[str]
     denied: frozenset[str] = frozenset()
+    ruled_out: bool = False
 
 
 def _parse_ip_or_net(raw: str) -> tuple[str, str] | None:
@@ -193,9 +201,22 @@ def _parse_ip_or_net(raw: str) -> tuple[str, str] | None:
     return ("host", str(ip)) if ip is not None else None
 
 
-def _overlaps(span: tuple[int, int], occupied: list[tuple[int, int]]) -> bool:
-    start, end = span
-    return any(start < other_end and end > other_start for other_start, other_end in occupied)
+@lru_cache(maxsize=8192)
+def _network(raw: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network:
+    return ipaddress.ip_network(raw, strict=False)
+
+
+def _mapped_ipv4_network(raw: str) -> str | None:
+    network = _network(raw)
+    if network.version != 6 or not network.overlaps(_MAPPED_IPV4):
+        return None
+    if network.prefixlen <= 96:
+        return "0.0.0.0/0"
+    return f"{network.network_address.ipv4_mapped}/{network.prefixlen - 96}"
+
+
+def _occupy(occupied: bytearray, start: int, end: int) -> None:
+    occupied[start:end] = b"\x01" * (end - start)
 
 
 def _strip_brackets(raw: str) -> str:
@@ -206,17 +227,17 @@ def _strip_brackets(raw: str) -> str:
     return raw
 
 
-def _url_list(raw: str) -> tuple[set[str], set[str]]:
+def _url_list(raw: str, separator: re.Pattern[str]) -> tuple[set[str], set[str]]:
     hosts: set[str] = set()
     urls: set[str] = set()
-    for piece in _URL_LIST_SPLIT.split(raw):
+    for piece in separator.split(raw):
         url = normalize_url(piece)
         if url:
             urls.add(url)
             hosts.add(urlsplit(url).hostname or "")
             continue
         authority = re.split(r"[/?#]", piece.split("://", 1)[-1])[0].rpartition("@")[2]
-        match = CIDR_RE.search(authority) or DOMAIN_RE.search(authority)
+        match = CIDR_RE.search(authority) or _DOMAIN_RE.search(authority)
         host = normalize_host(match.group(0).lstrip("*.")) if match else None
         if host:
             hosts.add(host)
@@ -231,37 +252,86 @@ def _bare_host(word: str) -> str | None:
     return normalize_host(word)
 
 
-def _subject_spans(masked: str, cue: re.Match[str]) -> Iterable[_TargetSpan]:
-    start = max(masked.rfind(mark, 0, cue.start()) for mark in "\x02;!?") + 1
-    start = max(start, cue.start() - 1000)
-    before = masked[start:cue.start()]
-    match = _BARE_SUBJECT.search(before)
-    if match is None or not _COPULA.search(before[match.end(1):] + cue.group(0)):
-        return
-    for token in _BARE_TOKEN.finditer(match.group(1)):
-        host = _bare_host(token.group(0))
-        if host:
-            offset = start + match.start(1)
-            yield _TargetSpan(offset + token.start(), offset + token.end(), frozenset(), frozenset(),
-                              frozenset(), frozenset({host}))
+def _subject_name(chunk: list[re.Match[str]]) -> re.Match[str] | None:
+    names = list(chunk)
+    while len(names) > 1 and re.fullmatch(_HOST_NOUN, names[-1].group(0), re.I):
+        names.pop()
+    while len(names) > 1 and _SUBJECT_MODIFIER.fullmatch(names[0].group(0)):
+        names.pop(0)
+    return names[0] if len(names) == 1 and re.match(r"[\x01\w]", names[0].group(0)) else None
+
+
+def _subject_names(tokens: list[re.Match[str]], index: int, cue: str) -> list[re.Match[str]]:
+    while index >= 0 and tokens[index].group(0).lower() in _SUBJECT_ADVERBS:
+        index -= 1
+    copula = tokens[index].group(0).lower() if index >= 0 else ""
+    if copula in _COPULAS:
+        index -= 1
+    elif "n't" not in cue:
+        return []
+    names: list[re.Match[str]] = []
+    chunk: list[re.Match[str]] = []
+    clean = False
+    for step in range(index, max(-2, index - SUBJECT_CAP * 4), -1):
+        token = tokens[step] if step >= 0 else None
+        word = token.group(0).lower() if token else ""
+        joins = word in (",", "&", "and", "or")
+        if token and not joins and word not in _CONTRASTS and word != "while" and re.match(r"[\x01\w]", word):
+            chunk.insert(0, token)
+            if len(chunk) > 8:
+                break
+            continue
+        if chunk:
+            name = _subject_name(chunk)
+            if name is None:
+                break
+            names.append(name)
+            chunk = []
+        if not joins:
+            clean = word != ":"
+            break
+    return names if clean or copula not in ("is", "remains", "stays") else names[:1]
+
+
+def _skip_lead(masked: str, position: int) -> int:
+    position = _BARE_OPEN.match(masked, position).end()
+    while lead := _BARE_LEAD.match(masked, position):
+        position = lead.end()
+    return position
 
 
 def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
-    masked = text
+    characters = list(text.replace("\n", "\x02"))
     for span in spans:
-        masked = masked[:span.start] + "\x01" * (span.end - span.start) + masked[span.end:]
-    masked = masked.replace("\n", "\x02")
+        characters[span.start:span.end] = "\x01" * (span.end - span.start)
+    masked = "".join(characters)
+    tokens = list(_SUBJECT_TOKEN.finditer(masked))
+    starts = [token.start() for token in tokens]
+    targets = {span.start: index for index, span in enumerate(spans)}
     found: dict[int, _TargetSpan] = {}
+    visited: set[int] = set()
+
+    def record(start: int, end: int, host: str | None, ruled_out: bool = False) -> None:
+        if host and (ruled_out or start not in found):
+            found[start] = _TargetSpan(start, end, frozenset(), frozenset(), frozenset(), frozenset({host}),
+                                       ruled_out)
+
     for cue in _NEG_CUE.finditer(masked):
-        found.update((span.start, span) for span in _subject_spans(masked, cue))
+        for name in _subject_names(tokens, bisect_left(starts, cue.start()) - 1, cue.group(0).lower()):
+            if name.start() in targets:
+                index = targets[name.start()]
+                spans[index] = replace(spans[index], ruled_out=True)
+            else:
+                record(name.start(), name.end(), _bare_host(name.group(0)), True)
         position = cue.end()
-        if masked[position:position + 1] not in (" ", "\t", "\r", ":", "="):
+        if masked[position:position + 1] not in (" ", ":", "="):
             continue
         while True:
-            position = _BARE_LEAD.match(masked, position).end()
+            position = _skip_lead(masked, position)
             token = _BARE_TOKEN.match(masked, position)
-            if token is None:
+            if token is None or position in visited:
                 break
+            visited.add(position)
             word = token.group(0).lower()
             if word in _CONTRASTS or _POS_CUE.fullmatch(word) or _NEG_CUE.fullmatch(word):
                 break
@@ -271,33 +341,33 @@ def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
                 if not named_like_host and not _BARE_FOLLOW.match(masked, tail.end()) and tail.end() == token.end():
                     break
                 host = normalize_host(word)
-                if host and re.search(r"[a-z]", host):
-                    found[token.start()] = _TargetSpan(token.start(), token.end(), frozenset(), frozenset(),
-                                                       frozenset(), frozenset({host}))
+                record(token.start(), token.end(), host if host and re.search(r"[a-z]", host) else None)
             end = tail.end()
             aside = _BARE_ASIDE.match(masked, end)
             if aside and not (_POS_CUE.search(aside.group(0)) or _NEG_CUE.search(aside.group(0))
                               or _CONTRASTS.intersection(aside.group(0).lower().split())):
                 end = aside.end()
             separator = _BARE_SEPARATOR.match(masked, end)
-            if not separator.group(0).strip() and not (separator.group(0) and named_like_host):
-                break
             position = separator.end()
+            if separator.group(0).strip():
+                position += masked.startswith("\x02", position)
+            elif not (separator.group(0) and named_like_host):
+                break
     return list(found.values())
 
 
 def _extract_target_spans(text: str) -> list[_TargetSpan]:
     text = text or ""
     spans: list[_TargetSpan] = []
-    occupied: list[tuple[int, int]] = []
+    occupied = bytearray(len(text))
     for match in URL_RE.finditer(text):
         trimmed = match.group(0).rstrip(".,;)")
         if not trimmed:
             continue
         end = match.start() + len(trimmed)
-        occupied.append((match.start(), end))
+        _occupy(occupied, match.start(), end)
         url = normalize_url(trimmed)
-        listed, urls = _url_list(trimmed)
+        listed, urls = _url_list(trimmed, _JOINED_URL if url else _URL_LIST_SPLIT)
         if not url:
             spans.append(_TargetSpan(match.start(), end, frozenset(listed), frozenset(urls), frozenset()))
             continue
@@ -305,7 +375,7 @@ def _extract_target_spans(text: str) -> list[_TargetSpan]:
         spans.append(_TargetSpan(match.start(), end, frozenset({host}) if host else frozenset(),
                                  frozenset({url}), frozenset(), frozenset(listed)))
     for match in _IPV6_RE.finditer(text):
-        if _overlaps(match.span(), occupied):
+        if any(occupied[match.start():match.end()]):
             continue
         end = match.end()
         while end > match.start() and text[end - 1] in ".,;":
@@ -320,33 +390,32 @@ def _extract_target_spans(text: str) -> list[_TargetSpan]:
         if parsed is None:
             continue
         kind, value = parsed
-        occupied.append((match.start(), end))
+        _occupy(occupied, match.start(), end)
         spans.append(_TargetSpan(match.start(), end,
                                  frozenset({value}) if kind == "host" else frozenset(),
                                  frozenset(),
                                  frozenset({value}) if kind == "net" else frozenset()))
     for match in CIDR_RE.finditer(text):
-        if _overlaps(match.span(), occupied):
+        if any(occupied[match.start():match.end()]):
             continue
         parsed = _parse_ip_or_net(match.group(0))
         if parsed is None:
             continue
         kind, value = parsed
-        occupied.append(match.span())
+        _occupy(occupied, *match.span())
         spans.append(_TargetSpan(match.start(), match.end(),
                                  frozenset({value}) if kind == "host" else frozenset(),
                                  frozenset(),
                                  frozenset({value}) if kind == "net" else frozenset()))
-    valid_domains = {domain.lower() for domain in domains_in(text)}
-    for match in DOMAIN_RE.finditer(text):
-        if _overlaps(match.span(), occupied):
+    for match in _DOMAIN_RE.finditer(text):
+        if any(occupied[match.start():match.end()]):
             continue
         raw = match.group(0)
         host = normalize_host(raw.lstrip("*."))
         if not host:
             continue
-        occupied.append(match.span())
-        named = frozenset({host}) if raw.lower() in valid_domains else frozenset()
+        _occupy(occupied, *match.span())
+        named = frozenset({host}) if domains_in(raw) else frozenset()
         spans.append(_TargetSpan(match.start(), match.end(), named, frozenset(), frozenset(), frozenset({host})))
     spans.extend(_bare_host_spans(text, spans))
     spans.sort(key=lambda span: span.start)
@@ -426,9 +495,9 @@ def _with_bare_items(clause: str, spans: list[_TargetSpan]) -> str:
     for item in _ITEM_SPLIT.split(clause):
         if _PLACEHOLDER_RE.search(item):
             continue
-        aside = re.search(_BARE_ASIDE.pattern.rsplit("|", 1)[0] + r"\W*$", item, re.I)
+        aside = _TRAILING_ASIDE.search(item)
         words = _BARE_TOKEN.findall(item[:aside.start()] if aside else item)
-        while words and re.fullmatch(_HOST_NOUN, words[-1], re.I):
+        while words and (words[-1].lower() in ("and", "or", "nor") or re.fullmatch(_HOST_NOUN, words[-1], re.I)):
             words.pop()
         named = [word for word in words if word.lower() == "localhost" or re.search(r"\d", word)] + words[-1:]
         hosts.update(host for host in map(_bare_host, named) if host)
@@ -451,14 +520,12 @@ def _ends_exclusion_list(sentence: str, item: bool, loose: bool, filled: bool) -
         return False
     if sentence.startswith("#") or text.endswith(":") or _NARRATIVE.match(text):
         return True
-    return not (loose or _is_bare(text) or text.startswith("\x00") or re.fullmatch(r"[\w.-]+\W*", text))
+    return not (loose or _is_bare(text) or text.startswith("\x00") or re.fullmatch(r"\w+(?:[.-]+\w+)*\W*", text))
 
 
 def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], spans: list[_TargetSpan],
                       state: bool = False, labelled: bool = False) -> bool:
-    sentence = _SUBJECT_LIST.sub(
-        lambda match: match.group(0).replace(",", " and ") if _NEG_CUE.search(
-            sentence[match.start():match.end() + 40]) else match.group(0), sentence)
+    first = True
     parts = _CLAUSE_SPLIT.split(sentence)
     pending: str | None = None
     index = 0
@@ -481,28 +548,58 @@ def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], spans: list
                 continue
             boundary = connector if offset == 0 else None
             if labelled:
-                negative = bool(boundary not in _CONTRASTS or _NEG_CUE.search(clause)
-                                or not _POS_INSTRUCTION.search(clause))
-                labelled = negative
+                positive = not _NEG_CUE.search(clause)
+                labelled = not (positive and boundary in _CONTRASTS and _POS_INSTRUCTION.search(clause))
+                negative = labelled and not (positive and not first and _LISTED_INSTRUCTION.match(clause))
                 if negative:
                     clause = _with_bare_items(clause, spans)
             else:
                 negative = _classify_clause(clause, state, boundary)
             state = negative
+            first = False
             output.append((clause, negative))
-    return state
+    return state or labelled
+
+
+def _normalize_text(text: str) -> str:
+    text = text or ""
+    if len(text) > TEXT_CAP:
+        text = text[:TEXT_CAP]
+        text = text[:max(text.rfind(mark) for mark in " \n\t,;") + 1] or text
+    text = _CONTROL_RE.sub(" ", text).replace("\u2019", "'").replace("\u2018", "'")
+    lines: list[str] = []
+    for line in text.split("\n"):
+        line = " ".join(line.split())
+        if line or (lines and lines[-1]):
+            lines.append(line)
+    return "\n".join(lines)
+
+
+def _split_ruled_out(clauses: list[tuple[str, bool]], spans: list[_TargetSpan]) -> list[tuple[str, bool]]:
+    out: list[tuple[str, bool]] = []
+    for clause, negative in clauses:
+        ruled_out = [] if negative else [match.group(0) for match in _PLACEHOLDER_RE.finditer(clause)
+                                         if spans[int(match.group(1))].ruled_out]
+        for placeholder in ruled_out:
+            clause = clause.replace(placeholder, " ")
+            out.append((placeholder, True))
+        out.append((clause, negative))
+    return out
 
 
 def _parse_clauses(text: str) -> tuple[list[tuple[str, bool]], list[_TargetSpan]]:
-    text = (text or "").replace("\u2019", "'").replace("\u2018", "'")
+    text = _normalize_text(text)
     masked, spans = _mask_targets(text)
     out: list[tuple[str, bool]] = []
-    listing = loose = filled = siblings = False
+    listing = loose = filled = siblings = bulleted = gap = carried = False
     for line in masked.split("\n"):
         if not line.strip():
-            listing = listing and not filled
+            gap = True
             continue
         marker = _LIST_MARKER.match(line)
+        if gap and filled and not (marker and bulleted):
+            listing = False
+        gap = False
         for sentence in _SENTENCE_SPLIT.split(line[marker.end():] if marker else line):
             sentence = sentence.strip()
             if not sentence:
@@ -518,26 +615,32 @@ def _parse_clauses(text: str) -> tuple[list[tuple[str, bool]], list[_TargetSpan]
                 suffix = sentence[match.end():].strip()
                 listing = _sentence_clauses(suffix, out, spans, True, True) if suffix else True
                 filled = bool(suffix)
-                loose = not suffix or suffix.endswith(",")
+                loose = not suffix or bool(_TRAILING_SEPARATOR.search(suffix))
                 siblings = bool(marker and suffix)
+                bulleted = carried = False
                 continue
             heading = sentence.strip("#*_ \t")
             cue = bool(_NEG_CUE.search(sentence))
             if (cue and heading.endswith(":")) or _LABEL_LINE.fullmatch(heading):
                 _sentence_clauses(sentence, out, spans, listing)
                 listing = loose = True
-                filled = siblings = False
+                filled = siblings = bulleted = carried = False
                 continue
-            state = _sentence_clauses(sentence, out, spans, listing, listing and not cue)
-            if listing:
+            state = _sentence_clauses(sentence, out, spans, listing, listing and not cue and not carried)
+            trailing = bool(_TRAILING_SEPARATOR.search(sentence))
+            if listing and not carried:
                 filled = filled or not heading.endswith(":")
+                bulleted = item
                 listing = item or state
-                loose = sentence.endswith(",") or (loose and not marker)
-    return out, spans
+                loose = trailing or (loose and not marker)
+            else:
+                listing = carried = loose = filled = state and trailing
+                siblings = bulleted = False
+    return _split_ruled_out(out, spans), spans
 
 
 def _clauses(text: str) -> list[tuple[str, bool]]:
-    normalized = (text or "").replace("\u2019", "'").replace("\u2018", "'")
+    normalized = _normalize_text(text)
     clauses, spans = _parse_clauses(normalized)
     out: list[tuple[str, bool]] = []
     for clause, negative in clauses:
@@ -573,12 +676,12 @@ class Named:
 
     def _network_excluded(self, network: str) -> bool:
         try:
-            net = ipaddress.ip_network(network, strict=False)
+            net = _network(network)
         except ValueError:
             return False
         for raw in self.excluded_networks:
             try:
-                excluded = ipaddress.ip_network(raw, strict=False)
+                excluded = _network(raw)
             except ValueError:
                 continue
             if net.version == excluded.version and net.subnet_of(excluded):
@@ -592,8 +695,8 @@ class Named:
         if host in self.excluded_hosts:
             return True
         if _ip(host) is None:
-            if any(_ip(other) is None and "." in other and host.endswith("." + other)
-                   for other in self.excluded_hosts):
+            labels = host.split(".")
+            if any(".".join(labels[index:]) in self.excluded_hosts for index in range(1, len(labels) - 1)):
                 return True
         ip = _ip(host)
         if ip is not None:
@@ -602,7 +705,7 @@ class Named:
                 return True
             for raw in self.excluded_networks:
                 try:
-                    if ip in ipaddress.ip_network(raw, strict=False):
+                    if ip in _network(raw):
                         return True
                 except ValueError:
                     continue
@@ -621,20 +724,23 @@ class Named:
                 self.excluded_hosts.add(str(mapped))
         self.excluded_networks.update(n for n in networks if n)
         for raw in networks:
-            network = ipaddress.ip_network(raw, strict=False)
-            mapped = getattr(network.network_address, "ipv4_mapped", None)
-            if mapped is not None and network.prefixlen >= 96:
-                self.excluded_networks.add(f"{mapped}/{network.prefixlen - 96}")
+            mapped_network = _mapped_ipv4_network(raw)
+            if mapped_network:
+                self.excluded_networks.add(mapped_network)
         if hosts or networks:
             self._prune()
 
     def exclude_text(self, text: str) -> None:
         clauses, spans = _parse_clauses(text)
+        excluded_hosts: set[str] = set()
+        excluded_networks: set[str] = set()
         for clause, negative in clauses:
             if not negative:
                 continue
             hosts, _urls, networks = _clause_targets(clause, spans, negative)
-            self._add_exclusions(hosts, networks)
+            excluded_hosts.update(hosts)
+            excluded_networks.update(networks)
+        self._add_exclusions(excluded_hosts, excluded_networks)
 
     def add_text(self, text: str) -> None:
         clauses, spans = _parse_clauses(text)
