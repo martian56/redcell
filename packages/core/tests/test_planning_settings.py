@@ -14,6 +14,7 @@ CAT = Catalog(
     vpns={"vpn-1": {"name": "htb", "kind": "openvpn"}},
     models=[("moonshot", "kimi-k3"), ("anthropic", "claude-opus-5-5")],
     default_model=("moonshot", "kimi-k3"),
+    providers={"moonshot", "anthropic", "custom"},
 )
 
 BASE = {"name": "Acme", "client": "", "kind": "network", "source": "", "scope": ["acme.com"],
@@ -139,3 +140,32 @@ def test_empty_settings_are_shown_without_a_value_to_copy():
     assert "- name: Acme" in lines
     assert not any(line.startswith(("- client:", "- scope:", "- brief:")) for line in lines)
     assert not any("not set" in line for line in lines)
+
+
+@pytest.mark.parametrize(("changes", "expected"), [
+    ({"provider": "moonshot", "model": "vendor/text-model"}, ("moonshot", "vendor/text-model")),
+    ({"provider": "custom", "model": "text-model"}, ("custom", "text-model")),
+    ({"model": "anthropic/text-model"}, ("anthropic", "text-model")),
+    ({"model": "anthropic/" + "x" * 200}, ("anthropic", "x" * 200)),
+])
+def test_an_unlisted_model_of_a_provider_that_is_set_up_is_accepted(changes, expected):
+    clean, errors = validate(changes, BASE, CAT)
+    assert errors == [] and (clean["provider"], clean["model"]) == expected
+    assert start_problems({**BASE, **clean}, CAT, has_app_file=False) == []
+
+
+@pytest.mark.parametrize(("changes", "needle"), [
+    ({"provider": "openai", "model": "text-model"}, "is not available"),
+    ({"model": "openai/text-model"}, "is not available"),
+    ({"model": "text-model"}, "name its provider"),
+    ({"provider": "moonshot", "model": "text model"}, "spaces"),
+    ({"provider": "moonshot", "model": "x" * 201}, "200 characters"),
+])
+def test_an_unlisted_model_needs_a_provider_that_is_set_up_and_a_clean_id(changes, needle):
+    clean, errors = validate(changes, BASE, CAT)
+    assert clean == {} and len(errors) == 1 and needle in errors[0]
+
+
+def test_a_saved_model_of_a_provider_that_is_not_set_up_cannot_start():
+    problems = start_problems({**BASE, "provider": "openai", "model": "text-model"}, CAT, has_app_file=False)
+    assert len(problems) == 1 and "no API key" in problems[0]

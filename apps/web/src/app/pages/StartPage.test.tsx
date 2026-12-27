@@ -132,6 +132,17 @@ describe('StartPage', () => {
     expect(createDraft).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes the upload of an attachment that is removed before sending', async () => {
+    const attach = vi.spyOn(h.client.files, 'attach');
+    const remove = vi.spyOn(h.client.files, 'remove');
+    renderPage();
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove shot.png' }));
+    await waitFor(() => expect(attach).toHaveBeenCalled());
+    const uploaded = await attach.mock.results[0]!.value;
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(uploaded.fileId));
+  });
+
   it('takes pasted files and can send them without text', async () => {
     renderPage();
     fireEvent.paste(box(), { clipboardData: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } });

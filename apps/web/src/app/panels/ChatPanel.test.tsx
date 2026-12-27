@@ -80,7 +80,13 @@ const h = vi.hoisted(() => {
     events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []), sessionHistory: vi.fn(async (): Promise<EventMsg[]> => []) },
     findings: { list: vi.fn(async () => []) },
     loot: { list: vi.fn(async () => []) },
-    files: { downloadUrl: (id: string) => `/files/${id}`, upload: vi.fn() },
+    files: {
+      downloadUrl: (id: string) => `/files/${id}`,
+      upload: vi.fn(),
+      attach: vi.fn(async (_sessionId: string, file: File): Promise<ChatAttachment> => ({
+        fileId: `f-${file.name}`, filename: file.name, contentType: file.type, size: file.size,
+      })),
+    },
   };
   return { ui, runs, thread, api, sessionHistory, send, skills };
 });
@@ -126,15 +132,21 @@ beforeEach(() => {
   h.api.runs.stop.mockClear();
 });
 
-function renderPanel() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+let qc: QueryClient;
+
+function panel() {
+  return (
     <QueryClientProvider client={qc}>
       <MemoryRouter>
         <ChatPanel />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderPanel() {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(panel());
 }
 
 function ev(type: EventMsg['type'], text: string, ts: string): EventMsg {
@@ -494,6 +506,140 @@ describe('draft', () => {
   });
 });
 
+describe('the draft of each session', () => {
+  const chip = () => screen.queryByRole('button', { name: 'Remove playbook SQL injection testing' });
+  const priority = () => screen.getByRole('button', { name: 'Priority message' });
+  const attach = (name: string) =>
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['x'], name)] } });
+  const open = async () => {
+    const { rerender } = renderPanel();
+    const box = (await screen.findByRole('textbox', { name: 'Message' })) as HTMLTextAreaElement;
+    const goTo = (sessionId: string) => {
+      h.ui.activeSessionId = sessionId;
+      rerender(panel());
+    };
+    return { box, goTo };
+  };
+  const fill = async (box: HTMLTextAreaElement) => {
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/sql');
+    key(box, 'Enter');
+    fireEvent.click(priority());
+    attach('scope.txt');
+    await screen.findByText('scope.txt');
+    type(box, 'test the login form');
+  };
+
+  afterEach(() => {
+    h.ui.activeSessionId = 'ses-1';
+  });
+
+  const sendWithFile = async (box: HTMLTextAreaElement) => {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(
+      () =>
+        new Promise<ChatMessage>((_, no) => {
+          reject = no;
+        }),
+    );
+    attach('scope.txt');
+    await screen.findByText('scope.txt');
+    type(box, 'first try');
+    await act(async () => {
+      await Promise.all(h.api.files.attach.mock.results.map((r) => r.value));
+    });
+    key(box, 'Enter');
+    expect(h.send.mock.calls.at(-1)?.[2]).toMatchObject({ attachments: [{ fileId: 'f-scope.txt' }] });
+    return (err: unknown) => reject(err);
+  };
+
+  it('gets the files of a rejected message back when nothing new was written', async () => {
+    const { box } = await open();
+    const reject = await sendWithFile(box);
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(box.value).toBe('first try'));
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+  });
+
+  it('does not add the files of a rejected message to a newer draft', async () => {
+    const { box } = await open();
+    const reject = await sendWithFile(box);
+    type(box, 'second thought');
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
+    expect(box.value).toBe('second thought');
+    expect(screen.queryByText('scope.txt')).toBeNull();
+  });
+
+  it('stays with its session', async () => {
+    const { box, goTo } = await open();
+    await fill(box);
+
+    goTo('ses-2');
+    expect(box.value).toBe('');
+    expect(chip()).toBeNull();
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    expect(priority()).toHaveAttribute('aria-pressed', 'false');
+    type(box, 'hello');
+    key(box, 'Enter');
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('run-2', 'hello', {}));
+
+    goTo('ses-1');
+    expect(box.value).toBe('test the login form');
+    expect(chip()).toBeInTheDocument();
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+    expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('is there again after the chat was closed', async () => {
+    const { box } = await open();
+    await fill(box);
+    cleanup();
+    const again = await open();
+    expect(again.box.value).toBe('test the login form');
+    expect(chip()).toBeInTheDocument();
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+    expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('gets a file whose upload ends after the switch', async () => {
+    let finish: (att: ChatAttachment) => void = () => undefined;
+    h.api.files.attach.mockReturnValueOnce(new Promise((yes) => { finish = yes; }));
+    const { box, goTo } = await open();
+    attach('scope.txt');
+    goTo('ses-2');
+    await act(async () => finish({ fileId: 'f-1', filename: 'scope.txt', contentType: 'text/plain', size: 1 }));
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    goTo('ses-1');
+    type(box, 'see the file');
+    key(box, 'Enter');
+    await waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(h.send.mock.calls[0]![2]).toMatchObject({ attachments: [{ fileId: 'f-1' }] });
+  });
+
+  it('comes back in its session when the send is rejected after the switch', async () => {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(() => new Promise<ChatMessage>((_, no) => { reject = no; }));
+    const { box, goTo } = await open();
+    await fill(box);
+    key(box, 'Enter');
+    goTo('ses-2');
+    await act(async () => reject({ detail: 'nope' }));
+    expect(box.value).toBe('');
+    expect(chip()).toBeNull();
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    expect(priority()).toHaveAttribute('aria-pressed', 'false');
+
+    goTo('ses-1');
+    expect(box.value).toBe('test the login form');
+    expect(chip()).toBeInTheDocument();
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+    expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 describe('read aloud', () => {
   it('stops reading aloud when a voice message is sent, after sending it', async () => {
     const real = useReadAloud.getState().stop;
@@ -729,7 +875,7 @@ describe('slash menu', () => {
     type(box, '/new-run');
     key(box, 'Enter');
     expect(await screen.findByText('New run')).toBeInTheDocument();
-    expect(document.activeElement).toBe(screen.getByDisplayValue('Full assessment'));
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Name/));
     expect(box.value).toBe('');
     expect(h.send).not.toHaveBeenCalled();
   });
