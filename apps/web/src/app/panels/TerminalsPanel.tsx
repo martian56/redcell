@@ -117,6 +117,7 @@ export function TerminalsPanel() {
             shellId={current.id}
             prompt={current.kind === 'reverse' ? 'root@target' : 'operator@kali'}
             buffer={current.buffer}
+            bufferEnd={current.bufferEnd}
             closed={currentClosed}
           />
         ) : (

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 
 import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -13,7 +15,6 @@ from redcell_core.bus import (
     chat_channel,
     events_channel,
     notifications_channel,
-    shell_channel,
 )
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -24,6 +25,8 @@ from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.security import COOKIE_NAME
 
 router = APIRouter()
+
+SUBSCRIBED_FRAME = '{"type":"subscribed"}'
 
 
 def _authed(ws: WebSocket) -> bool:
@@ -37,9 +40,29 @@ def _authed(ws: WebSocket) -> bool:
         return False
 
 
-async def _forward(ws: WebSocket, channel: str) -> None:
-    async for payload in bus.subscribe(channel):
-        await ws.send_text(payload)
+async def _announce(ws: WebSocket, subscribed: asyncio.Event) -> None:
+    await subscribed.wait()
+    await ws.send_text(SUBSCRIBED_FRAME)
+
+
+async def _shell_frames(shell_id: str, subscribed: asyncio.Event, positions: bool) -> AsyncIterator[str]:
+    async with aclosing(bus.subscribe_shell(shell_id, subscribed)) as chunks:
+        async for text, end in chunks:
+            yield json.dumps({"data": text, "end": end}) if positions else text
+
+
+async def _forward(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.Event, announce: bool) -> None:
+    told = asyncio.create_task(_announce(ws, subscribed)) if announce else None
+    try:
+        async with aclosing(frames):
+            async for payload in frames:
+                if told is not None:
+                    await told
+                await ws.send_text(payload)
+    finally:
+        if told is not None:
+            told.cancel()
+            await asyncio.gather(told, return_exceptions=True)
 
 
 async def _drain(ws: WebSocket) -> None:
@@ -50,8 +73,18 @@ async def _drain(ws: WebSocket) -> None:
         return
 
 
-async def _pump(ws: WebSocket, channel: str) -> None:
-    forward = asyncio.create_task(_forward(ws, channel))
+async def _pump(ws: WebSocket, channel: str, announce: bool = False) -> None:
+    subscribed = asyncio.Event()
+    await _relay(ws, bus.subscribe(channel, subscribed), subscribed, announce)
+
+
+async def _pump_shell(ws: WebSocket, shell_id: str, announce: bool = False) -> None:
+    subscribed = asyncio.Event()
+    await _relay(ws, _shell_frames(shell_id, subscribed, announce), subscribed, announce)
+
+
+async def _relay(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.Event, announce: bool) -> None:
+    forward = asyncio.create_task(_forward(ws, frames, subscribed, announce))
     drain = asyncio.create_task(_drain(ws))
     _, pending = await asyncio.wait({forward, drain}, return_when=asyncio.FIRST_COMPLETED)
     for t in pending:
@@ -64,48 +97,48 @@ async def _pump(ws: WebSocket, channel: str) -> None:
 
 
 @router.websocket("/ws/events/{run_id}")
-async def ws_events(ws: WebSocket, run_id: str) -> None:
+async def ws_events(ws: WebSocket, run_id: str, ready: bool = False) -> None:
     if not _authed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
-    await _pump(ws, events_channel(run_id))
+    await _pump(ws, events_channel(run_id), ready)
 
 
 @router.websocket("/ws/agents/{run_id}")
-async def ws_agents(ws: WebSocket, run_id: str) -> None:
+async def ws_agents(ws: WebSocket, run_id: str, ready: bool = False) -> None:
     if not _authed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
-    await _pump(ws, agents_channel(run_id))
+    await _pump(ws, agents_channel(run_id), ready)
 
 
 @router.websocket("/ws/chat/{run_id}")
-async def ws_chat(ws: WebSocket, run_id: str) -> None:
+async def ws_chat(ws: WebSocket, run_id: str, ready: bool = False) -> None:
     if not _authed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
-    await _pump(ws, chat_channel(run_id))
+    await _pump(ws, chat_channel(run_id), ready)
 
 
 @router.websocket("/ws/notifications")
-async def ws_notifications(ws: WebSocket) -> None:
+async def ws_notifications(ws: WebSocket, ready: bool = False) -> None:
     if not _authed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
-    await _pump(ws, notifications_channel())
+    await _pump(ws, notifications_channel(), ready)
 
 
 @router.websocket("/ws/shell/{shell_id}")
-async def ws_shell(ws: WebSocket, shell_id: str) -> None:
+async def ws_shell(ws: WebSocket, shell_id: str, ready: bool = False) -> None:
     if not _authed(ws):
         await ws.close(code=4401)
         return
     await ws.accept()
-    await _pump(ws, shell_channel(shell_id))
+    await _pump_shell(ws, shell_id, ready)
 
 
 async def _bridge(ws: WebSocket, proc: asyncio.subprocess.Process) -> None:

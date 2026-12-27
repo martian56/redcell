@@ -331,7 +331,7 @@ export interface ApiClient {
     subscribe(runId: string, cb: (e: EventMsg) => void, onLink?: LinkListener): Unsubscribe;
   };
   shellIO: {
-    subscribe(shellId: string, cb: (chunk: string) => void, onLink?: LinkListener): Unsubscribe;
+    subscribe(shellId: string, cb: (chunk: string, end?: number) => void, onLink?: LinkListener): Unsubscribe;
   };
   browser: {
     start(sessionId: string): Promise<{ ok: boolean; detail?: string }>;

@@ -14,6 +14,7 @@ class FakeSocket {
   }
 }
 
+const SUBSCRIBED = { data: '{"type":"subscribed"}' };
 const last = () => FakeSocket.all[FakeSocket.all.length - 1]!;
 
 beforeEach(() => {
@@ -32,6 +33,7 @@ it('reconnects with a growing wait and tells when the connection is down and bac
   const link: boolean[] = [];
   const stop = api.chat.subscribe('run-1', (m) => got.push(m), (up) => link.push(up));
   last().onopen?.();
+  last().onmessage?.(SUBSCRIBED);
   expect(link).toEqual([]);
 
   last().onclose?.();
@@ -46,8 +48,10 @@ it('reconnects with a growing wait and tells when the connection is down and bac
   expect(link).toEqual([false]);
 
   last().onopen?.();
+  expect(link).toEqual([false]);
+  last().onmessage?.(SUBSCRIBED);
   expect(link).toEqual([false, true]);
-  expect(last().url).toBe('ws://x/ws/chat/run-1');
+  expect(last().url).toBe('ws://x/ws/chat/run-1?ready=1');
   last().onmessage?.({ data: '{"id":"msg-1"}' });
   expect(got).toEqual([{ id: 'msg-1' }]);
 
@@ -64,4 +68,31 @@ it('stops trying once nobody listens any more', () => {
   stop();
   vi.advanceTimersByTime(60_000);
   expect(FakeSocket.all).toHaveLength(1);
+});
+
+it('reports a reconnect after a short wait when the server never says it is subscribed', () => {
+  const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
+  const link: boolean[] = [];
+  const stop = api.chat.subscribe('run-1', () => undefined, (up) => link.push(up));
+  last().onclose?.();
+  vi.advanceTimersByTime(1000);
+  last().onopen?.();
+  vi.advanceTimersByTime(2999);
+  expect(link).toEqual([false]);
+  vi.advanceTimersByTime(1);
+  expect(link).toEqual([false, true]);
+  last().onmessage?.(SUBSCRIBED);
+  expect(link).toEqual([false, true, true]);
+  stop();
+});
+
+it('reports the first connection of a terminal before its first output', () => {
+  const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
+  const seen: unknown[] = [];
+  const stop = api.shellIO.subscribe('sh-1', (chunk) => seen.push(chunk), (up) => seen.push(up));
+  last().onopen?.();
+  expect(seen).toEqual([]);
+  last().onmessage?.({ data: 'plain output' });
+  expect(seen).toEqual([true, 'plain output']);
+  stop();
 });

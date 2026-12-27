@@ -3,6 +3,9 @@
 import type { ApiClient, LinkListener, Unsubscribe } from '../client';
 import type { PluginInput } from '../types';
 
+const SUBSCRIBED_FRAME = '{"type":"subscribed"}';
+const READY_WAIT_MS = 3000;
+
 function resolveWsUrl(url: string): string {
   if (/^wss?:\/\//i.test(url)) return url;
   if (typeof window === 'undefined') return url;
@@ -33,25 +36,55 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     return (await res.json()) as T;
   };
 
-  const openSocket = (path: string, onFrame: (frame: string) => void, onLink?: LinkListener): Unsubscribe => {
+  const openSocket = (
+    path: string,
+    onFrame: (frame: string, ready: boolean) => void,
+    onLink?: LinkListener,
+    reportFirst = false,
+  ): Unsubscribe => {
     let ws: WebSocket | null = null;
     let closed = false;
     let down = false;
+    let owed = reportFirst;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let waiting: ReturnType<typeof setTimeout> | undefined;
     let delay = 1000;
     const open = () => {
       if (closed) return;
-      const sock = new WebSocket(`${wsUrl}/${path}`);
+      const sock = new WebSocket(`${wsUrl}/${path}?ready=1`);
       ws = sock;
-      sock.onopen = () => {
+      let ready = false;
+      let live = false;
+      let assumed = false;
+      const settle = () => {
+        clearTimeout(waiting);
+        live = true;
         delay = 1000;
-        if (closed || !down) return;
+        if (!down && !owed) return;
+        assumed = !ready;
         down = false;
+        owed = false;
         onLink?.(true);
       };
-      sock.onmessage = (ev) => onFrame(ev.data as string);
+      sock.onopen = () => {
+        if (closed || live) return;
+        waiting = setTimeout(settle, READY_WAIT_MS);
+      };
+      sock.onmessage = (ev) => {
+        if (closed) return;
+        const frame = ev.data as string;
+        if (!ready && frame === SUBSCRIBED_FRAME) {
+          ready = true;
+          owed ||= assumed;
+          settle();
+          return;
+        }
+        if (!live) settle();
+        onFrame(frame, ready);
+      };
       sock.onclose = () => {
         if (closed || ws !== sock) return;
+        clearTimeout(waiting);
         retry = setTimeout(open, delay);
         delay = Math.min(delay * 2, 30_000);
         if (down) return;
@@ -63,6 +96,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     return () => {
       closed = true;
       clearTimeout(retry);
+      clearTimeout(waiting);
       ws?.close();
     };
   };
@@ -315,7 +349,20 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       subscribe: (runId, cb, onLink) => subscribe('events', runId, (m) => cb(m as never), onLink),
     },
     shellIO: {
-      subscribe: (shellId, cb, onLink) => openSocket(`shell/${encodeURIComponent(shellId)}`, cb, onLink),
+      subscribe: (shellId, cb, onLink) =>
+        openSocket(
+          `shell/${encodeURIComponent(shellId)}`,
+          (frame, positioned) => {
+            if (!positioned) {
+              cb(frame);
+              return;
+            }
+            const chunk = JSON.parse(frame) as { data: string; end: number | null };
+            cb(chunk.data, chunk.end ?? undefined);
+          },
+          onLink,
+          true,
+        ),
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),

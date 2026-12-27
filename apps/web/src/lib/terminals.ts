@@ -81,12 +81,28 @@ const THEME = {
   brightWhite: '#ffffff',
 };
 
-async function savedOutput(shellId: string): Promise<string> {
+type Output = { text: string; end?: number };
+
+async function savedOutput(shellId: string): Promise<Output> {
   const cached = queryClient.getQueriesData<Shell[]>({ queryKey: ['shells'] });
   const shell = cached.flatMap(([, list]) => list ?? []).find((s) => s.id === shellId);
-  if (!shell) return '';
+  if (!shell) return { text: '' };
   const fresh = await apiClient.shells.list(shell.sessionId);
-  return fresh.find((s) => s.id === shellId)?.buffer ?? '';
+  const found = fresh.find((s) => s.id === shellId);
+  return { text: found?.buffer ?? '', end: found?.bufferEnd ?? undefined };
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
+function byteLength(text: string): number {
+  return encoder.encode(text).length;
+}
+
+function lastBytes(text: string, count: number): string {
+  if (count <= 0) return '';
+  const bytes = encoder.encode(text);
+  return count >= bytes.length ? text : decoder.decode(bytes.subarray(bytes.length - count));
 }
 
 const REMEMBERED = 4096;
@@ -114,7 +130,7 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function acquireTerminal(shellId: string, prompt: string, buffer?: string): TerminalEntry {
+export function acquireTerminal(shellId: string, prompt: string, saved?: Output): TerminalEntry {
   const existing = registry.get(shellId);
   if (existing) return existing;
 
@@ -142,45 +158,76 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     trimmed ||= shown.length > REMEMBERED;
     shown = shown.slice(-REMEMBERED);
   };
+  const repaint = (text: string) => {
+    term.reset();
+    shown = '';
+    trimmed = false;
+    print(text);
+  };
 
-  if (buffer) {
-    print(buffer);
+  if (saved?.text) {
+    print(saved.text);
   } else if (apiMode === 'mock') {
     term.write(`\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
   }
 
+  let position = saved?.end;
+  let behind = false;
+  let gap = false;
+  const show = ({ text, end }: Output) => {
+    if (end !== undefined && position !== undefined && end <= position) return;
+    if (behind && end !== undefined && (position === undefined || end - byteLength(text) > position)) gap = true;
+    print(text);
+    position = end;
+  };
+
+  const restore = ({ text, end }: Output) => {
+    if (!text) return;
+    if (gap) {
+      repaint(text);
+    } else if (end !== undefined && position !== undefined) {
+      print(lastBytes(text, end - position));
+    } else {
+      const at = trimmed ? text.lastIndexOf(shown) : text.startsWith(shown) ? 0 : -1;
+      if (at < 0) repaint(text);
+      else print(text.slice(at + shown.length));
+    }
+    if (end !== undefined) position = gap ? end : Math.max(end, position ?? end);
+  };
+
   let disposed = false;
-  let held: string[] | null = null;
+  let held: Output[] | null = null;
   let refills = 0;
   const refill = async () => {
     const mine = ++refills;
     held ??= [];
-    let saved = '';
+    behind = true;
+    let fresh: Output | null = null;
     try {
-      saved = await withTimeout(savedOutput(shellId), REFILL_LIMIT_MS);
+      fresh = await withTimeout(savedOutput(shellId), REFILL_LIMIT_MS);
     } finally {
       if (!disposed && mine === refills) {
-        const live = held.join('');
+        const live = held;
         held = null;
-        if (saved) {
-          const at = trimmed ? saved.lastIndexOf(shown) : saved.startsWith(shown) ? 0 : -1;
-          if (at < 0) {
-            term.reset();
-            print(saved);
-          } else {
-            print(saved.slice(at + shown.length));
-          }
+        if (fresh) {
+          restore(fresh);
+          behind = false;
+          gap = false;
         }
-        print(notYetIn(saved, live));
+        if (live.every((chunk) => chunk.end !== undefined)) {
+          live.forEach(show);
+        } else {
+          show({ text: notYetIn(fresh?.text ?? '', live.map((chunk) => chunk.text).join('')) });
+        }
       }
     }
   };
   const link = trackLink(`shell:${shellId}`, refill);
   const unsub = apiClient.shellIO.subscribe(
     shellId,
-    (chunk) => {
-      if (held) held.push(chunk);
-      else print(chunk);
+    (text, end) => {
+      if (held) held.push({ text, end });
+      else show({ text, end });
     },
     link.report,
   );
