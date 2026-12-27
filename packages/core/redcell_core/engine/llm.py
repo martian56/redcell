@@ -39,6 +39,49 @@ _PREFIX = {
 OLLAMA_URL = "http://localhost:11434"
 
 
+KEYLESS_PROVIDERS = frozenset({"ollama", "custom"})
+
+
+def resolve_provider_credentials(
+    provider: str,
+    stored_key: str,
+    stored_base: str | None,
+    base: LlmSettings,
+    *,
+    inherit_same_provider_base: bool = False,
+) -> tuple[str, str | None]:
+    same_provider = provider == base.provider
+    if stored_key:
+        fallback_base = base.api_base if (inherit_same_provider_base and same_provider) else None
+        return stored_key, stored_base or fallback_base or None
+    if provider in KEYLESS_PROVIDERS and stored_base:
+        if (
+            same_provider
+            and base.api_key
+            and base.api_base
+            and stored_base.rstrip("/") == base.api_base.rstrip("/")
+        ):
+            return base.api_key, stored_base
+        return "", stored_base
+    if same_provider:
+        return base.api_key, base.api_base or None
+    return "", stored_base or None
+
+
+def has_usable_credentials(provider: str, api_key: str, api_base: str | None) -> bool:
+    """Whether a resolved credential pair can safely construct an LlmClient.
+
+    Ollama can run keyless against its explicit localhost default; `custom`
+    always requires an explicit resolved endpoint so LiteLLM's OpenAI
+    routing never falls back to OpenAI's default host or `OPENAI_API_KEY`.
+    """
+    if provider == "custom":
+        return bool(api_base)
+    if api_key:
+        return True
+    return provider == "ollama"
+
+
 async def load_litellm() -> Any:
     return await asyncio.to_thread(importlib.import_module, "litellm")
 
@@ -83,6 +126,11 @@ class LlmClient:
         kw: dict[str, Any] = {}
         if self.cfg.api_key:
             kw["api_key"] = self.cfg.api_key
+        elif self.cfg.provider == "custom" and self.cfg.api_base:
+            # OpenAI SDK rejects an omitted api_key and otherwise reads
+            # OPENAI_API_KEY from the environment; pass a non-secret sentinel
+            # so keyless OpenAI-compatible endpoints work without leaking env keys.
+            kw["api_key"] = "not-required"
         if self.cfg.api_base:
             kw["api_base"] = self.cfg.api_base
         elif self.cfg.provider == "ollama":
@@ -139,6 +187,10 @@ class LlmClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: str = "auto",
     ) -> dict[str, Any]:
+        if not has_usable_credentials(self.cfg.provider, self.cfg.api_key, self.cfg.api_base):
+            if self.cfg.provider == "custom":
+                raise ValueError("Custom provider requires an explicit api_base URL")
+            raise ValueError(f"No API key configured for provider {self.cfg.provider}")
         litellm = await load_litellm()
 
         kwargs = self._kwargs()

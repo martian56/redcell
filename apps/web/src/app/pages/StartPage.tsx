@@ -50,7 +50,8 @@ export function StartPage() {
     },
     [api, ensureDraft],
   );
-  const pending = usePendingFiles(upload);
+  const discard = useCallback((fileId: string) => api.files.remove(fileId), [api]);
+  const pending = usePendingFiles(upload, discard);
 
   useEffect(
     () => () => {

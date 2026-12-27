@@ -18,6 +18,7 @@ from redcell_core.bus import (
     shell_input_channel,
     vpn_control_channel,
 )
+from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
@@ -30,12 +31,14 @@ from redcell_core.repositories import compactions as compactions_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
+from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
+from redcell_core.repositories import reports as reports_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
@@ -90,11 +93,13 @@ from redcell_core.schemas import (
 )
 from redcell_core.security import current_user
 from redcell_core.shell_output import pick_buffer
+from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import background
 from ..deps import ListParams, db, list_params
+from ..model_choice import check_models
 
 router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 
@@ -179,6 +184,8 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    if body.model:
+        await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
         "name": body.name, "client": body.client, "kind": body.kind, "source": body.source,
         "scope": body.scope, "targets": body.targets, "roe": body.roe, "brief": body.brief,
@@ -265,8 +272,41 @@ async def disconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 
 @router.delete("/sessions/{sid}", status_code=204)
 async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
-    if not await sessions_repo.delete(s, sid):
+    if await sessions_repo.get(s, sid) is None:
         raise HTTPException(404, "session not found")
+    kept: set[str] = set()
+    failed: set[tuple[str, str]] = set()
+    removed: set[tuple[str, str]] = set()
+    for file in await files_repo.list_for_session(s, sid):
+        key = (file.bucket, file.object_key)
+        if key in failed:
+            kept.add(file.id)
+            continue
+        try:
+            if key not in removed and not await files_repo.shared_object(s, file):
+                await storage.delete(file.bucket, file.object_key)
+                removed.add(key)
+        except Exception:
+            get_logger("api.sessions").exception("could not delete file %s of session %s", file.id, sid)
+            kept.add(file.id)
+            failed.add(key)
+            continue
+        try:
+            await storage.delete(settings.bucket_uploads, f"thumbs/{file.id}")
+        except Exception:
+            get_logger("api.sessions").warning("could not delete the thumbnail of file %s of session %s", file.id, sid)
+        await files_repo.delete(s, file.id)
+    for report in await reports_repo.list_for_session(s, sid):
+        artifacts = {fmt: fid for fmt, fid in (report.artifacts or {}).items() if fid in kept}
+        file_id = report.file_id if report.file_id in kept else None
+        if artifacts or file_id:
+            await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
+        else:
+            await reports_repo.delete(s, report.id)
+    if kept:
+        await s.commit()
+        raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
+    await sessions_repo.delete(s, sid)
     await _release_kept_vpn(sid, "the session was deleted")
 
 
@@ -351,6 +391,7 @@ async def _run_model(s: AsyncSession, session, body: CreateRunInput) -> tuple[st
     if body.provider and not body.model:
         raise HTTPException(422, "A provider needs a model.")
     if body.model:
+        await check_models(s, [(body.provider, body.model)])
         if body.provider or body.model != session.model:
             return body.provider, body.model
         return session.provider, body.model
@@ -373,7 +414,10 @@ async def create_run(sid: str, body: CreateRunInput, s: AsyncSession = Depends(d
         raise HTTPException(409, "This session is still planning. Start the run from the chat or Session settings.")
     await _ensure_no_other_live_run(s, sid)
     provider, model = await _run_model(s, session, body)
-    run = await runs_repo.create(s, {"session_id": sid, "name": body.name, "status": "queued",
+    name = body.name
+    if not (name or "").strip():
+        name = await runs_repo.default_name(s, sid, body.instruction, session.brief)
+    run = await runs_repo.create(s, {"session_id": sid, "name": name, "status": "queued",
                                      "phase": "Reconnaissance", "model": model,
                                      "provider": provider, "instruction": body.instruction})
     await sessions_repo.set_active_run(s, sid, run.id)

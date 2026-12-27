@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ... import model_ids
 from ...repositories import files as files_repo
 from ...repositories import provider_credentials as creds_repo
 from ...repositories import providers as providers_repo
@@ -23,7 +24,7 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
-from ..llm import OLLAMA_URL
+from ..llm import OLLAMA_URL, resolve_provider_credentials
 
 KINDS = ("general", "network", "osint", "code", "mobile")
 NOISE = ("quiet", "balanced", "aggressive")
@@ -48,6 +49,7 @@ class Catalog:
     vpns: dict[str, dict[str, Any]] = field(default_factory=dict)
     models: list[tuple[str, str]] = field(default_factory=list)
     default_model: tuple[str, str] = ("", "")
+    providers: set[str] = field(default_factory=set)
     keyless: dict[str, str] = field(default_factory=dict)
     not_set_up: frozenset[str] = frozenset()
 
@@ -66,9 +68,8 @@ async def load_catalog(s: AsyncSession) -> Catalog:
             key, saved = await creds_repo.get_secret(s, p.id)
             if not saved and p.id != base.provider:
                 not_set_up.add(p.id)
-            if not key and p.id == base.provider:
-                saved = None
-            keyless[p.id] = saved or base.api_base or OLLAMA_URL
+            _, api_base = resolve_provider_credentials(p.id, key, saved, base, inherit_same_provider_base=True)
+            keyless[p.id] = api_base or OLLAMA_URL
     return Catalog(
         servers={r.id: {"name": r.name, "status": r.status, "vpn_ready": r.vpn_ready}
                  for r in await servers_repo.list_all(s)},
@@ -76,6 +77,7 @@ async def load_catalog(s: AsyncSession) -> Catalog:
         vpns={r.id: {"name": r.name, "kind": r.kind} for r in await vpn_repo.list_all(s)},
         models=[(p, m) for p, _, m in await providers_repo.available(s)],
         default_model=(base.provider, base.model),
+        providers=await providers_repo.ready_ids(s),
         keyless=keyless,
         not_set_up=frozenset(not_set_up),
     )
@@ -197,13 +199,13 @@ def _looks_like_target(item: str) -> bool:
 
 def _match_model(provider: str, model: str, catalog: Catalog) -> tuple[str, str] | None:
     if provider:
-        return (provider, model) if (provider, model) in catalog.models else None
+        return (provider, model) if provider in catalog.providers else None
     hits = [pm for pm in catalog.models if pm[1] == model]
     if len(hits) == 1:
         return hits[0]
     if "/" in model:
         head, _, tail = model.partition("/")
-        if (head, tail) in catalog.models:
+        if (head, tail) in catalog.models or (not hits and tail and head in catalog.providers):
             return (head, tail)
     return hits[0] if hits else None
 
@@ -321,10 +323,13 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
             clean["provider"] = ""
         else:
             hit = _match_model(provider, model, catalog)
-            if hit is None:
+            if bad := model_ids.problem(hit[1] if hit else model):
+                errors.append(bad)
+            elif hit is None:
                 sample = ", ".join(f"{p}/{m}" for p, m in catalog.set_up_models()[:8]) or "none"
                 errors.append(f"The model {provider + '/' if provider else ''}{model} is not available. Only "
-                              f"models with an API key can be used, for example: {sample}.")
+                              f"models with an API key can be used, for example: {sample}. For a model that is not "
+                              "listed, name its provider too.")
             else:
                 clean["provider"], clean["model"] = hit
     return ({} if errors else clean), errors
@@ -387,9 +392,9 @@ def start_problems(snap: dict[str, Any], catalog: Catalog, *, has_app_file: bool
             problems.append("A VPN is not available for mobile sessions.")
     model = (snap.get("provider") or "", snap.get("model") or "")
     if model[1]:
-        if model not in catalog.models:
+        if model[0] not in catalog.providers:
             problems.append(f"The model {model[1]} has no API key. Add one in Settings or pick another model.")
-    elif not any(p == catalog.default_model[0] for p, _ in catalog.models):
+    elif catalog.default_model[0] not in catalog.providers:
         problems.append(f"The default model {catalog.default_model[1]} has no API key. Add one in Settings or "
                         "pick a model.")
     return problems

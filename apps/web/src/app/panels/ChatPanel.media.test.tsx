@@ -1,8 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { createMockClient, type ApiClient, type ChatAttachment } from '@redcell/api-client';
 import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({
@@ -108,6 +108,68 @@ describe('attaching from the composer', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Remove big.png' }));
     expect(screen.queryByText(/too large/)).toBeNull();
+  });
+});
+
+describe('removing an attachment before it is sent', () => {
+  it('deletes the upload of a ready file and keeps the ones that stay', async () => {
+    const attach = vi.spyOn(h.client.files, 'attach');
+    const remove = vi.spyOn(h.client.files, 'remove');
+    renderPanel();
+    const box = await screen.findByRole('textbox', { name: 'Message' });
+    fireEvent.paste(box, { clipboardData: { files: [png(), new File(['a'], 'notes.txt', { type: 'text/plain' })] } });
+    await screen.findByRole('button', { name: 'Remove notes.txt' });
+    await waitFor(() => expect(attach).toHaveBeenCalledTimes(2));
+    const uploaded = await Promise.all(attach.mock.results.map((r) => r.value as Promise<{ fileId: string; filename: string }>));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    expect(remove).toHaveBeenCalledWith(uploaded.find((a) => a.filename === 'shot.png')!.fileId);
+    expect(screen.getByRole('button', { name: 'Remove notes.txt' })).toBeInTheDocument();
+  });
+
+  it('deletes an upload that finishes after its chip was removed', async () => {
+    let finish: (att: ChatAttachment) => void = () => undefined;
+    vi.spyOn(h.client.files, 'attach').mockReturnValueOnce(new Promise((yes) => { finish = yes; }));
+    const remove = vi.spyOn(h.client.files, 'remove');
+    renderPanel();
+    const box = await screen.findByRole('textbox', { name: 'Message' });
+    fireEvent.paste(box, { clipboardData: { files: [png()] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove shot.png' }));
+    expect(remove).not.toHaveBeenCalled();
+    await act(async () => finish({ fileId: 'f-late', filename: 'shot.png', contentType: 'image/png', size: 4 }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith('f-late'));
+    expect(screen.queryByRole('button', { name: 'Remove shot.png' })).toBeNull();
+  });
+
+  it('deletes nothing when a refused file is cleared or a file is sent', async () => {
+    const remove = vi.spyOn(h.client.files, 'remove');
+    vi.spyOn(h.client.files, 'attach').mockRejectedValueOnce(
+      Object.assign(new Error('413'), { detail: 'big.png is too large.' }),
+    );
+    renderPanel();
+    const box = await screen.findByRole('textbox', { name: 'Message' });
+    fireEvent.paste(box, { clipboardData: { files: [new File(['x'], 'big.png', { type: 'image/png' })] } });
+    await screen.findByText('big.png is too large.');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove big.png' }));
+    fireEvent.paste(box, { clipboardData: { files: [png()] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Remove shot.png' })).toBeNull());
+    expect(remove).not.toHaveBeenCalled();
+  });
+
+  it('keeps the upload of a file whose message was rejected, so it can be sent again', async () => {
+    const remove = vi.spyOn(h.client.files, 'remove');
+    vi.spyOn(h.client.chat, 'send').mockRejectedValueOnce({ detail: 'nope' });
+    renderPanel();
+    const box = await screen.findByRole('textbox', { name: 'Message' });
+    fireEvent.paste(box, { clipboardData: { files: [png()] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
+    expect(await screen.findByRole('button', { name: 'Remove shot.png' })).toBeInTheDocument();
+    expect(remove).not.toHaveBeenCalled();
   });
 });
 

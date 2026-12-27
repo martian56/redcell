@@ -4,9 +4,10 @@ validate straight from SQLAlchemy ORM rows."""
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -200,7 +201,7 @@ class SetActiveRunInput(Camel):
 
 
 class CreateRunInput(Camel):
-    name: str
+    name: str | None = None
     model: str | None = None
     provider: str | None = None
     instruction: str | None = None
@@ -956,6 +957,15 @@ class CreateInterceptionRuleInput(Camel):
     pattern_type: str = "literal"
     tool_filter: str | None = None
     action: str = "pause"
+
+    @model_validator(mode="after")
+    def _regex_compiles(self):
+        if self.pattern_type == "regex":
+            try:
+                re.compile(self.pattern)
+            except (re.error, OverflowError) as e:
+                raise ValueError(f"invalid regex: {e}") from e
+        return self
 
 
 class DecideInterceptionEventInput(Camel):
