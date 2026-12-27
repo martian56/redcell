@@ -11,8 +11,9 @@ const h = vi.hoisted(() => {
     notifications: { runFinished: true, runFailed: true, criticalFindings: true, reportReady: true, infra: true, operatorQuestions: true, updates: true },
   };
   const mutation = { mutateAsync: async () => undefined, isPending: false };
-  const removal = { mutateAsync: vi.fn(async () => undefined), isPending: false };
-  return { settings, mutation, removal, keys: [] as unknown[], ngrok: false };
+  const removeKey = { mutateAsync: vi.fn(async (_providerId?: string) => undefined), isPending: false };
+  const clearNgrok = { mutateAsync: vi.fn(async (_none?: undefined) => undefined), isPending: false };
+  return { settings, mutation, removeKey, clearNgrok, keys: [] as unknown[], ngrok: false };
 });
 
 vi.mock('@/features/hooks', () => ({
@@ -23,9 +24,9 @@ vi.mock('@/features/hooks', () => ({
   useNgrokStatus: () => ({ data: { configured: h.ngrok } }),
   useSaveSettings: () => h.mutation,
   useSetProviderKey: () => h.mutation,
-  useRemoveProviderKey: () => h.removal,
+  useRemoveProviderKey: () => h.removeKey,
   useSetNgrokToken: () => h.mutation,
-  useClearNgrokToken: () => h.removal,
+  useClearNgrokToken: () => h.clearNgrok,
   useModelCatalog: () => ({ data: [] }),
   useModelFacts: (_: string, model: string) => (model === 'gpt' ? undefined : null),
   useReadyProviders: () => [],
@@ -132,20 +133,28 @@ describe('SettingsPage tabs', () => {
 
 describe('removing saved credentials', () => {
   it.each([
-    ['a provider key', '/settings', 'Remove the saved key for OpenAI?'],
-    ['the ngrok token', '/settings?tab=integrations', 'Remove the saved ngrok token?'],
-  ])('asks before removing %s', async (_what, url, says) => {
+    {
+      what: 'a provider key', url: '/settings', says: 'Remove the saved key for OpenAI?',
+      call: h.removeKey.mutateAsync, args: ['openai'], other: h.clearNgrok.mutateAsync,
+    },
+    {
+      what: 'the ngrok token', url: '/settings?tab=integrations', says: 'Remove the saved ngrok token?',
+      call: h.clearNgrok.mutateAsync, args: [], other: h.removeKey.mutateAsync,
+    },
+  ])('asks before removing $what', async ({ url, says, call, args, other }) => {
     h.keys = [{ providerId: 'openai', hasKey: true }];
     h.ngrok = true;
-    h.removal.mutateAsync.mockClear();
+    call.mockClear();
+    other.mockClear();
     renderPage(url);
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent(says);
-    expect(h.removal.mutateAsync).not.toHaveBeenCalled();
+    expect(call).not.toHaveBeenCalled();
     await act(async () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }));
     });
-    expect(h.removal.mutateAsync).toHaveBeenCalledTimes(1);
+    expect(call.mock.calls).toEqual([args]);
+    expect(other).not.toHaveBeenCalled();
   });
 });
