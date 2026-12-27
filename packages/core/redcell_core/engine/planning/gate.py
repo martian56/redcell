@@ -26,8 +26,7 @@ PLANNING_TOOLS = FOOTPRINT_TOOLS | {"propose_settings", "request_start"}
 DEFAULT_CALL_CAP = 20
 DEFAULT_COST_CAP = 0.5
 OUTPUT_CAP = 6000
-TEXT_CAP = 20000
-SUBJECT_CAP = 200
+TEXT_CAP = 200000
 
 _HOST_RE = re.compile(r"^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _ARGS: dict[str, frozenset[str]] = {
@@ -60,7 +59,7 @@ _PLACEHOLDER_RE = re.compile(r"\x00(\d+)\x00")
 _BARE_FILLER = re.compile(r"\b(?:and|or|also|then|plus|too|as\s+well|only|just)\b", re.I)
 _HOST_NOUN = (r"(?:hosts?|hostnames?|servers?|machines?|box(?:es)?|vms?|nodes?|instances?|databases?|domains?|"
               r"sites?|systems?|targets?|ips?)")
-_LABEL_WORDS = r"(?:\s+(?:the|these|any|of|following|are|assets?|items?|list|" + _HOST_NOUN + r")){0,8}"
+_LABEL_WORDS = r"(?:\s(?:the|these|any|of|following|are|assets?|items?|list|" + _HOST_NOUN + r"))*"
 _LABELLED_EXCLUSIONS = re.compile(
     r"\b(?:exclusions?|excluded|out[- ]of[- ]scope|not\s+in\s+scope|off[- ]limits|"
     r"(?:do\s+not|don't|dont|never|must\s+not|should\s+not)\s+"
@@ -81,13 +80,13 @@ _POS_CUE = re.compile(
     r"add|focus|start|use|allowed|permitted|authorized|in\s+scope|okay|ok|fine|"
     r"you\s+(?:can|may|should)|please|go\s+ahead)\b", re.I)
 _POS_INSTRUCTION = re.compile(
-    r"^(?:(?:please|also|then|you\s+(?:can|may|should)|go\s+ahead(?:\s+and)?)\s+){0,4}"
+    r"^(?:(?:please|also|then|you\s(?:can|may|should)|go\sahead(?:\sand)?)\s)*"
     r"(?:test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|"
     r"add|focus|start|use)\b(?!-)|"
     r"\b(?:is|are|remains?|stays?)\s+(?:(?:still|also)\s+)?"
     r"(?:allowed|permitted|authorized|in\s+scope|okay|ok|fine)\b", re.I)
 _LISTED_INSTRUCTION = re.compile(
-    r"^(?:(?:please|also|then|you\s+(?:can|may|should))\s+){0,4}"
+    r"^(?:(?:please|also|then|you\s(?:can|may|should))\s)*"
     r"(?:test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|"
     r"add|focus\s+on|start\s+with|use)\s+(?:(?:only|just|the)\s+)?\x00", re.I)
 _TRAILING_SEPARATOR = re.compile(r"(?:[,;&]|\b(?:and|or|nor))$", re.I)
@@ -96,7 +95,7 @@ _LIST_MARKER = re.compile(r"^\s*(?:[-*+\u2022]|\(?(?:\d+|[a-z])[.)])\s+", re.I)
 _LABEL_LINE = re.compile(
     r"(?:the\s+following\s+(?:\w+\s+)?(?:is|are)\s+)?" + _NEG_CUE.pattern + _LABEL_WORDS, re.I)
 _POSITIVE_LABEL = re.compile(
-    r"^(?:(?:the|our|main|primary)\s+){0,3}(?:in[- ]scope|scope|targets?|included?|inclusions?|allowed|permitted|"
+    r"^(?:(?:the|our|main|primary)\s)*(?:in[- ]scope|scope|targets?|included?|inclusions?|allowed|permitted|"
     r"authorized|test|scan|focus(?:\s+on)?)" + _LABEL_WORDS + r"[*_\s]*(?::|$)", re.I)
 _DESCRIPTION = re.compile(r"^(?:test|scan|target)\s+(?:environments?|envs?|accounts?|" + _HOST_NOUN + r")\b", re.I)
 _NARRATIVE = re.compile(
@@ -109,9 +108,9 @@ _BARE_LEAD = re.compile(
     r"is|are|testing|scanning|probing|touching|attacking|contacting|hitting|visiting|"
     r"following|assets?|items?|list|" + _HOST_NOUN +
     r")(?![\w-]|\.\w)[\s:\"'`*(]*", re.I)
-_BARE_TOKEN = re.compile(r"\x01+(?:/[^\s,;]*)?|[a-z0-9_]+(?:[.-]+[a-z0-9_]+)*", re.I)
+_BARE_TOKEN = re.compile(r"\x01+(?:/[^\s,;]*)?|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9_])?", re.I)
 _BARE_TAIL = re.compile(r"(?::\d+)?[\"'`*)]*(?:\s+" + _HOST_NOUN + r"\b(?!-))?", re.I)
-_BARE_SEPARATOR = re.compile(r"[\s,;&/]*(?:(?:and|or|nor|plus|also|as\s+well\s+as)\b\s*){0,3}", re.I)
+_BARE_SEPARATOR = re.compile(r"[\s,;&/]*(?:(?:and|or|nor|plus|also|as\swell\sas)\b\s?)*", re.I)
 _BARE_FOLLOW = re.compile(
     r"\s*(?:$|[,;:!?&/)\]]|\.(?!\w)|-+\s|\x02)|"
     r"\s+(?:and|or|nor|plus|also|but|except|excepting|excluding|however|whereas|then|on|in|at|for|from|with|"
@@ -120,9 +119,10 @@ _BARE_FOLLOW = re.compile(
 _ASIDE = (r"(?:\s*\([^()\x02]*\)|"
           r"\s+(?:for\s+(?:now|today|the\s+moment)|at\s+the\s+moment|at\s+all|until\s+further\s+notice|"
           r"if\s+possible|right\s+now|today|now|too|please|entirely|completely)\b)")
-_BARE_ASIDE = re.compile(_ASIDE + r"|(?:\s+[\w'-]+){1,4}(?=\s*[,;])", re.I)
+_BARE_ASIDE = re.compile(_ASIDE, re.I)
+_FILLER_STOP = re.compile(r"[,;]|\s(?:and|or)\b|[^\w\s'-]", re.I)
 _TRAILING_ASIDE = re.compile(_ASIDE + r"\W*$", re.I)
-_SUBJECT_TOKEN = re.compile(r"\x01+|[a-z0-9_]+(?:[.'-]+[a-z0-9_]+)*|[^\s\"'`*]", re.I)
+_SUBJECT_TOKEN = re.compile(r"\x01+|[a-z0-9_](?:[a-z0-9_.'-]*[a-z0-9_])?|[^\s\"'`*]", re.I)
 _SUBJECT_MODIFIER = re.compile(r"(?:the|these|those|our|my|your|both|all|following|" + _HOST_NOUN + r")", re.I)
 _SUBJECT_ADVERBS = frozenset("also now still currently strictly completely all both".split())
 _COPULAS = frozenset("is are remain remains stay stays".split())
@@ -133,8 +133,12 @@ _NOT_HOSTS = frozenset(
     "network networks subnet range ranges data users user customers downtime logins login credentials passwords "
     "exploitation exploits dos ddos i we you he she who what which there here now today yet too again ever "
     "entirely completely in on at for from to of with without by as if unless until when while during because "
-    "since so is are was be not no only just moment notice possible testing scanning access load and or nor in-scope following asset assets item items list".split())
+    "since so is are was be not no only just moment notice possible testing scanning access load and or nor in-scope following "
+    "asset assets item items list".split())
 
+UNREAD_RULES = (f"The rules, the brief or an operator message is longer than {TEXT_CAP} characters, so what it rules "
+                "out could not be read in full. No host is looked up while planning in this session. Tell the "
+                "operator, and plan with what you have.")
 NOT_PLANNING = ("{tool} is not available while planning. Before the operator starts the run you can only "
                 "do light footprinting of hosts they named (dns_lookup, whois_lookup, ct_lookup, http_probe, "
                 "port_check), propose_settings and request_start. Scanning, fuzzing, brute force, exploitation "
@@ -215,6 +219,29 @@ def _mapped_ipv4_network(raw: str) -> str | None:
     return f"{network.network_address.ipv4_mapped}/{network.prefixlen - 96}"
 
 
+def _network_index(networks: Iterable[str]) -> dict[tuple[int, int], set[int]]:
+    index: dict[tuple[int, int], set[int]] = {}
+    for raw in networks:
+        try:
+            network = _network(raw)
+        except ValueError:
+            continue
+        prefix = int(network.network_address) >> (network.max_prefixlen - network.prefixlen)
+        index.setdefault((network.version, network.prefixlen), set()).add(prefix)
+    return index
+
+
+def _covered(raw: str, index: dict[tuple[int, int], set[int]]) -> bool:
+    try:
+        network = _network(raw)
+    except ValueError:
+        return False
+    address = int(network.network_address)
+    return any(version == network.version and length <= network.prefixlen
+               and address >> (network.max_prefixlen - length) in prefixes
+               for (version, length), prefixes in index.items())
+
+
 def _occupy(occupied: bytearray, start: int, end: int) -> None:
     occupied[start:end] = b"\x01" * (end - start)
 
@@ -253,18 +280,18 @@ def _bare_host(word: str) -> str | None:
 
 
 def _subject_name(chunk: list[re.Match[str]]) -> re.Match[str] | None:
-    names = list(chunk)
-    while len(names) > 1 and re.fullmatch(_HOST_NOUN, names[-1].group(0), re.I):
-        names.pop()
-    while len(names) > 1 and _SUBJECT_MODIFIER.fullmatch(names[0].group(0)):
-        names.pop(0)
-    return names[0] if len(names) == 1 and re.match(r"[\x01\w]", names[0].group(0)) else None
+    first, last = 0, len(chunk) - 1
+    while last > first and re.fullmatch(_HOST_NOUN, chunk[last].group(0), re.I):
+        last -= 1
+    while last > first and _SUBJECT_MODIFIER.fullmatch(chunk[first].group(0)):
+        first += 1
+    return chunk[first] if first == last and re.match(r"[\x01\w]", chunk[first].group(0)) else None
 
 
-def _subject_names(tokens: list[re.Match[str]], index: int, cue: str) -> list[re.Match[str]]:
-    while index >= 0 and tokens[index].group(0).lower() in _SUBJECT_ADVERBS:
+def _subject_names(tokens: list[re.Match[str]], floor: int, index: int, cue: str) -> list[re.Match[str]]:
+    while index >= floor and tokens[index].group(0).lower() in _SUBJECT_ADVERBS:
         index -= 1
-    copula = tokens[index].group(0).lower() if index >= 0 else ""
+    copula = tokens[index].group(0).lower() if index >= floor else ""
     if copula in _COPULAS:
         index -= 1
     elif "n't" not in cue:
@@ -272,17 +299,15 @@ def _subject_names(tokens: list[re.Match[str]], index: int, cue: str) -> list[re
     names: list[re.Match[str]] = []
     chunk: list[re.Match[str]] = []
     clean = False
-    for step in range(index, max(-2, index - SUBJECT_CAP * 4), -1):
-        token = tokens[step] if step >= 0 else None
+    for step in range(index, floor - 2, -1):
+        token = tokens[step] if step >= floor else None
         word = token.group(0).lower() if token else ""
         joins = word in (",", "&", "and", "or")
         if token and not joins and word not in _CONTRASTS and word != "while" and re.match(r"[\x01\w]", word):
-            chunk.insert(0, token)
-            if len(chunk) > 8:
-                break
+            chunk.append(token)
             continue
         if chunk:
-            name = _subject_name(chunk)
+            name = _subject_name(chunk[::-1])
             if name is None:
                 break
             names.append(name)
@@ -298,6 +323,19 @@ def _skip_lead(masked: str, position: int) -> int:
     while lead := _BARE_LEAD.match(masked, position):
         position = lead.end()
     return position
+
+
+def _skip_aside(masked: str, position: int, limit: int) -> int:
+    aside = _BARE_ASIDE.match(masked, position)
+    if aside:
+        position = aside.end()
+    stop = _FILLER_STOP.search(masked, position, limit)
+    if stop is None or stop.group(0)[0] not in ",; ":
+        return position
+    filler = masked[position:stop.start()]
+    if _POS_CUE.search(filler) or _CONTRASTS.intersection(filler.lower().split()):
+        return position
+    return stop.start()
 
 
 def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
@@ -316,8 +354,13 @@ def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
             found[start] = _TargetSpan(start, end, frozenset(), frozenset(), frozenset(), frozenset({host}),
                                        ruled_out)
 
-    for cue in _NEG_CUE.finditer(masked):
-        for name in _subject_names(tokens, bisect_left(starts, cue.start()) - 1, cue.group(0).lower()):
+    cues = list(_NEG_CUE.finditer(masked))
+    limits = [cue.start() for cue in cues[1:]] + [len(masked)]
+    floor = 0
+    for cue, limit in zip(cues, limits, strict=False):
+        names = _subject_names(tokens, floor, bisect_left(starts, cue.start()) - 1, cue.group(0).lower())
+        floor = bisect_left(starts, cue.end())
+        for name in names:
             if name.start() in targets:
                 index = targets[name.start()]
                 spans[index] = replace(spans[index], ruled_out=True)
@@ -342,12 +385,7 @@ def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
                     break
                 host = normalize_host(word)
                 record(token.start(), token.end(), host if host and re.search(r"[a-z]", host) else None)
-            end = tail.end()
-            aside = _BARE_ASIDE.match(masked, end)
-            if aside and not (_POS_CUE.search(aside.group(0)) or _NEG_CUE.search(aside.group(0))
-                              or _CONTRASTS.intersection(aside.group(0).lower().split())):
-                end = aside.end()
-            separator = _BARE_SEPARATOR.match(masked, end)
+            separator = _BARE_SEPARATOR.match(masked, _skip_aside(masked, tail.end(), limit))
             position = separator.end()
             if separator.group(0).strip():
                 position += masked.startswith("\x02", position)
@@ -520,7 +558,7 @@ def _ends_exclusion_list(sentence: str, item: bool, loose: bool, filled: bool) -
         return False
     if sentence.startswith("#") or text.endswith(":") or _NARRATIVE.match(text):
         return True
-    return not (loose or _is_bare(text) or text.startswith("\x00") or re.fullmatch(r"\w+(?:[.-]+\w+)*\W*", text))
+    return not (loose or _is_bare(text) or text.startswith("\x00") or re.fullmatch(r"\w(?:[\w.-]*\w)?\W*", text))
 
 
 def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], spans: list[_TargetSpan],
@@ -562,11 +600,7 @@ def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], spans: list
 
 
 def _normalize_text(text: str) -> str:
-    text = text or ""
-    if len(text) > TEXT_CAP:
-        text = text[:TEXT_CAP]
-        text = text[:max(text.rfind(mark) for mark in " \n\t,;") + 1] or text
-    text = _CONTROL_RE.sub(" ", text).replace("\u2019", "'").replace("\u2018", "'")
+    text = _CONTROL_RE.sub(" ", text or "").replace("\u2019", "'").replace("\u2018", "'")
     lines: list[str] = []
     for line in text.split("\n"):
         line = " ".join(line.split())
@@ -578,11 +612,13 @@ def _normalize_text(text: str) -> str:
 def _split_ruled_out(clauses: list[tuple[str, bool]], spans: list[_TargetSpan]) -> list[tuple[str, bool]]:
     out: list[tuple[str, bool]] = []
     for clause, negative in clauses:
-        ruled_out = [] if negative else [match.group(0) for match in _PLACEHOLDER_RE.finditer(clause)
-                                         if spans[int(match.group(1))].ruled_out]
-        for placeholder in ruled_out:
-            clause = clause.replace(placeholder, " ")
-            out.append((placeholder, True))
+        if not negative:
+            ruled_out = [(match.group(0), True) for match in _PLACEHOLDER_RE.finditer(clause)
+                         if spans[int(match.group(1))].ruled_out]
+            if ruled_out:
+                out.extend(ruled_out)
+                clause = _PLACEHOLDER_RE.sub(
+                    lambda match: " " if spans[int(match.group(1))].ruled_out else match.group(0), clause)
         out.append((clause, negative))
     return out
 
@@ -660,6 +696,7 @@ class Named:
     networks: set[str] = field(default_factory=set)
     excluded_hosts: set[str] = field(default_factory=set)
     excluded_networks: set[str] = field(default_factory=set)
+    unread: bool = False
 
     @classmethod
     def from_json(cls, data: Any) -> Named:
@@ -667,54 +704,45 @@ class Named:
         return cls(hosts=set(data.get("hosts") or []), urls=set(data.get("urls") or []),
                    networks=set(data.get("networks") or []),
                    excluded_hosts=set(data.get("excluded_hosts") or []),
-                   excluded_networks=set(data.get("excluded_networks") or []))
+                   excluded_networks=set(data.get("excluded_networks") or []),
+                   unread=bool(data.get("unread")))
 
-    def to_json(self) -> dict[str, list[str]]:
+    def to_json(self) -> dict[str, Any]:
         return {"hosts": sorted(self.hosts), "urls": sorted(self.urls), "networks": sorted(self.networks),
                 "excluded_hosts": sorted(self.excluded_hosts),
-                "excluded_networks": sorted(self.excluded_networks)}
+                "excluded_networks": sorted(self.excluded_networks), "unread": self.unread}
 
-    def _network_excluded(self, network: str) -> bool:
-        try:
-            net = _network(network)
-        except ValueError:
-            return False
-        for raw in self.excluded_networks:
-            try:
-                excluded = _network(raw)
-            except ValueError:
-                continue
-            if net.version == excluded.version and net.subnet_of(excluded):
-                return True
-        return False
+    def _network_excluded(self, network: str, index: dict[tuple[int, int], set[int]] | None = None) -> bool:
+        return self.unread or _covered(network, _network_index(self.excluded_networks) if index is None else index)
 
-    def _is_excluded(self, host: str) -> bool:
+    def _is_excluded(self, host: str, index: dict[tuple[int, int], set[int]] | None = None) -> bool:
+        if self.unread:
+            return True
         host = (host or "").strip().lower().rstrip(".")
         if not host:
             return False
         if host in self.excluded_hosts:
             return True
-        if _ip(host) is None:
-            labels = host.split(".")
-            if any(".".join(labels[index:]) in self.excluded_hosts for index in range(1, len(labels) - 1)):
-                return True
         ip = _ip(host)
-        if ip is not None:
-            mapped = getattr(ip, "ipv4_mapped", None)
-            if mapped is not None and self._is_excluded(str(mapped)):
-                return True
-            for raw in self.excluded_networks:
-                try:
-                    if ip in _network(raw):
-                        return True
-                except ValueError:
-                    continue
-        return False
+        if ip is None:
+            labels = host.split(".")
+            return any(".".join(labels[start:]) in self.excluded_hosts for start in range(1, len(labels) - 1))
+        if index is None:
+            index = _network_index(self.excluded_networks)
+        mapped = getattr(ip, "ipv4_mapped", None)
+        return (mapped is not None and self._is_excluded(str(mapped), index)) or _covered(str(ip), index)
 
     def _prune(self) -> None:
-        self.hosts = {h for h in self.hosts if not self._is_excluded(h)}
-        self.urls = {u for u in self.urls if not self._is_excluded(urlsplit(u).hostname or "")}
-        self.networks = {n for n in self.networks if not self._network_excluded(n)}
+        index = _network_index(self.excluded_networks)
+        self.hosts = {h for h in self.hosts if not self._is_excluded(h, index)}
+        self.urls = {u for u in self.urls if not self._is_excluded(urlsplit(u).hostname or "", index)}
+        self.networks = {n for n in self.networks if not self._network_excluded(n, index)}
+
+    def _readable(self, text: str) -> bool:
+        if len(text or "") > TEXT_CAP:
+            self.unread = True
+            self._prune()
+        return not self.unread
 
     def _add_exclusions(self, hosts: set[str], networks: set[str]) -> None:
         self.excluded_hosts.update(h for h in hosts if h)
@@ -731,6 +759,8 @@ class Named:
             self._prune()
 
     def exclude_text(self, text: str) -> None:
+        if not self._readable(text):
+            return
         clauses, spans = _parse_clauses(text)
         excluded_hosts: set[str] = set()
         excluded_networks: set[str] = set()
@@ -743,6 +773,8 @@ class Named:
         self._add_exclusions(excluded_hosts, excluded_networks)
 
     def add_text(self, text: str) -> None:
+        if not self._readable(text):
+            return
         clauses, spans = _parse_clauses(text)
         extracted = [(negative, _clause_targets(clause, spans, negative)) for clause, negative in clauses]
         excluded_hosts: set[str] = set()
@@ -752,19 +784,20 @@ class Named:
                 excluded_hosts.update(hosts)
                 excluded_networks.update(networks)
         self._add_exclusions(excluded_hosts, excluded_networks)
+        index = _network_index(self.excluded_networks)
         for negative, (hosts, urls, networks) in extracted:
             if negative:
                 continue
             for url in urls:
                 host = urlsplit(url).hostname or ""
-                if host and not self._is_excluded(host):
+                if host and not self._is_excluded(host, index):
                     self.urls.add(url)
                     self.hosts.add(host)
             for host in hosts:
-                if not self._is_excluded(host):
+                if not self._is_excluded(host, index):
                     self.hosts.add(host)
             for net in networks:
-                if not self._network_excluded(net):
+                if not self._network_excluded(net, index):
                     self.networks.add(net)
 
     def add_values(self, values: Iterable[str]) -> None:
@@ -846,6 +879,8 @@ def check(tool: str, args: dict[str, Any], named: Named, budget: Budget) -> Prob
     if extra:
         return refuse(f"{tool} takes only {', '.join(sorted(_ARGS[tool]))}; {', '.join(extra)} is not allowed "
                       "while planning (no custom ports, headers, bodies, credentials or wordlists).")
+    if named.unread:
+        return refuse(UNREAD_RULES)
     spent = budget.exhausted()
     if spent:
         return refuse(spent)

@@ -419,6 +419,10 @@ ADVERSARIAL = {
                + " ".join(f"b{i}.cd" for i in range(1000)),
     "urls": "skip https://" + "a.bc,https://" * 1500,
     "ipv6": "skip " + ":." * 9500 + "g",
+    "401 hosts": ", ".join(f"h{i}.example.com" for i in range(401)) + " are out of scope",
+    "long roe": "note\n" * 11990 + "Never touch payments.example.com and the old billing host",
+    "long host list": ", ".join(f"h{i}.example.com" for i in range(3300)) + " are out of scope",
+    "repeated cues": "don't target, " * 1400,
     "oversized": "skip db01, " * 100000,
 }
 
@@ -426,14 +430,57 @@ ADVERSARIAL = {
 @pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
 def test_exclusion_parsing_time_is_bounded(text):
     for parse in (Named().add_text, Named().exclude_text):
-        started = time.perf_counter()
+        started = time.process_time()
         parse(text)
-        assert time.perf_counter() - started < 1
+        assert time.process_time() - started < 1
 
 
-def test_text_past_the_cap_is_ignored_without_cutting_a_host():
-    n = _named("Test " + "a.example.com " * 1428 + "payments.example.com")
-    assert n.hosts == {"a.example.com"}
+@pytest.mark.parametrize("prefix", ["", "The hosts "])
+@pytest.mark.parametrize("count", [401, 3000])
+def test_every_host_of_a_long_subject_list_is_excluded(prefix, count):
+    hosts = {f"h{i}.example.com" for i in range(count)}
+    n = _named(prefix + ", ".join(sorted(hosts)) + " are out of scope")
+    assert n.excluded_hosts == hosts and not n.hosts
+    n.add_values(["h0.example.com"])
+    assert not n.names_host("h0.example.com")
+
+
+@pytest.mark.parametrize("roe", [
+    "note\n" * 4000 + "Never touch payments.example.com",
+    "note " * 12000 + "\nOut of scope:\n- payments.example.com",
+    "Out of scope:\n" + "- db01\n" * 9000 + "- payments.example.com",
+    "Out of scope: " + "db01, " * 9000 + "payments.example.com",
+])
+def test_exclusions_deep_in_a_long_text_are_kept(roe):
+    n = Named()
+    n.exclude_text(roe)
+    n.add_values(["payments.example.com", "app.example.com"])
+    assert n.hosts == {"app.example.com"}
+
+
+@pytest.mark.parametrize("method", ["exclude_text", "add_text"])
+def test_a_text_too_long_to_read_blocks_every_lookup(method):
+    n = _named("Test early.example.com")
+    getattr(n, method)("x " * gate.TEXT_CAP + "Never touch payments.example.com")
+    n.add_values(["app.example.com", "https://app.example.com/", "10.0.0.0/24"])
+    n.add_text("Test late.example.com")
+    for named in (n, Named.from_json(n.to_json())):
+        assert not named.hosts and not named.urls and not named.networks
+        for host in ("app.example.com", "early.example.com", "late.example.com", "payments.example.com"):
+            assert "could not be read in full" in _blocked(check("port_check", {"host": host}, named, Budget()))
+        assert "could not be read in full" in _blocked(
+            check("http_probe", {"url": "https://app.example.com/"}, named, Budget()))
+
+
+@pytest.mark.parametrize("text,hosts", [
+    ("skip a1 and b1, c1", {"a1", "b1", "c1"}),
+    ("skip db01 because the login page there is very slow, db02", {"db01", "db02"}),
+    ("skip db01 please, db02", {"db01", "db02"}),
+    ("skip db01 and and and and and db02", {"db01", "db02"}),
+    ("Exclude the following of the following of the following of the hosts: load test host db01", {"db01"}),
+])
+def test_long_fillers_and_repeats_do_not_drop_items(text, hosts):
+    assert _named(text).excluded_hosts == hosts
 
 
 def test_control_characters_in_the_text_are_harmless():
