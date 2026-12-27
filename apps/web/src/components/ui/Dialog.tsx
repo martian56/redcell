@@ -1,5 +1,27 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Icon } from './Icon';
+
+const FOCUSABLE =
+  'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex], [contenteditable="true"]';
+
+function tabStops(panel: HTMLElement): HTMLElement[] {
+  return [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => el.tabIndex >= 0 && getComputedStyle(el).display !== 'none',
+  );
+}
+
+function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
+  const panel = e.currentTarget;
+  const from = e.target as HTMLElement;
+  if (e.key !== 'Tab' || e.defaultPrevented || !panel.contains(from)) return;
+  const stops = tabStops(panel);
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const leaving = e.shiftKey ? from === first || from === panel : from === last;
+  if (!leaving) return;
+  e.preventDefault();
+  (e.shiftKey ? last : first)?.focus();
+}
 
 export function Dialog({
   open,
@@ -45,9 +67,11 @@ export function Dialog({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="rc-modal-panel w-full overflow-hidden rounded-[var(--radius)] border border-border2 bg-panel shadow-[var(--shadow)]"
+        tabIndex={-1}
+        className="rc-modal-panel w-full outline-none overflow-hidden rounded-[var(--radius)] border border-border2 bg-panel shadow-[var(--shadow)]"
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={keepTabInside}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">
           <h2 id={titleId} className="text-sm font-bold">{title}</h2>
