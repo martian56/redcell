@@ -109,7 +109,7 @@ async def test_operator_disconnect_over_the_bus_releases_the_kept_tunnel(monkeyp
                                   tunnel=await _connected_tunnel(backend), tasks=[shell]))
         for _ in range(100):
             await asyncio.sleep(0.02)
-            if backend.closed:
+            if (await _state(sid))["status"] == "disconnected":
                 break
         assert sid not in keeper.kept_session_ids()
         assert shell.cancelled() and backend.closed == 1
