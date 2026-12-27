@@ -895,7 +895,7 @@ export interface UpdateChecks {
   checks: UpdateCheck[];
 }
 
-export type UpdateStepState = 'pending' | 'active' | 'done' | 'failed';
+export type UpdateStepState = 'pending' | 'active' | 'done' | 'failed' | 'skipped';
 
 export interface UpdateStep {
   key: string;
