@@ -112,7 +112,7 @@ def server_command(ctrl_port: int) -> str:
     """Container-side: stage the chisel binary for download and run the chisel
     server in reverse mode so a client can request a SOCKS proxy."""
     return (f"mkdir -p {_PIVOT_DIR} && cp {CHISEL_PATH} {_PIVOT_DIR}/chisel && "
-            f"pkill -f 'chisel server' 2>/dev/null; "
+            f"pkill -f '^chisel server' 2>/dev/null; "
             f"nohup chisel server -p {ctrl_port} --reverse >/tmp/rc-chisel-server.log 2>&1 & "
             f"echo started")
 
@@ -120,7 +120,7 @@ def server_command(ctrl_port: int) -> str:
 def http_serve_command(http_port: int) -> str:
     """Container-side: serve the staged chisel binary so the foothold can pull it
     over the same network it used to dial back."""
-    return (f"pkill -f 'http.server {http_port}' 2>/dev/null; "
+    return (f"pkill -f '^python3 -m http.server {http_port}' 2>/dev/null; "
             f"cd {_PIVOT_DIR} && nohup python3 -m http.server {http_port} "
             f">/tmp/rc-chisel-http.log 2>&1 & echo started")
 
@@ -166,7 +166,7 @@ def foothold_teardown_command() -> str:
 
 
 def container_teardown_command() -> str:
-    return "pkill -f 'chisel server' 2>/dev/null; pkill -f 'http.server' 2>/dev/null; true"
+    return "pkill -f '^chisel server' 2>/dev/null; pkill -f '^python3 -m http.server' 2>/dev/null; true"
 
 
 # ---- pivot manager -------------------------------------------------------------

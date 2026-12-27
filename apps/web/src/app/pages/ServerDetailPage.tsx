@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveServer, useServer, useTestServer, useUpdateServer } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
-import { errorDetail } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { serverTone } from './parts';
 import type { ServerTestResult } from '@redcell/api-client';
@@ -22,16 +23,18 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function ServerDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const { data: server, isLoading } = useServer(id);
+  const query = useServer(id);
+  const { data: server, isLoading, error } = query;
   const test = useTestServer();
   const update = useUpdateServer();
   const remove = useRemoveServer();
   const [result, setResult] = useState<ServerTestResult | null>(null);
 
   const [edit, setEdit] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [form, setForm] = useState({ name: '', host: '', region: '', username: '', authMethod: 'key' as 'key' | 'password', password: '', privateKey: '' });
 
+  if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the server" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!server) return <Empty>Server not found.</Empty>;
 
@@ -51,12 +54,12 @@ export function ServerDetailPage() {
       password: '',
       privateKey: '',
     });
-    setError(null);
+    setSaveError(null);
     setEdit(true);
   };
 
   const saveEdit = async () => {
-    setError(null);
+    setSaveError(null);
     try {
       await update.mutateAsync({
         id: server.id,
@@ -70,7 +73,7 @@ export function ServerDetailPage() {
         },
       });
     } catch (err) {
-      setError(errorDetail(err) ?? 'Could not save the server.');
+      setSaveError(errorDetail(err) ?? 'Could not save the server.');
       return;
     }
     setEdit(false);
@@ -203,7 +206,7 @@ export function ServerDetailPage() {
                   />
                 </Field>
               )}
-              <FormError message={error} />
+              <FormError message={saveError} />
               <div className="flex items-center gap-2">
                 <Button variant="primary" disabled={update.isPending} onClick={() => void saveEdit()}>
                   Save

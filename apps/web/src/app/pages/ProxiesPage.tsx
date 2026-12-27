@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { Proxy, ProxyHealth } from '@redcell/api-client';
 import { useCreateProxy, useProxies, useTestProxy } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
@@ -28,7 +29,8 @@ function proxyBadge(status: ProxyHealth) {
 
 export function ProxiesPage() {
   const nav = useNavigate();
-  const { data: proxies } = useProxies();
+  const query = useProxies();
+  const { data: proxies } = query;
   const create = useCreateProxy();
   const test = useTestProxy();
   const [open, setOpen] = useState(false);
@@ -112,7 +114,13 @@ export function ProxiesPage() {
               </tr>
             </thead>
             <tbody>
-              {list.length === 0 ? (
+              {loadFailed(query) ? (
+                <tr>
+                  <td colSpan={6}>
+                    <LoadError what="the proxies" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     No proxies yet. Add one, then test that it forwards traffic.

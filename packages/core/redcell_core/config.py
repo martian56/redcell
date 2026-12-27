@@ -53,6 +53,8 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+asyncpg://redcell:redcell@localhost:5432/redcell"
     redis_url: str = "redis://localhost:6379/0"
     run_mode: str = "live"  # live | sim (sim replays canned output, runs no tools)
+    redis_connect_attempts: int = 5
+    redis_connect_delay: float = 1.0
     # reverse-shell callback address. listener runs on the worker host; a Docker
     # target reaches it via host.docker.internal.
     callback_host: str = "host.docker.internal"

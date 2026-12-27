@@ -16,6 +16,7 @@ from ..capabilities import host_capabilities
 from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import agents as agents_repo
+from ..repositories import chat as chat_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
 from ..repositories import files as files_repo
 from ..repositories import notifications as notifications_repo
@@ -37,7 +38,7 @@ from .execution import ExecResult, build_backend, build_device_backend, build_lo
 from .governor import NoiseGovernor
 from .kinds import DEFAULT_KIND, OrchestratorContext, get_kind
 from .kinds.base import DELEGATION
-from .llm import LlmClient
+from .llm import LlmClient, has_usable_credentials, resolve_provider_credentials
 from .provider_errors import describe_provider_error, redact
 from .run import ReverseShellMixin
 from .run.artifacts import TargetArtifactsMixin
@@ -457,7 +458,9 @@ class LiveRunner(
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
-            afiles += await files_repo.list_for_session(s, session.id, kind="chat")
+            uploads = await files_repo.list_for_session(s, session.id, kind="chat")
+            sent = await chat_repo.attached_file_ids(s, session.id) if uploads else set()
+            afiles += [f for f in uploads if f.id in sent]
             afiles = _newest_per_filename(afiles)
             self.assessment_files = []
             self._assessment_meta = [(f.bucket, f.object_key, f.filename) for f in afiles]
@@ -466,14 +469,14 @@ class LiveRunner(
             # credential, falling back to the legacy single key.
             provider = run.provider or base.provider
             model = run.model or base.model
-            api_key, api_base = await creds_repo.get_secret(s, provider)
-            # Legacy single key only belongs to the default (base) provider.
-            if not api_key and provider == base.provider:
-                api_key, api_base = base.api_key, base.api_base
+            stored_key, stored_base = await creds_repo.get_secret(s, provider)
+            api_key, api_base = resolve_provider_credentials(
+                provider, stored_key, stored_base, base, inherit_same_provider_base=True,
+            )
             llm_cfg = LlmSettings(
                 provider=provider, model=model,
                 api_key=api_key,
-                api_base=api_base or base.api_base,
+                api_base=api_base,
                 reasoning_effort=base.reasoning_effort,
             )
             fallback_cfgs: list[LlmSettings] = []
@@ -481,7 +484,7 @@ class LiveRunner(
                 if (fb.provider, fb.model) == (provider, model):
                     continue
                 fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
-                if not fb_key and fb.provider not in ("ollama", "custom"):
+                if not has_usable_credentials(fb.provider, fb_key, fb_base):
                     continue
                 fallback_cfgs.append(LlmSettings(
                     provider=fb.provider, model=fb.model, api_key=fb_key or "",

@@ -214,7 +214,7 @@ describe('planning follow ups', () => {
       </QueryClientProvider>,
     );
     expect(await screen.findByText('The run is live. Where should it go?')).toBeInTheDocument();
-    expect(screen.getByText(/^Full assessment, /)).toBeInTheDocument();
+    expect(screen.getByText(/^Retired Hack The Box machine\. Get\.\.\., /)).toBeInTheDocument();
     expect(screen.getAllByRole('status').length).toBeGreaterThan(0);
   });
 });

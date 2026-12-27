@@ -33,17 +33,22 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     return (await res.json()) as T;
   };
 
-  const subscribe = (channel: string, id: string, cb: (msg: unknown) => void): Unsubscribe => {
+  const subscribeRaw = (channel: string, id: string, cb: (frame: string) => void): Unsubscribe => {
     const ws = new WebSocket(`${wsUrl}/${channel}/${encodeURIComponent(id)}`);
-    ws.onmessage = (ev) => {
-      try {
-        cb(JSON.parse(ev.data as string));
-      } catch {
-        cb(ev.data);
-      }
-    };
+    ws.onmessage = (ev) => cb(ev.data as string);
     return () => ws.close();
   };
+
+  const subscribe = (channel: string, id: string, cb: (msg: unknown) => void): Unsubscribe =>
+    subscribeRaw(channel, id, (frame) => {
+      let msg: unknown;
+      try {
+        msg = JSON.parse(frame);
+      } catch {
+        msg = frame;
+      }
+      cb(msg);
+    });
 
   const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 
@@ -273,8 +278,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       subscribe: (runId, cb) => subscribe('events', runId, (m) => cb(m as never)),
     },
     shellIO: {
-      subscribe: (shellId, cb) =>
-        subscribe('shell', shellId, (m) => cb(typeof m === 'string' ? m : String(m))),
+      subscribe: (shellId, cb) => subscribeRaw('shell', shellId, cb),
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),
@@ -296,7 +300,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       kali: () => req('/system/kali'),
     },
     notifications: {
-      list: () => req('/notifications'),
+      list: (params) => req(`/notifications${qs(params)}`),
       markRead: (id) => req(`/notifications/${id}/read`, { method: 'POST' }),
       markAllRead: () => req('/notifications/read-all', { method: 'POST' }),
       subscribe: (cb) => {
@@ -344,7 +348,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     memory: {
       engagements: (params) => req(`/memory/engagements${qs(params)}`),
+      engagementCount: (params) => req(`/memory/engagements/count${qs(params)}`),
       knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      knowledgeCount: (params) => req(`/memory/knowledge/count${qs(params)}`),
       knowledgeEntry: (id) => req(`/memory/knowledge/${encodeURIComponent(id)}`),
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),
