@@ -202,6 +202,8 @@ Backend config is one root `.env` (see `.env.example`), read by both the API and
 
 - `REDCELL_RUN_MODE`: `live` (default) or `sim`.
 - `REDCELL_DATABASE_URL`, `REDCELL_REDIS_URL`, `REDCELL_S3_*`: infrastructure.
+- `REDCELL_REDIS_CONNECT_ATTEMPTS`: Redis connection attempts at startup in live mode (default 5).
+- `REDCELL_REDIS_CONNECT_DELAY`: seconds between two Redis connection attempts (default 1.0).
 - `REDCELL_SECRET_KEY`: Fernet key for encrypting stored credentials. Set a real one before you go to production.
 - `REDCELL_ATTACHMENT_IMAGE_MAX_MB`, `REDCELL_ATTACHMENT_FILE_MAX_MB`, `REDCELL_ATTACHMENT_AUDIO_MAX_MB`, `REDCELL_ATTACHMENT_VIDEO_MAX_MB`: size limits for chat attachments (10, 25, 25 and 25 MB).
 - `REDCELL_DEFAULT_PLUGINS`: plugins installed from GitHub on the first start (default `martian56/redcell-skills`). Leave it empty to install none.
