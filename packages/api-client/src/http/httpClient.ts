@@ -309,7 +309,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
       kali: () => req('/system/kali'),
     },
     notifications: {
-      list: () => req('/notifications'),
+      list: (params) => req(`/notifications${qs(params)}`),
       markRead: (id) => req(`/notifications/${id}/read`, { method: 'POST' }),
       markAllRead: () => req('/notifications/read-all', { method: 'POST' }),
       subscribe: (cb) => {

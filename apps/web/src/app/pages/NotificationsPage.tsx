@@ -1,13 +1,37 @@
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   useMarkAllNotificationsRead,
   useMarkNotificationRead,
-  useNotifications,
+  useNotificationList,
 } from '@/features/hooks';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { NotificationRow } from '../NotificationsBell';
+import { FilterMenu } from './shared';
+
+const PAGE = 50;
+const MOST = 500;
+const SHOW = ['all', 'unread'] as const;
+const KINDS: Record<string, { label: string; kinds?: string }> = {
+  all: { label: 'All' },
+  runs: { label: 'Runs', kinds: 'run_completed,run_failed' },
+  questions: { label: 'Questions', kinds: 'operator_question' },
+  findings: { label: 'Findings', kinds: 'finding' },
+  reports: { label: 'Reports', kinds: 'report_ready,report_failed' },
+  infrastructure: { label: 'Infrastructure', kinds: 'infra' },
+  updates: { label: 'Updates', kinds: 'update_available' },
+};
 
 export function NotificationsPage() {
-  const { data: feed, isLoading } = useNotifications();
+  const [show, setShow] = useUrlState<string>('show', { default: 'all', parse: oneOf(SHOW), history: 'replace' });
+  const [kind, setKind] = useUrlState<string>('kind', { default: 'all', parse: oneOf(Object.keys(KINDS)), history: 'replace' });
+  const [limit, setLimit] = useState(PAGE);
+  const kinds = KINDS[kind]?.kinds;
+  const { data: feed, isLoading } = useNotificationList({
+    limit,
+    ...(show === 'unread' ? { unread: true } : {}),
+    ...(kinds ? { kind: kinds } : {}),
+  });
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
   const navigate = useNavigate();
@@ -18,6 +42,22 @@ export function NotificationsPage() {
   return (
     <div className="wrap">
       <div className="filters">
+        <FilterMenu
+          prefix="Show: "
+          value={show}
+          onChange={setShow}
+          icon
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'unread', label: 'Unread' },
+          ]}
+        />
+        <FilterMenu
+          prefix="Kind: "
+          value={kind}
+          onChange={setKind}
+          options={Object.entries(KINDS).map(([value, k]) => ({ value, label: k.label }))}
+        />
         <div className="grow" />
         <button
           type="button"
@@ -36,7 +76,9 @@ export function NotificationsPage() {
             </div>
           ) : items.length === 0 ? (
             <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-              No notifications yet. Runs, findings and reports show up here.
+              {show === 'all' && kind === 'all'
+                ? 'No notifications yet. Runs, findings and reports show up here.'
+                : 'No notifications match.'}
             </div>
           ) : (
             items.map((n) => (
@@ -52,6 +94,11 @@ export function NotificationsPage() {
           )}
         </div>
       </div>
+      {items.length >= limit && limit < MOST ? (
+        <button type="button" className="btn sm" style={{ margin: '12px auto 0' }} onClick={() => setLimit(limit + PAGE)}>
+          Show more
+        </button>
+      ) : null}
     </div>
   );
 }
