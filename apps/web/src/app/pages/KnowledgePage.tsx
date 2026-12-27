@@ -255,7 +255,7 @@ function ListFooter({ shown, total, more, loading, failed, onMore }: {
         {total === undefined ? `Showing ${shown}` : `Showing ${shown} of ${Math.max(shown, total)}`}
       </span>
       {failed && <span role="alert" className="meta">Could not load more.</span>}
-      {more && (
+      {more && (total === undefined || shown < total) && (
         <button type="button" className="btn sm" disabled={loading} onClick={onMore}>
           {loading ? 'Loading...' : 'Load more'}
         </button>

@@ -208,6 +208,14 @@ describe('KnowledgePage paging', () => {
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   });
 
+  it('offers nothing more when one full page holds every entry', async () => {
+    vi.spyOn(h.client.memory, 'knowledge').mockImplementation(paged(numbered(50)));
+    vi.spyOn(h.client.memory, 'knowledgeCount').mockResolvedValue({ total: 50 });
+    renderAt('/knowledge?tab=knowledge');
+    expect(await screen.findByText('Showing 50 of 50')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
   it('keeps the loaded entries and offers another try when the next page fails', async () => {
     const pages = paged(numbered(60));
     const list = vi.spyOn(h.client.memory, 'knowledge').mockImplementation(pages);
