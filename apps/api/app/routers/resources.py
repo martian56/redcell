@@ -18,6 +18,7 @@ from redcell_core.bus import (
     shell_input_channel,
     vpn_control_channel,
 )
+from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
@@ -30,12 +31,14 @@ from redcell_core.repositories import compactions as compactions_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
+from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
+from redcell_core.repositories import reports as reports_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
@@ -90,6 +93,7 @@ from redcell_core.schemas import (
 )
 from redcell_core.security import current_user
 from redcell_core.shell_output import pick_buffer
+from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -265,8 +269,29 @@ async def disconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 
 @router.delete("/sessions/{sid}", status_code=204)
 async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
-    if not await sessions_repo.delete(s, sid):
+    if await sessions_repo.get(s, sid) is None:
         raise HTTPException(404, "session not found")
+    kept: set[str] = set()
+    for file in await files_repo.list_for_session(s, sid):
+        try:
+            if not await files_repo.shared_object(s, file):
+                await storage.delete(file.bucket, file.object_key)
+        except Exception:
+            get_logger("api.sessions").exception("could not delete file %s of session %s", file.id, sid)
+            kept.add(file.id)
+            continue
+        try:
+            await storage.delete(settings.bucket_uploads, f"thumbs/{file.id}")
+        except Exception:
+            pass
+        await files_repo.delete(s, file.id)
+    for report in await reports_repo.list_for_session(s, sid):
+        if not kept & {report.file_id, *(report.artifacts or {}).values()}:
+            await reports_repo.delete(s, report.id)
+    if kept:
+        await s.commit()
+        raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
+    await sessions_repo.delete(s, sid)
     await _release_kept_vpn(sid, "the session was deleted")
 
 
