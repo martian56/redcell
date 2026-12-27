@@ -3,6 +3,10 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.22.1] - 2026-12-27
+
+- Object storage no longer reserves 1 GB of disk for every volume file. A server with a few megabytes of stored files was losing 7 to 18 GB to empty reserved space. The space already reserved is given back the first time the storage container starts after the update (#739)
+
 ## [0.22.0] - 2026-12-27
 
 - The new session page greets you with the logo mark, which draws itself, and a heading above the input. Both fade out on the first message, and the input says what to type (#737)
