@@ -5,7 +5,7 @@ GitHub releases.
 
 ## [0.22.2] - 2026-12-27
 
-- The Update button now refreshes the install files and restarts every service whose definition changed. Before, it only pulled the api, worker and web images, so a change in `docker-compose.yml` never arrived. If the checkout cannot be refreshed the step shows as Skipped and the update carries on. Installs on 0.22.1 or older get this from the update after this one: run `git pull && docker compose up -d` once in the checkout to pick up the storage fix from 0.22.1 (#744)
+- The Update button now refreshes the install files and restarts every service whose definition changed. Before, it only pulled the api, worker and web images, so a change in `docker-compose.yml` never arrived. If the checkout cannot be refreshed the step shows as Skipped and the update carries on. Installs on 0.22.1 or older get this from the update after this one: run `git pull && docker compose up -d` once in the checkout to pick up the storage fix from 0.22.1. If you start the stack with an extra compose file, set `COMPOSE_FILE` in `.env` first as described in `docs/UPDATING.md`, or the worker comes back without it (#744)
 - Pages outside the session console say when a load failed and offer a retry, instead of showing an empty list or "not found" (#741)
 - Lessons from runs are checked more strictly for captured passwords and values, also in their escaped form inside JSON, and an ordinary sentence with a colon is no longer rejected (#742)
 
