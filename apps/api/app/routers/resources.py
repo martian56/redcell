@@ -95,6 +95,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .. import background
 from ..deps import ListParams, db, list_params
+from ..model_choice import check_models
 
 router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 
@@ -179,6 +180,8 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    if body.model:
+        await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
         "name": body.name, "client": body.client, "kind": body.kind, "source": body.source,
         "scope": body.scope, "targets": body.targets, "roe": body.roe, "brief": body.brief,
@@ -351,6 +354,7 @@ async def _run_model(s: AsyncSession, session, body: CreateRunInput) -> tuple[st
     if body.provider and not body.model:
         raise HTTPException(422, "A provider needs a model.")
     if body.model:
+        await check_models(s, [(body.provider, body.model)])
         if body.provider or body.model != session.model:
             return body.provider, body.model
         return session.provider, body.model

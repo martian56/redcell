@@ -114,6 +114,10 @@ def test_settings_change_through_patch_with_reasons(enqueued):
             r = c.patch(f"/api/v1/sessions/{sid}", json=bad)
             assert r.status_code == 422 and needle in r.json()["detail"], (bad, r.text)
         assert c.patch(f"/api/v1/sessions/{sid}", json={"kind": "network", "targets": ["not a host!"]}).status_code == 422
+        r = c.patch(f"/api/v1/sessions/{sid}", json={"provider": "ollama", "model": "text-model"})
+        assert r.status_code == 200, r.text
+        saved = c.get(f"/api/v1/sessions/{sid}").json()
+        assert (saved["provider"], saved["model"]) == ("ollama", "text-model")
         assert c.patch(f"/api/v1/sessions/{sid}", json={"status": "archived"}).json()["status"] == "archived"
         c.delete(f"/api/v1/sessions/{sid}")
 
