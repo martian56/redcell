@@ -140,6 +140,10 @@ _PASSWORD_WORD = r"([^\s\"'`\\,;:|<>(){}\[\]]+)"
 _PASSWORD_VALUE = re.compile(rf"(?:{_PASSWORD_CUE}|(?<=[^\W_]):)[\s\"'`(]*{_PASSWORD_WORD}", re.I)
 _PASSWORD_USE = re.compile(rf"(?:(?:{_PASSWORD_CUE})[\s\"'`(]*|(?<=[^\W_]):[\"'`]*){_PASSWORD_WORD}", re.I)
 _ESCAPES = re.compile(r"\\+(\"?)")
+_CODE_POINT = re.compile(r"(?<!\\)\\u([0-9a-fA-F]{4})")
+_STATED = re.compile(r"\b(?:is|was)\b[\s\"'`(]*$")
+_CHANGES = frozenset({"reset", "changed", "rotated", "updated", "expired", "removed", "cleared", "disabled", "reused",
+                      "leaked", "cracked", "guessed", "found", "stored", "hashed", "unchanged", "missing", "empty"})
 _QUOTED_WORD = re.compile(r"[\"'`]([^\s\"'`]+)[\"'`]")
 _PROSE_WORDS = frozenset(
     "the a an is are was were be been has have had in on at of for to and or but with from by as it this that these "
@@ -226,12 +230,16 @@ def _host_labels(host: str) -> list[str]:
     return [owner[-1], *machines]
 
 
-def _fold(text: str) -> tuple[str, list[int]]:
-    """The text for comparing without case or escaped quotes, and for each of its characters the place it came from."""
-    escapes = {i for m in _ESCAPES.finditer(text) if m.group(1) for i in range(m.start(), m.end() - 1)}
-    folded = [("i" if c == "\u0131" else c, i) for i, char in enumerate(text) if i not in escapes
-              for c in char.casefold() if c != "\u0307"]
-    return "".join(c for c, _ in folded), [i for _, i in folded]
+def _fold(text: str) -> tuple[str, list[int], list[int]]:
+    """The text for comparing without case, escaped quotes or escaped code points, and for each of its characters
+    where it starts and ends in the text."""
+    skipped = {i for m in _ESCAPES.finditer(text) if m.group(1) for i in range(m.start(), m.end() - 1)}
+    decoded = {m.start(): chr(int(m.group(1), 16)) for m in _CODE_POINT.finditer(text)}
+    skipped |= {i for start in decoded for i in range(start + 1, start + 6)}
+    folded = [("i" if c == "\u0131" else c, i, i + (6 if i in decoded else 1))
+              for i, char in enumerate(text) if i not in skipped
+              for c in decoded.get(i, char).casefold() if c != "\u0307"]
+    return "".join(c for c, _, _ in folded), [i for _, i, _ in folded], [e for _, _, e in folded]
 
 
 def _folded(raw: Any) -> str:
@@ -240,8 +248,8 @@ def _folded(raw: Any) -> str:
 
 def _forms(raw: Any) -> list[str]:
     text = str(raw or "")
-    encoded = {json.dumps(text, ensure_ascii=ascii_only)[1:-1] for ascii_only in (True, False)} - {text}
-    return [_folded(form) for form in (text, *sorted(encoded))]
+    encoded = json.dumps(text, ensure_ascii=False)[1:-1]
+    return [_folded(form) for form in dict.fromkeys((text, encoded))]
 
 
 def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -327,6 +335,8 @@ class LeakGuard:
         places = []
         for match in _PASSWORD_USE.finditer(folded):
             word = match.group(1)
+            if word.strip(_EDGES) in _CHANGES and _STATED.search(folded, match.start(), match.start(1)):
+                continue
             if word.strip(_EDGES) in self._passwords:
                 start = match.start(1) + len(word) - len(word.lstrip(_EDGES))
                 places.append((start, start + len(word.strip(_EDGES))))
@@ -335,7 +345,7 @@ class LeakGuard:
     def leak(self, text: str) -> str | None:
         """What kind of private detail the text holds, or None when it is clean."""
         text = _plain(text)
-        folded, _ = _fold(text)
+        folded = _fold(text)[0]
         if self._pattern is not None and self._pattern.search(folded):
             return "a detail of this engagement"
         if (dumped := self._dumped_in(folded)) is not None and dumped.search(folded):
@@ -355,12 +365,12 @@ class LeakGuard:
     def mask(self, text: str) -> str:
         text = _plain(text)
         spans = [m.span() for pattern in _SECRETS for m in pattern.finditer(text)]
-        folded, places = _fold(text)
+        folded, starts, ends = _fold(text)
         for pattern in (self._dumped_in(folded), self._pattern):
             if pattern is not None:
-                spans += [(places[m.start(1)], places[m.end(1) - 1] + 1)
+                spans += [(starts[m.start(1)], ends[m.end(1) - 1])
                           for m in re.finditer(rf"(?=({pattern.pattern}))", folded)]
-        spans += [(places[start], places[end - 1] + 1) for start, end in self._passwords_in(folded)]
+        spans += [(starts[start], ends[end - 1]) for start, end in self._passwords_in(folded)]
         return _hide(text, spans)
 
 

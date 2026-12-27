@@ -345,3 +345,18 @@ def test_a_client_name_is_masked_in_its_json_encoded_form():
     guard = LeakGuard(names=["Caf\u00e9 M\u00fcller"])
     assert "m\\u00fcller" not in guard.mask(json.dumps("Report for Caf\u00e9 M\u00fcller")).lower()
     assert guard.mask("The login form reflects input.") == "The login form reflects input."
+
+
+def test_a_common_word_stays_allowed_in_its_json_encoded_form():
+    guard = LeakGuard(names=["Adm\u0131n"], secrets=["bob:adm\u0131n"])
+    encoded = json.dumps("The adm\u0131n page reflects input.")
+    assert guard.mask(encoded) == encoded
+    assert guard.leak(encoded) is None
+    assert "adm" not in guard.mask(json.dumps("The password was adm\u0131n and it worked."))
+
+
+def test_a_password_change_is_not_read_as_a_password():
+    guard = LeakGuard(secrets=["the admin portal had been reset yesterday by ops\nbob:admin\n" + "filler " * 60])
+    lesson = "The password was reset by the administrator before testing continued."
+    assert guard.mask(lesson) == lesson
+    assert "reset" not in guard.mask("password: reset")
