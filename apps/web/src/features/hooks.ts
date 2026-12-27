@@ -377,7 +377,7 @@ export function useReadyProviders(): ProviderRef[] | undefined {
   const providers = useProviders();
   const keys = useProviderKeys();
   const settings = useSettings();
-  const pending = providers.isPending || keys.isPending || settings.isPending;
+  const pending = !providers.data || !keys.data || !settings.data;
   return useMemo(
     () => (pending ? undefined : readyProviders(providers.data ?? [], keys.data ?? [], settings.data?.llm)),
     [pending, providers.data, keys.data, settings.data],
