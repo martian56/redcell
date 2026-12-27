@@ -133,9 +133,11 @@ _JOINED_PAIR = re.compile(r"[^:=,;|][:=,;|]+[^:=,;|]")
 _NAMED_VALUE = re.compile(
     r"\b(?:password|passwd|passphrase|pass|pwd|pin|secret|user(?:name)?|login)\b(?:\s+(?:for|of)\s+(?:\S+\s+){0,4}?(\S+))?"
     r"\s*(?:\bis\b|\bwas\b|:|=|->)\s*(\S+)", re.I)
-_PASSWORD_VALUE = re.compile(
-    r"(?:(?:\b|_)(?:password|passwd|passphrase|pass|pwd|pin|secret)\b[\"'`]*\s*(?:\bis\b|\bwas\b|[:=,]|->)|"
-    r"(?<=[^\W_]):|\blog(?:ged|ging)?\s+in\s+with\b)[\s\"'`(]*([^\s\"'`\\,;:|<>(){}\[\]]+)", re.I)
+_PASSWORD_CUE = (r"(?:\b|_)(?:passwords?|passwd|passphrase|pass|pwd|pin|secret)\b[\"'`]*\s*(?:\bis\b|\bwas\b|[:=,]|->)|"
+                 r"\blog(?:ged|ging)?\s+in\s+with\b")
+_PASSWORD_WORD = r"([^\s\"'`\\,;:|<>(){}\[\]]+)"
+_PASSWORD_VALUE = re.compile(rf"(?:{_PASSWORD_CUE}|(?<=[^\W_]):)[\s\"'`(]*{_PASSWORD_WORD}", re.I)
+_PASSWORD_USE = re.compile(rf"(?:(?:{_PASSWORD_CUE})[\s\"'`(]*|(?<=[^\W_]):[\"'`]*){_PASSWORD_WORD}", re.I)
 _ESCAPES = re.compile(r"\\+(\"?)")
 _QUOTED_WORD = re.compile(r"[\"'`]([^\s\"'`]+)[\"'`]")
 _PROSE_WORDS = frozenset(
@@ -174,7 +176,7 @@ def _credential_words(line: str) -> set[str]:
 
 
 def _password_values(line: str) -> set[str]:
-    """The words of a line from a long credential dump that are only private where a text uses them as a password:
+    """The words of a captured credential line that are only private where a text uses them as a password:
     common or short words in the place of a password, and the less common words of a sentence."""
     if line.startswith("-----"):
         return set()
@@ -183,8 +185,8 @@ def _password_values(line: str) -> set[str]:
     else:
         words = line.split()
         found = {m.group(1) for m in _PASSWORD_VALUE.finditer(line)}
-        if len(words) == 2:
-            found.add(words[1])
+        if len(words) in (1, 2):
+            found.add(words[-1])
         elif len(words) > 6:
             found |= {w for w in (word.strip(_EDGES) for word in words)
                       if len(w) > 3 and w not in _GENERIC and w not in _DUMP_WORDS}
@@ -287,9 +289,10 @@ class LeakGuard:
             line = " ".join(line.lower().split())
             if len(line) > (2 if short else 5) and line not in _GENERIC:
                 (self._terms if short else self._dumped).add(line)
-            if every_word and not short:
-                self._dumped |= _credential_words(line)
+            if every_word:
                 self._passwords |= _password_values(line)
+                if not short:
+                    self._dumped |= _credential_words(line)
         for part in re.split(r"[\s:=,;|\"'/]+", value.lower()):
             if short and every_word and len(part) > 3 and part not in _GENERIC:
                 self._terms.add(part)
@@ -310,9 +313,9 @@ class LeakGuard:
         return re.compile("|".join(parts)) if parts else None
 
     def _passwords_in(self, folded: str) -> list[tuple[int, int]]:
-        """Where the text uses a word of a long credential dump as a password."""
+        """Where the text uses a word of a captured credential as a password."""
         places = []
-        for match in _PASSWORD_VALUE.finditer(folded):
+        for match in _PASSWORD_USE.finditer(folded):
             word = match.group(1)
             if word.strip(_EDGES) in self._passwords:
                 start = match.start(1) + len(word) - len(word.lstrip(_EDGES))

@@ -200,7 +200,7 @@ async def test_only_the_same_words_and_operators_count_as_the_same_text(first, s
 
 @pytest.mark.parametrize("stored, category, same", [
     ("pitfall", "technique", False), ("technique", "pitfall", False), ("pitfall", "pitfall", True),
-    ("vulnerability", "technique", True),
+    ("vulnerability", "technique", True), ("Pitfall", "pitfall", True), ("Pitfall", "technique", False),
 ])
 async def test_the_same_text_with_the_opposite_outcome_is_not_a_duplicate(stored, category, same):
     kid = await _add(SQLI, category=stored)

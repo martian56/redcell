@@ -282,6 +282,44 @@ def test_a_weak_password_from_a_long_dump_does_not_block_ordinary_uses_of_the_wo
     assert guard.leak(text) is None and guard.mask(text) == text
 
 
+@pytest.mark.parametrize("text", [
+    "The affected roles were: admin and guest on the old application.",
+    "Two roles could open the panel:\nadmin and guest, both on the old application.",
+])
+def test_a_colon_in_a_sentence_does_not_make_the_next_word_a_password(text):
+    guard = LeakGuard(secrets=["bob:admin" + FILLER])
+    assert guard.leak(text) is None and guard.mask(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "Password: admin opened the panel of the old application.",
+    "The passwords: admin and others opened the panel of the old application.",
+    "The pair someone:admin opened the panel of the old application.",
+    "The pair someone:'admin' opened the panel of the old application.",
+])
+def test_a_password_label_or_a_compact_pair_still_marks_a_password(text):
+    guard = LeakGuard(secrets=["bob:admin" + FILLER])
+    assert guard.leak(text) == "captured data"
+    assert "admin" not in guard.mask(text) and guard.mask(text).endswith("opened the panel of the old application.")
+
+
+def test_a_password_after_a_spaced_colon_in_a_long_dump_is_still_collected():
+    guard = LeakGuard(secrets=["bob smith: admin" + FILLER])
+    assert guard.leak("The password was admin on the old application.") == "captured data"
+
+
+@pytest.mark.parametrize("secret, word", [
+    ("bob:adm\u0131n", "adm\u0131n"), ("bob:adm\u0131n", "admin"), ("bob:admin", "admin"), ("adm\u0131n", "adm\u0131n"),
+    ("bob adm\u0131n", "adm\u0131n"), ("bob:abc", "abc")])
+def test_a_weak_password_from_a_short_secret_is_private_where_it_is_used_as_one(secret, word):
+    guard = LeakGuard(secrets=[secret])
+    text = f"The password was {word} and it opened the management panel."
+    assert guard.mask(text) == "The password was [hidden] and it opened the management panel."
+    assert check_lesson({"text": text, "category": "technique"}, guard) == (None, "it contains captured data")
+    plain = f"The {word} page of the application had no login, and its roles were: {word} and guest."
+    assert guard.leak(plain) is None and guard.mask(plain) == plain
+
+
 @pytest.mark.parametrize("line", ['The project is called "Blue Meadow" internally', 'say "tulips" "now"'])
 def test_captured_lines_with_quotes_are_masked_inside_json(line):
     guard = LeakGuard(captured=[line + FILLER])

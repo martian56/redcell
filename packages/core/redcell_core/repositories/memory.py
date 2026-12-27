@@ -376,7 +376,8 @@ async def find_duplicate(
 ) -> KnowledgeEntry | None:
     """An entry that says the same thing. What worked and what did not are never the same lesson."""
     key = _text_key(literal(content))
-    same_kind = (KnowledgeEntry.category == PITFALL) if category == PITFALL else (KnowledgeEntry.category != PITFALL)
+    stored = func.lower(KnowledgeEntry.category)
+    same_kind = (stored == PITFALL) if category == PITFALL else (stored != PITFALL)
     same_text = select(KnowledgeEntry).where(key != "", _text_key(KnowledgeEntry.content) == key, same_kind)
     row = (await s.scalars(same_text.limit(1))).first()
     if row is not None or not embedding:
