@@ -55,7 +55,6 @@
     "XiaomiMiMo/MiMo-V2.6-Pro": {"input": ["text", "image", "file", "audio", "video"], "output": ["text"], "context": 1048576, "max_output": 131072},
     "anthropic/claude-fable-5": {"input": ["text", "image", "file"], "output": ["text"], "context": 1000000, "max_output": 128000},
     "deepseek-ai/DeepSeek-R1-0528": {"input": ["text"], "output": ["text"], "context": 163840, "max_output": 32768},
-    "deepseek-ai/DeepSeek-V3": {"input": ["text"], "output": ["text"], "context": 163840, "max_output": 8192},
     "deepseek-ai/DeepSeek-V3.1": {"input": ["text"], "output": ["text"], "context": 163840, "max_output": 8192},
     "deepseek-ai/DeepSeek-V3.2": {"input": ["text"], "output": ["text"], "context": 163840, "max_output": 64000},
     "deepseek-ai/DeepSeek-V4-Flash": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 384000},

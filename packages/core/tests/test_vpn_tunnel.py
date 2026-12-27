@@ -355,3 +355,16 @@ def test_container_flags_only_change_for_vpn_sessions():
     assert vpn_run_args(None) == ["--network", "host"]
     assert vpn_run_args("openvpn") == ["--cap-add", "NET_ADMIN", "--device", "/dev/net/tun"]
     assert vpn_run_args("wireguard")[-2:] == ["--sysctl", "net.ipv4.conf.all.src_valid_mark=1"]
+
+
+async def test_reconnect_restores_dns_before_the_tunnel_comes_up():
+    c = FakeContainer()
+    t = _tunnel(c, _ovpn_spec())
+    await t.connect()
+    c.scripts.clear()
+
+    await t.reconnect()
+
+    restore = next(i for i, s in enumerate(c.scripts) if "cat /run/rcvpn/resolv.conf.orig" in s)
+    connect = next(i for i, s in enumerate(c.scripts) if "openvpn --config" in s)
+    assert restore < connect

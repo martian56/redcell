@@ -267,7 +267,6 @@
     "meta-llama/Llama-4-Scout-17B-16E-Instruct",
     "google/gemma-3-4b-it",
     "google/gemma-3-27b-it",
-    "google/gemma-3-12b-it",
-    "deepseek-ai/DeepSeek-V3"
+    "google/gemma-3-12b-it"
   ]
 }

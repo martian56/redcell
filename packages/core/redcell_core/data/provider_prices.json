@@ -967,10 +967,6 @@
     "google/gemma-3-12b-it": [
       0.05,
       0.15
-    ],
-    "deepseek-ai/DeepSeek-V3": [
-      0.32,
-      0.89
     ]
   }
 }
