@@ -122,6 +122,7 @@ describe('runs', () => {
     expect(await name({ instruction: 'Review the login and password reset code' })).toBe(
       'Review the login and password reset...',
     );
+    expect(await name({ instruction: `${'a'.repeat(47)}\u{1F600}` })).toBe(`${'a'.repeat(47)}\u{1F600}`);
     expect(await name({ name: '  Nightly retest ' })).toBe('  Nightly retest ');
   });
 

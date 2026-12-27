@@ -57,3 +57,10 @@ def test_a_cut_never_lands_inside_a_character():
     assert len(kept) == NAME_CHARS and kept.endswith("\u0e31")
     kept = default_run_name("a" * (NAME_CHARS - 1) + thai + "b" * 10, 1)[:-3]
     assert kept == "a" * (NAME_CHARS - 1)
+
+
+def test_a_flag_is_not_cut_in_half():
+    flag = "\U0001f1e6\U0001f1ff"
+    assert default_run_name("a" * 47 + flag, 1) == "a" * 47 + "..."
+    assert default_run_name("a" * 46 + flag + "b", 1) == "a" * 46 + flag + "..."
+    assert default_run_name("a" * 45 + flag + flag, 1) == "a" * 45 + flag + "..."

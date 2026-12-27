@@ -12,9 +12,18 @@ def _continues(ch: str) -> bool:
     return ch == _ZWJ or unicodedata.category(ch).startswith("M") or 0x1F3FB <= ord(ch) <= 0x1F3FF
 
 
+def _flag_half(ch: str) -> bool:
+    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
+
+
 def _cut(text: str, limit: int) -> str:
     end = limit
     while end > 0 and (_continues(text[end]) or text[end - 1] == _ZWJ):
+        end -= 1
+    halves = 0
+    while halves < end and _flag_half(text[end - 1 - halves]):
+        halves += 1
+    if halves % 2 and _flag_half(text[end]):
         end -= 1
     return text[:end]
 

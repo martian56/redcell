@@ -77,13 +77,17 @@ function defaultRunName(runs: Run[], session: Session | undefined, instruction?:
   const text = instruction?.trim() || (earlier === 0 && session?.brief) || '';
   const words = text.normalize('NFC').split(/\s+/).filter(Boolean);
   const start = words.slice(0, 6).join(' ');
-  const space = start.lastIndexOf(' ', 48);
-  const short = (start.length > 48 ? start.slice(0, space > 0 ? space : 48) : start).replace(/[ .,:;]+$/, '');
+  const chars = Array.from(start);
+  const long = chars.length > 48;
+  const head = chars.slice(0, 48).join('');
+  const space = head.lastIndexOf(' ');
+  const kept = long ? (space > 0 && chars[48] !== ' ' ? head.slice(0, space) : head) : start;
+  const short = kept.replace(/[ .,:;]+$/, '');
   if (!short) {
-    const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
     return `Run ${earlier + 1}, ${day}`;
   }
-  return words.length > 6 || start.length > 48 ? `${short}...` : short;
+  return words.length > 6 || long ? `${short}...` : short;
 }
 
 function draftFromText(text: string): Partial<Session> {
