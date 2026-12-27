@@ -89,6 +89,39 @@ def test_hosts_the_operator_did_not_name_are_refused(tool, args):
     assert "not named by the operator" in _blocked(check(tool, args, _named(), Budget()))
 
 
+def test_hosts_ruled_out_by_the_operator_are_never_named():
+    n = _named("Test *.example.com. payments.example.com is out of scope, never touch it. Also skip 10.0.0.5")
+    assert n.hosts == {"example.com"}
+    assert {"payments.example.com", "10.0.0.5"} <= n.excluded_hosts
+    for tool, args in [
+        ("port_check", {"host": "payments.example.com"}),
+        ("http_probe", {"url": "http://10.0.0.5:8080/"}),
+        ("dns_lookup", {"host": "payments.example.com"}),
+        ("whois_lookup", {"target": "10.0.0.5"}),
+    ]:
+        assert "not named by the operator" in _blocked(check(tool, args, n, Budget()))
+    assert isinstance(check("port_check", {"host": "example.com"}, n, Budget()), Probe)
+
+
+def test_exclusions_cover_labelled_lists_wildcards_and_networks():
+    n = _named("Test app.example.com and 10.10.20.0/24")
+    n.add_text("Exclusions: payments.example.com, 10.10.20.7")
+    assert {"payments.example.com", "10.10.20.7"} <= n.excluded_hosts
+    assert "payments.example.com" not in n.hosts
+    assert "not named by the operator" in _blocked(check("port_check", {"host": "payments.example.com"}, n, Budget()))
+    assert "not named by the operator" in _blocked(check("whois_lookup", {"target": "10.10.20.7"}, n, Budget()))
+    assert isinstance(check("whois_lookup", {"target": "10.10.20.8"}, n, Budget()), Probe)
+
+    wildcard = _named("Test app.example.com")
+    wildcard.add_text("Never touch *.example.com")
+    assert "app.example.com" not in wildcard.hosts
+    assert not wildcard.names_host("app.example.com") and not wildcard.names_host("api.example.com")
+
+    revoked = _named("Test app.example.com. app.example.com is out of scope.")
+    assert "app.example.com" not in revoked.hosts
+    assert "not named by the operator" in _blocked(check("port_check", {"host": "app.example.com"}, revoked, Budget()))
+
+
 def test_the_call_cap_and_the_cost_cap_stop_lookups():
     args = {"host": "app.acme.com"}
     assert "budget" in _blocked(check("dns_lookup", args, _named(), Budget(calls_used=3, calls_cap=3)))

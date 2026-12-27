@@ -232,6 +232,80 @@ async def test_operator_edits_reach_the_planner_and_name_new_hosts(monkeypatch):
     assert "staging.acme.com" in run.planner["named"]["hosts"]
 
 
+async def test_planner_never_footprints_hosts_the_operator_ruled_out(monkeypatch):
+    sid, rid = await _draft("Test *.example.com. payments.example.com is out of scope, never touch it. Also skip 10.0.0.5")
+    r, backend = await _turn(rid, [
+        _call("port_check", host="payments.example.com"),
+        _call("http_probe", url="http://10.0.0.5:8080/"),
+        _call("dns_lookup", host="example.com"),
+        _call("propose_settings", name="Example", kind="network", scope=["*.example.com"],
+              targets=["https://app.example.com"], roe="Out of scope: payments.example.com and 10.0.0.5."),
+        _say("Planned within scope."),
+    ], monkeypatch)
+    assert len(backend.commands) == 1 and "example.com" in backend.commands[0]
+    _, run, _, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"]
+    assert "not named by the operator" in results[0]["error"]
+    assert "not named by the operator" in results[1]["error"]
+    assert "payments.example.com" not in run.planner["named"]["hosts"]
+    assert "10.0.0.5" not in run.planner["named"]["hosts"]
+    context = [m["content"] for m in r.llm.seen[-1][0] if m.get("role") == "system"][-1]
+    hosts_line = next(line for line in context.splitlines() if line.startswith("Hosts the operator named"))
+    assert "example.com" in hosts_line and "payments" not in hosts_line and "10.0.0.5" not in hosts_line
+
+
+async def test_roe_exclusions_are_enforced_when_the_planner_checks_hosts(monkeypatch):
+    sid, rid = await _draft("Test https://app.acme.com and https://payments.acme.com")
+    await _turn(rid, [
+        _call("propose_settings", name="Acme", kind="network", scope=["*.acme.com"],
+              targets=["https://app.acme.com", "https://payments.acme.com"],
+              roe="Out of scope: payments.acme.com and 10.10.20.7."),
+        _say("Drafted."),
+    ], monkeypatch)
+    await _say_operator(rid, "Check payments.acme.com and 10.10.20.7 too.")
+    _, backend = await _turn(rid, [
+        _call("port_check", host="payments.acme.com"),
+        _call("http_probe", url="http://10.10.20.7:8080/"),
+        _call("port_check", host="app.acme.com"),
+        _say("App is reachable."),
+    ], monkeypatch)
+    assert len(backend.commands) == 1 and "app.acme.com" in backend.commands[0]
+    _, run, _, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"][-3:]
+    assert "not named by the operator" in results[0]["error"]
+    assert "not named by the operator" in results[1]["error"]
+    assert results[2]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
+    assert "payments.acme.com" not in run.planner["named"]["hosts"]
+    assert "10.10.20.7" not in run.planner["named"]["hosts"]
+
+
+async def test_removing_a_host_from_settings_revokes_it(monkeypatch):
+    sid, rid = await _draft("Test https://app.acme.com and https://staging.acme.com")
+    await _turn(rid, [
+        _call("propose_settings", name="Acme", kind="network", scope=["app.acme.com", "staging.acme.com"],
+              targets=["https://app.acme.com", "https://staging.acme.com"]),
+        _say("Drafted."),
+    ], monkeypatch)
+    async with session_scope() as s:
+        ses = await sessions_repo.get(s, sid)
+        clean, errors = draft.validate({"scope": ["app.acme.com"], "targets": ["https://app.acme.com"]},
+                                       await draft.snapshot(s, ses), await draft.load_catalog(s))
+        assert not errors
+        await draft.apply(s, sid, clean)
+    await _say_operator(rid, "Only app.acme.com is in scope now.")
+    _, backend = await _turn(rid, [
+        _call("dns_lookup", host="staging.acme.com"),
+        _call("port_check", host="app.acme.com"),
+        _say("Checked the remaining host."),
+    ], monkeypatch)
+    assert len(backend.commands) == 1 and "app.acme.com" in backend.commands[0]
+    _, run, _, _ = await _state(sid, rid)
+    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"][-2:]
+    assert "not named by the operator" in results[0]["error"]
+    assert results[1]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
+    assert "staging.acme.com" not in run.planner["named"]["hosts"]
+
+
 async def test_a_started_session_is_left_alone(monkeypatch):
     sid, rid = await _draft()
     async with session_scope() as s:

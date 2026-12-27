@@ -34,6 +34,25 @@ _ARGS: dict[str, frozenset[str]] = {
     "port_check": frozenset({"host"}),
 }
 _UA = "Mozilla/5.0 (compatible; REDCELL planning)"
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+_CLAUSE_SPLIT = re.compile(r"(?:\s*[,;]\s*|\s+(but|except|excepting|excluding|however|whereas)\s+)", re.I)
+_NEG_BOUNDARY = re.compile(
+    r"\s+(?:and|but|also|then)\s+(?=(?:do\s+not|don't|dont|never|skip|avoid|exclude|omit|leave|keep|stay|"
+    r"out[- ]of[- ]scope|off[- ]limits|not\s+in\s+scope)\b)", re.I)
+_LABELLED_EXCLUSIONS = re.compile(
+    r"\b(?:exclusions?|excluded|out[- ]of[- ]scope|off[- ]limits|"
+    r"(?:do\s+not|don't|dont|never|must\s+not|should\s+not)\s+"
+    r"(?:test|scan|touch|probe|attack|contact|target|include)|skip|avoid|exclude|omit)\s*:\s*", re.I)
+_NEG_CUE = re.compile(
+    r"\b(?:out[- ]of[- ]scope|off[- ]limits|not\s+in\s+scope|isn't\s+in\s+scope|aren't\s+in\s+scope|"
+    r"forbidden|prohibited|exclusions?|excluded|excludes?|excluding|except(?:ing)?|skip|avoid|omit|"
+    r"leave\s+(?:it\s+|them\s+)?out|left\s+out|keep\s+out|keep\s+away|stay\s+away|stay\s+off|hands?\s+off|"
+    r"never\s+(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
+    r"(?:do\s+not|don't|dont|must\s+not|should\s+not|shouldn't|may\s+not|can't|cannot)\s+"
+    r"(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
+    r"not\s+(?:allowed|permitted|in\s+scope)|"
+    r"no\s+(?:testing|scanning|probing|touching|access|attacks?)\s+(?:of|on|against)?|"
+    r"not\s+a\s+target|not\s+to\s+be\s+(?:tested|touched|scanned|probed))\b", re.I)
 
 NOT_PLANNING = ("{tool} is not available while planning. Before the operator starts the run you can only "
                 "do light footprinting of hosts they named (dns_lookup, whois_lookup, ct_lookup, http_probe, "
@@ -77,6 +96,81 @@ def normalize_url(value: str) -> str | None:
     return urlunsplit((parts.scheme.lower(), netloc, parts.path or "/", parts.query, ""))
 
 
+def _sentence_clauses(sentence: str) -> list[tuple[str, bool]]:
+    out: list[tuple[str, bool]] = []
+    forced_negative = False
+    for piece in _CLAUSE_SPLIT.split(sentence):
+        if piece is None:
+            continue
+        low = piece.strip().lower()
+        if low in ("but", "except", "excepting", "excluding", "however", "whereas"):
+            forced_negative = low in ("except", "excepting", "excluding")
+            continue
+        for clause in _NEG_BOUNDARY.split(piece):
+            clause = clause.strip()
+            if clause:
+                out.append((clause, forced_negative or bool(_NEG_CUE.search(clause))))
+        forced_negative = False
+    return out
+
+
+def _clauses(text: str) -> list[tuple[str, bool]]:
+    text = (text or "").replace("\u2019", "'").replace("\u2018", "'")
+    out: list[tuple[str, bool]] = []
+    for sentence in _SENTENCE_SPLIT.split(text):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        match = _LABELLED_EXCLUSIONS.search(sentence)
+        if match:
+            prefix = sentence[:match.start()].strip(" ,;")
+            if prefix:
+                out.extend(_sentence_clauses(prefix))
+            suffix = sentence[match.end():].strip()
+            if suffix:
+                out.append((suffix, True))
+            continue
+        out.extend(_sentence_clauses(sentence))
+    return out
+
+
+def _parse_ip_or_net(raw: str) -> tuple[str, str] | None:
+    if "/" in raw:
+        try:
+            net = ipaddress.ip_network(raw, strict=False)
+        except ValueError:
+            return None
+        if net.num_addresses == 1:
+            return "host", str(net.network_address)
+        return "net", str(net)
+    ip = _ip(raw)
+    return ("host", str(ip)) if ip is not None else None
+
+
+def _extract_targets(text: str) -> tuple[set[str], set[str], set[str]]:
+    hosts: set[str] = set()
+    urls: set[str] = set()
+    networks: set[str] = set()
+    for raw in URL_RE.findall(text or ""):
+        url = normalize_url(raw.rstrip(".,;)"))
+        if url:
+            urls.add(url)
+            host = urlsplit(url).hostname
+            if host:
+                hosts.add(host)
+    for raw in CIDR_RE.findall(text or ""):
+        parsed = _parse_ip_or_net(raw)
+        if parsed is None:
+            continue
+        kind, value = parsed
+        (hosts if kind == "host" else networks).add(value)
+    for raw in domains_in(text or ""):
+        host = normalize_host(raw.lstrip("*."))
+        if host:
+            hosts.add(host)
+    return hosts, urls, networks
+
+
 @dataclass
 class Named:
     """Hosts, URLs and ranges the operator named in their own words or typed into the settings."""
@@ -84,31 +178,97 @@ class Named:
     hosts: set[str] = field(default_factory=set)
     urls: set[str] = field(default_factory=set)
     networks: set[str] = field(default_factory=set)
+    excluded_hosts: set[str] = field(default_factory=set)
+    excluded_networks: set[str] = field(default_factory=set)
 
     @classmethod
     def from_json(cls, data: Any) -> Named:
         data = data if isinstance(data, dict) else {}
         return cls(hosts=set(data.get("hosts") or []), urls=set(data.get("urls") or []),
-                   networks=set(data.get("networks") or []))
+                   networks=set(data.get("networks") or []),
+                   excluded_hosts=set(data.get("excluded_hosts") or []),
+                   excluded_networks=set(data.get("excluded_networks") or []))
 
     def to_json(self) -> dict[str, list[str]]:
-        return {"hosts": sorted(self.hosts), "urls": sorted(self.urls), "networks": sorted(self.networks)}
+        return {"hosts": sorted(self.hosts), "urls": sorted(self.urls), "networks": sorted(self.networks),
+                "excluded_hosts": sorted(self.excluded_hosts),
+                "excluded_networks": sorted(self.excluded_networks)}
+
+    def _network_excluded(self, network: str) -> bool:
+        try:
+            net = ipaddress.ip_network(network, strict=False)
+        except ValueError:
+            return False
+        for raw in self.excluded_networks:
+            try:
+                excluded = ipaddress.ip_network(raw, strict=False)
+            except ValueError:
+                continue
+            if net.version == excluded.version and net.subnet_of(excluded):
+                return True
+        return False
+
+    def _is_excluded(self, host: str) -> bool:
+        host = (host or "").strip().lower().rstrip(".")
+        if not host:
+            return False
+        if host in self.excluded_hosts:
+            return True
+        if _ip(host) is None:
+            if any(_ip(other) is None and (host == other or host.endswith("." + other))
+                   for other in self.excluded_hosts):
+                return True
+        ip = _ip(host)
+        if ip is not None:
+            for raw in self.excluded_networks:
+                try:
+                    if ip in ipaddress.ip_network(raw, strict=False):
+                        return True
+                except ValueError:
+                    continue
+        return False
+
+    def _prune(self) -> None:
+        self.hosts = {h for h in self.hosts if not self._is_excluded(h)}
+        self.urls = {u for u in self.urls if not self._is_excluded(urlsplit(u).hostname or "")}
+        self.networks = {n for n in self.networks if not self._network_excluded(n)}
+
+    def _add_exclusions(self, hosts: set[str], networks: set[str]) -> None:
+        self.excluded_hosts.update(h for h in hosts if h)
+        self.excluded_networks.update(n for n in networks if n)
+        if hosts or networks:
+            self._prune()
+
+    def exclude_text(self, text: str) -> None:
+        for clause, negative in _clauses(text):
+            if not negative:
+                continue
+            hosts, _urls, networks = _extract_targets(clause)
+            self._add_exclusions(hosts, networks)
 
     def add_text(self, text: str) -> None:
-        text = text or ""
-        for raw in URL_RE.findall(text):
-            url = normalize_url(raw.rstrip(".,;)"))
-            if url:
-                self.urls.add(url)
-                host = urlsplit(url).hostname
-                if host:
+        extracted = [(negative, _extract_targets(clause)) for clause, negative in _clauses(text)]
+        excluded_hosts: set[str] = set()
+        excluded_networks: set[str] = set()
+        for negative, (hosts, _urls, networks) in extracted:
+            if negative:
+                excluded_hosts.update(hosts)
+                excluded_networks.update(networks)
+        self._add_exclusions(excluded_hosts, excluded_networks)
+        for negative, (hosts, urls, networks) in extracted:
+            if negative:
+                continue
+            for url in urls:
+                host = urlsplit(url).hostname or ""
+                if host and not self._is_excluded(host):
+                    self.urls.add(url)
                     self.hosts.add(host)
-        for raw in CIDR_RE.findall(text):
-            self._add_ip_or_net(raw)
-        for raw in domains_in(text):
-            host = normalize_host(raw.lstrip("*."))
-            if host:
-                self.hosts.add(host)
+            for host in hosts:
+                if not self._is_excluded(host):
+                    self.hosts.add(host)
+            for net in networks:
+                if not self._network_excluded(net):
+                    self.networks.add(net)
 
     def add_values(self, values: Iterable[str]) -> None:
         for value in values:
@@ -121,28 +281,26 @@ class Named:
                 self._add_ip_or_net(value)
             else:
                 host = normalize_host(value.lstrip("*.").split(":")[0] if value.count(":") == 1 else value.lstrip("*."))
-                if host:
+                if host and not self._is_excluded(host):
                     self.hosts.add(host)
 
     def _add_ip_or_net(self, raw: str) -> None:
-        if "/" in raw:
-            try:
-                net = ipaddress.ip_network(raw, strict=False)
-            except ValueError:
-                return
-            if net.num_addresses == 1:
-                self.hosts.add(str(net.network_address))
-            else:
-                self.networks.add(str(net))
+        parsed = _parse_ip_or_net(raw)
+        if parsed is None:
             return
-        ip = _ip(raw)
-        if ip is not None:
-            self.hosts.add(str(ip))
+        kind, value = parsed
+        if kind == "host":
+            if not self._is_excluded(value):
+                self.hosts.add(value)
+        elif not self._network_excluded(value):
+            self.networks.add(value)
 
     def names_host(self, host: str) -> bool:
-        return host in self.hosts
+        return host in self.hosts and not self._is_excluded(host)
 
     def relates_to(self, target: str) -> bool:
+        if self._is_excluded(target):
+            return False
         if target in self.hosts:
             return True
         ip = _ip(target)
