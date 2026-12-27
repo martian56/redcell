@@ -20,6 +20,7 @@ ERROR_TAIL = 1500
 _ID = re.compile(r"^upd-[0-9a-f]{8}$")
 
 STEPS: list[tuple[str, str]] = [
+    ("files", "Refresh the install files"),
     ("pull", "Download the new images"),
     ("migrate", "Apply database changes"),
     ("restart", "Restart REDCELL"),
@@ -35,6 +36,23 @@ step() {
   k="$1"; shift
   mark "$k" start
   if "$@" > "$d/$k.log" 2>&1; then mark "$k" ok; else mark "$k" fail; exit 1; fi
+}
+soft_step() {
+  k="$1"; shift
+  mark "$k" start
+  if "$@" > "$d/$k.log" 2>&1; then mark "$k" ok; else mark "$k" skip; fi
+}
+refresh_files() {
+  if ! command -v git >/dev/null; then echo "git is not available in the updater image"; return 1; fi
+  if [ ! -e .git ]; then echo "$PWD is not a git checkout"; return 1; fi
+  owner=$(stat -c %u:%g .)
+  timeout 300 git -c safe.directory="$PWD" pull --ff-only
+  code=$?
+  if [ "$owner" != "$(id -u):$(id -g)" ]; then
+    chown -R "$owner" .git
+    git -c safe.directory="$PWD" ls-tree -r -t -z --name-only HEAD | xargs -0 chown -h "$owner"
+  fi
+  return "$code"
 }
 worker_files() {
   if grep -qsE '^(export[[:space:]]+)?COMPOSE_FILE=.' .env; then return; fi
@@ -53,11 +71,12 @@ worker_files() {
   done
   [ "$out" = docker-compose.yml ] || printf '%s' "$out"
 }
+soft_step files refresh_files
 files=$(worker_files)
 if [ -n "$files" ]; then export COMPOSE_FILE="$files"; fi
-step pull docker compose pull api worker web
+step pull docker compose pull
 step migrate docker compose run --rm -T migrate
-step restart docker compose up -d --no-deps api worker web
+step restart docker compose up -d
 mark done ok
 """
 
@@ -129,12 +148,14 @@ async def launch(update_id: str) -> bool:
     """Start the updater. Returns whether it can report step progress."""
     if not _ID.match(update_id):
         raise ValueError("bad update id")
-    repo_dir = compose_dir()
+    repo_dir = compose_dir().rstrip("/")
+    if not repo_dir.startswith("/"):
+        raise ValueError("REDCELL_COMPOSE_DIR must be the absolute path of the checkout on the host")
     volume = await data_volume()
     cmd = ["docker", "run", "-d", "--rm", "--name", container_name(update_id),
            "-v", "/var/run/docker.sock:/var/run/docker.sock",
-           "-v", f"{repo_dir}:/repo", "-w", "/repo",
-           "-e", f"RC_UPDATE_ID={update_id}", "-e", f"RC_COMPOSE_DIR={repo_dir.rstrip('/')}"]
+           "-v", f"{repo_dir}:{repo_dir}", "-w", repo_dir,
+           "-e", f"RC_UPDATE_ID={update_id}", "-e", f"RC_COMPOSE_DIR={repo_dir}"]
     if volume:
         cmd += ["-v", f"{volume}:/state", "-e", "RC_STATE=/state/updates"]
     else:
@@ -185,8 +206,12 @@ def build_steps(marks: list[tuple[str, str, str]]) -> list[dict]:
         elif state == "fail":
             entry["state"] = "failed"
             entry["finishedAt"] = at
+        elif state == "skip":
+            entry["state"] = "skipped"
+            entry["finishedAt"] = at
+    without_files = bool(seen) and "files" not in seen
     return [seen.get(k) or {"key": k, "label": label, "state": "pending", "startedAt": None, "finishedAt": None}
-            for k, label in STEPS]
+            for k, label in STEPS if not (k == "files" and without_files)]
 
 
 def _age(iso: str | None, now: dt.datetime) -> float:
