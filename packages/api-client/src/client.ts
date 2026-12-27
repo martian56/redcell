@@ -351,7 +351,7 @@ export interface ApiClient {
     kali(): Promise<KaliInfo>;
   };
   notifications: {
-    list(params?: ListQuery): Promise<NotificationFeed>;
+    list(params?: { limit?: number; unread?: boolean; kind?: string }): Promise<NotificationFeed>;
     markRead(id: string): Promise<NotificationFeed>;
     markAllRead(): Promise<NotificationFeed>;
     subscribe(cb: (n: Notification) => void): Unsubscribe;

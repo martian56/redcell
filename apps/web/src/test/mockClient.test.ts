@@ -32,6 +32,15 @@ describe('sessions', () => {
   });
 });
 
+describe('notifications', () => {
+  it('treats an empty kind as no filter', async () => {
+    const all = (await client.notifications.list()).items;
+    expect(all.length).toBeGreaterThan(0);
+    expect((await client.notifications.list({ kind: '' })).items).toEqual(all);
+    expect((await client.notifications.list({ kind: 'nothing' })).items).toEqual([]);
+  });
+});
+
 describe('knowledge used by runs', () => {
   it('stays in the session history after a run is paused or stopped', async () => {
     const used = async () =>
