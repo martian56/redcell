@@ -43,7 +43,7 @@ _INSTRUCTION_BOUNDARY = re.compile(
     r"test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|add|"
     r"focus|start|use)\b)", re.I)
 _IPV6_RE = re.compile(
-    r"(?<![0-9A-Za-z_:-])"
+    r"(?<![0-9A-Za-z_:-])(?<!\d\.)"
     r"(?:\[[0-9A-Fa-f:.]+(?:%[0-9A-Za-z_.-]+)?\]|"
     r"[0-9A-Fa-f]*:[0-9A-Fa-f:.]*(?:%[0-9A-Za-z_.-]+)?)"
     r"(?:/\d{1,3})?"
@@ -51,7 +51,7 @@ _IPV6_RE = re.compile(
 _PLACEHOLDER_RE = re.compile(r"\x00(\d+)\x00")
 _BARE_FILLER = re.compile(r"\b(?:and|or|also|then|plus|too|as\s+well|only|just)\b", re.I)
 _LABELLED_EXCLUSIONS = re.compile(
-    r"\b(?:exclusions?|excluded|out[- ]of[- ]scope|off[- ]limits|"
+    r"\b(?:exclusions?|excluded|out[- ]of[- ]scope|not\s+in\s+scope|off[- ]limits|"
     r"(?:do\s+not|don't|dont|never|must\s+not|should\s+not)\s+"
     r"(?:test|scan|touch|probe|attack|contact|target|include)|skip|avoid|exclude|omit)\s*:\s*", re.I)
 _NEG_CUE = re.compile(
@@ -68,6 +68,36 @@ _POS_CUE = re.compile(
     r"\b(?:test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|"
     r"add|focus|start|use|allowed|permitted|authorized|in\s+scope|okay|ok|fine|"
     r"you\s+(?:can|may|should)|please|go\s+ahead)\b", re.I)
+_POS_INSTRUCTION = re.compile(
+    r"^(?:(?:please|also|then|you\s+(?:can|may|should)|go\s+ahead(?:\s+and)?)\s+)*"
+    r"(?:test|scan|probe|attack|contact|target|include|footprint|check|look\s+at|visit|hit|touch|"
+    r"add|focus|start|use)\b|"
+    r"\b(?:is|are|remains?|stays?)\s+(?:(?:still|also)\s+)?"
+    r"(?:allowed|permitted|authorized|in\s+scope|okay|ok|fine)\b", re.I)
+_CONTRASTS = frozenset({"but", "except", "excepting", "excluding", "however", "whereas"})
+_URL_LIST_SPLIT = re.compile(r"[,;|]+")
+_HOST_NOUN = (r"(?:hosts?|hostnames?|servers?|machines?|box(?:es)?|vms?|nodes?|instances?|databases?|domains?|"
+              r"sites?|systems?|targets?|ips?)")
+_BARE_LEAD = re.compile(
+    r"(?:\s*[:=]|\s+-+(?=\s))?[\s\"'`*(]*"
+    r"(?:(?:the|an?|any|all|our|my|your|their|this|that|these|those|called|named|on|to|at|with|from|of|against|"
+    r"is|are|testing|scanning|probing|touching|attacking|contacting|hitting|visiting|" + _HOST_NOUN +
+    r")(?![\w-]|\.\w)[\s:\"'`*(]*)*", re.I)
+_BARE_TOKEN = re.compile(r"\x01+(?:/[^\s,;]*)?|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9])?", re.I)
+_BARE_TAIL = re.compile(r"(?::\d+)?[\"'`*)]*(?:\s+" + _HOST_NOUN + r"\b(?!-))?", re.I)
+_BARE_SEPARATOR = re.compile(r"\s*(?:[,;&/]\s*)*(?:(?:and|or|nor|plus|also|as\s+well\s+as)\b\s*)*", re.I)
+_BARE_FOLLOW = re.compile(
+    r"\s*(?:$|[,;:!?&/)\]]|\.(?!\w)|-+\s|\n)|"
+    r"\s+(?:and|or|nor|plus|also|but|except|excepting|excluding|however|whereas|then|on|in|at|for|from|with|"
+    r"because|since|as|until|during|while|if|unless|when|it|they|that|which|is|are|please|now|today|too|"
+    r"either|entirely|completely|" + _HOST_NOUN + r")\b", re.I)
+_NOT_HOSTS = frozenset(
+    "it them they this that these those the a an any anything anyone all everything everyone nothing none "
+    "something other others else rest same such each both either production prod scope limits port ports "
+    "network networks subnet range ranges data users user customers downtime logins login credentials passwords "
+    "exploitation exploits dos ddos i we you he she who what which there here now today yet too again ever "
+    "entirely completely in on at for from to of with without by as if unless until when while during because "
+    "since so is are was be not no only just".split())
 
 NOT_PLANNING = ("{tool} is not available while planning. Before the operator starts the run you can only "
                 "do light footprinting of hosts they named (dns_lookup, whois_lookup, ct_lookup, http_probe, "
@@ -118,6 +148,7 @@ class _TargetSpan:
     hosts: frozenset[str]
     urls: frozenset[str]
     networks: frozenset[str]
+    denied: frozenset[str] = frozenset()
 
 
 def _parse_ip_or_net(raw: str) -> tuple[str, str] | None:
@@ -146,6 +177,56 @@ def _strip_brackets(raw: str) -> str:
     return raw
 
 
+def _url_list(raw: str) -> tuple[set[str], set[str]]:
+    hosts: set[str] = set()
+    urls: set[str] = set()
+    for piece in _URL_LIST_SPLIT.split(raw):
+        url = normalize_url(piece)
+        if url:
+            urls.add(url)
+            hosts.add(urlsplit(url).hostname or "")
+            continue
+        authority = re.split(r"[/?#]", piece.split("://", 1)[-1])[0].rpartition("@")[2]
+        match = CIDR_RE.search(authority) or DOMAIN_RE.search(authority)
+        host = normalize_host(match.group(0).lstrip("*.")) if match else None
+        if host:
+            hosts.add(host)
+    return hosts, urls
+
+
+def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
+    masked = text
+    for span in spans:
+        masked = masked[:span.start] + "\x01" * (span.end - span.start) + masked[span.end:]
+    found: dict[int, _TargetSpan] = {}
+    for cue in _NEG_CUE.finditer(masked):
+        position = cue.end()
+        if masked[position:position + 1] not in (" ", "\t", "\n", "\r", ":", "="):
+            continue
+        while True:
+            position = _BARE_LEAD.match(masked, position).end()
+            token = _BARE_TOKEN.match(masked, position)
+            if token is None:
+                break
+            word = token.group(0).lower()
+            if word in _CONTRASTS or _POS_CUE.fullmatch(word) or _NEG_CUE.fullmatch(word):
+                break
+            tail = _BARE_TAIL.match(masked, token.end())
+            named_like_host = word == "localhost" or bool(re.search(r"[\d.-]", word))
+            if not word.startswith("\x01") and word not in _NOT_HOSTS:
+                if not named_like_host and not _BARE_FOLLOW.match(masked, tail.end()) and tail.end() == token.end():
+                    break
+                host = normalize_host(word)
+                if host and re.search(r"[a-z]", host):
+                    found[token.start()] = _TargetSpan(token.start(), token.end(), frozenset(), frozenset(),
+                                                       frozenset(), frozenset({host}))
+            separator = _BARE_SEPARATOR.match(masked, tail.end())
+            if not separator.group(0).strip() and not (separator.group(0) and named_like_host):
+                break
+            position = separator.end()
+    return list(found.values())
+
+
 def _extract_target_spans(text: str) -> list[_TargetSpan]:
     text = text or ""
     spans: list[_TargetSpan] = []
@@ -157,24 +238,13 @@ def _extract_target_spans(text: str) -> list[_TargetSpan]:
         end = match.start() + len(trimmed)
         occupied.append((match.start(), end))
         url = normalize_url(trimmed)
+        listed, urls = _url_list(trimmed)
         if not url:
-            spans.append(_TargetSpan(match.start(), end, frozenset(), frozenset(), frozenset()))
+            spans.append(_TargetSpan(match.start(), end, frozenset(listed), frozenset(urls), frozenset()))
             continue
         host = urlsplit(url).hostname
         spans.append(_TargetSpan(match.start(), end, frozenset({host}) if host else frozenset(),
-                                 frozenset({url}), frozenset()))
-    for match in CIDR_RE.finditer(text):
-        if _overlaps(match.span(), occupied):
-            continue
-        parsed = _parse_ip_or_net(match.group(0))
-        if parsed is None:
-            continue
-        kind, value = parsed
-        occupied.append(match.span())
-        spans.append(_TargetSpan(match.start(), match.end(),
-                                 frozenset({value}) if kind == "host" else frozenset(),
-                                 frozenset(),
-                                 frozenset({value}) if kind == "net" else frozenset()))
+                                 frozenset({url}), frozenset(), frozenset(listed)))
     for match in _IPV6_RE.finditer(text):
         if _overlaps(match.span(), occupied):
             continue
@@ -196,18 +266,30 @@ def _extract_target_spans(text: str) -> list[_TargetSpan]:
                                  frozenset({value}) if kind == "host" else frozenset(),
                                  frozenset(),
                                  frozenset({value}) if kind == "net" else frozenset()))
+    for match in CIDR_RE.finditer(text):
+        if _overlaps(match.span(), occupied):
+            continue
+        parsed = _parse_ip_or_net(match.group(0))
+        if parsed is None:
+            continue
+        kind, value = parsed
+        occupied.append(match.span())
+        spans.append(_TargetSpan(match.start(), match.end(),
+                                 frozenset({value}) if kind == "host" else frozenset(),
+                                 frozenset(),
+                                 frozenset({value}) if kind == "net" else frozenset()))
     valid_domains = {domain.lower() for domain in domains_in(text)}
     for match in DOMAIN_RE.finditer(text):
         if _overlaps(match.span(), occupied):
             continue
         raw = match.group(0)
-        if raw.lower() not in valid_domains:
-            continue
         host = normalize_host(raw.lstrip("*."))
         if not host:
             continue
         occupied.append(match.span())
-        spans.append(_TargetSpan(match.start(), match.end(), frozenset({host}), frozenset(), frozenset()))
+        named = frozenset({host}) if raw.lower() in valid_domains else frozenset()
+        spans.append(_TargetSpan(match.start(), match.end(), named, frozenset(), frozenset(), frozenset({host})))
+    spans.extend(_bare_host_spans(text, spans))
     spans.sort(key=lambda span: span.start)
     return spans
 
@@ -237,13 +319,16 @@ def _mask_targets(text: str) -> tuple[str, list[_TargetSpan]]:
     return "".join(parts), spans
 
 
-def _clause_targets(clause: str, spans: list[_TargetSpan]) -> tuple[set[str], set[str], set[str]]:
+def _clause_targets(clause: str, spans: list[_TargetSpan],
+                    negative: bool) -> tuple[set[str], set[str], set[str]]:
     hosts: set[str] = set()
     urls: set[str] = set()
     networks: set[str] = set()
     for match in _PLACEHOLDER_RE.finditer(clause):
         span = spans[int(match.group(1))]
         hosts.update(span.hosts)
+        if negative:
+            hosts.update(span.denied)
         urls.update(span.urls)
         networks.update(span.networks)
     return hosts, urls, networks
@@ -279,6 +364,7 @@ def _classify_clause(clause: str, state: bool, connector: str | None) -> bool:
 
 def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], initial_negative: bool = False) -> None:
     state = initial_negative
+    labelled = initial_negative
     parts = _CLAUSE_SPLIT.split(sentence)
     pending: str | None = None
     index = 0
@@ -299,7 +385,13 @@ def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], initial_neg
             clause = clause.strip()
             if not clause:
                 continue
-            negative = _classify_clause(clause, state, connector if offset == 0 else None)
+            boundary = connector if offset == 0 else None
+            if labelled:
+                negative = bool(boundary not in _CONTRASTS or _NEG_CUE.search(clause)
+                                or not _POS_INSTRUCTION.search(clause))
+                labelled = negative
+            else:
+                negative = _classify_clause(clause, state, boundary)
             state = negative
             output.append((clause, negative))
 
@@ -381,7 +473,7 @@ class Named:
         if host in self.excluded_hosts:
             return True
         if _ip(host) is None:
-            if any(_ip(other) is None and (host == other or host.endswith("." + other))
+            if any(_ip(other) is None and "." in other and host.endswith("." + other)
                    for other in self.excluded_hosts):
                 return True
         ip = _ip(host)
@@ -401,6 +493,10 @@ class Named:
 
     def _add_exclusions(self, hosts: set[str], networks: set[str]) -> None:
         self.excluded_hosts.update(h for h in hosts if h)
+        for host in hosts:
+            mapped = getattr(_ip(host), "ipv4_mapped", None)
+            if mapped is not None:
+                self.excluded_hosts.add(str(mapped))
         self.excluded_networks.update(n for n in networks if n)
         if hosts or networks:
             self._prune()
@@ -410,12 +506,12 @@ class Named:
         for clause, negative in clauses:
             if not negative:
                 continue
-            hosts, _urls, networks = _clause_targets(clause, spans)
+            hosts, _urls, networks = _clause_targets(clause, spans, negative)
             self._add_exclusions(hosts, networks)
 
     def add_text(self, text: str) -> None:
         clauses, spans = _parse_clauses(text)
-        extracted = [(negative, _clause_targets(clause, spans)) for clause, negative in clauses]
+        extracted = [(negative, _clause_targets(clause, spans, negative)) for clause, negative in clauses]
         excluded_hosts: set[str] = set()
         excluded_networks: set[str] = set()
         for negative, (hosts, _urls, networks) in extracted:

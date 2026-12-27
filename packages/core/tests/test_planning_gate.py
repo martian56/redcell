@@ -181,6 +181,91 @@ def test_bare_ipv6_addresses_and_ranges_are_extracted_for_exclusions():
                                                         n, Budget()))
 
 
+@pytest.mark.parametrize("text,hosts", [
+    ("Out of scope: https://a.example.com,https://b.example.com", {"a.example.com", "b.example.com"}),
+    ("Out of scope: https://a.example.com;b.example.com", {"a.example.com", "b.example.com"}),
+    ("Out of scope: https://a.example.com/x,https://b.example.com/y", {"a.example.com", "b.example.com"}),
+    ("Out of scope: https://*.example.com", {"example.com"}),
+    ("Out of scope: https://a.example.com:99999", {"a.example.com"}),
+])
+def test_hosts_in_joined_or_malformed_urls_are_excluded(text, hosts):
+    n = _named(text)
+    assert n.excluded_hosts == hosts
+    n.add_values(sorted(hosts))
+    assert not n.hosts and not n.urls
+
+
+def test_an_ipv4_mapped_address_is_excluded_in_both_forms():
+    n = _named("Exclude ::ffff:192.0.2.5")
+    n.add_values(["::ffff:192.0.2.5", "192.0.2.5", "192.0.2.6"])
+    assert n.hosts == {"192.0.2.6"}
+    for host in ("::ffff:192.0.2.5", "::ffff:c000:205", "192.0.2.5"):
+        assert "not named by the operator" in _blocked(check("port_check", {"host": host}, n, Budget()))
+    assert _named("Skip 10.0.0.5:: and 10.0.0.6:8080").excluded_hosts == {"10.0.0.5", "10.0.0.6"}
+
+
+@pytest.mark.parametrize("text", [
+    "Out of scope: load test host app.example.com",
+    "Out of scope: db.example.com, load test host app.example.com",
+    "Out of scope: the load and test host app.example.com",
+    "Out of scope: db.example.com, but the load test host app.example.com too",
+])
+def test_descriptions_in_a_labelled_exclusion_do_not_end_it(text):
+    n = Named()
+    n.exclude_text(text)
+    assert "app.example.com" in n.excluded_hosts
+
+
+@pytest.mark.parametrize("text", [
+    "Out of scope: db.example.com, but test app.example.com",
+    "Out of scope: db.example.com but please scan app.example.com",
+    "Out of scope: db.example.com, however app.example.com is in scope",
+    "Out of scope: db.example.com except app.example.com which is allowed",
+])
+def test_an_explicit_contrast_ends_a_labelled_exclusion(text):
+    n = _named(text)
+    assert n.excluded_hosts == {"db.example.com"}
+    assert n.hosts == {"app.example.com"}
+
+
+@pytest.mark.parametrize("text,hosts", [
+    ("skip db01", {"db01"}),
+    ("do not touch localhost", {"localhost"}),
+    ("do not touch github.com", {"github.com"}),
+    ("do not touch github.com/org/repo, db01", {"github.com", "db01"}),
+    ("github.com is out of scope", {"github.com"}),
+    ("Skip files.zip", {"files.zip"}),
+    ("Skip db01, test-db and the payroll server.", {"db01", "test-db", "payroll"}),
+    ("Out of scope: localhost, intranet", {"localhost", "intranet"}),
+    ("Stay away from db01:5432 for now", {"db01"}),
+    ("Test everything except db01", {"db01"}),
+])
+def test_bare_and_filtered_names_are_excluded_in_negative_clauses(text, hosts):
+    n = _named(text)
+    assert n.excluded_hosts == hosts
+    n.add_values([*sorted(hosts), "app.example.com"])
+    assert n.hosts == {"app.example.com"}
+
+
+@pytest.mark.parametrize("text", [
+    "Do not touch it, test app.example.com",
+    "Never touch production. Test app.example.com",
+    "Avoid brute force attempts, but test app.example.com",
+    "Do not scan anything or everything, but test app.example.com",
+    "Test app.example.com on db01 and github.com",
+])
+def test_ordinary_words_are_not_excluded_hosts(text):
+    n = _named(text)
+    assert not n.excluded_hosts
+    assert n.hosts == {"app.example.com"}
+
+
+def test_a_bare_excluded_label_only_matches_itself():
+    n = _named("Skip example")
+    n.add_values(["example", "app.example", "example.com"])
+    assert n.hosts == {"app.example", "example.com"}
+
+
 def test_the_call_cap_and_the_cost_cap_stop_lookups():
     args = {"host": "app.acme.com"}
     assert "budget" in _blocked(check("dns_lookup", args, _named(), Budget(calls_used=3, calls_cap=3)))
