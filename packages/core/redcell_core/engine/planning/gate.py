@@ -109,7 +109,7 @@ _BARE_LEAD = re.compile(
     r"following|assets?|items?|list|" + _HOST_NOUN +
     r")(?![\w-]|\.\w)[\s:\"'`*(]*", re.I)
 _BARE_TOKEN = re.compile(r"\x01+(?:/[^\s,;]*)?|[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9_])?", re.I)
-_BARE_TAIL = re.compile(r"(?::\d+)?[\"'`*)]*(?:\s+" + _HOST_NOUN + r"\b(?!-))?", re.I)
+_BARE_TAIL = re.compile(r"(?::\d+)?[\"'`*)]*(?:\s+" + _HOST_NOUN + r"\b(?!-|\.\w))?", re.I)
 _BARE_SEPARATOR = re.compile(r"[\s,;&/]*(?:(?:and|or|nor|plus|also|as\swell\sas)\b\s?)*", re.I)
 _BARE_FOLLOW = re.compile(
     r"\s*(?:$|[,;:!?&/)\]]|\.(?!\w)|-+\s|\x02)|"
@@ -120,7 +120,7 @@ _ASIDE = (r"(?:\s*\([^()\x02]*\)|"
           r"\s+(?:for\s+(?:now|today|the\s+moment)|at\s+the\s+moment|at\s+all|until\s+further\s+notice|"
           r"if\s+possible|right\s+now|today|now|too|please|entirely|completely)\b)")
 _BARE_ASIDE = re.compile(_ASIDE, re.I)
-_FILLER_STOP = re.compile(r"[,;]|\s(?:and|or)\b|[^\w\s'-]", re.I)
+_FILLER_WORD = re.compile(r"\s?(\x01|\w(?:[\w.'-]*\w)?|-+(?=\s))")
 _TRAILING_ASIDE = re.compile(_ASIDE + r"\W*$", re.I)
 _SUBJECT_TOKEN = re.compile(r"\x01+|[a-z0-9_](?:[a-z0-9_.'-]*[a-z0-9_])?|[^\s\"'`*]", re.I)
 _SUBJECT_MODIFIER = re.compile(r"(?:the|these|those|our|my|your|both|all|following|" + _HOST_NOUN + r")", re.I)
@@ -279,13 +279,20 @@ def _bare_host(word: str) -> str | None:
     return normalize_host(word)
 
 
-def _subject_name(chunk: list[re.Match[str]]) -> re.Match[str] | None:
+def _host_like(word: str) -> bool:
+    return _bare_host(word) is not None and (word.lower() == "localhost" or bool(re.search(r"[\d.-]", word)))
+
+
+def _chunk_names(chunk: list[re.Match[str]]) -> list[re.Match[str]]:
     first, last = 0, len(chunk) - 1
     while last > first and re.fullmatch(_HOST_NOUN, chunk[last].group(0), re.I):
         last -= 1
     while last > first and _SUBJECT_MODIFIER.fullmatch(chunk[first].group(0)):
         first += 1
-    return chunk[first] if first == last and re.match(r"[\x01\w]", chunk[first].group(0)) else None
+    names = chunk[first:last + 1]
+    if len(names) == 1 or all(name.group(0).startswith("\x01") or _host_like(name.group(0)) for name in names):
+        return names
+    return []
 
 
 def _subject_names(tokens: list[re.Match[str]], floor: int, index: int, cue: str) -> list[re.Match[str]]:
@@ -297,6 +304,7 @@ def _subject_names(tokens: list[re.Match[str]], floor: int, index: int, cue: str
     elif "n't" not in cue:
         return []
     names: list[re.Match[str]] = []
+    nearest = 0
     chunk: list[re.Match[str]] = []
     clean = False
     for step in range(index, floor - 2, -1):
@@ -307,15 +315,16 @@ def _subject_names(tokens: list[re.Match[str]], floor: int, index: int, cue: str
             chunk.append(token)
             continue
         if chunk:
-            name = _subject_name(chunk[::-1])
-            if name is None:
+            listed = _chunk_names(chunk[::-1])
+            if not listed:
                 break
-            names.append(name)
+            names.extend(listed)
+            nearest = nearest or len(listed)
             chunk = []
         if not joins:
             clean = word != ":"
             break
-    return names if clean or copula not in ("is", "remains", "stays") else names[:1]
+    return names if clean or copula not in ("is", "remains", "stays") else names[:nearest]
 
 
 def _skip_lead(masked: str, position: int) -> int:
@@ -325,17 +334,23 @@ def _skip_lead(masked: str, position: int) -> int:
     return position
 
 
-def _skip_aside(masked: str, position: int, limit: int) -> int:
+def _next_item(masked: str, position: int, limit: int) -> int | None:
     aside = _BARE_ASIDE.match(masked, position)
     if aside:
         position = aside.end()
-    stop = _FILLER_STOP.search(masked, position, limit)
-    if stop is None or stop.group(0)[0] not in ",; ":
-        return position
-    filler = masked[position:stop.start()]
-    if _POS_CUE.search(filler) or _CONTRASTS.intersection(filler.lower().split()):
-        return position
-    return stop.start()
+    while True:
+        separator = _BARE_SEPARATOR.match(masked, position)
+        if separator.group(0).strip():
+            return separator.end() + masked.startswith("\x02", separator.end())
+        filler = _FILLER_WORD.match(masked, position) if position < limit else None
+        if filler is None:
+            return None
+        word = filler.group(1).lower()
+        if word == "\x01" or _host_like(word):
+            return filler.start(1)
+        if word in _CONTRASTS or _POS_CUE.fullmatch(word) or _NEG_CUE.fullmatch(word):
+            return None
+        position = filler.end()
 
 
 def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
@@ -385,12 +400,12 @@ def _bare_host_spans(text: str, spans: list[_TargetSpan]) -> list[_TargetSpan]:
                     break
                 host = normalize_host(word)
                 record(token.start(), token.end(), host if host and re.search(r"[a-z]", host) else None)
-            separator = _BARE_SEPARATOR.match(masked, _skip_aside(masked, tail.end(), limit))
-            position = separator.end()
-            if separator.group(0).strip():
-                position += masked.startswith("\x02", position)
-            elif not (separator.group(0) and named_like_host):
-                break
+            following = _next_item(masked, tail.end(), limit)
+            if following is None:
+                if not (named_like_host and masked.startswith(" ", tail.end())):
+                    break
+                following = tail.end() + 1
+            position = following
     return list(found.values())
 
 
@@ -528,17 +543,16 @@ def _classify_clause(clause: str, state: bool, connector: str | None) -> bool:
     return state
 
 
-def _with_bare_items(clause: str, spans: list[_TargetSpan]) -> str:
-    hosts: set[str] = set()
-    for item in _ITEM_SPLIT.split(clause):
+def _with_bare_items(clause: str, spans: list[_TargetSpan], labelled: bool) -> str:
+    hosts = {host for word in _BARE_TOKEN.findall(clause) if _host_like(word) and (host := _bare_host(word))}
+    for item in _ITEM_SPLIT.split(clause) if labelled else ():
         if _PLACEHOLDER_RE.search(item):
             continue
         aside = _TRAILING_ASIDE.search(item)
         words = _BARE_TOKEN.findall(item[:aside.start()] if aside else item)
         while words and (words[-1].lower() in ("and", "or", "nor") or re.fullmatch(_HOST_NOUN, words[-1], re.I)):
             words.pop()
-        named = [word for word in words if word.lower() == "localhost" or re.search(r"\d", word)] + words[-1:]
-        hosts.update(host for host in map(_bare_host, named) if host)
+        hosts.update(host for host in map(_bare_host, words[-1:]) if host)
     if not hosts:
         return clause
     spans.append(_TargetSpan(0, 0, frozenset(), frozenset(), frozenset(), frozenset(hosts)))
@@ -589,10 +603,10 @@ def _sentence_clauses(sentence: str, output: list[tuple[str, bool]], spans: list
                 positive = not _NEG_CUE.search(clause)
                 labelled = not (positive and boundary in _CONTRASTS and _POS_INSTRUCTION.search(clause))
                 negative = labelled and not (positive and not first and _LISTED_INSTRUCTION.match(clause))
-                if negative:
-                    clause = _with_bare_items(clause, spans)
             else:
                 negative = _classify_clause(clause, state, boundary)
+            if negative:
+                clause = _with_bare_items(clause, spans, labelled)
             state = negative
             first = False
             output.append((clause, negative))
@@ -643,6 +657,11 @@ def _parse_clauses(text: str) -> tuple[list[tuple[str, bool]], list[_TargetSpan]
             item = bool(marker) and not siblings
             if listing and _ends_exclusion_list(sentence, item, loose, filled):
                 listing = False
+            cue = bool(_NEG_CUE.search(sentence))
+            if not (listing or cue or "\x00" in sentence):
+                out.append((sentence, False))
+                carried = loose = filled = siblings = bulleted = False
+                continue
             match = _LABELLED_EXCLUSIONS.search(sentence)
             if match:
                 prefix = sentence[:match.start()].strip(" ,;#*_")
@@ -656,7 +675,6 @@ def _parse_clauses(text: str) -> tuple[list[tuple[str, bool]], list[_TargetSpan]
                 bulleted = carried = False
                 continue
             heading = sentence.strip("#*_ \t")
-            cue = bool(_NEG_CUE.search(sentence))
             if (cue and heading.endswith(":")) or _LABEL_LINE.fullmatch(heading):
                 _sentence_clauses(sentence, out, spans, listing)
                 listing = loose = True

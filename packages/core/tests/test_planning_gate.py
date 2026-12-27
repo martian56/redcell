@@ -423,6 +423,10 @@ ADVERSARIAL = {
     "long roe": "note\n" * 11990 + "Never touch payments.example.com and the old billing host",
     "long host list": ", ".join(f"h{i}.example.com" for i in range(3300)) + " are out of scope",
     "repeated cues": "don't target, " * 1400,
+    "spaced hosts": "skip " + "db01 " * 4000,
+    "listed hosts": "never touch " + "a1, " * 4000,
+    "distinct spaced hosts": "skip " + " ".join(f"db{i}" for i in range(4000)),
+    "filler words": "skip " + "db01 slow old " * 2000,
     "oversized": "skip db01, " * 100000,
 }
 
@@ -480,6 +484,29 @@ def test_a_text_too_long_to_read_blocks_every_lookup(method):
     ("Exclude the following of the following of the following of the hosts: load test host db01", {"db01"}),
 ])
 def test_long_fillers_and_repeats_do_not_drop_items(text, hosts):
+    assert _named(text).excluded_hosts == hosts
+
+
+@pytest.mark.parametrize("cue,separator", [("skip ", " "), ("never touch ", ", "), ("skip ", " and "),
+                                           ("Out of scope: ", " ")])
+def test_every_name_of_a_long_bare_list_is_excluded(cue, separator):
+    hosts = {f"db{i}" for i in range(4000)}
+    assert _named(cue + separator.join(sorted(hosts))).excluded_hosts == hosts
+
+
+@pytest.mark.parametrize("text,hosts", [
+    ("skip db01 db02 db03", {"db01", "db02", "db03"}),
+    ("skip db01 db02 and db03", {"db01", "db02", "db03"}),
+    ("never touch web1 web2, db01", {"web1", "web2", "db01"}),
+    ("skip db01 old test-db slow db03, db04", {"db01", "test-db", "db03", "db04"}),
+    ("skip db01 a.example.com db02", {"db01", "a.example.com", "db02"}),
+    ("skip db01 (a copy of db02), db03", {"db01", "db02", "db03"}),
+    ("skip db01 because it is fine, db02", {"db01", "db02"}),
+    ("Out of scope: a.example.com db01, load test host test-db in rack", {"a.example.com", "db01", "test-db", "rack"}),
+    ("db01, db02 db03 are off limits", {"db01", "db02", "db03"}),
+    ("skip db01 for 2 weeks, payroll", {"db01", "payroll"}),
+])
+def test_host_like_names_are_never_taken_as_filler(text, hosts):
     assert _named(text).excluded_hosts == hosts
 
 
