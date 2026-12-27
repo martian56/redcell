@@ -77,4 +77,64 @@ describe('server and proxy forms', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('That value is not valid.');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument());
   });
+
+  it.each([
+    ['servers', '/servers/srv-1', 'Region', { region: 'x' }],
+    ['proxies', '/proxies/px-1', 'Label', { label: 'x' }],
+  ] as const)('sends only the changed fields of an edit in %s', async (area, path, label, input) => {
+    const update = vi.spyOn(h.client[area], 'update');
+    renderAt(path);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByLabelText(label), { target: { value: ' x ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(path.split('/')[2], input));
+  });
+
+  const forms = [
+    ['servers', '/servers', 'create', /add server/i, 'Add'],
+    ['proxies', '/proxies', 'create', /add proxy/i, 'Add'],
+    ['servers', '/servers/srv-1', 'update', 'Edit', 'Save'],
+    ['proxies', '/proxies/px-1', 'update', 'Edit', 'Save'],
+  ] as const;
+
+  async function reopenWhilePending(
+    area: 'servers' | 'proxies',
+    path: string,
+    method: 'create' | 'update',
+    open: string | RegExp,
+    send: string,
+  ) {
+    let settle = { resolve: (_: unknown) => {}, reject: (_: unknown) => {} };
+    const pending = new Promise((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    vi.spyOn(h.client[area] as unknown as Record<string, () => Promise<unknown>>, method).mockReturnValue(pending);
+    renderAt(path);
+    fireEvent.click(await screen.findByRole('button', { name: open }));
+    if (method === 'create') {
+      for (const box of screen.getAllByRole('textbox').slice(0, 2)) {
+        fireEvent.change(box, { target: { value: 'x' } });
+      }
+    }
+    fireEvent.click(screen.getByRole('button', { name: send }));
+    await waitFor(() => expect(screen.getByRole('button', { name: send })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: open }));
+    return { ...settle, idle: () => waitFor(() => expect(screen.getByRole('button', { name: send })).toBeEnabled()) };
+  }
+
+  it.each(forms)('%s at %s: a late %s failure stays out of the reopened form', async (...form) => {
+    const { reject, idle } = await reopenWhilePending(...form);
+    reject(refused('That value is not valid.'));
+    await idle();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it.each(forms)('%s at %s: a late %s success leaves the reopened form open', async (...form) => {
+    const { resolve, idle } = await reopenWhilePending(...form);
+    resolve({});
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    await idle();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+  });
 });

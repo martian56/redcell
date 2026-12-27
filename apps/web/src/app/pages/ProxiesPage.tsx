@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { onActivate } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
@@ -34,7 +35,7 @@ export function ProxiesPage() {
   const create = useCreateProxy();
   const test = useTestProxy();
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, startForm, startSubmit } = useFormError();
 
   const runTest = async (id: string) => {
     try {
@@ -57,7 +58,7 @@ export function ProxiesPage() {
   }>({ label: '', url: '', kind: 'http', auth: 'open', username: '', password: '' });
 
   const openForm = () => {
-    setError(null);
+    startForm();
     setOpen(true);
   };
 
@@ -70,7 +71,7 @@ export function ProxiesPage() {
       setError('Enter the URL of the proxy.');
       return;
     }
-    setError(null);
+    const stillOpen = startSubmit();
     try {
       await create.mutateAsync({
         label: form.label.trim(),
@@ -81,12 +82,13 @@ export function ProxiesPage() {
         password: form.auth === 'credentials' ? form.password : undefined,
       });
     } catch (err) {
-      setError(errorDetail(err) ?? 'Could not add the proxy.');
+      if (stillOpen()) setError(errorDetail(err) ?? 'Could not add the proxy.');
       return;
     }
+    toast('Proxy added', 'success');
+    if (!stillOpen()) return;
     setOpen(false);
     setForm({ label: '', url: '', kind: 'http', auth: 'open', username: '', password: '' });
-    toast('Proxy added', 'success');
   };
 
   const list = proxies ?? [];

@@ -6,7 +6,9 @@ import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
+import { changedFields } from '@/lib/changedFields';
 import { errorDetail, errorStatus } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { PageShell } from './PageShell';
 import { serverTone } from './parts';
 import type { ServerTestResult } from '@redcell/api-client';
@@ -31,8 +33,9 @@ export function ServerDetailPage() {
   const [result, setResult] = useState<ServerTestResult | null>(null);
 
   const [edit, setEdit] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const { error: saveError, setError: setSaveError, startForm, startSubmit } = useFormError();
   const [form, setForm] = useState({ name: '', host: '', region: '', username: '', authMethod: 'key' as 'key' | 'password', password: '', privateKey: '' });
+  const [initial, setInitial] = useState(form);
 
   if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the server" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -45,40 +48,39 @@ export function ServerDetailPage() {
   };
 
   const startEdit = () => {
-    setForm({
+    const values = {
       name: server.name,
       host: server.host,
       region: server.region ?? '',
       username: server.username ?? 'root',
-      authMethod: 'key',
+      authMethod: 'key' as const,
       password: '',
       privateKey: '',
-    });
-    setSaveError(null);
+    };
+    setInitial(values);
+    setForm(values);
+    startForm();
     setEdit(true);
   };
 
   const saveEdit = async () => {
-    setSaveError(null);
+    const stillOpen = startSubmit();
     try {
       await update.mutateAsync({
         id: server.id,
         input: {
-          name: form.name.trim(),
-          host: form.host.trim(),
-          region: form.region.trim(),
-          username: form.username.trim(),
+          ...changedFields(initial, form, ['name', 'host', 'region', 'username']),
           ...(form.authMethod === 'password' && form.password ? { authMethod: 'password', password: form.password } : {}),
           ...(form.authMethod === 'key' && form.privateKey ? { authMethod: 'key', privateKey: form.privateKey } : {}),
         },
       });
     } catch (err) {
-      setSaveError(errorDetail(err) ?? 'Could not save the server.');
+      if (stillOpen()) setSaveError(errorDetail(err) ?? 'Could not save the server.');
       return;
     }
-    setEdit(false);
     setResult(null);
     toast('Server updated', 'success');
+    if (stillOpen()) setEdit(false);
   };
 
   const del = async () => {

@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { onActivate } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
@@ -61,7 +62,7 @@ export function ServersPage() {
   };
 
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { error, setError, startForm, startSubmit } = useFormError();
   const [form, setForm] = useState<{
     name: string;
     host: string;
@@ -73,7 +74,7 @@ export function ServersPage() {
   }>({ name: '', host: '', region: '', username: 'root', authMethod: 'key', password: '', privateKey: '' });
 
   const openForm = () => {
-    setError(null);
+    startForm();
     setOpen(true);
   };
 
@@ -86,7 +87,7 @@ export function ServersPage() {
       setError('Enter the hostname or IP address of the server.');
       return;
     }
-    setError(null);
+    const stillOpen = startSubmit();
     try {
       await create.mutateAsync({
         name: form.name.trim(),
@@ -98,12 +99,13 @@ export function ServersPage() {
         privateKey: form.authMethod === 'key' ? form.privateKey : undefined,
       });
     } catch (err) {
-      setError(errorDetail(err) ?? 'Could not add the server.');
+      if (stillOpen()) setError(errorDetail(err) ?? 'Could not add the server.');
       return;
     }
+    toast('Server added', 'success');
+    if (!stillOpen()) return;
     setOpen(false);
     setForm({ name: '', host: '', region: '', username: 'root', authMethod: 'key', password: '', privateKey: '' });
-    toast('Server added', 'success');
   };
 
   const list = servers ?? [];

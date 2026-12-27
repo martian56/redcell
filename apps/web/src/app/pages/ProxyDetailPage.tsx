@@ -6,7 +6,9 @@ import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
+import { changedFields } from '@/lib/changedFields';
 import { errorDetail, errorStatus } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { PageShell } from './PageShell';
 import { proxyTone } from './parts';
 import type { Proxy, ProxyTestResult } from '@redcell/api-client';
@@ -30,7 +32,7 @@ export function ProxyDetailPage() {
   const remove = useRemoveProxy();
   const [result, setResult] = useState<ProxyTestResult | null>(null);
   const [edit, setEdit] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const { error: saveError, setError: setSaveError, startForm, startSubmit } = useFormError();
   const [form, setForm] = useState({
     label: '',
     url: '',
@@ -39,6 +41,7 @@ export function ProxyDetailPage() {
     username: '',
     password: '',
   });
+  const [initial, setInitial] = useState(form);
 
   if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the proxy" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -51,39 +54,38 @@ export function ProxyDetailPage() {
   };
 
   const startEdit = () => {
-    setForm({
+    const values = {
       label: proxy.label,
       url: proxy.url,
       kind: proxy.kind,
       auth: proxy.auth ?? 'open',
       username: proxy.username ?? '',
       password: '',
-    });
-    setSaveError(null);
+    };
+    setInitial(values);
+    setForm(values);
+    startForm();
     setEdit(true);
   };
 
   const saveEdit = async () => {
-    setSaveError(null);
+    const stillOpen = startSubmit();
     try {
       await update.mutateAsync({
         id: proxy.id,
         input: {
-          label: form.label.trim(),
-          url: form.url.trim(),
-          kind: form.kind,
-          auth: form.auth,
-          username: form.auth === 'credentials' ? form.username.trim() : undefined,
+          ...changedFields(initial, form, ['label', 'url', 'kind', 'auth']),
+          ...(form.auth === 'credentials' ? changedFields(initial, form, ['username']) : {}),
           ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
         },
       });
     } catch (err) {
-      setSaveError(errorDetail(err) ?? 'Could not save the proxy.');
+      if (stillOpen()) setSaveError(errorDetail(err) ?? 'Could not save the proxy.');
       return;
     }
-    setEdit(false);
     setResult(null);
     toast('Proxy updated', 'success');
+    if (stillOpen()) setEdit(false);
   };
 
   const del = async () => {
