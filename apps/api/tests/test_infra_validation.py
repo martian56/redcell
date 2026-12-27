@@ -31,6 +31,7 @@ def client():
     ("proxies", PROXY, {"label": ""}, "Label"),
     ("proxies", PROXY, {"url": ""}, "URL"),
     ("proxies", PROXY, {"url": "notaurl"}, "URL"),
+    ("proxies", PROXY, {"url": "http://proxy.example:8080/\x7f"}, "URL"),
     ("proxies", PROXY, {"kind": "nope"}, "Kind"),
 ])
 def test_a_bad_value_is_refused_on_create_and_on_edit(client, path, good, bad, field):

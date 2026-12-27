@@ -23,7 +23,8 @@ def test_proxy_addresses_are_accepted(url):
 
 
 @pytest.mark.parametrize("url", ["", "notaurl", "http://", "http://bad host:80", "ftp://host:21", "host:notaport",
-                                 "http://host:99999", "http://host:0", "http://[::1", "://host:1"])
+                                 "http://host:99999", "http://host:0", "http://[::1", "://host:1",
+                                 "http://proxy.example:8080/\x7f", "http://[v1.foo]:80", "http://-\u00fc.example:80"])
 def test_other_text_is_not_a_proxy_address(url):
     with pytest.raises(ValueError, match="URL"):
         clean_proxy_url(url)
@@ -34,5 +35,6 @@ def test_names_and_kinds():
     with pytest.raises(ValueError, match="Label"):
         clean_name(" ", "Label")
     assert clean_proxy_kind("socks5") == "socks5"
+    assert clean_proxy_kind(" http ") == "http"
     with pytest.raises(ValueError, match="Kind"):
         clean_proxy_kind("carrier pigeon")

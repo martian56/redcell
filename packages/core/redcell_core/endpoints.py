@@ -7,6 +7,8 @@ import ipaddress
 import re
 from urllib.parse import urlsplit
 
+import httpx
+
 PROXY_KINDS = ("http", "https", "socks5")
 _PROXY_SCHEMES = (*PROXY_KINDS, "socks5h")
 _LABEL = re.compile(r"(?!-)[\w-]{1,63}(?<!-)")
@@ -46,10 +48,12 @@ def clean_proxy_url(value: str) -> str:
         raise ValueError("URL cannot be empty.")
     has_scheme = "://" in value
     try:
-        parts = urlsplit(value if has_scheme else f"http://{value}")
+        full = value if has_scheme else f"http://{value}"
+        httpx.URL(full)
+        parts = urlsplit(full)
         ok = (not re.search(r"\s", value) and parts.scheme in _PROXY_SCHEMES and is_host(parts.hostname or "")
               and parts.port != 0 and (has_scheme or parts.port is not None))
-    except ValueError:
+    except (ValueError, httpx.InvalidURL):
         ok = False
     if not ok:
         raise ValueError("URL must look like http://host:8080, socks5://host:1080 or host:port.")
@@ -57,6 +61,7 @@ def clean_proxy_url(value: str) -> str:
 
 
 def clean_proxy_kind(value: str) -> str:
+    value = value.strip()
     if value not in PROXY_KINDS:
         raise ValueError(f"Kind must be one of {', '.join(PROXY_KINDS)}.")
     return value
