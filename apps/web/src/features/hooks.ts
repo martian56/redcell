@@ -894,6 +894,18 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   return { messages, send, loaded, failed, retry };
 }
 
+const eventTime = (e: EventMsg) => {
+  const t = Date.parse(e.ts);
+  return Number.isNaN(t) ? Number.MAX_VALUE : t;
+};
+
+function mergeEvents(live: EventMsg[], history: EventMsg[], max: number): EventMsg[] {
+  const seen = new Set(live.map((e) => e.id));
+  return [...live, ...history.filter((e) => !seen.has(e.id))]
+    .sort((a, b) => eventTime(b) - eventTime(a))
+    .slice(0, max);
+}
+
 /** Run event stream, newest first, capped. Loads durable history on mount, then merges live events. */
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
@@ -915,10 +927,7 @@ export function useRunEventLog(runId: string | null, max = 60) {
       .history(runId, { limit: max })
       .then((h) => {
         if (!active) return;
-        setEvents((live) => {
-          const seen = new Set(live.map((e) => e.id));
-          return [...live, ...h.filter((e) => !seen.has(e.id))].slice(0, max);
-        });
+        setEvents((live) => mergeEvents(live, h, max));
         settle(true);
       })
       .catch(() => {
