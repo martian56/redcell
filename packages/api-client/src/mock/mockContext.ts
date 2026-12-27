@@ -69,6 +69,8 @@ const SUMMARY = `**What was tried**
 1. Check whether the forged token reaches the admin API.
 2. Use the shell on web-01 to look at 10.0.3.0/24.`;
 
+const UNKNOWN_WINDOW = 128_000;
+
 const FOCUSED = `${SUMMARY}
 
 **Notes about the admin panel**
@@ -378,7 +380,7 @@ export function createContextMock({
         const agent = rootOf(find(runId));
         return {
           runId, agent, autoCompact: limits().autoCompact ?? true,
-          compactAtTokens: agent?.contextWindow ? threshold(agent.contextWindow) : null, pending: pending.has(runId),
+          compactAtTokens: agent ? threshold(agent.contextWindow ?? UNKNOWN_WINDOW) : null, pending: pending.has(runId),
         };
       },
       async compactions(runId) {

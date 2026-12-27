@@ -29,6 +29,7 @@ from reportlab.platypus import (
 )
 from reportlab.platypus.tableofcontents import TableOfContents
 
+from ..planning.settings import PLACEHOLDERS
 from .footholds import left_summary
 from .text import humanize
 
@@ -164,8 +165,9 @@ def _cover(st, ctx) -> list:
     out.append(Spacer(1, 3 * mm))
     out.append(_p(REPORT_SUBTITLES.get(ctx.get("kind", ""), REPORT_SUBTITLES["network"]), st["subtitle"]))
     out.append(Spacer(1, 16 * mm))
+    client = (ctx["session"].client or "").strip()
     rows = [
-        ("Client", ctx["session"].client or "Unknown"),
+        *([("Client", client)] if client and client.lower() not in PLACEHOLDERS else []),
         ("Engagement", ctx["session"].name),
         ("Targets", ", ".join(ctx["session"].targets or []) or "unset"),
         ("Report ID", ctx["report_id"]),
@@ -373,7 +375,7 @@ def build_pdf(ctx: dict) -> bytes:
         ParagraphStyle("toc1", fontName="Helvetica", fontSize=9.5, leading=15, leftIndent=12,
                        textColor=MUTED),
     ]
-    story.append(_p("Contents", st["h1"]))
+    story.append(_p("Contents", ParagraphStyle("TocTitle", parent=st["h1"])))
     story.append(toc)
     story.append(PageBreak())
 
