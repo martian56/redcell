@@ -60,8 +60,10 @@ async def _key(fid: str) -> tuple[str, str]:
 async def _gone(bucket: str, key: str) -> bool:
     try:
         await storage.get_bytes(bucket, key)
-    except ClientError:
-        return True
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return True
+        raise
     return False
 
 
@@ -207,6 +209,32 @@ async def test_two_rows_for_one_object_are_both_kept_when_its_delete_fails(monke
 
     monkeypatch.setattr(storage, "delete", real)
     assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+    assert await _gone(bucket, key)
+
+
+async def test_an_object_already_removed_is_not_deleted_again_for_its_second_row(monkeypatch):
+    c = await _client()
+    sid = await _session(c, "same key, second delete would fail")
+    first = await _upload(c, sid, "a.txt", b"a")
+    bucket, key = await _key(first)
+    async with session_scope() as s:
+        await files_repo.create(s, {
+            "session_id": sid, "bucket": bucket, "object_key": key, "filename": "a.txt",
+            "kind": "upload", "content_type": "text/plain", "size": 1, "visibility": "private", "source": "operator",
+        })
+    real = storage.delete
+    calls = []
+
+    async def fails_the_second_time(b: str, k: str) -> None:
+        if (b, k) == (bucket, key):
+            calls.append(k)
+            if len(calls) > 1:
+                raise ClientError({"Error": {"Code": "InternalError", "Message": "down"}}, "DeleteObject")
+        await real(b, k)
+
+    monkeypatch.setattr(storage, "delete", fails_the_second_time)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+    assert len(calls) == 1
     assert await _gone(bucket, key)
 
 

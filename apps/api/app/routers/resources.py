@@ -273,14 +273,16 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
         raise HTTPException(404, "session not found")
     kept: set[str] = set()
     failed: set[tuple[str, str]] = set()
+    removed: set[tuple[str, str]] = set()
     for file in await files_repo.list_for_session(s, sid):
         key = (file.bucket, file.object_key)
         if key in failed:
             kept.add(file.id)
             continue
         try:
-            if not await files_repo.shared_object(s, file):
+            if key not in removed and not await files_repo.shared_object(s, file):
                 await storage.delete(file.bucket, file.object_key)
+                removed.add(key)
         except Exception:
             get_logger("api.sessions").exception("could not delete file %s of session %s", file.id, sid)
             kept.add(file.id)
