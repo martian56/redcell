@@ -66,11 +66,13 @@ refresh_files() {
   fi
   after=$(repo rev-parse HEAD)
   if [ "$before" != "$after" ] && repo diff --name-only "$before" "$after" -- docker/caddy | grep -q .; then
-    caddy_changed=1
+    [ -d .git ] && : > .git/redcell-recreate-caddy
   fi
   if [ "$owner" != "$(id -u):$(id -g)" ]; then
-    if ! chown -R "$owner" .git ||
-       ! repo ls-tree -r -t -z --name-only HEAD | xargs -0 chown -h "$owner"; then
+    owned=0
+    chown -R "$owner" .git || owned=1
+    repo ls-tree -r -t -z --name-only HEAD | xargs -0 chown -h "$owner" || owned=1
+    if [ "$owned" -ne 0 ]; then
       echo "Could not give the files back to their owner. Run chown -R $owner $PWD on the server."
       [ "$code" -ne 0 ] || code=1
     fi
@@ -79,7 +81,10 @@ refresh_files() {
 }
 restart_all() {
   docker compose up -d || return 1
-  if [ -n "${caddy_changed:-}" ]; then docker compose up -d --force-recreate --no-deps caddy; fi
+  if [ -e .git/redcell-recreate-caddy ]; then
+    docker compose up -d --force-recreate --no-deps caddy || return 1
+    rm -f .git/redcell-recreate-caddy
+  fi
 }
 worker_files() {
   if grep -qsE '^(export[[:space:]]+)?COMPOSE_FILE=.' .env; then return; fi
