@@ -199,9 +199,10 @@ esac
     ("/srv/redcell/docker-compose.yml,/etc/redcell/extra.yml", None, "unset"),
     ("/srv/redcell/docker-compose.yml,/srv/redcell/removed.yml", None, "unset"),
     ("", None, "unset"),
-    # Compose reads .env itself, so the script leaves the variable alone.
     ("/srv/redcell/docker-compose.yml,/srv/redcell/docker-compose.catch.yml",
      "COMPOSE_FILE=docker-compose.yml\n", "unset"),
+    ("/srv/redcell/docker-compose.yml,/srv/redcell/docker-compose.catch.yml",
+     "export COMPOSE_FILE=docker-compose.yml\n", "unset"),
 ])
 def test_updater_script_keeps_the_worker_compose_files(tmp_path, worker_files, env_file, expected):
     checkout, bin_dir, calls = tmp_path / "checkout", tmp_path / "bin", tmp_path / "calls"

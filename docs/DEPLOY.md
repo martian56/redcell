@@ -140,7 +140,7 @@ REDCELL can catch a reverse shell from a compromised target in two ways.
    The range defaults to `4444-4464` and is configurable with `REDCELL_CALLBACK_PORT_MIN` / `REDCELL_CALLBACK_PORT_MAX` (keep these in sync with the firewall and with the ports the agent binds).
 3. Open that same range in the cloud firewall or security group.
 
-The direct path is opt-in on purpose: the default stack publishes only 80 and 443, and Docker's published ports bypass host firewalls such as `ufw`, so the range is exposed only when you add the override file. To close it again, remove `COMPOSE_FILE` from `.env` and run `docker compose up -d worker`. If you are behind Cloudflare, prefer the ngrok path; opening a callback range on the origin widens what is reachable past the proxy.
+The direct path is opt-in on purpose: the default stack publishes only 80 and 443, and Docker's published ports bypass host firewalls such as `ufw`, so the range is exposed only when you add the override file. To close it again, remove `docker-compose.catch.yml` from `COMPOSE_FILE` in `.env` and run `docker compose up -d worker`. If no other override is listed, you can remove the whole line. If you are behind Cloudflare, prefer the ngrok path; opening a callback range on the origin widens what is reachable past the proxy.
 
 ## Lab VPNs (HackTheBox, TryHackMe)
 

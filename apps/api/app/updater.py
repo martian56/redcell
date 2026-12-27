@@ -36,11 +36,8 @@ step() {
   mark "$k" start
   if "$@" > "$d/$k.log" 2>&1; then mark "$k" ok; else mark "$k" fail; exit 1; fi
 }
-# Without COMPOSE_FILE in .env, print the files the worker was started with, so that an
-# override passed with -f (docker-compose.catch.yml) is not dropped. Prints nothing when
-# there is no override, or when a file is outside the checkout and can't be read here.
 worker_files() {
-  if grep -qs '^COMPOSE_FILE=.' .env; then return; fi
+  if grep -qsE '^(export[[:space:]]+)?COMPOSE_FILE=.' .env; then return; fi
   id=$(docker compose ps -a -q worker 2>/dev/null | head -n 1)
   [ -n "$id" ] || return
   label='{{ index .Config.Labels "com.docker.compose.project.config_files" }}'
