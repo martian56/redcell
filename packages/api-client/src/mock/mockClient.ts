@@ -72,6 +72,15 @@ export function settingsValues(s: Session): SessionSettingsValues {
   };
 }
 
+function defaultRunName(text: string | undefined, count: number): string {
+  const words = (text ?? '').split(/\s+/).filter(Boolean);
+  if (words.length === 0) {
+    const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return `Run ${count + 1}, ${day}`;
+  }
+  return words.slice(0, 6).join(' ') + (words.length > 6 ? '...' : '');
+}
+
 function draftFromText(text: string): Partial<Session> {
   const url = /https?:\/\/[^\s<>()"'`]+/i.exec(text)?.[0];
   const ip = /\b\d{1,3}(?:\.\d{1,3}){3}\b/.exec(text)?.[0];
@@ -704,7 +713,7 @@ export function createMockClient(): ApiClient {
     const run: Run = {
       id: nid('run'),
       sessionId: session.id,
-      name: 'Full assessment',
+      name: defaultRunName(session.brief, db.runs.filter((r) => r.sessionId === session.id && r.kind !== 'planning').length),
       kind: 'engagement',
       status: 'running',
       phase: 'Reconnaissance',
@@ -1046,7 +1055,12 @@ export function createMockClient(): ApiClient {
         const run: Run = {
           id: nid('run'),
           sessionId,
-          name: input.name,
+          name:
+            input.name?.trim() ||
+            defaultRunName(
+              input.instruction,
+              db.runs.filter((r) => r.sessionId === sessionId && r.kind !== 'planning').length,
+            ),
           status: 'running',
           phase: 'Reconnaissance',
           startedAt: now(),

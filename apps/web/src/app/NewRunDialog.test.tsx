@@ -13,7 +13,7 @@ const h = vi.hoisted(() => {
     session: { data: undefined as Partial<Session> | undefined, isPending: false },
     runs: { data: [] as Run[], isPending: false },
     settings: { data: { llm: { provider: 'meta', model: 'meta/muse-ember' } }, isPending: false },
-    create: { mutateAsync: vi.fn(async () => ({ id: 'run-new' })), isPending: false },
+    create: { mutateAsync: vi.fn(async (_input: Record<string, unknown>) => ({ id: 'run-new' })), isPending: false },
   };
 });
 
@@ -30,6 +30,45 @@ vi.mock('@/components/ui/toast', () => ({ toast: vi.fn() }));
 import { NewRunDialog } from './NewRunDialog';
 
 const dialog = () => <NewRunDialog open onClose={() => undefined} sessionId="ses-1" />;
+
+describe('NewRunDialog name', () => {
+  beforeEach(() => {
+    h.session = { data: { id: 'ses-1', provider: 'meta', model: 'meta/muse-ember' }, isPending: false };
+    h.runs = { data: [], isPending: false };
+    h.create.mutateAsync.mockClear();
+  });
+
+  it('starts with an empty name and lets the server name the run', async () => {
+    render(dialog());
+    const name = screen.getByLabelText(/^Name/) as HTMLInputElement;
+    expect(name.value).toBe('');
+    expect(screen.queryByDisplayValue('Full assessment')).toBeNull();
+    const start = screen.getByRole('button', { name: 'Start run' });
+    expect(start).toBeEnabled();
+    fireEvent.change(screen.getByPlaceholderText(/Focus on auth/), { target: { value: 'Retest the fixes' } });
+    fireEvent.click(start);
+    await vi.waitFor(() => expect(h.create.mutateAsync).toHaveBeenCalled());
+    const sent = h.create.mutateAsync.mock.calls[0]![0];
+    expect(sent.name).toBeUndefined();
+    expect(sent.instruction).toBe('Retest the fixes');
+  });
+
+  it('sends a typed name as typed, trimmed of the edges only', async () => {
+    render(dialog());
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: '  Full assessment ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() => expect(h.create.mutateAsync).toHaveBeenCalled());
+    expect(h.create.mutateAsync).toHaveBeenCalledWith(expect.objectContaining({ name: 'Full assessment' }));
+  });
+
+  it('sends no name when the field holds only spaces', async () => {
+    render(dialog());
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: '   ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() => expect(h.create.mutateAsync).toHaveBeenCalled());
+    expect(h.create.mutateAsync.mock.calls[0]![0].name).toBeUndefined();
+  });
+});
 
 describe('NewRunDialog model', () => {
   beforeEach(() => {

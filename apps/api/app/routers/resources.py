@@ -373,7 +373,8 @@ async def create_run(sid: str, body: CreateRunInput, s: AsyncSession = Depends(d
         raise HTTPException(409, "This session is still planning. Start the run from the chat or Session settings.")
     await _ensure_no_other_live_run(s, sid)
     provider, model = await _run_model(s, session, body)
-    run = await runs_repo.create(s, {"session_id": sid, "name": body.name, "status": "queued",
+    name = body.name if body.name and body.name.strip() else await runs_repo.default_name(s, sid, body.instruction)
+    run = await runs_repo.create(s, {"session_id": sid, "name": name, "status": "queued",
                                      "phase": "Reconnaissance", "model": model,
                                      "provider": provider, "instruction": body.instruction})
     await sessions_repo.set_active_run(s, sid, run.id)

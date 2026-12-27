@@ -875,7 +875,7 @@ describe('slash menu', () => {
     type(box, '/new-run');
     key(box, 'Enter');
     expect(await screen.findByText('New run')).toBeInTheDocument();
-    expect(document.activeElement).toBe(screen.getByDisplayValue('Full assessment'));
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Name/));
     expect(box.value).toBe('');
     expect(h.send).not.toHaveBeenCalled();
   });

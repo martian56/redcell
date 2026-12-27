@@ -133,12 +133,25 @@ def test_start_validates_then_starts_once(enqueued, startable):
         assert r.status_code == 200, r.text
         out = r.json()
         assert out["session"]["status"] == "active" and out["run"]["kind"] == "engagement"
-        assert out["session"]["activeRunId"] == out["run"]["id"] and out["run"]["name"] == "Full assessment"
+        assert out["session"]["activeRunId"] == out["run"]["id"] and out["run"]["name"].startswith("Run 1, ")
         assert ("run_engagement", out["run"]["id"]) in enqueued
         assert c.get(f"/api/v1/runs/{planning_id}").json()["status"] == "completed"
         assert c.post(f"/api/v1/sessions/{sid}/start").status_code == 409
         recent = [x["id"] for x in c.get("/api/v1/runs/recent?limit=50").json()]
         assert out["run"]["id"] in recent and planning_id not in recent
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_the_first_run_is_named_from_the_brief(enqueued, startable):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        sid = c.post("/api/v1/sessions/draft", json={"text": "go"}).json()["id"]
+        _ready(c, sid)
+        brief = "Review the login and password reset flow\nof the customer portal, read only"
+        assert c.patch(f"/api/v1/sessions/{sid}", json={"brief": brief}).status_code == 200
+        out = c.post(f"/api/v1/sessions/{sid}/start").json()
+        assert out["run"]["name"] == "Review the login and password reset..."
         c.delete(f"/api/v1/sessions/{sid}")
 
 
