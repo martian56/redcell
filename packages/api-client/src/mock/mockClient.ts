@@ -628,7 +628,7 @@ export function createMockClient(): ApiClient {
   const withRunStatus = (session: Session): Session => {
     const runs = db.runs
       .filter((r) => r.sessionId === session.id && r.kind !== 'planning')
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
     const live = (['running', 'queued', 'paused'] as const).find((status) => runs.some((r) => r.status === status));
     return { ...session, runStatus: live ?? runs[0]?.status ?? null };
   };
