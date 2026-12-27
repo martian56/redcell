@@ -41,6 +41,13 @@ describe('initialRunModel', () => {
     expect(initialRunModel([], undefined, undefined, undefined)).toBeNull();
   });
 
+  it('keeps a model that is not listed when its provider is set up', () => {
+    const ready = [{ id: 'openai', label: 'OpenAI' }];
+    const picked = initialRunModel(models, { provider: 'openai', model: 'text-model' }, [], defaults, ready);
+    expect(picked).toMatchObject({ provider: 'openai', providerLabel: 'OpenAI', model: 'text-model', inputPrice: null, context: null });
+    expect(initialRunModel(models, {}, [], { provider: 'openai', model: 'text-model' }, ready)?.model).toBe('text-model');
+  });
+
   it('matches by model alone when the provider differs', () => {
     expect(initialRunModel(models, { provider: 'other', model: 'deepseek/deepseek-v4.1-flash-1214:tee' }, [], defaults)).toBe(models[1]);
   });

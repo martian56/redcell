@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { VpnHealth, VpnKind, VpnProfile } from '@redcell/api-client';
 import { useCreateVpnProfile, useTestVpnProfile, useVpnProfiles } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
@@ -95,7 +96,8 @@ const EMPTY = { name: '', kind: 'openvpn' as VpnKind, config: '', username: '', 
 
 export function VpnPage() {
   const nav = useNavigate();
-  const { data: profiles } = useVpnProfiles();
+  const query = useVpnProfiles();
+  const { data: profiles } = query;
   const create = useCreateVpnProfile();
   const test = useTestVpnProfile();
   const [open, setOpen] = useState(false);
@@ -160,7 +162,13 @@ export function VpnPage() {
               </tr>
             </thead>
             <tbody>
-              {list.length === 0 ? (
+              {loadFailed(query) ? (
+                <tr>
+                  <td colSpan={6}>
+                    <LoadError what="the VPN profiles" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     No VPN profiles yet. Add the .ovpn or WireGuard file from your lab, then test that it connects.

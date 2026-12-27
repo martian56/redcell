@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveServer, useServer, useTestServer, useUpdateServer } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
+import { errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { serverTone } from './parts';
 import type { ServerTestResult } from '@redcell/api-client';
@@ -23,7 +25,8 @@ export function ServerDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
   const [confirm, confirmDialog] = useConfirm();
-  const { data: server, isLoading } = useServer(id);
+  const query = useServer(id);
+  const { data: server, isLoading, error } = query;
   const test = useTestServer();
   const update = useUpdateServer();
   const remove = useRemoveServer();
@@ -32,6 +35,7 @@ export function ServerDetailPage() {
   const [edit, setEdit] = useState(false);
   const [form, setForm] = useState({ name: '', host: '', region: '', username: '', authMethod: 'key' as 'key' | 'password', password: '', privateKey: '' });
 
+  if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the server" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!server) return <Empty>Server not found.</Empty>;
 

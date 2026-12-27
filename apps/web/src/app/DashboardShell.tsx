@@ -122,7 +122,7 @@ export function DashboardShell() {
 
   return (
     <div className={`app-shell${collapsed ? ' collapsed' : ''}`}>
-      <aside className="side">
+      <aside className="side" inert={collapsed}>
         <div className="ws">
           <LogoMark size={20} className="logo" />
           <Wordmark height={11} className="nm" />
@@ -213,7 +213,7 @@ export function DashboardShell() {
               </button>
             </div>
           </span>
-          <NotificationsBell />
+          {collapsed ? null : <NotificationsBell />}
         </div>
       </aside>
 
@@ -252,6 +252,11 @@ export function DashboardShell() {
           >
             <Icon name="search" />
           </button>
+          {collapsed ? (
+            <span className="mobile-hide">
+              <NotificationsBell below />
+            </span>
+          ) : null}
           <button type="button" className="iconbtn" onClick={flipTheme} data-tip="Toggle theme" aria-label="Toggle theme">
             <Icon name="theme" />
           </button>

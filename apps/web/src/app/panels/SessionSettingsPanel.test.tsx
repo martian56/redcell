@@ -163,3 +163,19 @@ describe('Session settings model picker', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith('ses-initech', { provider: 'moonshot', model: 'kimi-k3' }));
   });
 });
+
+describe('Session settings model', () => {
+  it('saves a typed model id and shows it when opened again', async () => {
+    const { unmount } = renderPanel();
+    await waitFor(() => expect(trigger('Default (from Settings)')).toBeTruthy());
+    fireEvent.click(trigger('Default (from Settings)'));
+    fireEvent.change(await screen.findByPlaceholderText('Search models…'), { target: { value: 'vendor/text-model' } });
+    fireEvent.click((await screen.findAllByRole('button', { name: /Use "vendor\/text-model"/ }))[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(async () => expect((await h.client.sessions.get('ses-initech')).model).toBe('vendor/text-model'));
+    unmount();
+    renderPanel();
+    await waitFor(() => expect(trigger('vendor/text-model')).toBeTruthy());
+    expect(await screen.findByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
+  });
+});

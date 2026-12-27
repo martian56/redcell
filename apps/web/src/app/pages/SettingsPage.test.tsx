@@ -27,7 +27,8 @@ vi.mock('@/features/hooks', () => ({
   useSetNgrokToken: () => h.mutation,
   useClearNgrokToken: () => h.removal,
   useModelCatalog: () => ({ data: [] }),
-  useModelFacts: () => undefined,
+  useModelFacts: (_: string, model: string) => (model === 'gpt' ? undefined : null),
+  useReadyProviders: () => [],
   useHelpers: () => ({ data: [] }),
   useEmbeddings: () => ({ data: undefined }),
 }));
@@ -54,6 +55,28 @@ function renderPage(url = '/settings') {
 
 const tab = (name: string) => screen.getByRole('button', { name });
 const where = () => screen.getByTestId('where').textContent;
+
+describe('SettingsPage default model', () => {
+  it('takes a typed model id, saves it and shows it when opened again', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    const { unmount } = renderPage();
+    fireEvent.click(screen.getByText('gpt', { selector: 'button *' }));
+    fireEvent.change(screen.getByPlaceholderText('Search models…'), { target: { value: 'text-model' } });
+    fireEvent.click(screen.getByRole('button', { name: /Use "text-model"/ }));
+    expect(screen.getByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]!);
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ llm: expect.objectContaining({ provider: 'openai', model: 'text-model' }) as unknown }),
+    );
+    save.mockRestore();
+    unmount();
+    const before = h.settings.llm.model;
+    h.settings.llm.model = 'text-model';
+    renderPage();
+    expect(screen.getByText('text-model', { selector: 'button *' })).toBeInTheDocument();
+    h.settings.llm.model = before;
+  });
+});
 
 describe('SettingsPage tabs', () => {
   it('opens Providers when the URL names no tab or an unknown one', () => {

@@ -32,6 +32,15 @@ describe('sessions', () => {
   });
 });
 
+describe('notifications', () => {
+  it('treats an empty kind as no filter', async () => {
+    const all = (await client.notifications.list()).items;
+    expect(all.length).toBeGreaterThan(0);
+    expect((await client.notifications.list({ kind: '' })).items).toEqual(all);
+    expect((await client.notifications.list({ kind: 'nothing' })).items).toEqual([]);
+  });
+});
+
 describe('knowledge used by runs', () => {
   it('stays in the session history after a run is paused or stopped', async () => {
     const used = async () =>
@@ -41,6 +50,28 @@ describe('knowledge used by runs', () => {
     expect(await used()).toContain('run-acme-1');
     await client.runs.stop('run-acme-1');
     expect(await used()).toContain('run-acme-1');
+  });
+});
+
+describe('knowledge list and count', () => {
+  it.each([
+    [{}, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
+    [{ category: 'technique' }, ['ke-1', 'ke-4']],
+    [{ q: 'LOCKOUT' }, ['ke-2']],
+    [{ q: 'jwt' }, []],
+    [{ q: '', category: '' }, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
+    [{ category: 'technique', q: 'express', origin: 'learned' }, ['ke-1']],
+    [{ category: 'technique', q: 'express', origin: 'operator' }, []],
+  ])('apply the same filters for %o', async (params, expected) => {
+    const memory = createMockClient().memory;
+    expect((await memory.knowledge(params)).map((e) => e.id)).toEqual(expected);
+    expect(await memory.knowledgeCount(params)).toEqual({ total: expected.length });
+  });
+
+  it('counts every match, not just the page', async () => {
+    const memory = createMockClient().memory;
+    expect(await memory.knowledge({ category: 'technique', limit: 1 })).toHaveLength(1);
+    expect(await memory.knowledgeCount({ category: 'technique', limit: 1 })).toEqual({ total: 2 });
   });
 });
 
@@ -103,6 +134,27 @@ describe('runs', () => {
     expect((await client.runs.pause(run.id)).status).toBe('paused');
     expect((await client.runs.resume(run.id)).status).toBe('running');
     expect((await client.runs.stop(run.id)).status).toBe('stopped');
+  });
+
+  it('names a run without a name the way the server does', async () => {
+    const session = await client.sessions.create({
+      name: 'Acme test',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+      brief: 'Retest the fixes',
+    });
+    const name = async (input: { name?: string; instruction?: string }) =>
+      (await client.runs.create(session.id, { model: 'kimi-k3', ...input })).name;
+    expect(await name({})).toBe('Retest the fixes');
+    expect(await name({})).toMatch(/^Run 2, /);
+    expect(await name({ instruction: '...' })).toMatch(/^Run 3, /);
+    expect(await name({ instruction: 'a'.repeat(100) })).toBe(`${'a'.repeat(48)}...`);
+    expect(await name({ instruction: 'Review the login and password reset code' })).toBe(
+      'Review the login and password reset...',
+    );
+    expect(await name({ instruction: `${'a'.repeat(47)}\u{1F600}` })).toBe(`${'a'.repeat(47)}\u{1F600}`);
+    expect(await name({ name: '  Nightly retest ' })).toBe('  Nightly retest ');
   });
 
   it('lists recent runs across sessions with live runs first, then newest activity', async () => {

@@ -15,7 +15,7 @@ The Updates page shows the running version and, when available, the latest relea
 - The installed and latest versions, when GitHub was last checked, and a Check now button.
 - Release notes for every release newer than the installed one, with earlier releases collapsed and paged.
 - Pre-update checks: runs in progress, free disk space, and whether the target release adds database migrations (from GitHub's compare API; it says so when this can't be known).
-- The update itself with live steps: download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts.
+- The update itself with live steps: refresh the install files, download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts. If the API cannot find a named data volume, the steps are written inside the updater container instead and the page shows no progress. In that case, check the update on the server itself.
 - Update history, stored in the `system_updates` table: when, from and to which version, who started it, the result and the error.
 - The Kali image in use next to the version this release expects (`docker/kali/VERSION`, shipped in the api image).
 
@@ -35,9 +35,20 @@ An update is offered when the latest release compares greater than the running v
 
 It calls an admin-only endpoint that launches a one-shot updater container on the host.
 
-The updater pulls and recreates only the app services (`api`, `worker`, `web`) and re-runs `migrate`, leaving the reverse proxy and datastores running. That keeps the proxy up (no full-stack restart) and avoids a port-bind race on the proxy container.
+The updater runs these steps in the checkout:
 
-`up -d` re-runs the one-shot `migrate` service, so database migrations in the new version are applied automatically.
+1. `git pull --ff-only`, so changes to `docker-compose.yml` and the other install files arrive with the release.
+2. `docker compose pull` for every service in the compose file.
+3. The one-shot `migrate` service, which applies the database migrations of the new version.
+4. `docker compose up -d`, which recreates every service whose image or definition changed. The others keep running.
+
+The file refresh never stops an update. It is skipped when the directory is not a git checkout, when local changes are in the way of the new files, when the checkout is not on a branch, or when the remote can't be reached. The page then shows the step as Skipped and the update uses the files already on the server. The reason is in `updates/<id>/files.log` in the `redcell_data` volume.
+
+The script that runs an update belongs to the version being replaced. On 0.22.1 or older, the next update still uses the old script, and the steps above apply from the update after it. To get compose changes from the next release, run this once by hand in the checkout after updating:
+
+```bash
+git pull && docker compose up -d
+```
 
 ## Why a one-shot container
 
@@ -45,15 +56,15 @@ The api container cannot cleanly recreate itself: `up -d` would kill the process
 
 ## Downtime
 
-There is a few-second gap while the api, worker, and web containers restart. The UI reconnects on its own; the Updates page then shows the new version.
+There is a short gap while the containers restart. It is longer when a release also changes the database, storage or proxy service. The UI reconnects on its own; the Updates page then shows the new version.
 
 ## Requirements for the button
 
-- `REDCELL_COMPOSE_DIR` must point at the host checkout so the updater can find the compose file. `deploy.sh` sets it; leave it blank to disable the button.
+- `REDCELL_COMPOSE_DIR` must be the absolute path of the checkout on the host, so the updater can find the compose file. `deploy.sh` sets it; leave it blank to disable the button.
 
 - The api container needs the docker socket (it already mounts it to run tools).
 
-- The updater image (`REDCELL_UPDATER_IMAGE`, default `docker:cli`) needs the docker compose plugin.
+- The updater image (`REDCELL_UPDATER_IMAGE`, default `docker:cli`) needs the docker compose plugin. It also needs `git` to refresh the install files; without it that step is skipped.
 
 - Compose tracks `:latest`, so a pull fetches the new build.
 
@@ -74,7 +85,17 @@ docker compose pull
 docker compose up -d
 ```
 
-This is the same set of steps the button runs, plus a `git pull` to refresh the compose file and scripts.
+## Override files
+
+If you start the stack with an extra compose file, such as `docker-compose.catch.yml` for [direct reverse shells](DEPLOY.md#catching-reverse-shells), name the files in `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.catch.yml
+```
+
+The commands above, `deploy.sh` and the button then all use them. A file passed only with `-f` is dropped by a plain `docker compose up -d`: the worker is recreated without the callback ports, so listeners start but no shell arrives.
+
+Without `COMPOSE_FILE` in `.env`, the button uses the files the worker was last started with, as long as they are in the checkout.
 
 ## Rolling back
 
@@ -94,7 +115,7 @@ curl -s https://your-domain/api/v1/system/version
 
 ## Troubleshooting
 
-**No Update badge.** Either you are already up to date, the build is `dev`, or `REDCELL_COMPOSE_DIR` is unset. Set it and redeploy to enable in-app updates.
+**No Update badge.** Either you are already up to date or the build is `dev`. The badge only depends on a newer release existing. `REDCELL_COMPOSE_DIR` does not affect the badge; it decides whether the in-app updater can run once you open the Updates page.
 
 **"In-app update is not available on this deployment."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
 
@@ -102,7 +123,13 @@ curl -s https://your-domain/api/v1/system/version
 
 **Update did not apply.** Confirm compose tracks `:latest` and that the new images were published. Check `docker compose logs` for the pull.
 
+**Refresh the install files shows Skipped.** Run `git status` and `git pull` in the checkout to see why, fix it, then run `docker compose up -d`.
+
+**The download fails on an image you built yourself.** The updater pulls every service. Set `pull_policy: never` on that service in your override file.
+
 **Version still old after update.** The images may not carry a baked `REDCELL_VERSION` yet. Only releases built after this feature include it.
+
+**Reverse shells stop arriving after an update.** The worker was recreated without `docker-compose.catch.yml`. Set `COMPOSE_FILE` as described in [Override files](#override-files) and run `docker compose up -d worker`.
 
 **Permission denied on the socket.** The api container must have access to `/var/run/docker.sock`. The compose file mounts it by default.
 
@@ -133,12 +160,12 @@ Both require a valid session; update additionally requires the admin role.
 1. The Updates page polls the version endpoint and compares against the latest release.
 2. An admin clicks Update.
 3. The api launches a detached updater container with the socket and the checkout mounted.
-4. The updater pulls new images and runs `up -d`, which re-applies migrations.
+4. The updater refreshes the checkout, pulls new images, applies migrations and runs `up -d`.
 5. The app restarts; the Updates page shows the new version.
 
 ## What updates
 
-The api, worker, and web images update to the new release. Postgres, Redis, and SeaweedFS stay on their pinned versions.
+The api, worker, and web images update to the new release. Postgres, Redis, SeaweedFS and Caddy stay on the image tags in `docker-compose.yml`. They are recreated only when their definition changes or a newer build of the same tag is published.
 
 Your data in the named volumes is preserved across the update.
 
@@ -219,7 +246,7 @@ The Updates page's current version is whatever `REDCELL_VERSION` the running ima
 
 ## Update progress
 
-The Updates page shows live steps while an update runs: downloading the new images, applying database changes, and restarting. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the progress up again after the api restarts.
+The Updates page shows live steps while an update runs: refreshing the install files, downloading the new images, applying database changes, and restarting. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the progress up again after the api restarts.
 
 The update runs server-side, so closing or navigating away does not stop it. Reopen `/updates` to see its status, and use the update history for later reference.
 

@@ -1,7 +1,7 @@
 {
   "name": "@redcell/web",
   "private": true,
-  "version": "0.21.0",
+  "version": "0.22.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,7 @@
   "dependencies": {
     "@novnc/novnc": "1.7.0",
     "@redcell/api-client": "workspace:*",
-    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-query": "^5.108.9",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
     "react": "^19.2.0",
@@ -23,7 +23,7 @@
     "react-mosaic-component": "^7.3.0",
     "react-router-dom": "^7.18.7",
     "remark-gfm": "4.0.1",
-    "zustand": "^5.1.0"
+    "zustand": "^5.1.1"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
@@ -34,11 +34,11 @@
     "@types/node": "^26.6.12",
     "@types/react": "^19.2.0",
     "@types/react-dom": "^19.2.0",
-    "@vitejs/plugin-react": "^6.3.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "jsdom": "31.3.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^7.1.2",
-    "vite": "^8.4.3",
+    "vite": "^8.4.5",
     "vite-plugin-pwa": "^2.0.0",
     "vitest": "5.1.2",
     "workbox-window": "^7"
