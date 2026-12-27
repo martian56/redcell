@@ -3,6 +3,44 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.22.2] - 2026-12-27
+
+- The Update button now refreshes the install files and restarts every service whose definition changed. Before, it only pulled the api, worker and web images, so a change in `docker-compose.yml` never arrived. If the checkout cannot be refreshed the step shows as Skipped and the update carries on. Installs on 0.22.1 or older get this from the update after this one: run `git pull && docker compose up -d` once in the checkout to pick up the storage fix from 0.22.1. If you start the stack with an extra compose file, set `COMPOSE_FILE` in `.env` first as described in `docs/UPDATING.md`, or the worker comes back without it (#744)
+- Pages outside the session console say when a load failed and offer a retry, instead of showing an empty list or "not found" (#741)
+- Lessons from runs are checked more strictly for captured passwords and values, also in their escaped form inside JSON, and an ordinary sentence with a colon is no longer rejected (#742)
+
+Thanks to @omarkhan2217 for the pull requests.
+
+## [0.22.1] - 2026-12-27
+
+- Object storage no longer reserves 1 GB of disk for every volume file. A server with a few megabytes of stored files was losing 7 to 18 GB to empty reserved space. The space already reserved is given back the first time the storage container starts after the update (#739)
+
+## [0.22.0] - 2026-12-27
+
+- The new session page greets you with the logo mark, which draws itself, and a heading above the input. Both fade out on the first message, and the input says what to type (#737)
+- Wider model lists, and any model id can be typed where a model is chosen (#717)
+- Runs are named from their instruction instead of Full assessment, and Recent runs shows the session name first (#731)
+- Notifications are reachable on short screens, shorter, and open what they are about (#705)
+- Hosts you exclude are kept out of the planning footprinting, whether you write them in the chat, the rules of engagement or the brief (#732)
+- Deleting a session deletes its files and reports with it (#730). A removed attachment is deleted, and only the files that were sent are staged (#729)
+- Files, playbooks, priority and a sent message stay in the session they belong to (#708, #719)
+- Code and mobile reviews get the rules of engagement and the uploaded files (#721)
+- A keyless provider uses its saved address everywhere, so a run on a second provider no longer goes to the default provider's endpoint (#704)
+- The API retries Redis in live mode and reports the in-memory fallback as unhealthy (#728)
+- Each request is committed before its response is sent (#652)
+- The VPN restores DNS before it reconnects (#724). The pivot cleanup no longer matches its own shell (#726)
+- An interception rule whose regex does not compile is refused, and the refused rule stays in the form (#727, #707)
+- Reports drop an unset client from the cover and Contents from its own list (#725)
+- Terminal output is shown exactly as the shell sent it (#681). A microphone request that is no longer wanted is dropped (#684)
+- Pull to refresh reloads the app, so a new version is picked up on a phone (#646)
+- The catalog lists the newest dated snapshot of a model when the rolling id is older (#647)
+- Updating keeps the worker's override files (#722), gives an admin password command that works after an update (#682), and passes the attachment size limits to the containers (#685)
+- CI runs the database migrations on an empty Postgres (#692)
+- Docs: new FAQ and support guide (#723, #718), README shows the contributors and points to the good first issue and help wanted labels (#715, #701)
+- Dependencies updated, including TypeScript 7 (#710, #711, #712, #713). Model catalog refreshed (#706, #720)
+
+Thanks to @Aarpit688, @Arbab1308, @kamalbuilds, @lazyboy1234, @lucifer-135, @MikeFTV, @nabeelbaghoor, @Torch4084 and @zaiduuxd for their pull requests.
+
 ## [0.21.0] - 2026-12-25
 
 - Plugins: import a set of playbooks from a GitHub repository or a zip, pinned to a commit, with preview, update and removal on the new Plugins tab of the Playbooks page. Plugin layouts of other tools and marketplace lists are read too, and one plugin can be chosen from a marketplace. An optional GitHub token raises the download limit (#626, #631)
@@ -160,7 +198,7 @@ GitHub releases.
 
 - Auto-sync OpenRouter models and deploy the pgvector fix (#317)
 
-## [0.13.0] - 2026-11-28
+## [0.13.0] - 2026-11-29
 
 - Noise governor for request pacing (#257)
 - Coverage tracking for tested vs untested assets (#258)

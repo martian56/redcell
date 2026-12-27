@@ -271,7 +271,7 @@ class CompactionMixin:
             clipped = [*head, *cw.clip_tool_outputs(old), *tail]
             if (after := size(clipped)) <= policy.trigger * CLIP_ENOUGH:
                 return Compaction(clipped, CLIP, before, after, 0)
-        limit = int(policy.trigger or (policy.window or before) * 0.8)
+        limit = int((policy.trigger if policy.window else None) or (policy.window or before) * 0.8)
         gone = [m for m in old if not cw.is_context_message(m)]
         if not gone:
             history = self._clip_tail([*head, *old], tail, trigger, limit, before, size)

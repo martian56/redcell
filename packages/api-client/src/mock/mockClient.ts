@@ -72,6 +72,24 @@ export function settingsValues(s: Session): SessionSettingsValues {
   };
 }
 
+function defaultRunName(runs: Run[], session: Session | undefined, instruction?: string): string {
+  const earlier = runs.filter((r) => r.sessionId === session?.id && r.kind !== 'planning').length;
+  const text = instruction?.trim() || (earlier === 0 && session?.brief) || '';
+  const words = text.normalize('NFC').split(/\s+/).filter(Boolean);
+  const start = words.slice(0, 6).join(' ');
+  const chars = Array.from(start);
+  const long = chars.length > 48;
+  const head = chars.slice(0, 48).join('');
+  const space = head.lastIndexOf(' ');
+  const kept = long ? (space > 0 && chars[48] !== ' ' ? head.slice(0, space) : head) : start;
+  const short = kept.replace(/[ .,:;]+$/, '');
+  if (!short) {
+    const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return `Run ${earlier + 1}, ${day}`;
+  }
+  return words.length > 6 || long ? `${short}...` : short;
+}
+
 function draftFromText(text: string): Partial<Session> {
   const url = /https?:\/\/[^\s<>()"'`]+/i.exec(text)?.[0];
   const ip = /\b\d{1,3}(?:\.\d{1,3}){3}\b/.exec(text)?.[0];
@@ -704,7 +722,7 @@ export function createMockClient(): ApiClient {
     const run: Run = {
       id: nid('run'),
       sessionId: session.id,
-      name: 'Full assessment',
+      name: defaultRunName(db.runs, session),
       kind: 'engagement',
       status: 'running',
       phase: 'Reconnaissance',
@@ -790,6 +808,7 @@ export function createMockClient(): ApiClient {
           scope: input.scope,
           targets: input.targets,
           roe: input.roe,
+          brief: input.brief,
           status: 'active',
           createdAt: now(),
           serverId: input.serverId,
@@ -1046,7 +1065,7 @@ export function createMockClient(): ApiClient {
         const run: Run = {
           id: nid('run'),
           sessionId,
-          name: input.name,
+          name: input.name?.trim() ? input.name : defaultRunName(db.runs, session, input.instruction),
           status: 'running',
           phase: 'Reconnaissance',
           startedAt: now(),
@@ -1822,7 +1841,7 @@ export function createMockClient(): ApiClient {
           kind: 'finding',
           title: 'Critical finding',
           body: 'SQL injection (error-based to union) on /api/v2/search.',
-          link: 'sessions/ses-acme',
+          link: 'findings?session=ses-acme',
           read: false,
           createdAt: iso(41),
         },
@@ -1840,7 +1859,7 @@ export function createMockClient(): ApiClient {
           kind: 'report_ready',
           title: 'Report ready',
           body: 'Assessment of ACME External Q3 is ready to download.',
-          link: 'reports',
+          link: 'reports?session=ses-acme',
           read: true,
           createdAt: iso(1440),
         },
@@ -1850,9 +1869,16 @@ export function createMockClient(): ApiClient {
         unread: items.filter((n) => !n.read).length,
       });
       return {
-        async list() {
+        async list(params) {
           await delay();
-          return feed();
+          const kinds = (params?.kind ?? '').split(',').filter(Boolean);
+          const all = feed();
+          return {
+            ...all,
+            items: all.items
+              .filter((n) => (!params?.unread || !n.read) && (!kinds.length || kinds.includes(n.kind)))
+              .slice(0, params?.limit ?? 50),
+          };
         },
         async markRead(id: string) {
           await delay(80);
@@ -1915,6 +1941,7 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
+      engagementCount: async () => { await delay(); return { total: 0 }; },
       ...createKnowledgeMock(knowledge, delay),
       index: async () => {
         await delay();

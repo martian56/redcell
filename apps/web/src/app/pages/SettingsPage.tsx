@@ -14,6 +14,7 @@ import {
   useSettings,
 } from '@/features/hooks';
 import { Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Combobox } from '@/components/ui/Combobox';
 import { SelectTrigger } from '@/components/ui/fields';
@@ -26,7 +27,9 @@ import { HelperModels } from './HelperModels';
 import { ContextLimits } from './ContextLimits';
 import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
-import { modelMetaText } from '@/lib/modelMeta';
+import { customModelId } from '@/lib/customModel';
+import { errorDetail } from '@/lib/errors';
+import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 
 const TAB_IDS = ['providers', 'execution', 'scope', 'branding', 'notifications', 'integrations'] as const;
 type Tab = (typeof TAB_IDS)[number];
@@ -59,8 +62,10 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
 ];
 
 export function SettingsPage() {
-  const { data: initial } = useSettings();
-  const { data: providers } = useProviders();
+  const settingsQuery = useSettings();
+  const { data: initial } = settingsQuery;
+  const providersQuery = useProviders();
+  const { data: providers } = providersQuery;
   const { data: keys } = useProviderKeys();
   const { data: catalog } = useModelCatalog();
   const factsOf = (providerId: string, model: string) =>
@@ -83,6 +88,15 @@ export function SettingsPage() {
   useEffect(() => {
     if (initial && !draft) setDraft(structuredClone(initial));
   }, [initial, draft]);
+
+  if (loadFailed(settingsQuery) || loadFailed(providersQuery)) {
+    const retry = () => Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
+    return (
+      <div className="wrap">
+        <LoadError what="the settings" onRetry={retry} />
+      </div>
+    );
+  }
 
   if (!draft || !providers) {
     return (
@@ -107,8 +121,8 @@ export function SettingsPage() {
     try {
       await save.mutateAsync(draft);
       toast('Settings saved', 'success');
-    } catch {
-      toast('Could not save settings', 'error');
+    } catch (err) {
+      toast(errorDetail(err) ?? 'Could not save settings', 'error');
     }
   };
 
@@ -194,12 +208,19 @@ export function SettingsPage() {
                           getLabel={(m) => m}
                           getMeta={(m) => modelMetaText(factsOf(draft.llm.provider, m))}
                           minWidth={320}
+                          custom={{
+                            items: (text) => {
+                              const id = customModelId(text);
+                              return id && !models.includes(id) ? [id] : [];
+                            },
+                            note: () => NOT_IN_CATALOG,
+                          }}
                           onSelect={(m) => setLLM({ model: m })}
                           placeholder="Search models…"
                           trigger={<SelectTrigger>{draft.llm.model || 'select model'}</SelectTrigger>}
                         />
                       ) : (
-                        <input className="input mono" value={draft.llm.model} onChange={(e) => setLLM({ model: e.target.value })} />
+                        <input className="input mono" value={draft.llm.model} onChange={(e) => setLLM({ model: e.target.value.trim() })} />
                       )}
                       <ModelFactsLine provider={draft.llm.provider} model={draft.llm.model} className="mt-1 block" />
                     </div>

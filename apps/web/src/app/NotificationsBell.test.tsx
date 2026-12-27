@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
@@ -28,7 +28,27 @@ vi.mock('@/features/hooks', () => ({
 
 import { NotificationsBell } from './NotificationsBell';
 
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
 describe('NotificationsBell', () => {
+  it.each([
+    ['below the header', true, 10, 40, 306],
+    ['above the sidebar button', false, 320, 350, 306],
+  ])('fits the panel in a short window when it opens %s', (_where, below, top, bottom, room) => {
+    vi.stubGlobal('innerHeight', 360);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ left: 20, top, bottom } as DOMRect);
+    render(
+      <MemoryRouter>
+        <NotificationsBell below={below} />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /unread notifications/i }));
+    expect(screen.getByRole('dialog', { name: 'Notifications' })).toHaveStyle({ maxHeight: `${room}px` });
+  });
+
   it('opens the panel and lists notifications', () => {
     render(
       <MemoryRouter>

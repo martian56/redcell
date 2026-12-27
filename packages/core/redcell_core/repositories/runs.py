@@ -5,6 +5,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Event, Run, Session
+from ..run_names import default_run_name
 from . import ids
 
 PHASES = ["Reconnaissance", "Exploitation", "Post-Exploitation", "Reporting"]
@@ -179,9 +180,20 @@ async def planning_for_session(s: AsyncSession, sid: str) -> Run | None:
     return (await s.scalars(stmt)).first()
 
 
-async def has_engagement_run(s: AsyncSession, sid: str) -> bool:
+async def engagement_count(s: AsyncSession, sid: str) -> int:
     stmt = select(func.count()).select_from(Run).where(Run.session_id == sid, Run.kind != PLANNING)
-    return int(await s.scalar(stmt) or 0) > 0
+    return int(await s.scalar(stmt) or 0)
+
+
+async def has_engagement_run(s: AsyncSession, sid: str) -> bool:
+    return await engagement_count(s, sid) > 0
+
+
+async def default_name(s: AsyncSession, sid: str, instruction: str | None, brief: str | None) -> str:
+    earlier = await engagement_count(s, sid)
+    if not earlier and not (instruction or "").strip():
+        instruction = brief
+    return default_run_name(instruction, earlier + 1)
 
 
 async def merge_planner(s: AsyncSession, rid: str, patch: dict) -> None:

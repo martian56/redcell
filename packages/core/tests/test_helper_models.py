@@ -244,3 +244,16 @@ def test_a_cold_lookup_does_not_import_litellm():
             "model_caps.caps('custom', 'my-model'); print('litellm' in sys.modules)")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+def test_an_unlisted_helper_choice_is_used_as_typed():
+    r = resolve("see_image", ("deepseek", "deepseek-v4-pro"), {"openai"}, {"provider": "openai", "model": "text-model"})
+    assert (r.provider, r.model, r.kind, r.source) == ("openai", "text-model", "chat", "explicit")
+    r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"openai"},
+                {"provider": "openai", "model": "acme-transcribe-9"})
+    assert r.kind == "transcription"
+    r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"openai"},
+                {"provider": "openai", "model": "gpt-4o-mini-transcribe-2099-01-01"})
+    assert r.kind == "transcription"
+    r = resolve("hear_audio", ("deepseek", "deepseek-v4-pro"), {"openai"}, {"provider": "openai", "model": "text-model"})
+    assert r.kind == "chat"
