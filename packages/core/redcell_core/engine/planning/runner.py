@@ -80,6 +80,8 @@ class PlanningRunner(LiveRunner):
         self._state: dict[str, Any] = {}
         self._snap: dict[str, Any] = {}
         self._named = gate.Named()
+        self._operator_texts: list[str] = []
+        self._fresh_texts: list[str] = []
         self._budget = gate.Budget()
         self._catalog = draft.Catalog()
         self._files: list[str] = []
@@ -196,14 +198,10 @@ class PlanningRunner(LiveRunner):
         history, before = await self._read()
         seen = set(self._state.get("seen") or [])
         fresh = [m for m in history if m.role == "operator" and m.id not in seen]
-        self._named = gate.Named.from_json(self._state.get("named"))
-        for m in fresh:
-            self._named.add_text(m.text)
+        self._operator_texts = [m.text for m in history if m.role == "operator"]
+        self._fresh_texts = [m.text for m in fresh]
+        self._rebuild_named()
         edited = draft.changed_fields(before or None, self._snap) if before else []
-        for key in ("scope", "targets", "source"):
-            if key in edited:
-                value = self._snap.get(key)
-                self._named.add_values(value if isinstance(value, list) else [value])
         if not fresh and not edited:
             return
         if fresh:
@@ -271,6 +269,19 @@ class PlanningRunner(LiveRunner):
             patch["budget_note"] = True
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, patch)
+
+    def _rebuild_named(self) -> None:
+        named = gate.Named()
+        for key in ("roe", "brief"):
+            named.exclude_text(str(self._snap.get(key) or ""))
+        for text in self._operator_texts:
+            named.exclude_text(text)
+        for key in ("scope", "targets", "source"):
+            value = self._snap.get(key)
+            named.add_values(value if isinstance(value, list) else [value])
+        for text in self._fresh_texts:
+            named.add_text(text)
+        self._named = named
 
     def _preamble(self) -> list[dict[str, Any]]:
         problems = draft.start_problems(self._snap, self._catalog, has_app_file=bool(self._files))
@@ -398,6 +409,7 @@ class PlanningRunner(LiveRunner):
         changed = draft.changed_fields(previous_card, after) if previous_card else []
         operator_view = draft.changed_fields(current, after)
         self._snap = after
+        self._rebuild_named()
         if previous_card is not None and not draft.changed_fields(previous_card, after):
             return {"ok": True, "changed": [], "note": "Nothing changed, so no new card was shown."}
         card = {"type": "settings", "values": draft.camel_values(after),
