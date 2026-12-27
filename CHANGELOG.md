@@ -3,6 +3,14 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.22.2] - 2026-12-27
+
+- The Update button now refreshes the install files and restarts every service whose definition changed. Before, it only pulled the api, worker and web images, so a change in `docker-compose.yml` never arrived. If the checkout cannot be refreshed the step shows as Skipped and the update carries on. Installs on 0.22.1 or older get this from the update after this one: run `git pull && docker compose up -d` once in the checkout to pick up the storage fix from 0.22.1 (#744)
+- Pages outside the session console say when a load failed and offer a retry, instead of showing an empty list or "not found" (#741)
+- Lessons from runs are checked more strictly for captured passwords and values, also in their escaped form inside JSON, and an ordinary sentence with a colon is no longer rejected (#742)
+
+Thanks to @omarkhan2217 for the pull requests.
+
 ## [0.22.1] - 2026-12-27
 
 - Object storage no longer reserves 1 GB of disk for every volume file. A server with a few megabytes of stored files was losing 7 to 18 GB to empty reserved space. The space already reserved is given back the first time the storage container starts after the update (#739)
