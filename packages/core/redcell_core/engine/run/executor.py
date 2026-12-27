@@ -567,7 +567,7 @@ class ExecutorMixin:
                             self._governor_check_backoff(tool_target, json.dumps(res))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": await self._clip_result(res)})
-                        if not res.get("error"):
+                        if not res.get("error") and not res.get("interrupted"):
                             target = cargs.get("target") or cargs.get("url") or ""
                             if target:
                                 await self._record_coverage_for_url(cname, target)

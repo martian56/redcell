@@ -158,7 +158,7 @@ def proxychains_wrap(command: str, active: bool) -> str:
     Returns the command unchanged when no pivot is active."""
     if not active:
         return command
-    return f"proxychains4 -f {_PROXYCHAINS_CONF} {command}"
+    return f"proxychains4 -q -f {_PROXYCHAINS_CONF} {command}"
 
 
 def foothold_teardown_command() -> str:
