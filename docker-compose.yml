@@ -64,7 +64,11 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:3.97
     restart: unless-stopped
-    command: server -s3 -s3.config=/run/redcell/s3.json -dir=/data
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        for f in /data/*.dat; do [ -f "$$f" ] && truncate -s "$$(stat -c %s "$$f")" "$$f"; done;
+        exec /entrypoint.sh server -s3 -s3.config=/run/redcell/s3.json -dir=/data -master.volumePreallocate=false
     volumes:
       - redcell_seaweed:/data
       - redcell_secrets:/run/redcell:ro
