@@ -3,6 +3,7 @@ exporter, and a smoke test of the PDF builder. All pure, no DB or infra."""
 
 from types import SimpleNamespace
 
+import pytest
 from redcell_core.engine.reporting import pdf as pdf_mod
 from redcell_core.engine.reporting.generate import build_json_export, select_report_findings
 from redcell_core.engine.reporting.pdf import build_pdf
@@ -185,3 +186,17 @@ def test_build_pdf_escapes_html_in_evidence():
     data = build_pdf(_base_ctx([finding], _narrative(with_findings=False)))
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+@pytest.mark.parametrize("client", [None, "", "not set"])
+def test_pdf_cover_drops_a_missing_client_and_contents_does_not_list_itself(monkeypatch, client):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append((text, style.name)) or paragraph(text, style))
+    session = _session()
+    session.client = client
+
+    build_pdf(_base_ctx([], _narrative(with_findings=False), session=session))
+
+    assert "Client" not in [text for text, _ in shown]
+    assert dict(shown)["Contents"] != "H1"
