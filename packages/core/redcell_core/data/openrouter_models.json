@@ -56,6 +56,7 @@
   "meta/muse-ember",
   "meta/muse-ember-1.1",
   "meta/muse-glimmer-1.5",
+  "meta/muse-glimmer-1.5:tee",
   "meta/muse-glimmer-30b",
   "meta/muse-spark-1.1",
   "meta/muse-spark-1.2",
