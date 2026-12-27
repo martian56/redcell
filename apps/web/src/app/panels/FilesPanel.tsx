@@ -86,6 +86,7 @@ export function FilesPanel() {
                 type="button"
                 className="tiletb-btn"
                 data-tip="Delete file"
+                aria-label={`Delete ${f.filename}`}
                 onClick={() => remove.mutate(f.id)}
               >
                 <Icon name="close" size={12} />
