@@ -266,6 +266,80 @@ def test_a_bare_excluded_label_only_matches_itself():
     assert n.hosts == {"app.example", "example.com"}
 
 
+@pytest.mark.parametrize("text", [
+    "Out of scope:\n- a.example.com\n- b.example.com",
+    "Out of scope:\r\n* a.example.com\r\n* b.example.com",
+    "Out of scope:\n1. a.example.com\n2. b.example.com",
+    "Out of scope:\na.example.com\nb.example.com",
+    "Out of scope:\n\n- a.example.com\n- load test host b.example.com",
+    "Out of scope:\n- https://a.example.com/x\n- test server b.example.com",
+    "Out of scope\n- a.example.com\n- b.example.com",
+    "## Out of scope\n- a.example.com\n- b.example.com",
+    "**Out of scope:**\n- a.example.com (billing)\n- b.example.com",
+    "The following hosts are out of scope:\n- a.example.com\n- b.example.com",
+    "Do not touch these hosts:\n- a.example.com\n- b.example.com",
+    "Out of scope: a.example.com,\nb.example.com",
+    "Out of scope:\nDatabases:\n- a.example.com\n- b.example.com",
+])
+def test_every_line_of_an_exclusion_list_is_excluded(text):
+    n = _named(text)
+    assert n.excluded_hosts == {"a.example.com", "b.example.com"}
+    assert not n.hosts and not n.urls
+
+
+@pytest.mark.parametrize("after", [
+    "\nIn scope:\n- app.example.com",
+    "\nTargets:\napp.example.com",
+    "\n**In scope:** app.example.com",
+    "\n## Targets\n- app.example.com",
+    "\n\napp.example.com",
+    "\nTest app.example.com",
+    "\n- app.example.com is in scope",
+    "\nWe want to look at app.example.com",
+    "\nThe shop runs on app.example.com",
+])
+def test_an_exclusion_list_ends_at_a_label_a_blank_line_or_an_instruction(after):
+    n = _named("Out of scope:\n- a.example.com\n- db01" + after)
+    assert n.excluded_hosts == {"a.example.com", "db01"}
+    assert n.hosts == {"app.example.com"}
+
+
+def test_lines_after_an_inline_exclusion_are_judged_on_their_own():
+    n = _named("- Out of scope: a.example.com\n- Limit app.example.com to 5 requests a second")
+    assert n.excluded_hosts == {"a.example.com"} and n.hosts == {"app.example.com"}
+    n = _named("In scope:\n- app.example.com\nOut of scope:\n- test-db\n- the payroll server\n- intranet")
+    assert n.excluded_hosts == {"test-db", "payroll", "intranet"} and n.hosts == {"app.example.com"}
+
+
+@pytest.mark.parametrize("text,hosts", [
+    ("db01 is out of scope", {"db01"}),
+    ("db01 and db02 are off limits", {"db01", "db02"}),
+    ("db01, a.example.com and the payroll server are out of scope", {"db01", "a.example.com", "payroll"}),
+    ("Test app.example.com, but localhost is off limits", {"localhost"}),
+    ("db01 isn't in scope", {"db01"}),
+    ("It is out of scope", set()),
+    ("Everything else is off limits", set()),
+    ("skip db01 for now, db02", {"db01", "db02"}),
+    ("skip db01 for now and db02", {"db01", "db02"}),
+    ("skip db01 (the old one), db02", {"db01", "db02"}),
+    ("skip db01 until next monday, test app.example.com", {"db01"}),
+    ("Out of scope: load test host db01", {"db01"}),
+    ("Out of scope: load test host payroll, load test hosts db01 and db02 for now", {"payroll", "db01", "db02"}),
+    ("Out of scope: none", set()),
+])
+def test_bare_names_are_excluded_around_fillers_and_before_the_cue(text, hosts):
+    assert _named(text).excluded_hosts == hosts
+
+
+def test_an_ipv4_mapped_network_also_covers_plain_ipv4():
+    n = _named("Exclude ::ffff:192.0.2.0/120")
+    n.add_values(["192.0.2.5", "::ffff:192.0.2.5", "192.0.2.0/25", "192.0.3.5"])
+    assert n.hosts == {"192.0.3.5"} and not n.networks
+    n = _named("Exclude 192.0.2.0/24")
+    n.add_values(["::ffff:192.0.2.5"])
+    assert not n.hosts
+
+
 def test_the_call_cap_and_the_cost_cap_stop_lookups():
     args = {"host": "app.acme.com"}
     assert "budget" in _blocked(check("dns_lookup", args, _named(), Budget(calls_used=3, calls_cap=3)))
