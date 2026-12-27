@@ -8,7 +8,7 @@ import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
-import { STOP_RUN_KEY, useStoppingRuns } from './stoppingRuns';
+import { STOP_RUN_KEY, announceStop, showStopped, useStoppingRuns } from './stoppingRuns';
 
 export function useSessions() {
   const api = useApi();
@@ -372,11 +372,15 @@ export function useRunControls() {
   const stop = useMutation({
     mutationKey: STOP_RUN_KEY,
     mutationFn: (id: string) => api.runs.stop(id),
-    onSuccess: async (r) => {
-      qc.setQueryData(['run', r.id], r);
-      await invalidate(r);
+    onMutate: (id) => announceStop(id),
+    onSuccess: async (r, _id, end) => {
+      end(r);
+      await showStopped(qc, r);
     },
-    onError: failed('stop'),
+    onError: (err, _id, end) => {
+      end?.();
+      failed('stop')(err);
+    },
   });
   const stopping = useStoppingRuns();
   return { pause, resume, stop, stopping };
