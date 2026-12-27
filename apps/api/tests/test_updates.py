@@ -1,7 +1,10 @@
 import asyncio
 import datetime as dt
+import os
+import shutil
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from app import kali as kali_mod
@@ -160,6 +163,19 @@ def test_build_steps_from_marks():
     assert [(s["key"], s["state"]) for s in steps] == [("pull", "done"), ("migrate", "active"), ("restart", "pending")]
 
 
+def test_build_steps_starts_with_the_file_refresh():
+    steps = updater.build_steps([])
+    assert [s["key"] for s in steps] == ["files", "pull", "migrate", "restart"]
+    assert {s["state"] for s in steps} == {"pending"}
+
+
+def test_build_steps_reports_a_skipped_step():
+    steps = updater.build_steps([("t1", "files", "start"), ("t2", "files", "skip"), ("t3", "pull", "start")])
+    assert [(s["key"], s["state"]) for s in steps] == [
+        ("files", "skipped"), ("pull", "active"), ("migrate", "pending"), ("restart", "pending")]
+    assert steps[0]["startedAt"] == "t1" and steps[0]["finishedAt"] == "t2"
+
+
 def test_launch_runs_updater_with_state_volume(monkeypatch):
     monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/redcell")
     monkeypatch.setenv("HOSTNAME", "abc123")
@@ -175,10 +191,39 @@ def test_launch_runs_updater_with_state_volume(monkeypatch):
     assert asyncio.run(updater.launch("upd-0123abcd")) is True
     run = seen[-1]
     assert run[:4] == ("docker", "run", "-d", "--rm")
-    assert "redcell_redcell_data:/state" in run and "/srv/redcell:/repo" in run
+    assert "redcell_redcell_data:/state" in run and "/srv/redcell:/srv/redcell" in run
+    assert run[run.index("-w") + 1] == "/srv/redcell"
     assert "RC_UPDATE_ID=upd-0123abcd" in run and "RC_COMPOSE_DIR=/srv/redcell" in run
     with pytest.raises(ValueError):
         asyncio.run(updater.launch("upd-x; rm -rf /"))
+
+
+@pytest.mark.parametrize("path", ["redcell", "./redcell", "~/redcell", "/", ""])
+def test_launch_refuses_a_compose_dir_that_is_not_absolute(monkeypatch, path):
+    monkeypatch.setenv("REDCELL_COMPOSE_DIR", path)
+    seen = []
+
+    async def fake_exec(*cmd, timeout=60.0):
+        seen.append(cmd)
+        return 0, ""
+
+    monkeypatch.setattr(updater, "_exec", fake_exec)
+    with pytest.raises(ValueError, match="absolute path"):
+        asyncio.run(updater.launch("upd-0123abcd"))
+    assert seen == []
+
+
+def test_updater_script_covers_every_service():
+    lines = updater.SCRIPT.splitlines()
+    steps = [line for line in lines if line.startswith(("soft_step ", "step "))]
+    assert steps == [
+        "soft_step files refresh_files",
+        "step pull docker compose pull",
+        "step migrate docker compose run --rm -T migrate",
+        "step restart restart_all",
+    ]
+    assert "  docker compose up -d || return 1" in lines
+    assert any("--force-recreate --no-deps caddy" in line for line in lines)
 
 
 FAKE_DOCKER = """#!/bin/sh
@@ -220,6 +265,53 @@ def test_updater_script_keeps_the_worker_compose_files(tmp_path, worker_files, e
     subprocess.run(["sh", "-c", updater.SCRIPT], cwd=checkout, env=env, check=True)
     assert calls.read_text().splitlines() == [expected] * 3
     assert (tmp_path / "state/upd-0123abcd/steps").read_text().endswith("done ok\n")
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(("case", "mark", "content"), [
+    ("clean", "ok", "new"),
+    ("unrelated change", "ok", "new"),
+    ("conflicting change", "skip", "mine"),
+    ("no remote", "skip", "old"),
+    ("not a checkout", "skip", "old"),
+])
+def test_updater_script_refreshes_the_checkout(tmp_path, case, mark, content):
+    origin, checkout, bin_dir = tmp_path / "origin", tmp_path / "checkout", tmp_path / "bin"
+    origin.mkdir()
+    bin_dir.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    (origin / "docker-compose.yml").write_text("old")
+    (origin / "README.md").write_text("readme")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-q", "-m", "old")
+    _git(tmp_path, "clone", "-q", "origin", "checkout")
+    (origin / "docker-compose.yml").write_text("new")
+    _git(origin, "commit", "-q", "-am", "new")
+    if case == "unrelated change":
+        (checkout / "README.md").write_text("edited")
+    elif case == "conflicting change":
+        (checkout / "docker-compose.yml").write_text("mine")
+    elif case == "no remote":
+        _git(checkout, "remote", "set-url", "origin", str(tmp_path / "gone"))
+    elif case == "not a checkout":
+        (checkout / ".git").rename(tmp_path / "moved-git")
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    git_dir = str(Path(shutil.which("git")).parent)
+    env = {"PATH": os.pathsep.join([str(bin_dir), git_dir, "/usr/bin", "/bin"]),
+           "RC_STATE": str(tmp_path / "state"), "RC_UPDATE_ID": "upd-0123abcd",
+           "RC_COMPOSE_DIR": str(checkout), "WORKER_FILES": "", "CALLS": str(tmp_path / "calls")}
+    subprocess.run(["sh", "-c", updater.SCRIPT], cwd=checkout, env=env, check=True)
+    marks = [line.split()[1:] for line in (tmp_path / "state/upd-0123abcd/steps").read_text().splitlines()]
+    assert marks[:2] == [["files", "start"], ["files", mark]]
+    assert marks[-1] == ["done", "ok"]
+    assert (checkout / "docker-compose.yml").read_text() == content
+    assert (tmp_path / "state/upd-0123abcd/files.log").read_text().strip()
 
 
 def _write_marks(update_id, lines, logs=None):
@@ -266,6 +358,15 @@ def test_reconcile_success_after_restart():
     status, error, steps = asyncio.run(_reconcile("0.20.0"))
     assert status == "succeeded" and error is None
     assert all(s["state"] == "done" for s in steps)
+
+
+def test_reconcile_success_with_skipped_files():
+    uid = asyncio.run(_new_update())
+    _write_marks(uid, [("t", "files", "start"), ("t", "files", "skip"), ("t", "pull", "ok"), ("t", "migrate", "ok"),
+                       ("t", "restart", "ok"), ("t", "done", "ok")])
+    status, error, steps = asyncio.run(_reconcile("0.20.0"))
+    assert status == "succeeded" and error is None
+    assert [s["state"] for s in steps] == ["skipped", "done", "done", "done"]
 
 
 def test_reconcile_done_but_old_version_fails():

@@ -118,7 +118,8 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
   const running = rec.status === 'running';
   const unconfirmed = rec.status === 'unconfirmed';
   const noMarks = rec.steps.every((s) => s.state === 'pending');
-  const rows: { key: string; label: string; state: 'idle' | 'active' | 'done' | 'err' }[] = [
+  const filesSkipped = rec.steps.some((s) => s.key === 'files' && s.state === 'skipped');
+  const rows: { key: string; label: string; state: 'idle' | 'active' | 'done' | 'err' | 'skipped' }[] = [
     { key: 'start', label: 'Start the updater', state: 'done' },
     ...rec.steps.map((s) => ({
       key: s.key,
@@ -128,11 +129,13 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
           ? ('done' as const)
           : s.state === 'failed'
             ? ('err' as const)
-            : s.state === 'active' && running
-              ? ('active' as const)
-              : rec.status === 'succeeded'
-                ? ('done' as const)
-                : ('idle' as const),
+            : s.state === 'skipped'
+              ? ('skipped' as const)
+              : s.state === 'active' && running
+                ? ('active' as const)
+                : rec.status === 'succeeded'
+                  ? ('done' as const)
+                  : ('idle' as const),
     })),
   ];
   if (running && lost) rows.push({ key: 'reconnect', label: 'Wait for REDCELL to come back', state: 'active' });
@@ -156,9 +159,15 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
               )}
             </span>
             <span className="updstep-label">{r.label}</span>
+            {r.state === 'skipped' ? <span className="badge off">Skipped</span> : null}
           </div>
         ))}
       </div>
+      {filesSkipped ? (
+        <p className="fd upd-note">
+          The install files could not be refreshed, so this update used the files already on the server.
+        </p>
+      ) : null}
       {running && noMarks && !lost ? (
         <p className="fd upd-note">Waiting for the updater to report its first step.</p>
       ) : null}
