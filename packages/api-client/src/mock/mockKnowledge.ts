@@ -1,5 +1,5 @@
 import type { ApiClient } from '../client';
-import type { EventMsg, KnowledgeEntry, Run } from '../types';
+import type { EventMsg, KnowledgeEntry, ListQuery, Run } from '../types';
 
 const DAY = 86_400_000;
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString();
@@ -67,16 +67,22 @@ export function createKnowledgeMock(
     if (!found) throw Object.assign(new Error('404 knowledge entry not found'), { status: 404 });
     return found;
   };
-  const matching = (origin: unknown) => entries.filter((e) => !origin || originOf(e) === origin);
+  const matching = ({ origin, category, q }: ListQuery = {}) =>
+    entries.filter(
+      (e) =>
+        (!origin || originOf(e) === origin) &&
+        (!category || e.category === category) &&
+        (!q || e.content.toLowerCase().includes(q.toLowerCase())),
+    );
   return {
     async knowledge(params) {
       await delay();
       const from = params?.offset ?? 0;
-      return structuredClone(matching(params?.origin).slice(from, from + (params?.limit ?? 50)));
+      return structuredClone(matching(params).slice(from, from + (params?.limit ?? 50)));
     },
     async knowledgeCount(params) {
       await delay();
-      return { total: matching(params?.origin).length };
+      return { total: matching(params).length };
     },
     async knowledgeEntry(id) {
       await delay();

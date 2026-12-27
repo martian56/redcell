@@ -208,20 +208,27 @@ function EngagementDialog({ memory, sessions, onClose }: {
   onClose: () => void;
 }) {
   const session = sessions?.find((s) => s.id === memory.sessionId);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    summaryRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
   return (
     <Dialog open onClose={onClose} title="Engagement summary" width={680}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2" style={{ fontSize: 11, color: 'var(--tx-3)' }}>
           <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{memory.category}</span>
           <span>{timeAgo(memory.createdAt)}</span>
-          {session && (
-            <Link className="underline hover:text-text" to={runLink(session.id, memory.runId)}>
-              {session.name}
-            </Link>
-          )}
+          <Link className="underline hover:text-text" to={runLink(memory.sessionId, memory.runId)}>
+            {session?.name ?? 'Open run'}
+          </Link>
           {memory.tags.length > 0 && <span>{memory.tags.join(', ')}</span>}
         </div>
         <div
+          ref={summaryRef}
           tabIndex={0}
           role="region"
           aria-label="Full summary"

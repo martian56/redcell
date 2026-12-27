@@ -255,4 +255,52 @@ describe('KnowledgePage paging', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  describe('engagement summary dialog', () => {
+    const memory: EngagementMemory = {
+      id: 'em-1',
+      sessionId: 'ses-initech',
+      runId: 'run-initech-1',
+      summary: 'Found an open admin panel\nLast line',
+      category: 'general',
+      tags: [],
+      createdAt: '2026-12-01T09:00:00Z',
+    };
+
+    const openSummary = async () => {
+      vi.spyOn(h.client.memory, 'engagements').mockResolvedValue([memory]);
+      renderAt('/knowledge?tab=engagements');
+      const row = await screen.findByRole('button', { name: /^Found an open admin panel/ });
+      row.focus();
+      fireEvent.click(row);
+      return { row, dialog: screen.getByRole('dialog', { name: 'Engagement summary' }) };
+    };
+
+    it('moves focus to the summary and back to the row when it closes', async () => {
+      const { row, dialog } = await openSummary();
+      expect(within(dialog).getByRole('region', { name: 'Full summary' })).toHaveFocus();
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(row).toHaveFocus();
+    });
+
+    it('links to the run when the session list has not loaded', async () => {
+      vi.spyOn(h.client.sessions, 'list').mockReturnValue(new Promise(() => undefined));
+      const { dialog } = await openSummary();
+      expect(within(dialog).getByRole('link', { name: 'Open run' })).toHaveAttribute(
+        'href',
+        '/sessions/ses-initech?run=run-initech-1',
+      );
+    });
+
+    it('names the session in the link once the list has loaded', async () => {
+      const sessions = await h.client.sessions.list();
+      const { dialog } = await openSummary();
+      const name = sessions.find((s) => s.id === 'ses-initech')!.name;
+      expect(await within(dialog).findByRole('link', { name })).toHaveAttribute(
+        'href',
+        '/sessions/ses-initech?run=run-initech-1',
+      );
+    });
+  });
 });
