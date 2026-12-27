@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useFindings, useReports, useSessions } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
@@ -21,7 +21,18 @@ export function ReportsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
-  const { data: reports } = useReports(sessionId || null);
+  const [reportParam] = useUrlState<string>('report', { default: '' });
+
+  const { data: reports, isFetching, refetch } = useReports(sessionId || null);
+  const lookedFor = useRef('');
+  useEffect(() => {
+    if (!reportParam || !reports || isFetching || reports.some((r) => r.id === reportParam)) return;
+    const key = `${sessionId}/${reportParam}`;
+    if (lookedFor.current === key) return;
+    lookedFor.current = key;
+    void refetch();
+  }, [reportParam, reports, isFetching, refetch, sessionId]);
+
   const { data: findings } = useFindings(sessionId || null);
   const create = useCreateReport(sessionId || null);
   const session = list.find((s) => s.id === sessionId);
@@ -83,7 +94,11 @@ export function ReportsPage() {
                   </tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.id}>
+                    <tr
+                      key={r.id}
+                      className={r.id === reportParam ? 'row sel' : undefined}
+                      aria-current={r.id === reportParam ? 'true' : undefined}
+                    >
                       <td>
                         <span className="nn" style={{ fontWeight: 510 }}>
                           {r.title}
