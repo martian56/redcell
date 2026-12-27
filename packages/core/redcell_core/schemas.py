@@ -963,7 +963,7 @@ class CreateInterceptionRuleInput(Camel):
         if self.pattern_type == "regex":
             try:
                 re.compile(self.pattern)
-            except re.error as e:
+            except (re.error, OverflowError) as e:
                 raise ValueError(f"invalid regex: {e}") from e
         return self
 
