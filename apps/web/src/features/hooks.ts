@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
+import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
@@ -372,6 +373,17 @@ export function useProviderKeys() {
   return useQuery({ queryKey: ['provider-keys'], queryFn: () => api.settings.providerKeys() });
 }
 
+export function useReadyProviders(): ProviderRef[] | undefined {
+  const providers = useProviders();
+  const keys = useProviderKeys();
+  const settings = useSettings();
+  const pending = !providers.data || !keys.data || !settings.data;
+  return useMemo(
+    () => (pending ? undefined : readyProviders(providers.data ?? [], keys.data ?? [], settings.data?.llm)),
+    [pending, providers.data, keys.data, settings.data],
+  );
+}
+
 export function useAvailableModels() {
   const api = useApi();
   return useQuery({ queryKey: ['available-models'], queryFn: () => api.settings.availableModels() });
@@ -385,7 +397,7 @@ export function useModelCatalog() {
 export function useModelFacts(provider: string | null | undefined, model: string | null | undefined) {
   const { data } = useModelCatalog();
   if (!model || !data) return undefined;
-  return data.find((m) => m.model === model && (!provider || m.provider === provider)) ?? data.find((m) => m.model === model);
+  return data.find((m) => m.model === model && (!provider || m.provider === provider)) ?? null;
 }
 
 export function useHelpers(runId?: string | null, opts?: { enabled?: boolean }) {

@@ -16,7 +16,9 @@
     "gpt-5.5",
     "gpt-5.4-mini",
     "gpt-5.4-pro",
-    "gpt-5.4"
+    "gpt-5.4",
+    "gpt-5.2-pro",
+    "gpt-5.2"
   ],
   "anthropic": [
     "claude-sonnet-5-6",
@@ -32,7 +34,8 @@
     "claude-opus-4-8",
     "claude-opus-4-7",
     "claude-sonnet-4-6",
-    "claude-opus-4-6"
+    "claude-opus-4-6",
+    "claude-haiku-4-5"
   ],
   "google": [
     "gemini-helium",
@@ -48,7 +51,9 @@
     "gemma-4-31b-it",
     "gemma-4-26b-a4b-it",
     "gemini-pro-latest",
-    "gemini-3.1-pro-preview"
+    "gemini-3.1-pro-preview",
+    "gemini-3-flash-preview",
+    "gemini-2.5-flash-lite"
   ],
   "xai": [
     "grok-4.7",
@@ -77,7 +82,13 @@
     "glm-5v-turbo",
     "glm-5",
     "glm-4.7-flashx",
-    "glm-4.7-flash"
+    "glm-4.7-flash",
+    "glm-4.7",
+    "glm-4.6v-flash",
+    "glm-4.6v",
+    "glm-4.6",
+    "glm-4.5v",
+    "glm-4.5-air"
   ],
   "qwen": [
     "deepseek-v4.1-flash-1214",
@@ -103,7 +114,12 @@
     "glm-5.2-fast-preview",
     "glm-5.2",
     "ZHIPU/GLM-5.2",
-    "qwen3.7-plus"
+    "qwen3.7-plus",
+    "qwen3.7-max",
+    "qwen3.6-flash",
+    "qwen3.6-27b",
+    "qwen3.6-35b-a3b",
+    "qwen3.6-plus"
   ],
   "mistral": [
     "mistral-5-nano",
@@ -115,7 +131,15 @@
     "zai-glm-5-3-flash",
     "zai-glm-5-3",
     "mistral-small-latest",
-    "mistral-small-2603"
+    "mistral-small-2603",
+    "ministral-8b-latest",
+    "ministral-8b-2512",
+    "ministral-3b-latest",
+    "ministral-3b-2512",
+    "ministral-14b-latest",
+    "ministral-14b-2512",
+    "voxtral-small-latest",
+    "voxtral-small-2507"
   ],
   "groq": [
     "qwen/qwen3.8-27b",
@@ -169,7 +193,11 @@
     "tiny-aya-water",
     "tiny-aya-global",
     "tiny-aya-fire",
-    "tiny-aya-earth"
+    "tiny-aya-earth",
+    "command-a-translate-08-2025",
+    "command-a-reasoning-08-2025",
+    "command-a-03-2025",
+    "command-r7b-arabic-02-2025"
   ],
   "perplexity": [
     "sonar-pro",
@@ -199,6 +227,46 @@
     "nvidia/NVIDIA-Nemotron-3.5-Lightning",
     "meta-models/Muse-Glimmer-30B",
     "Qwen/Qwen3.8-Max",
-    "moonshotai/Kimi-K3"
+    "moonshotai/Kimi-K3",
+    "zai-org/GLM-5.2",
+    "anthropic/claude-fable-5",
+    "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B",
+    "MiniMaxAI/MiniMax-M3",
+    "Qwen/Qwen3.7-Max",
+    "deepseek-ai/DeepSeek-V4-Pro",
+    "deepseek-ai/DeepSeek-V4-Flash",
+    "Qwen/Qwen3.6-27B",
+    "moonshotai/Kimi-K2.6",
+    "Qwen/Qwen3.6-35B-A3B",
+    "google/gemma-4-31B-it-turbo",
+    "google/gemma-4-31B-it-Ultra",
+    "google/gemma-4-31B-it",
+    "google/gemma-4-26B-A4B-it",
+    "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B",
+    "Qwen/Qwen3.5-9B",
+    "Qwen/Qwen3.5-35B-A3B",
+    "Qwen/Qwen3.5-27B",
+    "Qwen/Qwen3.5-397B-A17B",
+    "ByteDance/Seed-2.0-pro",
+    "ByteDance/Seed-2.0-code",
+    "zai-org/GLM-4.7",
+    "deepseek-ai/DeepSeek-V3.2",
+    "zai-org/GLM-4.6",
+    "Qwen/Qwen3-Next-80B-A3B-Instruct",
+    "deepseek-ai/DeepSeek-V3.1",
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b-Ultra",
+    "openai/gpt-oss-120b",
+    "Qwen/Qwen3-Coder-480B-A35B-Instruct-Turbo",
+    "Qwen/Qwen3-235B-A22B-Instruct-2507",
+    "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+    "deepseek-ai/DeepSeek-R1-0528",
+    "Qwen/Qwen3-32B",
+    "Qwen/Qwen3-30B-A3B",
+    "Qwen/Qwen3-14B",
+    "meta-llama/Llama-4-Scout-17B-16E-Instruct",
+    "google/gemma-3-4b-it",
+    "google/gemma-3-27b-it",
+    "google/gemma-3-12b-it"
   ]
 }
