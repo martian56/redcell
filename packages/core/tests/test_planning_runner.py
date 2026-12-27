@@ -117,6 +117,17 @@ async def _state(sid, rid):
     return session, run, chat, runs
 
 
+def _decode_tool(message):
+    content = message["content"]
+    framed = content.startswith("[REDCELL:UNTRUSTED ")
+    if framed:
+        opening, _, rest = content.partition("\n")
+        body, _, closing = rest.rpartition("\n")
+        assert closing == opening.replace("UNTRUSTED ", "/UNTRUSTED ")
+        content = body
+    return json.loads(content), framed
+
+
 async def test_planner_footprints_proposes_and_answers(monkeypatch):
     sid, rid = await _draft()
     r, backend = await _turn(rid, [
@@ -244,9 +255,10 @@ async def test_planner_never_footprints_hosts_the_operator_ruled_out(monkeypatch
     ], monkeypatch)
     assert len(backend.commands) == 1 and "example.com" in backend.commands[0]
     _, run, _, _ = await _state(sid, rid)
-    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"]
-    assert "not named by the operator" in results[0]["error"]
-    assert "not named by the operator" in results[1]["error"]
+    results = [_decode_tool(m) for m in run.planner["messages"] if m.get("role") == "tool"]
+    assert "not named by the operator" in results[0][0]["error"]
+    assert "not named by the operator" in results[1][0]["error"]
+    assert results[2][1] is True and "records" in results[2][0]
     assert "payments.example.com" not in run.planner["named"]["hosts"]
     assert "10.0.0.5" not in run.planner["named"]["hosts"]
     context = [m["content"] for m in r.llm.seen[-1][0] if m.get("role") == "system"][-1]
@@ -271,10 +283,11 @@ async def test_roe_exclusions_are_enforced_when_the_planner_checks_hosts(monkeyp
     ], monkeypatch)
     assert len(backend.commands) == 1 and "app.acme.com" in backend.commands[0]
     _, run, _, _ = await _state(sid, rid)
-    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"][-3:]
-    assert "not named by the operator" in results[0]["error"]
-    assert "not named by the operator" in results[1]["error"]
-    assert results[2]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
+    results = [_decode_tool(m) for m in run.planner["messages"] if m.get("role") == "tool"][-3:]
+    assert "not named by the operator" in results[0][0]["error"]
+    assert "not named by the operator" in results[1][0]["error"]
+    assert results[2][0]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
+    assert results[2][1] is True
     assert "payments.acme.com" not in run.planner["named"]["hosts"]
     assert "10.10.20.7" not in run.planner["named"]["hosts"]
 
@@ -300,9 +313,10 @@ async def test_removing_a_host_from_settings_revokes_it(monkeypatch):
     ], monkeypatch)
     assert len(backend.commands) == 1 and "app.acme.com" in backend.commands[0]
     _, run, _, _ = await _state(sid, rid)
-    results = [json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"][-2:]
-    assert "not named by the operator" in results[0]["error"]
-    assert results[1]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
+    results = [_decode_tool(m) for m in run.planner["messages"] if m.get("role") == "tool"][-2:]
+    assert "not named by the operator" in results[0][0]["error"]
+    assert results[1][0]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
+    assert results[1][1] is True
     assert "staging.acme.com" not in run.planner["named"]["hosts"]
 
 

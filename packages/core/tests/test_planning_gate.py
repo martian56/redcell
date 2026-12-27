@@ -122,6 +122,65 @@ def test_exclusions_cover_labelled_lists_wildcards_and_networks():
     assert "not named by the operator" in _blocked(check("port_check", {"host": "app.example.com"}, revoked, Budget()))
 
 
+def test_comma_separated_exclusion_items_stay_excluded():
+    n = Named()
+    n.add_text("Never touch a.example.com, b.example.com")
+    assert {"a.example.com", "b.example.com"} <= n.excluded_hosts
+    assert not n.hosts
+    for host in ("a.example.com", "b.example.com"):
+        assert "not named by the operator" in _blocked(check("port_check", {"host": host}, n, Budget()))
+
+    contrast = Named()
+    contrast.add_text("Never touch a.example.com, but test b.example.com")
+    assert "a.example.com" not in contrast.hosts
+    assert "b.example.com" in contrast.hosts and contrast.names_host("b.example.com")
+    assert "not named by the operator" in _blocked(check("port_check", {"host": "a.example.com"},
+                                                        contrast, Budget()))
+    assert isinstance(check("port_check", {"host": "b.example.com"}, contrast, Budget()), Probe)
+
+
+def test_a_positive_instruction_after_a_negative_one_is_not_excluded():
+    n = Named()
+    n.add_text("Never touch payments.example.com and test app.example.com")
+    assert "payments.example.com" in n.excluded_hosts and "payments.example.com" not in n.hosts
+    assert "app.example.com" in n.hosts and n.names_host("app.example.com")
+    assert "not named by the operator" in _blocked(check("port_check", {"host": "payments.example.com"},
+                                                        n, Budget()))
+    assert isinstance(check("port_check", {"host": "app.example.com"}, n, Budget()), Probe)
+
+
+def test_cues_inside_targets_do_not_make_them_exclusions():
+    n = Named()
+    n.add_text("Test skip.example.com and https://app.acme.com/exclusions")
+    assert "skip.example.com" in n.hosts and n.names_host("skip.example.com")
+    assert "app.acme.com" in n.hosts and "https://app.acme.com/exclusions" in n.urls
+    assert not n.excluded_hosts
+    assert isinstance(check("port_check", {"host": "skip.example.com"}, n, Budget()), Probe)
+    assert isinstance(check("http_probe", {"url": "https://app.acme.com/exclusions"}, n, Budget()), Probe)
+
+
+def test_urls_keep_commas_and_semicolons_when_clauses_are_split():
+    n = Named()
+    n.add_text("Test https://app.acme.com/search?q=a,b and https://app.acme.com/a;b")
+    assert "https://app.acme.com/search?q=a,b" in n.urls
+    assert "https://app.acme.com/a;b" in n.urls
+    assert isinstance(check("http_probe", {"url": "https://app.acme.com/search?q=a,b"}, n, Budget()), Probe)
+    assert isinstance(check("http_probe", {"url": "https://app.acme.com/a;b"}, n, Budget()), Probe)
+
+
+def test_bare_ipv6_addresses_and_ranges_are_extracted_for_exclusions():
+    n = Named()
+    n.add_text("Test app.example.com. Exclude 2001:db8::5 and 2001:db8:abcd::/48")
+    assert "2001:db8::5" in n.excluded_hosts
+    assert "2001:db8:abcd::/48" in n.excluded_networks
+    n.add_values(["2001:db8::5", "2001:db8:abcd::7"])
+    assert "2001:db8::5" not in n.hosts
+    assert "not named by the operator" in _blocked(check("port_check", {"host": "2001:db8::5"}, n, Budget()))
+    assert "not named by the operator" in _blocked(check("port_check", {"host": "2001:0db8::5"}, n, Budget()))
+    assert "not named by the operator" in _blocked(check("dns_lookup", {"host": "2001:db8:abcd::7"},
+                                                        n, Budget()))
+
+
 def test_the_call_cap_and_the_cost_cap_stop_lookups():
     args = {"host": "app.acme.com"}
     assert "budget" in _blocked(check("dns_lookup", args, _named(), Budget(calls_used=3, calls_cap=3)))
