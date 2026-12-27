@@ -36,6 +36,28 @@ step() {
   mark "$k" start
   if "$@" > "$d/$k.log" 2>&1; then mark "$k" ok; else mark "$k" fail; exit 1; fi
 }
+# Without COMPOSE_FILE in .env, print the files the worker was started with, so that an
+# override passed with -f (docker-compose.catch.yml) is not dropped. Prints nothing when
+# there is no override, or when a file is outside the checkout and can't be read here.
+worker_files() {
+  if grep -qs '^COMPOSE_FILE=.' .env; then return; fi
+  id=$(docker compose ps -a -q worker 2>/dev/null | head -n 1)
+  [ -n "$id" ] || return
+  label='{{ index .Config.Labels "com.docker.compose.project.config_files" }}'
+  files=$(docker inspect --format "$label" "$id" 2>/dev/null)
+  out=""
+  IFS=,
+  for f in $files; do
+    f="${f#"$RC_COMPOSE_DIR"/}"
+    f="${f#/repo/}"
+    case "$f" in /*) return ;; esac
+    [ -f "$f" ] || return
+    out="$out${out:+:}$f"
+  done
+  [ "$out" = docker-compose.yml ] || printf '%s' "$out"
+}
+files=$(worker_files)
+if [ -n "$files" ]; then export COMPOSE_FILE="$files"; fi
 step pull docker compose pull api worker web
 step migrate docker compose run --rm -T migrate
 step restart docker compose up -d --no-deps api worker web
@@ -115,7 +137,7 @@ async def launch(update_id: str) -> bool:
     cmd = ["docker", "run", "-d", "--rm", "--name", container_name(update_id),
            "-v", "/var/run/docker.sock:/var/run/docker.sock",
            "-v", f"{repo_dir}:/repo", "-w", "/repo",
-           "-e", f"RC_UPDATE_ID={update_id}"]
+           "-e", f"RC_UPDATE_ID={update_id}", "-e", f"RC_COMPOSE_DIR={repo_dir.rstrip('/')}"]
     if volume:
         cmd += ["-v", f"{volume}:/state", "-e", "RC_STATE=/state/updates"]
     else:

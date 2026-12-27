@@ -1,5 +1,6 @@
 import asyncio
 import datetime as dt
+import subprocess
 import time
 
 import pytest
@@ -175,9 +176,49 @@ def test_launch_runs_updater_with_state_volume(monkeypatch):
     run = seen[-1]
     assert run[:4] == ("docker", "run", "-d", "--rm")
     assert "redcell_redcell_data:/state" in run and "/srv/redcell:/repo" in run
-    assert "RC_UPDATE_ID=upd-0123abcd" in run
+    assert "RC_UPDATE_ID=upd-0123abcd" in run and "RC_COMPOSE_DIR=/srv/redcell" in run
     with pytest.raises(ValueError):
         asyncio.run(updater.launch("upd-x; rm -rf /"))
+
+
+FAKE_DOCKER = """#!/bin/sh
+case "$1 $2" in
+  "compose ps") echo worker-id ;;
+  "inspect --format") echo "$WORKER_FILES" ;;
+  *) echo "${COMPOSE_FILE-unset}" >> "$CALLS" ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(("worker_files", "env_file", "expected"), [
+    ("/srv/redcell/docker-compose.yml,/srv/redcell/docker-compose.catch.yml", None,
+     "docker-compose.yml:docker-compose.catch.yml"),
+    ("/repo/docker-compose.yml,/repo/docker-compose.catch.yml", "SITE_ADDRESS=:80\n",
+     "docker-compose.yml:docker-compose.catch.yml"),
+    ("/srv/redcell/docker-compose.yml", None, "unset"),
+    ("/srv/redcell/docker-compose.yml,/etc/redcell/extra.yml", None, "unset"),
+    ("/srv/redcell/docker-compose.yml,/srv/redcell/removed.yml", None, "unset"),
+    ("", None, "unset"),
+    # Compose reads .env itself, so the script leaves the variable alone.
+    ("/srv/redcell/docker-compose.yml,/srv/redcell/docker-compose.catch.yml",
+     "COMPOSE_FILE=docker-compose.yml\n", "unset"),
+])
+def test_updater_script_keeps_the_worker_compose_files(tmp_path, worker_files, env_file, expected):
+    checkout, bin_dir, calls = tmp_path / "checkout", tmp_path / "bin", tmp_path / "calls"
+    checkout.mkdir()
+    bin_dir.mkdir()
+    for name in ("docker-compose.yml", "docker-compose.catch.yml"):
+        (checkout / name).touch()
+    if env_file:
+        (checkout / ".env").write_text(env_file)
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "RC_STATE": str(tmp_path / "state"), "RC_UPDATE_ID": "upd-0123abcd",
+           "RC_COMPOSE_DIR": "/srv/redcell", "WORKER_FILES": worker_files, "CALLS": str(calls)}
+    subprocess.run(["sh", "-c", updater.SCRIPT], cwd=checkout, env=env, check=True)
+    assert calls.read_text().splitlines() == [expected] * 3
+    assert (tmp_path / "state/upd-0123abcd/steps").read_text().endswith("done ok\n")
 
 
 def _write_marks(update_id, lines, logs=None):
