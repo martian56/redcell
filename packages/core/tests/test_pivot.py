@@ -202,3 +202,11 @@ async def test_pivot_open_fails_when_foothold_cannot_fetch_chisel():
     assert res["ok"] is False
     assert not pm.active
     assert backend.proxy_env == {}  # never touched on failure
+
+
+@pytest.mark.parametrize("command", [pivot.server_command(8000), pivot.http_serve_command(8001)])
+def test_pkill_pattern_does_not_match_the_shell_that_runs_it(command):
+    pattern = re.search(r"pkill -f '([^']+)'", command).group(1)
+
+    assert re.search(pattern, command) is None
+    assert re.search(pattern, "chisel server -p 8000 --reverse") or re.search(pattern, "python3 -m http.server 8001")
