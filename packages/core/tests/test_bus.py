@@ -1,4 +1,5 @@
 import asyncio
+import logging
 
 import pytest
 from redcell_core import bus as bus_module
@@ -37,7 +38,8 @@ def live_fast_retry(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_live_fallback_is_logged_and_unhealthy(live_fast_retry, caplog):
+async def test_live_fallback_is_logged_and_unhealthy(live_fast_retry, monkeypatch, caplog):
+    monkeypatch.setattr(logging.getLogger("redcell"), "propagate", True)
     bus = Bus("redis://127.0.0.1:1")
     with caplog.at_level("WARNING", logger="redcell"):
         await bus.connect()
