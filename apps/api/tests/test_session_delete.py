@@ -177,6 +177,39 @@ async def test_a_kept_report_lists_only_the_artifacts_that_still_exist(monkeypat
     assert (await c.get(f"/api/v1/reports/{report_id}")).status_code == 404
 
 
+async def test_two_rows_for_one_object_are_both_kept_when_its_delete_fails(monkeypatch):
+    c = await _client()
+    sid = await _session(c, "same key twice")
+    first = await _upload(c, sid, "a.txt", b"a")
+    bucket, key = await _key(first)
+    async with session_scope() as s:
+        twin = await files_repo.create(s, {
+            "session_id": sid, "bucket": bucket, "object_key": key, "filename": "a.txt",
+            "kind": "upload", "content_type": "text/plain", "size": 1, "visibility": "private", "source": "operator",
+        })
+        twin_id = twin.id
+    real = storage.delete
+    calls = []
+
+    async def fails_once(b: str, k: str) -> None:
+        if (b, k) == (bucket, key):
+            calls.append(k)
+            if len(calls) == 1:
+                raise ClientError({"Error": {"Code": "InternalError", "Message": "down"}}, "DeleteObject")
+        await real(b, k)
+
+    monkeypatch.setattr(storage, "delete", fails_once)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 502
+
+    assert len(calls) == 1
+    for fid in (first, twin_id):
+        assert (await c.get(f"/api/v1/files/{fid}")).content == b"a"
+
+    monkeypatch.setattr(storage, "delete", real)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+    assert await _gone(bucket, key)
+
+
 async def test_deleting_an_unknown_session_is_a_404():
     c = await _client()
     assert (await c.delete("/api/v1/sessions/ses_missing")).status_code == 404
