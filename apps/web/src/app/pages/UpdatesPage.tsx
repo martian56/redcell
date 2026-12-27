@@ -13,6 +13,7 @@ import {
 } from '@/features/hooks';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Markdown } from '@/components/ui/Markdown';
 import { Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
@@ -589,7 +590,13 @@ export function UpdatesPage() {
               </tr>
             </thead>
             <tbody>
-              {(history.data ?? []).length === 0 ? (
+              {loadFailed(history) ? (
+                <tr>
+                  <td colSpan={5}>
+                    <LoadError what="the update history" onRetry={history.refetch} />
+                  </td>
+                </tr>
+              ) : (history.data ?? []).length === 0 ? (
                 <tr>
                   <td colSpan={5} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     {history.isLoading ? 'Loading…' : 'No updates from the console yet.'}
