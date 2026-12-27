@@ -397,6 +397,14 @@ class PlanningRunner(LiveRunner):
             self._catalog = await draft.load_catalog(s)
             session = await sessions_repo.get(s, self.session_id)
             current = await draft.snapshot(s, session)
+            unseen = draft.changed_fields(self._snap, current)
+            operator_edit = _edit_line(self._snap, current, unseen) if unseen else ""
+            if unseen:
+                self._snap = current
+                self._rebuild_named()
+            if any(key in fields for key in unseen):
+                return {"ok": False, "errors": [operator_edit],
+                        "note": "Nothing was applied. Propose again on top of the operator's values."}
             clean, errors = draft.validate(fields, current, self._catalog)
             errors = draft.placeholder_errors(fields) + errors
             if errors:
@@ -419,6 +427,8 @@ class PlanningRunner(LiveRunner):
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, {"card_snapshot": after, "snapshot": after})
         out: dict[str, Any] = {"ok": True, "changed": operator_view or list(clean), "card_shown": True}
+        if operator_edit:
+            out["operator_edit"] = operator_edit
         await self._refresh_files()
         problems = draft.start_problems(after, self._catalog, has_app_file=bool(self._files))
         if problems:
