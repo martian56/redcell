@@ -166,7 +166,7 @@ def foothold_teardown_command() -> str:
 
 
 def container_teardown_command() -> str:
-    return "pkill -f 'chisel server' 2>/dev/null; pkill -f 'http.server' 2>/dev/null; true"
+    return "pkill -f '^chisel server' 2>/dev/null; pkill -f '^python3 -m http.server' 2>/dev/null; true"
 
 
 # ---- pivot manager -------------------------------------------------------------
