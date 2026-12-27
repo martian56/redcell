@@ -231,6 +231,23 @@ async def test_a_local_model_nothing_serves_is_refused(monkeypatch):
     assert not [m for m in chat if m.card]
 
 
+async def test_a_custom_endpoint_without_a_key_that_nothing_serves_is_refused(monkeypatch):
+    sid, rid = await _draft()
+    async with session_scope() as s:
+        await providers_repo.upsert_many(s, [{"id": "custom", "label": "Custom", "models": [], "needs_key": True}])
+        await creds_repo.set_key(s, "custom", "", "http://127.0.0.1:9/v1")
+    try:
+        await _turn(rid, [_call("propose_settings", provider="custom", model="local"),
+                          _say("I kept the default model.")], monkeypatch)
+        session, run, _, _ = await _state(sid, rid)
+    finally:
+        async with session_scope() as s:
+            await creds_repo.delete(s, "custom")
+    result = json.loads([m["content"] for m in run.planner["messages"] if m.get("role") == "tool"][0])
+    assert "nothing answers at the custom endpoint http://127.0.0.1:9. " in result["errors"][0]
+    assert not session.provider and not session.model
+
+
 async def test_the_checked_endpoint_is_the_one_the_run_would_use(monkeypatch):
     async def saved(s):
         return SimpleNamespace(llm={"provider": "ollama", "model": "qwen3", "api_base": "http://default:11434"})

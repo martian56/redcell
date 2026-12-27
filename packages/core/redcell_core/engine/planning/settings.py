@@ -4,6 +4,7 @@ PATCH route so both refuse the same things for the same reasons."""
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 from dataclasses import dataclass, field
@@ -24,8 +25,9 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
-from ..llm import OLLAMA_URL, resolve_provider_credentials
+from ..llm import KEYLESS_PROVIDERS, OLLAMA_URL, resolve_provider_credentials
 
+PROBE_SECONDS = 3.0
 KINDS = ("general", "network", "osint", "code", "mobile")
 NOISE = ("quiet", "balanced", "aggressive")
 INTERCEPTION = ("autonomous", "supervised", "rules")
@@ -58,18 +60,29 @@ class Catalog:
         return [(p, m) for p, m in self.models if p not in self.not_set_up]
 
 
+def keyless_endpoint(provider: Any, stored_key: str, stored_base: str | None, base: LlmSettings) -> str | None:
+    """The endpoint a run would use for a provider that works without an API key, or None when it uses a key."""
+    api_key, api_base = resolve_provider_credentials(
+        provider.id, stored_key, stored_base, base, inherit_same_provider_base=True)
+    if provider.needs_key and api_key:
+        return None
+    return api_base or (OLLAMA_URL if provider.id == "ollama" else None)
+
+
 async def load_catalog(s: AsyncSession) -> Catalog:
     cfg = await settings_repo.get(s)
     base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
     keyless: dict[str, str] = {}
     not_set_up: set[str] = set()
     for p in await providers_repo.list_all(s):
-        if not p.needs_key:
-            key, saved = await creds_repo.get_secret(s, p.id)
-            if not saved and p.id != base.provider:
-                not_set_up.add(p.id)
-            _, api_base = resolve_provider_credentials(p.id, key, saved, base, inherit_same_provider_base=True)
-            keyless[p.id] = api_base or OLLAMA_URL
+        if p.needs_key and p.id not in KEYLESS_PROVIDERS:
+            continue
+        key, saved = await creds_repo.get_secret(s, p.id)
+        if not saved and p.id != base.provider:
+            not_set_up.add(p.id)
+        endpoint = keyless_endpoint(p, key, saved, base)
+        if endpoint:
+            keyless[p.id] = endpoint
     return Catalog(
         servers={r.id: {"name": r.name, "status": r.status, "vpn_ready": r.vpn_ready}
                  for r in await servers_repo.list_all(s)},
@@ -94,18 +107,23 @@ def _origin(url: str) -> str:
     return f"{parts.scheme}://{host}{port}" if host else "that is saved for it"
 
 
+def _effective_model(values: dict[str, Any], catalog: Catalog) -> tuple[str, str]:
+    return (values.get("provider") or "", values["model"]) if values.get("model") else catalog.default_model
+
+
 async def endpoint_error(clean: dict[str, Any], current: dict[str, Any], catalog: Catalog) -> str | None:
     """Why a newly picked model that needs no API key cannot be used, or None when its endpoint answers."""
-    provider = clean.get("provider") or ""
-    if provider not in catalog.keyless or provider == current.get("provider"):
+    if "model" not in clean:
+        return None
+    provider, model = _effective_model(clean, catalog)
+    if provider not in catalog.keyless or provider == _effective_model(current, catalog)[0]:
         return None
     url = catalog.keyless[provider]
     try:
-        async with httpx.AsyncClient(timeout=3.0) as client:
-            await client.get(url)
-        return None
-    except (httpx.HTTPError, httpx.InvalidURL):
-        return (f"The model {provider}/{clean['model']} cannot be used: nothing answers at the {provider} endpoint "
+        async with asyncio.timeout(PROBE_SECONDS), httpx.AsyncClient() as client, client.stream("GET", url):
+            return None
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
+        return (f"The model {provider}/{model} cannot be used: nothing answers at the {provider} endpoint "
                 f"{_origin(url)}. Leave provider and model out to keep the current model.")
 
 
