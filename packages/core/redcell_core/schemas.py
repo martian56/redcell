@@ -1013,6 +1013,10 @@ class UpdateKnowledgeInput(Camel):
     confidence: float | None = None
 
 
+class MemoryCount(Camel):
+    total: int
+
+
 class EmbeddingIndex(Camel):
     """How many knowledge entries and run summaries have a vector from the model in use."""
     model: str

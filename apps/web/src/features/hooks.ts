@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
@@ -1158,11 +1158,48 @@ export function useEngagementMemories(sessionId?: string) {
   });
 }
 
+const MEMORY_PAGE = 50;
+
+function nextOffset(last: unknown[], pages: unknown[][]): number | undefined {
+  return last.length < MEMORY_PAGE ? undefined : pages.reduce((sum, page) => sum + page.length, 0);
+}
+
+function uniqueRows<T extends { id: string }>({ pages }: { pages: T[][] }): T[] {
+  return [...new Map(pages.flat().map((row) => [row.id, row])).values()];
+}
+
+export function useEngagementHistory() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['memory', 'engagements', 'pages'],
+    queryFn: ({ pageParam }) => api.memory.engagements({ limit: MEMORY_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: uniqueRows,
+  });
+}
+
+export function useEngagementCount() {
+  const api = useApi();
+  return useQuery({ queryKey: ['memory', 'engagements', 'count'], queryFn: () => api.memory.engagementCount() });
+}
+
 export function useKnowledge(origin?: KnowledgeOrigin) {
   const api = useApi();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['memory', 'knowledge', 'list', origin],
-    queryFn: () => api.memory.knowledge(origin ? { origin } : undefined),
+    queryFn: ({ pageParam }) => api.memory.knowledge({ origin, limit: MEMORY_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: uniqueRows,
+  });
+}
+
+export function useKnowledgeCount(origin?: KnowledgeOrigin) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'knowledge', 'count', origin],
+    queryFn: () => api.memory.knowledgeCount({ origin }),
   });
 }
 

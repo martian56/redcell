@@ -996,6 +996,10 @@ export interface KnowledgeEntry {
   updatedAt: ISODate;
 }
 
+export interface MemoryCount {
+  total: number;
+}
+
 export interface EmbeddingIndex {
   model: string;
   total: number;
