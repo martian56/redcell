@@ -15,7 +15,7 @@ The Updates page shows the running version and, when available, the latest relea
 - The installed and latest versions, when GitHub was last checked, and a Check now button.
 - Release notes for every release newer than the installed one, with earlier releases collapsed and paged.
 - Pre-update checks: runs in progress, free disk space, and whether the target release adds database migrations (from GitHub's compare API; it says so when this can't be known).
-- The update itself with live steps: download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts.
+- The update itself with live steps: download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts. If the API cannot find a named data volume, the steps are written inside the updater container instead and the page shows no progress. In that case, check the update on the server itself.
 - Update history, stored in the `system_updates` table: when, from and to which version, who started it, the result and the error.
 - The Kali image in use next to the version this release expects (`docker/kali/VERSION`, shipped in the api image).
 
@@ -76,6 +76,18 @@ docker compose up -d
 
 This is the same set of steps the button runs, plus a `git pull` to refresh the compose file and scripts.
 
+## Override files
+
+If you start the stack with an extra compose file, such as `docker-compose.catch.yml` for [direct reverse shells](DEPLOY.md#catching-reverse-shells), name the files in `.env`:
+
+```bash
+COMPOSE_FILE=docker-compose.yml:docker-compose.catch.yml
+```
+
+The commands above, `deploy.sh` and the button then all use them. A file passed only with `-f` is dropped by a plain `docker compose up -d`: the worker is recreated without the callback ports, so listeners start but no shell arrives.
+
+Without `COMPOSE_FILE` in `.env`, the button uses the files the worker was last started with, as long as they are in the checkout.
+
 ## Rolling back
 
 Pin the image tags to a previous version (for example `:0.3.2`) in an override, or check out the matching commit and `docker compose up -d`.
@@ -94,7 +106,7 @@ curl -s https://your-domain/api/v1/system/version
 
 ## Troubleshooting
 
-**No Update badge.** Either you are already up to date, the build is `dev`, or `REDCELL_COMPOSE_DIR` is unset. Set it and redeploy to enable in-app updates.
+**No Update badge.** Either you are already up to date or the build is `dev`. The badge only depends on a newer release existing. `REDCELL_COMPOSE_DIR` does not affect the badge; it decides whether the in-app updater can run once you open the Updates page.
 
 **"In-app update is not available on this deployment."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
 
@@ -103,6 +115,8 @@ curl -s https://your-domain/api/v1/system/version
 **Update did not apply.** Confirm compose tracks `:latest` and that the new images were published. Check `docker compose logs` for the pull.
 
 **Version still old after update.** The images may not carry a baked `REDCELL_VERSION` yet. Only releases built after this feature include it.
+
+**Reverse shells stop arriving after an update.** The worker was recreated without `docker-compose.catch.yml`. Set `COMPOSE_FILE` as described in [Override files](#override-files) and run `docker compose up -d worker`.
 
 **Permission denied on the socket.** The api container must have access to `/var/run/docker.sock`. The compose file mounts it by default.
 

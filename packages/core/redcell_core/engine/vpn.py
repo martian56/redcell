@@ -439,16 +439,19 @@ class VpnTunnel:
             await self._sh(f"wg-quick down {self._wg_conf()} >/dev/null 2>&1; "
                            f"ip link del {self.interface} 2>/dev/null; true")
 
+    async def _restore_dns(self, then: str = "true") -> None:
+        await self._sh(f"[ -f {VPN_DIR}/resolv.conf.orig ] && cat {VPN_DIR}/resolv.conf.orig > /etc/resolv.conf; {then}")
+
     async def reconnect(self) -> None:
         await self.stop()
+        await self._restore_dns()
         await self.connect()
 
     async def disconnect(self) -> None:
         try:
             await self.stop()
         finally:
-            await self._sh(f"[ -f {VPN_DIR}/resolv.conf.orig ] && cat {VPN_DIR}/resolv.conf.orig > /etc/resolv.conf; "
-                           f"rm -rf {VPN_DIR}; true")
+            await self._restore_dns(f"rm -rf {VPN_DIR}; true")
             self.status = "disconnected"
 
 

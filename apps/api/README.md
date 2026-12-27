@@ -38,7 +38,7 @@ uv run rc seed --demo                                # admin + providers + demo 
 #   rc seed            bootstrap only (buckets, providers, admin, settings)
 #   rc seed --unseed   wipe Postgres app data + empty object-storage buckets
 
-# 4. point the web app at the API (fresh checkouts default to mock mode)
+# 4. point the web app at the API (fresh checkouts default to mock mode). Warning: this overwrites an existing apps/web/.env, so back up local settings first.
 cat > apps/web/.env <<'EOF'
 VITE_API_MODE=http
 VITE_API_BASE_URL=http://localhost:8080/api/v1

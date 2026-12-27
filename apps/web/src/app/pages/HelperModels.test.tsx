@@ -88,4 +88,17 @@ describe('Helper models settings', () => {
     };
     expect(helperNote(status, false)).toBe('claude-opus-5-5 handles this itself, so no helper is needed.');
   });
+
+  it('takes a typed model id for a provider that is set up', async () => {
+    const onChange = renderCard();
+    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
+    await waitFor(() => expect(within(images).getByText('Automatic (gpt-5.6)')).toBeInTheDocument());
+    fireEvent.click(within(images).getByText('Automatic (gpt-5.6)'));
+    fireEvent.change(await screen.findByPlaceholderText('Search models…'), { target: { value: 'text-model' } });
+    const offers = await screen.findAllByRole('button', { name: /Use "text-model"/ });
+    const openai = offers.find((o) => o.textContent?.includes('OpenAI'))!;
+    expect(openai).toHaveTextContent('Not in the catalog. Price and context size are unknown.');
+    fireEvent.click(openai);
+    expect(onChange).toHaveBeenCalledWith({ see_image: { provider: 'openai', model: 'text-model' } });
+  });
 });

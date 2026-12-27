@@ -4,6 +4,7 @@ import {
   useCoverageStats,
   useElapsed,
   useEngagementMemories,
+  useModelFacts,
   useDisconnectVpn,
   useReconnectVpn,
   useRun,
@@ -19,6 +20,7 @@ import { useUI } from '@/store/ui';
 import { fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ModelFactsLine } from '@/features/ModelFacts';
+import { costUnknown } from '@/lib/modelMeta';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
@@ -243,6 +245,9 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const controlRunId = controlRun?.id ?? null;
   const planning = session?.status === 'planning';
   const elapsed = useElapsed(run);
+  const facts = useModelFacts(run?.provider, run?.model);
+  const noCost = !!run && costUnknown(run.costUsd, run.tokens, facts, run.provider);
+  const cost = noCost ? 'cost unknown' : `$${(run?.costUsd ?? 0).toFixed(2)}`;
   const controls = useRunControls();
   const jumpToQuestion = useJumpToQuestion();
   const wait = controlRun && !planning ? (controlRun.waitingForOperator ?? null) : null;
@@ -300,13 +305,13 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (
         <RunDetails
-          summary={planning ? `$${run.costUsd.toFixed(2)}` : `${fmtElapsed(elapsed)}  $${run.costUsd.toFixed(2)}`}
-          model={<ModelFactsLine model={run.model} />}
+          summary={planning ? (noCost ? 'Cost unknown' : cost) : `${fmtElapsed(elapsed)}  ${cost}`}
+          model={<ModelFactsLine provider={run.provider} model={run.model} />}
           rows={[
             ['Model', run.model],
             ...(planning ? [] : ([['Elapsed', fmtElapsed(elapsed)]] as [string, string][])),
             ['Tokens', fmtTokens(run.tokens)],
-            ['Cost', `$${run.costUsd.toFixed(2)}`],
+            ['Cost', noCost ? 'Unknown' : cost],
             ...(coverage != null && coverage.totalHosts > 0
               ? ([['Coverage', `${coverage.coveragePct}%`]] as [string, string][])
               : []),
