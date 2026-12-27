@@ -11,6 +11,8 @@ import { timeAgo } from '@/lib/format';
 import { Icon } from '@/components/ui/Icon';
 
 const WIDTH = 320;
+const GAP = 6;
+const MARGIN = 8;
 
 function KindIcon({ kind }: { kind: NotificationKind }) {
   switch (kind) {
@@ -80,15 +82,20 @@ export function NotificationsBell({ below = false }: { below?: boolean }) {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   const open = pos !== null;
 
   const place = useCallback(() => {
     const el = wrapRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - WIDTH - 8));
-    setPos(below ? { left, top: r.bottom + 6 } : { left, bottom: window.innerHeight - r.top + 6 });
+    const left = Math.max(MARGIN, Math.min(r.left, window.innerWidth - WIDTH - MARGIN));
+    const room = (below ? window.innerHeight - r.bottom : r.top) - GAP - MARGIN;
+    setPos(
+      below
+        ? { left, top: r.bottom + GAP, maxHeight: room }
+        : { left, bottom: window.innerHeight - r.top + GAP, maxHeight: room },
+    );
   }, [below]);
   const close = useCallback(() => setPos(null), []);
 

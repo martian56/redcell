@@ -1871,12 +1871,12 @@ export function createMockClient(): ApiClient {
       return {
         async list(params) {
           await delay();
-          const kinds = params?.kind?.split(',');
+          const kinds = (params?.kind ?? '').split(',').filter(Boolean);
           const all = feed();
           return {
             ...all,
             items: all.items
-              .filter((n) => (!params?.unread || !n.read) && (!kinds || kinds.includes(n.kind)))
+              .filter((n) => (!params?.unread || !n.read) && (!kinds.length || kinds.includes(n.kind)))
               .slice(0, params?.limit ?? 50),
           };
         },

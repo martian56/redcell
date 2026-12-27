@@ -77,3 +77,21 @@ it('points out the report a notification links to', async () => {
   expect((await screen.findByText('Final report')).closest('tr')).toHaveAttribute('aria-current', 'true');
   expect(screen.getByText('Draft report').closest('tr')).not.toHaveAttribute('aria-current');
 });
+
+it('loads a linked report that the cached list does not have yet', async () => {
+  const old = { id: 'rep-8', sessionId: 'ses-acme', title: 'Draft report', status: 'ready', formats: [], artifacts: {}, createdAt: '2026-12-01T09:00:00Z' };
+  const list = vi.spyOn(h.client.reports, 'list')
+    .mockResolvedValueOnce([old] as never)
+    .mockResolvedValue([old, { ...old, id: 'rep-9', title: 'Final report' }] as never);
+  show(<ReportsPage />, '/reports?session=ses-acme&report=rep-9');
+  expect((await screen.findByText('Final report')).closest('tr')).toHaveAttribute('aria-current', 'true');
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('looks only once for a report that does not exist', async () => {
+  const list = vi.spyOn(h.client.reports, 'list').mockImplementation(async () => []);
+  show(<ReportsPage />, '/reports?session=ses-acme&report=rep-gone');
+  await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+  await new Promise((r) => setTimeout(r, 100));
+  expect(list).toHaveBeenCalledTimes(2);
+});

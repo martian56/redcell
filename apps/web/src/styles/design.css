@@ -626,6 +626,8 @@
 }
 .ntf-panel {
   z-index: 120;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line);
   background: var(--bg);
   border-radius: 10px;
@@ -635,6 +637,7 @@
   animation: rc-menu-in 0.12s ease-out;
 }
 .ntf-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -657,6 +660,7 @@
   opacity: 0.4;
 }
 .ntf-list {
+  min-height: 0;
   max-height: 300px;
   overflow-y: auto;
   border-top: 1px solid var(--line-soft);
@@ -741,6 +745,7 @@
   background: var(--acc);
 }
 .ntf-foot {
+  flex: none;
   display: block;
   width: 100%;
   padding: 9px 12px;

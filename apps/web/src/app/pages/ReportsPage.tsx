@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useFindings, useReports, useSessions } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
@@ -23,7 +23,16 @@ export function ReportsPage() {
 
   const [reportParam] = useUrlState<string>('report', { default: '' });
 
-  const { data: reports } = useReports(sessionId || null);
+  const { data: reports, isFetching, refetch } = useReports(sessionId || null);
+  const lookedFor = useRef('');
+  useEffect(() => {
+    if (!reportParam || !reports || isFetching || reports.some((r) => r.id === reportParam)) return;
+    const key = `${sessionId}/${reportParam}`;
+    if (lookedFor.current === key) return;
+    lookedFor.current = key;
+    void refetch();
+  }, [reportParam, reports, isFetching, refetch, sessionId]);
+
   const { data: findings } = useFindings(sessionId || null);
   const create = useCreateReport(sessionId || null);
   const session = list.find((s) => s.id === sessionId);
