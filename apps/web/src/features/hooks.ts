@@ -814,24 +814,42 @@ export function mergeChat(prev: ChatMessage[], incoming: ChatMessage[]): ChatMes
     .map((x) => x.m);
 }
 
+function useHistoryRetry() {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const waiting = useRef<(() => void) | null>(null);
+  const settle = useCallback((worked: boolean) => {
+    setFailed(!worked);
+    waiting.current?.();
+    waiting.current = null;
+  }, []);
+  const retry = useCallback(
+    () =>
+      new Promise<void>((done) => {
+        waiting.current = done;
+        setAttempt((n) => n + 1);
+      }),
+    [],
+  );
+  return { failed, setFailed, attempt, retry, settle };
+}
+
 export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
   const shownSession = useRef(sessionId);
   shownSession.current = sessionId;
 
   useEffect(() => {
     setMessages([]);
     setLoaded(false);
-  }, [api, sessionId]);
+    setFailed(false);
+  }, [api, sessionId, setFailed]);
 
   useEffect(() => {
     let active = true;
-    setFailed(false);
     if (!sessionId) return;
     api.chat
       .sessionHistory(sessionId)
@@ -839,14 +857,15 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
         if (!active) return;
         setMessages((live) => mergeChat(h, live));
         setLoaded(true);
+        settle(true);
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (active) settle(false);
       });
     return () => {
       active = false;
     };
-  }, [api, sessionId, attempt]);
+  }, [api, sessionId, attempt, settle]);
 
   useEffect(() => {
     if (!runId) return;
@@ -879,13 +898,14 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
   const [events, setEvents] = useState<EventMsg[]>([]);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
   useEffect(() => {
-    let active = true;
     setEvents([]);
     setFailed(false);
+  }, [api, runId, max, setFailed]);
+
+  useEffect(() => {
+    let active = true;
     if (!runId) return;
     // Subscribe first so no live event is lost while history loads.
     const unsub = api.events.subscribe(runId, (e) => {
@@ -899,15 +919,16 @@ export function useRunEventLog(runId: string | null, max = 60) {
           const seen = new Set(live.map((e) => e.id));
           return [...live, ...h.filter((e) => !seen.has(e.id))].slice(0, max);
         });
+        settle(true);
       })
       .catch(() => {
-        if (active) setFailed(true);
+        if (active) settle(false);
       });
     return () => {
       active = false;
       unsub();
     };
-  }, [api, runId, max, attempt]);
+  }, [api, runId, max, attempt, settle]);
   return { events, failed, retry };
 }
 

@@ -38,6 +38,23 @@ describe('a request the server no longer accepts the login for', () => {
     await expect(api.findings.list('s')).rejects.toThrow();
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
+
+  it('ignores a late answer to a request sent before the latest login', async () => {
+    const answers: ((r: Response) => void)[] = [];
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((yes) => answers.push(yes))));
+    const early = api.findings.list('s');
+    const login = api.auth.login('admin', 'x');
+    answers[1]!(new Response('{}', { status: 200 }));
+    await login;
+    answers[0]!(new Response('{}', { status: 401 }));
+    await expect(early).rejects.toThrow();
+    expect(onUnauthorized).not.toHaveBeenCalled();
+
+    const later = api.findings.list('s');
+    answers[2]!(new Response('{}', { status: 401 }));
+    await expect(later).rejects.toThrow();
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('the console client', () => {

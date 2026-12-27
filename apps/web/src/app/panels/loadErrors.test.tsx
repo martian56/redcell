@@ -115,6 +115,27 @@ describe('a panel whose data did not load', () => {
     expect(await screen.findByText('No findings yet.')).toBeInTheDocument();
   });
 
+  it.each<[string, ComponentType, string, string]>([
+    ['chat', ChatPanel, 'chat', 'sessionHistory'],
+    ['activity', LiveFeedPanel, 'events', 'history'],
+  ])('keeps the %s error until the retry has settled', async (_name, Panel, area, method) => {
+    show(Panel);
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    let refuse: (err: Error) => void = () => undefined;
+    let answer: (v: unknown[]) => void = () => undefined;
+    h.working[area] = { [method]: () => new Promise((yes, no) => { answer = yes; refuse = no; }) };
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toBeDisabled());
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    await act(async () => refuse(new Error('503')));
+    await waitFor(() => expect(retry).toBeEnabled());
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    fireEvent.click(retry);
+    await waitFor(() => expect(retry).toBeDisabled());
+    await act(async () => answer([]));
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  });
+
   it('loads the earlier chat messages after a retry', async () => {
     show(ChatPanel);
     const retry = await screen.findByRole('button', { name: 'Try again' });

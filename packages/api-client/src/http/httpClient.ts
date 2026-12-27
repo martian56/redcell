@@ -17,9 +17,13 @@ export interface HttpClientOptions {
 
 export function createHttpClient(baseUrl: string, rawWsUrl: string, options: HttpClientOptions = {}): ApiClient {
   const wsUrl = resolveWsUrl(rawWsUrl);
+  let logins = 0;
   const call = async (path: string, init: RequestInit): Promise<Response> => {
+    const login = path === '/auth/login';
+    const startedAt = logins;
     const res = await fetch(`${baseUrl}${path}`, init);
-    if (res.status === 401 && path !== '/auth/login') options.onUnauthorized?.();
+    if (login && res.ok) logins += 1;
+    if (res.status === 401 && !login && startedAt === logins) options.onUnauthorized?.();
     return res;
   };
   const req = async <T>(path: string, init?: RequestInit): Promise<T> => {
