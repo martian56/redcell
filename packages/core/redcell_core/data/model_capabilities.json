@@ -34,6 +34,7 @@
     "XiaomiMiMo/MiMo-V2.6-Pro": {"input": ["text", "image", "file", "audio", "video"], "output": ["text"], "context": 1048576, "max_output": 131072},
     "deepseek-ai/DeepSeek-V4.1-Flash": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 384000},
     "inclusionAI/Ling-3.2-flash": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 262144, "max_output": 32768},
+    "inclusionAI/Ling-3.3-flash": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 262144, "max_output": 262144},
     "meta-models/Muse-Glimmer-1.5-30B": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 1048576},
     "meta-models/Muse-Glimmer-30B": {"input": ["text", "image", "file"], "output": ["text"], "context": 131072, "max_output": 131072},
     "moonshotai/Kimi-K3": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576},
@@ -44,7 +45,6 @@
     "tencent/Hy4.1-flash": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 65536},
     "thinkingmachines/Inkling-2-Mini": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 65536},
     "thinkingmachines/Inkling-2-Small": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 262144},
-    "zai-org/GLM-5.2": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 131072},
     "zai-org/GLM-5.3": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 131072},
     "zai-org/GLM-5.3-Flash": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 131072},
     "zai-org/GLM-5.4": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1000000, "max_output": 131072}
@@ -215,7 +215,6 @@
     "moonshotai/kimi-k3.1-pro": {"input": ["text", "image", "video"], "output": ["text"], "context": 1048576, "max_output": 943718},
     "moonshotai/kimi-k3.1-pro:tee": {"input": ["text", "image", "video"], "output": ["text"], "context": 1048576, "max_output": 65535},
     "moonshotai/kimi-k3.2-flash": {"input": ["text", "image", "video"], "output": ["text"], "context": 1048576, "max_output": 943718},
-    "moonshotai/kimi-k3:tee": {"input": ["text", "image", "video"], "output": ["text"], "context": 1048576, "max_output": 65535},
     "nvidia/nemotron-3-super-120b-a12b": {"input": ["text"], "output": ["text"], "context": 262144, "max_output": 16384},
     "nvidia/nemotron-3-ultra-550b-a55b": {"input": ["text"], "output": ["text"], "context": 262144, "max_output": 235929},
     "nvidia/nemotron-3.5-lightning": {"input": ["text"], "output": ["text"], "context": 262144, "max_output": 235929},

@@ -176,6 +176,7 @@
     "sonar-reasoning"
   ],
   "deepinfra": [
+    "inclusionAI/Ling-3.3-flash",
     "tencent/Hy4.1-flash",
     "meta-models/Muse-Glimmer-1.5-30B",
     "Qwen/Qwen4-35B-A3B",
@@ -198,7 +199,6 @@
     "nvidia/NVIDIA-Nemotron-3.5-Lightning",
     "meta-models/Muse-Glimmer-30B",
     "Qwen/Qwen3.8-Max",
-    "moonshotai/Kimi-K3",
-    "zai-org/GLM-5.2"
+    "moonshotai/Kimi-K3"
   ]
 }
