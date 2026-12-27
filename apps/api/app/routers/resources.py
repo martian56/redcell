@@ -283,7 +283,7 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
         try:
             await storage.delete(settings.bucket_uploads, f"thumbs/{file.id}")
         except Exception:
-            pass
+            get_logger("api.sessions").warning("could not delete the thumbnail of file %s of session %s", file.id, sid)
         await files_repo.delete(s, file.id)
     for report in await reports_repo.list_for_session(s, sid):
         artifacts = {fmt: fid for fmt, fid in (report.artifacts or {}).items() if fid in kept}
