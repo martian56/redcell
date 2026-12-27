@@ -667,7 +667,8 @@ export function ChatPanel() {
     },
     [api, sessionId],
   );
-  const pendingFiles = useDraftPendingFiles(draftKey, upload);
+  const discard = useCallback((fileId: string) => api.files.remove(fileId), [api]);
+  const pendingFiles = useDraftPendingFiles(draftKey, upload, discard);
   const { files, add: addFiles, remove: removeFile } = pendingFiles;
 
   const sendVoice = useCallback(

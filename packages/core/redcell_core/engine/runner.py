@@ -16,6 +16,7 @@ from ..capabilities import host_capabilities
 from ..db import session_scope
 from ..logs import get_logger
 from ..repositories import agents as agents_repo
+from ..repositories import chat as chat_repo
 from ..repositories import decisions as decisions_repo  # noqa: F401
 from ..repositories import files as files_repo
 from ..repositories import notifications as notifications_repo
@@ -457,7 +458,9 @@ class LiveRunner(
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
             afiles = await files_repo.list_for_session(s, session.id, kind="assessment")
-            afiles += await files_repo.list_for_session(s, session.id, kind="chat")
+            uploads = await files_repo.list_for_session(s, session.id, kind="chat")
+            sent = await chat_repo.attached_file_ids(s, session.id) if uploads else set()
+            afiles += [f for f in uploads if f.id in sent]
             afiles = _newest_per_filename(afiles)
             self.assessment_files = []
             self._assessment_meta = [(f.bucket, f.object_key, f.filename) for f in afiles]
