@@ -39,7 +39,6 @@ from .resources import _get_session, _session_schema, chat_attachments
 router = APIRouter(tags=["planning"], dependencies=[Depends(current_user)])
 
 PLANNING = "planning"
-FIRST_RUN_NAME = "Full assessment"
 
 
 async def _default_model(s: AsyncSession) -> tuple[str, str]:
@@ -112,8 +111,9 @@ async def begin_run(s: AsyncSession, sid: str):
     provider, model = await _default_model(s)
     if session.model:
         provider, model = session.provider or provider, session.model
-    run = await runs_repo.create(s, {"session_id": sid, "name": FIRST_RUN_NAME, "status": "queued",
-                                     "phase": "Reconnaissance", "model": model, "provider": provider})
+    run = await runs_repo.create(s, {"session_id": sid, "name": await runs_repo.default_name(s, sid, None, session.brief),
+                                     "status": "queued", "phase": "Reconnaissance", "model": model,
+                                     "provider": provider})
     await sessions_repo.update(s, sid, {"status": "active"})
     await sessions_repo.set_active_run(s, sid, run.id)
     await agents_repo.add(s, {"run_id": run.id, "name": "orchestrator", "role": "root", "status": "running",

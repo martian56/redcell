@@ -55,6 +55,7 @@ export function useVoiceMessage({
   const chunks = useRef<Blob[]>([]);
   const started = useRef(0);
   const cancelled = useRef(false);
+  const request = useRef(0);
   const kept = useRef<{ blob: Blob; durationMs: number; att?: ChatAttachment } | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -70,6 +71,10 @@ export function useVoiceMessage({
     if (recorder.current?.state === 'recording') recorder.current.stop();
     release();
   }, [release]);
+
+  useEffect(() => () => {
+    request.current += 1;
+  }, [sessionId, runId]);
 
   const finish = useCallback(async () => {
     const take = kept.current;
@@ -103,11 +108,17 @@ export function useVoiceMessage({
 
   const start = useCallback(async () => {
     if (state !== 'idle' || !canRecord()) return;
+    const mine = ++request.current;
     let media: MediaStream;
     try {
       media = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      if (request.current !== mine) return;
       toast('Microphone access was blocked. Allow it for this site to record.', 'error');
+      return;
+    }
+    if (request.current !== mine) {
+      media.getTracks().forEach((t) => t.stop());
       return;
     }
     const type = pickType();
@@ -142,6 +153,7 @@ export function useVoiceMessage({
   }, [finish, release, state]);
 
   const stop = useCallback(() => {
+    request.current += 1;
     if (recorder.current?.state === 'recording') recorder.current.stop();
   }, []);
 

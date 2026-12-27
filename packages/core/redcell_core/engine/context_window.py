@@ -20,6 +20,7 @@ BYTES_PER_TOKEN = 3.5
 MESSAGE_OVERHEAD = 4
 MEDIA_TOKENS = 1500
 
+UNKNOWN_WINDOW = 128_000
 DEFAULT_REPLY_TOKENS = 8000
 MAX_REPLY_TOKENS = 16000
 TOOL_RESULT_ROOM = 8000
@@ -94,19 +95,22 @@ class ContextPolicy:
     auto: bool = True
 
     @property
+    def size(self) -> int:
+        """The window to plan with: the model's own, or a common size when nobody knows it."""
+        return self.window or UNKNOWN_WINDOW
+
+    @property
     def reserve(self) -> int:
         """Room kept free for the reply and for one batch of tool results."""
-        if not self.window:
-            return 0
         reply = min(self.max_output or DEFAULT_REPLY_TOKENS, MAX_REPLY_TOKENS)
-        return int(min(reply + TOOL_RESULT_ROOM, self.window * RESERVE_SHARE))
+        return int(min(reply + TOOL_RESULT_ROOM, self.size * RESERVE_SHARE))
 
     @property
     def trigger(self) -> int | None:
         """Prompt size at which the history is compacted, or None when it never is."""
-        if not self.auto or not self.window:
+        if not self.auto:
             return None
-        return int(min(self.window * self.percent / 100, self.window - self.reserve))
+        return int(min(self.size * self.percent / 100, self.size - self.reserve))
 
     def tail_tokens(self, size: int, tight: bool = False) -> int:
         keep = min((self.window or size) * TAIL_SHARE, size * 0.4, TAIL_MAX_TOKENS)

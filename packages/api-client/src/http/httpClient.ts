@@ -315,8 +315,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       subscribe: (runId, cb, onLink) => subscribe('events', runId, (m) => cb(m as never), onLink),
     },
     shellIO: {
-      subscribe: (shellId, cb, onLink) =>
-        subscribe('shell', shellId, (m) => cb(typeof m === 'string' ? m : String(m)), onLink),
+      subscribe: (shellId, cb, onLink) => openSocket(`shell/${encodeURIComponent(shellId)}`, cb, onLink),
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),
