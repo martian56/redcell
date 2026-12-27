@@ -1941,6 +1941,7 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
+      engagementCount: async () => { await delay(); return { total: 0 }; },
       ...createKnowledgeMock(knowledge, delay),
       index: async () => {
         await delay();

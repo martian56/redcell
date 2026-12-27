@@ -243,3 +243,138 @@ def test_a_name_with_a_dotless_i_is_found_in_capitals():
         text = f"The portal of {spelling} trusts the host header."
         assert guard.leak(text) is not None
         assert spelling not in guard.mask(text)
+
+
+FILLER = "\n" + "filler " * 60
+
+
+@pytest.mark.parametrize("known", [
+    {"secrets": ["bob:f\u0131le" + FILLER]}, {"secrets": ["f\u0131rst.last:adm\u0131n"]}, {"names": ["Adm\u0131n"]},
+    {"hosts": ["adm\u0131n"]}])
+def test_a_common_word_written_with_a_dotless_i_does_not_block_lessons(known):
+    guard = LeakGuard(**known)
+    assert guard.leak("Uploading a file through the admin page led to code execution on old PHP apps.") is None
+
+
+WEAK_DUMP = "\n".join([
+    "bob:config", "carol:abc", "dave zed", "Password: admin", "tulip opens the mail account that the whole team shares",
+]) + FILLER
+
+
+@pytest.mark.parametrize("word", ["config", "abc", "zed", "admin", "tulip"])
+def test_a_weak_password_from_a_long_dump_is_private_where_it_is_used_as_one(word):
+    guard = LeakGuard(secrets=[WEAK_DUMP])
+    for text in (f"The password was {word}. It opened the admin page of the application.",
+                 f"Logging in with {word.upper()} opened the admin page of the application.",
+                 f"The pair someone:{word} opened the admin page of the application."):
+        assert check_lesson({"text": text, "category": "technique"}, guard) == (None, "it contains captured data")
+    masked = guard.mask(json.dumps({"user": "someone", "password": word}))
+    assert masked == '{"user": "someone", "password": "[hidden]"}'
+
+
+@pytest.mark.parametrize("text", [
+    "Reading the config file showed that the admin page of the application had no login at all.",
+    "The password was in the config file, so search the web root for backups of that file first.",
+    "Password spraying against the mail login works when the whole team shares one lockout counter.",
+])
+def test_a_weak_password_from_a_long_dump_does_not_block_ordinary_uses_of_the_word(text):
+    guard = LeakGuard(secrets=[WEAK_DUMP])
+    assert guard.leak(text) is None and guard.mask(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "The affected roles were: admin and guest on the old application.",
+    "Two roles could open the panel:\nadmin and guest, both on the old application.",
+])
+def test_a_colon_in_a_sentence_does_not_make_the_next_word_a_password(text):
+    guard = LeakGuard(secrets=["bob:admin" + FILLER])
+    assert guard.leak(text) is None and guard.mask(text) == text
+
+
+@pytest.mark.parametrize("text", [
+    "Password: admin opened the panel of the old application.",
+    "The passwords: admin and others opened the panel of the old application.",
+    "The pair someone:admin opened the panel of the old application.",
+    "The pair someone:'admin' opened the panel of the old application.",
+])
+def test_a_password_label_or_a_compact_pair_still_marks_a_password(text):
+    guard = LeakGuard(secrets=["bob:admin" + FILLER])
+    assert guard.leak(text) == "captured data"
+    assert "admin" not in guard.mask(text) and guard.mask(text).endswith("opened the panel of the old application.")
+
+
+def test_a_password_after_a_spaced_colon_in_a_long_dump_is_still_collected():
+    guard = LeakGuard(secrets=["bob smith: admin" + FILLER])
+    assert guard.leak("The password was admin on the old application.") == "captured data"
+
+
+@pytest.mark.parametrize("secret, word", [
+    ("bob:adm\u0131n", "adm\u0131n"), ("bob:adm\u0131n", "admin"), ("bob:admin", "admin"), ("adm\u0131n", "adm\u0131n"),
+    ("bob adm\u0131n", "adm\u0131n"), ("bob:abc", "abc")])
+def test_a_weak_password_from_a_short_secret_is_private_where_it_is_used_as_one(secret, word):
+    guard = LeakGuard(secrets=[secret])
+    text = f"The password was {word} and it opened the management panel."
+    assert guard.mask(text) == "The password was [hidden] and it opened the management panel."
+    assert check_lesson({"text": text, "category": "technique"}, guard) == (None, "it contains captured data")
+    plain = f"The {word} page of the application had no login, and its roles were: {word} and guest."
+    assert guard.leak(plain) is None and guard.mask(plain) == plain
+
+
+@pytest.mark.parametrize("line", ['The project is called "Blue Meadow" internally', 'say "tulips" "now"'])
+def test_captured_lines_with_quotes_are_masked_inside_json(line):
+    guard = LeakGuard(captured=[line + FILLER])
+    once = json.dumps({"command": f"echo {line} > notes"})
+    twice = json.dumps({"command": once})
+    for text in (line, once, twice):
+        masked = guard.mask(text)
+        assert "[hidden]" in masked and "Meadow" not in masked and "tulips" not in masked
+    assert guard.mask(once).startswith('{"command": "echo [hidden]') and guard.mask(once).endswith(' > notes"}')
+
+
+@pytest.mark.parametrize("value", ["CORP\\svc_backup", "caf\u00e9-Zx91pw", "tok\tQ7zzLm"])
+def test_a_captured_value_is_masked_in_its_json_encoded_form(value):
+    guard = LeakGuard(secrets=[value])
+    for encoded in (json.dumps({"arg": value}), json.dumps({"arg": value}, ensure_ascii=False)):
+        masked = guard.mask(encoded)
+        assert json.dumps(value)[1:-1] not in masked
+        assert json.dumps(value, ensure_ascii=False)[1:-1] not in masked
+        assert guard.leak(encoded)
+
+
+def test_a_client_name_is_masked_in_its_json_encoded_form():
+    guard = LeakGuard(names=["Caf\u00e9 M\u00fcller"])
+    assert "m\\u00fcller" not in guard.mask(json.dumps("Report for Caf\u00e9 M\u00fcller")).lower()
+    assert guard.mask("The login form reflects input.") == "The login form reflects input."
+
+
+def test_a_common_word_stays_allowed_in_its_json_encoded_form():
+    guard = LeakGuard(names=["Adm\u0131n"], secrets=["bob:adm\u0131n"])
+    encoded = json.dumps("The adm\u0131n page reflects input.")
+    assert guard.mask(encoded) == encoded
+    assert guard.leak(encoded) is None
+    assert "adm" not in guard.mask(json.dumps("The password was adm\u0131n and it worked."))
+
+
+def test_a_password_change_is_not_read_as_a_password():
+    guard = LeakGuard(secrets=["the admin portal had been reset yesterday by ops\nbob:admin\n" + "filler " * 60])
+    lesson = "The password was reset by the administrator before testing continued."
+    assert guard.mask(lesson) == lesson
+    assert "reset" not in guard.mask("password: reset")
+
+
+@pytest.mark.parametrize(("name", "encoded"), [
+    ("pa\U0001f600ssQ7x", '"pa\\ud83d\\ude00ssQ7x"'),
+    ("\uff21cmecorp", '"\\uff21cmecorp"'),
+    ("acmecorp", '"ac\\u200bmecorp"'),
+])
+def test_an_escaped_code_point_is_decoded_the_way_plain_text_is_read(name, encoded):
+    guard = LeakGuard(secrets=[name])
+    assert guard.mask(encoded) == '"[hidden]"'
+    assert guard.leak(encoded)
+
+
+def test_a_quoted_word_after_the_password_cue_is_still_a_password():
+    guard = LeakGuard(secrets=["bob:d\u0131sabled\n" + "filler " * 60])
+    assert "sabled" not in guard.mask('The password was "d\u0131sabled" and it opened the management panel.')
+    lesson = "The password was disabled by the administrator before testing continued."
+    assert guard.mask(lesson) == lesson

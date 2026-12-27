@@ -2,9 +2,11 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useProxyById, useRemoveProxy, useTestProxy, useUpdateProxy } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
+import { errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { proxyTone } from './parts';
 import type { Proxy, ProxyTestResult } from '@redcell/api-client';
@@ -21,7 +23,8 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function ProxyDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const { data: proxy, isLoading } = useProxyById(id);
+  const query = useProxyById(id);
+  const { data: proxy, isLoading, error } = query;
   const test = useTestProxy();
   const update = useUpdateProxy();
   const remove = useRemoveProxy();
@@ -36,6 +39,7 @@ export function ProxyDetailPage() {
     password: '',
   });
 
+  if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the proxy" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!proxy) return <Empty>Proxy not found.</Empty>;
 

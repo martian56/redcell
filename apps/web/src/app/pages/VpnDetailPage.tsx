@@ -2,11 +2,12 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveVpnProfile, useServers, useTestVpnProfile, useUpdateVpnProfile, useVpnProfile } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, TextInput } from '@/components/ui/fields';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
-import { errorDetail } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { vpnTone } from './parts';
 import { ConfigField, ConfigInput, VPN_KIND_LABEL, vpnEndpoint } from './VpnPage';
@@ -26,7 +27,8 @@ const STATUS_WORD = { connected: 'connected', failed: 'failed', unchecked: 'not 
 export function VpnDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const { data: profile, isLoading } = useVpnProfile(id);
+  const query = useVpnProfile(id);
+  const { data: profile, isLoading, error } = query;
   const { data: servers } = useServers();
   const test = useTestVpnProfile();
   const update = useUpdateVpnProfile();
@@ -36,6 +38,7 @@ export function VpnDetailPage() {
   const [edit, setEdit] = useState(false);
   const [form, setForm] = useState({ name: '', username: '', password: '', config: '' });
 
+  if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the VPN profile" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!profile) return <Empty>VPN profile not found.</Empty>;
 

@@ -4,8 +4,10 @@ import type { EngagementMemory, KnowledgeEntry, Session } from '@redcell/api-cli
 import {
   useCreateKnowledge,
   useDeleteKnowledge,
-  useEngagementMemories,
+  useEngagementCount,
+  useEngagementHistory,
   useKnowledge,
+  useKnowledgeCount,
   useKnowledgeEntry,
   useMemorySearch,
   useSessions,
@@ -17,6 +19,7 @@ import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { errorDetail } from '@/lib/errors';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { runPath, sessionPath } from '../useConsoleRun';
@@ -199,6 +202,68 @@ function KnowledgeDialog({
   );
 }
 
+function EngagementDialog({ memory, sessions, onClose }: {
+  memory: EngagementMemory;
+  sessions: Session[] | undefined;
+  onClose: () => void;
+}) {
+  const session = sessions?.find((s) => s.id === memory.sessionId);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const opener = document.activeElement;
+    summaryRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, []);
+  return (
+    <Dialog open onClose={onClose} title="Engagement summary" width={680}>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2" style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+          <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{memory.category}</span>
+          <span>{timeAgo(memory.createdAt)}</span>
+          <Link className="underline hover:text-text" to={runLink(memory.sessionId, memory.runId)}>
+            {session?.name ?? 'Open run'}
+          </Link>
+          {memory.tags.length > 0 && <span>{memory.tags.join(', ')}</span>}
+        </div>
+        <div
+          ref={summaryRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Full summary"
+          style={{ maxHeight: '60vh', overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
+        >
+          {memory.summary}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ListFooter({ shown, total, more, loading, failed, onMore }: {
+  shown: number;
+  total: number | undefined;
+  more: boolean;
+  loading: boolean;
+  failed: boolean;
+  onMore: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-center gap-3" style={{ padding: '10px 14px' }}>
+      <span role="status" className="meta">
+        {total === undefined ? `Showing ${shown}` : `Showing ${shown} of ${Math.max(shown, total)}`}
+      </span>
+      {failed && <span role="alert" className="meta">Could not load more.</span>}
+      {more && (total === undefined || shown < total) && (
+        <button type="button" className="btn sm" disabled={loading} onClick={onMore}>
+          {loading ? 'Loading...' : 'Load more'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function KnowledgePage() {
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'knowledge', parse: oneOf(TAB_IDS) });
   const [submitted, setSubmitted] = useUrlState<string>('q', { default: '' });
@@ -211,8 +276,14 @@ export function KnowledgePage() {
   const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const { data: engagements, isLoading: loadingEng } = useEngagementMemories();
-  const { data: knowledge, isLoading: loadingKnow } = useKnowledge(origin === 'all' ? undefined : origin);
+  const [openMemory, setOpenMemory] = useState<EngagementMemory | null>(null);
+
+  const engagementsQuery = useEngagementHistory();
+  const { data: engagementCount } = useEngagementCount();
+  const { data: engagements, isLoading: loadingEng } = engagementsQuery;
+  const knowledgeQuery = useKnowledge(origin === 'all' ? undefined : origin);
+  const { data: knowledge, isLoading: loadingKnow } = knowledgeQuery;
+  const { data: knowledgeCount } = useKnowledgeCount(origin === 'all' ? undefined : origin);
   const { data: sessions } = useSessions();
   const createKnowledge = useCreateKnowledge();
   const updateKnowledge = useUpdateKnowledge();
@@ -387,7 +458,9 @@ export function KnowledgePage() {
       {tab === 'engagements' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
-            {loadingEng ? (
+            {loadFailed(engagementsQuery) ? (
+              <LoadError what="the engagement history" onRetry={engagementsQuery.refetch} />
+            ) : loadingEng ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : engList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
@@ -407,14 +480,16 @@ export function KnowledgePage() {
                   {engList.map((m) => (
                     <tr key={m.id} className="row">
                       <td>
-                        <span style={{ display: 'block', maxWidth: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {m.summary.split('\n')[0]}
-                        </span>
-                        {m.summary.split('\n').length > 1 && (
-                          <span style={{ fontSize: 11, color: 'var(--tx-4)' }}>
-                            +{m.summary.split('\n').length - 1} more lines
+                        <button type="button" aria-haspopup="dialog" className="block text-left" onClick={() => setOpenMemory(m)}>
+                          <span style={{ display: 'block', maxWidth: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {m.summary.split('\n')[0]}
                           </span>
-                        )}
+                          {m.summary.split('\n').length > 1 && (
+                            <span style={{ fontSize: 11, color: 'var(--tx-4)' }}>
+                              +{m.summary.split('\n').length - 1} more lines
+                            </span>
+                          )}
+                        </button>
                       </td>
                       <td>
                         <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{m.category}</span>
@@ -430,6 +505,16 @@ export function KnowledgePage() {
                   ))}
                 </tbody>
               </table>
+            )}
+            {engList.length > 0 && (
+              <ListFooter
+                shown={engList.length}
+                total={engagementCount?.total}
+                more={engagementsQuery.hasNextPage}
+                loading={engagementsQuery.isFetchingNextPage}
+                failed={engagementsQuery.isFetchNextPageError}
+                onMore={() => void engagementsQuery.fetchNextPage()}
+              />
             )}
           </div>
         </div>
@@ -460,7 +545,9 @@ export function KnowledgePage() {
       {tab === 'knowledge' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
-            {loadingKnow ? (
+            {loadFailed(knowledgeQuery) ? (
+              <LoadError what="the knowledge entries" onRetry={knowledgeQuery.refetch} />
+            ) : loadingKnow ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : knowList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
@@ -536,9 +623,21 @@ export function KnowledgePage() {
                 </tbody>
               </table>
             )}
+            {knowList.length > 0 && (
+              <ListFooter
+                shown={knowList.length}
+                total={knowledgeCount?.total}
+                more={knowledgeQuery.hasNextPage}
+                loading={knowledgeQuery.isFetchingNextPage}
+                failed={knowledgeQuery.isFetchNextPageError}
+                onMore={() => void knowledgeQuery.fetchNextPage()}
+              />
+            )}
           </div>
         </div>
       )}
+
+      {openMemory && <EngagementDialog memory={openMemory} sessions={sessions} onClose={() => setOpenMemory(null)} />}
 
       <KnowledgeDialog
         open={adding}
