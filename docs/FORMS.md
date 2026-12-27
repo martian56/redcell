@@ -44,6 +44,8 @@ It lives in `apps/web/src/components/ui/Combobox.tsx`.
 
 - `block` - make the trigger and popover full-width, for form fields.
 
+- `custom` - lets the typed text be used as a value. `items` turns the text into options, shown after the matches as Use "text", and `note` is the line under each. The model pickers use it so any model id can be entered, not only the ones in the catalog.
+
 ## SelectTrigger
 
 `SelectTrigger` (in `components/ui/fields`) renders a select-styled box with a chevron, so a combobox reads as a dropdown.
@@ -74,7 +76,7 @@ Use the **combobox** when the list is more than a handful of options or benefits
 
 A short, fixed set that never needs search can stay a simple control, but prefer the combobox for consistency.
 
-Keep a **free-text input** as a fallback when there is no list to choose from (for example a provider that lists no models).
+Keep a **free-text input** as a fallback when there is no list to choose from (for example a provider that lists no models). When there is a list but other values are fine too, pass `custom`.
 
 ## Where it is used
 

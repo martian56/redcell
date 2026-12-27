@@ -1,5 +1,6 @@
 """Redis pub/sub bus for live events. If Redis is unreachable at connect(), falls
-back to an in-process pub/sub with an identical public API (single-node dev, tests)."""
+back to an in-process pub/sub with an identical public API (single-node dev, tests).
+In live mode connect() retries first, the fallback is logged, and ping() reports it as down."""
 
 from __future__ import annotations
 
@@ -12,6 +13,9 @@ from typing import Any
 import redis.asyncio as redis
 
 from .config import settings
+from .logs import get_logger
+
+_log = get_logger("bus")
 
 
 def events_channel(run_id: str) -> str:
@@ -141,17 +145,34 @@ class Bus:
         self._url = url
         self._redis: redis.Redis | None = None
         self._memory: _MemoryBackend | None = None
+        self._fallback = False
 
     async def connect(self) -> None:
-        try:
-            client = redis.from_url(self._url, decode_responses=True)
-            await client.ping()
+        live = settings.run_mode == "live"
+        attempts = max(1, settings.redis_connect_attempts) if live else 1
+        for attempt in range(1, attempts + 1):
+            client = None
+            try:
+                client = redis.from_url(self._url, decode_responses=True)
+                await client.ping()
+            except Exception as exc:
+                if client is not None:
+                    await client.aclose()
+                if attempt < attempts:
+                    _log.warning("redis unavailable (attempt %d/%d): %s", attempt, attempts, exc)
+                    await asyncio.sleep(settings.redis_connect_delay)
+                    continue
+                if live:
+                    _log.error("redis unavailable after %d attempts (%s): using the in-memory bus, "
+                               "which is not shared with other processes", attempts, exc)
+                self._memory = _MemoryBackend()
+                self._fallback = live
+                return
             self._redis = client
-        except Exception:
-            self._memory = _MemoryBackend()
+            return
 
     async def close(self) -> None:
-        client, self._redis, self._memory = self._redis, None, None
+        client, self._redis, self._memory, self._fallback = self._redis, None, None, False
         if client is not None:
             await client.aclose()
 
@@ -159,13 +180,17 @@ class Bus:
     def transport(self) -> str:
         return "redis" if self._redis is not None else "memory"
 
+    @property
+    def is_fallback(self) -> bool:
+        return self._fallback
+
     async def ping(self) -> bool:
         if self._redis is not None:
             try:
                 return bool(await self._redis.ping())
             except Exception:
                 return False
-        return self._memory is not None
+        return self._memory is not None and not self._fallback
 
     async def publish(self, channel: str, message: str) -> None:
         if self._redis is not None:

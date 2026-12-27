@@ -105,6 +105,27 @@ describe('runs', () => {
     expect((await client.runs.stop(run.id)).status).toBe('stopped');
   });
 
+  it('names a run without a name the way the server does', async () => {
+    const session = await client.sessions.create({
+      name: 'Acme test',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+      brief: 'Retest the fixes',
+    });
+    const name = async (input: { name?: string; instruction?: string }) =>
+      (await client.runs.create(session.id, { model: 'kimi-k3', ...input })).name;
+    expect(await name({})).toBe('Retest the fixes');
+    expect(await name({})).toMatch(/^Run 2, /);
+    expect(await name({ instruction: '...' })).toMatch(/^Run 3, /);
+    expect(await name({ instruction: 'a'.repeat(100) })).toBe(`${'a'.repeat(48)}...`);
+    expect(await name({ instruction: 'Review the login and password reset code' })).toBe(
+      'Review the login and password reset...',
+    );
+    expect(await name({ instruction: `${'a'.repeat(47)}\u{1F600}` })).toBe(`${'a'.repeat(47)}\u{1F600}`);
+    expect(await name({ name: '  Nightly retest ' })).toBe('  Nightly retest ');
+  });
+
   it('lists recent runs across sessions with live runs first, then newest activity', async () => {
     const recent = await client.runs.recent();
     expect(recent.map((r) => r.id)).toEqual(['run-globex-1', 'run-acme-1', 'run-initech-1']);

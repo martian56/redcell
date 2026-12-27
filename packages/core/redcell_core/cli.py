@@ -23,13 +23,13 @@ _CORE_DIR = Path(__file__).resolve().parent.parent  # packages/core
 @app.command("seed")
 def seed_cmd(
     demo: bool = typer.Option(False, help="Also insert demo data."),
-    unseed: bool = typer.Option(False, help="Wipe all app data (Postgres + MinIO)."),
+    unseed: bool = typer.Option(False, help="Wipe all app data (Postgres + SeaweedFS)."),
     yes: bool = typer.Option(False, "--yes", "-y", help="Skip the unseed guard."),
 ) -> None:
     async def run() -> None:
         if unseed:
             await seed.unseed(force=yes)
-            typer.echo("unseeded: Postgres app data and MinIO buckets emptied")
+            typer.echo("unseeded: Postgres app data and SeaweedFS buckets emptied")
             return
         await seed.bootstrap()
         typer.echo("bootstrapped: buckets, providers, admin, default settings")
