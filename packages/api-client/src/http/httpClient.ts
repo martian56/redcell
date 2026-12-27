@@ -348,7 +348,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     memory: {
       engagements: (params) => req(`/memory/engagements${qs(params)}`),
+      engagementCount: (params) => req(`/memory/engagements/count${qs(params)}`),
       knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      knowledgeCount: (params) => req(`/memory/knowledge/count${qs(params)}`),
       knowledgeEntry: (id) => req(`/memory/knowledge/${encodeURIComponent(id)}`),
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),

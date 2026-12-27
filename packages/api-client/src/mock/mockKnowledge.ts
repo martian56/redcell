@@ -60,17 +60,23 @@ const originOf = (e: KnowledgeEntry) => (!e.source ? 'operator' : e.source === '
 export function createKnowledgeMock(
   entries: KnowledgeEntry[],
   delay: (ms?: number) => Promise<void>,
-): Pick<ApiClient['memory'], 'knowledge' | 'knowledgeEntry' | 'createKnowledge' | 'updateKnowledge' | 'deleteKnowledge'> {
+): Pick<ApiClient['memory'], 'knowledge' | 'knowledgeCount' | 'knowledgeEntry' | 'createKnowledge' | 'updateKnowledge' | 'deleteKnowledge'> {
   let created = 0;
   const find = (id: string) => {
     const found = entries.find((e) => e.id === id);
     if (!found) throw Object.assign(new Error('404 knowledge entry not found'), { status: 404 });
     return found;
   };
+  const matching = (origin: unknown) => entries.filter((e) => !origin || originOf(e) === origin);
   return {
     async knowledge(params) {
       await delay();
-      return structuredClone(entries.filter((e) => !params?.origin || originOf(e) === params.origin));
+      const from = params?.offset ?? 0;
+      return structuredClone(matching(params?.origin).slice(from, from + (params?.limit ?? 50)));
+    },
+    async knowledgeCount(params) {
+      await delay();
+      return { total: matching(params?.origin).length };
     },
     async knowledgeEntry(id) {
       await delay();

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { createMockClient, type ApiClient, type EngagementMemory, type KnowledgeEntry, type ListQuery } from '@redcell/api-client';
 import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
@@ -170,5 +170,89 @@ describe('KnowledgePage origins', () => {
     fireEvent.click(within(edited).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Ask for two accounts.')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
+  });
+});
+
+const numbered = (count: number): KnowledgeEntry[] =>
+  Array.from({ length: count }, (_, i) => ({
+    id: `ke-n${i + 1}`,
+    content: `Lesson ${i + 1}`,
+    category: 'technique',
+    tags: [],
+    sourceSessions: [],
+    confidence: 1,
+    createdAt: '2026-12-01T09:00:00Z',
+    updatedAt: '2026-12-01T09:00:00Z',
+  }));
+
+const paged = <T,>(rows: T[]) => async (params?: ListQuery) => {
+  const from = params?.offset ?? 0;
+  return rows.slice(from, from + (params?.limit ?? 50));
+};
+
+describe('KnowledgePage paging', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+  });
+
+  it('says how many entries there are and loads the rest', async () => {
+    vi.spyOn(h.client.memory, 'knowledge').mockImplementation(paged(numbered(80)));
+    vi.spyOn(h.client.memory, 'knowledgeCount').mockResolvedValue({ total: 80 });
+    renderAt('/knowledge?tab=knowledge');
+    expect(await screen.findByText('Showing 50 of 80')).toBeInTheDocument();
+    expect(screen.queryByText('Lesson 80')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Showing 80 of 80')).toBeInTheDocument();
+    expect(screen.getByText('Lesson 80')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  });
+
+  it('keeps the loaded entries and offers another try when the next page fails', async () => {
+    const pages = paged(numbered(60));
+    const list = vi.spyOn(h.client.memory, 'knowledge').mockImplementation(pages);
+    vi.spyOn(h.client.memory, 'knowledgeCount').mockResolvedValue({ total: 60 });
+    renderAt('/knowledge?tab=knowledge');
+    await screen.findByText('Showing 50 of 60');
+    list.mockRejectedValueOnce(new Error('500'));
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Could not load more.')).toBeInTheDocument();
+    expect(screen.getByText('Lesson 1')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    expect(await screen.findByText('Showing 60 of 60')).toBeInTheDocument();
+    expect(screen.queryByText('Could not load more.')).toBeNull();
+  });
+
+  it('counts only the entries of the chosen origin', async () => {
+    renderAt('/knowledge?tab=knowledge&origin=learned');
+    expect(await screen.findByText('Showing 2 of 2')).toBeInTheDocument();
+  });
+
+  it('pages the engagement history and opens a whole summary', async () => {
+    const memories: EngagementMemory[] = Array.from({ length: 51 }, (_, i) => ({
+      id: `em-${i + 1}`,
+      sessionId: 'ses-initech',
+      runId: 'run-initech-1',
+      summary: `Run ${i + 1}\nSecond line ${i + 1}\nLast line ${i + 1}`,
+      category: 'general',
+      tags: ['web'],
+      createdAt: '2026-12-01T09:00:00Z',
+    }));
+    vi.spyOn(h.client.memory, 'engagements').mockImplementation(paged(memories));
+    vi.spyOn(h.client.memory, 'engagementCount').mockResolvedValue({ total: 51 });
+    renderAt('/knowledge?tab=engagements');
+    await screen.findByText('Showing 50 of 51');
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await screen.findByText('Showing 51 of 51');
+
+    expect(screen.queryByText(/Last line 51/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Run 51/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Engagement summary' });
+    expect(dialog).toHaveTextContent('Run 51 Second line 51 Last line 51');
+    expect(await within(dialog).findByRole('link')).toHaveAttribute('href', '/sessions/ses-initech?run=run-initech-1');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

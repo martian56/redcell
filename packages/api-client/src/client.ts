@@ -37,6 +37,7 @@ import type {
   Listener,
   ListQuery,
   LootItem,
+  MemoryCount,
   MemorySearchInput,
   NgrokStatus,
   Notification,
@@ -365,7 +366,9 @@ export interface ApiClient {
   };
   memory: {
     engagements(params?: ListQuery): Promise<EngagementMemory[]>;
+    engagementCount(params?: ListQuery): Promise<MemoryCount>;
     knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    knowledgeCount(params?: ListQuery): Promise<MemoryCount>;
     knowledgeEntry(id: string): Promise<KnowledgeEntry>;
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
