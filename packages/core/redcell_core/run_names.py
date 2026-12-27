@@ -21,9 +21,6 @@ def _cut(text: str, limit: int) -> str:
 
 def default_run_name(text: str | None, number: int, on: dt.date | None = None) -> str:
     words = unicodedata.normalize("NFC", text or "").split()
-    if not words:
-        day = on or dt.datetime.now(dt.UTC).date()
-        return f"Run {number}, {day:%b} {day.day}"
     short = " ".join(words[:NAME_WORDS])
     cut = len(words) > NAME_WORDS
     if len(short) > NAME_CHARS:
@@ -31,4 +28,7 @@ def default_run_name(text: str | None, number: int, on: dt.date | None = None) -
         head = short[:NAME_CHARS]
         short = head.rsplit(" ", 1)[0] if " " in head and short[NAME_CHARS] != " " else _cut(short, NAME_CHARS)
     short = short.rstrip(" .,:;")
+    if not short:
+        day = on or dt.datetime.now(dt.UTC).date()
+        return f"Run {number}, {day:%b} {day.day}"
     return short + "..." if cut else short

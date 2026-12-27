@@ -72,13 +72,18 @@ export function settingsValues(s: Session): SessionSettingsValues {
   };
 }
 
-function defaultRunName(text: string | undefined, count: number): string {
-  const words = (text ?? '').split(/\s+/).filter(Boolean);
-  if (words.length === 0) {
+function defaultRunName(runs: Run[], session: Session | undefined, instruction?: string): string {
+  const earlier = runs.filter((r) => r.sessionId === session?.id && r.kind !== 'planning').length;
+  const text = instruction?.trim() || (earlier === 0 && session?.brief) || '';
+  const words = text.normalize('NFC').split(/\s+/).filter(Boolean);
+  const start = words.slice(0, 6).join(' ');
+  const space = start.lastIndexOf(' ', 48);
+  const short = (start.length > 48 ? start.slice(0, space > 0 ? space : 48) : start).replace(/[ .,:;]+$/, '');
+  if (!short) {
     const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-    return `Run ${count + 1}, ${day}`;
+    return `Run ${earlier + 1}, ${day}`;
   }
-  return words.slice(0, 6).join(' ') + (words.length > 6 ? '...' : '');
+  return words.length > 6 || start.length > 48 ? `${short}...` : short;
 }
 
 function draftFromText(text: string): Partial<Session> {
@@ -713,7 +718,7 @@ export function createMockClient(): ApiClient {
     const run: Run = {
       id: nid('run'),
       sessionId: session.id,
-      name: defaultRunName(session.brief, db.runs.filter((r) => r.sessionId === session.id && r.kind !== 'planning').length),
+      name: defaultRunName(db.runs, session),
       kind: 'engagement',
       status: 'running',
       phase: 'Reconnaissance',
@@ -799,6 +804,7 @@ export function createMockClient(): ApiClient {
           scope: input.scope,
           targets: input.targets,
           roe: input.roe,
+          brief: input.brief,
           status: 'active',
           createdAt: now(),
           serverId: input.serverId,
@@ -1055,12 +1061,7 @@ export function createMockClient(): ApiClient {
         const run: Run = {
           id: nid('run'),
           sessionId,
-          name:
-            input.name?.trim() ||
-            defaultRunName(
-              input.instruction,
-              db.runs.filter((r) => r.sessionId === sessionId && r.kind !== 'planning').length,
-            ),
+          name: input.name?.trim() ? input.name : defaultRunName(db.runs, session, input.instruction),
           status: 'running',
           phase: 'Reconnaissance',
           startedAt: now(),

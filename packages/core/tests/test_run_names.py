@@ -13,7 +13,7 @@ def test_the_first_words_of_the_instruction_name_the_run():
 
 
 def test_nothing_to_quote_gives_a_numbered_dated_name():
-    for blank in (None, "", "   ", "\n\t \n"):
+    for blank in (None, "", "   ", "\n\t \n", "...", " . ; "):
         assert default_run_name(blank, 2, DEC_22) == "Run 2, Dec 22"
     assert default_run_name(None, 1, dt.date(2026, 1, 5)) == "Run 1, Jan 5"
 

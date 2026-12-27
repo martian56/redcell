@@ -189,8 +189,11 @@ async def has_engagement_run(s: AsyncSession, sid: str) -> bool:
     return await engagement_count(s, sid) > 0
 
 
-async def default_name(s: AsyncSession, sid: str, purpose: str | None) -> str:
-    return default_run_name(purpose, await engagement_count(s, sid) + 1)
+async def default_name(s: AsyncSession, sid: str, instruction: str | None, brief: str | None) -> str:
+    earlier = await engagement_count(s, sid)
+    if not earlier and not (instruction or "").strip():
+        instruction = brief
+    return default_run_name(instruction, earlier + 1)
 
 
 async def merge_planner(s: AsyncSession, rid: str, patch: dict) -> None:

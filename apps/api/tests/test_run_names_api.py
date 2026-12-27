@@ -42,3 +42,19 @@ def test_default_run_names():
         assert _run(c, sid)["name"].startswith("Run 6, ")
         assert _run(c, sid, instruction="  \n ")["name"].startswith("Run 7, ")
         c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_only_the_first_run_falls_back_to_the_brief():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        assert c.post("/api/v1/auth/login",
+                      json={"username": "admin", "password": "admin"}).status_code == 200
+        body = {"name": "Brief", "client": "QA", "scope": ["*.t"], "targets": ["https://t"],
+                "brief": "Retest the fixes"}
+        sid = c.post("/api/v1/sessions", json=body).json()["id"]
+        assert _run(c, sid, instruction="  ")["name"] == "Retest the fixes"
+        assert _run(c, sid)["name"].startswith("Run 2, ")
+        other = c.post("/api/v1/sessions", json=body).json()["id"]
+        assert _run(c, other, instruction="Check the API")["name"] == "Check the API"
+        for made in (sid, other):
+            c.delete(f"/api/v1/sessions/{made}")
