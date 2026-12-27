@@ -243,3 +243,51 @@ def test_a_name_with_a_dotless_i_is_found_in_capitals():
         text = f"The portal of {spelling} trusts the host header."
         assert guard.leak(text) is not None
         assert spelling not in guard.mask(text)
+
+
+FILLER = "\n" + "filler " * 60
+
+
+@pytest.mark.parametrize("known", [
+    {"secrets": ["bob:f\u0131le" + FILLER]}, {"secrets": ["f\u0131rst.last:adm\u0131n"]}, {"names": ["Adm\u0131n"]},
+    {"hosts": ["adm\u0131n"]}])
+def test_a_common_word_written_with_a_dotless_i_does_not_block_lessons(known):
+    guard = LeakGuard(**known)
+    assert guard.leak("Uploading a file through the admin page led to code execution on old PHP apps.") is None
+
+
+WEAK_DUMP = "\n".join([
+    "bob:config", "carol:abc", "dave zed", "Password: admin", "tulip opens the mail account that the whole team shares",
+]) + FILLER
+
+
+@pytest.mark.parametrize("word", ["config", "abc", "zed", "admin", "tulip"])
+def test_a_weak_password_from_a_long_dump_is_private_where_it_is_used_as_one(word):
+    guard = LeakGuard(secrets=[WEAK_DUMP])
+    for text in (f"The password was {word}. It opened the admin page of the application.",
+                 f"Logging in with {word.upper()} opened the admin page of the application.",
+                 f"The pair someone:{word} opened the admin page of the application."):
+        assert check_lesson({"text": text, "category": "technique"}, guard) == (None, "it contains captured data")
+    masked = guard.mask(json.dumps({"user": "someone", "password": word}))
+    assert masked == '{"user": "someone", "password": "[hidden]"}'
+
+
+@pytest.mark.parametrize("text", [
+    "Reading the config file showed that the admin page of the application had no login at all.",
+    "The password was in the config file, so search the web root for backups of that file first.",
+    "Password spraying against the mail login works when the whole team shares one lockout counter.",
+])
+def test_a_weak_password_from_a_long_dump_does_not_block_ordinary_uses_of_the_word(text):
+    guard = LeakGuard(secrets=[WEAK_DUMP])
+    assert guard.leak(text) is None and guard.mask(text) == text
+
+
+@pytest.mark.parametrize("line", ['The project is called "Blue Meadow" internally', 'say "tulips" "now"'])
+def test_captured_lines_with_quotes_are_masked_inside_json(line):
+    guard = LeakGuard(captured=[line + FILLER])
+    once = json.dumps({"command": f"echo {line} > notes"})
+    twice = json.dumps({"command": once})
+    for text in (line, once, twice):
+        masked = guard.mask(text)
+        assert "[hidden]" in masked and "Meadow" not in masked and "tulips" not in masked
+    assert guard.mask(once).startswith('{"command": "echo [hidden]') and guard.mask(once).endswith(' > notes"}')

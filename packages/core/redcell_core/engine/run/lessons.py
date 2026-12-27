@@ -133,10 +133,15 @@ _JOINED_PAIR = re.compile(r"[^:=,;|][:=,;|]+[^:=,;|]")
 _NAMED_VALUE = re.compile(
     r"\b(?:password|passwd|passphrase|pass|pwd|pin|secret|user(?:name)?|login)\b(?:\s+(?:for|of)\s+(?:\S+\s+){0,4}?(\S+))?"
     r"\s*(?:\bis\b|\bwas\b|:|=|->)\s*(\S+)", re.I)
+_PASSWORD_VALUE = re.compile(
+    r"(?:(?:\b|_)(?:password|passwd|passphrase|pass|pwd|pin|secret)\b[\"'`]*\s*(?:\bis\b|\bwas\b|[:=,]|->)|"
+    r"(?<=[^\W_]):|\blog(?:ged|ging)?\s+in\s+with\b)[\s\"'`(]*([^\s\"'`\\,;:|<>(){}\[\]]+)", re.I)
+_ESCAPES = re.compile(r"\\+(\"?)")
 _QUOTED_WORD = re.compile(r"[\"'`]([^\s\"'`]+)[\"'`]")
 _PROSE_WORDS = frozenset(
     "the a an is are was were be been has have had in on at of for to and or but with from by as it this that these "
     "those they you your we can not no if when which who".split())
+_EDGES = ".,!?*#-"
 _DUMP_WORDS = frozenset(
     "username usernames userid passwords credential credentials account accounts email emails names note notes type "
     "kind status valid invalid found dumped dump recovered cracked hash hashes plaintext cleartext description comment "
@@ -166,6 +171,24 @@ def _credential_words(line: str) -> set[str]:
         parts = [line]
     found = {w.strip(".!?*#-") for part in parts for w in re.split(r"[\s:=,;|\"'`/\\<>(){}\[\]]+", part.lower())}
     return {w for w in found if len(w) > 3 and w not in _GENERIC and w not in _DUMP_WORDS}
+
+
+def _password_values(line: str) -> set[str]:
+    """The words of a line from a long credential dump that are only private where a text uses them as a password:
+    common or short words in the place of a password, and the less common words of a sentence."""
+    if line.startswith("-----"):
+        return set()
+    if account := _PASSWD_LINE.fullmatch(line):
+        found = {account.group(2)}
+    else:
+        words = line.split()
+        found = {m.group(1) for m in _PASSWORD_VALUE.finditer(line)}
+        if len(words) == 2:
+            found.add(words[1])
+        elif len(words) > 6:
+            found |= {w for w in (word.strip(_EDGES) for word in words)
+                      if len(w) > 3 and w not in _GENERIC and w not in _DUMP_WORDS}
+    return {w for w in (word.strip(_EDGES) for word in found) if len(w) > 1 and w not in _PROSE_WORDS}
 
 
 @dataclass
@@ -201,9 +224,15 @@ def _host_labels(host: str) -> list[str]:
 
 
 def _fold(text: str) -> tuple[str, list[int]]:
-    """The text for comparing without case, and for each of its characters the place it came from."""
-    folded = [("i" if c == "\u0131" else c, i) for i, char in enumerate(text) for c in char.casefold() if c != "\u0307"]
+    """The text for comparing without case or escaped quotes, and for each of its characters the place it came from."""
+    escapes = {i for m in _ESCAPES.finditer(text) if m.group(1) for i in range(m.start(), m.end() - 1)}
+    folded = [("i" if c == "\u0131" else c, i) for i, char in enumerate(text) if i not in escapes
+              for c in char.casefold() if c != "\u0307"]
     return "".join(c for c, _ in folded), [i for _, i in folded]
+
+
+def _folded(raw: Any) -> str:
+    return _fold(_plain(str(raw or "")))[0]
 
 
 def _hide(text: str, spans: Iterable[tuple[int, int]]) -> str:
@@ -221,11 +250,12 @@ class LeakGuard:
 
     def __init__(self, *, hosts: Iterable[str] = (), names: Iterable[str] = (), secrets: Iterable[str] = (),
                  captured: Iterable[str] = (), technologies: Iterable[str] = ()) -> None:
-        known = {t.lower() for tech in technologies for t in (str(tech), *str(tech).split()[:1])}
+        known = {_folded(t) for tech in technologies for t in (str(tech), *str(tech).split()[:1])}
         self._terms: set[str] = set()
         self._dumped: set[str] = set()
+        self._passwords: set[str] = set()
         for raw in hosts:
-            entry = _plain(str(raw or "")).strip().lower()
+            entry = _folded(raw).strip()
             if not entry:
                 continue
             host = scope.target_host(entry)
@@ -236,13 +266,12 @@ class LeakGuard:
                 for label in _host_labels(host):
                     self._add_name(label, known)
         for raw in names:
-            self._add_name(_plain(str(raw or "")), known)
+            self._add_name(_folded(raw), known)
         for raw in secrets:
-            self._add_secret(_plain(str(raw or "")), every_word=True)
+            self._add_secret(_folded(raw), every_word=True)
         for raw in captured:
-            self._add_secret(_plain(str(raw or "")), every_word=False)
-        self._dumped = {folded for value in self._dumped if (folded := _fold(value)[0]).strip()}
-        ordered = sorted({_fold(term)[0] for term in self._terms}, key=len, reverse=True)
+            self._add_secret(_folded(raw), every_word=False)
+        ordered = sorted(self._terms, key=len, reverse=True)
         joined = "|".join(p for p in map(_flexible, ordered) if p)
         self._pattern = re.compile(rf"{_WORD_START}(?:{joined}){_WORD_END}") if joined else None
 
@@ -260,6 +289,7 @@ class LeakGuard:
                 (self._terms if short else self._dumped).add(line)
             if every_word and not short:
                 self._dumped |= _credential_words(line)
+                self._passwords |= _password_values(line)
         for part in re.split(r"[\s:=,;|\"'/]+", value.lower()):
             if short and every_word and len(part) > 3 and part not in _GENERIC:
                 self._terms.add(part)
@@ -279,6 +309,16 @@ class LeakGuard:
             parts.append(joined)
         return re.compile("|".join(parts)) if parts else None
 
+    def _passwords_in(self, folded: str) -> list[tuple[int, int]]:
+        """Where the text uses a word of a long credential dump as a password."""
+        places = []
+        for match in _PASSWORD_VALUE.finditer(folded):
+            word = match.group(1)
+            if word.strip(_EDGES) in self._passwords:
+                start = match.start(1) + len(word) - len(word.lstrip(_EDGES))
+                places.append((start, start + len(word.strip(_EDGES))))
+        return places
+
     def leak(self, text: str) -> str | None:
         """What kind of private detail the text holds, or None when it is clean."""
         text = _plain(text)
@@ -286,6 +326,8 @@ class LeakGuard:
         if self._pattern is not None and self._pattern.search(folded):
             return "a detail of this engagement"
         if (dumped := self._dumped_in(folded)) is not None and dumped.search(folded):
+            return "captured data"
+        if self._passwords_in(folded):
             return "captured data"
         if _URL.search(text):
             return "a URL"
@@ -305,6 +347,7 @@ class LeakGuard:
             if pattern is not None:
                 spans += [(places[m.start(1)], places[m.end(1) - 1] + 1)
                           for m in re.finditer(rf"(?=({pattern.pattern}))", folded)]
+        spans += [(places[start], places[end - 1] + 1) for start, end in self._passwords_in(folded)]
         return _hide(text, spans)
 
 
