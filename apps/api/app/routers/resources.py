@@ -286,7 +286,11 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
             pass
         await files_repo.delete(s, file.id)
     for report in await reports_repo.list_for_session(s, sid):
-        if not kept & {report.file_id, *(report.artifacts or {}).values()}:
+        artifacts = {fmt: fid for fmt, fid in (report.artifacts or {}).items() if fid in kept}
+        file_id = report.file_id if report.file_id in kept else None
+        if artifacts or file_id:
+            await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
+        else:
             await reports_repo.delete(s, report.id)
     if kept:
         await s.commit()

@@ -143,6 +143,40 @@ async def test_a_storage_failure_keeps_the_session_with_only_files_that_still_ex
     assert (await c.get(f"/api/v1/files/{second}")).status_code == 404
 
 
+async def test_a_kept_report_lists_only_the_artifacts_that_still_exist(monkeypatch):
+    c = await _client()
+    sid = await _session(c, "half deleted report")
+    report_id, json_file = await _report(sid, b"{}")
+    stuck = await _key(json_file)
+    pdf_key = f"{sid}/report/out.pdf"
+    await storage.put(settings.bucket_reports, pdf_key, b"%PDF", "application/pdf")
+    async with session_scope() as s:
+        pdf = await files_repo.create(s, {
+            "session_id": sid, "bucket": settings.bucket_reports, "object_key": pdf_key, "filename": "out.pdf",
+            "kind": "report", "content_type": "application/pdf", "size": 4, "visibility": "private",
+            "source": "report-generator",
+        })
+        await reports_repo.update(s, report_id, {"file_id": pdf.id, "artifacts": {"pdf": pdf.id, "json": json_file}})
+    real = storage.delete
+
+    async def flaky(bucket: str, key: str) -> None:
+        if (bucket, key) == stuck:
+            raise ClientError({"Error": {"Code": "InternalError", "Message": "down"}}, "DeleteObject")
+        await real(bucket, key)
+
+    monkeypatch.setattr(storage, "delete", flaky)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 502
+
+    async with session_scope() as s:
+        report = await reports_repo.get(s, report_id)
+        assert report.artifacts == {"json": json_file}
+        assert report.file_id is None
+
+    monkeypatch.setattr(storage, "delete", real)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+    assert (await c.get(f"/api/v1/reports/{report_id}")).status_code == 404
+
+
 async def test_deleting_an_unknown_session_is_a_404():
     c = await _client()
     assert (await c.delete("/api/v1/sessions/ses_missing")).status_code == 404
