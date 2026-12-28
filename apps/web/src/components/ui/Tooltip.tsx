@@ -126,6 +126,12 @@ export function TooltipLayer() {
         if (currentRef.current) hide();
       }
     };
+    const onOut = (e: MouseEvent) => {
+      if (!pressedEl) return;
+      if (!(e.target instanceof Node) || !pressedEl.contains(e.target)) return;
+      if (e.relatedTarget instanceof Node && pressedEl.contains(e.relatedTarget)) return;
+      pressedEl = null;
+    };
     const onFocusIn = (e: FocusEvent) => {
       const now = Date.now();
       if (now - lastPointerDownAt < POINTER_FOCUS_IGNORE_MS || now - lastTouchAt < TOUCH_MOUSE_IGNORE_MS) {
@@ -158,6 +164,7 @@ export function TooltipLayer() {
     document.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
     document.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
     document.addEventListener('mouseover', onOver, true);
+    document.addEventListener('mouseout', onOut, true);
     document.addEventListener('focusin', onFocusIn, true);
     document.addEventListener('focusout', hide, true);
     window.addEventListener('scroll', hide, true);
@@ -172,6 +179,7 @@ export function TooltipLayer() {
       document.removeEventListener('touchend', onTouchEnd, true);
       document.removeEventListener('touchcancel', onTouchEnd, true);
       document.removeEventListener('mouseover', onOver, true);
+      document.removeEventListener('mouseout', onOut, true);
       document.removeEventListener('focusin', onFocusIn, true);
       document.removeEventListener('focusout', hide, true);
       window.removeEventListener('scroll', hide, true);

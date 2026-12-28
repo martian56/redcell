@@ -225,6 +225,44 @@ describe('TooltipLayer triggers', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle theme');
   });
 
+  it('re-enables hover after pressing a button when the pointer leaves the window', () => {
+    vi.useFakeTimers();
+    render(
+      <div>
+        <button type="button" data-tip="Toggle theme">
+          <span>Icon</span>
+        </button>
+        <TooltipLayer />
+      </div>,
+    );
+
+    const button = screen.getByRole('button', { name: 'Icon' });
+    const icon = screen.getByText('Icon');
+
+    fireEvent.mouseOver(button);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle theme');
+
+    dispatchPointer(button, 'pointerdown', 'mouse');
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+    fireEvent.mouseOut(button, { relatedTarget: icon });
+    fireEvent.mouseOver(icon);
+    act(() => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(screen.queryByRole('tooltip')).not.toBeInTheDocument();
+
+    fireEvent.mouseOut(icon, { relatedTarget: null });
+    fireEvent.mouseOver(button);
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Toggle theme');
+  });
+
   it('does not open from a touch tap or the synthetic mouseover that follows', () => {
     vi.useFakeTimers();
     render(
