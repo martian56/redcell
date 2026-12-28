@@ -138,7 +138,9 @@ export interface Run {
   status: RunStatus;
   phase: string;
   startedAt: ISODate;
+  /** Active time booked so far. While the run is active, add the time since activeSince. */
   elapsedSec: number;
+  activeSince?: ISODate | null;
   tokens: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -782,6 +784,13 @@ export interface VpnSummary {
   warnings: string[];
 }
 
+export interface VpnConnectedSession {
+  id: ID;
+  name: string;
+  tunnelIp?: string;
+  routes: string[];
+}
+
 export interface VpnProfile {
   id: ID;
   name: string;
@@ -795,6 +804,7 @@ export interface VpnProfile {
   tunnelIp?: string;
   routes: string[];
   sessions: number;
+  connectedSessions: VpnConnectedSession[];
   createdAt: ISODate;
 }
 
@@ -866,6 +876,7 @@ export interface ReleaseNote {
   body: string;
   url: string;
   kaliVersion?: string | null;
+  mobileVersion?: string | null;
 }
 
 export interface ReleasesInfo {
@@ -924,7 +935,7 @@ export interface UpdateStatus {
   update?: UpdateRecord | null;
 }
 
-export interface KaliInfo {
+export interface ImageInfo {
   image: string;
   inUse?: string | null;
   expected?: string | null;

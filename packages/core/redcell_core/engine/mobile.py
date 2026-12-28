@@ -66,14 +66,21 @@ def frida_ps() -> str:
     return f"frida-ps -H 127.0.0.1:{FRIDA_PORT}"
 
 
+FRIDA_START_GRACE = 20
+
+
 def frida_run_script(package: str, script_path: str, timeout: int = 30) -> str:
-    return (f"timeout {timeout} frida -H 127.0.0.1:{FRIDA_PORT} -f {_q(package)} "
-            f"-l {_q(script_path)} --no-pause -q; true")
+    return (f"timeout {timeout + FRIDA_START_GRACE} frida -H 127.0.0.1:{FRIDA_PORT} -f {_q(package)} "
+            f"-l {_q(script_path)} -q -t {timeout} --exit-on-error")
 
 
 def objection_startup(package: str, startup: str, timeout: int = 40) -> str:
-    return (f"timeout {timeout} objection -N -h 127.0.0.1 -p {FRIDA_PORT} -g {_q(package)} "
-            f"explore --startup-command {_q(startup)}; true")
+    return (f"timeout {timeout} objection -N -h 127.0.0.1 -P {FRIDA_PORT} -n {_q(package)} "
+            f"start --startup-command {_q(startup)}")
+
+
+def objection_exit_ok(exit_code: int) -> bool:
+    return exit_code in (0, 124)
 
 
 def install(remote_apk: str) -> str:

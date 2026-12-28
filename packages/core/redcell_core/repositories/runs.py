@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime as dt
+
 from sqlalchemy import case, cast, func, select, update
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,59 +54,82 @@ async def get(s: AsyncSession, rid: str) -> Run | None:
     return await s.get(Run, rid)
 
 
+async def _locked(s: AsyncSession, rid: str) -> Run | None:
+    stmt = select(Run).where(Run.id == rid).with_for_update().execution_options(populate_existing=True)
+    return await s.scalar(stmt)
+
+
+def _move_to(row: Run, status: str) -> None:
+    """Change the status and keep the active time: only time spent running counts."""
+    now = dt.datetime.now(dt.UTC)
+    if status == "running":
+        row.active_since = row.active_since or now.isoformat()
+    elif row.active_since:
+        active = int((now - dt.datetime.fromisoformat(row.active_since)).total_seconds())
+        row.elapsed_sec = (row.elapsed_sec or 0) + max(0, active)
+        row.active_since = None
+    row.status = status
+
+
 async def create(s: AsyncSession, data: dict) -> Run:
     row = Run(id=data.get("id") or ids.new_id("run"),
               started_at=data.get("started_at") or ids.now_iso(),
               **{k: v for k, v in data.items() if k not in ("id", "started_at")})
+    if row.status == "running":
+        _move_to(row, "running")
     s.add(row)
     await s.flush()
     return row
 
 
 async def start_if_not_running(s: AsyncSession, rid: str) -> bool:
-    result = await s.execute(
-        update(Run).where(Run.id == rid, Run.status != "running").values(status="running"))
+    row = await _locked(s, rid)
+    if row is None or row.status == "running":
+        return False
+    _move_to(row, "running")
     await s.flush()
-    return (result.rowcount or 0) > 0
+    return True
 
 
 async def change_status(s: AsyncSession, rid: str, status: str, *, allowed: tuple[str, ...]) -> bool:
-    result = await s.execute(
-        update(Run).where(Run.id == rid, Run.status.in_(allowed)).values(status=status))
+    row = await _locked(s, rid)
+    if row is None or row.status not in allowed:
+        return False
+    _move_to(row, status)
     await s.flush()
-    return (result.rowcount or 0) > 0
+    return True
 
 
 async def claim(s: AsyncSession, rid: str) -> bool:
-    row = await s.scalar(select(Run).where(Run.id == rid).with_for_update())
+    row = await _locked(s, rid)
     if row is None or row.kind == PLANNING or row.status not in ("queued", "running"):
         return False
-    row.status = "running"
+    _move_to(row, "running")
     await s.flush()
     return True
 
 
 async def set_status(s: AsyncSession, rid: str, status: str) -> Run | None:
-    row = await s.get(Run, rid)
+    row = await _locked(s, rid)
     if row:
-        row.status = status
+        _move_to(row, status)
         await s.flush()
     return row
 
 
 async def set_failed(s: AsyncSession, rid: str, reason: str | None) -> Run | None:
-    row = await s.get(Run, rid)
+    row = await _locked(s, rid)
     if row:
-        row.status = "failed"
+        _move_to(row, "failed")
         row.failure_reason = (reason or "").strip()[:FAILURE_REASON_LIMIT] or None
         await s.flush()
     return row
 
 
 async def set_cut_short(s: AsyncSession, rid: str, reason: str) -> Run | None:
-    row = await s.get(Run, rid)
+    row = await _locked(s, rid)
     if row:
-        row.status = "stopped"
+        _move_to(row, "stopped")
         row.failure_reason = reason[:FAILURE_REASON_LIMIT]
         await s.flush()
     return row

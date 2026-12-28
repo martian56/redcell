@@ -1015,6 +1015,8 @@
 .badge {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   gap: 5px;
   height: 20px;
   padding: 0 8px;

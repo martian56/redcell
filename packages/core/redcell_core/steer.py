@@ -12,6 +12,8 @@ import secrets
 import redis.asyncio as redis
 
 from .config import settings
+from .logs import get_logger
+from .signing import nonce_if_valid, signed
 
 _r = redis.from_url(settings.redis_url, decode_responses=True)
 
@@ -31,9 +33,9 @@ async def push_steer(run_id: str, text: str, *,
                      message_id: str | None = None) -> bool:
     """Queue an operator directive; False when Redis did not keep it."""
     try:
-        payload = json.dumps({"text": text, "attachments": attachments or [],
-                              "priority": priority, "playbooks": playbooks or [],
-                              "message_id": message_id})
+        payload = json.dumps(signed(_steer_key(run_id), {
+            "text": text, "attachments": attachments or [], "priority": priority,
+            "playbooks": playbooks or [], "message_id": message_id}))
         await _r.rpush(_steer_key(run_id), payload)
         return True
     except Exception:
@@ -41,6 +43,7 @@ async def push_steer(run_id: str, text: str, *,
 
 
 async def drain_steer(run_id: str) -> list[dict]:
+    """The queued operator directives. One without a valid signature is dropped."""
     out: list[dict] = []
     try:
         while True:
@@ -49,12 +52,13 @@ async def drain_steer(run_id: str) -> list[dict]:
                 break
             try:
                 parsed = json.loads(v)
-                if isinstance(parsed, dict):
-                    out.append(parsed)
-                else:
-                    out.append({"text": str(v), "attachments": [], "priority": False})
             except (json.JSONDecodeError, TypeError):
-                out.append({"text": str(v), "attachments": [], "priority": False})
+                parsed = None
+            if nonce_if_valid(_steer_key(run_id), parsed):
+                out.append(parsed)
+            else:
+                get_logger("steer").warning("dropped an operator directive without a valid signature in run %s",
+                                            run_id)
     except Exception:
         pass
     return out

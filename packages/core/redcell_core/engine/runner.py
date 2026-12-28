@@ -7,7 +7,6 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-import time
 from typing import Any, TypedDict
 
 from .. import steer
@@ -89,6 +88,7 @@ from .run.support import summarize_progress as summarize_progress
 from .run.toolset import ToolsetMixin
 from .run.vpn import VpnMixin
 from .run.workspace import WorkspaceMixin
+from .source_folder import SourceFolderError, mountable_folder
 from .tools import ORCHESTRATOR_TOOLS
 from .vpn import VpnError, VpnSpec
 
@@ -163,6 +163,7 @@ class LiveRunner(
         self.kind = DEFAULT_KIND
         self._kindspec = get_kind(self.kind)
         self.source: str | None = None
+        self._source_refused: SourceFolderError | None = None
         self.brief: str | None = None
         self.instruction: str | None = None
         self.assessment_files: list[str] = []
@@ -262,7 +263,6 @@ class LiveRunner(
             get_logger("engine.runner").exception("could not close agents for run %s", self.run_id)
 
     async def _run(self) -> str:
-        started = time.monotonic()
         outcome = "failed"
         await self._load()
         await self._announce_engagement()
@@ -272,6 +272,8 @@ class LiveRunner(
             await self._seed_targets()
         adopted = await self._adopt_kept_vpn()
         try:
+            if self._source_refused is not None:
+                raise self._source_refused
             await self._decide_objective()
             try:
                 if not adopted:
@@ -343,7 +345,6 @@ class LiveRunner(
                     link=f"sessions/{self.session_id}",
                 )
         finally:
-            await self._book_elapsed(started)
             clear_run_mode(self.run_id)
             for t in self._listener_tasks:
                 t.cancel()
@@ -419,16 +420,6 @@ class LiveRunner(
                 self._limit_note(), self._plan_state(), can_continue=not self._budget_exhausted))
         except Exception:
             get_logger("engine.runner").warning("could not post the budget stop to chat for run %s", self.run_id)
-
-    async def _book_elapsed(self, started: float) -> None:
-        elapsed = int(time.monotonic() - started)
-        if elapsed <= 0:
-            return
-        try:
-            async with session_scope() as s:
-                await runs_repo.set_meters(s, self.run_id, 0, 0.0, elapsed)
-        except Exception:
-            pass
 
     async def _load(self) -> None:
         server = server_secret = proxy_url = None
@@ -521,7 +512,10 @@ class LiveRunner(
             self.orch_id = await self._ensure_orchestrator(s)
         # A code scan against a local folder mounts it read-only at /src.
         if self._kindspec.mounts_source and self.source and not _is_source_url(self.source):
-            mounts = [f"{self.source}:/src:ro"]
+            try:
+                mounts = [f"{mountable_folder(self.source)}:/src:ro"]
+            except SourceFolderError as exc:
+                self._source_refused = exc
         if self.llm is None:
             self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs], raise_overflow=True)
         if self.backend is None:
