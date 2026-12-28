@@ -23,6 +23,7 @@ COPY --from=embedding-model /opt/redcell/embed /opt/redcell/embed
 COPY packages/core ./packages/core
 COPY apps/api ./apps/api
 COPY docker/kali/VERSION ./docker/kali/VERSION
+COPY docker/mobile/VERSION ./docker/mobile/VERSION
 RUN uv sync --frozen --group live
 
 ENV PATH="/app/.venv/bin:$PATH" \

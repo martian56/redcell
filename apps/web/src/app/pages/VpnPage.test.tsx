@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -36,6 +36,23 @@ function renderAt(path: string) {
   );
 }
 
+describe('age of the last VPN test', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.client = createMockClient();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(['/vpn', '/vpn/vpn-1'])('keeps counting while %s stays open', async (path) => {
+    renderAt(path);
+    expect(await screen.findByText('Last test passed, 30m ago')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(screen.getByText('Last test passed, 32m ago')).toBeInTheDocument();
+  });
+});
+
 const rowFor = (name: string) => screen.getByText(name, { selector: '.nn' }).closest('tr') as HTMLElement;
 
 describe('VpnPage', () => {
@@ -50,11 +67,35 @@ describe('VpnPage', () => {
     const htb = rowFor('HackTheBox EU');
     expect(within(htb).getByText('edge-eu-free-1.hackthebox.eu:1337')).toBeInTheDocument();
     expect(within(htb).getByText('OpenVPN')).toBeInTheDocument();
-    expect(within(htb).getByText('Connected')).toBeInTheDocument();
-    expect(within(htb).getByText('10.10.14.7')).toBeInTheDocument();
+    expect(within(htb).getByText('Last test passed, 30m ago')).toBeInTheDocument();
+    expect(within(htb).queryByText('Connected')).toBeNull();
+    expect(within(htb).queryByText('10.10.14.7')).toBeNull();
     const wg = rowFor('Lab WireGuard');
     expect(within(wg).getByText('WireGuard')).toBeInTheDocument();
     expect(within(wg).getByText('Not tested')).toBeInTheDocument();
+  });
+
+  it('shows Connected with the session name only while a session holds the tunnel', async () => {
+    const session = await h.client.sessions.create({
+      name: 'Lab box',
+      client: 'Lab',
+      scope: [],
+      targets: ['10.129.0.5'],
+      vpnProfileId: 'vpn-1',
+    });
+    await h.client.vpn.reconnect(session.id);
+    const { unmount } = renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    expect(within(rowFor('HackTheBox EU')).getByText('Connected')).toBeInTheDocument();
+    expect(within(rowFor('HackTheBox EU')).getByText('Lab box')).toBeInTheDocument();
+    expect(within(rowFor('HackTheBox EU')).getByText('10.10.14.7')).toBeInTheDocument();
+    unmount();
+
+    await h.client.vpn.disconnect(session.id);
+    renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    expect(within(rowFor('HackTheBox EU')).getByText('Last test passed, 30m ago')).toBeInTheDocument();
+    expect(within(rowFor('HackTheBox EU')).queryByText('Lab box')).toBeNull();
   });
 
   it('adds a WireGuard profile from pasted text and switches the type on its own', async () => {
@@ -104,7 +145,7 @@ describe('VpnPage', () => {
     await screen.findByText('Lab WireGuard', { selector: '.nn' });
     fireEvent.click(within(rowFor('Lab WireGuard')).getByRole('button', { name: 'Test' }));
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Connected (tunnel address 10.66.0.2)', 'success'));
-    await waitFor(() => expect(within(rowFor('Lab WireGuard')).getByText('Connected')).toBeInTheDocument());
+    await waitFor(() => expect(within(rowFor('Lab WireGuard')).getByText(/^Last test passed, /)).toBeInTheDocument());
   });
 });
 
@@ -123,6 +164,51 @@ describe('VpnDetailPage', () => {
     expect(await screen.findByText(/tunnel address 10\.10\.14\.7/)).toBeInTheDocument();
   });
 
+  it('tells a saved test result from a live tunnel', async () => {
+    const { unmount } = renderAt('/vpn/vpn-1');
+    expect(await screen.findByText('Last test passed, 30m ago')).toBeInTheDocument();
+    unmount();
+
+    const session = await h.client.sessions.create({
+      name: 'Lab box',
+      client: 'Lab',
+      scope: [],
+      targets: ['10.129.0.5'],
+      vpnProfileId: 'vpn-1',
+    });
+    await h.client.vpn.reconnect(session.id);
+    renderAt('/vpn/vpn-1');
+    expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
+  });
+
+  it('keeps showing the live tunnel address and routes when the saved ones are cleared', async () => {
+    const session = await h.client.sessions.create({
+      name: 'Lab box',
+      client: 'Lab',
+      scope: [],
+      targets: ['10.129.0.5'],
+      vpnProfileId: 'vpn-1',
+    });
+    await h.client.vpn.reconnect(session.id);
+    const saved = await h.client.vpn.update('vpn-1', { password: 'changed' });
+    expect(saved.tunnelIp).toBeUndefined();
+    expect(saved.routes).toEqual([]);
+    renderAt('/vpn/vpn-1');
+    expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
+    expect(screen.getByText('10.10.14.7')).toBeInTheDocument();
+    expect(screen.getByText('10.10.10.0/23, 10.129.0.0/16')).toBeInTheDocument();
+  });
+
+  it('shows the saved routes, not those of an older test, once the profile is refreshed', async () => {
+    renderAt('/vpn/vpn-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText(/tunnel address 10\.10\.14\.7/)).toBeInTheDocument();
+    expect(screen.getByText('10.10.10.0/23, 10.129.0.0/16')).toBeInTheDocument();
+    await h.client.vpn.update('vpn-1', { password: 'changed' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(screen.queryByText('10.10.10.0/23, 10.129.0.0/16')).toBeNull());
+  });
+
   it('lists what was removed from the uploaded file', async () => {
     renderAt('/vpn/vpn-2');
     expect(await screen.findByText("Removed 'PostUp': commands never run.")).toBeInTheDocument();
@@ -133,6 +219,7 @@ describe('VpnDetailPage', () => {
     renderAt('/vpn/vpn-2');
     await screen.findByText('Connection');
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() =>
       expect(h.toast).toHaveBeenCalledWith('1 session uses this VPN profile. Pick another VPN for them first.', 'error'),
     );

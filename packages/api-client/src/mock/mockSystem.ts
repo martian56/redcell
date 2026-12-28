@@ -14,7 +14,7 @@ const DOWN_TO = 8000;
 
 const day = (n: number) => new Date(Date.UTC(2026, 11, 20 - n, 12)).toISOString();
 
-const IMAGES = (v: string, kali: string) => `Container images on GHCR (only versions not already published were pushed this release):
+const IMAGES = (v: string, kali: string, mobile: string) => `Container images on GHCR (only versions not already published were pushed this release):
 
 | App | Image | Version |
 | --- | --- | --- |
@@ -22,18 +22,21 @@ const IMAGES = (v: string, kali: string) => `Container images on GHCR (only vers
 | Worker | \`ghcr.io/martian56/redcell-worker\` | ${v} |
 | Web | \`ghcr.io/martian56/redcell-web\` | ${v} |
 | Kali | \`ghcr.io/martian56/redcell-kali\` | ${kali} |
+| Mobile | \`ghcr.io/martian56/redcell-mobile\` | ${mobile} |
 `;
 
 function note(version: string, ago: number, kali: string, changes: string[]): ReleaseNote {
   const tag = `v${version}`;
+  const mobile = kali === '1.4.0' ? '1.2.0' : '1.1.0';
   return {
     tag,
     version,
     name: tag,
     publishedAt: day(ago),
     kaliVersion: kali,
+    mobileVersion: mobile,
     url: `https://github.com/martian56/redcell/releases/tag/${tag}`,
-    body: `${IMAGES(version, kali)}\n## What's Changed\n${changes.map((c) => `* ${c}`).join('\n')}\n\n**Full Changelog**: https://github.com/martian56/redcell/compare/v0.3.1...${tag}`,
+    body: `${IMAGES(version, kali, mobile)}\n## What's Changed\n${changes.map((c) => `* ${c}`).join('\n')}\n\n**Full Changelog**: https://github.com/martian56/redcell/compare/v0.3.1...${tag}`,
   };
 }
 
@@ -242,6 +245,18 @@ export function createMockSystem(): ApiClient['system'] {
         latestReleaseExpects: latest.kaliVersion ?? null,
         differs: installed === latest.version,
         pullCommand: 'docker pull ghcr.io/martian56/redcell-kali:latest',
+        detail: '',
+      };
+    },
+    async mobile() {
+      await delay();
+      return {
+        image: 'ghcr.io/martian56/redcell-mobile:latest',
+        inUse: '1.1.0',
+        expected: installed === latest.version ? '1.2.0' : '1.1.0',
+        latestReleaseExpects: latest.mobileVersion ?? null,
+        differs: installed === latest.version,
+        pullCommand: 'docker pull ghcr.io/martian56/redcell-mobile:latest',
         detail: '',
       };
     },

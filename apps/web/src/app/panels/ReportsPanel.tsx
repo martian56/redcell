@@ -5,6 +5,7 @@ import { useFindings, useReports, useCreateReport, useDeleteReport, useSession }
 import { fileDownloadUrl } from '@/lib/api';
 import { Button, Empty, StatusDot } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { toast } from '@/components/ui/toast';
 import type { Report, ReportFormat } from '@redcell/api-client';
 
@@ -32,6 +33,7 @@ export function ReportsPanel() {
   const { data: reports } = useReports(sid);
   const create = useCreateReport(sid);
   const del = useDeleteReport(sid);
+  const [confirm, confirmDialog] = useConfirm();
 
   const [title, setTitle] = useState('');
   const [formats, setFormats] = useState<ReportFormat[]>(ALL_FORMATS);
@@ -59,6 +61,7 @@ export function ReportsPanel() {
 
   return (
     <div className="h-full overflow-auto p-4">
+      {confirmDialog}
       <div className="rounded-[var(--radius)] border border-border bg-panel2 p-5">
         <h3 className="text-sm font-bold">Generate session report</h3>
         <p className="mt-1.5 max-w-[62ch] text-xs text-muted">
@@ -120,7 +123,14 @@ export function ReportsPanel() {
                     </div>
                   </div>
                   <button type="button"
-                    onClick={() => del.mutate(r.id)}
+                    onClick={() =>
+                      confirm({
+                        title: 'Delete report',
+                        body: `Delete "${r.title}"? This cannot be undone.`,
+                        action: 'Delete',
+                        run: () => del.mutate(r.id),
+                      })
+                    }
                     data-tip="Delete report"
                     className="flex-none p-1 text-faint hover:text-crit"
                   >

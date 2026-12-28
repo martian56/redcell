@@ -7,8 +7,10 @@ from __future__ import annotations
 import asyncio
 import json
 import secrets
-import time
 from typing import Any, TypedDict
+
+from cryptography.fernet import InvalidToken
+from sqlalchemy.exc import SQLAlchemyError
 
 from .. import steer
 from ..bus import Bus, shell_channel
@@ -73,6 +75,7 @@ from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
+from .run.handoff import HandoffMixin
 from .run.learning import LearningMixin
 from .run.objective import ObjectiveMixin, ObjectiveState
 from .run.operator_media import OperatorMediaMixin
@@ -80,7 +83,14 @@ from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, cut_short_message, cut_short_note, plan_context
 from .run.recording import RecordingMixin
-from .run.support import bad_call_result, not_run_result, parse_tool_args
+from .run.support import (
+    SourceError,
+    bad_call_result,
+    normalize_source,
+    not_run_result,
+    parse_tool_args,
+    source_problem,
+)
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
@@ -89,8 +99,10 @@ from .run.support import summarize_progress as summarize_progress
 from .run.toolset import ToolsetMixin
 from .run.vpn import VpnMixin
 from .run.workspace import WorkspaceMixin
+from .source_folder import SourceFolderError, mountable_folder
 from .tools import ORCHESTRATOR_TOOLS
 from .vpn import VpnError, VpnSpec
+from .vpn_keeper import get_vpn_keeper
 
 MAX_ORCH_STEPS = 100
 
@@ -122,9 +134,13 @@ class _State(TypedDict, total=False):
     done: bool
     pending: dict[str, Any] | None
     operator_playbooks: list[str]
+    used_messages: list[str]
+    used_reports: list[str]
+    settings: str
 
 
 class LiveRunner(
+    HandoffMixin,
     ReverseShellMixin,
     ToolsetMixin,
     DecisionMixin,
@@ -162,6 +178,7 @@ class LiveRunner(
         self.kind = DEFAULT_KIND
         self._kindspec = get_kind(self.kind)
         self.source: str | None = None
+        self._source_refused: SourceFolderError | None = None
         self.brief: str | None = None
         self.instruction: str | None = None
         self.assessment_files: list[str] = []
@@ -209,10 +226,12 @@ class LiveRunner(
         self._objective_met = False
         self._end_reason: str | None = None
         self._limit_hit = False
+        self._set_up = False
         self._target_ready = False
         self._target_cleaned = False
         self._learn_due = False
         self._embed_failures = 0
+        self._settings_changed = False
 
     def _untrusted_directive(self) -> str:
         return (
@@ -260,16 +279,20 @@ class LiveRunner(
             get_logger("engine.runner").exception("could not close agents for run %s", self.run_id)
 
     async def _run(self) -> str:
-        started = time.monotonic()
         outcome = "failed"
-        await self._load()
-        await self._announce_engagement()
-        if self._browser is not None:
-            self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
-        if self._kindspec.seeds_hosts:
-            await self._seed_targets()
-        adopted = await self._adopt_kept_vpn()
         try:
+            await self._load()
+            await self._announce_engagement()
+            if self._browser is not None:
+                self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
+            if self._kindspec.seeds_hosts:
+                await self._seed_targets()
+            adopted = await self._adopt_kept_vpn()
+            self._set_up = True
+            if self._kindspec.mounts_source and (problem := source_problem(self.source)):
+                raise SourceError(problem)
+            if self._source_refused is not None:
+                raise self._source_refused
             await self._decide_objective()
             try:
                 if not adopted:
@@ -298,7 +321,8 @@ class LiveRunner(
             await self._close_objective()
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
-                completing = not self._stop_requested and run is not None and run.status != "stopped"
+                completing = not self._stop_requested and run is not None and (
+                    run.status not in ("stopped", "failed"))
             cut_short = completing and self._limit_hit
             outcome = "done" if completing and not cut_short else "idle"
             if completing:
@@ -330,18 +354,18 @@ class LiveRunner(
             note = await self._report_failure(exc)
             await self._cleanup_target()
             async with session_scope() as s:
-                await runs_repo.set_failed(s, self.run_id, note)
-                session = await sessions_repo.get(s, self.session_id)
+                run = await runs_repo.set_failed(s, self.run_id, note)
+                session_id = self.session_id or (run.session_id if run else "")
+                session = await sessions_repo.get(s, session_id)
                 label = session.name if session else "A run"
                 await notifications_repo.notify(
                     s,
                     kind="run_failed",
                     title="Run failed",
                     body=f"{label} run failed: {note[:160]}",
-                    link=f"sessions/{self.session_id}",
+                    link=f"sessions/{session_id}",
                 )
         finally:
-            await self._book_elapsed(started)
             clear_run_mode(self.run_id)
             for t in self._listener_tasks:
                 t.cancel()
@@ -367,7 +391,8 @@ class LiveRunner(
                     await self._browser.stop()
                 except Exception:
                     pass
-            if self.backend is not None and not handed_over:
+            kept = self.session_id in get_vpn_keeper().kept_session_ids()
+            if self.backend is not None and not handed_over and not kept:
                 await self.backend.close()
         return outcome
 
@@ -377,7 +402,9 @@ class LiveRunner(
         return [k for k in keys if isinstance(k, str) and k]
 
     async def _report_failure(self, exc: Exception) -> str:
-        """Log why the run failed and, for a model provider error, tell the operator in the chat."""
+        """Log why the run failed and, for a setup, VPN or model provider error, tell the operator in the chat."""
+        if not self._set_up:
+            return await self._report_setup_failure(exc)
         if isinstance(exc, VpnError):
             await self._event("vpn", "steer", f"VPN failed: {exc}")
             try:
@@ -388,6 +415,14 @@ class LiveRunner(
                 get_logger("engine.runner").warning("could not post the VPN failure to chat for run %s",
                                                     self.run_id)
             return f"VPN did not connect: {exc}"
+        if isinstance(exc, (SourceError, SourceFolderError)):
+            await self._event("orchestrator", "steer", f"source not available: {exc}")
+            try:
+                await self._message_operator(f"The run stopped before the review began. {exc}")
+            except Exception:
+                get_logger("engine.runner").warning("could not post the source failure to chat for run %s",
+                                                    self.run_id)
+            return f"Source not available: {exc}"
         info = describe_provider_error(exc, secrets=self._llm_secrets())
         if not info.from_provider:
             await self._event("orchestrator", "steer", f"engine error: {exc}")
@@ -400,6 +435,27 @@ class LiveRunner(
             get_logger("engine.runner").warning("could not post the failure to chat for run %s: %s",
                                                 self.run_id, detail[:300])
         return info.summary()
+
+    async def _report_setup_failure(self, exc: Exception) -> str:
+        if isinstance(exc, InvalidToken):
+            reason = ("a stored key or password could not be decrypted. Check that REDCELL_SECRET_KEY has not "
+                      "changed, or save the provider key, server and VPN credentials again")
+        elif isinstance(exc, SQLAlchemyError):
+            reason = f"the database returned an error ({type(exc).__name__}). See the worker log for details"
+        else:
+            reason = redact(str(exc), self._llm_secrets()).strip().rstrip(".") or type(exc).__name__
+        log = get_logger("engine.runner")
+        log.error("run %s failed while it was loading: %s", self.run_id,
+                  redact(f"{type(exc).__name__}: {exc}", self._llm_secrets())[:600])
+        try:
+            await self._event("orchestrator", "steer", f"engine error: the run could not be loaded: {reason}")
+        except Exception:
+            log.warning("could not record the loading failure in the activity of run %s", self.run_id)
+        try:
+            await self._message_operator(f"The run could not start: {reason[:600]}. Once this is fixed, press Resume.")
+        except Exception:
+            log.warning("could not post the loading failure to chat for run %s", self.run_id)
+        return f"The run could not start: {reason}"
 
     def _stop_reason(self) -> str:
         if self._budget_exhausted:
@@ -418,22 +474,14 @@ class LiveRunner(
         except Exception:
             get_logger("engine.runner").warning("could not post the budget stop to chat for run %s", self.run_id)
 
-    async def _book_elapsed(self, started: float) -> None:
-        elapsed = int(time.monotonic() - started)
-        if elapsed <= 0:
-            return
-        try:
-            async with session_scope() as s:
-                await runs_repo.set_meters(s, self.run_id, 0, 0.0, elapsed)
-        except Exception:
-            pass
-
     async def _load(self) -> None:
         server = server_secret = proxy_url = None
         mounts = None
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)
-            session = await sessions_repo.get(s, run.session_id)
+            session = await sessions_repo.get(s, run.session_id) if run is not None else None
+            if session is None:
+                raise RuntimeError("the session of this run no longer exists")
             cfg = await settings_repo.get(s)
             self.session_id = session.id
             if self._opens_run:
@@ -448,7 +496,7 @@ class LiveRunner(
             self._budget_exhausted = self._over_budget(run.tokens or 0)
             self.kind = session.kind or DEFAULT_KIND
             self._kindspec = get_kind(self.kind)
-            self.source = session.source
+            self.source = normalize_source(session.source)
             self.brief = session.brief
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)
@@ -519,7 +567,10 @@ class LiveRunner(
             self.orch_id = await self._ensure_orchestrator(s)
         # A code scan against a local folder mounts it read-only at /src.
         if self._kindspec.mounts_source and self.source and not _is_source_url(self.source):
-            mounts = [f"{self.source}:/src:ro"]
+            try:
+                mounts = [f"{mountable_folder(self.source)}:/src:ro"]
+            except SourceFolderError as exc:
+                self._source_refused = exc
         if self.llm is None:
             self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs], raise_overflow=True)
         if self.backend is None:
@@ -626,6 +677,7 @@ class LiveRunner(
         config = {"configurable": {"thread_id": self.run_id},
                   "recursion_limit": MAX_ORCH_STEPS * 2 + 4}
         snap = await app.aget_state(config) if saver else None
+        await self._restore_handoffs(snap.values if snap else None)
         memory_context = ""
         if snap is None or not snap.values:
             try:
@@ -637,25 +689,29 @@ class LiveRunner(
         messages.append({"role": "user", "content": "Begin the engagement."})
         if restored:
             messages += [*restored, {"role": "user", "content": "Carry on from where these notes leave off."}]
-        init: _State = {"messages": messages, "steps": 0, "done": False}
+        settings_now = self._settings_text()
+        init: _State = {"messages": messages, "steps": 0, "done": False, "settings": settings_now}
         if not saver:
-            await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4})
+            await self._settle(await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4}))
             return
 
         if snap is not None and snap.values:
             self._nonce = context_window.marker_nonce(snap.values.get("messages") or []) or self._nonce
+            if snap.values.get("settings") != settings_now:
+                self._settings_changed = True
         if snap is None or not snap.values:
             # Never started: run from the top.
-            await app.ainvoke(init, config=config)
+            out = await app.ainvoke(init, config=config, durability="sync")
         elif snap.next:
             # Interrupted mid-run (crash/restart): resume exactly where it stopped.
             await self._event("orchestrator", "steer", "resuming from the last checkpoint")
-            await app.ainvoke(None, config=config)
+            out = await app.ainvoke(None, config=config, durability="sync")
         else:
             # Previously finished, reopened by an operator directive: re-enter with a
             # fresh step budget, preserving conversation history.
             await self._event("orchestrator", "steer", "continuing the engagement on operator request")
-            await app.ainvoke({"done": False, "steps": 0}, config=config)
+            out = await app.ainvoke({"done": False, "steps": 0}, config=config, durability="sync")
+        await self._settle(out)
 
     async def compact_saved(self) -> bool:
         """Take a pending request to compact and apply it to the saved conversation of a run that is idle."""
@@ -681,14 +737,21 @@ class LiveRunner(
         async def save(shorter: list[dict[str, Any]]) -> bool:
             if (await app.aget_state(config)).config != snap.config:
                 return False
-            await app.aupdate_state(config, {"messages": shorter}, as_node=node)
+            await app.aupdate_state(config, {"messages": shorter, "settings": ""}, as_node=node)
             return True
 
         return await self._compact(messages, tools, ([], []), MANUAL, asked.get("focus") or None, save) is not None
 
+    def _run_goal(self) -> str:
+        if (self.instruction or "").strip():
+            return "do what this run's instructions below ask for, and nothing wider"
+        if (self.brief or "").strip():
+            return "do what the engagement brief below asks for"
+        return "a full assessment of what is in scope"
+
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
-            goal=self.run_name, scope=self.scope, targets=self.targets, roe=self.roe,
+            goal=self._run_goal(), scope=self.scope, targets=self.targets, roe=self.roe,
             brief=self.brief, instruction=self.instruction, files=self.assessment_files,
             source=self.source, mode=self._engagement_mode))
         messages: list[dict[str, Any]] = [
@@ -707,7 +770,25 @@ class LiveRunner(
             messages.append({"role": "system", "content": objective})
         return messages
 
+    def _settings_text(self) -> str:
+        """The settings the operator can edit between runs, as the orchestrator is told about them."""
+        lines = [
+            f"Scope: {', '.join(self.scope) or 'unspecified'}",
+            f"Targets: {', '.join(self.targets) or 'unspecified'}",
+            f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
+            f"Engagement brief: {self.brief or 'none'}",
+            f"Engagement mode: {self._engagement_mode}",
+        ]
+        if self.source:
+            lines.append(f"Source: {self.source}")
+        lines.append(self._vpn_note() or "VPN: none")
+        constraints = self._engagement_constraints("orchestrator")
+        if constraints:
+            lines.append(constraints)
+        return "\n".join(lines)
+
     async def _plan(self, state: _State) -> _State:
+        state = await self._settle(state)
         await self._gate()
         if await self._stopped():
             self._end_reason = self._stop_reason()
@@ -719,9 +800,15 @@ class LiveRunner(
             self._end_reason = f"the orchestrator reached its {MAX_ORCH_STEPS}-step limit"
             self._limit_hit = True
             return {**state, "done": True}
-        directives = await steer.drain_steer(self.run_id)
+        directives = await self._waiting_messages()
         self._wake_event().clear()
         messages_in = state["messages"]
+        settings_now = state.get("settings", "")
+        if self._settings_changed:
+            settings_now, self._settings_changed = self._settings_text(), False
+            messages_in = messages_in + [{"role": "user", "content": (
+                "[REDCELL] The session settings now, as the run continues. They replace the scope, targets, rules, "
+                "brief, engagement mode and VPN details given earlier in this conversation.\n" + settings_now)}]
         reopened = self._objective_reopened_note()
         if reopened:
             messages_in = messages_in + [{"role": "user", "content": reopened}]
@@ -740,6 +827,9 @@ class LiveRunner(
                 att_list, d.get("message_id") if isinstance(d, dict) else None)
             messages_in = messages_in + [media.message("\n".join(parts), prepared)]
             await self._event("orchestrator", "steer", f"operator: {text[:80]}")
+        lost = self._take_lost_note()
+        if lost:
+            messages_in = messages_in + [{"role": "user", "content": lost}]
         reports = self._drain_reports()
         for rep in reports:
             body = rep["report"]
@@ -769,9 +859,13 @@ class LiveRunner(
         msg, messages_in = await self._complete_in_context(messages_in, tools, after=[plan_msg])
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
-                "operator_playbooks": attached_pending}
+                "operator_playbooks": attached_pending, "settings": settings_now,
+                "used_messages": [*state["used_messages"],
+                                  *(d["id"] for d in directives if isinstance(d, dict) and d.get("id"))],
+                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
 
     async def _act(self, state: _State) -> _State:
+        state = await self._settle(state)
         msg = state.get("pending")
         if not msg or not msg.get("tool_calls"):
             text = str(msg.get("content") or "").strip() if msg else ""
@@ -827,7 +921,8 @@ class LiveRunner(
             if name == "objective_met" and result.get("ok"):
                 done = True
         remaining = [n for n in attached if n.lower() not in carried]
-        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining}
+        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
+                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
 
     async def _dispatch(self, name: str, args: dict[str, Any],
                         operator_playbooks: list[str] | None = None) -> dict[str, Any]:
@@ -901,7 +996,14 @@ class LiveRunner(
             deferred = self._finish_guard()
             if deferred is not None:
                 return deferred
-            await self._await_executors()
+            await self._wait_executors()
+            if await self._waiting_messages():
+                return {"finish_deferred": True,
+                        "note": "The operator wrote a message. It comes next. Handle it, then call finish again."}
+            if self._executor_reports or getattr(self, "_lost_executors", None):
+                return {"finish_deferred": True,
+                        "note": "There is news from executors that you have not read. It comes next. Read it, then "
+                                "call finish again."}
             await self._event("orchestrator", "steer", "run finished: " + args.get("summary", ""))
             await self._post_closing_summary(str(args.get("summary") or ""))
             return {"ok": True}
