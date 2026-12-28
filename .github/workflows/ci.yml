@@ -13,6 +13,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  image-versions:
+    name: Image versions
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Changed image files come with a new image version
+        run: bash scripts/check-image-versions.sh "origin/${{ github.base_ref }}"
+
   lint:
     name: Lint (ruff + eslint)
     runs-on: ubuntu-latest

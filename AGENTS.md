@@ -87,7 +87,7 @@ These are the places where a change in one file needs a matching change elsewher
 
 **Generated data.** The model lists and prices in `packages/core/redcell_core/data/` (`openrouter_models.json`, `openrouter_prices.json`, `provider_models.json`, `provider_prices.json`, `model_capabilities.json`, `specialists.json`) are rewritten by a scheduled job from `scripts/sync_*_catalog.py`. Fix the script, not the data. Files the scripts do not write, such as `model_families.json`, are maintained by hand and can be edited directly.
 
-**Versions.** Do not bump the app versions in `pyproject.toml` or `package.json`, and do not edit `CHANGELOG.md`. Maintainers do both at release. `docker/kali/VERSION` and `docker/mobile/VERSION` are the exception: bump the one whose image content you changed, or the release skips the build.
+**Versions.** Do not bump the app versions in `pyproject.toml` or `package.json`, and do not edit `CHANGELOG.md`. Maintainers do both at release. `docker/kali/VERSION` and `docker/mobile/VERSION` are the exception: bump the one whose image content you changed, or the release skips the build. A Kali bump needs a mobile bump too, because the mobile image is built on it. CI checks both rules.
 
 ## Frontend rules
 
