@@ -12,6 +12,7 @@ from ...db import session_scope
 from ...repositories import hosts as hosts_repo
 from ...repositories import interceptions as interceptions_repo
 from ...repositories import sessions as sessions_repo
+from ...signing import nonce_if_valid
 from .. import scope
 
 _IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$")
@@ -210,11 +211,12 @@ class GatingMixin:
         return None
 
     async def _await_interception_decision(self, event_id: str) -> str:
-        async for payload in self.bus.subscribe(interception_channel(event_id)):
+        channel = interception_channel(event_id)
+        async for payload in self.bus.subscribe(channel):
             try:
                 data = json.loads(payload)
             except json.JSONDecodeError:
                 continue
-            if data.get("status") in ("approved", "denied"):
+            if nonce_if_valid(channel, data) and data.get("status") in ("approved", "denied"):
                 return data["status"]
         return "approved"
