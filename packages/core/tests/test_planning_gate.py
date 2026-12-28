@@ -560,6 +560,16 @@ def test_a_targets_heading_still_ends_an_exclusion_list():
     assert n.excluded_hosts == {"a.example.com"} and n.hosts == {"b.example.com"}
 
 
-def test_leave_me_alone_in_planning_text_keeps_the_target():
-    n = _named("leave me alone and scan app.example.com")
+@pytest.mark.parametrize("text", ["leave me alone and scan app.example.com",
+                                  "leave me alone and you can scan app.example.com",
+                                  "leave us alone, you can scan app.example.com"])
+def test_leave_me_alone_in_planning_text_keeps_the_target(text):
+    n = _named(text)
     assert n.excluded_hosts == set() and n.hosts == {"app.example.com"}
+
+
+def test_a_file_name_after_a_comma_in_a_path_is_not_read_as_a_host():
+    n = _named("Out of scope: https://a.example.com/files/a,backup.zip")
+    assert n.excluded_hosts == {"a.example.com"}
+    n.add_values(["api.backup.zip"])
+    assert n.hosts == {"api.backup.zip"}
