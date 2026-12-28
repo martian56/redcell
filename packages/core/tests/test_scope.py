@@ -186,3 +186,32 @@ def test_scope_entries_written_as_ranges_allow_what_they_cover():
     assert in_scope("10.0.0.2-4", ["10.0.0.1-9"])
     assert not in_scope("10.0.0.10", ["10.0.0.1-9"])
     assert in_scope("10.0.0.7", ["10.0.0.1-10.0.0.9"])
+
+
+def test_an_open_ended_octet_range_runs_to_the_end_of_the_octet():
+    allowed = ["10.0.0.0/25"]
+    assert not in_scope("10.0.0.1-", allowed)
+    assert not in_scope("10.0.0.-", allowed)
+    assert not in_scope("10.0.0.-200", allowed)
+    assert in_scope("10.0.0.-100", allowed)
+    assert in_scope("10.0.0.1-", ["10.0.0.0/24"])
+
+
+def test_a_network_written_with_a_dotted_mask_still_works():
+    assert in_scope("10.0.0.5", ["10.0.0.0/255.255.255.0"])
+    assert in_scope("10.0.0.5", ["10.0.0.0/0.0.0.255"])
+    assert not in_scope("10.0.1.5", ["10.0.0.0/255.255.255.0"])
+    assert not in_scope("10.0.0.0/255.0.0.0", ["10.0.0.0/25"])
+
+
+def test_an_octet_range_entry_keeps_its_gaps():
+    assert in_scope("10.0.0.1", ["10.0.0.1,9"])
+    assert in_scope("10.0.0.9", ["10.0.0.1,9"])
+    assert not in_scope("10.0.0.5", ["10.0.0.1,9"])
+    assert not in_scope("10.0.0.1-9", ["10.0.0.1,9"])
+    assert in_scope("10.0.7.1", ["10.0.*.1"])
+    assert not in_scope("10.0.0.2", ["10.0.*.1"])
+    assert not in_scope("10.0.0.0/24", ["10.0.*.1"])
+    assert in_scope("10.0.3.0/24", ["10.0.1-5.*"])
+    assert not in_scope("10.0.0.0/16", ["10.0.1-5.*"])
+    assert in_scope("10.0.2.9-10.0.3.1", ["10.0.1-5.*"])

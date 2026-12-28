@@ -154,5 +154,21 @@ def test_plain_numbers_are_not_taken_for_addresses():
         "python3 -c 'print(1.5)'",
         "sudo timeout 30 grep 3405803797 access.log",
         "kill 12345678",
+        "curl --max-filesize 20000000 http://a.example.org",
+        "nmap --min-rate 20000000 10.0.0.5",
+        "python3 -c 'print(20000000)'",
     ):
         assert all(h in ("a.example.org", "10.0.0.5") for h in scope.hosts_in_command(command)), command
+
+
+def test_an_open_ended_range_in_a_command_is_returned_whole():
+    assert "10.0.0.1-" in scope.hosts_in_command("nmap 10.0.0.1-")
+    assert "10.0.0.-" in scope.hosts_in_command("nmap 10.0.0.-")
+    assert "10.0.0.-200" in scope.hosts_in_command("nmap -sn 10.0.0.-200 -oG -")
+    allowed = ["10.0.0.0/25"]
+    assert [h for h in scope.hosts_in_command("nmap 10.0.0.1-") if not scope.in_scope(h, allowed)] == ["10.0.0.1-"]
+
+
+def test_an_integer_after_an_option_without_a_value_is_still_a_host():
+    assert scope.hosts_in_command("nmap --open 3405803797") == ["203.0.113.21"]
+    assert scope.hosts_in_command("wget --timestamping 3405803797") == ["203.0.113.21"]
