@@ -18,6 +18,7 @@ from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import reports as reports_repo
 from redcell_core.repositories import shells as shells_repo
 from redcell_core.repositories import target_artifacts as artifacts_repo
+from redcell_core.schemas import LlmSettings
 from sqlalchemy import delete
 from test_objective_mode import _cleanup, _session_run
 from test_reporting import _base_ctx, _narrative
@@ -145,9 +146,11 @@ def test_a_missing_remediation_is_filled_by_weakness():
 
 
 async def test_the_model_sees_what_is_left_and_gaps_are_filled():
-    session = SimpleNamespace(name="S", client="C", scope=[], targets=[], roe="", kind="network")
+    session = SimpleNamespace(id="ses-none", name="S", client="C", scope=[], targets=[], roe="", kind="network")
 
     class Llm:
+        cfg = LlmSettings(provider="moonshot", model="kimi-k3")
+
         async def complete(self, messages):
             self.messages = messages
             return {"content": json.dumps({"executive_summary": "x", "findings": {
