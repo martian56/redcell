@@ -18,11 +18,14 @@ export function useSessionVpn(session: Session, live: boolean) {
   const current = state && state.profileId === session.vpnProfileId ? state : undefined;
   const kept = !!current?.kept;
   const active = (live || kept) && !!current && current.status !== 'disconnected';
+  // A run keeps the tunnel it started with, also after another profile was picked for the next run.
+  const canReconnect = active || (live && !!state && state.status !== 'disconnected');
   const status: VpnTunnelStatus = active && current ? current.status : 'disconnected';
   return {
     name: profile?.name ?? 'VPN',
     status,
     active,
+    canReconnect,
     kept,
     interface: active ? current?.interface : undefined,
     tunnelIp: active ? current?.tunnelIp : undefined,
@@ -43,7 +46,7 @@ export function VpnDetails({
 }) {
   const reconnect = useReconnectVpn();
   const disconnect = useDisconnectVpn();
-  const { active, kept } = vpn;
+  const { active, canReconnect, kept } = vpn;
   const rows: [string, string][] = [
     ['Profile', vpn.name],
     ['Status', VPN_WORD[vpn.status]],
@@ -86,7 +89,7 @@ export function VpnDetails({
           type="button"
           className="btn sm phone:min-h-[var(--rc-tap-min)]!"
           style={{ flex: 1, justifyContent: 'center' }}
-          disabled={!active || reconnect.isPending}
+          disabled={!canReconnect || reconnect.isPending}
           onClick={() => void run('reconnect')}
         >
           Reconnect
