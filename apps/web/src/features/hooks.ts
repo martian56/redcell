@@ -147,20 +147,19 @@ export function useRun(id: string | null) {
 }
 
 export function useElapsed(run: Run | undefined): number {
-  const active = run?.status === 'running';
-  const startMs = run?.startedAt ? new Date(run.startedAt).getTime() : 0;
+  const sinceMs = run?.activeSince ? new Date(run.activeSince).getTime() : 0;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!active || !startMs) return;
+    if (!sinceMs) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [active, startMs]);
+  }, [sinceMs]);
 
   if (!run) return 0;
-  if (!active) return run.elapsedSec;
-  return Math.max(0, Math.floor((now - startMs) / 1000));
+  if (!sinceMs) return run.elapsedSec;
+  return run.elapsedSec + Math.max(0, Math.floor((now - sinceMs) / 1000));
 }
 
 // Panels poll while open to track a live run without a per-entity websocket.

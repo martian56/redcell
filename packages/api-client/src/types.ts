@@ -138,7 +138,9 @@ export interface Run {
   status: RunStatus;
   phase: string;
   startedAt: ISODate;
+  /** Active time booked so far. While the run is active, add the time since activeSince. */
   elapsedSec: number;
+  activeSince?: ISODate | null;
   tokens: number;
   inputTokens?: number;
   outputTokens?: number;
