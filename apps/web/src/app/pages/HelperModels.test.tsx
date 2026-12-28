@@ -101,4 +101,16 @@ describe('Helper models settings', () => {
     fireEvent.click(openai);
     expect(onChange).toHaveBeenCalledWith({ see_image: { provider: 'openai', model: 'text-model' } });
   });
+
+  it('marks Save as working while the settings are being saved', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <HelperModels helpers={{}} onChange={vi.fn()} saving onSave={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const save = await screen.findByRole('button', { name: 'Save' });
+    expect(save).toHaveAttribute('aria-busy', 'true');
+    expect(save).toBeDisabled();
+  });
 });
