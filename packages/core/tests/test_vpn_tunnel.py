@@ -530,6 +530,7 @@ async def test_openvpn_connect_fails_and_stops_daemon_when_resolv_conf_write_fai
         await t.connect()
     assert t.status == "failed"
     assert t.dns == []
+    assert any("cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s for s in c.scripts)
     assert any("pkill -x openvpn" in s for s in c.scripts[-1:])
 
 
@@ -618,7 +619,7 @@ async def test_openvpn_declines_domain_scoped_and_non_plain_pushed_dns_servers()
     assert any("domain-scoped" in n for n in t.notes)
     assert any("non-plain transport" in n for n in t.notes)
 
-    # Static resolve-domains blocks a pushed address at the same priority.
+    # Same-ID replacement: pushed ID 0 completely replaces local ID 0 without inheriting scope.
     static_scope_cfg = (
         "client\nremote edge.example 1337\n"
         "dns server 0 resolve-domains corp.internal\n"
@@ -633,10 +634,10 @@ async def test_openvpn_declines_domain_scoped_and_non_plain_pushed_dns_servers()
     )
     t_static_scope = _tunnel(c_static_scope, _ovpn_spec(config=static_scope_cfg))
     await t_static_scope.connect()
-    assert t_static_scope.dns == ["10.10.10.4"]
-    assert any("domain-scoped" in n for n in t_static_scope.notes)
+    assert t_static_scope.dns == ["10.10.10.2", "10.10.10.4"]
+    assert not any("domain-scoped" in n for n in t_static_scope.notes)
 
-    # Pushed resolve-domains drops a static address stored at the same priority.
+    # Pushed resolve-domains replaces a static address stored at the same priority.
     static_addr_cfg = (
         "client\nremote edge.example 1337\n"
         "dns server 0 address 10.10.10.5\n"
@@ -658,7 +659,6 @@ async def test_openvpn_declines_domain_scoped_and_non_plain_pushed_dns_servers()
     )
     await t_pushed_scope.connect()
     assert t_pushed_scope.dns == []
-    assert any("domain-scoped" in n for n in t_pushed_scope.notes)
 
     # Ignoring the resolve-domains restriction via pull-filter lets the server install normally.
     ignore_scope_cfg = (
@@ -670,6 +670,155 @@ async def test_openvpn_declines_domain_scoped_and_non_plain_pushed_dns_servers()
     t_ignore_scope = _tunnel(c_ignore_scope, _ovpn_spec(config=ignore_scope_cfg))
     await t_ignore_scope.connect()
     assert t_ignore_scope.dns == ["10.10.10.2", "10.10.10.4"]
+
+
+async def test_openvpn_pushed_dns_server_replaces_same_id_local_server():
+    # Local ID 0 has scope only; pushed ID 0 provides an unscoped address and must survive.
+    cfg_scope_only = (
+        "client\nremote edge.example 1337\n"
+        "dns server 0 resolve-domains private.internal\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c1 = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server 0 address 10.1.0.53'\n"
+        ),
+    )
+    t1 = _tunnel(c1, _ovpn_spec(config=cfg_scope_only))
+    await t1.connect()
+    assert t1.dns == ["10.1.0.53"]
+    assert not any("domain-scoped" in n for n in t1.notes)
+    assert any("nameserver 10.1.0.53" in s for s in c1.scripts if "> /etc/resolv.conf" in s)
+
+    # Local ID 0 has address + DoT; pushed ID 0 replaces both without inheriting DoT.
+    cfg_dot = (
+        "client\nremote edge.example 1337\n"
+        "dns server 0 address 10.10.10.5\n"
+        "dns server 0 transport DoT\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c2 = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server 0 address 10.1.0.53'\n"
+        ),
+    )
+    t2 = _tunnel(c2, _ovpn_spec(config=cfg_dot))
+    await t2.connect()
+    assert t2.dns == ["10.1.0.53"]
+    assert not any("non-plain transport" in n for n in t2.notes)
+
+    # Local ID 0 has address; pushed ID 0 replaces it with a domain-scoped record (excluded).
+    cfg_plain = (
+        "client\nremote edge.example 1337\n"
+        "dns server 0 address 10.10.10.5\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c3 = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server 0 address 10.1.0.53,dns server 0 resolve-domains corp.internal'\n"
+        ),
+    )
+    t3 = _tunnel(c3, _ovpn_spec(config=cfg_plain))
+    await t3.connect()
+    assert t3.dns == []
+    assert any("domain-scoped" in n for n in t3.notes)
+
+    # Distinct IDs merge sorted by ascending priority; scoped local ID 0 does not affect pushed ID 1.
+    cfg_neg = (
+        "client\nremote edge.example 1337\n"
+        "dns server -1 address 10.10.10.5\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c4 = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server -1 address 192.0.2.99,dns server 0 address 10.1.0.53'\n"
+        ),
+    )
+    t4 = _tunnel(c4, _ovpn_spec(config=cfg_neg))
+    await t4.connect()
+    assert t4.dns == ["10.10.10.5", "10.1.0.53"]
+
+    cfg_distinct_scoped = (
+        "client\nremote edge.example 1337\n"
+        "dns server 0 address 10.10.10.5\n"
+        "dns server 0 resolve-domains corp.internal\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c5 = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server 1 address 10.1.0.53'\n"
+        ),
+    )
+    t5 = _tunnel(c5, _ovpn_spec(config=cfg_distinct_scoped))
+    await t5.connect()
+    assert t5.dns == ["10.1.0.53"]
+    assert any("domain-scoped" in n for n in t5.notes)
+
+    # pull-filter ignore prevents pushed ID 0 from replacing local ID 0.
+    cfg_filtered = (
+        "client\nremote edge.example 1337\n"
+        'pull-filter ignore "dns server 0"\n'
+        "dns server 0 address 10.10.10.5\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c6 = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server 0 address 10.1.0.53'\n"
+        ),
+    )
+    t6 = _tunnel(c6, _ovpn_spec(config=cfg_filtered))
+    await t6.connect()
+    assert t6.dns == ["10.10.10.5"]
+
+
+async def test_openvpn_final_transport_plain_clears_earlier_exclusion_in_legacy_and_pushed():
+    legacy_cfg = (
+        "client\nremote edge.example 1337\n"
+        "dns server 0 address 10.10.10.5\n"
+        "dns server 0 transport DoT\n"
+        "dns server 0 transport plain\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c1 = FakeContainer(ovpn_log=OVPN_LOG_OK)
+    t1 = _tunnel(c1, _ovpn_spec(config=legacy_cfg, summary={"needs_credentials": True, "remote_host": "edge.example"}))
+    await t1.connect()
+    assert t1.dns == ["10.10.10.5"]
+    assert not any("non-plain transport" in n for n in t1.notes)
+
+    pushed_back_to_plain = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dns server 0 address 10.1.0.53,dns server 0 transport DoT,push-continuation 2'\n"
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dns server 0 transport plain,push-continuation 1'\n"
+    )
+    c2 = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=pushed_back_to_plain)
+    t2 = _tunnel(c2, _ovpn_spec())
+    await t2.connect()
+    assert t2.dns == ["10.1.0.53"]
+    assert not any("non-plain transport" in n for n in t2.notes)
+
+    pushed_to_doh = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dns server 0 address 10.1.0.53,dns server 0 transport plain,"
+        "dns server 0 transport DoH'\n"
+    )
+    c3 = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=pushed_to_doh)
+    t3 = _tunnel(c3, _ovpn_spec())
+    await t3.connect()
+    assert t3.dns == []
+    assert any("non-plain transport" in n for n in t3.notes)
 
 
 async def test_reconnect_aborts_before_connect_when_dns_restore_fails():
@@ -766,3 +915,126 @@ async def test_resolv_conf_backup_write_and_restore_shell_semantics(tmp_path, mo
     assert not (vpn_dir / "client.ovpn").exists()
     assert not (vpn_dir / "auth").exists()
     assert (vpn_dir / "resolv.conf.orig").read_text() == orig_text
+
+
+class _CorruptingWriteShellContainer(_ShellContainer):
+    def __init__(self, resolv_path, partial_text):
+        self._resolv_path = resolv_path
+        self._partial_text = partial_text
+        self.corrupt_next = False
+
+    async def run(self, script, on_output=None):
+        if self.corrupt_next and "printf" in script:
+            self.corrupt_next = False
+            self._resolv_path.write_text(self._partial_text)
+            return ExecResult(1, "no space left on device")
+        return await super().run(script, on_output=on_output)
+
+
+class _QueuedRestoreContainer(FakeContainer):
+    def __init__(self, restore_exits, **kw):
+        super().__init__(**kw)
+        self._restore_exits = list(restore_exits)
+
+    async def run(self, script, on_output=None):
+        if "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in script:
+            self.scripts.append(script)
+            rc = self._restore_exits.pop(0) if self._restore_exits else self.dns_restore_exit
+            return ExecResult(rc, self.dns_restore_out)
+        return await super().run(script, on_output=on_output)
+
+
+class _MissingAddrOnFactsContainer(FakeContainer):
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.drop_addr = False
+
+    async def run(self, script, on_output=None):
+        if self.drop_addr and "@@ROUTES" in script:
+            self.scripts.append(script)
+            return ExecResult(0, "@@ROUTES\n")
+        return await super().run(script, on_output=on_output)
+
+
+async def test_failed_reconnect_rolls_back_partial_and_post_apply_resolv_conf_writes(tmp_path, monkeypatch):
+    # Real shell test: partial write failure rolls back resolv.conf while retaining backup.
+    vpn_dir = tmp_path / "rcvpn"
+    resolv = tmp_path / "resolv.conf"
+    orig_text = "nameserver 127.0.0.11\noptions ndots:0\n"
+    resolv.write_text(orig_text)
+    vpn_dir.mkdir()
+    monkeypatch.setattr(vpn_mod, "VPN_DIR", str(vpn_dir))
+    monkeypatch.setattr(vpn_mod, "RESOLV_CONF", str(resolv))
+
+    sh_backend = _CorruptingWriteShellContainer(resolv, "nameserver 10.10.")
+    t_sh = _tunnel(sh_backend, _ovpn_spec())
+    await t_sh._apply_dns(["10.10.10.2"])
+    sh_backend.corrupt_next = True
+    with pytest.raises(VpnError, match="no space left on device"):
+        await t_sh._apply_dns(["10.10.10.9"])
+    assert t_sh.status == "failed"
+    assert t_sh.dns == []
+    assert resolv.read_text() == orig_text
+    assert (vpn_dir / "resolv.conf.orig").read_text() == orig_text
+
+    # Case A: reconnect write failure rolls back resolv.conf and stops OpenVPN.
+    monkeypatch.setattr(vpn_mod, "VPN_DIR", "/run/rcvpn")
+    monkeypatch.setattr(vpn_mod, "RESOLV_CONF", "/etc/resolv.conf")
+    push_line = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 10.10.10.2'\n"
+    )
+    c_a = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t_a = _tunnel(c_a, _ovpn_spec())
+    await t_a.connect()
+    c_a.scripts.clear()
+    c_a.dns_write_exit = 1
+    c_a.dns_write_out = "write failed"
+    with pytest.raises(VpnError, match="write failed"):
+        await t_a.reconnect()
+    assert t_a.status == "failed"
+    assert t_a.dns == []
+    write_idx = next(i for i, s in enumerate(c_a.scripts) if "> /etc/resolv.conf" in s and "cat " not in s)
+    rollback_idx = next(
+        i for i, s in enumerate(c_a.scripts)
+        if i > write_idx and "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s
+    )
+    stop_idx = next(i for i, s in enumerate(c_a.scripts) if i > rollback_idx and "pkill -x openvpn" in s)
+    assert write_idx < rollback_idx < stop_idx
+
+    # Case B: rollback failure itself is reported, backup is retained, OpenVPN is stopped.
+    c_b = _QueuedRestoreContainer(
+        [0, 1],
+        ovpn_log=OVPN_LOG_OK,
+        push_log=push_line,
+        dns_restore_out="disk offline",
+    )
+    t_b = _tunnel(c_b, _ovpn_spec())
+    await t_b.connect()
+    c_b.scripts.clear()
+    c_b.dns_write_exit = 1
+    c_b.dns_write_out = "truncated write"
+    with pytest.raises(VpnError, match="rollback restore also failed.*disk offline"):
+        await t_b.reconnect()
+    assert t_b.status == "failed"
+    assert t_b.dns == []
+    assert not any("rm -rf /run/rcvpn" in s for s in c_b.scripts)
+    assert any("pkill -x openvpn" in s for s in c_b.scripts[-1:])
+
+    # Case C: post-apply failure in _read_facts rolls back resolv.conf and stops OpenVPN.
+    c_c = _MissingAddrOnFactsContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t_c = _tunnel(c_c, _ovpn_spec())
+    await t_c.connect()
+    c_c.scripts.clear()
+    c_c.drop_addr = True
+    with pytest.raises(VpnError, match="no IPv4 address"):
+        await t_c.reconnect()
+    assert t_c.status == "failed"
+    assert t_c.dns == []
+    write_idx_c = next(i for i, s in enumerate(c_c.scripts) if "> /etc/resolv.conf" in s and "cat " not in s)
+    rollback_idx_c = next(
+        i for i, s in enumerate(c_c.scripts)
+        if i > write_idx_c and "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s
+    )
+    stop_idx_c = next(i for i, s in enumerate(c_c.scripts) if i > rollback_idx_c and "pkill -x openvpn" in s)
+    assert write_idx_c < rollback_idx_c < stop_idx_c

@@ -283,3 +283,27 @@ def test_openvpn_skips_domain_scoped_and_non_plain_dns_servers_with_warning():
     assert parsed.summary["dns"] == ["10.10.10.4"]
     assert any("domain-scoped" in w for w in parsed.warnings)
     assert any("non-plain transport" in w for w in parsed.warnings)
+
+
+def test_openvpn_final_transport_directive_wins_per_server_id():
+    cfg = (
+        HTB_LIKE
+        + "dns server 0 address 10.10.10.2\n"
+        + "dns server 0 transport DoT\n"
+        + "dns server 0 transport plain\n"
+        + "dns server 1 address 10.10.10.3\n"
+        + "dns server 1 transport plain\n"
+        + "dns server 1 transport DoH\n"
+    )
+    parsed = parse(cfg)
+    assert parsed.summary["dns"] == ["10.10.10.2"]
+    assert any("non-plain transport" in w for w in parsed.warnings)
+
+    plain_only = parse(
+        HTB_LIKE
+        + "dns server 0 address 10.10.10.2\n"
+        + "dns server 0 transport DoT\n"
+        + "dns server 0 transport plain\n"
+    )
+    assert plain_only.summary["dns"] == ["10.10.10.2"]
+    assert not any("non-plain transport" in w for w in plain_only.warnings)
