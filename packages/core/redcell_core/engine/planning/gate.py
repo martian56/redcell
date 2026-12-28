@@ -68,7 +68,7 @@ _LABELLED_EXCLUSIONS = re.compile(
 _NEG_CUE = re.compile(
     r"\b(?:out[- ]of[- ]scope|off[- ]limits|not\s+in\s+scope|isn't\s+in\s+scope|aren't\s+in\s+scope|"
     r"forbidden|prohibited|exclusions?|excluded|excludes?|excluding|except(?:ing)?|skip|avoid|omit|"
-    r"leave\s+(?:it\s+|them\s+)?out|left\s+out|keep\s+out|keep\s+away|stay\s+away|stay\s+off|hands?\s+off|"
+    r"leave\s+(?:it\s+|them\s+)?out|leave\s+\S+\s+alone|left\s+out|keep\s+out|keep\s+away|stay\s+away|stay\s+off|hands?\s+off|"
     r"never\s+(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
     r"(?:do\s+not|don't|dont|must\s+not|should\s+not|shouldn't|may\s+not|can't|cannot)\s+"
     r"(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
@@ -97,11 +97,13 @@ _LABEL_LINE = re.compile(
 _POSITIVE_LABEL = re.compile(
     r"^(?:(?:the|our|main|primary)\s)*(?:in[- ]scope|scope|targets?|included?|inclusions?|allowed|permitted|"
     r"authorized|test|scan|focus(?:\s+on)?)" + _LABEL_WORDS + r"[*_\s]*(?::|$)", re.I)
+_SUBHEADING = re.compile(r"^" + _HOST_NOUN + r"[*_\s]*:$", re.I)
 _DESCRIPTION = re.compile(r"^(?:test|scan|target)\s+(?:environments?|envs?|accounts?|" + _HOST_NOUN + r")\b", re.I)
 _NARRATIVE = re.compile(
     r"^(?:we|i|you|let's|(?:the\s+)?(?:goal|objective|main|primary|focus|scope|target)\b.*\s(?:is|are))\b", re.I)
 _URL_LIST_SPLIT = re.compile(r"[,;|]+")
 _JOINED_URL = re.compile(r"[,;|]+(?=https?://)", re.I)
+_JOINED_PATH_HOST = re.compile(r"[,;|]+(?=(?:\*\.)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[:/,;|]|$))", re.I)
 _BARE_OPEN = re.compile(r"(?:\s*[:=]|\s+-+(?=\s))?[\s\"'`*(]*")
 _BARE_LEAD = re.compile(
     r"(?:the|an?|any|all|our|my|your|their|this|that|these|those|called|named|on|to|at|with|from|of|against|"
@@ -257,7 +259,15 @@ def _strip_brackets(raw: str) -> str:
 def _url_list(raw: str, separator: re.Pattern[str]) -> tuple[set[str], set[str]]:
     hosts: set[str] = set()
     urls: set[str] = set()
+    pieces: list[str] = []
     for piece in separator.split(raw):
+        if separator is not _JOINED_URL:
+            pieces.append(piece)
+            continue
+        head, mark, query = piece.partition("?") if "?" in piece.split("#", 1)[0] else piece.partition("#")
+        *before, last = _JOINED_PATH_HOST.split(head)
+        pieces.extend([*before, last + mark + query])
+    for piece in pieces:
         url = normalize_url(piece)
         if url:
             urls.add(url)
@@ -566,7 +576,7 @@ def _ends_exclusion_list(sentence: str, item: bool, loose: bool, filled: bool) -
     instruction = _POS_INSTRUCTION.search(text)
     if instruction and not (instruction.start() == 0 and _DESCRIPTION.match(text)):
         return True
-    if item:
+    if item or _SUBHEADING.match(text):
         return False
     if text.endswith(":") and not filled:
         return False

@@ -541,3 +541,20 @@ def test_parsers_return_compact_facts():
     ct = gate.parse_ct('[{"name_value":"a.acme.com\\nwww.acme.com"},{"name_value":"*.acme.com"},'
                        '{"name_value":"evil.net"}]', "acme.com")
     assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]
+
+
+@pytest.mark.parametrize("text,excluded,hosts", [
+    ("Out of scope:\n- a.example.com\nDatabases:\n- b.example.com", {"a.example.com", "b.example.com"}, set()),
+    ("leave db01 alone", {"db01"}, set()),
+    ("Out of scope: https://a.example.com/x,b.example.com", {"a.example.com", "b.example.com"}, set()),
+])
+def test_exclusion_phrasings_from_issue_735_are_read(text, excluded, hosts):
+    n = _named(text)
+    assert n.excluded_hosts == excluded
+    n.add_values([*sorted(excluded), "app.example.com"])
+    assert n.hosts == {"app.example.com"} | hosts
+
+
+def test_a_targets_heading_still_ends_an_exclusion_list():
+    n = _named("Out of scope:\n- a.example.com\nTargets:\n- b.example.com")
+    assert n.excluded_hosts == {"a.example.com"} and n.hosts == {"b.example.com"}
