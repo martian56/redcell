@@ -79,7 +79,7 @@ export function Toaster() {
   const toasts = useToasts((s) => s.toasts);
   const dismiss = useToasts((s) => s.dismiss);
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[100] phone:bottom-[calc(var(--rc-bottom-nav-h)+var(--rc-safe-bottom)+12px)] flex w-[320px] max-w-[92vw] flex-col gap-2">
+    <div className="pointer-events-none fixed bottom-4 right-4 z-[100] phone:bottom-[calc(var(--rc-bottom-nav-h)+var(--rc-safe-bottom)+12px)] phone:max-h-[calc(100dvh-var(--rc-bottom-nav-h)-var(--rc-safe-bottom)-24px)] phone:overflow-y-auto flex w-[320px] max-w-[92vw] flex-col gap-2">
       {toasts.map((t) => {
         const clickable = !!t.onClick;
         const act = () => {
