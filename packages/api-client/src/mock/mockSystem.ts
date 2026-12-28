@@ -4,7 +4,8 @@ import type { ReleaseNote, UpdateRecord, UpdateStep } from '../types';
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
 
 const STEPS: { key: string; label: string; from: number; to: number }[] = [
-  { key: 'pull', label: 'Download the new images', from: 0, to: 3000 },
+  { key: 'files', label: 'Refresh the install files', from: 0, to: 500 },
+  { key: 'pull', label: 'Download the new images', from: 500, to: 3000 },
   { key: 'migrate', label: 'Apply database changes', from: 3000, to: 4500 },
   { key: 'restart', label: 'Restart REDCELL', from: 4500, to: 8000 },
 ];
@@ -81,6 +82,7 @@ export function createMockSystem(): ApiClient['system'] {
       status: 'failed',
       error: 'Download the new images failed.\nError response from daemon: Get "https://ghcr.io/v2/": net/http: TLS handshake timeout',
       steps: [
+        { key: 'files', label: 'Refresh the install files', state: 'done' },
         { key: 'pull', label: 'Download the new images', state: 'failed' },
         { key: 'migrate', label: 'Apply database changes', state: 'pending' },
         { key: 'restart', label: 'Restart REDCELL', state: 'pending' },

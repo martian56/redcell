@@ -28,6 +28,7 @@ import { Checkbox } from '@/components/ui/Checkbox';
 import { Combobox } from '@/components/ui/Combobox';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { SelectTrigger, Segmented } from '@/components/ui/fields';
 import { Switch } from '@/components/ui/Switch';
 import { toast } from '@/components/ui/toast';
@@ -623,7 +624,8 @@ function UpdateDialog({ id, onClose }: { id: string; onClose: () => void }) {
 }
 
 export function PluginsTab({ tabs }: { tabs: ReactNode }) {
-  const { data: plugins, isLoading, isError, error } = usePlugins();
+  const query = usePlugins();
+  const { data: plugins, isLoading } = query;
   const setEnabled = useSetPluginEnabled();
   const remove = useRemovePlugin();
   const location = useLocation();
@@ -686,14 +688,18 @@ export function PluginsTab({ tabs }: { tabs: ReactNode }) {
               </tr>
             </thead>
             <tbody>
-              {list.length === 0 ? (
+              {loadFailed(query) ? (
+                <tr>
+                  <td colSpan={6}>
+                    <LoadError what="the plugins" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="meta" style={{ padding: 22, textAlign: 'center' }}>
                     {isLoading
                       ? 'Loading...'
-                      : isError
-                        ? message(error, 'Could not load the plugins.')
-                        : 'No plugins yet. A plugin is a set of playbooks kept in a repository.'}
+                      : 'No plugins yet. A plugin is a set of playbooks kept in a repository.'}
                   </td>
                 </tr>
               ) : (

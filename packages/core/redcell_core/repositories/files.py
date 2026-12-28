@@ -61,6 +61,14 @@ async def delete(s: AsyncSession, fid: str) -> bool:
     return True
 
 
+async def shared_object(s: AsyncSession, row: File) -> bool:
+    stmt = select(File.id).where(
+        File.bucket == row.bucket, File.object_key == row.object_key,
+        File.session_id.is_distinct_from(row.session_id),
+    ).limit(1)
+    return (await s.scalar(stmt)) is not None
+
+
 async def find_by_key(s: AsyncSession, sid: str, bucket: str, key: str) -> File | None:
     stmt = select(File).where(File.session_id == sid, File.bucket == bucket, File.object_key == key)
     return (await s.scalars(stmt)).first()

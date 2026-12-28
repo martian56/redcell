@@ -37,7 +37,7 @@ def test_socks_wait_command_probes_the_port():
 def test_proxychains_wrap_only_wraps_when_active():
     assert pivot.proxychains_wrap("nmap -sT x", False) == "nmap -sT x"
     wrapped = pivot.proxychains_wrap("nmap -sT x", True)
-    assert wrapped.startswith("proxychains4 -f ")
+    assert wrapped.startswith("proxychains4 -q -f ")
     assert wrapped.endswith("nmap -sT x")
 
 
@@ -202,3 +202,23 @@ async def test_pivot_open_fails_when_foothold_cannot_fetch_chisel():
     assert res["ok"] is False
     assert not pm.active
     assert backend.proxy_env == {}  # never touched on failure
+
+
+@pytest.mark.parametrize(
+    ("command", "servers"),
+    [
+        (pivot.server_command(8000), ["chisel server -p 8000 --reverse"]),
+        (pivot.http_serve_command(8001), ["python3 -m http.server 8001"]),
+        (
+            pivot.container_teardown_command(),
+            ["chisel server -p 8000 --reverse", "python3 -m http.server 8001"],
+        ),
+    ],
+)
+def test_pkill_patterns_match_the_servers_and_not_their_own_shell(command, servers):
+    patterns = re.findall(r"pkill -f '([^']+)'", command)
+
+    assert len(patterns) == len(servers)
+    for pattern, server in zip(patterns, servers, strict=True):
+        assert re.search(pattern, server)
+        assert re.search(pattern, f"sh -c {command}") is None

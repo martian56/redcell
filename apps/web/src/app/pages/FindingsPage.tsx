@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { Finding, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar } from '@/lib/format';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { FilterMenu, onActivate } from './shared';
@@ -19,7 +20,8 @@ const SEV_FILTER = ['all', ...SEVERITIES] as const;
 const STATUS_FILTER = ['all', 'verified', 'candidate', 'dismissed'] as const;
 
 export function FindingsPage() {
-  const { data: sessions } = useSessions();
+  const sessionsQuery = useSessions();
+  const { data: sessions } = sessionsQuery;
   const list = useMemo(() => sessions ?? [], [sessions]);
 
   const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
@@ -32,7 +34,8 @@ export function FindingsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
-  const { data: findings, isLoading: findingsLoading } = useFindings(sessionId || null);
+  const findingsQuery = useFindings(sessionId || null);
+  const { data: findings, isLoading: findingsLoading } = findingsQuery;
   const setStatusM = useSetFindingStatus();
 
   const filtered = useMemo(() => {
@@ -61,6 +64,14 @@ export function FindingsPage() {
   };
 
   let lastSev: string | null = null;
+
+  if (loadFailed(sessionsQuery)) {
+    return (
+      <div className="wrap">
+        <LoadError what="the sessions" onRetry={sessionsQuery.refetch} />
+      </div>
+    );
+  }
 
   return (
     <div className="wrap">
@@ -96,7 +107,9 @@ export function FindingsPage() {
       <div className="tri">
         <div className="card">
           <div style={{ padding: 0 }}>
-            {filtered.length === 0 ? (
+            {loadFailed(findingsQuery) ? (
+              <LoadError what="the findings" onRetry={findingsQuery.refetch} />
+            ) : filtered.length === 0 ? (
               <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                 {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? 'Loading...' : 'No findings match.'}
               </div>

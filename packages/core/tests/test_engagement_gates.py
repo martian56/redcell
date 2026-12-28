@@ -121,6 +121,13 @@ async def test_executor_preamble_carries_constraints_only_when_restricted(monkey
     assert msgs[-1]["content"].endswith("Start.")
 
 
+async def test_executors_are_told_the_limits_of_the_run_instruction(monkeypatch):
+    msgs = await _preamble(monkeypatch, _runner(FULL, "Look only at /src/csrf."))
+    assert any("instructions for the whole run: Look only at /src/csrf." in m["content"] for m in msgs)
+    msgs = await _preamble(monkeypatch, _runner(FULL))
+    assert all("instructions for the whole run" not in m["content"] for m in msgs)
+
+
 def _record_decisions(monkeypatch, r: LiveRunner):
     closed: list[dict] = []
 

@@ -1,5 +1,5 @@
 import type { ApiClient } from '../client';
-import type { EventMsg, KnowledgeEntry, Run } from '../types';
+import type { EventMsg, KnowledgeEntry, ListQuery, Run } from '../types';
 
 const DAY = 86_400_000;
 const daysAgo = (days: number) => new Date(Date.now() - days * DAY).toISOString();
@@ -60,17 +60,29 @@ const originOf = (e: KnowledgeEntry) => (!e.source ? 'operator' : e.source === '
 export function createKnowledgeMock(
   entries: KnowledgeEntry[],
   delay: (ms?: number) => Promise<void>,
-): Pick<ApiClient['memory'], 'knowledge' | 'knowledgeEntry' | 'createKnowledge' | 'updateKnowledge' | 'deleteKnowledge'> {
+): Pick<ApiClient['memory'], 'knowledge' | 'knowledgeCount' | 'knowledgeEntry' | 'createKnowledge' | 'updateKnowledge' | 'deleteKnowledge'> {
   let created = 0;
   const find = (id: string) => {
     const found = entries.find((e) => e.id === id);
     if (!found) throw Object.assign(new Error('404 knowledge entry not found'), { status: 404 });
     return found;
   };
+  const matching = ({ origin, category, q }: ListQuery = {}) =>
+    entries.filter(
+      (e) =>
+        (!origin || originOf(e) === origin) &&
+        (!category || e.category === category) &&
+        (!q || e.content.toLowerCase().includes(q.toLowerCase())),
+    );
   return {
     async knowledge(params) {
       await delay();
-      return structuredClone(entries.filter((e) => !params?.origin || originOf(e) === params.origin));
+      const from = params?.offset ?? 0;
+      return structuredClone(matching(params).slice(from, from + (params?.limit ?? 50)));
+    },
+    async knowledgeCount(params) {
+      await delay();
+      return { total: matching(params).length };
     },
     async knowledgeEntry(id) {
       await delay();

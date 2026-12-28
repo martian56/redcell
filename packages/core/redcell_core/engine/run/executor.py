@@ -331,6 +331,11 @@ class ExecutorMixin:
         objective = self._objective_executor_note() if hasattr(self, "_objective_executor_note") else None
         if objective:
             messages.append({"role": "system", "content": objective})
+        elif (getattr(self, "instruction", None) or "").strip():
+            messages.append({"role": "system", "content": (
+                f"The operator's instructions for the whole run: {self.instruction.strip()}\n"
+                "Your objective is one part of that. Stay inside any limit they set on what to look at, unless "
+                "your objective says the operator widened it.")})
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
             "(do not wait for the final report). Track anything you put on a target (uploaded files, web "
@@ -575,7 +580,7 @@ class ExecutorMixin:
                             self._governor_check_backoff(tool_target, json.dumps(res))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": await self._clip_result(res)})
-                        if not res.get("error"):
+                        if not res.get("error") and not res.get("interrupted"):
                             target = cargs.get("target") or cargs.get("url") or ""
                             if target:
                                 await self._record_coverage_for_url(cname, target)

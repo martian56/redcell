@@ -4,6 +4,8 @@ x-app-env: &app-env
   REDCELL_RUN_MODE: ${REDCELL_RUN_MODE:-live}
   REDCELL_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-redcell}:${POSTGRES_PASSWORD:-redcell}@postgres:5432/${POSTGRES_DB:-redcell}
   REDCELL_REDIS_URL: redis://redis:6379/0
+  REDCELL_REDIS_CONNECT_ATTEMPTS: ${REDCELL_REDIS_CONNECT_ATTEMPTS:-5}
+  REDCELL_REDIS_CONNECT_DELAY: ${REDCELL_REDIS_CONNECT_DELAY:-1.0}
   REDCELL_S3_ENDPOINT: http://seaweedfs:8333
   REDCELL_S3_PRESIGN_ENDPOINT: ${REDCELL_S3_PRESIGN_ENDPOINT:-http://localhost:8333}
   REDCELL_S3_ACCESS_KEY_FILE: /run/redcell/s3_access_key
@@ -29,6 +31,10 @@ x-app-env: &app-env
   REDCELL_CALLBACK_HOST: ${REDCELL_CALLBACK_HOST:-host.docker.internal}
   REDCELL_CALLBACK_PORT_MIN: ${REDCELL_CALLBACK_PORT_MIN:-4444}
   REDCELL_CALLBACK_PORT_MAX: ${REDCELL_CALLBACK_PORT_MAX:-4464}
+  REDCELL_ATTACHMENT_IMAGE_MAX_MB: ${REDCELL_ATTACHMENT_IMAGE_MAX_MB:-10}
+  REDCELL_ATTACHMENT_FILE_MAX_MB: ${REDCELL_ATTACHMENT_FILE_MAX_MB:-25}
+  REDCELL_ATTACHMENT_AUDIO_MAX_MB: ${REDCELL_ATTACHMENT_AUDIO_MAX_MB:-25}
+  REDCELL_ATTACHMENT_VIDEO_MAX_MB: ${REDCELL_ATTACHMENT_VIDEO_MAX_MB:-25}
 
 services:
   postgres:
@@ -58,7 +64,11 @@ services:
   seaweedfs:
     image: chrislusf/seaweedfs:3.97
     restart: unless-stopped
-    command: server -s3 -s3.config=/run/redcell/s3.json -dir=/data
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        for f in /data/*.dat; do [ -f "$$f" ] && truncate -s "$$(stat -c %s "$$f")" "$$f"; done;
+        exec /entrypoint.sh server -s3 -s3.config=/run/redcell/s3.json -dir=/data -master.volumePreallocate=false
     volumes:
       - redcell_seaweed:/data
       - redcell_secrets:/run/redcell:ro

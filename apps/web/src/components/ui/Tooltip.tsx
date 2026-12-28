@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 interface TipState {
@@ -8,8 +8,18 @@ interface TipState {
   place: 'top' | 'bottom';
 }
 
+const EDGE = 8;
+
+export function tipLeft(x: number, width: number, viewport: number): number {
+  const half = width / 2;
+  if (width + EDGE * 2 >= viewport) return viewport / 2;
+  return Math.min(Math.max(x, EDGE + half), viewport - EDGE - half);
+}
+
 export function TooltipLayer() {
   const [tip, setTip] = useState<TipState | null>(null);
+  const [left, setLeft] = useState<number | null>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const currentRef = useRef<Element | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -76,13 +86,26 @@ export function TooltipLayer() {
     };
   }, []);
 
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!tip || !box) {
+      setLeft(null);
+      return;
+    }
+    box.style.left = '0px';
+    const next = tipLeft(tip.x, box.offsetWidth, document.documentElement.clientWidth);
+    box.style.left = `${next}px`;
+    setLeft(next);
+  }, [tip]);
+
   if (!tip) return null;
   return createPortal(
     <div
+      ref={boxRef}
       role="tooltip"
       style={{
         position: 'fixed',
-        left: tip.x,
+        left: left ?? tip.x,
         top: tip.y,
         transform: `translate(-50%, ${tip.place === 'top' ? 'calc(-100% - 7px)' : '7px'})`,
       }}

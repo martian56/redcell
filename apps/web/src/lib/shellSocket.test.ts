@@ -1,0 +1,32 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createHttpClient } from '@redcell/api-client';
+
+class FakeSocket {
+  static last: FakeSocket;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  constructor(public url: string) {
+    FakeSocket.last = this;
+  }
+  close() {}
+}
+
+beforeEach(() => vi.stubGlobal('WebSocket', FakeSocket));
+afterEach(() => vi.unstubAllGlobals());
+
+it('hands terminal output over exactly as it arrived, also when it is valid JSON', () => {
+  const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
+  const got: unknown[] = [];
+  api.shellIO.subscribe('sh-1', (chunk) => got.push(chunk));
+  expect(FakeSocket.last.url).toBe('ws://x/ws/shell/sh-1');
+  const frames = ['{"admin":true}', '[1,2]', '"token"', '200\r\n', 'null', 'plain text\r\n'];
+  for (const data of frames) FakeSocket.last.onmessage?.({ data });
+  expect(got).toEqual(frames);
+});
+
+it('still parses the messages of the other channels', () => {
+  const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
+  const got: unknown[] = [];
+  api.chat.subscribe('run-1', (m) => got.push(m));
+  FakeSocket.last.onmessage?.({ data: '{"id":"msg-1"}' });
+  expect(got).toEqual([{ id: 'msg-1' }]);
+});
