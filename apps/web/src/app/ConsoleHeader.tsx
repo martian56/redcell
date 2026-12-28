@@ -172,7 +172,9 @@ export function WaitingPill({ wait, onOpen }: { wait: OperatorWait; onOpen: () =
       onClick={onOpen}
     >
       <span className="d" />
-      Waiting for you
+      <span>
+        Waiting<span className="mobile-hide"> for you</span>
+      </span>
     </button>
   );
 }
@@ -282,6 +284,8 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
   const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
   const pillTxt = shownStatus === 'running' ? (run?.phase ?? 'Live') : runStatusWord(shownStatus);
+  const pauseLabel = `${isRunning ? 'Pause' : 'Resume'}${otherLive ? ' live run' : ''}`;
+  const stopLabel = otherLive ? 'Stop live run' : 'Stop';
   const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
 
   return (
@@ -327,12 +331,14 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         <button type="button"
           className="btn"
           data-tip={liveTip}
+          aria-label={pauseLabel}
           disabled={busy || (!isRunning && !canResume) || !controlRunId}
           onClick={() =>
             controlRunId && (isRunning ? controls.pause.mutate(controlRunId) : controls.resume.mutate(controlRunId))
           }
         >
-          {isRunning ? (otherLive ? 'Pause live run' : 'Pause') : otherLive ? 'Resume live run' : 'Resume'}
+          <Icon name={isRunning ? 'pause' : 'play'} className="btn-phone-icon" />
+          <span className="mobile-hide">{pauseLabel}</span>
         </button>
       )}
       {controlRun && canStop && (
@@ -340,10 +346,12 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           type="button"
           className="btn danger"
           data-tip={liveTip}
+          aria-label={stopLabel}
           disabled={busy || !canStop || !controlRunId}
           onClick={() => controlRunId && controls.stop.mutate(controlRunId)}
         >
-          {otherLive ? 'Stop live run' : 'Stop'}
+          <Icon name="stop" className="btn-phone-icon" />
+          <span className="mobile-hide">{stopLabel}</span>
         </button>
       )}
       {planning ? (
