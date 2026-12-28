@@ -167,6 +167,7 @@ class Run(Camel):
     phase: str
     started_at: str
     elapsed_sec: int = 0
+    active_since: str | None = None
     tokens: int = 0
     cost_usd: float = 0.0
     model: str

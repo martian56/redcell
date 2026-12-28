@@ -734,6 +734,7 @@ export function createMockClient(): ApiClient {
       phase: 'Reconnaissance',
       startedAt: now(),
       elapsedSec: 0,
+      activeSince: now(),
       tokens: 0,
       costUsd: 0,
       model: session.model || settings.llm.model,
@@ -1076,6 +1077,7 @@ export function createMockClient(): ApiClient {
           phase: 'Reconnaissance',
           startedAt: now(),
           elapsedSec: 0,
+          activeSince: now(),
           tokens: 0,
           costUsd: 0,
           model:
@@ -1996,6 +1998,13 @@ async function setRunStatus(
   await delay(120);
   const run = db.runs.find((r) => r.id === id);
   if (!run) throw new Error(`run ${id} not found`);
+  const at = Date.now();
+  if (status === 'running') {
+    run.activeSince ??= new Date(at).toISOString();
+  } else if (run.activeSince) {
+    run.elapsedSec += Math.max(0, Math.floor((at - Date.parse(run.activeSince)) / 1000));
+    run.activeSince = null;
+  }
   run.status = status;
   changed();
   return structuredClone(run);
