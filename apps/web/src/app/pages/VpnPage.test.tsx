@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -35,6 +35,23 @@ function renderAt(path: string) {
     </QueryClientProvider>,
   );
 }
+
+describe('age of the last VPN test', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    h.client = createMockClient();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(['/vpn', '/vpn/vpn-1'])('keeps counting while %s stays open', async (path) => {
+    renderAt(path);
+    expect(await screen.findByText('Last test passed, 30m ago')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(120_000));
+    expect(screen.getByText('Last test passed, 32m ago')).toBeInTheDocument();
+  });
+});
 
 const rowFor = (name: string) => screen.getByText(name, { selector: '.nn' }).closest('tr') as HTMLElement;
 

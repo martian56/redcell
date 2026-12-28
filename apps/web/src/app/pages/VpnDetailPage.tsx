@@ -15,8 +15,8 @@ import {
   ConfigInput,
   VPN_KIND_LABEL,
   VPN_STATUS_REFRESH_MS,
+  VpnLastTest,
   vpnEndpoint,
-  vpnLastTest,
   vpnLiveTunnels,
   vpnSessionNames,
 } from './VpnPage';
@@ -123,7 +123,7 @@ export function VpnDetailPage() {
             <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Connection</div>
             <span className="inline-flex items-center gap-2 font-mono text-[11px]">
               <StatusDot color={vpnTone(profile)} glow={connected} />
-              {connected ? `Connected in ${vpnSessionNames(profile)}` : vpnLastTest(profile)}
+              {connected ? `Connected in ${vpnSessionNames(profile)}` : <VpnLastTest profile={profile} />}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">

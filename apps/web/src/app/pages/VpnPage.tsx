@@ -9,6 +9,7 @@ import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 import { onActivate } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
@@ -24,10 +25,11 @@ export function vpnLiveTunnels(p: VpnProfile): string {
   return p.connectedSessions.flatMap((s) => s.tunnelIp ?? []).join(', ');
 }
 
-export function vpnLastTest(p: VpnProfile): string {
-  if (p.status === 'unchecked') return 'Not tested';
-  const result = p.status === 'failed' ? 'Last test failed' : 'Last test passed';
-  return p.lastCheck ? `${result}, ${timeAgo(p.lastCheck)}` : result;
+export function VpnLastTest({ profile }: { profile: VpnProfile }) {
+  const now = useNow(!!profile.lastCheck);
+  if (profile.status === 'unchecked') return 'Not tested';
+  const result = profile.status === 'failed' ? 'Last test failed' : 'Last test passed';
+  return profile.lastCheck ? `${result}, ${timeAgo(profile.lastCheck, now)}` : result;
 }
 
 function VpnBadge({ profile }: { profile: VpnProfile }) {
@@ -44,7 +46,7 @@ function VpnBadge({ profile }: { profile: VpnProfile }) {
   return (
     <span className="badge off">
       <span className={`hd ${profile.status === 'failed' ? 'bad' : 'un'}`} />
-      {vpnLastTest(profile)}
+      <VpnLastTest profile={profile} />
     </span>
   );
 }
