@@ -70,6 +70,7 @@ class HandoffMixin:
                     if not await steer.keep_report(self.run_id, {
                             "id": f"lost-{row.id}", "agent": row.name, "objective": row.objective or row.action,
                             "lost": True}):
+                        await agents_repo.close_unreported(s, row, agents_repo.STOPPED_EARLY)
                         continue
                     await agents_repo.close_unreported(s, row)
         except Exception:

@@ -171,3 +171,19 @@ async def test_a_stored_report_is_not_also_named_as_lost():
     async with session_scope() as s:
         row = await agents_repo.get(s, aid)
         assert (row.status, row.outcome) == ("done", "the login is weak") and row.finished_at
+
+
+async def test_a_lost_executor_redis_did_not_keep_is_found_after_the_run_completed(monkeypatch):
+    _, rid = await _run()
+    aid = await _executor(rid, "scanner", "running")
+
+    async def refused(*args):
+        return False
+
+    r = await _live(rid)
+    with monkeypatch.context() as m:
+        m.setattr(steer, "keep_report", refused)
+        await r._restore_handoffs(None)
+    async with session_scope() as s:
+        await agents_repo.close_open(s, rid, "done")
+        assert [row.id for row in await agents_repo.unreported(s, rid)] == [aid]

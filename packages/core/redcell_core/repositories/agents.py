@@ -90,11 +90,12 @@ async def unreported(s: AsyncSession, run_id: str) -> list[Agent]:
     return list((await s.scalars(stmt)).all())
 
 
-async def close_unreported(s: AsyncSession, row: Agent) -> None:
+async def close_unreported(s: AsyncSession, row: Agent, outcome: str = LOST) -> None:
+    """Close a lost executor. With the outcome STOPPED_EARLY the next start of the run still finds it."""
     if row.status in ("running", "waiting"):
         row.status = "idle"
     row.finished_at = row.finished_at or ids.now_iso()
-    row.outcome = LOST
+    row.outcome = outcome
     await s.flush()
 
 

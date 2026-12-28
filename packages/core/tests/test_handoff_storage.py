@@ -223,3 +223,34 @@ async def test_an_executor_cancelled_while_its_report_is_stored_can_be_recovered
     with pytest.raises(asyncio.CancelledError):
         await task
     assert [(u["status"], u["outcome"]) for u in updates] == [("idle", agents_repo.STOPPED_EARLY)]
+
+
+async def test_a_lost_executor_that_was_not_stored_stays_recoverable(monkeypatch, fake_redis):
+    from types import SimpleNamespace
+
+    from redcell_core.engine.run import handoff
+
+    row = SimpleNamespace(id="ag-1", name="scanner", objective="map the ports", action="", status="running",
+                          finished_at=None, outcome=None)
+
+    async def rows(s, run_id):
+        return [row]
+
+    class _Session:
+        flush = _nothing
+
+    @asynccontextmanager
+    async def session():
+        yield _Session()
+
+    monkeypatch.setattr(handoff, "session_scope", session)
+    monkeypatch.setattr(handoff.agents_repo, "unreported", rows)
+    r = _runner(monkeypatch)
+    fake_redis.down = True
+    await r._restore_handoffs(None)
+    assert (row.status, row.outcome) == ("idle", handoff.agents_repo.STOPPED_EARLY)
+
+    fake_redis.down = False
+    await r._restore_handoffs(None)
+    assert (row.status, row.outcome) == ("idle", handoff.agents_repo.LOST)
+    assert [e["agent"] for e in r._lost_executors] == ["scanner"]
