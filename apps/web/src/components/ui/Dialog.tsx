@@ -1,53 +1,89 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Icon } from './Icon';
 
-export function Dialog({
-  open,
-  onClose,
-  title,
-  children,
-  footer,
-  width = 460,
-}: {
-  open: boolean;
+const FOCUSABLE =
+  'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, [tabindex], [contenteditable="true"]';
+
+function tabStops(panel: HTMLElement): HTMLElement[] {
+  return [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
+    (el) => el.tabIndex >= 0 && getComputedStyle(el).display !== 'none',
+  );
+}
+
+function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
+  const from = e.target as HTMLElement;
+  if (e.key !== 'Tab' || e.defaultPrevented) return;
+  const area = e.currentTarget.contains(from) ? e.currentTarget : from.closest<HTMLElement>('[data-popover]');
+  if (!area) return;
+  const stops = tabStops(area);
+  const first = stops[0];
+  const last = stops[stops.length - 1];
+  const leaving = e.shiftKey ? from === first || from === area : from === last;
+  if (!leaving) return;
+  e.preventDefault();
+  (e.shiftKey ? last : first)?.focus();
+}
+
+interface PanelProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
-}) {
+}
+
+export function Dialog({ open, ...panel }: PanelProps & { open: boolean }) {
+  return open ? <DialogPanel {...panel} /> : null;
+}
+
+function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [focusedAtOpen] = useState(() => document.activeElement);
 
   useEffect(() => {
-    if (!open) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const active = document.activeElement;
+    const opener = active === document.body || panel.contains(active) ? focusedAtOpen : active;
+    return () => {
+      if (panel.isConnected || document.activeElement !== document.body) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [focusedAtOpen]);
+
+  useEffect(() => {
     const body = bodyRef.current;
     if (!body || body.contains(document.activeElement)) return;
-    body.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])')?.focus();
-  }, [open]);
+    const field = body.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])');
+    if (field) field.focus();
+    else if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
+  }, []);
 
   const titleId = useId();
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [onClose]);
 
-  if (!open) return null;
   return (
     <div
       className="rc-modal fixed inset-0 z-[90] grid place-items-center bg-[var(--overlay)] p-4"
       onMouseDown={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="rc-modal-panel w-full overflow-hidden rounded-[var(--radius)] border border-border2 bg-panel shadow-[var(--shadow)]"
+        tabIndex={-1}
+        className="rc-modal-panel w-full outline-none overflow-hidden rounded-[var(--radius)] border border-border2 bg-panel shadow-[var(--shadow)]"
         style={{ maxWidth: width }}
         onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={keepTabInside}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">
           <h2 id={titleId} className="min-w-0 truncate text-sm font-bold">{title}</h2>

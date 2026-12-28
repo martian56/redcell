@@ -4,6 +4,7 @@ import { useProxyById, useRemoveProxy, useTestProxy, useUpdateProxy } from '@/fe
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { errorStatus } from '@/lib/errors';
@@ -23,6 +24,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function ProxyDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
+  const [confirm, confirmDialog] = useConfirm();
   const query = useProxyById(id);
   const { data: proxy, isLoading, error } = query;
   const test = useTestProxy();
@@ -84,6 +86,14 @@ export function ProxyDetailPage() {
     nav('/proxies');
   };
 
+  const askDelete = () =>
+    confirm({
+      title: 'Delete proxy',
+      body: `Delete "${proxy.label}"? This cannot be undone.`,
+      action: 'Delete',
+      run: () => void del(),
+    });
+
   return (
     <PageShell
       title={proxy.label}
@@ -100,7 +110,7 @@ export function ProxyDetailPage() {
           <Button variant="primary" disabled={test.isPending} onClick={() => void runTest()}>
             {test.isPending ? 'Testing…' : 'Test proxy'}
           </Button>
-          <Button onClick={() => void del()}>Delete</Button>
+          <Button onClick={askDelete}>Delete</Button>
         </>
       }
     >
@@ -200,6 +210,7 @@ export function ProxyDetailPage() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </PageShell>
   );
 }

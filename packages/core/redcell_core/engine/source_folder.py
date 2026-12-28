@@ -9,7 +9,7 @@ import posixpath
 import re
 from os.path import realpath
 
-from .run.support import is_source_url
+from .run.support import is_source_url, normalize_source
 
 _SYSTEM = ("/boot", "/dev", "/etc", "/proc", "/run", "/sys", "/var/run", "/var/lib/docker", "/var/lib/containerd",
            "/var/lib/containers", "/var/snap/docker")
@@ -84,10 +84,11 @@ def mountable_folder(source: str) -> str:
 
 def source_problem(kind: str | None, source: str | None) -> str | None:
     """Why a session of this kind cannot use this source, or None. Only code sessions mount a folder."""
-    if kind != "code" or not (source or "").strip() or is_source_url(source):
+    text = normalize_source(source)
+    if kind != "code" or not text or is_source_url(text):
         return None
     try:
-        mountable_folder(source)
+        mountable_folder(text)
     except SourceFolderError as exc:
         return str(exc)
     return None
