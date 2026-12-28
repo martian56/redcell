@@ -407,6 +407,7 @@
   }
 }
 .mdrawer-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -414,11 +415,14 @@
 }
 .mdrawer-nav {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .mdrawer-foot {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -426,6 +430,7 @@
   padding-top: 8px;
 }
 .mdrawer-item {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
