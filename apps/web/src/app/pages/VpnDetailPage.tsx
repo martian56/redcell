@@ -17,6 +17,7 @@ import {
   VPN_STATUS_REFRESH_MS,
   vpnEndpoint,
   vpnLastTest,
+  vpnLiveTunnels,
   vpnSessionNames,
 } from './VpnPage';
 import type { VpnTestResult } from '@redcell/api-client';
@@ -99,7 +100,6 @@ export function VpnDetailPage() {
 
   const s = profile.summary;
   const connected = profile.connectedSessions.length > 0;
-  const routes = result?.routes?.length ? result.routes : profile.routes;
 
   return (
     <PageShell title={profile.name} subtitle={`${VPN_KIND_LABEL[profile.kind]} ${vpnEndpoint(profile)}`}>
@@ -127,8 +127,8 @@ export function VpnDetailPage() {
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Fact label="Tunnel IP" value={profile.tunnelIp || '-'} />
-            <Fact label="Routes" value={routes.length ? routes.join(', ') : '-'} />
+            <Fact label="Tunnel IP" value={(connected ? vpnLiveTunnels(profile) : profile.tunnelIp) || '-'} />
+            <Fact label="Routes" value={profile.routes.length ? profile.routes.join(', ') : '-'} />
             <Fact label="Last check" value={profile.lastCheck ? new Date(profile.lastCheck).toLocaleString() : 'never'} />
             <Fact label="Sessions" value={String(profile.sessions)} />
           </div>

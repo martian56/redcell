@@ -164,6 +164,32 @@ describe('VpnDetailPage', () => {
     expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
   });
 
+  it('keeps showing the live tunnel address when the saved one is cleared', async () => {
+    const session = await h.client.sessions.create({
+      name: 'Lab box',
+      client: 'Lab',
+      scope: [],
+      targets: ['10.129.0.5'],
+      vpnProfileId: 'vpn-1',
+    });
+    await h.client.vpn.reconnect(session.id);
+    const saved = await h.client.vpn.update('vpn-1', { password: 'changed' });
+    expect(saved.tunnelIp).toBeUndefined();
+    renderAt('/vpn/vpn-1');
+    expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
+    expect(screen.getByText('10.10.14.7')).toBeInTheDocument();
+  });
+
+  it('shows the saved routes, not those of an older test, once the profile is refreshed', async () => {
+    renderAt('/vpn/vpn-1');
+    fireEvent.click(await screen.findByRole('button', { name: 'Test connection' }));
+    expect(await screen.findByText(/tunnel address 10\.10\.14\.7/)).toBeInTheDocument();
+    expect(screen.getByText('10.10.10.0/23, 10.129.0.0/16')).toBeInTheDocument();
+    await h.client.vpn.update('vpn-1', { password: 'changed' });
+    window.dispatchEvent(new Event('visibilitychange'));
+    await waitFor(() => expect(screen.queryByText('10.10.10.0/23, 10.129.0.0/16')).toBeNull());
+  });
+
   it('lists what was removed from the uploaded file', async () => {
     renderAt('/vpn/vpn-2');
     expect(await screen.findByText("Removed 'PostUp': commands never run.")).toBeInTheDocument();

@@ -20,6 +20,10 @@ export function vpnSessionNames(p: VpnProfile): string {
   return p.connectedSessions.map((s) => s.name).join(', ');
 }
 
+export function vpnLiveTunnels(p: VpnProfile): string {
+  return p.connectedSessions.flatMap((s) => s.tunnelIp ?? []).join(', ');
+}
+
 export function vpnLastTest(p: VpnProfile): string {
   if (p.status === 'unchecked') return 'Not tested';
   const result = p.status === 'failed' ? 'Last test failed' : 'Last test passed';
@@ -214,7 +218,7 @@ export function VpnPage() {
                       <VpnBadge profile={p} />
                     </td>
                     <td className="mono meta" data-label="Tunnel">
-                      {p.connectedSessions.flatMap((s) => s.tunnelIp ?? []).join(', ') || '-'}
+                      {vpnLiveTunnels(p) || '-'}
                     </td>
                     <td className="tright" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="btn sm ghost" disabled={test.isPending} onClick={() => void runTest(p.id)}>
