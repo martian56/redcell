@@ -1,9 +1,9 @@
 # Kali execution image. The engine runs every command inside a container of this,
 # so it ships with the pentest tools an engagement actually reaches for.
-# Published as martian56/kali:latest so any host can pull it:
-#     docker build -t martian56/kali:latest docker/kali && docker push martian56/kali:latest
+# Published as ghcr.io/martian56/redcell-kali:latest so any host can pull it:
+#     docker build -t ghcr.io/martian56/redcell-kali:latest docker/kali && docker push ghcr.io/martian56/redcell-kali:latest
 # Pass FULL=1 for the kali-linux-headless metapackage (~6-8 GB, slow build):
-#     docker build --build-arg FULL=1 -t martian56/kali:latest docker/kali
+#     docker build --build-arg FULL=1 -t ghcr.io/martian56/redcell-kali:latest docker/kali
 FROM kalilinux/kali-rolling
 
 ENV DEBIAN_FRONTEND=noninteractive

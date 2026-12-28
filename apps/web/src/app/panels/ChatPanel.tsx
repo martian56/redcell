@@ -5,7 +5,7 @@ import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { Spinner } from '@/components/ui/primitives';
-import { readDraft, useChatDrafts } from '@/store/chatDrafts';
+import { draftPlaybooks, readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
   useFindings,
   useHelpers,
@@ -52,7 +52,7 @@ import {
   referencedIds,
   showsInline,
 } from './chat/Attachments';
-import { usePendingFiles } from './chat/pending';
+import { useDraftFiles, useDraftPendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
 import { ChatCompactionRow } from './chat/CompactionNote';
@@ -520,17 +520,24 @@ export function ChatPanel() {
       }),
     [draftKey],
   );
-  const [playbooks, setPlaybooks] = useState<string[]>([]);
+  const playbooks = useChatDrafts((s) => draftPlaybooks(s, draftKey));
+  const setPlaybooks = useCallback(
+    (next: string[]) => useChatDrafts.getState().setPlaybooks(draftKey, next),
+    [draftKey],
+  );
+  const priority = useChatDrafts((s) => s.priority[draftKey] ?? false);
+  const setPriority = useCallback(
+    (next: boolean) => useChatDrafts.getState().setPriority(draftKey, next),
+    [draftKey],
+  );
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [newRunOpen, setNewRunOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const nextCaret = useRef<number | null>(null);
-  const draft = useRef({ text: '', playbooks: [] as string[] });
   const [pending, setPending] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -635,10 +642,6 @@ export function ChatPanel() {
     setCaret(pos);
   }, [text]);
 
-  useEffect(() => {
-    draft.current = { text, playbooks };
-  }, [text, playbooks]);
-
   const token = slashToken(text, caret);
   const tokenStart = token?.start ?? null;
   const tokenQuery = token?.query ?? null;
@@ -664,7 +667,8 @@ export function ChatPanel() {
     },
     [api, sessionId],
   );
-  const pendingFiles = usePendingFiles(upload);
+  const discard = useCallback((fileId: string) => api.files.remove(fileId), [api]);
+  const pendingFiles = useDraftPendingFiles(draftKey, upload, discard);
   const { files, add: addFiles, remove: removeFile } = pendingFiles;
 
   const sendVoice = useCallback(
@@ -771,7 +775,7 @@ export function ChatPanel() {
     cmd(
       'priority',
       priority ? 'Send this message without priority' : 'Send this message as a priority interrupt',
-      () => setPriority((p) => !p),
+      () => setPriority(!priority),
     );
     cmd('settings', 'Open the session settings', () => revealPanel('settings'), true);
     cmd('playbooks', 'Open the playbooks page', () => navigate('/playbooks'), true);
@@ -791,7 +795,7 @@ export function ChatPanel() {
       cmd('stop', `Stop ${which}`, () => stopRun(controlRunId));
     }
     return out;
-  }, [compactable, compact, controlRunId, otherLive, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
+  }, [compactable, compact, controlRunId, otherLive, runStatus, sessionId, priority, setPriority, playbooks, setPlaybooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
 
   const slashItems = useMemo(
     () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
@@ -863,7 +867,7 @@ export function ChatPanel() {
       const el = e.currentTarget;
       if (el.selectionStart === 0 && el.selectionEnd === 0) {
         e.preventDefault();
-        setPlaybooks((prev) => prev.slice(0, -1));
+        setPlaybooks(playbooks.slice(0, -1));
       }
     }
   };
@@ -884,6 +888,7 @@ export function ChatPanel() {
     }
     const draftText = text;
     const draftPriority = priority;
+    const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
@@ -903,14 +908,20 @@ export function ChatPanel() {
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
-      const now = draft.current;
-      if (fromComposer && !now.text.trim() && now.playbooks.length === 0) {
-        setText(draftText);
-        setCaret(draftText.length);
-        setPlaybooks(attached);
-        if (draftPriority) setPriority(true);
+      const drafts = useChatDrafts.getState();
+      const untouched =
+        !readDraft(sentFrom).trim() &&
+        draftPlaybooks(drafts, sentFrom).length === 0 &&
+        !drafts.priority[sentFrom] &&
+        !useDraftFiles.getState().files[sentFrom]?.length;
+      if (fromComposer && untouched) {
+        drafts.setDraft(sentFrom, draftText);
+        drafts.setPlaybooks(sentFrom, attached);
+        if (draftPriority) drafts.setPriority(sentFrom, true);
+        pendingFiles.restore(ready);
+      } else {
+        pendingFiles.settle(ready);
       }
-      pendingFiles.restore(ready);
     });
     useReadAloud.getState().stop();
     setPriority(false);
@@ -1039,7 +1050,7 @@ export function ChatPanel() {
                       <PlaybookChip
                         key={name}
                         name={name}
-                        onRemove={() => setPlaybooks((prev) => prev.filter((p) => p !== name))}
+                        onRemove={() => setPlaybooks(playbooks.filter((p) => p !== name))}
                       />
                     ))}
                     <PendingRows files={files} onRemove={removeFile} />
@@ -1053,6 +1064,7 @@ export function ChatPanel() {
               <button
                 type="button"
                 aria-label="Add context"
+                aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className={cn(
                   'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
@@ -1089,7 +1101,7 @@ export function ChatPanel() {
               {planning ? null : (
                 <button
                   type="button"
-                  onClick={() => setPriority((p) => !p)}
+                  onClick={() => setPriority(!priority)}
                   aria-label="Priority message"
                   aria-pressed={priority}
                   className={cn(

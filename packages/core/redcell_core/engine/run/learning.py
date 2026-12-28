@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from typing import Any
 
 from ...db import session_scope
@@ -93,16 +94,17 @@ def knowledge_event_text(stage: str, objective: str, entries: list) -> str:
         for e in entries]})
 
 
-def _finding_note(f) -> str:
+def _finding_note(f, mask: Callable[[str], str]) -> str:
     cwe = f", {f.cwe}" if f.cwe else ""
-    return f"- [{f.severity}, {f.status}{cwe}] {_one_line(f.title, 200)}"
+    return f"- [{f.severity}, {f.status}{cwe}] {_one_line(mask(f.title), 200)}"
 
 
-def _decision_note(d) -> str:
-    return f"- {d.agent} {d.tool} [{d.outcome}] {_one_line(d.args, 400)} -> {_one_line(d.result_summary, 260)}"
+def _decision_note(d, mask: Callable[[str], str]) -> str:
+    args, result = _one_line(mask(d.args), 400), _one_line(mask(d.result_summary), 260)
+    return f"- {d.agent} {d.tool} [{d.outcome}] {args} -> {result}"
 
 
-def pick_decisions(decisions: list, findings: list, budget: int) -> list[str]:
+def pick_decisions(decisions: list, findings: list, budget: int, mask: Callable[[str], str]) -> list[str]:
     """The steps worth reading, in order: those behind findings first, then executor reports, then the newest."""
     linked = {f.decision_id for f in findings if f.decision_id}
     work = [d for d in decisions if d.tool not in _BOOKKEEPING]
@@ -114,7 +116,7 @@ def pick_decisions(decisions: list, findings: list, budget: int) -> list[str]:
 
     chosen: list[tuple[int, str]] = []
     for d in sorted(work, key=rank):
-        note = _decision_note(d)
+        note = _decision_note(d, mask)
         if len(note) + 1 > budget:
             break
         budget -= len(note) + 1
@@ -210,7 +212,8 @@ class LearningMixin:
         if session is None:
             return []
         guard = self._leak_guard(session, findings, hosts, loot, entities)
-        material = self._lesson_material([f for f in findings if f.run_id in (None, self.run_id)], hosts, decisions)
+        material = self._lesson_material([f for f in findings if f.run_id in (None, self.run_id)], hosts, decisions,
+                                         guard.mask)
         if not material:
             return []
         known = await self._known_notes(guard, findings)
@@ -289,7 +292,8 @@ class LearningMixin:
         return LeakGuard(hosts=places, names=names, secrets=secrets, captured=captured,
                          technologies=[str(t) for h in hosts for t in h.tech or []])
 
-    def _lesson_material(self, findings, hosts, decisions) -> str:
+    def _lesson_material(self, findings, hosts, decisions, mask: Callable[[str], str]) -> str:
+        """The run record. Text is masked before it is shortened, so a cut never leaves part of a private line."""
         state = self._objective_state()
         parts = [f"Kind of engagement: {self.kind}"]
         technologies = list(dict.fromkeys(str(t) for h in hosts for t in h.tech or []))
@@ -298,7 +302,8 @@ class LearningMixin:
         if state.text:
             parts.append(f"Objective: {state.text}\nObjective met: {'yes' if state.met else 'no'}")
         if state.met:
-            parts.append("How it was met:\n" + "\n".join(f"- {_one_line(step, 300)}" for step in state.steps[:12]))
+            parts.append("How it was met:\n" + "\n".join(
+                f"- {_one_line(mask(step), 300)}" for step in state.steps[:12]))
         tasks = [t for t in self._plan_state() if t.get("title")]
         if tasks:
             parts.append("Plan:\n" + "\n".join(
@@ -306,9 +311,9 @@ class LearningMixin:
                 for t in tasks))
         live = [f for f in findings if f.status != "dismissed"]
         if live:
-            parts.append("Findings:\n" + "\n".join(_finding_note(f) for f in live[:30]))
-        head = "\n\n".join(parts)[:MATERIAL_MAX // 2]
-        steps = pick_decisions(decisions, live, MATERIAL_MAX - len(head))
+            parts.append("Findings:\n" + "\n".join(_finding_note(f, mask) for f in live[:30]))
+        head = mask("\n\n".join(parts))[:MATERIAL_MAX // 2]
+        steps = pick_decisions(decisions, live, MATERIAL_MAX - len(head), mask)
         if not (steps or live or state.met):
             return ""
         return head + ("\n\nSteps, oldest first:\n" + "\n".join(steps) if steps else "")

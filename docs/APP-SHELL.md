@@ -385,7 +385,7 @@ Applying the update is admin-gated on the server, independent of where the click
 
 Seeing the version flip after an update is a quick confirmation the update succeeded.
 
-After an update succeeds or is unconfirmed, the Updates page shows a **Reload page** button; the operator must click it to load the new web bundle and version.
+After an update succeeds or is unconfirmed, the Updates page shows a **Reload page** button for a while after the update; the operator must click it, or reload the page in the browser once the button is gone, to load the new web bundle and version.
 
 The server caches the latest-release lookup for a few minutes to respect API rate limits.
 

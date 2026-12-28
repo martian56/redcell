@@ -72,6 +72,24 @@ export function settingsValues(s: Session): SessionSettingsValues {
   };
 }
 
+function defaultRunName(runs: Run[], session: Session | undefined, instruction?: string): string {
+  const earlier = runs.filter((r) => r.sessionId === session?.id && r.kind !== 'planning').length;
+  const text = instruction?.trim() || (earlier === 0 && session?.brief) || '';
+  const words = text.normalize('NFC').split(/\s+/).filter(Boolean);
+  const start = words.slice(0, 6).join(' ');
+  const chars = Array.from(start);
+  const long = chars.length > 48;
+  const head = chars.slice(0, 48).join('');
+  const space = head.lastIndexOf(' ');
+  const kept = long ? (space > 0 && chars[48] !== ' ' ? head.slice(0, space) : head) : start;
+  const short = kept.replace(/[ .,:;]+$/, '');
+  if (!short) {
+    const day = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+    return `Run ${earlier + 1}, ${day}`;
+  }
+  return words.length > 6 || long ? `${short}...` : short;
+}
+
 function draftFromText(text: string): Partial<Session> {
   const url = /https?:\/\/[^\s<>()"'`]+/i.exec(text)?.[0];
   const ip = /\b\d{1,3}(?:\.\d{1,3}){3}\b/.exec(text)?.[0];
@@ -614,7 +632,13 @@ export function createMockClient(): ApiClient {
   };
 
   const vpnView = (p: VpnProfile): VpnProfile =>
-    structuredClone({ ...p, sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length });
+    structuredClone({
+      ...p,
+      sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length,
+      connectedSessions: db.sessions
+        .filter((s) => s.vpnState?.profileId === p.id && s.vpnState.status === 'connected')
+        .map((s) => ({ id: s.id, name: s.name, tunnelIp: s.vpnState?.tunnelIp, routes: s.vpnState?.routes ?? [] })),
+    });
 
   const checkEgress = (kind: SessionKind, proxyId?: string, vpnProfileId?: string) => {
     const reject = (detail: string) => {
@@ -704,12 +728,13 @@ export function createMockClient(): ApiClient {
     const run: Run = {
       id: nid('run'),
       sessionId: session.id,
-      name: 'Full assessment',
+      name: defaultRunName(db.runs, session),
       kind: 'engagement',
       status: 'running',
       phase: 'Reconnaissance',
       startedAt: now(),
       elapsedSec: 0,
+      activeSince: now(),
       tokens: 0,
       costUsd: 0,
       model: session.model || settings.llm.model,
@@ -790,6 +815,7 @@ export function createMockClient(): ApiClient {
           scope: input.scope,
           targets: input.targets,
           roe: input.roe,
+          brief: input.brief,
           status: 'active',
           createdAt: now(),
           serverId: input.serverId,
@@ -1046,11 +1072,12 @@ export function createMockClient(): ApiClient {
         const run: Run = {
           id: nid('run'),
           sessionId,
-          name: input.name,
+          name: input.name?.trim() ? input.name : defaultRunName(db.runs, session, input.instruction),
           status: 'running',
           phase: 'Reconnaissance',
           startedAt: now(),
           elapsedSec: 0,
+          activeSince: now(),
           tokens: 0,
           costUsd: 0,
           model:
@@ -1545,6 +1572,7 @@ export function createMockClient(): ApiClient {
           status: 'unchecked',
           routes: [],
           sessions: 0,
+          connectedSessions: [],
           createdAt: now(),
         };
         db.vpnProfiles.unshift(profile);
@@ -1605,10 +1633,13 @@ export function createMockClient(): ApiClient {
         if (!session.vpnProfileId) {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session does not use a VPN.' });
         }
+        const profile = requireVpn(session.vpnProfileId);
         session.vpnState = {
-          ...(session.vpnState ?? { routes: [] }),
+          ...session.vpnState,
           status: 'connected',
-          profileId: session.vpnProfileId,
+          profileId: profile.id,
+          tunnelIp: profile.tunnelIp,
+          routes: [...profile.routes],
           updatedAt: now(),
         };
         return structuredClone(session);
@@ -1809,7 +1840,7 @@ export function createMockClient(): ApiClient {
           kind: 'finding',
           title: 'Critical finding',
           body: 'SQL injection (error-based to union) on /api/v2/search.',
-          link: 'sessions/ses-acme',
+          link: 'findings?session=ses-acme',
           read: false,
           createdAt: iso(41),
         },
@@ -1827,7 +1858,7 @@ export function createMockClient(): ApiClient {
           kind: 'report_ready',
           title: 'Report ready',
           body: 'Assessment of ACME External Q3 is ready to download.',
-          link: 'reports',
+          link: 'reports?session=ses-acme',
           read: true,
           createdAt: iso(1440),
         },
@@ -1837,9 +1868,16 @@ export function createMockClient(): ApiClient {
         unread: items.filter((n) => !n.read).length,
       });
       return {
-        async list() {
+        async list(params) {
           await delay();
-          return feed();
+          const kinds = (params?.kind ?? '').split(',').filter(Boolean);
+          const all = feed();
+          return {
+            ...all,
+            items: all.items
+              .filter((n) => (!params?.unread || !n.read) && (!kinds.length || kinds.includes(n.kind)))
+              .slice(0, params?.limit ?? 50),
+          };
         },
         async markRead(id: string) {
           await delay(80);
@@ -1902,6 +1940,7 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
+      engagementCount: async () => { await delay(); return { total: 0 }; },
       ...createKnowledgeMock(knowledge, delay),
       index: async () => {
         await delay();
@@ -1946,6 +1985,13 @@ async function setRunStatus(
   await delay(120);
   const run = db.runs.find((r) => r.id === id);
   if (!run) throw new Error(`run ${id} not found`);
+  const at = Date.now();
+  if (status === 'running') {
+    run.activeSince ??= new Date(at).toISOString();
+  } else if (run.activeSince) {
+    run.elapsedSec += Math.max(0, Math.floor((at - Date.parse(run.activeSince)) / 1000));
+    run.activeSince = null;
+  }
   run.status = status;
   changed();
   return structuredClone(run);

@@ -50,8 +50,8 @@ export function Dialog({
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-          <h2 id={titleId} className="text-sm font-bold">{title}</h2>
-          <button type="button" className="ml-auto text-faint hover:text-text" onClick={onClose} aria-label="Close">
+          <h2 id={titleId} className="min-w-0 truncate text-sm font-bold">{title}</h2>
+          <button type="button" className="-my-3 -mr-3 ml-auto shrink-0 p-3 text-faint -outline-offset-2 hover:text-text" onClick={onClose} aria-label="Close">
             <Icon name="close" size={16} />
           </button>
         </div>

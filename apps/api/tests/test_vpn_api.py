@@ -184,6 +184,44 @@ async def _set_vpn_state(sid, state):
         await sessions_repo.update(s, sid, {"vpn_state": state})
 
 
+def test_a_profile_names_only_the_sessions_that_hold_its_tunnel_now():
+    async def saved_result(vid):
+        from redcell_core.repositories import vpn_profiles as vpn_repo
+        async with session_scope() as s:
+            await vpn_repo.record_status(s, vid, status="connected", tunnel_ip="10.66.0.9")
+
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        vid = c.post("/api/v1/vpn-profiles", json={"name": "wg", "config": WG}).json()["id"]
+        other = c.post("/api/v1/vpn-profiles", json={"name": "other", "config": WG}).json()["id"]
+        base = {"client": "C", "scope": ["10.66.0.0/24"], "targets": ["10.66.0.1"], "vpnProfileId": vid}
+        holder = c.post("/api/v1/sessions", json={**base, "name": "Holder"}).json()["id"]
+        idle = c.post("/api/v1/sessions", json={**base, "name": "Idle"}).json()["id"]
+        c.portal.call(saved_result, vid)
+
+        def held(profile_id):
+            one = c.get(f"/api/v1/vpn-profiles/{profile_id}").json()
+            row = next(p for p in c.get("/api/v1/vpn-profiles").json() if p["id"] == profile_id)
+            assert row["connectedSessions"] == one["connectedSessions"]
+            return one["connectedSessions"]
+
+        assert c.get(f"/api/v1/vpn-profiles/{vid}").json()["status"] == "connected"
+        assert held(vid) == []
+        state = {"profile_id": vid, "tunnel_ip": "10.66.0.2", "routes": ["10.66.0.0/24"]}
+        c.portal.call(_set_vpn_state, holder, {**state, "status": "connected"})
+        c.portal.call(_set_vpn_state, idle, {**state, "status": "disconnected"})
+        assert held(vid) == [{"id": holder, "name": "Holder", "tunnelIp": "10.66.0.2", "routes": ["10.66.0.0/24"]}]
+        assert held(other) == []
+        c.portal.call(_set_vpn_state, holder, {**state, "status": "reconnecting"})
+        assert held(vid) == []
+
+        for sid in (holder, idle):
+            c.delete(f"/api/v1/sessions/{sid}")
+        for pid in (vid, other):
+            c.delete(f"/api/v1/vpn-profiles/{pid}")
+
+
 def test_disconnect_reconnect_and_release_of_a_kept_tunnel(monkeypatch):
     from app.routers import resources
     sent = []

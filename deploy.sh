@@ -121,6 +121,8 @@ case "$mode" in
     say ""
     say "Point your proxy or CDN at this server. On Cloudflare, set the SSL mode to Full."
     say "The proxy provides the public certificate; the origin serves its own."
+    say "If the proxy connects from public addresses (a CDN such as Cloudflare), set"
+    say "TRUSTED_PROXIES in .env to its address ranges. See docs/DEPLOY.md."
     ;;
   *)
     say ""
@@ -167,7 +169,7 @@ if [ -n "$password" ]; then
   say " Log in and change the password in Settings."
 else
   say " The admin password was generated on the first run. Read it with:"
-  say "   docker compose logs init-secrets"
+  say "   docker compose exec api cat /run/redcell/admin_password"
   say " If you have already changed it, use your own."
 fi
 say "=================================================="

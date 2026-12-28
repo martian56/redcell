@@ -1,8 +1,9 @@
 import type { AvailableModel, HelperStatus, HelperTask, Settings } from '@redcell/api-client';
-import { useHelpers } from '@/features/hooks';
+import { useHelpers, useModelCatalog, useReadyProviders } from '@/features/hooks';
 import { Combobox } from '@/components/ui/Combobox';
 import { SelectTrigger } from '@/components/ui/fields';
 import { ModelFactsLine } from '@/features/ModelFacts';
+import { customModels } from '@/lib/customModel';
 import { modelMetaText } from '@/lib/modelMeta';
 
 export const HELPER_ROWS: { task: HelperTask; label: string; desc: string }[] = [
@@ -35,6 +36,8 @@ export function HelperModels({
   onSave: () => void;
 }) {
   const { data: statuses } = useHelpers();
+  const { data: catalog } = useModelCatalog();
+  const ready = useReadyProviders();
   const current = helpers ?? {};
   return (
     <div className="card" style={{ marginTop: 16 }}>
@@ -56,7 +59,7 @@ export function HelperModels({
             : choice &&
             (options.find((o) => o.provider === choice.provider && o.model === choice.model) ?? {
               provider: choice.provider,
-              providerLabel: choice.provider,
+              providerLabel: ready?.find((p) => p.id === choice.provider)?.label ?? choice.provider,
               model: choice.model,
             });
           const auto = status?.effective && !choice ? `Automatic (${status.effective.model})` : 'Automatic';
@@ -92,6 +95,11 @@ export function HelperModels({
                   getMeta={(m) => (m.model ? modelMetaText(m) : '')}
                   minWidth={320}
                   placeholder="Search models…"
+                  custom={{
+                    items: (text) => customModels(text, options, ready ?? [], choice?.provider),
+                    note: (m) =>
+                      modelMetaText(catalog?.find((c) => c.provider === m.provider && c.model === m.model) ?? null),
+                  }}
                   onSelect={(m) => {
                     const next = { ...current };
                     if (m === MAIN) next[row.task] = { provider: '', model: '', main: true };
@@ -105,7 +113,7 @@ export function HelperModels({
             </div>
           );
         })}
-        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} onClick={onSave}>
+        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} aria-busy={saving} onClick={onSave}>
           Save
         </button>
       </div>
