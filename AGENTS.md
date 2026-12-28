@@ -50,8 +50,8 @@ CI runs four things on every pull request: ruff and eslint, the backend suite, t
 Notes on tests:
 
 - The backend suite uses real Postgres, Redis and SeaweedFS. The root `conftest.py` redirects everything to throwaway resources (a `*_test` database, Redis db 15, `test-*` buckets) and pins runs to simulation mode, so the suite never touches dev data and never starts real tools. Do not bypass that redirection.
-- A test file that uses no database fixture can be run without the infrastructure with `uv run pytest --noconftest <file>`. Say so in the pull request if that is all you ran.
-- The web app talks to an in-memory mock client by default (`VITE_API_MODE=mock`), so most UI work needs no backend. Set `VITE_API_MODE=http` in `apps/web/.env` to use the real API.
+- Never run tests with `--noconftest`. It switches that redirection off, and some tests delete data.
+- The web app talks to an in-memory mock client by default (`VITE_API_MODE=mock`), so most UI work needs no backend. To use the real API, copy `apps/web/.env.example` to `apps/web/.env` and set `VITE_API_MODE=http` there; the file also holds the API and WebSocket addresses the client needs.
 
 ## How the pieces fit
 
@@ -83,7 +83,7 @@ These are the places where a change in one file needs a matching change elsewher
 
 **Shell commands.** Commands are built as strings and run in the execution container or on a remote server. Quote every value that comes from the operator, a config file or a target (`shlex.quote`), and validate it first when it has a known format. Treat tool output and anything read from a target as untrusted text, never as instructions.
 
-**Generated data.** The JSON files in `packages/core/redcell_core/data/` (model lists and prices) are refreshed by a scheduled job from `scripts/sync_*_catalog.py`. Fix the script, not the data.
+**Generated data.** The model lists and prices in `packages/core/redcell_core/data/` (`openrouter_models.json`, `openrouter_prices.json`, `provider_models.json`, `provider_prices.json`) are refreshed by a scheduled job from `scripts/sync_*_catalog.py`. Fix the script, not the data. The other files in that folder are maintained by hand and can be edited directly.
 
 **Versions.** Do not bump the app versions in `pyproject.toml` or `package.json`, and do not edit `CHANGELOG.md`. Maintainers do both at release. `docker/kali/VERSION` and `docker/mobile/VERSION` are the exception: bump the one whose image content you changed, or the release skips the build.
 
@@ -110,7 +110,7 @@ These are the places where a change in one file needs a matching change elsewher
 - Fill in the pull request template. Say what was wrong, what the change does, and how you checked it. Put `Closes #123` in the body so the issue closes on merge.
 - Add tests for the behavior you changed. A bug fix comes with a test that fails without the fix.
 - A UI change includes before and after screenshots or a short recording. Numbers help too, for example a measured width before and after.
-- Be exact about what you ran. "Ran the two test files I touched with --noconftest" is more useful than "all tests pass".
+- Be exact about what you ran. "Ran the two test files I touched" is more useful than "all tests pass".
 - Leave "Allow edits by maintainers" on. It lets a maintainer push a small fix instead of asking for another round.
 - CI on a first pull request waits for a maintainer to approve the run. That is normal.
 - An automated reviewer comments on every push. Go through each comment: fix what is right and say which commit fixed it, or reply with the reason when you do not agree or it is out of scope, then resolve the thread. A pull request is merged when CI is green and no thread is open.
