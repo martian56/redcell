@@ -98,10 +98,24 @@ async def test_an_empty_folder_on_a_remote_server_names_the_server():
         await r._prepare_source()
 
 
-async def test_a_login_in_the_url_is_not_repeated(monkeypatch):
+async def test_a_folder_with_only_dangling_links_is_empty():
+    class Dangling(_Backend):
+        async def run(self, command, on_output=None):
+            self.files = "" if "-xtype f" in command and "-type l" not in command else "/src/gone\n"
+            return await super().run(command, on_output)
+
     r = LiveRunner(object(), "run-src")
-    r.source = "https://user:hunter2@example.com/a/b"
-    r.backend = _Backend(128, "fatal: could not read from 'https://user:hunter2@example.com/a/b'\n")
+    r.source, r.server, r.backend = "/srv/app", None, Dangling()
+    with pytest.raises(SourceError, match="is empty or does not exist"):
+        await r._prepare_source()
+
+
+@pytest.mark.parametrize("url", ["https://user:hunter2@example.com/a/b",
+                                 "https://dev@example.test:hunter2@git.example.test/acme/app"])
+async def test_a_login_in_the_url_is_not_repeated(monkeypatch, url):
+    r = LiveRunner(object(), "run-src")
+    r.source = url
+    r.backend = _Backend(128, f"fatal: could not read from '{url}'\n")
     logged = []
 
     async def event(source, typ, text):

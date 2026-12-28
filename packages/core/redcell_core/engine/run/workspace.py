@@ -182,7 +182,7 @@ class WorkspaceMixin:
                 raise SourceError(f"The repository {shown} could not be cloned: "
                                   f"{lines[-1][:300] if lines else 'git gave no reason'}. Check the URL, and that "
                                   "the repository can be read without signing in.")
-        res = await self._exec("find /src -path /src/.git -prune -o \\( -type f -o -type l \\) -print -quit")
+        res = await self._exec("find /src -path /src/.git -prune -o -xtype f -print -quit")
         if res.exit_code != 0 or not (res.output or "").strip():
             if cloned:
                 raise SourceError(f"The repository {shown} has no files to review.")
