@@ -421,6 +421,7 @@ export const MAX_SAVED_SESSIONS = 30;
 interface WorkspaceState extends Arrangement {
   sessionId: string | null;
   saved: Record<string, SavedArrangement>;
+  dropped: string[];
   carried: Arrangement | null;
   maximized: TileId | null;
   popped: Popped;
@@ -473,24 +474,29 @@ function savedFor(saved: Record<string, SavedArrangement>, sessionId: string): S
   return Object.hasOwn(saved, sessionId) ? saved[sessionId] : undefined;
 }
 
+const MAX_DROPPED_IDS = 10 * MAX_SAVED_SESSIONS;
+
 function remember(
-  saved: Record<string, SavedArrangement>,
+  { saved, dropped }: Pick<WorkspaceState, 'saved' | 'dropped'>,
   sessionId: string,
   arrangement: Arrangement,
   touch: boolean,
-): Record<string, SavedArrangement> {
+): Pick<WorkspaceState, 'saved' | 'dropped'> {
   const known = savedFor(saved, sessionId);
   const newest = Math.max(0, ...Object.values(saved).map((a) => a.at));
   const at = known && !touch ? known.at : Math.max(Date.now(), newest + 1);
   const next = { ...saved, [sessionId]: { ...arrangementOf(arrangement), at } };
   const oldestFirst = Object.keys(next).sort((a, b) => next[a]!.at - next[b]!.at);
-  for (const id of oldestFirst.slice(0, -MAX_SAVED_SESSIONS)) delete next[id];
-  return next;
+  const aged = oldestFirst.slice(0, -MAX_SAVED_SESSIONS);
+  for (const id of aged) delete next[id];
+  const gone = [...dropped.filter((id) => id !== sessionId), ...aged].slice(-MAX_DROPPED_IDS);
+  return { saved: next, dropped: gone };
 }
 
 function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<WorkspaceState> {
-  if (s.sessionId == null || !savedFor(s.saved, s.sessionId) || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
-  return { ...patch, saved: remember(s.saved, s.sessionId, { ...s, ...patch }, false) };
+  if (s.sessionId == null || !('kind' in patch || 'layout' in patch || 'tiles' in patch)) return patch;
+  if (!savedFor(s.saved, s.sessionId) && !s.dropped.includes(s.sessionId)) return patch;
+  return { ...patch, ...remember(s, s.sessionId, { ...s, ...patch }, false) };
 }
 
 type Write = (change: (s: WorkspaceState) => Partial<WorkspaceState>) => void;
@@ -506,15 +512,16 @@ function savedPerSession(actions: (set: Write, write: Write) => WorkspaceState):
   };
 }
 
-type PersistedWorkspace = Pick<WorkspaceState, 'saved' | 'carried'>;
+type PersistedWorkspace = Pick<WorkspaceState, 'saved' | 'carried'> & Partial<Pick<WorkspaceState, 'dropped'>>;
 
-function usablePart(persisted: unknown): PersistedWorkspace {
+function usablePart(persisted: unknown): Required<PersistedWorkspace> {
   const p = (persisted ?? {}) as Partial<PersistedWorkspace>;
   return {
     saved: Object.fromEntries(
       Object.entries(p.saved ?? {}).filter(([, a]) => usable(a) && typeof a.at === 'number'),
     ),
     carried: usable(p.carried) ? arrangementOf(p.carried) : null,
+    dropped: Array.isArray(p.dropped) ? p.dropped : [],
   };
 }
 
@@ -535,6 +542,7 @@ export const useWorkspace = create<WorkspaceState>()(
       tiles: structuredClone(DEFAULT_TILES),
       sessionId: null,
       saved: {},
+      dropped: [],
       carried: null,
       maximized: null,
       popped: {},
@@ -550,17 +558,17 @@ export const useWorkspace = create<WorkspaceState>()(
           return {
             ...next,
             sessionId,
-            saved: remember(s.saved, sessionId, next, true),
+            ...remember(s, sessionId, next, true),
             carried: fresh || known ? s.carried : null,
             maximized: null,
           };
         }),
       forgetSession: (sessionId) =>
         write((s) => {
-          if (!savedFor(s.saved, sessionId)) return {};
+          if (!savedFor(s.saved, sessionId) && !s.dropped.includes(sessionId)) return {};
           const saved = { ...s.saved };
           delete saved[sessionId];
-          return { saved };
+          return { saved, dropped: s.dropped.filter((id) => id !== sessionId) };
         }),
       popOut: (sessionId, id) =>
         set((s) => {
@@ -693,14 +701,18 @@ export const useWorkspace = create<WorkspaceState>()(
       name: STORAGE_KEY,
       version: 1,
       storage: dedupedJSONStorage<PersistedWorkspace>(panelWindowSafeStorage),
-      partialize: (s): PersistedWorkspace => ({ saved: s.saved, carried: s.carried }),
+      partialize: (s): PersistedWorkspace => ({
+        saved: s.saved,
+        carried: s.carried,
+        ...(s.dropped.length > 0 && { dropped: s.dropped }),
+      }),
       migrate: (old, version) =>
         version === 0 ? { saved: {}, carried: old as Arrangement } : (old as PersistedWorkspace),
       merge: (persisted, current) => {
-        const { saved, carried } = usablePart(persisted);
+        const { saved, carried, dropped } = usablePart(persisted);
         const own = current.sessionId != null ? savedFor(saved, current.sessionId) : undefined;
         const live = arrangementOf(own ?? current);
-        return { ...current, ...live, saved, carried, maximized: keepMaximized(current.maximized, live.layout) };
+        return { ...current, ...live, saved, carried, dropped, maximized: keepMaximized(current.maximized, live.layout) };
       },
     },
   ),
