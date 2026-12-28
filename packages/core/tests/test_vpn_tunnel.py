@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import secrets
 import subprocess
@@ -1038,3 +1039,152 @@ async def test_failed_reconnect_rolls_back_partial_and_post_apply_resolv_conf_wr
     )
     stop_idx_c = next(i for i, s in enumerate(c_c.scripts) if i > rollback_idx_c and "pkill -x openvpn" in s)
     assert write_idx_c < rollback_idx_c < stop_idx_c
+
+
+class _CancelOnDnsContainer(FakeContainer):
+    def __init__(self, *, restore_exc=None, **kw):
+        super().__init__(**kw)
+        self.restore_exc = restore_exc
+        self.cancelled_once = False
+
+    async def run(self, script, on_output=None):
+        if "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in script:
+            self.scripts.append(script)
+            if self.restore_exc is not None:
+                raise self.restore_exc
+            return ExecResult(self.dns_restore_exit, self.dns_restore_out)
+        if "> /etc/resolv.conf" in script and not self.cancelled_once:
+            self.cancelled_once = True
+            self.scripts.append(script)
+            raise asyncio.CancelledError()
+        return await super().run(script, on_output=on_output)
+
+
+class _CancelOnWriteShellContainer(_ShellContainer):
+    def __init__(self, resolv_path, modified_text):
+        self._resolv_path = resolv_path
+        self._modified_text = modified_text
+        self.cancel_next = False
+
+    async def run(self, script, on_output=None):
+        if self.cancel_next and "printf" in script:
+            self.cancel_next = False
+            self._resolv_path.write_text(self._modified_text)
+            raise asyncio.CancelledError()
+        return await super().run(script, on_output=on_output)
+
+
+async def test_openvpn_cancellation_during_dns_apply_restores_dns_and_stops_client(tmp_path, monkeypatch):
+    push_line = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 10.10.10.2'\n"
+    )
+    # Test A: cancellation mid-_apply_dns rolls back DNS (even with self.dns empty) and stops OpenVPN.
+    c_a = _CancelOnDnsContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t_a = _tunnel(c_a, _ovpn_spec())
+    with pytest.raises(asyncio.CancelledError):
+        await t_a.connect()
+    assert t_a.dns == []
+    write_idx = next(i for i, s in enumerate(c_a.scripts) if "> /etc/resolv.conf" in s and "cat " not in s)
+    rollback_idx = next(
+        i for i, s in enumerate(c_a.scripts)
+        if i > write_idx and "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s
+    )
+    stop_idx = next(i for i, s in enumerate(c_a.scripts) if i > rollback_idx and "pkill -x openvpn" in s)
+    assert write_idx < rollback_idx < stop_idx
+
+    # Test B: rollback exception does not mask CancelledError, records error, and still stops OpenVPN.
+    c_b = _CancelOnDnsContainer(
+        restore_exc=RuntimeError("restore transport lost"),
+        ovpn_log=OVPN_LOG_OK,
+        push_log=push_line,
+    )
+    t_b = _tunnel(c_b, _ovpn_spec())
+    with pytest.raises(asyncio.CancelledError):
+        await t_b.connect()
+    assert t_b.error and "restore transport lost" in t_b.error
+    assert any("pkill -x openvpn" in s for s in c_b.scripts[-1:])
+
+    c_b2 = _CancelOnDnsContainer(
+        dns_restore_exit=1,
+        dns_restore_out="restore failed",
+        ovpn_log=OVPN_LOG_OK,
+        push_log=push_line,
+    )
+    t_b2 = _tunnel(c_b2, _ovpn_spec())
+    with pytest.raises(asyncio.CancelledError):
+        await t_b2.connect()
+    assert t_b2.error and "restore failed" in t_b2.error
+    assert any("pkill -x openvpn" in s for s in c_b2.scripts[-1:])
+
+    # Test C: WireGuard cancellation during _apply_dns rolls back DNS and tears down interface.
+    c_c = _CancelOnDnsContainer(mode="wg")
+    t_c = _tunnel(c_c, _wg_spec())
+    with pytest.raises(asyncio.CancelledError):
+        await t_c.connect()
+    assert t_c.dns == []
+    wg_write_idx = next(i for i, s in enumerate(c_c.scripts) if "> /etc/resolv.conf" in s and "cat " not in s)
+    wg_rb_idx = next(
+        i for i, s in enumerate(c_c.scripts)
+        if i > wg_write_idx and "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s
+    )
+    wg_stop_idx = next(i for i, s in enumerate(c_c.scripts) if i > wg_rb_idx and "wg-quick down" in s)
+    assert wg_write_idx < wg_rb_idx < wg_stop_idx
+
+    # Test D: real shell rollback restores resolv.conf modified before cancellation while retaining backup.
+    vpn_dir = tmp_path / "rcvpn"
+    resolv = tmp_path / "resolv.conf"
+    orig_text = "nameserver 127.0.0.11\noptions ndots:0\n"
+    resolv.write_text(orig_text)
+    vpn_dir.mkdir()
+    (vpn_dir / "resolv.conf.orig").write_text(orig_text)
+    monkeypatch.setattr(vpn_mod, "VPN_DIR", str(vpn_dir))
+    monkeypatch.setattr(vpn_mod, "RESOLV_CONF", str(resolv))
+
+    sh_backend = _CancelOnWriteShellContainer(resolv, "nameserver 10.10.10.2\n")
+    t_d = _tunnel(sh_backend, _ovpn_spec())
+    sh_backend.cancel_next = True
+    with pytest.raises(asyncio.CancelledError):
+        await t_d._apply_dns(["10.10.10.2"])
+    assert t_d.dns == []
+    assert resolv.read_text() == orig_text
+    assert (vpn_dir / "resolv.conf.orig").read_text() == orig_text
+
+
+async def test_openvpn_route_nopull_suppresses_pushed_dns_but_preserves_static_dns():
+    push_line = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 10.1.0.53,dhcp-option DOMAIN pushed.internal,"
+        "dns server 0 address 10.1.0.54,dns search-domains pushed2.internal'\n"
+    )
+    for directive in ("route-nopull", "--route-nopull"):
+        cfg = f"client\nremote edge.example 1337\n{directive}\n<ca>\nX\n</ca>\n"
+        c = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+        t = _tunnel(c, _ovpn_spec(config=cfg))
+        await t.connect()
+        assert t.status == "connected"
+        assert t.dns == []
+        assert not any("> /etc/resolv.conf" in s for s in c.scripts)
+
+    static_cfg = (
+        "client\nremote edge.example 1337\n"
+        "route-nopull\n"
+        "dhcp-option DNS 10.10.10.5\n"
+        "dns server 0 address 10.10.10.6\n"
+        "dhcp-option DOMAIN corp.internal\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c_static = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t_static = _tunnel(c_static, _ovpn_spec(config=static_cfg))
+    await t_static.connect()
+    assert t_static.dns == ["10.10.10.6", "10.10.10.5", "corp.internal"]
+
+    commented_cfg = (
+        "client\nremote edge.example 1337\n"
+        "# route-nopull\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c_commented = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t_commented = _tunnel(c_commented, _ovpn_spec(config=commented_cfg))
+    await t_commented.connect()
+    assert t_commented.dns == ["10.1.0.54", "10.1.0.53", "pushed.internal", "pushed2.internal"]

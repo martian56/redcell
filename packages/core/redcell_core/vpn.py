@@ -40,6 +40,7 @@ class OpenVpnDnsConfig:
     legacy_servers: list[str] = field(default_factory=list)
     domains: list[str] = field(default_factory=list)
     pull_filters: list[tuple[str, str]] = field(default_factory=list)
+    route_nopull: bool = False
 
     @property
     def has_dns(self) -> bool:
@@ -488,6 +489,8 @@ def parse_openvpn_config_dns(config: str) -> OpenVpnDnsConfig:
         args = tokens[1:]
         if name == "pull-filter" and len(args) >= 2 and args[0].lower() in ("accept", "ignore", "reject"):
             result.pull_filters.append((args[0].lower(), args[1]))
+        elif name == "route-nopull" and not args:
+            result.route_nopull = True
         elif name in ("dhcp-option", "dns"):
             apply_openvpn_dns_tokens(tokens, result, pulled=False)
     return result
