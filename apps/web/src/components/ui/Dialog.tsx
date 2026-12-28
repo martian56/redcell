@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { Icon } from './Icon';
 
 const FOCUSABLE =
@@ -24,44 +24,51 @@ function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
   (e.shiftKey ? last : first)?.focus();
 }
 
-export function Dialog({
-  open,
-  onClose,
-  title,
-  children,
-  footer,
-  width = 460,
-}: {
-  open: boolean;
+interface PanelProps {
   onClose: () => void;
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
-}) {
+}
+
+export function Dialog({ open, ...panel }: PanelProps & { open: boolean }) {
+  return open ? <DialogPanel {...panel} /> : null;
+}
+
+function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
+  const [focusedAtOpen] = useState(() => document.activeElement);
 
   useEffect(() => {
-    if (!open) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const active = document.activeElement;
+    const opener = active === document.body || panel.contains(active) ? focusedAtOpen : active;
+    return () => {
+      if (panel.isConnected || document.activeElement !== document.body) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [focusedAtOpen]);
+
+  useEffect(() => {
     const body = bodyRef.current;
     if (!body || body.contains(document.activeElement)) return;
     const field = body.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])');
     if (field) field.focus();
     else if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
-  }, [open]);
+  }, []);
 
   const titleId = useId();
   useEffect(() => {
-    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+  }, [onClose]);
 
-  if (!open) return null;
   return (
     <div
       className="rc-modal fixed inset-0 z-[90] grid place-items-center bg-[var(--overlay)] p-4"
