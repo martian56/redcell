@@ -134,6 +134,7 @@ export function makeFixtures(): Fixtures {
       phase: 'Exploitation',
       startedAt: minutesAgo(73),
       elapsedSec: 73 * 60,
+      activeSince: minutesAgo(0),
       tokens: 4_810_000,
       costUsd: 6.2,
       model: 'kimi-k3',
@@ -154,6 +155,7 @@ export function makeFixtures(): Fixtures {
       phase: 'Reconnaissance',
       startedAt: minutesAgo(22),
       elapsedSec: 22 * 60,
+      activeSince: minutesAgo(0),
       tokens: 900_000,
       costUsd: 1.1,
       model: 'deepseek-v4-pro',
@@ -360,6 +362,7 @@ export function makeFixtures(): Fixtures {
       tunnelIp: '10.10.14.7',
       routes: ['10.10.10.0/23', '10.129.0.0/16'],
       sessions: 0,
+      connectedSessions: [],
       createdAt: minutesAgo(3000),
     },
     {
@@ -380,6 +383,7 @@ export function makeFixtures(): Fixtures {
       status: 'unchecked',
       routes: [],
       sessions: 0,
+      connectedSessions: [],
       createdAt: minutesAgo(900),
     },
   ];

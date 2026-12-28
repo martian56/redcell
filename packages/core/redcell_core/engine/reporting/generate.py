@@ -168,18 +168,19 @@ async def generate_report(report_id: str) -> None:
             brand = ReportSettings(**cfg.report) if cfg.report else ReportSettings()
             provider = session.provider or base.provider
             model = session.model or base.model
-            api_key, api_base = await creds_repo.get_secret(s, provider)
-            if not api_key and provider == base.provider:
-                api_key, api_base = base.api_key, base.api_base
+            from ..llm import LlmClient, has_usable_credentials, resolve_provider_credentials
+            stored_key, stored_base = await creds_repo.get_secret(s, provider)
+            api_key, api_base = resolve_provider_credentials(
+                provider, stored_key, stored_base, base, inherit_same_provider_base=True,
+            )
             formats = report.formats or ["pdf", "json", "sarif"]
             title = report.title
             sid = report.session_id
 
         llm = None
-        if api_key:
-            from ..llm import LlmClient
+        if has_usable_credentials(provider, api_key, api_base):
             llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
-                                        api_base=api_base or base.api_base,
+                                        api_base=api_base,
                                         reasoning_effort=base.reasoning_effort))
 
         narrative = await write_narrative(llm, session, findings, hosts, loot)
@@ -233,7 +234,7 @@ async def generate_report(report_id: str) -> None:
                 kind="report_ready",
                 title="Report ready",
                 body=f"{title} is ready to download." if title else "A report is ready.",
-                link="reports",
+                link=f"reports?session={sid}&report={report_id}",
             )
     except Exception as exc:
         async with session_scope() as s:
@@ -243,6 +244,6 @@ async def generate_report(report_id: str) -> None:
                 kind="report_failed",
                 title="Report generation failed",
                 body=f"{report.title if report else 'A report'} could not be generated: {str(exc)[:160]}",
-                link="reports",
+                link=f"reports?session={report.session_id}&report={report_id}" if report else "reports",
             )
         raise

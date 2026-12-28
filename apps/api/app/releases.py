@@ -20,7 +20,7 @@ _HEADERS = {
     "x-github-api-version": "2022-11-28",
     "user-agent": "redcell-updates",
 }
-_KALI_ROW = re.compile(r"^\|\s*Kali\s*\|[^|]*\|\s*v?([0-9][0-9A-Za-z.\-+]*)\s*\|", re.M | re.I)
+_IMAGE_ROW = re.compile(r"^\|\s*([A-Za-z]+)\s*\|[^|]*\|\s*[vV]?([0-9][0-9A-Za-z.\-+]*)\s*\|", re.M)
 
 
 def norm(v: str | None) -> tuple[int, ...]:
@@ -37,9 +37,11 @@ def bare(v: str | None) -> str:
     return (v or "").strip().lstrip("vV")
 
 
-def kali_version_from_notes(body: str | None) -> str | None:
-    m = _KALI_ROW.search(body or "")
-    return m.group(1) if m else None
+def image_versions_from_notes(body: str | None) -> dict[str, str]:
+    versions: dict[str, str] = {}
+    for m in _IMAGE_ROW.finditer(body or ""):
+        versions.setdefault(m.group(1).lower(), m.group(2))
+    return versions
 
 
 @dataclass
@@ -51,6 +53,7 @@ class Release:
     body: str
     url: str
     kali_version: str | None
+    mobile_version: str | None
 
 
 @dataclass
@@ -86,6 +89,7 @@ def _parse(items: list[dict[str, Any]]) -> list[Release]:
         if not tag or not norm(tag):
             continue
         body = str(it.get("body") or "")[:MAX_BODY]
+        images = image_versions_from_notes(body)
         out.append(Release(
             tag=tag,
             version=bare(tag),
@@ -93,7 +97,8 @@ def _parse(items: list[dict[str, Any]]) -> list[Release]:
             published_at=it.get("published_at"),
             body=body,
             url=str(it.get("html_url") or f"https://github.com/{REPO}/releases/tag/{tag}"),
-            kali_version=kali_version_from_notes(body),
+            kali_version=images.get("kali"),
+            mobile_version=images.get("mobile"),
         ))
     out.sort(key=lambda r: norm(r.tag), reverse=True)
     return out

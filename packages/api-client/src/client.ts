@@ -37,6 +37,7 @@ import type {
   Listener,
   ListQuery,
   LootItem,
+  MemoryCount,
   MemorySearchInput,
   NgrokStatus,
   Notification,
@@ -87,7 +88,7 @@ import type {
   UpdateChecks,
   UpdateStatus,
   UpdateRecord,
-  KaliInfo,
+  ImageInfo,
 } from './types';
 
 export type Unsubscribe = () => void;
@@ -142,7 +143,7 @@ export interface CreateDraftSessionInput {
 }
 
 export interface CreateRunInput {
-  name: string;
+  name?: string;
   model?: string;
   provider?: string;
   instruction?: string;
@@ -151,11 +152,6 @@ export interface CreateRunInput {
 export interface OpenShellInput {
   kind: Shell['kind'];
   label?: string;
-}
-
-export interface StartListenerInput {
-  kind: Listener['kind'];
-  bind: string;
 }
 
 export interface CreateServerInput {
@@ -249,7 +245,6 @@ export interface ApiClient {
   };
   listeners: {
     list(sessionId: string, params?: ListQuery): Promise<Listener[]>;
-    start(sessionId: string, input: StartListenerInput): Promise<Listener>;
   };
   proxy: {
     history(sessionId: string, params?: ListQuery): Promise<ProxyEntry[]>;
@@ -348,10 +343,11 @@ export interface ApiClient {
     updateChecks(): Promise<UpdateChecks>;
     updateStatus(): Promise<UpdateStatus>;
     updateHistory(): Promise<UpdateRecord[]>;
-    kali(): Promise<KaliInfo>;
+    kali(): Promise<ImageInfo>;
+    mobile(): Promise<ImageInfo>;
   };
   notifications: {
-    list(params?: ListQuery): Promise<NotificationFeed>;
+    list(params?: { limit?: number; unread?: boolean; kind?: string }): Promise<NotificationFeed>;
     markRead(id: string): Promise<NotificationFeed>;
     markAllRead(): Promise<NotificationFeed>;
     subscribe(cb: (n: Notification) => void): Unsubscribe;
@@ -365,7 +361,9 @@ export interface ApiClient {
   };
   memory: {
     engagements(params?: ListQuery): Promise<EngagementMemory[]>;
+    engagementCount(params?: ListQuery): Promise<MemoryCount>;
     knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    knowledgeCount(params?: ListQuery): Promise<MemoryCount>;
     knowledgeEntry(id: string): Promise<KnowledgeEntry>;
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;

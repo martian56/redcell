@@ -28,6 +28,14 @@ describe('CommandPalette', () => {
     expect(nav).toHaveBeenCalledWith('/sessions/ses-42');
   });
 
+  it('opens the notifications page', () => {
+    render(<CommandPalette open onClose={() => {}} />);
+    const input = screen.getByPlaceholderText(/search sessions/i);
+    fireEvent.change(input, { target: { value: 'notif' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(nav).toHaveBeenCalledWith('/notifications');
+  });
+
   it('finds a server by its host and a proxy by its url', () => {
     render(<CommandPalette open onClose={() => {}} />);
     const input = screen.getByPlaceholderText(/search sessions/i);

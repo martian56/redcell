@@ -167,13 +167,13 @@ class BrowserMobileMixin:
             path = f"/tmp/hook_{ids.new_id('fr')}.js"
             await self.backend.stage_file(path, script.encode())
             code, out = await run(f"{mobkit.connect()}; {mobkit.frida_run_script(pkg, path, timeout)} 2>&1")
-            return {"ok": code == 0, "output": out[-3000:]}
+            return {"ok": code == 0, "timed_out": code == 124, "output": out[-3000:]}
         if action == "ssl_unpin":
             if not pkg:
                 return {"ok": False, "error": "ssl_unpin needs a package"}
             code, out = await run(
                 f"{mobkit.connect()}; {mobkit.objection_startup(pkg, mobkit.SSL_UNPIN_STARTUP, timeout)} 2>&1")
-            return {"ok": code == 0, "output": out[-3000:]}
+            return {"ok": mobkit.objection_exit_ok(code), "timed_out": code == 124, "output": out[-3000:]}
         return {"ok": False, "error": f"unknown mobile action: {action}"}
 
     async def _watch_browser_control(self) -> None:

@@ -4,7 +4,8 @@ import type { Agent, RunContext } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { fmtCost, fmtShort } from '@/lib/format';
 import { byStart, isActive, splitAgents } from '@/features/agents';
-import { useAgentGraph } from '@/features/hooks';
+import { useAgentGraph, useModelFacts, useRun } from '@/features/hooks';
+import { costUnknown } from '@/lib/modelMeta';
 import {
   TONE_COLOR,
   contextShare,
@@ -102,6 +103,11 @@ function MeterPopover({
   onClose: () => void;
 }) {
   const { data: graph } = useAgentGraph(runId);
+  const { data: run } = useRun(runId);
+  const provider = run?.model === agent.model ? run?.provider : null;
+  const facts = useModelFacts(provider, agent.model);
+  const cost = agent.costUsd ?? 0;
+  const noCost = costUnknown(cost, (agent.inputTokens ?? 0) + (agent.outputTokens ?? 0), facts, provider);
   const { selectAgent } = useSelectAgent();
   const working = splitAgents(graph?.nodes ?? []).executors.filter(isActive).sort(byStart);
   const percent = sharePercent(agent);
@@ -120,7 +126,7 @@ function MeterPopover({
       <dl className="mt-3 flex flex-col gap-1 border-t border-border pt-2.5 text-[12px]">
         <Fact label="Input tokens" value={fmtShort(agent.inputTokens ?? 0)} />
         <Fact label="Output tokens" value={fmtShort(agent.outputTokens ?? 0)} />
-        <Fact label="Cost" value={fmtCost(agent.costUsd ?? 0)} />
+        <Fact label="Cost" value={noCost ? 'Unknown' : fmtCost(cost)} />
       </dl>
       <SubAgents
         agents={working}

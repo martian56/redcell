@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -146,6 +146,7 @@ describe('Session settings save paths', () => {
     fireEvent.change(screen.getByLabelText('Add assessment files'), { target: { files: [file] } });
     expect(await screen.findByText('app.apk')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('app.apk')).toBeNull());
   });
 });
@@ -160,5 +161,101 @@ describe('Session settings model picker', () => {
     fireEvent.click(await screen.findByText('kimi-k3'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith('ses-initech', { provider: 'moonshot', model: 'kimi-k3' }));
+  });
+});
+
+describe('Session settings model', () => {
+  it('saves a typed model id and shows it when opened again', async () => {
+    const { unmount } = renderPanel();
+    await waitFor(() => expect(trigger('Default (from Settings)')).toBeTruthy());
+    fireEvent.click(trigger('Default (from Settings)'));
+    fireEvent.change(await screen.findByPlaceholderText('Search models…'), { target: { value: 'vendor/text-model' } });
+    fireEvent.click((await screen.findAllByRole('button', { name: /Use "vendor\/text-model"/ }))[0]!);
+    fireEvent.click(screen.getByRole('button', { name: /^Save/ }));
+    await waitFor(async () => expect((await h.client.sessions.get('ses-initech')).model).toBe('vendor/text-model'));
+    unmount();
+    renderPanel();
+    await waitFor(() => expect(trigger('vendor/text-model')).toBeTruthy());
+    expect(await screen.findByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
+  });
+});
+
+describe('Session settings VPN on a phone', () => {
+  const phone = (matches: boolean) =>
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) => ({ matches, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    );
+
+  async function withFailedVpn(runStatus: 'running' | 'stopped' = 'running', tunnelProfile = 'vpn-1') {
+    await h.client.sessions.update('ses-initech', { vpnProfileId: 'vpn-1' });
+    const get = h.client.sessions.get;
+    vi.spyOn(h.client.sessions, 'get').mockImplementation(async (id) => {
+      const session = await get(id);
+      return {
+        ...session,
+        vpnState: session.vpnState ?? {
+          status: 'failed',
+          profileId: tunnelProfile,
+          routes: [],
+          error: 'The VPN server did not answer.',
+        },
+      };
+    });
+    const run = (await h.client.runs.list('ses-initech'))[0]!;
+    vi.spyOn(h.client.runs, 'list').mockResolvedValue([{ ...run, status: runStatus }]);
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the failed tunnel and reconnects or disconnects it', async () => {
+    phone(true);
+    await withFailedVpn();
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    expect(await section.findByText('Failed')).toBeInTheDocument();
+    expect(section.getByText('The VPN server did not answer.')).toBeInTheDocument();
+    fireEvent.click(section.getByRole('button', { name: 'Reconnect' }));
+    expect(await section.findByText('Connected')).toBeInTheDocument();
+    expect(section.queryByText('The VPN server did not answer.')).toBeNull();
+    fireEvent.click(section.getByRole('button', { name: 'Disconnect' }));
+    expect(await section.findByText('Off')).toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
+  });
+
+  it('still says that the tunnel failed after the run has ended', async () => {
+    phone(true);
+    await withFailedVpn('stopped');
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    expect(await section.findByText('The VPN server did not answer.')).toBeInTheDocument();
+    expect(section.getByText('Failed')).toBeInTheDocument();
+    expect(section.queryByText('Off')).toBeNull();
+  });
+
+  it('can still reconnect the tunnel of the run after another profile was picked', async () => {
+    phone(true);
+    await withFailedVpn('running', 'vpn-2');
+    const reconnect = vi.spyOn(h.client.vpn, 'reconnect');
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    const button = section.getByRole('button', { name: 'Reconnect' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(reconnect).toHaveBeenCalledWith('ses-initech'));
+  });
+
+  it('is left out without a VPN profile and on a desktop, where the header has it', async () => {
+    const media = phone(true);
+    const { unmount } = renderPanel();
+    await screen.findByText(/Changes apply to the next run/);
+    expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
+    unmount();
+
+    media.mockRestore();
+    phone(false);
+    await withFailedVpn();
+    renderPanel();
+    await screen.findByText(/Changes apply to the next run/);
+    expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
   });
 });

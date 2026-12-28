@@ -72,6 +72,18 @@ jobs:
           docker compose -f docker-compose.dev.yml ps
           exit 1
 
+      - name: Migrate an empty database and compare it with the models
+        working-directory: packages/core
+        run: |
+          heads=$(uv run alembic heads)
+          if [ "$(printf '%s\n' "$heads" | grep -c '(head)')" -ne 1 ]; then
+            echo "::error::Expected one migration head. Set down_revision so the revisions form one chain."
+            printf '%s\n' "$heads"
+            exit 1
+          fi
+          uv run rc db upgrade
+          uv run alembic check
+
       - name: Run tests
         run: uv run pytest -q
 

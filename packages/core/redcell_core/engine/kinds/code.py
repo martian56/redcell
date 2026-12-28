@@ -17,8 +17,8 @@ CODE = Kind(
     id="code",
     label="Code review",
     orchestrator_sections=(
-        "code_role", "objective", "code_source", "code_review",
-        "operator_comms", "task_plan", "finish_review", "plain_text",
+        "code_role", "objective", "rules_of_engagement", "run_brief", "code_source", "assessment_files",
+        "code_review", "operator_comms", "task_plan", "finish_review", "plain_text",
     ),
     executor_sections=("code_role", "code_read_only"),
     default_skills=("Secrets and credentials in source code",),

@@ -33,6 +33,7 @@ from redcell_core.security import current_user
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db
+from ..model_choice import check_models, chosen_models
 
 router = APIRouter(tags=["settings"], dependencies=[Depends(current_user)])
 
@@ -63,6 +64,8 @@ async def get_settings(s: AsyncSession = Depends(db)) -> Settings:
 
 @router.post("/settings", response_model=Settings)
 async def save_settings(body: Settings, s: AsyncSession = Depends(db)) -> Settings:
+    saved = chosen_models(LlmSettings(**((await settings_repo.get(s)).llm or {})))
+    await check_models(s, [m for m in chosen_models(body.llm) if m not in saved])
     before = await _embedding_state(s)
     row = await settings_repo.save(s, body.model_dump())
     await _index_if_changed(s, before)
