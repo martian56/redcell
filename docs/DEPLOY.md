@@ -78,6 +78,14 @@ Use this when the domain does not resolve directly to the server, for example wh
 
 This mode mounts `docker/caddy/Caddyfile.proxy` by setting `CADDYFILE=Caddyfile.proxy` in `.env`.
 
+Every request now reaches this server from the proxy, so the proxy has to say who the visitor is. Caddy reads the visitor's address from the proxy's `X-Forwarded-For` header, but only when the connection comes from an address listed in `TRUSTED_PROXIES`. The default, `private_ranges`, covers a proxy on the same host or private network, such as Coolify, Traefik or nginx. For a CDN that connects from public addresses, list its ranges in `.env`, space separated, and restart Caddy with `docker compose up -d caddy`. Cloudflare publishes its ranges at https://www.cloudflare.com/ips/:
+
+```bash
+TRUSTED_PROXIES=173.245.48.0/20 103.21.244.0/22 2400:cb00::/32
+```
+
+Without it the server still works, but every visitor appears to come from the CDN's address, so they all share one login limit: ten failed sign-ins in a minute from anyone lock the sign-in page for everyone, you included, until the minute passes. Do not list addresses you do not control or trust: anything on that list can claim to be any visitor.
+
 ## Behind Cloudflare
 
 When a domain's DNS record is proxied (the orange cloud), it resolves to Cloudflare, not your server. Choose mode 3.

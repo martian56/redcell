@@ -1,9 +1,15 @@
+{
+	servers {
+		trusted_proxies static {$TRUSTED_PROXIES:private_ranges}
+	}
+}
+
 (app) {
 	encode gzip zstd
 
 	handle /api/* {
 		reverse_proxy api:8080 {
-			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-For {client_ip}
 		}
 	}
 
