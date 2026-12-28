@@ -15,6 +15,8 @@ import uuid
 import redis.asyncio as redis
 
 from .config import settings
+from .logs import get_logger
+from .signing import nonce_if_valid, signed
 
 _r = redis.from_url(settings.redis_url, decode_responses=True)
 
@@ -40,9 +42,9 @@ async def push_steer(run_id: str, text: str, *,
                      message_id: str | None = None) -> bool:
     """Queue an operator directive; False when Redis did not keep it."""
     try:
-        payload = json.dumps({"id": uuid.uuid4().hex, "text": text, "attachments": attachments or [],
-                              "priority": priority, "playbooks": playbooks or [],
-                              "message_id": message_id})
+        payload = json.dumps(signed(_steer_key(run_id), {
+            "id": uuid.uuid4().hex, "text": text, "attachments": attachments or [], "priority": priority,
+            "playbooks": playbooks or [], "message_id": message_id}))
         await _r.rpush(_steer_key(run_id), payload)
         return True
     except Exception:
@@ -50,22 +52,29 @@ async def push_steer(run_id: str, text: str, *,
 
 
 async def read_steer(run_id: str) -> list[dict]:
-    """The queued directives in order. They stay queued until `ack_steer` gets their ids."""
+    """The queued directives in order. They stay queued until `ack_steer` gets their ids.
+    One without a valid signature is dropped from the queue."""
+    key = _steer_key(run_id)
+    out: list[dict] = []
     try:
-        values = await _r.lrange(_steer_key(run_id), 0, -1)
+        for value in await _r.lrange(key, 0, -1):
+            parsed = _parsed(value)
+            if nonce_if_valid(key, parsed) and parsed.get("id"):
+                out.append(parsed)
+                continue
+            await _r.lrem(key, 1, value)
+            get_logger("steer").warning("dropped an operator directive without a valid signature in run %s", run_id)
     except Exception:
         return []
-    return [_directive(v) for v in values]
+    return out
 
 
-def _directive(value: str) -> dict:
+def _parsed(value: str) -> dict | None:
     try:
         parsed = json.loads(value)
     except (json.JSONDecodeError, TypeError):
-        parsed = None
-    if not isinstance(parsed, dict):
-        parsed = {"text": str(value), "attachments": [], "priority": False}
-    return {**parsed, "id": parsed.get("id") or value}
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 async def ack_steer(run_id: str, ids: list[str]) -> bool:
@@ -73,7 +82,7 @@ async def ack_steer(run_id: str, ids: list[str]) -> bool:
     done = set(ids)
     try:
         for value in await _r.lrange(_steer_key(run_id), 0, -1):
-            if _directive(value)["id"] in done:
+            if ((_parsed(value) or {}).get("id")) in done:
                 await _r.lrem(_steer_key(run_id), 1, value)
         return True
     except Exception:

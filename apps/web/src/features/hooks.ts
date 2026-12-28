@@ -147,20 +147,19 @@ export function useRun(id: string | null) {
 }
 
 export function useElapsed(run: Run | undefined): number {
-  const active = run?.status === 'running';
-  const startMs = run?.startedAt ? new Date(run.startedAt).getTime() : 0;
+  const sinceMs = run?.activeSince ? new Date(run.activeSince).getTime() : 0;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!active || !startMs) return;
+    if (!sinceMs) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [active, startMs]);
+  }, [sinceMs]);
 
   if (!run) return 0;
-  if (!active) return run.elapsedSec;
-  return Math.max(0, Math.floor((now - startMs) / 1000));
+  if (!sinceMs) return run.elapsedSec;
+  return run.elapsedSec + Math.max(0, Math.floor((now - sinceMs) / 1000));
 }
 
 // Panels poll while open to track a live run without a per-entity websocket.
@@ -628,17 +627,18 @@ export function useRemoveProxy() {
   });
 }
 
-export function useVpnProfiles() {
+export function useVpnProfiles(refetchInterval?: number) {
   const api = useApi();
-  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list() });
+  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list(), refetchInterval });
 }
 
-export function useVpnProfile(id: string | null) {
+export function useVpnProfile(id: string | null, refetchInterval?: number) {
   const api = useApi();
   return useQuery({
     queryKey: ['vpn-profile', id],
     queryFn: () => api.vpn.get(id as string),
     enabled: !!id,
+    refetchInterval,
   });
 }
 
@@ -992,6 +992,7 @@ export function useCheckReleases() {
       void qc.invalidateQueries({ queryKey: ['system', 'version'] });
       void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
       void qc.invalidateQueries({ queryKey: ['system', 'kali'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'mobile'] });
       void qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -1021,6 +1022,11 @@ export function useUpdateHistory() {
 export function useKaliInfo() {
   const api = useApi();
   return useQuery({ queryKey: ['system', 'kali'], queryFn: () => api.system.kali() });
+}
+
+export function useMobileInfo() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'mobile'], queryFn: () => api.system.mobile() });
 }
 
 export function useFiles(sessionId: string | null) {

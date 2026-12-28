@@ -5,11 +5,13 @@ import json
 
 import pytest
 from redcell_core import steer
+from redcell_core.bus import chat_channel
 from redcell_core.db import session_scope
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import skills as skills_repo
+from redcell_core.signing import signed
 from redcell_core.skills import clear_cache
 
 SQLI = "SQL injection testing"
@@ -166,7 +168,8 @@ async def test_a_restarted_runner_still_applies_the_playbooks_from_state(monkeyp
 @pytest.mark.asyncio
 async def test_an_answer_with_new_playbooks_does_not_rearm_carried_ones(monkeypatch):
     r = await _runner()
-    r.bus = _ChatBus([{"role": "operator", "text": "use uploads too", "playbooks": [UPLOAD]}])
+    r.bus = _ChatBus([signed(chat_channel(r.run_id), {
+        "role": "operator", "text": "use uploads too", "playbooks": [UPLOAD]})])
     after = await r._act({"messages": [], "operator_playbooks": [SQLI], "pending": _turn(
         _call(0, "delegate", agent="executor", objective="map the open ports"),
         _call(1, "ask_operator", question="Anything else?"),

@@ -13,9 +13,9 @@ import type { ServerTestResult } from '@redcell/api-client';
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
-      <span className="font-mono text-[12px] text-text">{value}</span>
+      <span className="break-words font-mono text-[12px] text-text">{value}</span>
     </div>
   );
 }

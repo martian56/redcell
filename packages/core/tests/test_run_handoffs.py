@@ -151,13 +151,13 @@ async def test_reports_given_by_await_executors_are_kept_until_that_step_is_save
     assert await steer.kept_reports(rid) == []
 
 
-async def test_messages_queued_before_ids_existed_are_read_and_removed():
+async def test_queued_messages_without_a_signature_are_dropped():
     _, rid = await _run()
     await steer._r.rpush(f"steer:{rid}", json.dumps({"text": "old"}), "plain")
-    queued = await steer.read_steer(rid)
-    assert [d["text"] for d in queued] == ["old", "plain"]
-    await steer.ack_steer(rid, [queued[0]["id"]])
-    assert [d["text"] for d in await steer.read_steer(rid)] == ["plain"]
+    await steer.push_steer(rid, "signed one")
+    assert [d["text"] for d in await steer.read_steer(rid)] == ["signed one"]
+    assert await steer._r.llen(f"steer:{rid}") == 1
+
 
 
 async def test_a_stored_report_is_not_also_named_as_lost():
