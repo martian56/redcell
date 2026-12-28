@@ -17,7 +17,8 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 - **postgres** - application database (named volume `redcell_pg`).
 - **redis** - job queue and pub/sub for live updates.
 - **seaweedfs** - S3-compatible object storage (named volume `redcell_seaweed`).
-- **init-secrets** - generates the secret key, JWT secret, and first admin password on first run.
+- **init-secrets** - generates the secret key, JWT secret, object storage keys, database and Redis passwords, and first admin password on first run.
+- **postgres-password** - sets the database role's password to the one in the `redcell_secrets` volume, then exits. It runs on every `docker compose up`, before anything connects to the database.
 - **migrate** - applies database migrations and seeds the provider catalog, then exits.
 - **api** - the FastAPI backend.
 - **worker** - the arq worker that runs engagements and generates reports.
@@ -77,6 +78,14 @@ A proxy or CDN in front holds the public certificate and forwards traffic to thi
 Use this when the domain does not resolve directly to the server, for example when it is proxied through Cloudflare or fronted by Coolify. In that case Caddy cannot complete a Let's Encrypt challenge itself, so it uses an internal certificate instead.
 
 This mode mounts `docker/caddy/Caddyfile.proxy` by setting `CADDYFILE=Caddyfile.proxy` in `.env`.
+
+Every request now reaches this server from the proxy, so the proxy has to say who the visitor is. Caddy reads the visitor's address from the proxy's `X-Forwarded-For` header, but only when the connection comes from an address listed in `TRUSTED_PROXIES`. The default, `private_ranges`, covers a proxy on the same host or private network, such as Coolify, Traefik or nginx. For a CDN that connects from public addresses, list its ranges in `.env`, space separated, and restart Caddy with `docker compose up -d caddy`. Cloudflare publishes its ranges at https://www.cloudflare.com/ips/:
+
+```bash
+TRUSTED_PROXIES=173.245.48.0/20 103.21.244.0/22 2400:cb00::/32
+```
+
+Without it the server still works, but every visitor appears to come from the CDN's address, so they all share one login limit: ten failed sign-ins in a minute from anyone lock the sign-in page for everyone, you included, until the minute passes. Do not list addresses you do not control or trust: anything on that list can claim to be any visitor. That includes the default: if people sign in from the same private network the proxy sits on, set `TRUSTED_PROXIES` to the proxy's own address instead, for example `TRUSTED_PROXIES=10.0.0.2`.
 
 ## Behind Cloudflare
 
@@ -209,6 +218,26 @@ This reads it from the `redcell_secrets` volume, so it keeps working after an up
 
 Sign in as `admin` with that password, then change it in Settings. The password persists in the `redcell_secrets` volume across redeploys.
 
+## Database password
+
+`init-secrets` generates the database password on the first start and keeps it in the `redcell_secrets` volume. Postgres, the API, the worker and `migrate` read it from there. A database created by an older version, with the old default password, gets the generated one on the next `docker compose up -d`; the data is not touched.
+
+To choose the password yourself, set `POSTGRES_PASSWORD` in `.env` and run `docker compose up -d`. Use letters, digits, `-` and `_`, because the value becomes part of a URL. It can be changed later the same way. An install that already sets its own `POSTGRES_PASSWORD` keeps it. The value `redcell` counts as not set, and a generated password is used instead.
+
+If you remove `POSTGRES_PASSWORD` from `.env` later, the last value stays in use. To read the current password:
+
+```bash
+docker compose exec api cat /run/redcell/postgres_password
+```
+
+## Redis password
+
+`init-secrets` generates a Redis password too. Redis reads it from the `redcell_secrets` volume when it starts, and so do the API and the worker. An existing install gets one on the next `docker compose up -d`, with nothing to migrate. To run a Redis command by hand:
+
+```bash
+docker compose exec redis sh -c 'REDISCLI_AUTH="$(cat /run/redcell/redis_password)" redis-cli info clients'
+```
+
 ## Updating
 
 ```bash
@@ -228,7 +257,7 @@ Re-run `./deploy.sh` and pick a different option, or edit `SITE_ADDRESS`, `CADDY
 
 ## Backups
 
-State lives in named volumes: `redcell_pg` (database), `redcell_seaweed` (files), and `redcell_secrets` (keys and admin password). Back these up.
+State lives in named volumes: `redcell_pg` (database), `redcell_seaweed` (files), and `redcell_secrets` (keys, database and Redis passwords, and first admin password). Back these up. If `redcell_secrets` is lost, new database and Redis passwords are generated and applied on the next start, but credentials stored encrypted in the database can't be read without the old secret key.
 
 Database dump:
 
@@ -266,11 +295,15 @@ curl -so /dev/null -w '%{http_code}\n' "$BASE_URL/api/v1/sessions"
 
 **CORS errors.** All traffic should go through Caddy on one origin. Reach REDCELL at its `SITE_ADDRESS`, not the API port directly.
 
+**The API, worker or migrate stops with "requires real values (not the dev defaults) for: REDCELL_DATABASE_URL" or "REDCELL_REDIS_URL".** The new images run with an older `docker-compose.yml`, or `redcell_secrets` can't be read. Run `git pull` and `docker compose up -d` in the checkout.
+
+**`postgres-password` failed.** Read `docker compose logs postgres-password`. It connects over Postgres's local socket, which the Postgres image trusts by default. If you changed `pg_hba.conf`, allow `local` connections for the database user again.
+
 **Something is failing.** Read the logs of a service, for example `docker compose logs api` or `docker compose logs caddy`.
 
 ## Security notes
 
-Secrets are generated per deployment and stored in the `redcell_secrets` volume. There are no usable default credentials outside dev.
+Secrets are generated per deployment and stored in the `redcell_secrets` volume, including the database and Redis passwords. There are no usable default credentials outside dev: the API and the worker refuse to start with one.
 
 In proxy mode the origin serves plain HTTP on :80, so a client reaching the server IP directly would bypass the proxy's TLS. Restrict the origin to the proxy: firewall ports 80 and 443 to the proxy's source ranges (for Cloudflare, its published IP ranges, ideally with Authenticated Origin Pulls), or bind the server to a private network the proxy reaches.
 

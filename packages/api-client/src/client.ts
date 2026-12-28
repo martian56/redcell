@@ -88,7 +88,7 @@ import type {
   UpdateChecks,
   UpdateStatus,
   UpdateRecord,
-  KaliInfo,
+  ImageInfo,
 } from './types';
 
 export type Unsubscribe = () => void;
@@ -349,7 +349,8 @@ export interface ApiClient {
     updateChecks(): Promise<UpdateChecks>;
     updateStatus(): Promise<UpdateStatus>;
     updateHistory(): Promise<UpdateRecord[]>;
-    kali(): Promise<KaliInfo>;
+    kali(): Promise<ImageInfo>;
+    mobile(): Promise<ImageInfo>;
   };
   notifications: {
     list(params?: { limit?: number; unread?: boolean; kind?: string }): Promise<NotificationFeed>;

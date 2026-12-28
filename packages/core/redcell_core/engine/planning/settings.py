@@ -26,7 +26,8 @@ from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
 from ..llm import KEYLESS_PROVIDERS, OLLAMA_URL, resolve_provider_credentials
-from ..run.support import source_problem
+from ..run.support import source_problem as code_source_problem
+from ..source_folder import source_problem
 
 PROBE_SECONDS = 3.0
 KINDS = ("general", "network", "osint", "code", "mobile")
@@ -264,6 +265,9 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
         else:
             errors.append(f"Type must be one of {', '.join(KINDS)}, not {changes['kind']!r}.")
     kind = clean.get("kind", current.get("kind") or "general")
+    if ("source" in clean or "kind" in clean) and (
+            bad_source := source_problem(kind, clean.get("source", current.get("source")))):
+        errors.append(bad_source)
     for key in ("scope", "targets"):
         if key in changes:
             entries = _entries(changes[key], key, errors)
@@ -391,8 +395,10 @@ def start_problems(snap: dict[str, Any], catalog: Catalog, *, has_app_file: bool
             problems.append("Add at least one target.")
     elif kind == "osint" and not (snap.get("scope") or snap.get("targets")):
         problems.append("Add the subject of the investigation as a target.")
-    elif kind == "code" and (problem := source_problem(snap.get("source"))):
+    elif kind == "code" and (problem := code_source_problem(snap.get("source"))):
         problems.append(problem)
+    elif bad_source := source_problem(kind, snap.get("source")):
+        problems.append(bad_source)
     elif kind == "mobile" and not has_app_file:
         problems.append("Upload the app binary (APK, AAB or IPA) first.")
     server = snap.get("server_id") or ""

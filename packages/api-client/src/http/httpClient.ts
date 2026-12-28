@@ -298,6 +298,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       updateStatus: () => req('/system/update/status'),
       updateHistory: () => req('/system/update/history'),
       kali: () => req('/system/kali'),
+      mobile: () => req('/system/mobile'),
     },
     notifications: {
       list: (params) => req(`/notifications${qs(params)}`),

@@ -16,6 +16,7 @@ class Run(Base):
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     started_at: Mapped[str] = mapped_column(String)
     elapsed_sec: Mapped[int] = mapped_column(Integer, default=0)
+    active_since: Mapped[str | None] = mapped_column(String, nullable=True)
     tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     input_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
     output_tokens: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
