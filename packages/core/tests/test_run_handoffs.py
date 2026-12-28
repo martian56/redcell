@@ -158,3 +158,16 @@ async def test_messages_queued_before_ids_existed_are_read_and_removed():
     assert [d["text"] for d in queued] == ["old", "plain"]
     await steer.ack_steer(rid, [queued[0]["id"]])
     assert [d["text"] for d in await steer.read_steer(rid)] == ["plain"]
+
+
+async def test_a_stored_report_is_not_also_named_as_lost():
+    _, rid = await _run()
+    aid = await _executor(rid, "web", "running")
+    before = await _live(rid)
+    await before._keep_report("web", {"summary": "the login is weak"}, aid)
+    r = await _live(rid)
+    await r._restore_handoffs(None)
+    assert [e["id"] for e in r._executor_reports] == [aid] and r._lost_executors == []
+    async with session_scope() as s:
+        row = await agents_repo.get(s, aid)
+        assert (row.status, row.outcome) == ("done", "the login is weak") and row.finished_at

@@ -156,3 +156,70 @@ async def test_a_restart_does_not_deliver_a_saved_report_again(monkeypatch, fake
     await r._restore_handoffs({"used_messages": [message], "used_reports": ["used"]})
     assert [e["id"] for e in r._executor_reports] == ["unread"]
     assert await r._waiting_messages() == []
+
+
+def _executor_rows(monkeypatch, r, report):
+    from types import SimpleNamespace
+
+    from redcell_core.engine.run import executor
+
+    updates = []
+
+    async def add(s, data):
+        return SimpleNamespace(id="ag-1")
+
+    async def update(s, aid, **fields):
+        kept = [e["id"] for e in r._executor_reports]
+        updates.append({"id": aid, "kept": kept, **fields})
+
+    async def steps(*args):
+        return report
+
+    monkeypatch.setattr(executor, "session_scope", _no_session)
+    monkeypatch.setattr(executor.agents_repo, "add", add)
+    monkeypatch.setattr(executor.agents_repo, "add_edge", _nothing)
+    monkeypatch.setattr(executor.agents_repo, "update", update)
+    monkeypatch.setattr(executor.shells_repo, "create", add)
+    monkeypatch.setattr(executor.shells_repo, "set_status", _nothing)
+    monkeypatch.setattr(executor, "persist_shell_output", _nothing)
+    monkeypatch.setattr(r, "_delegate_steps", steps)
+    return updates
+
+
+async def test_a_report_is_stored_before_its_executor_is_done(monkeypatch):
+    r = _runner(monkeypatch)
+    updates = _executor_rows(monkeypatch, r, {"summary": "the login is weak"})
+    await r._run_executor("web", "test the login", 5, [])
+    assert [(u["status"], u["outcome"], u["kept"]) for u in updates] == [("done", "the login is weak", ["ag-1"])]
+    assert [e["id"] for e in await steer.kept_reports(r.run_id)] == ["ag-1"]
+
+
+async def test_an_executor_whose_report_was_not_stored_stays_open(monkeypatch, fake_redis):
+    r = _runner(monkeypatch)
+    updates = _executor_rows(monkeypatch, r, {"summary": "the login is weak"})
+    fake_redis.down = True
+    await r._run_executor("web", "test the login", 5, [])
+    assert [(u["status"], u["outcome"], u["finished_at"]) for u in updates] == [("running", None, None)]
+    assert [e["report"]["summary"] for e in r._executor_reports] == ["the login is weak"]
+
+
+async def test_an_executor_cancelled_while_its_report_is_stored_can_be_recovered(monkeypatch, fake_redis):
+    import asyncio
+
+    from redcell_core.repositories import agents as agents_repo
+
+    r = _runner(monkeypatch)
+    updates = _executor_rows(monkeypatch, r, {"summary": "the login is weak"})
+    writing = asyncio.Event()
+
+    async def slow(*args):
+        writing.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(fake_redis, "hset", slow)
+    task = asyncio.create_task(r._run_executor("web", "test the login", 5, []))
+    await asyncio.wait_for(writing.wait(), 10)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert [(u["status"], u["outcome"]) for u in updates] == [("idle", agents_repo.STOPPED_EARLY)]

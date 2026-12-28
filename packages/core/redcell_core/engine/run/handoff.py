@@ -11,6 +11,8 @@ from ... import steer
 from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import agents as agents_repo
+from ...repositories.ids import now_iso
+from .executor import _short_outcome
 
 LOST_SHOWN = 300
 
@@ -46,10 +48,11 @@ class HandoffMixin:
         self._used_reports = []
         return used
 
-    async def _keep_report(self, agent_name: str, report: Any) -> None:
-        entry = {"id": uuid.uuid4().hex, "agent": agent_name, "report": report}
-        await steer.keep_report(self.run_id, entry)
+    async def _keep_report(self, agent_name: str, report: Any, entry_id: str | None = None) -> bool:
+        entry = {"id": entry_id or uuid.uuid4().hex, "agent": agent_name, "report": report}
+        stored = await steer.keep_report(self.run_id, entry)
         self._executor_reports.append(entry)
+        return stored
 
     async def _restore_handoffs(self, saved: dict[str, Any] | None) -> None:
         """Bring back the reports an earlier start of this run did not use, and the executors it lost."""
@@ -57,7 +60,13 @@ class HandoffMixin:
         try:
             async with session_scope() as s:
                 rows = await agents_repo.unreported(s, self.run_id)
+                stored = {e["id"]: e for e in await steer.kept_reports(self.run_id)} if rows else {}
                 for row in rows:
+                    if row.id in stored:
+                        await agents_repo.update(s, row.id, status="done",
+                                                 outcome=_short_outcome(stored[row.id]["report"].get("summary")),
+                                                 finished_at=row.finished_at or now_iso())
+                        continue
                     if not await steer.keep_report(self.run_id, {
                             "id": f"lost-{row.id}", "agent": row.name, "objective": row.objective or row.action,
                             "lost": True}):
