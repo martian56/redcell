@@ -23,7 +23,14 @@ RUN curl -fsSL "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION
  && ln -s /opt/jadx/bin/jadx-gui /usr/local/bin/jadx-gui
 
 RUN pip3 install --no-cache-dir --break-system-packages apkleaks
-RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed frida-tools objection
+ARG FRIDA_VERSION=17.32.3
+ARG FRIDA_TOOLS_VERSION=14.13.2
+ARG OBJECTION_VERSION=1.12.5
+
+RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed \
+      "frida==${FRIDA_VERSION}" \
+      "frida-tools==${FRIDA_TOOLS_VERSION}" \
+      "objection==${OBJECTION_VERSION}"
 
 WORKDIR /root
 CMD ["sleep", "infinity"]

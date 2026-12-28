@@ -173,7 +173,7 @@ class BrowserMobileMixin:
                 return {"ok": False, "error": "ssl_unpin needs a package"}
             code, out = await run(
                 f"{mobkit.connect()}; {mobkit.objection_startup(pkg, mobkit.SSL_UNPIN_STARTUP, timeout)} 2>&1")
-            return {"ok": code == 0, "output": out[-3000:]}
+            return {"ok": mobkit.objection_exit_ok(code), "timed_out": code == 124, "output": out[-3000:]}
         return {"ok": False, "error": f"unknown mobile action: {action}"}
 
     async def _watch_browser_control(self) -> None:
