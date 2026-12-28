@@ -68,7 +68,8 @@ _LABELLED_EXCLUSIONS = re.compile(
 _NEG_CUE = re.compile(
     r"\b(?:out[- ]of[- ]scope|off[- ]limits|not\s+in\s+scope|isn't\s+in\s+scope|aren't\s+in\s+scope|"
     r"forbidden|prohibited|exclusions?|excluded|excludes?|excluding|except(?:ing)?|skip|avoid|omit|"
-    r"leave\s+(?:it\s+|them\s+)?out|leave\s+\S+\s+alone|left\s+out|keep\s+out|keep\s+away|stay\s+away|stay\s+off|hands?\s+off|"
+    r"leave\s+(?:it\s+|them\s+)?out|leave\s+\S+\s+alone|left\s+out|keep\s+out|"
+    r"keep\s+away|stay\s+away|stay\s+off|hands?\s+off|"
     r"never\s+(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
     r"(?:do\s+not|don't|dont|must\s+not|should\s+not|shouldn't|may\s+not|can't|cannot)\s+"
     r"(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
