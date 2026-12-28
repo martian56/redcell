@@ -25,6 +25,10 @@ export function vpnLiveTunnels(p: VpnProfile): string {
   return p.connectedSessions.flatMap((s) => s.tunnelIp ?? []).join(', ');
 }
 
+export function vpnLiveRoutes(p: VpnProfile): string[] {
+  return [...new Set(p.connectedSessions.flatMap((s) => s.routes))];
+}
+
 export function VpnLastTest({ profile }: { profile: VpnProfile }) {
   const now = useNow(!!profile.lastCheck);
   if (profile.status === 'unchecked') return 'Not tested';

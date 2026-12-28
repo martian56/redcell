@@ -181,7 +181,7 @@ describe('VpnDetailPage', () => {
     expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
   });
 
-  it('keeps showing the live tunnel address when the saved one is cleared', async () => {
+  it('keeps showing the live tunnel address and routes when the saved ones are cleared', async () => {
     const session = await h.client.sessions.create({
       name: 'Lab box',
       client: 'Lab',
@@ -192,9 +192,11 @@ describe('VpnDetailPage', () => {
     await h.client.vpn.reconnect(session.id);
     const saved = await h.client.vpn.update('vpn-1', { password: 'changed' });
     expect(saved.tunnelIp).toBeUndefined();
+    expect(saved.routes).toEqual([]);
     renderAt('/vpn/vpn-1');
     expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
     expect(screen.getByText('10.10.14.7')).toBeInTheDocument();
+    expect(screen.getByText('10.10.10.0/23, 10.129.0.0/16')).toBeInTheDocument();
   });
 
   it('shows the saved routes, not those of an older test, once the profile is refreshed', async () => {

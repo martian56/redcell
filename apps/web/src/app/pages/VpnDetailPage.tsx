@@ -17,6 +17,7 @@ import {
   VPN_STATUS_REFRESH_MS,
   VpnLastTest,
   vpnEndpoint,
+  vpnLiveRoutes,
   vpnLiveTunnels,
   vpnSessionNames,
 } from './VpnPage';
@@ -100,6 +101,7 @@ export function VpnDetailPage() {
 
   const s = profile.summary;
   const connected = profile.connectedSessions.length > 0;
+  const routes = connected ? vpnLiveRoutes(profile) : profile.routes;
 
   return (
     <PageShell title={profile.name} subtitle={`${VPN_KIND_LABEL[profile.kind]} ${vpnEndpoint(profile)}`}>
@@ -128,7 +130,7 @@ export function VpnDetailPage() {
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <Fact label="Tunnel IP" value={(connected ? vpnLiveTunnels(profile) : profile.tunnelIp) || '-'} />
-            <Fact label="Routes" value={profile.routes.length ? profile.routes.join(', ') : '-'} />
+            <Fact label="Routes" value={routes.length ? routes.join(', ') : '-'} />
             <Fact label="Last check" value={profile.lastCheck ? new Date(profile.lastCheck).toLocaleString() : 'never'} />
             <Fact label="Sessions" value={String(profile.sessions)} />
           </div>

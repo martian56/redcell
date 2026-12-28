@@ -637,7 +637,7 @@ export function createMockClient(): ApiClient {
       sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length,
       connectedSessions: db.sessions
         .filter((s) => s.vpnState?.profileId === p.id && s.vpnState.status === 'connected')
-        .map((s) => ({ id: s.id, name: s.name, tunnelIp: s.vpnState?.tunnelIp })),
+        .map((s) => ({ id: s.id, name: s.name, tunnelIp: s.vpnState?.tunnelIp, routes: s.vpnState?.routes ?? [] })),
     });
 
   const checkEgress = (kind: SessionKind, proxyId?: string, vpnProfileId?: string) => {
@@ -1644,11 +1644,13 @@ export function createMockClient(): ApiClient {
         if (!session.vpnProfileId) {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session does not use a VPN.' });
         }
+        const profile = requireVpn(session.vpnProfileId);
         session.vpnState = {
-          ...(session.vpnState ?? { routes: [] }),
+          ...session.vpnState,
           status: 'connected',
-          profileId: session.vpnProfileId,
-          tunnelIp: requireVpn(session.vpnProfileId).tunnelIp,
+          profileId: profile.id,
+          tunnelIp: profile.tunnelIp,
+          routes: [...profile.routes],
           updatedAt: now(),
         };
         return structuredClone(session);

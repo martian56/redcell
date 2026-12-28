@@ -774,6 +774,7 @@ class VpnConnectedSession(Camel):
     id: str
     name: str
     tunnel_ip: str | None = None
+    routes: list[str] = []
 
 
 class VpnProfile(Camel):

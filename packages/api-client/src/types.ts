@@ -786,6 +786,7 @@ export interface VpnConnectedSession {
   id: ID;
   name: string;
   tunnelIp?: string;
+  routes: string[];
 }
 
 export interface VpnProfile {

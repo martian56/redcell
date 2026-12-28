@@ -208,10 +208,10 @@ def test_a_profile_names_only_the_sessions_that_hold_its_tunnel_now():
 
         assert c.get(f"/api/v1/vpn-profiles/{vid}").json()["status"] == "connected"
         assert held(vid) == []
-        state = {"profile_id": vid, "tunnel_ip": "10.66.0.2", "routes": []}
+        state = {"profile_id": vid, "tunnel_ip": "10.66.0.2", "routes": ["10.66.0.0/24"]}
         c.portal.call(_set_vpn_state, holder, {**state, "status": "connected"})
         c.portal.call(_set_vpn_state, idle, {**state, "status": "disconnected"})
-        assert held(vid) == [{"id": holder, "name": "Holder", "tunnelIp": "10.66.0.2"}]
+        assert held(vid) == [{"id": holder, "name": "Holder", "tunnelIp": "10.66.0.2", "routes": ["10.66.0.0/24"]}]
         assert held(other) == []
         c.portal.call(_set_vpn_state, holder, {**state, "status": "reconnecting"})
         assert held(vid) == []
