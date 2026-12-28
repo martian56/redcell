@@ -573,7 +573,7 @@ def test_a_host_that_starts_like_a_pronoun_is_still_left_alone():
     assert n.excluded_hosts == {"us-east-1"}
 
 
-@pytest.mark.parametrize("host", ["b.company.md", "api.backup.zip", "company.md", "tools.sh"])
+@pytest.mark.parametrize("host", ["b.company.md", "api.backup.zip", "company.md", "tools.sh", "192.0.2.9"])
 def test_a_host_after_a_comma_in_a_path_is_excluded_whatever_its_ending(host):
     n = _named(f"Out of scope: https://a.example.com/x,{host}")
     assert n.excluded_hosts == {"a.example.com", host}

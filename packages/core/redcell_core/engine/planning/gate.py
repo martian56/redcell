@@ -107,7 +107,8 @@ _JOINED_URL = re.compile(r"[,;|]+(?=https?://)", re.I)
 _FILE_NAME = (r"[a-z0-9_-]+\.(?:zip|gz|tar|tgz|bz2|7z|rar|bak|old|sql|db|log|txt|csv|json|xml|ya?ml|html?|php|aspx?|"
               r"jsp|js|css|png|jpe?g|gif|svg|ico|pdf|docx?|xlsx?|exe|dll|bin|conf|cfg|ini|env|pem|key)")
 _JOINED_PATH_HOST = re.compile(
-    r"[,;|]+(?!" + _FILE_NAME + r"(?:[:/,;|]|$))(?=(?:\*\.)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[:/,;|]|$))", re.I)
+    r"[,;|]+(?!" + _FILE_NAME + r"(?:[:/,;|]|$))"
+    r"(?=(?:(?:\*\.)?(?:[a-z0-9-]+\.)+[a-z]{2,63}|(?:\d{1,3}\.){3}\d{1,3})(?:[:/,;|]|$))", re.I)
 _BARE_OPEN = re.compile(r"(?:\s*[:=]|\s+-+(?=\s))?[\s\"'`*(]*")
 _BARE_LEAD = re.compile(
     r"(?:the|an?|any|all|our|my|your|their|this|that|these|those|called|named|on|to|at|with|from|of|against|"
