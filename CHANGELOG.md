@@ -8,8 +8,9 @@ GitHub releases.
 This release fixes five security reports. Update when you can.
 
 **Before you update**
-- Updating with `git pull && docker compose up -d`, or with the Update button on 0.22.2, needs nothing else.
-- The Update button on 0.22.1 or older does not refresh the install files, so the new version stops at the migration step and tells you to run `git pull && docker compose up -d` in the checkout. The running version keeps working until you do. See `docs/UPDATING.md`.
+- Updating with the Update button on 0.22.2, or in a shell with `git pull` and `docker compose up -d`, needs nothing else. If you start the stack with extra compose files, use the same ones here, as `docs/UPDATING.md` describes.
+- If the Update button shows "Refresh the install files" as skipped, the checkout has local changes that block the pull. The update then stops at the migration step and the running version keeps working. Fix the checkout and update in a shell; `docs/UPDATING.md` has the steps.
+- The Update button on 0.22.1 or older does not refresh the install files, so the new version stops at the migration step and tells you to update in a shell in the checkout. The running version keeps working until you do. See `docs/UPDATING.md`.
 - Behind a CDN such as Cloudflare, set `TRUSTED_PROXIES` in `.env` to the CDN's address ranges. See `docs/DEPLOY.md`.
 
 **Security**
