@@ -52,4 +52,17 @@ describe('AreaChart', () => {
     fireEvent.mouseMove(chart, { clientX: 170 });
     expect(screen.getByText('4 findings')).toBeInTheDocument();
   });
+
+  it('keeps the marker on its point when the width changes', () => {
+    render(<AreaChart data={data} />);
+    const chart = screen.getByRole('img');
+    vi.spyOn(chart, 'getBoundingClientRect').mockReturnValue({ left: 0, top: 0, width: 329, height: 200 } as DOMRect);
+    fireEvent.mouseMove(chart, { clientX: 170 });
+    const marker = () => chart.querySelectorAll('circle')[1];
+    expect(marker()).toHaveAttribute('cx', '173.5');
+
+    width = 900;
+    act(() => resize());
+    expect(marker()).toHaveAttribute('cx', '459');
+  });
 });

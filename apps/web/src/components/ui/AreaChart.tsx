@@ -9,7 +9,7 @@ export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: st
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [W, setW] = useState(640);
-  const [hover, setHover] = useState<{ x: number; y: number; i: number } | null>(null);
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
   useLayoutEffect(() => {
     const wrap = wrapRef.current;
@@ -50,8 +50,11 @@ export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: st
     const px = ((e.clientX - r.left) / r.width) * W;
     let i = Math.round(((px - padL) / iw) * n);
     i = Math.max(0, Math.min(data.length - 1, i));
-    setHover({ x: X(i), y: Y((data[i]?.value ?? 0)), i });
+    setHoverIndex(i);
   };
+
+  const hovered = hoverIndex === null ? undefined : data[hoverIndex];
+  const hover = hoverIndex !== null && hovered ? { x: X(hoverIndex), y: Y(hovered.value), ...hovered } : null;
 
   return (
     <div className="chartwrap" ref={wrapRef}>
@@ -64,7 +67,7 @@ export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: st
         role="img"
         aria-label={`${unit}s over time`}
         onMouseMove={move}
-        onMouseLeave={() => setHover(null)}
+        onMouseLeave={() => setHoverIndex(null)}
       >
         {grid.map((g) => (
           <g key={g}>
@@ -95,7 +98,7 @@ export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: st
           </>
         )}
       </svg>
-      {hover && data[hover.i] && (
+      {hover && (
         <div
           className="tooltip"
           style={{
@@ -105,11 +108,11 @@ export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: st
           }}
         >
           <span className="tv">
-            {data[hover.i]!.value} {unit}
-            {data[hover.i]!.value === 1 ? '' : 's'}
+            {hover.value} {unit}
+            {hover.value === 1 ? '' : 's'}
           </span>
           <br />
-          <span className="td">{data[hover.i]!.label}</span>
+          <span className="td">{hover.label}</span>
         </div>
       )}
     </div>
