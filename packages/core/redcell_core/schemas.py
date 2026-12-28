@@ -353,11 +353,6 @@ class Listener(Camel):
     sessions: int = 0
 
 
-class StartListenerInput(Camel):
-    kind: str
-    bind: str
-
-
 class ProxyEntry(Camel):
     id: str
     method: str
