@@ -68,7 +68,7 @@ _LABELLED_EXCLUSIONS = re.compile(
 _NEG_CUE = re.compile(
     r"\b(?:out[- ]of[- ]scope|off[- ]limits|not\s+in\s+scope|isn't\s+in\s+scope|aren't\s+in\s+scope|"
     r"forbidden|prohibited|exclusions?|excluded|excludes?|excluding|except(?:ing)?|skip|avoid|omit|"
-    r"leave\s+(?:it\s+|them\s+)?out|leave\s+(?!(?:me|us)\b)\S+\s+alone|left\s+out|keep\s+out|"
+    r"leave\s+(?:it\s+|them\s+)?out|leave\s+(?!(?:me|us)\s+alone\b)\S+\s+alone|left\s+out|keep\s+out|"
     r"keep\s+away|stay\s+away|stay\s+off|hands?\s+off|"
     r"never\s+(?:touch|test|scan|probe|attack|contact|target|include|hit|visit|footprint|check|look\s+at)|"
     r"(?:do\s+not|don't|dont|must\s+not|should\s+not|shouldn't|may\s+not|can't|cannot)\s+"
@@ -104,10 +104,10 @@ _NARRATIVE = re.compile(
     r"^(?:we|i|you|let's|(?:the\s+)?(?:goal|objective|main|primary|focus|scope|target)\b.*\s(?:is|are))\b", re.I)
 _URL_LIST_SPLIT = re.compile(r"[,;|]+")
 _JOINED_URL = re.compile(r"[,;|]+(?=https?://)", re.I)
-_FILE_ENDING = (r"(?:zip|gz|tar|tgz|bz2|7z|rar|bak|old|sql|db|log|txt|csv|json|xml|ya?ml|html?|php|aspx?|jsp|js|css|"
-                r"png|jpe?g|gif|svg|ico|pdf|docx?|xlsx?|md|py|sh|exe|dll|bin|conf|cfg|ini|env|pem|key)")
+_FILE_NAME = (r"[a-z0-9_-]+\.(?:zip|gz|tar|tgz|bz2|7z|rar|bak|old|sql|db|log|txt|csv|json|xml|ya?ml|html?|php|aspx?|"
+              r"jsp|js|css|png|jpe?g|gif|svg|ico|pdf|docx?|xlsx?|exe|dll|bin|conf|cfg|ini|env|pem|key)")
 _JOINED_PATH_HOST = re.compile(
-    r"[,;|]+(?=(?:\*\.)?(?:[a-z0-9-]+\.)+(?!" + _FILE_ENDING + r"(?:[:/,;|]|$))[a-z]{2,63}(?:[:/,;|]|$))", re.I)
+    r"[,;|]+(?!" + _FILE_NAME + r"(?:[:/,;|]|$))(?=(?:\*\.)?(?:[a-z0-9-]+\.)+[a-z]{2,63}(?:[:/,;|]|$))", re.I)
 _BARE_OPEN = re.compile(r"(?:\s*[:=]|\s+-+(?=\s))?[\s\"'`*(]*")
 _BARE_LEAD = re.compile(
     r"(?:the|an?|any|all|our|my|your|their|this|that|these|those|called|named|on|to|at|with|from|of|against|"

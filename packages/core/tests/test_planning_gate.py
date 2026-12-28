@@ -568,6 +568,17 @@ def test_leave_me_alone_in_planning_text_keeps_the_target(text):
     assert n.excluded_hosts == set() and n.hosts == {"app.example.com"}
 
 
+def test_a_host_that_starts_like_a_pronoun_is_still_left_alone():
+    n = _named("leave us-east-1 alone")
+    assert n.excluded_hosts == {"us-east-1"}
+
+
+@pytest.mark.parametrize("host", ["b.company.md", "api.backup.zip", "company.md", "tools.sh"])
+def test_a_host_after_a_comma_in_a_path_is_excluded_whatever_its_ending(host):
+    n = _named(f"Out of scope: https://a.example.com/x,{host}")
+    assert n.excluded_hosts == {"a.example.com", host}
+
+
 def test_a_file_name_after_a_comma_in_a_path_is_not_read_as_a_host():
     n = _named("Out of scope: https://a.example.com/files/a,backup.zip")
     assert n.excluded_hosts == {"a.example.com"}
