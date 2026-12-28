@@ -50,15 +50,17 @@ async def _keep_beating(run_id: str) -> None:
 async def beating(run_id: str) -> AsyncIterator[None]:
     """Mark the run as alive for as long as the block runs. The first mark is there before the block starts."""
     _here.add(run_id)
-    await _beat(run_id)
-    task = asyncio.create_task(_keep_beating(run_id))
+    task = None
     try:
+        await _beat(run_id)
+        task = asyncio.create_task(_keep_beating(run_id))
         yield
     finally:
         _here.discard(run_id)
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 async def alive(r, run_id: str) -> bool:

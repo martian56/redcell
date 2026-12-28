@@ -1,5 +1,6 @@
 """Which runs count as lost, checked without a Redis server."""
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -76,3 +77,24 @@ async def test_the_recovery_of_every_restarted_worker_is_waited_for(r):
     del r.queue[second]
     assert await liveness.lost(r, ["run-1"]) == []
     assert await liveness.lost(r, ["run-1"]) == ["run-1"]
+
+
+async def test_a_run_cancelled_during_its_first_beat_is_not_left_alive(r, monkeypatch):
+    pending = asyncio.Event()
+
+    async def beat(run_id):
+        pending.set()
+        await asyncio.Event().wait()
+
+    async def enter():
+        async with liveness.beating("run-1"):
+            pytest.fail("the block must not start")
+
+    monkeypatch.setattr(liveness, "_beat", beat)
+    task = asyncio.create_task(enter())
+    await asyncio.wait_for(pending.wait(), timeout=5)
+    assert await liveness.alive(r, "run-1")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not await liveness.alive(r, "run-1")
