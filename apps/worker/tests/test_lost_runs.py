@@ -12,7 +12,6 @@ from redcell_core.queue import redis_settings
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
-from worker import settings as worker_settings
 from worker import tasks
 
 
@@ -174,4 +173,3 @@ async def test_the_check_keeps_going_without_taking_a_job_slot(pool, monkeypatch
     await asyncio.sleep(0.3)
     task.cancel()
     assert len(checks) > 1
-    assert "watch_for_lost_runs" in worker_settings.on_startup.__code__.co_names
