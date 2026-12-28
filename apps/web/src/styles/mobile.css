@@ -462,6 +462,12 @@
   fill: none;
   stroke-width: 1.6;
 }
+.mdrawer-count {
+  margin-left: auto;
+  color: var(--tx-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .mdrawer-item.on {
   background: var(--bg-active);
   color: var(--tx);

@@ -282,6 +282,7 @@ export function DashboardShell() {
         open={drawer}
         onClose={() => setDrawer(false)}
         version={version}
+        unread={notifUnread}
         onUpdate={() => navigate('/updates')}
         onToggleTheme={flipTheme}
         onSignOut={onSignOut}
