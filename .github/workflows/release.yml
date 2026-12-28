@@ -55,9 +55,11 @@ jobs:
             *) ver=$(grep -m1 -E '^version' "${{ matrix.version_file }}" | sed -E 's/.*"([^"]+)".*/\1/') ;;
           esac
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "kali=$(tr -d '[:space:]' < docker/kali/VERSION)" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/$owner/redcell-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$ver"
+            echo "kali=$(tr -d '[:space:]' < docker/kali/VERSION)"
+            echo "image=ghcr.io/$owner/redcell-${{ matrix.app }}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Skip if this version is already on GHCR
         id: gate
@@ -98,6 +100,7 @@ jobs:
 
   mobile:
     needs: images
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
