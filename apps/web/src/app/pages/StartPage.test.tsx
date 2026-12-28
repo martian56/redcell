@@ -44,7 +44,8 @@ describe('StartPage', () => {
   it('turns the first message into a planning draft with only the chat open', async () => {
     const createDraft = vi.spyOn(h.client.sessions, 'createDraft');
     renderPage();
-    expect(box()).toHaveAttribute('placeholder', 'What are you testing?');
+    expect(box()).toHaveAttribute('placeholder', 'A URL, an IP, a repo or a CTF room');
+    expect(screen.getByRole('heading', { name: 'What are you testing?' })).toHaveClass('text-[26px]');
     fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
     const landed = await screen.findByText(/^session ses-/);

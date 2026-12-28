@@ -37,6 +37,7 @@ import type {
   Listener,
   ListQuery,
   LootItem,
+  MemoryCount,
   MemorySearchInput,
   NgrokStatus,
   Notification,
@@ -351,7 +352,7 @@ export interface ApiClient {
     kali(): Promise<KaliInfo>;
   };
   notifications: {
-    list(params?: ListQuery): Promise<NotificationFeed>;
+    list(params?: { limit?: number; unread?: boolean; kind?: string }): Promise<NotificationFeed>;
     markRead(id: string): Promise<NotificationFeed>;
     markAllRead(): Promise<NotificationFeed>;
     subscribe(cb: (n: Notification) => void): Unsubscribe;
@@ -365,7 +366,9 @@ export interface ApiClient {
   };
   memory: {
     engagements(params?: ListQuery): Promise<EngagementMemory[]>;
+    engagementCount(params?: ListQuery): Promise<MemoryCount>;
     knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    knowledgeCount(params?: ListQuery): Promise<MemoryCount>;
     knowledgeEntry(id: string): Promise<KnowledgeEntry>;
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;

@@ -300,7 +300,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       kali: () => req('/system/kali'),
     },
     notifications: {
-      list: () => req('/notifications'),
+      list: (params) => req(`/notifications${qs(params)}`),
       markRead: (id) => req(`/notifications/${id}/read`, { method: 'POST' }),
       markAllRead: () => req('/notifications/read-all', { method: 'POST' }),
       subscribe: (cb) => {
@@ -348,7 +348,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     memory: {
       engagements: (params) => req(`/memory/engagements${qs(params)}`),
+      engagementCount: (params) => req(`/memory/engagements/count${qs(params)}`),
       knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      knowledgeCount: (params) => req(`/memory/knowledge/count${qs(params)}`),
       knowledgeEntry: (id) => req(`/memory/knowledge/${encodeURIComponent(id)}`),
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),

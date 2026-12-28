@@ -63,7 +63,11 @@ services:
 
   seaweedfs:
     image: chrislusf/seaweedfs:3.97
-    command: server -s3 -s3.config=/etc/seaweed/s3.json -dir=/data
+    entrypoint: ['sh', '-c']
+    command:
+      - >-
+        for f in /data/*.dat; do [ -f "$$f" ] && truncate -s "$$(stat -c %s "$$f")" "$$f"; done;
+        exec /entrypoint.sh server -s3 -s3.config=/etc/seaweed/s3.json -dir=/data -master.volumePreallocate=false
     ports: ['8333:8333']
     volumes:
       - redcell_seaweed:/data

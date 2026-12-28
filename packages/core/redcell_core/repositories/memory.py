@@ -132,27 +132,33 @@ async def count_by_source(s: AsyncSession) -> list[tuple[str | None, int]]:
     return [(src, n) for src, n in (await s.execute(stmt)).all()]
 
 
-async def list_memories(
-    s: AsyncSession, session_id: str | None = None, limit: int = 50, offset: int = 0,
-    category: str | None = None, q: str | None = None
-) -> list[EngagementMemory]:
+def _filter_memories(stmt, session_id: str | None, category: str | None, q: str | None):
     from ._query import search
-    stmt = select(EngagementMemory)
     if session_id:
         stmt = stmt.where(EngagementMemory.session_id == session_id)
     if category:
         stmt = stmt.where(EngagementMemory.category == category)
-    stmt = search(stmt, q, [EngagementMemory.summary])
-    stmt = stmt.order_by(EngagementMemory.created_at.desc()).offset(offset).limit(limit)
+    return search(stmt, q, [EngagementMemory.summary])
+
+
+async def list_memories(
+    s: AsyncSession, session_id: str | None = None, limit: int = 50, offset: int = 0,
+    category: str | None = None, q: str | None = None
+) -> list[EngagementMemory]:
+    stmt = _filter_memories(select(EngagementMemory), session_id, category, q)
+    stmt = stmt.order_by(EngagementMemory.created_at.desc(), EngagementMemory.id).offset(offset).limit(limit)
     return list((await s.scalars(stmt)).all())
 
 
-async def list_knowledge(
-    s: AsyncSession, limit: int = 50, offset: int = 0, category: str | None = None,
-    q: str | None = None, origin: str | None = None
-) -> list[KnowledgeEntry]:
+async def count_memories(
+    s: AsyncSession, session_id: str | None = None, category: str | None = None, q: str | None = None
+) -> int:
+    stmt = _filter_memories(select(func.count()).select_from(EngagementMemory), session_id, category, q)
+    return await s.scalar(stmt) or 0
+
+
+def _filter_knowledge(stmt, category: str | None, q: str | None, origin: str | None):
     from ._query import search
-    stmt = select(KnowledgeEntry)
     if category:
         stmt = stmt.where(KnowledgeEntry.category == category)
     if origin == "learned":
@@ -161,9 +167,23 @@ async def list_knowledge(
         stmt = stmt.where(KnowledgeEntry.source.is_(None))
     elif origin == "imported":
         stmt = stmt.where(KnowledgeEntry.source != LEARNED_SOURCE)
-    stmt = search(stmt, q, [KnowledgeEntry.content])
-    stmt = stmt.order_by(KnowledgeEntry.created_at.desc()).offset(offset).limit(limit)
+    return search(stmt, q, [KnowledgeEntry.content])
+
+
+async def list_knowledge(
+    s: AsyncSession, limit: int = 50, offset: int = 0, category: str | None = None,
+    q: str | None = None, origin: str | None = None
+) -> list[KnowledgeEntry]:
+    stmt = _filter_knowledge(select(KnowledgeEntry), category, q, origin)
+    stmt = stmt.order_by(KnowledgeEntry.created_at.desc(), KnowledgeEntry.id).offset(offset).limit(limit)
     return list((await s.scalars(stmt)).all())
+
+
+async def count_knowledge(
+    s: AsyncSession, category: str | None = None, q: str | None = None, origin: str | None = None
+) -> int:
+    stmt = _filter_knowledge(select(func.count()).select_from(KnowledgeEntry), category, q, origin)
+    return await s.scalar(stmt) or 0
 
 
 async def get_knowledge(s: AsyncSession, kid: str) -> KnowledgeEntry | None:
@@ -376,12 +396,13 @@ async def find_duplicate(
 ) -> KnowledgeEntry | None:
     """An entry that says the same thing. What worked and what did not are never the same lesson."""
     key = _text_key(literal(content))
-    same_text = select(KnowledgeEntry).where(key != "", _text_key(KnowledgeEntry.content) == key)
+    stored = func.lower(KnowledgeEntry.category)
+    same_kind = (stored == PITFALL) if category == PITFALL else (stored != PITFALL)
+    same_text = select(KnowledgeEntry).where(key != "", _text_key(KnowledgeEntry.content) == key, same_kind)
     row = (await s.scalars(same_text.limit(1))).first()
     if row is not None or not embedding:
         return row
     similarity = _similarity(KnowledgeEntry, embedding)
-    same_kind = (KnowledgeEntry.category == PITFALL) if category == PITFALL else (KnowledgeEntry.category != PITFALL)
     stmt = (select(KnowledgeEntry)
             .where(_indexed(KnowledgeEntry, embedding.model), same_kind,
                    similarity >= limits(embedding.model).duplicate)

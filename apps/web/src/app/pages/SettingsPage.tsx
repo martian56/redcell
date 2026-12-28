@@ -14,6 +14,7 @@ import {
   useSettings,
 } from '@/features/hooks';
 import { Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Combobox } from '@/components/ui/Combobox';
 import { SelectTrigger } from '@/components/ui/fields';
@@ -61,8 +62,10 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
 ];
 
 export function SettingsPage() {
-  const { data: initial } = useSettings();
-  const { data: providers } = useProviders();
+  const settingsQuery = useSettings();
+  const { data: initial } = settingsQuery;
+  const providersQuery = useProviders();
+  const { data: providers } = providersQuery;
   const { data: keys } = useProviderKeys();
   const { data: catalog } = useModelCatalog();
   const factsOf = (providerId: string, model: string) =>
@@ -85,6 +88,15 @@ export function SettingsPage() {
   useEffect(() => {
     if (initial && !draft) setDraft(structuredClone(initial));
   }, [initial, draft]);
+
+  if (loadFailed(settingsQuery) || loadFailed(providersQuery)) {
+    const retry = () => Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
+    return (
+      <div className="wrap">
+        <LoadError what="the settings" onRetry={retry} />
+      </div>
+    );
+  }
 
   if (!draft || !providers) {
     return (
@@ -223,7 +235,7 @@ export function SettingsPage() {
                       ))}
                     </div>
                   </div>
-                  <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
+                  <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                     Save
                   </button>
                 </div>
@@ -341,7 +353,7 @@ export function SettingsPage() {
                   />
                 </div>
                 <ContextLimits value={draft.execution} onChange={setExec} />
-                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save
                 </button>
                 <CapabilitiesList />
@@ -381,7 +393,7 @@ export function SettingsPage() {
                     onChange={(e) => setScope({ requestsPerSecond: Number(e.target.value) || 0 })}
                   />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save
                 </button>
               </div>
@@ -415,7 +427,7 @@ export function SettingsPage() {
                     onChange={(e) => setReport({ contact: e.target.value })}
                   />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save branding
                 </button>
               </div>
@@ -461,7 +473,7 @@ export function SettingsPage() {
                     label="Open panels when the agent starts using them"
                   />
                 </div>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save notifications
                 </button>
               </div>

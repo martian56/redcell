@@ -1841,7 +1841,7 @@ export function createMockClient(): ApiClient {
           kind: 'finding',
           title: 'Critical finding',
           body: 'SQL injection (error-based to union) on /api/v2/search.',
-          link: 'sessions/ses-acme',
+          link: 'findings?session=ses-acme',
           read: false,
           createdAt: iso(41),
         },
@@ -1859,7 +1859,7 @@ export function createMockClient(): ApiClient {
           kind: 'report_ready',
           title: 'Report ready',
           body: 'Assessment of ACME External Q3 is ready to download.',
-          link: 'reports',
+          link: 'reports?session=ses-acme',
           read: true,
           createdAt: iso(1440),
         },
@@ -1869,9 +1869,16 @@ export function createMockClient(): ApiClient {
         unread: items.filter((n) => !n.read).length,
       });
       return {
-        async list() {
+        async list(params) {
           await delay();
-          return feed();
+          const kinds = (params?.kind ?? '').split(',').filter(Boolean);
+          const all = feed();
+          return {
+            ...all,
+            items: all.items
+              .filter((n) => (!params?.unread || !n.read) && (!kinds.length || kinds.includes(n.kind)))
+              .slice(0, params?.limit ?? 50),
+          };
         },
         async markRead(id: string) {
           await delay(80);
@@ -1934,6 +1941,7 @@ export function createMockClient(): ApiClient {
     })(),
     memory: {
       engagements: async () => { await delay(); return []; },
+      engagementCount: async () => { await delay(); return { total: 0 }; },
       ...createKnowledgeMock(knowledge, delay),
       index: async () => {
         await delay();

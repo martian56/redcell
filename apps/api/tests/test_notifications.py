@@ -67,6 +67,18 @@ def test_feed_mark_read_and_mark_all():
         assert c.post("/api/v1/notifications/read-all").json()["unread"] == 0
 
 
+def test_the_feed_can_be_filtered():
+    asyncio.run(_boot_seeded())
+    with TestClient(app) as c:
+        _login(c)
+        ran = c.get("/api/v1/notifications", params={"kind": "run_completed,run_failed", "limit": 1}).json()
+        assert [n["kind"] for n in ran["items"]] == ["run_completed"]
+        assert c.get("/api/v1/notifications", params={"kind": "update_available"}).json()["items"] == []
+        assert c.get("/api/v1/notifications", params={"unread": True}).json()["items"]
+        c.post("/api/v1/notifications/read-all")
+        assert c.get("/api/v1/notifications", params={"unread": True}).json()["items"] == []
+
+
 def test_notify_respects_disabled_category():
     asyncio.run(_boot())
     assert asyncio.run(_finding_gated_off()) is None
