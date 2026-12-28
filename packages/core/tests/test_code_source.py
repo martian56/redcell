@@ -8,7 +8,7 @@ from redcell_core.bus import Bus
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.execution import ExecResult, SimBackend
-from redcell_core.engine.run.support import SourceError, normalize_source
+from redcell_core.engine.run.support import SourceError, hide_url_login, normalize_source
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import runs as runs_repo
@@ -133,3 +133,12 @@ async def test_a_login_in_the_url_is_not_repeated(monkeypatch, url):
     ("C:\\code\\app", "C:\\code\\app"), (None, "")])
 def test_only_a_bare_address_gets_a_scheme(typed, used):
     assert normalize_source(typed) == used
+
+
+@pytest.mark.parametrize(("shown", "hidden"), [
+    ("https://user:pa/ss@git.example.test/acme/app", "https://git.example.test/acme/app"),
+    ("https://user:p@ss@git.example.test/acme/app", "https://git.example.test/acme/app"),
+    ("https://token@git.example.test/acme/app", "https://git.example.test/acme/app"),
+    ("https://git.example.test/acme/app", "https://git.example.test/acme/app")])
+def test_a_login_is_hidden_even_with_a_slash_in_the_password(shown, hidden):
+    assert hide_url_login(shown) == hidden
