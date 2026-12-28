@@ -40,6 +40,7 @@ export function Combobox<T>({
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number } | null>(null);
 
@@ -68,6 +69,7 @@ export function Combobox<T>({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
+      triggerRef.current?.focus();
       setOpen(false);
     };
     const reposition = () => place();
@@ -104,6 +106,7 @@ export function Combobox<T>({
   return (
     <div ref={wrapRef} className={cn('relative', block && 'w-full')}>
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
