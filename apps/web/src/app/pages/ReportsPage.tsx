@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useFindings, useReports, useSessions } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
 import { sevVar, timeAgo } from '@/lib/format';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { useUrlState } from '@/lib/urlState';
 import { FilterMenu } from './shared';
@@ -12,7 +13,8 @@ const ALL_FORMATS: ReportFormat[] = ['pdf', 'json', 'sarif'];
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 export function ReportsPage() {
-  const { data: sessions } = useSessions();
+  const sessionsQuery = useSessions();
+  const { data: sessions } = sessionsQuery;
   const list = useMemo(() => sessions ?? [], [sessions]);
   const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
 
@@ -21,8 +23,21 @@ export function ReportsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
-  const { data: reports } = useReports(sessionId || null);
-  const { data: findings } = useFindings(sessionId || null);
+  const [reportParam] = useUrlState<string>('report', { default: '' });
+
+  const reportsQuery = useReports(sessionId || null);
+  const { data: reports, isFetching, refetch } = reportsQuery;
+  const lookedFor = useRef('');
+  useEffect(() => {
+    if (!reportParam || !reports || isFetching || reports.some((r) => r.id === reportParam)) return;
+    const key = `${sessionId}/${reportParam}`;
+    if (lookedFor.current === key) return;
+    lookedFor.current = key;
+    void refetch();
+  }, [reportParam, reports, isFetching, refetch, sessionId]);
+
+  const findingsQuery = useFindings(sessionId || null);
+  const { data: findings } = findingsQuery;
   const create = useCreateReport(sessionId || null);
   const session = list.find((s) => s.id === sessionId);
 
@@ -42,6 +57,14 @@ export function ReportsPage() {
   };
 
   const rows = reports ?? [];
+
+  if (loadFailed(sessionsQuery)) {
+    return (
+      <div className="wrap">
+        <LoadError what="the sessions" onRetry={sessionsQuery.refetch} />
+      </div>
+    );
+  }
 
   return (
     <div className="wrap">
@@ -75,7 +98,13 @@ export function ReportsPage() {
                 </tr>
               </thead>
               <tbody>
-                {rows.length === 0 ? (
+                {loadFailed(reportsQuery) ? (
+                  <tr>
+                    <td colSpan={4}>
+                      <LoadError what="the reports" onRetry={refetch} />
+                    </td>
+                  </tr>
+                ) : rows.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                       No reports yet. Generate one from this session.
@@ -83,7 +112,11 @@ export function ReportsPage() {
                   </tr>
                 ) : (
                   rows.map((r) => (
-                    <tr key={r.id}>
+                    <tr
+                      key={r.id}
+                      className={r.id === reportParam ? 'row sel' : undefined}
+                      aria-current={r.id === reportParam ? 'true' : undefined}
+                    >
                       <td>
                         <span className="nn" style={{ fontWeight: 510 }}>
                           {r.title}
@@ -132,7 +165,9 @@ export function ReportsPage() {
               } of critical or high severity that warrant prompt remediation.`
             : 'No findings recorded for this session yet.'}
           <h5>Findings by priority</h5>
-          {top.length === 0 ? (
+          {loadFailed(findingsQuery) ? (
+            <LoadError what="the findings" onRetry={findingsQuery.refetch} />
+          ) : top.length === 0 ? (
             <div className="meta">Nothing to report.</div>
           ) : (
             top.map((f) => (

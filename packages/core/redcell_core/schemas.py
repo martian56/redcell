@@ -4,9 +4,10 @@ validate straight from SQLAlchemy ORM rows."""
 
 from __future__ import annotations
 
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 
@@ -166,6 +167,7 @@ class Run(Camel):
     phase: str
     started_at: str
     elapsed_sec: int = 0
+    active_since: str | None = None
     tokens: int = 0
     cost_usd: float = 0.0
     model: str
@@ -200,7 +202,7 @@ class SetActiveRunInput(Camel):
 
 
 class CreateRunInput(Camel):
-    name: str
+    name: str | None = None
     model: str | None = None
     provider: str | None = None
     instruction: str | None = None
@@ -769,6 +771,13 @@ class VpnSummary(Camel):
     warnings: list[str] = []
 
 
+class VpnConnectedSession(Camel):
+    id: str
+    name: str
+    tunnel_ip: str | None = None
+    routes: list[str] = []
+
+
 class VpnProfile(Camel):
     id: str
     name: str
@@ -782,6 +791,7 @@ class VpnProfile(Camel):
     tunnel_ip: str | None = None
     routes: list[str] = []
     sessions: int = 0
+    connected_sessions: list[VpnConnectedSession] = []
     created_at: str
 
     @field_validator("routes", mode="before")
@@ -957,6 +967,15 @@ class CreateInterceptionRuleInput(Camel):
     tool_filter: str | None = None
     action: str = "pause"
 
+    @model_validator(mode="after")
+    def _regex_compiles(self):
+        if self.pattern_type == "regex":
+            try:
+                re.compile(self.pattern)
+            except (re.error, OverflowError) as e:
+                raise ValueError(f"invalid regex: {e}") from e
+        return self
+
 
 class DecideInterceptionEventInput(Camel):
     status: str
@@ -1001,6 +1020,10 @@ class UpdateKnowledgeInput(Camel):
     category: str | None = None
     tags: list[str] | None = None
     confidence: float | None = None
+
+
+class MemoryCount(Camel):
+    total: int
 
 
 class EmbeddingIndex(Camel):

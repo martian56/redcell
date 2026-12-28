@@ -38,7 +38,7 @@ function isTyping(el: Element | null): boolean {
 }
 
 function popupOpen(): boolean {
-  if (document.querySelector('[aria-expanded="true"], [aria-modal="true"]')) return true;
+  if (document.querySelector('[aria-haspopup][aria-expanded="true"], [aria-modal="true"]')) return true;
   return Array.from(document.querySelectorAll(OPEN_POPUP)).some((el) => el.getClientRects().length > 0);
 }
 

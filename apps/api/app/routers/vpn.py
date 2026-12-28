@@ -11,6 +11,7 @@ from redcell_core.schemas import (
     CreateVpnProfileInput,
     ExecutionSettings,
     UpdateVpnProfileInput,
+    VpnConnectedSession,
     VpnProfile,
     VpnTestInput,
     VpnTestResult,
@@ -27,6 +28,7 @@ async def _schema(s: AsyncSession, row) -> VpnProfile:
     out = VpnProfile.model_validate(row)
     out.has_password = bool(row.secret_ref)
     out.sessions = await vpn_repo.sessions_using(s, row.id)
+    out.connected_sessions = [VpnConnectedSession(**c) for c in await vpn_repo.connected_sessions(s, row.id)]
     return out
 
 

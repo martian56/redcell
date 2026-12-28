@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..usage import book_session_call
 from .text import humanize
 
 _SYSTEM = (
@@ -122,6 +123,10 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
     ]
     try:
         out = await llm.complete(messages)
+    except Exception:
+        return _fallback(session, findings)
+    await book_session_call(session.id, out, messages, (llm.cfg.provider, llm.cfg.model))
+    try:
         content = (out.get("content") or "").strip()
         if content.startswith("```"):
             content = content.strip("`")
