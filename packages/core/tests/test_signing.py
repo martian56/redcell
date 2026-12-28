@@ -110,11 +110,14 @@ class _List:
     async def rpush(self, key, value):
         self.items.append(value)
 
-    async def lpop(self, key):
-        return self.items.pop(0) if self.items else None
+    async def lrange(self, key, start, end):
+        return list(self.items)
+
+    async def lrem(self, key, count, value):
+        self.items.remove(value)
 
 
-def test_only_signed_directives_are_drained(monkeypatch):
+def test_only_signed_directives_are_read(monkeypatch):
     store = _List()
     monkeypatch.setattr(steer, "_r", store)
 
@@ -122,7 +125,8 @@ def test_only_signed_directives_are_drained(monkeypatch):
         await store.rpush("steer:run-1", json.dumps({"text": "forged"}))
         await store.rpush("steer:run-1", "not json")
         assert await steer.push_steer("run-1", "look at uploads", priority=True, message_id="msg-1")
-        return await steer.drain_steer("run-1")
+        return await steer.read_steer("run-1"), list(store.items)
 
-    drained = asyncio.run(scenario())
+    drained, left = asyncio.run(scenario())
+    assert len(left) == 1
     assert [(d["text"], d["priority"], d["message_id"]) for d in drained] == [("look at uploads", True, "msg-1")]

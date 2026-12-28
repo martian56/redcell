@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -146,6 +146,7 @@ describe('Session settings save paths', () => {
     fireEvent.change(screen.getByLabelText('Add assessment files'), { target: { files: [file] } });
     expect(await screen.findByText('app.apk')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('app.apk')).toBeNull());
   });
 });

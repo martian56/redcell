@@ -26,6 +26,7 @@ from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
 from ..llm import KEYLESS_PROVIDERS, OLLAMA_URL, resolve_provider_credentials
+from ..run.support import source_problem as code_source_problem
 from ..source_folder import source_problem
 
 PROBE_SECONDS = 3.0
@@ -394,8 +395,8 @@ def start_problems(snap: dict[str, Any], catalog: Catalog, *, has_app_file: bool
             problems.append("Add at least one target.")
     elif kind == "osint" and not (snap.get("scope") or snap.get("targets")):
         problems.append("Add the subject of the investigation as a target.")
-    elif kind == "code" and not (snap.get("source") or "").strip():
-        problems.append("Add the repository URL or folder to review.")
+    elif kind == "code" and (problem := code_source_problem(snap.get("source"))):
+        problems.append(problem)
     elif bad_source := source_problem(kind, snap.get("source")):
         problems.append(bad_source)
     elif kind == "mobile" and not has_app_file:

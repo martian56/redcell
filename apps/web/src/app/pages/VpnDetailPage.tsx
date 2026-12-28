@@ -5,6 +5,7 @@ import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, TextInput } from '@/components/ui/fields';
 import { Select } from '@/components/ui/Dropdown';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { errorDetail, errorStatus } from '@/lib/errors';
@@ -35,6 +36,7 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function VpnDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
+  const [confirm, confirmDialog] = useConfirm();
   const query = useVpnProfile(id, VPN_STATUS_REFRESH_MS);
   const { data: profile, isLoading, error } = query;
   const { data: servers } = useServers();
@@ -103,6 +105,14 @@ export function VpnDetailPage() {
   const connected = profile.connectedSessions.length > 0;
   const routes = connected ? vpnLiveRoutes(profile) : profile.routes;
 
+  const askDelete = () =>
+    confirm({
+      title: 'Delete VPN profile',
+      body: `Delete "${profile.name}"? Its saved config and credentials are removed too. This cannot be undone.`,
+      action: 'Delete',
+      run: () => void del(),
+    });
+
   return (
     <PageShell title={profile.name} subtitle={`${VPN_KIND_LABEL[profile.kind]} ${vpnEndpoint(profile)}`}>
       <div className="grid max-w-[860px] gap-4 p-5">
@@ -118,7 +128,7 @@ export function VpnDetailPage() {
           <Button variant="primary" disabled={test.isPending} onClick={() => void runTest()}>
             {test.isPending ? 'Testing…' : 'Test connection'}
           </Button>
-          <Button onClick={() => void del()}>Delete</Button>
+          <Button onClick={askDelete}>Delete</Button>
         </div>
         <div className="rounded-[var(--radius)] border border-border bg-bg2 p-4">
           <div className="mb-3 flex items-center justify-between">
@@ -240,6 +250,7 @@ export function VpnDetailPage() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </PageShell>
   );
 }
