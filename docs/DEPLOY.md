@@ -84,7 +84,7 @@ Every request now reaches this server from the proxy, so the proxy has to say wh
 TRUSTED_PROXIES=173.245.48.0/20 103.21.244.0/22 2400:cb00::/32
 ```
 
-Without it the server still works, but every visitor appears to come from the CDN's address, so they all share one login limit: ten failed sign-ins in a minute from anyone lock the sign-in page for everyone, you included, until the minute passes. Do not list addresses you do not control or trust: anything on that list can claim to be any visitor.
+Without it the server still works, but every visitor appears to come from the CDN's address, so they all share one login limit: ten failed sign-ins in a minute from anyone lock the sign-in page for everyone, you included, until the minute passes. Do not list addresses you do not control or trust: anything on that list can claim to be any visitor. That includes the default: if people sign in from the same private network the proxy sits on, set `TRUSTED_PROXIES` to the proxy's own address instead, for example `TRUSTED_PROXIES=10.0.0.2`.
 
 ## Behind Cloudflare
 
