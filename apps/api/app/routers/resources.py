@@ -94,6 +94,7 @@ from redcell_core.schemas import (
 )
 from redcell_core.security import current_user
 from redcell_core.shell_output import pick_buffer
+from redcell_core.signing import signed
 from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -922,11 +923,12 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                                              message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
     await s.commit()
-    await bus.publish_json(chat_channel(rid), {
+    channel = chat_channel(rid)
+    await bus.publish_json(channel, signed(channel, {
         "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
         "options": None, "attachments": att_dicts, "priority": body.priority,
         "playbooks": playbooks or None, "ts": msg.ts,
-    })
+    }))
 
     if awaiting:
         await steer.clear_awaiting_if(rid, answering)

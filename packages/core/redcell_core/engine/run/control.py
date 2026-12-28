@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 
 from ... import steer
 from ...bus import chat_channel, control_channel
@@ -14,6 +15,7 @@ from ...repositories import chat as chat_repo
 from ...repositories import notifications as notifications_repo
 from ...repositories import runs as runs_repo
 from ...repositories import sessions as sessions_repo
+from ...signing import nonce_if_valid
 from .executor import merge_playbook_names, operator_playbooks_note
 
 
@@ -97,13 +99,22 @@ class ControlMixin:
             return self.bus.subscribe(channel)
 
     async def _await_answer(self, timeout: float, ready: asyncio.Event | None = None) -> str | None:
+        channel, since = chat_channel(self.run_id), time.time()
+        used = self.__dict__.setdefault("_used_answers", set())
+
         async def wait() -> str | None:
-            async for payload in self._subscribe_ready(chat_channel(self.run_id), ready):
+            async for payload in self._subscribe_ready(channel, ready):
                 try:
                     data = json.loads(payload)
                 except Exception:
                     continue
-                if data.get("role") == "operator":
+                if isinstance(data, dict) and data.get("role") == "operator":
+                    nonce = nonce_if_valid(channel, data, since=since)
+                    if nonce is None or nonce in used:
+                        get_logger("engine.control").warning(
+                            "ignored an operator answer without a valid signature in run %s", self.run_id)
+                        continue
+                    used.add(nonce)
                     text = data.get("text")
                     attached = await self._accept_operator_playbooks(data.get("playbooks"))
                     if attached:
