@@ -408,7 +408,11 @@ class PlanningRunner(LiveRunner):
             clean, errors = draft.validate(fields, current, self._catalog)
             errors = draft.placeholder_errors(fields) + errors
             if errors:
-                return {"ok": False, "errors": errors, "note": "Nothing was applied. Fix these and call again."}
+                refused: dict[str, Any] = {"ok": False, "errors": errors,
+                                           "note": "Nothing was applied. Fix these and call again."}
+                if operator_edit:
+                    refused["operator_edit"] = operator_edit
+                return refused
             await draft.apply(s, self.session_id, clean)
             await s.flush()
             session = await sessions_repo.get(s, self.session_id)

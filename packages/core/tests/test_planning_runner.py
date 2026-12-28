@@ -321,7 +321,8 @@ async def test_removing_a_host_from_settings_revokes_it(monkeypatch):
     assert "staging.acme.com" not in run.planner["named"]["hosts"]
 
 
-@pytest.mark.parametrize("proposal", [{"scope": ["acme.com", "api.acme.com"]}, {"noise_profile": "quiet"}])
+@pytest.mark.parametrize("proposal", [{"scope": ["acme.com", "api.acme.com"]}, {"noise_profile": "quiet"},
+                                      {"name": ""}])
 async def test_an_edit_made_while_the_planner_was_thinking_is_kept_and_reported(monkeypatch, proposal):
     sid, rid = await _draft()
     await _turn(rid, [_call("propose_settings", name="Acme", kind="network", scope=["acme.com"],
