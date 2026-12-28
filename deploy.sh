@@ -121,6 +121,8 @@ case "$mode" in
     say ""
     say "Point your proxy or CDN at this server. On Cloudflare, set the SSL mode to Full."
     say "The proxy provides the public certificate; the origin serves its own."
+    say "If the proxy connects from public addresses (a CDN such as Cloudflare), set"
+    say "TRUSTED_PROXIES in .env to its address ranges. See docs/DEPLOY.md."
     ;;
   *)
     say ""
