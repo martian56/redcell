@@ -54,11 +54,11 @@ class _Runner(VpnMixin):
 
 @pytest.mark.parametrize(("kept_mounts", "wanted", "reused"), [
     ([], [], True),
-    (["/srv/a:/src:ro"], ["/srv/a:/src:ro"], True),
+    (["/srv/a:/src:ro"], ["/srv/a:/src:ro"], False),
     (["/srv/a:/src:ro"], ["/srv/b:/src:ro"], False),
     (["/srv/a:/src:ro"], [], False),
     ([], ["/srv/a:/src:ro"], False)])
-def test_a_kept_container_is_reused_only_with_the_same_mounts(monkeypatch, kept_mounts, wanted, reused):
+def test_a_kept_container_is_reused_only_without_a_mounted_folder(monkeypatch, kept_mounts, wanted, reused):
     old, new = _Backend(kept_mounts), _Backend(wanted)
     keeper = _Keeper(SimpleNamespace(backend=old, tunnel=_Tunnel(), open_tasks=lambda: []))
     monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
