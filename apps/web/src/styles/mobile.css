@@ -295,6 +295,11 @@
 :where(.rc-phone) .chip {
   min-height: 36px;
 }
+:where(.rc-phone) .toggle::after {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--rc-tap-min)) / 2) -6px;
+}
 :where(.rc-phone) .fitem {
   height: auto;
   min-height: var(--rc-tap-min);
