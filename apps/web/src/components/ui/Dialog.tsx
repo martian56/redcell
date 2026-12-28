@@ -11,13 +11,14 @@ function tabStops(panel: HTMLElement): HTMLElement[] {
 }
 
 function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
-  const panel = e.currentTarget;
   const from = e.target as HTMLElement;
-  if (e.key !== 'Tab' || e.defaultPrevented || !panel.contains(from)) return;
-  const stops = tabStops(panel);
+  if (e.key !== 'Tab' || e.defaultPrevented) return;
+  const area = e.currentTarget.contains(from) ? e.currentTarget : from.closest<HTMLElement>('[data-popover]');
+  if (!area) return;
+  const stops = tabStops(area);
   const first = stops[0];
   const last = stops[stops.length - 1];
-  const leaving = e.shiftKey ? from === first || from === panel : from === last;
+  const leaving = e.shiftKey ? from === first || from === area : from === last;
   if (!leaving) return;
   e.preventDefault();
   (e.shiftKey ? last : first)?.focus();
@@ -38,13 +39,16 @@ export function Dialog({
   footer?: ReactNode;
   width?: number;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!open) return;
     const body = bodyRef.current;
     if (!body || body.contains(document.activeElement)) return;
-    body.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])')?.focus();
+    const field = body.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled])');
+    if (field) field.focus();
+    else if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
   }, [open]);
 
   const titleId = useId();
@@ -64,6 +68,7 @@ export function Dialog({
       onMouseDown={onClose}
     >
       <div
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

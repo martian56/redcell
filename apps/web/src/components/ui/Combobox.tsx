@@ -119,6 +119,7 @@ export function Combobox<T>({
         ? createPortal(
             <div
               ref={popRef}
+              data-popover
               style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, zIndex: 100 }}
               className="rounded-[var(--radius)] border border-border2 bg-panel2 p-1.5 shadow-[var(--shadow)]"
             >

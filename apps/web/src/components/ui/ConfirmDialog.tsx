@@ -12,13 +12,13 @@ export interface Confirmation {
 function ConfirmDialog({ confirmation, onClose }: { confirmation: Confirmation; onClose: () => void }) {
   const { title, body, action, run } = confirmation;
   const cancel = useRef<HTMLButtonElement>(null);
+  const [opener] = useState(() => document.activeElement);
   useEffect(() => {
-    const opener = document.activeElement;
     cancel.current?.focus();
     return () => {
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-  }, []);
+  }, [opener]);
   return createPortal(
     <Dialog
       open

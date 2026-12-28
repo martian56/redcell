@@ -210,13 +210,13 @@ function EngagementDialog({ memory, sessions, onClose }: {
 }) {
   const session = sessions?.find((s) => s.id === memory.sessionId);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const [opener] = useState(() => document.activeElement);
   useEffect(() => {
-    const opener = document.activeElement;
     summaryRef.current?.focus();
     return () => {
       if (opener instanceof HTMLElement) opener.focus();
     };
-  }, []);
+  }, [opener]);
   return (
     <Dialog open onClose={onClose} title="Engagement summary" width={680}>
       <div className="flex flex-col gap-3">
