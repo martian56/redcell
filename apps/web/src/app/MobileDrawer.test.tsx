@@ -40,6 +40,20 @@ describe('MobileDrawer', () => {
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
   });
 
+  it('links to the notifications page and shows how many are unread', () => {
+    const { onClose } = renderDrawer({ unread: 3 });
+    const link = screen.getByRole('link', { name: '3 unread notifications' });
+    expect(link).toHaveAttribute('href', '/notifications');
+    expect(link).toHaveTextContent('3');
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows no count when everything is read', () => {
+    renderDrawer({ unread: 0 });
+    expect(screen.getByRole('link', { name: 'Notifications' })).toBeInTheDocument();
+  });
+
   it('shows the Update control only when an update is available', () => {
     const { onUpdate, onClose } = renderDrawer({
       version: { current: '0.3.8', latest: 'v0.4.0', updateAvailable: true },
