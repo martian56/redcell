@@ -400,7 +400,7 @@ class LiveRunner(
                 get_logger("engine.runner").warning("could not post the VPN failure to chat for run %s",
                                                     self.run_id)
             return f"VPN did not connect: {exc}"
-        if isinstance(exc, SourceError):
+        if isinstance(exc, (SourceError, SourceFolderError)):
             await self._event("orchestrator", "steer", f"source not available: {exc}")
             try:
                 await self._message_operator(f"The run stopped before the review began. {exc}")
