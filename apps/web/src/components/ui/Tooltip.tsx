@@ -88,7 +88,14 @@ export function TooltipLayer() {
 
   useLayoutEffect(() => {
     const box = boxRef.current;
-    setLeft(tip && box ? tipLeft(tip.x, box.offsetWidth, document.documentElement.clientWidth) : null);
+    if (!tip || !box) {
+      setLeft(null);
+      return;
+    }
+    box.style.left = '0px';
+    const next = tipLeft(tip.x, box.offsetWidth, document.documentElement.clientWidth);
+    box.style.left = `${next}px`;
+    setLeft(next);
   }, [tip]);
 
   if (!tip) return null;
