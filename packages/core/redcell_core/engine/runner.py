@@ -428,6 +428,9 @@ class LiveRunner(
                   redact(f"{type(exc).__name__}: {exc}", self._llm_secrets())[:600])
         try:
             await self._event("orchestrator", "steer", f"engine error: the run could not be loaded: {reason}")
+        except Exception:
+            log.warning("could not record the loading failure in the activity of run %s", self.run_id)
+        try:
             await self._message_operator(f"The run could not start: {reason[:600]}. Once this is fixed, press Resume.")
         except Exception:
             log.warning("could not post the loading failure to chat for run %s", self.run_id)
