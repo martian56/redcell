@@ -79,6 +79,8 @@ class PlanningRunner(LiveRunner):
         self._probe_error: str | None = None
         self._state: dict[str, Any] = {}
         self._snap: dict[str, Any] = {}
+        self._unseen_fields: set[str] = set()
+        self._unseen_edits: list[str] = []
         self._named = gate.Named()
         self._operator_texts: list[str] = []
         self._fresh_texts: list[str] = []
@@ -306,6 +308,7 @@ class PlanningRunner(LiveRunner):
                 await self._post(text)
             if not calls:
                 return transcript
+            self._unseen_fields, self._unseen_edits = set(), []
             for call in calls:
                 name = call["name"]
                 args, problem = parse_tool_args(call["arguments"])
@@ -402,9 +405,12 @@ class PlanningRunner(LiveRunner):
             if unseen:
                 self._snap = current
                 self._rebuild_named()
-            if any(key in fields for key in unseen):
-                return {"ok": False, "errors": [operator_edit],
-                        "note": "Nothing was applied. Propose again on top of the operator's values."}
+                self._unseen_fields.update(unseen)
+                self._unseen_edits.append(operator_edit)
+            overwritten = {"ok": False, "errors": list(self._unseen_edits),
+                           "note": "Nothing was applied. Propose again on top of the operator's values."}
+            if self._unseen_fields.intersection(fields):
+                return overwritten
             clean, errors = draft.validate(fields, current, self._catalog)
             errors = draft.placeholder_errors(fields) + errors
             if errors:
@@ -413,6 +419,8 @@ class PlanningRunner(LiveRunner):
                 if operator_edit:
                     refused["operator_edit"] = operator_edit
                 return refused
+            if self._unseen_fields.intersection(clean):
+                return overwritten
             await draft.apply(s, self.session_id, clean)
             await s.flush()
             session = await sessions_repo.get(s, self.session_id)

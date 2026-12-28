@@ -348,6 +348,33 @@ async def test_an_edit_made_while_the_planner_was_thinking_is_kept_and_reported(
     assert "staging.acme.com" in run.planner["named"]["hosts"]
 
 
+async def test_a_second_proposal_in_the_same_reply_cannot_undo_an_unseen_edit(monkeypatch):
+    sid, rid = await _draft()
+    await _turn(rid, [_call("propose_settings", name="Acme", kind="network", scope=["acme.com"],
+                            targets=["https://app.acme.com"]), _say("Drafted.")], monkeypatch)
+    await _say_operator(rid, "Carry on.")
+
+    class EditedDuringTheCall(_FakeLlm):
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            if not self.seen:
+                async with session_scope() as s:
+                    await sessions_repo.update(s, sid, {"scope": ["acme.com", "staging.acme.com"]})
+            return await super().complete(messages, tools, tool_choice)
+
+    twice = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": f"c-{n}", "name": "propose_settings", "arguments": json.dumps({"scope": ["acme.com", f"{n}.acme.com"]})}
+        for n in ("api", "dev")]}
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = EditedDuringTheCall([twice, _say("Done.")])
+    await r.turn()
+
+    session, _, _, _ = await _state(sid, rid)
+    assert session.scope == ["acme.com", "staging.acme.com"]
+    results = [m["content"] for m in r.llm.seen[1][0] if m.get("role") == "tool"][-2:]
+    assert all("[Operator changed the settings] scope: acme.com, staging.acme.com (was acme.com)" in x for x in results)
+
+
 async def test_a_started_session_is_left_alone(monkeypatch):
     sid, rid = await _draft()
     async with session_scope() as s:
