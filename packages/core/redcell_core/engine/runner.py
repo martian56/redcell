@@ -72,6 +72,7 @@ from .run.gating import _RATE_LIMIT_RE as _RATE_LIMIT_RE
 from .run.gating import GatingMixin
 from .run.gating import _extract_host as _extract_host
 from .run.gating import _is_ip as _is_ip
+from .run.handoff import HandoffMixin
 from .run.learning import LearningMixin
 from .run.objective import ObjectiveMixin, ObjectiveState
 from .run.operator_media import OperatorMediaMixin
@@ -122,10 +123,13 @@ class _State(TypedDict, total=False):
     done: bool
     pending: dict[str, Any] | None
     operator_playbooks: list[str]
+    used_messages: list[str]
+    used_reports: list[str]
     settings: str
 
 
 class LiveRunner(
+    HandoffMixin,
     ReverseShellMixin,
     ToolsetMixin,
     DecisionMixin,
@@ -622,6 +626,7 @@ class LiveRunner(
         config = {"configurable": {"thread_id": self.run_id},
                   "recursion_limit": MAX_ORCH_STEPS * 2 + 4}
         snap = await app.aget_state(config) if saver else None
+        await self._restore_handoffs(snap.values if snap else None)
         memory_context = ""
         if snap is None or not snap.values:
             try:
@@ -636,7 +641,7 @@ class LiveRunner(
         settings_now = self._settings_text()
         init: _State = {"messages": messages, "steps": 0, "done": False, "settings": settings_now}
         if not saver:
-            await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4})
+            await self._settle(await app.ainvoke(init, config={"recursion_limit": MAX_ORCH_STEPS * 2 + 4}))
             return
 
         if snap is not None and snap.values:
@@ -645,16 +650,17 @@ class LiveRunner(
                 self._settings_changed = True
         if snap is None or not snap.values:
             # Never started: run from the top.
-            await app.ainvoke(init, config=config)
+            out = await app.ainvoke(init, config=config, durability="sync")
         elif snap.next:
             # Interrupted mid-run (crash/restart): resume exactly where it stopped.
             await self._event("orchestrator", "steer", "resuming from the last checkpoint")
-            await app.ainvoke(None, config=config)
+            out = await app.ainvoke(None, config=config, durability="sync")
         else:
             # Previously finished, reopened by an operator directive: re-enter with a
             # fresh step budget, preserving conversation history.
             await self._event("orchestrator", "steer", "continuing the engagement on operator request")
-            await app.ainvoke({"done": False, "steps": 0}, config=config)
+            out = await app.ainvoke({"done": False, "steps": 0}, config=config, durability="sync")
+        await self._settle(out)
 
     async def compact_saved(self) -> bool:
         """Take a pending request to compact and apply it to the saved conversation of a run that is idle."""
@@ -731,6 +737,7 @@ class LiveRunner(
         return "\n".join(lines)
 
     async def _plan(self, state: _State) -> _State:
+        state = await self._settle(state)
         await self._gate()
         if await self._stopped():
             self._end_reason = self._stop_reason()
@@ -742,7 +749,7 @@ class LiveRunner(
             self._end_reason = f"the orchestrator reached its {MAX_ORCH_STEPS}-step limit"
             self._limit_hit = True
             return {**state, "done": True}
-        directives = await steer.drain_steer(self.run_id)
+        directives = await self._waiting_messages()
         self._wake_event().clear()
         messages_in = state["messages"]
         settings_now = state.get("settings", "")
@@ -769,6 +776,9 @@ class LiveRunner(
                 att_list, d.get("message_id") if isinstance(d, dict) else None)
             messages_in = messages_in + [media.message("\n".join(parts), prepared)]
             await self._event("orchestrator", "steer", f"operator: {text[:80]}")
+        lost = self._take_lost_note()
+        if lost:
+            messages_in = messages_in + [{"role": "user", "content": lost}]
         reports = self._drain_reports()
         for rep in reports:
             body = rep["report"]
@@ -798,9 +808,13 @@ class LiveRunner(
         msg, messages_in = await self._complete_in_context(messages_in, tools, after=[plan_msg])
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
-                "operator_playbooks": attached_pending, "settings": settings_now}
+                "operator_playbooks": attached_pending, "settings": settings_now,
+                "used_messages": [*state["used_messages"],
+                                  *(d["id"] for d in directives if isinstance(d, dict) and d.get("id"))],
+                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
 
     async def _act(self, state: _State) -> _State:
+        state = await self._settle(state)
         msg = state.get("pending")
         if not msg or not msg.get("tool_calls"):
             text = str(msg.get("content") or "").strip() if msg else ""
@@ -856,7 +870,8 @@ class LiveRunner(
             if name == "objective_met" and result.get("ok"):
                 done = True
         remaining = [n for n in attached if n.lower() not in carried]
-        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining}
+        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
+                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
 
     async def _dispatch(self, name: str, args: dict[str, Any],
                         operator_playbooks: list[str] | None = None) -> dict[str, Any]:
@@ -930,7 +945,14 @@ class LiveRunner(
             deferred = self._finish_guard()
             if deferred is not None:
                 return deferred
-            await self._await_executors()
+            await self._wait_executors()
+            if await self._waiting_messages():
+                return {"finish_deferred": True,
+                        "note": "The operator wrote a message. It comes next. Handle it, then call finish again."}
+            if self._executor_reports or getattr(self, "_lost_executors", None):
+                return {"finish_deferred": True,
+                        "note": "There is news from executors that you have not read. It comes next. Read it, then "
+                                "call finish again."}
             await self._event("orchestrator", "steer", "run finished: " + args.get("summary", ""))
             await self._post_closing_summary(str(args.get("summary") or ""))
             return {"ok": True}
