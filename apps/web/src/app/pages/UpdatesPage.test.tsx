@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -267,5 +269,20 @@ describe('UpdatesPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(checkReleases).toHaveBeenCalledOnce());
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('v0.3.3 is available', 'success'));
+  });
+
+  it('keeps the Heads up check badge on one line without shrinking', async () => {
+    renderPage();
+    const badges = await screen.findAllByText('Heads up');
+    expect(badges.length).toBeGreaterThan(0);
+    for (const badge of badges) {
+      expect(badge).toHaveClass('badge', 'warn');
+      expect(badge.closest('.formrow')).not.toBeNull();
+    }
+
+    const css = readFileSync(resolve(import.meta.dirname, '../../styles/design.css'), 'utf8');
+    const badgeRule = css.match(/\.badge\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(badgeRule).toMatch(/\bflex:\s*none\b|\bflex-shrink:\s*0\b/);
+    expect(badgeRule).toMatch(/\bwhite-space:\s*nowrap\b/);
   });
 });
