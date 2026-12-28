@@ -104,6 +104,7 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
       <button
         type="button"
         className="chip tab"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="VPN status"
         onClick={() => setOpen((o) => !o)}
@@ -201,6 +202,7 @@ function RunDetails({ summary, rows, model }: { summary: string; rows: [string, 
       <button
         type="button"
         className="chip tab"
+        aria-haspopup="dialog"
         aria-expanded={open}
         aria-label="Run details"
         onClick={() => setOpen((o) => !o)}
