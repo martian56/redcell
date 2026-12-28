@@ -15,7 +15,8 @@ import { VpnDetails, useSessionVpn } from '../session/VpnDetails';
 function VpnSection({ session }: { session: Session }) {
   const { data: runs } = useRuns(session.id);
   const live = !!runs?.some((r) => r.status === 'running' || r.status === 'paused');
-  const vpn = useSessionVpn(session, live);
+  const current = useSessionVpn(session, live);
+  const vpn = current.failed ? { ...current, status: 'failed' as const } : current;
   return (
     <section aria-label="VPN status" className="mb-4 rounded-[var(--radius)] border border-border bg-panel2 p-3">
       <div className="label mb-2">VPN</div>

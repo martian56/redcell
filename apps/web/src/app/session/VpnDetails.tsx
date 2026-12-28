@@ -27,6 +27,7 @@ export function useSessionVpn(session: Session, live: boolean) {
     interface: active ? current?.interface : undefined,
     tunnelIp: active ? current?.tunnelIp : undefined,
     routes: active ? (current?.routes ?? []) : [],
+    failed: current?.status === 'failed',
     error: current?.status === 'failed' ? current.error : undefined,
   };
 }
@@ -67,7 +68,7 @@ export function VpnDetails({
         {rows.map(([k, v]) => (
           <div key={k} className="flex items-baseline justify-between gap-4">
             <dt className="text-faint">{k}</dt>
-            <dd className="m-0 truncate text-right text-text tab">{v}</dd>
+            <dd className="m-0 truncate text-right text-text tab phone:whitespace-normal phone:wrap-anywhere">{v}</dd>
           </div>
         ))}
       </dl>

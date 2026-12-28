@@ -185,39 +185,53 @@ describe('Session settings VPN on a phone', () => {
       (query) => ({ matches, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
     );
 
-  async function withVpn(vpnProfileId: string | undefined) {
-    const session = await h.client.sessions.get('ses-initech');
-    vi.spyOn(h.client.sessions, 'get').mockResolvedValue({
-      ...session,
-      vpnProfileId,
-      vpnState: vpnProfileId
-        ? { status: 'failed', profileId: vpnProfileId, routes: [], error: 'The VPN server did not answer.' }
-        : undefined,
+  async function withFailedVpn(runStatus: 'running' | 'stopped' = 'running') {
+    await h.client.sessions.update('ses-initech', { vpnProfileId: 'vpn-1' });
+    const get = h.client.sessions.get;
+    vi.spyOn(h.client.sessions, 'get').mockImplementation(async (id) => {
+      const session = await get(id);
+      return {
+        ...session,
+        vpnState: session.vpnState ?? {
+          status: 'failed',
+          profileId: 'vpn-1',
+          routes: [],
+          error: 'The VPN server did not answer.',
+        },
+      };
     });
     const run = (await h.client.runs.list('ses-initech'))[0]!;
-    vi.spyOn(h.client.runs, 'list').mockResolvedValue([{ ...run, status: 'running' }]);
+    vi.spyOn(h.client.runs, 'list').mockResolvedValue([{ ...run, status: runStatus }]);
   }
 
   afterEach(() => vi.restoreAllMocks());
 
   it('shows the failed tunnel and reconnects or disconnects it', async () => {
     phone(true);
-    await withVpn('vpn-1');
-    const reconnect = vi.spyOn(h.client.vpn, 'reconnect');
-    const disconnect = vi.spyOn(h.client.vpn, 'disconnect');
+    await withFailedVpn();
     renderPanel();
     const section = within(await screen.findByRole('region', { name: 'VPN status' }));
     expect(await section.findByText('Failed')).toBeInTheDocument();
     expect(section.getByText('The VPN server did not answer.')).toBeInTheDocument();
     fireEvent.click(section.getByRole('button', { name: 'Reconnect' }));
-    await waitFor(() => expect(reconnect).toHaveBeenCalledWith('ses-initech'));
+    expect(await section.findByText('Connected')).toBeInTheDocument();
+    expect(section.queryByText('The VPN server did not answer.')).toBeNull();
     fireEvent.click(section.getByRole('button', { name: 'Disconnect' }));
-    await waitFor(() => expect(disconnect).toHaveBeenCalledWith('ses-initech'));
+    expect(await section.findByText('Off')).toBeInTheDocument();
+  });
+
+  it('still says that the tunnel failed after the run has ended', async () => {
+    phone(true);
+    await withFailedVpn('stopped');
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    expect(await section.findByText('The VPN server did not answer.')).toBeInTheDocument();
+    expect(section.getByText('Failed')).toBeInTheDocument();
+    expect(section.queryByText('Off')).toBeNull();
   });
 
   it('is left out without a VPN profile and on a desktop, where the header has it', async () => {
     const media = phone(true);
-    await withVpn(undefined);
     const { unmount } = renderPanel();
     await screen.findByText(/Changes apply to the next run/);
     expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
@@ -225,7 +239,7 @@ describe('Session settings VPN on a phone', () => {
 
     media.mockRestore();
     phone(false);
-    await withVpn('vpn-1');
+    await withFailedVpn();
     renderPanel();
     await screen.findByText(/Changes apply to the next run/);
     expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
