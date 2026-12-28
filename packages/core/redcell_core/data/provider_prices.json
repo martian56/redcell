@@ -242,6 +242,10 @@
     ]
   },
   "moonshot": {
+    "kimi-k3.2-flash": [
+      0.3,
+      1.2
+    ],
     "kimi-k3.1-pro-highspeed": [
       4.0,
       20.0

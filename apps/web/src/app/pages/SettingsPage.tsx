@@ -14,6 +14,7 @@ import {
   useSettings,
 } from '@/features/hooks';
 import { Spinner } from '@/components/ui/primitives';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Combobox } from '@/components/ui/Combobox';
@@ -76,6 +77,7 @@ export function SettingsPage() {
   const { data: ngrok } = useNgrokStatus();
   const setNgrok = useSetNgrokToken();
   const clearNgrok = useClearNgrokToken();
+  const [confirm, confirmDialog] = useConfirm();
   const autoOpenPanels = useUI((s) => s.autoOpenPanels);
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
 
@@ -150,6 +152,14 @@ export function SettingsPage() {
       toast('Could not remove the ngrok token', 'error');
     }
   };
+
+  const askRemoveNgrok = () =>
+    confirm({
+      title: 'Remove ngrok token',
+      body: 'Remove the saved ngrok token? To use ngrok again you have to enter the token again.',
+      action: 'Remove',
+      run: () => void removeNgrok(),
+    });
 
   const saveKey = async () => {
     if (!keyFor || !keyInput.trim() || !keys) return;
@@ -235,7 +245,7 @@ export function SettingsPage() {
                       ))}
                     </div>
                   </div>
-                  <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
+                  <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                     Save
                   </button>
                 </div>
@@ -305,10 +315,16 @@ export function SettingsPage() {
                             className="btn sm danger"
                             disabled={removeKey.isPending}
                             onClick={() =>
-                              void removeKey
-                                .mutateAsync(p.id)
-                                .then(() => toast(`Key removed for ${p.label}`, 'success'))
-                                .catch(() => toast(`Could not remove the key for ${p.label}`, 'error'))
+                              confirm({
+                                title: 'Remove API key',
+                                body: `Remove the saved key for ${p.label}? To use its models again you have to enter the key again.`,
+                                action: 'Remove',
+                                run: () =>
+                                  void removeKey
+                                    .mutateAsync(p.id)
+                                    .then(() => toast(`Key removed for ${p.label}`, 'success'))
+                                    .catch(() => toast(`Could not remove the key for ${p.label}`, 'error')),
+                              })
                             }
                           >
                             Remove
@@ -353,7 +369,7 @@ export function SettingsPage() {
                   />
                 </div>
                 <ContextLimits value={draft.execution} onChange={setExec} />
-                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save
                 </button>
                 <CapabilitiesList />
@@ -393,7 +409,7 @@ export function SettingsPage() {
                     onChange={(e) => setScope({ requestsPerSecond: Number(e.target.value) || 0 })}
                   />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save
                 </button>
               </div>
@@ -427,7 +443,7 @@ export function SettingsPage() {
                     onChange={(e) => setReport({ contact: e.target.value })}
                   />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save branding
                 </button>
               </div>
@@ -473,7 +489,7 @@ export function SettingsPage() {
                     label="Open panels when the agent starts using them"
                   />
                 </div>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save notifications
                 </button>
               </div>
@@ -510,7 +526,7 @@ export function SettingsPage() {
                     </span>
                   )}
                   {ngrok?.configured && (
-                    <button type="button" className="btn sm danger" disabled={clearNgrok.isPending} onClick={() => void removeNgrok()}>
+                    <button type="button" className="btn sm danger" disabled={clearNgrok.isPending} onClick={askRemoveNgrok}>
                       Remove
                     </button>
                   )}
@@ -535,6 +551,7 @@ export function SettingsPage() {
         </div>
       </div>
 
+      {confirmDialog}
       <Dialog
         open={!!keyFor}
         onClose={() => setKeyFor(null)}

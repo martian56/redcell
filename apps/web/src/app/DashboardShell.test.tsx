@@ -14,6 +14,23 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+it('gives the unread count to the phone menu and keeps the page out of the sidebar', async () => {
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/findings']}>
+        <DashboardShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const side = screen.getByRole('complementary');
+  await within(side).findByRole('button', { name: '3 unread notifications' });
+  expect(within(side).queryByRole('link', { name: /notifications/i })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  const menu = screen.getByRole('dialog', { name: 'Menu' });
+  expect(within(menu).getByRole('link', { name: '3 unread notifications' })).toHaveAttribute('href', '/notifications');
+});
+
 it('moves the bell to the header while the sidebar is closed', async () => {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -22,7 +39,7 @@ it('moves the bell to the header while the sidebar is closed', async () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  const side = document.querySelector('aside')!;
+  const side = screen.getByRole('complementary');
   const header = document.querySelector('header')!;
   expect(await within(side).findByRole('button', { name: '3 unread notifications' })).toBeInTheDocument();
   expect(within(header).queryByRole('button', { name: /notifications/i })).toBeNull();

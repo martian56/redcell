@@ -371,8 +371,7 @@ class ObjectiveMixin:
         return notes[-NOTES_MAX:] if notes else None
 
     def _objective_question(self, notes: str | None = None) -> str:
-        parts = [f"Run name: {self.run_name or 'not set'}"]
-        parts.append(f"Run instruction: {(self.instruction or '').strip() or 'none'}")
+        parts = [f"Run instruction: {(self.instruction or '').strip() or 'none'}"]
         parts.append(f"Engagement brief: {(self.brief or '').strip() or 'none'}")
         if notes:
             parts.append("Planning chat before the run (operator and planner, for context only):\n" + notes)

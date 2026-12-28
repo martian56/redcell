@@ -233,15 +233,14 @@ class ExecutorMixin:
                             llm: LlmClient | None = None, objective_id: str | None = None) -> None:
         token = _executor_llm.set(llm)
         try:
-            report = await self._delegate(agent_name, objective, budget, skills, objective_id)
+            await self._delegate(agent_name, objective, budget, skills, objective_id, keep=True)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             get_logger("engine.executor").exception("executor %s failed", agent_name)
-            report = {"executor": agent_name, "summary": f"executor error: {exc}"}
+            await self._keep_report(agent_name, {"executor": agent_name, "summary": f"executor error: {exc}"})
         finally:
             _executor_llm.reset(token)
-        self._executor_reports.append({"agent": agent_name, "report": report})
 
     async def _forced_closing_report(self, messages: list[dict[str, Any]], agent_name: str) -> str:
         """Ask an executor that ran out of steps for a closing summary, with no tools."""
@@ -254,11 +253,15 @@ class ExecutorMixin:
     def _drain_reports(self) -> list[dict[str, Any]]:
         reports = self._executor_reports
         self._executor_reports = []
+        self._used_reports = [*(getattr(self, "_used_reports", None) or []),
+                              *(r["id"] for r in reports if r.get("id"))]
+        reports = [{k: v for k, v in r.items() if k not in ("id", "at")} for r in reports]
         if reports and hasattr(self, "_objective_watch"):
             self._objective_watch(json.dumps(reports, default=str))
         return reports
 
-    async def _await_executors(self) -> dict[str, Any]:
+    async def _wait_executors(self) -> tuple[bool, set[asyncio.Task]]:
+        """Wait for the running executors. Returns early, with the ones still running, when the operator writes."""
         wake = self._wake_event()
         woken = False
         pending = {t for t in self._executor_tasks if not t.done()}
@@ -272,6 +275,10 @@ class ExecutorMixin:
             woken = wake.is_set()
             pending = {t for t in pending if not t.done()}
         wake.clear()
+        return woken, pending
+
+    async def _await_executors(self) -> dict[str, Any]:
+        woken, pending = await self._wait_executors()
         reports = self._drain_reports()
         out: dict[str, Any] = {"executor_reports": reports} if reports else {}
         if reports:
@@ -323,6 +330,11 @@ class ExecutorMixin:
         objective = self._objective_executor_note() if hasattr(self, "_objective_executor_note") else None
         if objective:
             messages.append({"role": "system", "content": objective})
+        elif (getattr(self, "instruction", None) or "").strip():
+            messages.append({"role": "system", "content": (
+                f"The operator's instructions for the whole run: {self.instruction.strip()}\n"
+                "Your objective is one part of that. Stay inside any limit they set on what to look at, unless "
+                "your objective says the operator widened it.")})
         messages.append({"role": "user", "content": (
             "Record concrete results as you find them with record_finding, record_loot, and record_host "
             "(do not wait for the final report). Track anything you put on a target (uploaded files, web "
@@ -346,7 +358,10 @@ class ExecutorMixin:
         return None
 
     async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
-                        skills: list | None = None, objective_id: str | None = None) -> dict[str, Any]:
+                        skills: list | None = None, objective_id: str | None = None,
+                        keep: bool = False) -> dict[str, Any]:
+        """Run an executor to its report. With `keep` the report is stored for the orchestrator before the
+        executor is marked done, and the executor stays open when it could not be stored."""
         parent_decision = _current_decision.get()
         async with session_scope() as s:
             agent = await agents_repo.add(s, {"run_id": self.run_id, "name": agent_name, "role": "executor",
@@ -364,10 +379,11 @@ class ExecutorMixin:
         try:
             report = await self._delegate_steps(agent_name, objective, budget, skills, agent_id, shell_id,
                                                 parent_decision)
-            status, outcome = "done", _short_outcome(report.get("summary"))
+            stored = not keep or await self._keep_report(agent_name, report, agent_id)
+            status, outcome = ("done", _short_outcome(report.get("summary"))) if stored else ("running", None)
             return report
         except asyncio.CancelledError:
-            status, outcome = "idle", "Stopped before it finished"
+            status, outcome = "idle", agents_repo.STOPPED_EARLY
             raise
         except Exception as exc:
             outcome = _short_outcome(exc) or type(exc).__name__
@@ -377,7 +393,7 @@ class ExecutorMixin:
             try:
                 async with session_scope() as s:
                     await agents_repo.update(s, agent_id, status=status, outcome=outcome,
-                                             finished_at=now_iso())
+                                             finished_at=None if status == "running" else now_iso())
                     await persist_shell_output(self.bus, s, shell_id)
                     await shells_repo.set_status(s, shell_id, "idle")
             except Exception:
@@ -567,7 +583,7 @@ class ExecutorMixin:
                             self._governor_check_backoff(tool_target, json.dumps(res))
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": await self._clip_result(res)})
-                        if not res.get("error"):
+                        if not res.get("error") and not res.get("interrupted"):
                             target = cargs.get("target") or cargs.get("url") or ""
                             if target:
                                 await self._record_coverage_for_url(cname, target)

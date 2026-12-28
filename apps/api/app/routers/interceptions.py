@@ -11,6 +11,7 @@ from redcell_core.schemas import (
     InterceptionRule,
 )
 from redcell_core.security import current_user
+from redcell_core.signing import signed
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db
@@ -79,5 +80,6 @@ async def decide_event(
         raise HTTPException(404, "event not found")
     schema = InterceptionEvent.model_validate(row)
     await s.commit()
-    await bus.publish_json(interception_channel(event_id), {"status": body.status})
+    channel = interception_channel(event_id)
+    await bus.publish_json(channel, signed(channel, {"status": body.status}))
     return schema

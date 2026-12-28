@@ -1,10 +1,17 @@
 """Settings proposed by the planner or changed by the operator are checked the same way."""
 
+import asyncio
+import time
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 from redcell_core.engine.planning import prompt
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.planning.gate import Budget, Named
 from redcell_core.engine.planning.settings import Catalog, placeholder_errors, start_problems, validate
+from redcell_core.schemas import LlmSettings
 
 CAT = Catalog(
     servers={"srv-1": {"name": "edge", "status": "connected", "vpn_ready": True},
@@ -103,6 +110,18 @@ def test_start_needs_scope_targets_and_usable_settings():
     assert "no API key" in start_problems(BASE, no_keys, has_app_file=False)[0]
 
 
+@pytest.mark.parametrize("source", ["https://github.com/acme/app", "github.com/acme/app", "git@github.com:acme/app.git",
+                                    "/srv/app (old)", "C:\\code\\app", "C:/code/app"])
+def test_a_usable_source_can_start(source):
+    assert start_problems({**BASE, "kind": "code", "source": source}, CAT, has_app_file=False) == []
+
+
+@pytest.mark.parametrize("source", ["  ", "app", "./app", "~/app", "https://github.com/acme/app; id",
+                                    "https://github.com/acme/my app", "/srv/app:/etc"])
+def test_an_unusable_source_is_named_before_the_start(source):
+    assert len(start_problems({**BASE, "kind": "code", "source": source}, CAT, has_app_file=False)) == 1
+
+
 def test_card_values_are_camel_case_and_changes_are_listed():
     after = {**BASE, "targets": ["https://acme.com", "https://api.acme.com"], "vpn_profile_id": "vpn-1"}
     assert draft.changed_fields(BASE, after) == ["targets", "vpn_profile_id"]
@@ -131,6 +150,84 @@ def test_real_and_empty_values_are_not_placeholders():
     assert placeholder_errors({"name": "Unknown Worlds review", "client": "", "source": None, "scope": [],
                                "targets": ["none.example.com"], "roe": "None of the staging hosts.",
                                "vpn_profile_id": "none"}) == []
+
+
+LOCAL = Catalog(models=[("ollama", "qwen3"), *CAT.models], default_model=("moonshot", "kimi-k3"),
+                keyless={"ollama": "http://localhost:11434"}, not_set_up=frozenset({"ollama"}))
+
+
+def test_a_local_provider_without_an_endpoint_is_not_offered_to_the_planner():
+    text = prompt.context(BASE, LOCAL, Named(), Budget(5), files=[], confirm_pending=False)
+    assert "- moonshot/kimi-k3" in text and "ollama" not in text
+    _, errors = validate({"model": "gpt-99"}, BASE, LOCAL)
+    assert "ollama" not in errors[0]
+    ready = replace(LOCAL, not_set_up=frozenset())
+    assert "- ollama/qwen3" in prompt.context(BASE, ready, Named(), Budget(5), files=[], confirm_pending=False)
+
+
+@pytest.mark.parametrize("provider,needs_key,stored,expected", [
+    ("custom", True, ("", "http://gpu:8080/v1"), "http://gpu:8080/v1"),
+    ("custom", True, ("sk-saved", "http://gpu:8080/v1"), None),
+    ("custom", True, ("", None), None),
+    ("ollama", False, ("", None), "http://localhost:11434"),
+])
+def test_the_endpoint_of_a_provider_used_without_a_key(provider, needs_key, stored, expected):
+    row = SimpleNamespace(id=provider, needs_key=needs_key)
+    base = LlmSettings(provider="openrouter", model="m", api_key="sk-default")
+    assert draft.keyless_endpoint(row, *stored, base) == expected
+
+
+NOTHING_THERE = "http://127.0.0.1:9"
+
+
+async def test_going_back_to_a_default_nothing_serves_is_refused():
+    cat = replace(CAT, default_model=("ollama", "qwen3"), keyless={"ollama": NOTHING_THERE})
+    current = {**BASE, "provider": "moonshot", "model": "kimi-k3"}
+    clean, errors = validate({"model": ""}, current, cat)
+    assert errors == []
+    assert "ollama/qwen3 cannot be used" in await draft.endpoint_error(clean, current, cat)
+    assert await draft.endpoint_error(clean, BASE, cat) is None
+    assert await draft.endpoint_error({"name": "Acme"}, current, cat) is None
+
+
+@asynccontextmanager
+async def _trickling(head):
+    async def answer(reader, writer):
+        try:
+            writer.write(head)
+            while True:
+                writer.write(b"x")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("head,limit,refused", [
+    (b"HTTP/1.1 200 OK\r\nX-Slow: ", 0.5, True),
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", 5.0, False),
+])
+async def test_a_trickling_endpoint_does_not_hold_the_planner(monkeypatch, head, limit, refused):
+    monkeypatch.setattr(draft, "PROBE_SECONDS", limit)
+    async with _trickling(head) as url:
+        started = time.monotonic()
+        error = await asyncio.wait_for(
+            draft.endpoint_error({"provider": "ollama", "model": "qwen3"}, BASE,
+                                 replace(CAT, keyless={"ollama": url})), 10)
+    assert bool(error) is refused
+    assert time.monotonic() - started < 4
+
+
+def test_the_planner_is_told_to_leave_the_model_alone():
+    assert "Leave provider and model out of propose_settings" in prompt.SYSTEM
 
 
 def test_empty_settings_are_shown_without_a_value_to_copy():

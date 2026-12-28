@@ -175,7 +175,6 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     listeners: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/listeners${qs(params)}`),
-      start: (sessionId, input) => req(`/sessions/${sessionId}/listeners`, json(input)),
     },
     proxy: {
       history: (sessionId, params) => req(`/sessions/${sessionId}/proxy${qs(params)}`),
@@ -298,6 +297,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       updateStatus: () => req('/system/update/status'),
       updateHistory: () => req('/system/update/history'),
       kali: () => req('/system/kali'),
+      mobile: () => req('/system/mobile'),
     },
     notifications: {
       list: (params) => req(`/notifications${qs(params)}`),

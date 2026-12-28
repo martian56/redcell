@@ -113,7 +113,7 @@ export function HelperModels({
             </div>
           );
         })}
-        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} onClick={onSave}>
+        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} aria-busy={saving} onClick={onSave}>
           Save
         </button>
       </div>
