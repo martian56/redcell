@@ -88,6 +88,7 @@ from .run.support import summarize_progress as summarize_progress
 from .run.toolset import ToolsetMixin
 from .run.vpn import VpnMixin
 from .run.workspace import WorkspaceMixin
+from .source_folder import SourceFolderError, mountable_folder
 from .tools import ORCHESTRATOR_TOOLS
 from .vpn import VpnError, VpnSpec
 
@@ -162,6 +163,7 @@ class LiveRunner(
         self.kind = DEFAULT_KIND
         self._kindspec = get_kind(self.kind)
         self.source: str | None = None
+        self._source_refused: SourceFolderError | None = None
         self.brief: str | None = None
         self.instruction: str | None = None
         self.assessment_files: list[str] = []
@@ -270,6 +272,8 @@ class LiveRunner(
             await self._seed_targets()
         adopted = await self._adopt_kept_vpn()
         try:
+            if self._source_refused is not None:
+                raise self._source_refused
             await self._decide_objective()
             try:
                 if not adopted:
@@ -508,7 +512,10 @@ class LiveRunner(
             self.orch_id = await self._ensure_orchestrator(s)
         # A code scan against a local folder mounts it read-only at /src.
         if self._kindspec.mounts_source and self.source and not _is_source_url(self.source):
-            mounts = [f"{self.source}:/src:ro"]
+            try:
+                mounts = [f"{mountable_folder(self.source)}:/src:ro"]
+            except SourceFolderError as exc:
+                self._source_refused = exc
         if self.llm is None:
             self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs], raise_overflow=True)
         if self.backend is None:
