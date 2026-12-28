@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -176,5 +176,58 @@ describe('Session settings model', () => {
     renderPanel();
     await waitFor(() => expect(trigger('vendor/text-model')).toBeTruthy());
     expect(await screen.findByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
+  });
+});
+
+describe('Session settings VPN on a phone', () => {
+  const phone = (matches: boolean) =>
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) => ({ matches, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    );
+
+  async function withVpn(vpnProfileId: string | undefined) {
+    const session = await h.client.sessions.get('ses-initech');
+    vi.spyOn(h.client.sessions, 'get').mockResolvedValue({
+      ...session,
+      vpnProfileId,
+      vpnState: vpnProfileId
+        ? { status: 'failed', profileId: vpnProfileId, routes: [], error: 'The VPN server did not answer.' }
+        : undefined,
+    });
+    const run = (await h.client.runs.list('ses-initech'))[0]!;
+    vi.spyOn(h.client.runs, 'list').mockResolvedValue([{ ...run, status: 'running' }]);
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the failed tunnel and reconnects or disconnects it', async () => {
+    phone(true);
+    await withVpn('vpn-1');
+    const reconnect = vi.spyOn(h.client.vpn, 'reconnect');
+    const disconnect = vi.spyOn(h.client.vpn, 'disconnect');
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    expect(await section.findByText('Failed')).toBeInTheDocument();
+    expect(section.getByText('The VPN server did not answer.')).toBeInTheDocument();
+    fireEvent.click(section.getByRole('button', { name: 'Reconnect' }));
+    await waitFor(() => expect(reconnect).toHaveBeenCalledWith('ses-initech'));
+    fireEvent.click(section.getByRole('button', { name: 'Disconnect' }));
+    await waitFor(() => expect(disconnect).toHaveBeenCalledWith('ses-initech'));
+  });
+
+  it('is left out without a VPN profile and on a desktop, where the header has it', async () => {
+    const media = phone(true);
+    await withVpn(undefined);
+    const { unmount } = renderPanel();
+    await screen.findByText(/Changes apply to the next run/);
+    expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
+    unmount();
+
+    media.mockRestore();
+    phone(false);
+    await withVpn('vpn-1');
+    renderPanel();
+    await screen.findByText(/Changes apply to the next run/);
+    expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
   });
 });
