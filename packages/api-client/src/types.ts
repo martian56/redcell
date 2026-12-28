@@ -782,6 +782,13 @@ export interface VpnSummary {
   warnings: string[];
 }
 
+export interface VpnConnectedSession {
+  id: ID;
+  name: string;
+  tunnelIp?: string;
+  routes: string[];
+}
+
 export interface VpnProfile {
   id: ID;
   name: string;
@@ -795,6 +802,7 @@ export interface VpnProfile {
   tunnelIp?: string;
   routes: string[];
   sessions: number;
+  connectedSessions: VpnConnectedSession[];
   createdAt: ISODate;
 }
 

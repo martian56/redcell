@@ -628,17 +628,18 @@ export function useRemoveProxy() {
   });
 }
 
-export function useVpnProfiles() {
+export function useVpnProfiles(refetchInterval?: number) {
   const api = useApi();
-  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list() });
+  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list(), refetchInterval });
 }
 
-export function useVpnProfile(id: string | null) {
+export function useVpnProfile(id: string | null, refetchInterval?: number) {
   const api = useApi();
   return useQuery({
     queryKey: ['vpn-profile', id],
     queryFn: () => api.vpn.get(id as string),
     enabled: !!id,
+    refetchInterval,
   });
 }
 
