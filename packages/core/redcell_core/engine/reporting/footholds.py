@@ -18,18 +18,26 @@ def shell_row(shell) -> SimpleNamespace:
         note="still connected when this report was written", created_at=shell.created_at)
 
 
-def listener_row(listener) -> SimpleNamespace:
+def listener_row(listener, host: str = "") -> SimpleNamespace:
     return SimpleNamespace(
-        id=listener.id, kind="listener", host="", location=listener.bind,
+        id=listener.id, kind="listener", host=host, location=listener.bind,
         description="A REDCELL port that still accepts connections from the target.", status=OPEN,
         note="still open when this report was written", created_at=listener.created_at)
 
 
 async def open_footholds(s, session_id: str) -> list[SimpleNamespace]:
-    """A reverse shell row with no remote address is only waiting for a connection, so its listener stands for it."""
+    """A reverse shell row with no remote address is only waiting for a connection, so its listener stands for it.
+
+    The shell opened with a remote listener keeps the machine it runs on, which the listener row does not store."""
     shells = await shells_repo.list_for_session(s, session_id, kind="reverse", status="running")
     listeners = await listeners_repo.list_for_session(s, session_id, status="listening")
-    return [shell_row(sh) for sh in shells if sh.remote_addr] + [listener_row(ls) for ls in listeners]
+    machines = {sh.id: sh.host or "" for sh in shells}
+    return [shell_row(sh) for sh in shells if sh.remote_addr] + [
+        listener_row(ls, machines.get(shells_repo.id_for_listener(ls.id), "")) for ls in listeners]
+
+
+def where_left(row) -> str:
+    return f"{row.location} ({row.host})" if row.host and row.host not in row.location else row.location
 
 
 def left_summary(rows: list) -> str:

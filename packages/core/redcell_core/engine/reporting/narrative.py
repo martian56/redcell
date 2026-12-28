@@ -7,6 +7,7 @@ import json
 from typing import Any
 
 from ..usage import book_session_call
+from .footholds import where_left
 from .remediation import remediation_for
 from .text import humanize
 
@@ -125,7 +126,7 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         "findings": [_finding_brief(f) for f in subset],
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts[:40]],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot[:40]],
-        "left_on_target": [{"type": a.kind, "where": a.location, "why": a.note} for a in (left_on_target or [])[:20]],
+        "left_on_target": [{"type": a.kind, "where": where_left(a), "why": a.note} for a in (left_on_target or [])[:20]],
     }
     messages = [
         {"role": "system", "content": _SYSTEM},

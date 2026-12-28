@@ -30,7 +30,7 @@ from reportlab.platypus import (
 from reportlab.platypus.tableofcontents import TableOfContents
 
 from ..planning.settings import PLACEHOLDERS
-from .footholds import left_summary
+from .footholds import left_summary, where_left
 from .text import humanize
 
 INK = colors.HexColor("#14181f")
@@ -465,8 +465,7 @@ def build_pdf(ctx: dict) -> bytes:
         rows = [[_p("Type", st["label"]), _p("Where", st["label"]), _p("What", st["label"]),
                  _p("Why it is still there", st["label"])]]
         for a in left:
-            where = f"{a.location} ({a.host})" if a.host and a.host not in a.location else a.location
-            rows.append([_p(a.kind, st["small"]), _p(where, st["mono"]), _p(a.description or "-", st["small"]),
+            rows.append([_p(a.kind, st["small"]), _p(where_left(a), st["mono"]), _p(a.description or "-", st["small"]),
                          _p(a.note or "not yet cleaned up", st["small"])])
         t = Table(rows, colWidths=[18 * mm, 55 * mm, None, 40 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
