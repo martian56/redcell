@@ -36,7 +36,7 @@ def test_input_action_variants():
 
 def test_frida_run_uses_current_cli_options_and_reports_script_errors():
     cmd = mobile.frida_run_script("com.x.app", "/tmp/h.js", timeout=45)
-    assert "frida -H 127.0.0.1:27042" in cmd
+    assert cmd.startswith("timeout 65 frida -H 127.0.0.1:27042")
     assert "-f 'com.x.app'" in cmd
     assert "-l '/tmp/h.js'" in cmd
     assert "-q -t 45 --exit-on-error" in cmd
