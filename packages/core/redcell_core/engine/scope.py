@@ -117,10 +117,9 @@ def _octet_box(span: _Range) -> tuple[frozenset[int], ...] | None:
     if span.first.version != 4:
         return None
     box: list[frozenset[int]] = []
-    same_so_far = True
-    for low, high in zip(span.first.packed, span.last.packed, strict=True):
-        box.append(frozenset(range(low, high + 1)) if same_so_far else _ANY_OCTET)
-        same_so_far = same_so_far and low == high
+    for shift in (24, 16, 8, 0):
+        low, high = int(span.first) >> shift, int(span.last) >> shift
+        box.append(_ANY_OCTET if high - low >= 255 else frozenset(n & 255 for n in range(low, high + 1)))
     return tuple(box)
 
 
@@ -206,7 +205,8 @@ def _follows_number_option(command: str, position: int) -> bool:
     words = command[:position].split()
     if not words or not words[-1].startswith("--"):
         return False
-    return any(part in _NUMBER_OPTION_WORDS for part in words[-1].lstrip("-").lower().split("-"))
+    parts = words[-1].lstrip("-").lower().split("-")
+    return parts[0] not in ("no", "ignore") and parts[-1] in _NUMBER_OPTION_WORDS
 
 
 def _runs_local_tool(command: str, position: int) -> bool:
@@ -237,6 +237,8 @@ def _integer_hosts_in_command(cmd: str) -> list[str]:
     for m in _INT_HOST_RE.finditer(cmd):
         ip = _as_ip(m.group(1))
         if ip is None or int(ip) < _SMALLEST_INT_HOST:
+            continue
+        if cmd[:m.start()].rstrip().endswith(("(", "[", "{")):
             continue
         if _runs_local_tool(cmd, m.start()) or _follows_number_option(cmd, m.start()):
             continue

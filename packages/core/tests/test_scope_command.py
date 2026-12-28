@@ -157,6 +157,8 @@ def test_plain_numbers_are_not_taken_for_addresses():
         "curl --max-filesize 20000000 http://a.example.org",
         "nmap --min-rate 20000000 10.0.0.5",
         "python3 -c 'print(20000000)'",
+        "python3 -c 'print( 20000000)'",
+        "curl --retry 20000000 --retry-delay 20000000 http://a.example.org",
     ):
         assert all(h in ("a.example.org", "10.0.0.5") for h in scope.hosts_in_command(command)), command
 
@@ -172,3 +174,6 @@ def test_an_open_ended_range_in_a_command_is_returned_whole():
 def test_an_integer_after_an_option_without_a_value_is_still_a_host():
     assert scope.hosts_in_command("nmap --open 3405803797") == ["203.0.113.21"]
     assert scope.hosts_in_command("wget --timestamping 3405803797") == ["203.0.113.21"]
+    assert scope.hosts_in_command("curl --retry-all-errors 3405803797") == ["203.0.113.21"]
+    assert scope.hosts_in_command("curl --ignore-content-length 3405803797") == ["203.0.113.21"]
+    assert scope.hosts_in_command("wget --no-timeout 3405803797") == ["203.0.113.21"]

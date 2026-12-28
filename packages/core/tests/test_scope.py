@@ -215,3 +215,9 @@ def test_an_octet_range_entry_keeps_its_gaps():
     assert in_scope("10.0.3.0/24", ["10.0.1-5.*"])
     assert not in_scope("10.0.0.0/16", ["10.0.1-5.*"])
     assert in_scope("10.0.2.9-10.0.3.1", ["10.0.1-5.*"])
+
+
+def test_a_range_across_two_blocks_is_compared_by_the_values_it_really_takes():
+    assert in_scope("10.0.1.255-10.0.2.0", ["10.0.1-2.0,255"])
+    assert not in_scope("10.0.1.254-10.0.2.0", ["10.0.1-2.0,255"])
+    assert not in_scope("10.0.1.255-10.0.3.0", ["10.0.1-2.0,255"])
