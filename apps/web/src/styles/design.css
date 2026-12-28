@@ -1885,7 +1885,7 @@ svg.chart {
     transform: none;
   }
   .btn[aria-busy='true']::after {
-    animation: btn-busy 2s linear infinite !important;
+    animation: none !important;
   }
 }
 
