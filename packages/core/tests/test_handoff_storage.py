@@ -110,3 +110,49 @@ async def test_a_resumed_finish_waits_until_the_lost_executors_were_named(monkey
     assert not out["done"]
     out = await r._act(await r._plan(out))
     assert "scanner: map the ports" in json.dumps(seen[0]) and out["done"] is True
+
+
+async def test_ids_redis_did_not_take_off_are_kept_and_tried_again(monkeypatch, fake_redis):
+    r = _runner(monkeypatch)
+    seen = _answer_with_finish(monkeypatch, r)
+    await steer.push_steer(r.run_id, "look at the upload form")
+    await r._keep_report("web", {"summary": "the login is weak"})
+    planned = await r._plan({"messages": [], "steps": 0})
+    messages, reports = planned["used_messages"], planned["used_reports"]
+    assert len(messages) == len(reports) == 1
+
+    fake_redis.down = True
+    acted = await r._act({**planned, "pending": {"tool_calls": []}})
+    assert (acted["used_messages"], acted["used_reports"]) == (messages, reports)
+    again = await r._plan(acted)
+    assert (again["used_messages"], again["used_reports"]) == (messages, reports)
+    assert json.dumps(seen[1]).count("look at the upload form") == 1
+
+    fake_redis.down = False
+    settled = await r._settle(again)
+    assert (settled["used_messages"], settled["used_reports"]) == ([], [])
+    assert await steer.read_steer(r.run_id) == [] and await steer.kept_reports(r.run_id) == []
+
+
+async def test_a_restart_does_not_deliver_a_saved_report_again(monkeypatch, fake_redis):
+    from redcell_core.engine.run import handoff
+
+    async def no_rows(s, run_id):
+        return []
+
+    async def refused(*args):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(handoff, "session_scope", _no_session)
+    monkeypatch.setattr(handoff.agents_repo, "unreported", no_rows)
+    await steer.push_steer("run-storage", "look at the upload form")
+    message = (await steer.read_steer("run-storage"))[0]["id"]
+    for name in ("used", "unread"):
+        await steer.keep_report("run-storage", {"id": name, "agent": name, "report": {"summary": name}})
+    monkeypatch.setattr(fake_redis, "hdel", refused)
+    monkeypatch.setattr(fake_redis, "lrem", refused)
+
+    r = _runner(monkeypatch)
+    await r._restore_handoffs({"used_messages": [message], "used_reports": ["used"]})
+    assert [e["id"] for e in r._executor_reports] == ["unread"]
+    assert await r._waiting_messages() == []

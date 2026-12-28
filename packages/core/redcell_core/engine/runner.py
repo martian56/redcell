@@ -815,8 +815,9 @@ class LiveRunner(
         messages = messages_in + [self._assistant_msg(msg)]
         return {**state, "messages": messages, "steps": state.get("steps", 0) + 1, "pending": msg,
                 "operator_playbooks": attached_pending, "settings": settings_now,
-                "used_messages": [d["id"] for d in directives if isinstance(d, dict) and d.get("id")],
-                "used_reports": self._take_used_reports()}
+                "used_messages": [*state["used_messages"],
+                                  *(d["id"] for d in directives if isinstance(d, dict) and d.get("id"))],
+                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
 
     async def _act(self, state: _State) -> _State:
         state = await self._settle(state)
@@ -876,7 +877,7 @@ class LiveRunner(
                 done = True
         remaining = [n for n in attached if n.lower() not in carried]
         return {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
-                "used_reports": self._take_used_reports()}
+                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
 
     async def _dispatch(self, name: str, args: dict[str, Any],
                         operator_playbooks: list[str] | None = None) -> dict[str, Any]:

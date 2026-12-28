@@ -68,14 +68,16 @@ def _directive(value: str) -> dict:
     return {**parsed, "id": parsed.get("id") or value}
 
 
-async def ack_steer(run_id: str, ids: list[str]) -> None:
+async def ack_steer(run_id: str, ids: list[str]) -> bool:
+    """Take used directives off the queue; False when Redis could not."""
     done = set(ids)
     try:
         for value in await _r.lrange(_steer_key(run_id), 0, -1):
             if _directive(value)["id"] in done:
                 await _r.lrem(_steer_key(run_id), 1, value)
+        return True
     except Exception:
-        pass
+        return False
 
 
 async def keep_report(run_id: str, entry: dict) -> bool:
@@ -97,11 +99,13 @@ async def kept_reports(run_id: str) -> list[dict]:
     return sorted(entries, key=lambda e: e.get("at") or 0)
 
 
-async def ack_reports(run_id: str, ids: list[str]) -> None:
+async def ack_reports(run_id: str, ids: list[str]) -> bool:
+    """Drop used executor reports; False when Redis could not."""
     try:
         await _r.hdel(_reports_key(run_id), *ids)
+        return True
     except Exception:
-        pass
+        return False
 
 
 async def set_awaiting(run_id: str, on: bool, *, message_id: str | None = None,

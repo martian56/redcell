@@ -30,15 +30,16 @@ class HandoffMixin:
                 if not (isinstance(d, dict) and d.get("id") in handled)]
 
     async def _settle(self, state: dict[str, Any] | None) -> dict[str, Any]:
-        """Take what a saved step used off the queues, and return the state without those ids."""
+        """Take what a saved step used off the queues, and return the state with only the ids still queued."""
         state = dict(state or {})
         messages, reports = state.pop("used_messages", None) or [], state.pop("used_reports", None) or []
         if messages:
             self._handled_messages = (getattr(self, "_handled_messages", None) or set()) | set(messages)
-            await steer.ack_steer(self.run_id, messages)
-        if reports:
-            await steer.ack_reports(self.run_id, reports)
-        return {**state, "used_messages": [], "used_reports": []}
+            if await steer.ack_steer(self.run_id, messages):
+                messages = []
+        if reports and await steer.ack_reports(self.run_id, reports):
+            reports = []
+        return {**state, "used_messages": messages, "used_reports": reports}
 
     def _take_used_reports(self) -> list[str]:
         used = getattr(self, "_used_reports", None) or []
@@ -52,7 +53,7 @@ class HandoffMixin:
 
     async def _restore_handoffs(self, saved: dict[str, Any] | None) -> None:
         """Bring back the reports an earlier start of this run did not use, and the executors it lost."""
-        await self._settle(saved)
+        used = set((await self._settle(saved))["used_reports"])
         try:
             async with session_scope() as s:
                 rows = await agents_repo.unreported(s, self.run_id)
@@ -65,7 +66,7 @@ class HandoffMixin:
         except Exception:
             get_logger("engine.handoff").warning("could not list the lost executors of run %s", self.run_id,
                                                  exc_info=True)
-        kept = await steer.kept_reports(self.run_id)
+        kept = [e for e in await steer.kept_reports(self.run_id) if e["id"] not in used]
         self._lost_executors = [e for e in kept if e.get("lost")]
         self._executor_reports = [e for e in kept if not e.get("lost")] + self._executor_reports
 
