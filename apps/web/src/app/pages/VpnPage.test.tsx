@@ -50,11 +50,35 @@ describe('VpnPage', () => {
     const htb = rowFor('HackTheBox EU');
     expect(within(htb).getByText('edge-eu-free-1.hackthebox.eu:1337')).toBeInTheDocument();
     expect(within(htb).getByText('OpenVPN')).toBeInTheDocument();
-    expect(within(htb).getByText('Connected')).toBeInTheDocument();
-    expect(within(htb).getByText('10.10.14.7')).toBeInTheDocument();
+    expect(within(htb).getByText('Last test passed, 30m ago')).toBeInTheDocument();
+    expect(within(htb).queryByText('Connected')).toBeNull();
+    expect(within(htb).queryByText('10.10.14.7')).toBeNull();
     const wg = rowFor('Lab WireGuard');
     expect(within(wg).getByText('WireGuard')).toBeInTheDocument();
     expect(within(wg).getByText('Not tested')).toBeInTheDocument();
+  });
+
+  it('shows Connected with the session name only while a session holds the tunnel', async () => {
+    const session = await h.client.sessions.create({
+      name: 'Lab box',
+      client: 'Lab',
+      scope: [],
+      targets: ['10.129.0.5'],
+      vpnProfileId: 'vpn-1',
+    });
+    await h.client.vpn.reconnect(session.id);
+    const { unmount } = renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    expect(within(rowFor('HackTheBox EU')).getByText('Connected')).toBeInTheDocument();
+    expect(within(rowFor('HackTheBox EU')).getByText('Lab box')).toBeInTheDocument();
+    expect(within(rowFor('HackTheBox EU')).getByText('10.10.14.7')).toBeInTheDocument();
+    unmount();
+
+    await h.client.vpn.disconnect(session.id);
+    renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    expect(within(rowFor('HackTheBox EU')).getByText('Last test passed, 30m ago')).toBeInTheDocument();
+    expect(within(rowFor('HackTheBox EU')).queryByText('Lab box')).toBeNull();
   });
 
   it('adds a WireGuard profile from pasted text and switches the type on its own', async () => {
@@ -104,7 +128,7 @@ describe('VpnPage', () => {
     await screen.findByText('Lab WireGuard', { selector: '.nn' });
     fireEvent.click(within(rowFor('Lab WireGuard')).getByRole('button', { name: 'Test' }));
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Connected (tunnel address 10.66.0.2)', 'success'));
-    await waitFor(() => expect(within(rowFor('Lab WireGuard')).getByText('Connected')).toBeInTheDocument());
+    await waitFor(() => expect(within(rowFor('Lab WireGuard')).getByText(/^Last test passed, /)).toBeInTheDocument());
   });
 });
 
@@ -121,6 +145,23 @@ describe('VpnDetailPage', () => {
     expect(screen.getByText('UDP')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
     expect(await screen.findByText(/tunnel address 10\.10\.14\.7/)).toBeInTheDocument();
+  });
+
+  it('tells a saved test result from a live tunnel', async () => {
+    const { unmount } = renderAt('/vpn/vpn-1');
+    expect(await screen.findByText('Last test passed, 30m ago')).toBeInTheDocument();
+    unmount();
+
+    const session = await h.client.sessions.create({
+      name: 'Lab box',
+      client: 'Lab',
+      scope: [],
+      targets: ['10.129.0.5'],
+      vpnProfileId: 'vpn-1',
+    });
+    await h.client.vpn.reconnect(session.id);
+    renderAt('/vpn/vpn-1');
+    expect(await screen.findByText('Connected in Lab box')).toBeInTheDocument();
   });
 
   it('lists what was removed from the uploaded file', async () => {

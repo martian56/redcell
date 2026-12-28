@@ -71,6 +71,14 @@ async def sessions_using(s: AsyncSession, vid: str) -> int:
     return int((await s.scalar(stmt)) or 0)
 
 
+async def connected_sessions(s: AsyncSession, vid: str) -> list[dict]:
+    stmt = (select(Session.id, Session.name, Session.vpn_state["tunnel_ip"].astext)
+            .where(Session.vpn_state["profile_id"].astext == vid,
+                   Session.vpn_state["status"].astext == "connected")
+            .order_by(Session.created_at.desc()))
+    return [{"id": sid, "name": name, "tunnel_ip": ip} for sid, name, ip in (await s.execute(stmt)).all()]
+
+
 async def record_status(s: AsyncSession, vid: str, *, status: str, error: str | None = None,
                         tunnel_ip: str | None = None, routes: list | None = None) -> None:
     row = await s.get(VpnProfile, vid)

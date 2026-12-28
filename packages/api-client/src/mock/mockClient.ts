@@ -632,7 +632,13 @@ export function createMockClient(): ApiClient {
   };
 
   const vpnView = (p: VpnProfile): VpnProfile =>
-    structuredClone({ ...p, sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length });
+    structuredClone({
+      ...p,
+      sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length,
+      connectedSessions: db.sessions
+        .filter((s) => s.vpnState?.profileId === p.id && s.vpnState.status === 'connected')
+        .map((s) => ({ id: s.id, name: s.name, tunnelIp: s.vpnState?.tunnelIp })),
+    });
 
   const checkEgress = (kind: SessionKind, proxyId?: string, vpnProfileId?: string) => {
     const reject = (detail: string) => {
@@ -1577,6 +1583,7 @@ export function createMockClient(): ApiClient {
           status: 'unchecked',
           routes: [],
           sessions: 0,
+          connectedSessions: [],
           createdAt: now(),
         };
         db.vpnProfiles.unshift(profile);
@@ -1641,6 +1648,7 @@ export function createMockClient(): ApiClient {
           ...(session.vpnState ?? { routes: [] }),
           status: 'connected',
           profileId: session.vpnProfileId,
+          tunnelIp: requireVpn(session.vpnProfileId).tunnelIp,
           updatedAt: now(),
         };
         return structuredClone(session);

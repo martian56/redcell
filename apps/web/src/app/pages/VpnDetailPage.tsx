@@ -10,7 +10,15 @@ import { toast } from '@/components/ui/toast';
 import { errorDetail, errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { vpnTone } from './parts';
-import { ConfigField, ConfigInput, VPN_KIND_LABEL, vpnEndpoint } from './VpnPage';
+import {
+  ConfigField,
+  ConfigInput,
+  VPN_KIND_LABEL,
+  VPN_STATUS_REFRESH_MS,
+  vpnEndpoint,
+  vpnLastTest,
+  vpnSessionNames,
+} from './VpnPage';
 import type { VpnTestResult } from '@redcell/api-client';
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -22,12 +30,10 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
-const STATUS_WORD = { connected: 'connected', failed: 'failed', unchecked: 'not tested' } as const;
-
 export function VpnDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const query = useVpnProfile(id);
+  const query = useVpnProfile(id, VPN_STATUS_REFRESH_MS);
   const { data: profile, isLoading, error } = query;
   const { data: servers } = useServers();
   const test = useTestVpnProfile();
@@ -92,6 +98,7 @@ export function VpnDetailPage() {
   };
 
   const s = profile.summary;
+  const connected = profile.connectedSessions.length > 0;
   const routes = result?.routes?.length ? result.routes : profile.routes;
 
   return (
@@ -115,8 +122,8 @@ export function VpnDetailPage() {
           <div className="mb-3 flex items-center justify-between">
             <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Connection</div>
             <span className="inline-flex items-center gap-2 font-mono text-[11px]">
-              <StatusDot color={vpnTone(profile.status)} glow={profile.status === 'connected'} />
-              {STATUS_WORD[profile.status]}
+              <StatusDot color={vpnTone(profile)} glow={connected} />
+              {connected ? `Connected in ${vpnSessionNames(profile)}` : vpnLastTest(profile)}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">

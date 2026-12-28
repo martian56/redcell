@@ -360,6 +360,7 @@ export function makeFixtures(): Fixtures {
       tunnelIp: '10.10.14.7',
       routes: ['10.10.10.0/23', '10.129.0.0/16'],
       sessions: 0,
+      connectedSessions: [],
       createdAt: minutesAgo(3000),
     },
     {
@@ -380,6 +381,7 @@ export function makeFixtures(): Fixtures {
       status: 'unchecked',
       routes: [],
       sessions: 0,
+      connectedSessions: [],
       createdAt: minutesAgo(900),
     },
   ];
