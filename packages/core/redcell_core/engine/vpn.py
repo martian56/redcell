@@ -10,9 +10,19 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..vpn import OPENVPN, WIREGUARD, extract_openvpn_dns, is_dns_domain, merge_dns_entries
+from ..vpn import (
+    OPENVPN,
+    WIREGUARD,
+    extract_openvpn_dns,
+    is_dns_domain,
+    merge_dns_entries,
+    openvpn_excluded_dns_server,
+    parse_openvpn_config_dns,
+    pull_filter_allows,
+)
 
 VPN_DIR = "/run/rcvpn"
+RESOLV_CONF = "/etc/resolv.conf"
 INTERFACES = {OPENVPN: "rcvpn0", WIREGUARD: "rcwg0"}
 CLIENT_LABEL = {OPENVPN: "OpenVPN", WIREGUARD: "WireGuard"}
 KILL_METRIC = 4095
@@ -170,14 +180,24 @@ def _split_push_options(payload: str) -> list[str]:
     return parts
 
 
-def parse_openvpn_pushed_dns(log: str) -> list[str]:
+def _parse_openvpn_pushed_dns_details(
+    log: str,
+    *,
+    pull_filters: list[tuple[str, str]] | None = None,
+    excluded_scoped: set[int] | None = None,
+    excluded_transport: set[int] | None = None,
+) -> tuple[list[str], bool, bool, set[int], set[int]]:
     servers: list[tuple[int | None, str]] = []
     domains: list[str] = []
+    pushed_scoped: set[int] = set()
+    pushed_transport: set[int] = set()
     continuing = False
     for match in _PUSH_REPLY_LOG.finditer(log or ""):
         if not continuing:
             servers = []
             domains = []
+            pushed_scoped = set()
+            pushed_transport = set()
         next_continuing = False
         for item in _split_push_options(match.group(1)):
             try:
@@ -186,14 +206,43 @@ def parse_openvpn_pushed_dns(log: str) -> list[str]:
                 tokens = item.split()
             if not tokens:
                 continue
-            if tokens[0].lower() == "push-continuation" and len(tokens) >= 2 and tokens[1] == "2":
-                next_continuing = True
+            if tokens[0].lower() == "push-continuation":
+                if len(tokens) >= 2 and tokens[1] == "2":
+                    next_continuing = True
                 continue
+            if not pull_filter_allows(item, pull_filters):
+                continue
+            excluded = openvpn_excluded_dns_server(tokens)
+            if excluded is not None:
+                excl_prio, excl_reason = excluded
+                if excl_reason == "resolve-domains":
+                    pushed_scoped.add(excl_prio)
+                else:
+                    pushed_transport.add(excl_prio)
             s, d = extract_openvpn_dns(tokens)
             servers.extend(s)
             domains.extend(d)
         continuing = next_continuing
-    return merge_dns_entries(servers, domains)
+    all_scoped = pushed_scoped | (excluded_scoped or set())
+    all_transport = pushed_transport | (excluded_transport or set())
+    skipped_scoped = any(prio in all_scoped for prio, _ in servers)
+    skipped_transport = any(prio in all_transport for prio, _ in servers)
+    merged = merge_dns_entries(servers, domains, excluded_priorities=all_scoped | all_transport)
+    return merged, skipped_scoped, skipped_transport, pushed_scoped, pushed_transport
+
+
+def parse_openvpn_pushed_dns(
+    log: str,
+    *,
+    pull_filters: list[tuple[str, str]] | None = None,
+    excluded_priorities: set[int] | None = None,
+) -> list[str]:
+    merged, _, _, _, _ = _parse_openvpn_pushed_dns_details(
+        log,
+        pull_filters=pull_filters,
+        excluded_scoped=excluded_priorities,
+    )
+    return merged
 
 
 def wireguard_ipv4_only(config: str) -> str:
@@ -379,9 +428,65 @@ class VpnTunnel:
                 for m in _ENDPOINT_LOG.finditer(log):
                     self.endpoint_ip = m.group(1)
                 _, push_out = await self._sh(f"grep 'PUSH_REPLY' {VPN_DIR}/openvpn.log 2>/dev/null; true")
-                pushed_dns = parse_openvpn_pushed_dns(push_out if "PUSH_REPLY" in push_out else log)
-                static_dns = [d for d in (self.spec.summary.get("dns") or []) if isinstance(d, str)]
-                await self._apply_dns(pushed_dns + static_dns)
+                cfg_dns = parse_openvpn_config_dns(self.spec.config)
+                pushed_dns, skipped_scoped, skipped_transport, pushed_scoped, pushed_transport = (
+                    _parse_openvpn_pushed_dns_details(
+                        push_out if "PUSH_REPLY" in push_out else log,
+                        pull_filters=cfg_dns.pull_filters,
+                        excluded_scoped=cfg_dns.scoped_priorities,
+                        excluded_transport=cfg_dns.transport_priorities,
+                    )
+                )
+                all_scoped = cfg_dns.scoped_priorities | pushed_scoped
+                all_transport = cfg_dns.transport_priorities | pushed_transport
+                all_excluded = all_scoped | all_transport
+                if "dns" in self.spec.summary:
+                    static_dns = [d for d in (self.spec.summary.get("dns") or []) if isinstance(d, str)]
+                    pushed_excluded = pushed_scoped | pushed_transport
+                    if pushed_excluded:
+                        allowed_static_ips = {
+                            ip for prio, ip in cfg_dns.servers if prio is None or prio not in all_excluded
+                        }
+                        scoped_static_ips = {
+                            ip for prio, ip in cfg_dns.servers if prio in pushed_scoped
+                        } - allowed_static_ips
+                        transport_static_ips = {
+                            ip for prio, ip in cfg_dns.servers if prio in pushed_transport
+                        } - allowed_static_ips
+                        dropped_static_ips = scoped_static_ips | transport_static_ips
+                        if dropped_static_ips:
+                            if any(d in scoped_static_ips for d in static_dns):
+                                skipped_scoped = True
+                            if any(d in transport_static_ips for d in static_dns):
+                                skipped_transport = True
+                            static_dns = [d for d in static_dns if d not in dropped_static_ips]
+                else:
+                    if any(prio in all_scoped for prio, _ in cfg_dns.servers):
+                        skipped_scoped = True
+                    if any(prio in all_transport for prio, _ in cfg_dns.servers):
+                        skipped_transport = True
+                    static_dns = merge_dns_entries(
+                        cfg_dns.servers, cfg_dns.domains, excluded_priorities=all_excluded
+                    )
+                if skipped_scoped:
+                    note = (
+                        "Skipped domain-scoped OpenVPN DNS server entries: "
+                        "/etc/resolv.conf cannot restrict a nameserver to specific domains."
+                    )
+                    if note not in self.notes:
+                        self.notes.append(note)
+                if skipped_transport:
+                    note = (
+                        "Skipped OpenVPN DNS server entries using a non-plain transport: "
+                        "/etc/resolv.conf only supports plain DNS."
+                    )
+                    if note not in self.notes:
+                        self.notes.append(note)
+                try:
+                    await self._apply_dns(pushed_dns + static_dns)
+                except VpnError:
+                    await self._sh(self._stop_openvpn_script())
+                    raise
                 return
             alive = "ALIVE" in out.split("@@LOG", 1)[0]
             if not alive and polls > 1:
@@ -415,7 +520,11 @@ class VpnTunnel:
                              + (last_useful_line(out, self.secrets) or "no output"))
         for pub in wireguard_peers_without_keepalive(self.spec.config):
             await self._sh(f"wg set {self.interface} peer {_shq(pub)} persistent-keepalive {DEFAULT_KEEPALIVE}")
-        await self._apply_dns()
+        try:
+            await self._apply_dns()
+        except VpnError:
+            await self._sh(f"wg-quick down {conf} >/dev/null 2>&1; ip link del {self.interface} 2>/dev/null")
+            raise
         deadline = self._clock() + self.connect_timeout
         while True:
             _, out = await self._sh(f"wg show {self.interface} latest-handshakes 2>/dev/null")
@@ -463,24 +572,33 @@ class VpnTunnel:
             self.notes.append("IPv6 is off in the container, so IPv6 DNS servers were skipped.")
         if not servers and not search:
             return
-        self.dns = servers + search
+        orig = f"{VPN_DIR}/resolv.conf.orig"
+        orig_tmp = f"{orig}.tmp"
+        backup = (
+            f"if [ ! -f {orig} ]; then "
+            f"(cp {RESOLV_CONF} {orig_tmp} && mv -f {orig_tmp} {orig}) "
+            f"|| {{ rm -f {orig_tmp}; exit 1; }}; fi"
+        )
         if servers:
             lines = [f"nameserver {d}" for d in servers]
             if search:
                 lines.append("search " + " ".join(search))
             body = "\n".join(lines)
-            await self._sh(
-                f"[ -f {VPN_DIR}/resolv.conf.orig ] || cp /etc/resolv.conf {VPN_DIR}/resolv.conf.orig "
-                f"2>/dev/null; printf '%s\\n' {_shq(body)} > /etc/resolv.conf"
-            )
+            rc, out = await self._sh(f"{backup} && printf '%s\\n' {_shq(body)} > {RESOLV_CONF}")
         else:
             search_line = "search " + " ".join(search)
-            await self._sh(
-                f"[ -f {VPN_DIR}/resolv.conf.orig ] || cp /etc/resolv.conf {VPN_DIR}/resolv.conf.orig "
-                f"2>/dev/null; "
-                f"{{ grep -E '^[[:space:]]*nameserver[[:space:]]' {VPN_DIR}/resolv.conf.orig 2>/dev/null; "
-                f"printf '%s\\n' {_shq(search_line)}; }} > /etc/resolv.conf"
+            staged = f"{VPN_DIR}/resolv.conf.new"
+            rc, out = await self._sh(
+                f"{backup} && "
+                f"{{ (grep -E '^[[:space:]]*nameserver[[:space:]]' {orig}; rc=$?; [ \"$rc\" -le 1 ]) "
+                f"&& printf '%s\\n' {_shq(search_line)}; }} > {staged} "
+                f"&& cat {staged} > {RESOLV_CONF} && rm -f {staged} "
+                f"|| {{ rm -f {staged}; exit 1; }}"
             )
+        if rc != 0:
+            detail = last_useful_line(out, self.secrets) or f"exit {rc}"
+            raise self._fail(f"Could not update {RESOLV_CONF} for the VPN: {detail}")
+        self.dns = servers + search
 
     async def _read_facts(self) -> None:
         _, out = await self._sh(f"ip -4 -o addr show dev {self.interface} 2>/dev/null; echo @@ROUTES; "
@@ -537,8 +655,19 @@ class VpnTunnel:
             await self._sh(f"wg-quick down {self._wg_conf()} >/dev/null 2>&1; "
                            f"ip link del {self.interface} 2>/dev/null; true")
 
-    async def _restore_dns(self, then: str = "true") -> None:
-        await self._sh(f"[ -f {VPN_DIR}/resolv.conf.orig ] && cat {VPN_DIR}/resolv.conf.orig > /etc/resolv.conf; {then}")
+    async def _restore_dns(self, *, cleanup: bool = False) -> None:
+        orig = f"{VPN_DIR}/resolv.conf.orig"
+        restore = f"if [ -f {orig} ]; then cat {orig} > {RESOLV_CONF} || exit 1; fi"
+        if cleanup:
+            secrets_rm = f"rm -f {VPN_DIR}/client.ovpn {VPN_DIR}/auth {self._wg_conf()}"
+            script = f"{secrets_rm}; {restore}; rm -rf {VPN_DIR}; true"
+        else:
+            script = restore
+        rc, out = await self._sh(script)
+        if rc != 0:
+            detail = last_useful_line(out, self.secrets) or f"exit {rc}"
+            raise self._fail(f"Could not restore {RESOLV_CONF} from the saved VPN backup: {detail}")
+        self.dns = []
 
     async def reconnect(self) -> None:
         await self.stop()
@@ -549,8 +678,8 @@ class VpnTunnel:
         try:
             await self.stop()
         finally:
-            await self._restore_dns(f"rm -rf {VPN_DIR}; true")
-            self.status = "disconnected"
+            await self._restore_dns(cleanup=True)
+        self.status = "disconnected"
 
 
 def _is_ip(value: str) -> bool:

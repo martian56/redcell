@@ -243,12 +243,43 @@ def test_openvpn_extracts_static_dns_options_into_summary():
     )
     parsed = parse(cfg)
     assert parsed.summary["dns"] == [
-        "10.10.10.2",
-        "fd00::53",
         "10.10.10.3",
         "fd00::54",
         "10.10.10.4",
+        "10.10.10.2",
+        "fd00::53",
         "corp.internal",
         "lab.internal",
         "dev.internal",
     ]
+
+
+def test_openvpn_dns_server_precedes_dhcp_option_and_single_style_order_preserved():
+    mixed = parse(
+        HTB_LIKE
+        + "dhcp-option DNS 192.0.2.53\n"
+        + "dns server 0 address 10.0.0.53\n"
+    )
+    assert mixed.summary["dns"] == ["10.0.0.53", "192.0.2.53"]
+
+    legacy_only = parse(
+        HTB_LIKE
+        + "dhcp-option DNS 192.0.2.10\n"
+        + "dhcp-option DNS 192.0.2.20\n"
+    )
+    assert legacy_only.summary["dns"] == ["192.0.2.10", "192.0.2.20"]
+
+
+def test_openvpn_skips_domain_scoped_and_non_plain_dns_servers_with_warning():
+    cfg = (
+        HTB_LIKE
+        + "dns server 0 address 10.10.10.2\n"
+        + "dns server 0 resolve-domains corp.internal\n"
+        + "dns server 1 address 10.10.10.3\n"
+        + "dns server 1 transport DoT\n"
+        + "dns server 2 address 10.10.10.4\n"
+    )
+    parsed = parse(cfg)
+    assert parsed.summary["dns"] == ["10.10.10.4"]
+    assert any("domain-scoped" in w for w in parsed.warnings)
+    assert any("non-plain transport" in w for w in parsed.warnings)

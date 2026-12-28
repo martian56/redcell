@@ -19,6 +19,15 @@ class VpnConfigError(ValueError):
 
 
 @dataclass
+class OpenVpnDnsConfig:
+    servers: list[tuple[int | None, str]] = field(default_factory=list)
+    domains: list[str] = field(default_factory=list)
+    scoped_priorities: set[int] = field(default_factory=set)
+    transport_priorities: set[int] = field(default_factory=set)
+    pull_filters: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass
 class ParsedConfig:
     kind: str
     config: str
@@ -133,6 +142,8 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
              "needs_auth": False, "redirect": False, "routes": []}
     dns_servers: list[tuple[int | None, str]] = []
     dns_domains: list[str] = []
+    dns_scoped: set[int] = set()
+    dns_transport: set[int] = set()
     lines = text.split("\n")
     i = 0
     in_connection = False
@@ -245,6 +256,13 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
         elif name == "route" and args:
             state["routes"].append(_ovpn_route(args))
         elif name in ("dhcp-option", "dns"):
+            excluded = openvpn_excluded_dns_server(tokens)
+            if excluded is not None:
+                excl_prio, excl_reason = excluded
+                if excl_reason == "resolve-domains":
+                    dns_scoped.add(excl_prio)
+                else:
+                    dns_transport.add(excl_prio)
             servers, domains = extract_openvpn_dns(tokens)
             dns_servers.extend(servers)
             dns_domains.extend(domains)
@@ -262,6 +280,14 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
     proto = (proto or state["proto"] or "udp").lower()
     if state["needs_auth"] and not (username and password):
         raise VpnConfigError("This config asks for a username and password. Add them with the profile.")
+    if any(prio in dns_scoped for prio, _ in dns_servers):
+        warnings.append(
+            "Skipped domain-scoped OpenVPN 'dns server' entries: /etc/resolv.conf cannot restrict a nameserver to specific domains."
+        )
+    if any(prio in dns_transport for prio, _ in dns_servers):
+        warnings.append(
+            "Skipped OpenVPN 'dns server' entries using a non-plain transport: /etc/resolv.conf only supports plain DNS."
+        )
     summary = {
         "remote_host": host,
         "remote_port": int(port) if _valid_port(port) else None,
@@ -272,7 +298,7 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
         "needs_credentials": bool(state["needs_auth"]),
         "redirect_gateway": bool(state["redirect"]),
         "routes": [r for r in state["routes"] if r],
-        "dns": merge_dns_entries(dns_servers, dns_domains),
+        "dns": merge_dns_entries(dns_servers, dns_domains, excluded_priorities=dns_scoped | dns_transport),
         "warnings": warnings,
     }
     return ParsedConfig(kind=OPENVPN, config="\n".join(kept).strip("\n") + "\n", summary=summary,
@@ -325,6 +351,82 @@ def _parse_dns_server(raw: str, *, allow_port: bool = False) -> str | None:
         return None
 
 
+def openvpn_excluded_dns_server(tokens: list[str]) -> tuple[int, str] | None:
+    if not tokens:
+        return None
+    name = _strip_dashes(tokens[0]).lower()
+    args = tokens[1:]
+    if name != "dns" or len(args) < 4 or args[0].lower() != "server":
+        return None
+    try:
+        prio = int(args[1])
+    except ValueError:
+        return None
+    sub = args[2].lower()
+    if sub == "resolve-domains":
+        return prio, "resolve-domains"
+    if sub == "transport" and args[3].lower() != "plain":
+        return prio, "transport"
+    return None
+
+
+def pull_filter_allows(option: str, filters: list[tuple[str, str]] | None) -> bool:
+    if not filters:
+        return True
+    candidate = option.lstrip()
+    for action, pattern in filters:
+        if candidate.startswith(pattern):
+            return action == "accept"
+    return True
+
+
+def parse_openvpn_config_dns(config: str) -> OpenVpnDnsConfig:
+    result = OpenVpnDnsConfig()
+    lines = (config or "").splitlines()
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        i += 1
+        if not line or line[0] in "#;":
+            continue
+        tag = re.fullmatch(r"<\s*(/?)\s*([A-Za-z0-9-]+)\s*>", line)
+        if tag:
+            closing, tag_name = tag.group(1) == "/", tag.group(2).lower()
+            if tag_name == "connection" or closing:
+                continue
+            if tag_name in OVPN_INLINE_TAGS:
+                end_re = re.compile(rf"\s*<\s*/\s*{re.escape(tag_name)}\s*>\s*", flags=re.IGNORECASE)
+                while i < len(lines):
+                    inner = lines[i]
+                    i += 1
+                    if end_re.fullmatch(inner):
+                        break
+                continue
+            continue
+        try:
+            tokens = shlex.split(line, comments=False, posix=True)
+        except ValueError:
+            continue
+        if not tokens:
+            continue
+        name = _strip_dashes(tokens[0]).lower()
+        args = tokens[1:]
+        if name == "pull-filter" and len(args) >= 2 and args[0].lower() in ("accept", "ignore", "reject"):
+            result.pull_filters.append((args[0].lower(), args[1]))
+        elif name in ("dhcp-option", "dns"):
+            excluded = openvpn_excluded_dns_server(tokens)
+            if excluded is not None:
+                excl_prio, excl_reason = excluded
+                if excl_reason == "resolve-domains":
+                    result.scoped_priorities.add(excl_prio)
+                else:
+                    result.transport_priorities.add(excl_prio)
+            servers, domains = extract_openvpn_dns(tokens)
+            result.servers.extend(servers)
+            result.domains.extend(domains)
+    return result
+
+
 def extract_openvpn_dns(tokens: list[str]) -> tuple[list[tuple[int | None, str]], list[str]]:
     if not tokens:
         return [], []
@@ -364,14 +466,21 @@ def extract_openvpn_dns(tokens: list[str]) -> tuple[list[tuple[int | None, str]]
     return servers, domains
 
 
-def merge_dns_entries(servers: list[tuple[int | None, str]], domains: list[str]) -> list[str]:
-    unprioritized = [ip for prio, ip in servers if prio is None]
+def merge_dns_entries(
+    servers: list[tuple[int | None, str]],
+    domains: list[str],
+    *,
+    excluded_priorities: set[int] | None = None,
+) -> list[str]:
+    excluded = excluded_priorities or set()
+    kept_servers = [(prio, ip) for prio, ip in servers if prio is None or prio not in excluded]
+    unprioritized = [ip for prio, ip in kept_servers if prio is None]
     prioritized = [
-        ip for _, _, ip in sorted((prio, idx, ip) for idx, (prio, ip) in enumerate(servers) if prio is not None)
+        ip for _, _, ip in sorted((prio, idx, ip) for idx, (prio, ip) in enumerate(kept_servers) if prio is not None)
     ]
     dedup_servers: list[str] = []
     seen_servers: set[str] = set()
-    for ip in unprioritized + prioritized:
+    for ip in prioritized + unprioritized:
         if ip not in seen_servers:
             seen_servers.add(ip)
             dedup_servers.append(ip)
