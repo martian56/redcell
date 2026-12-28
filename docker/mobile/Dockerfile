@@ -1,4 +1,4 @@
-ARG KALI_VERSION=1.0.0
+ARG KALI_VERSION=latest
 FROM ghcr.io/martian56/redcell-kali:${KALI_VERSION}
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -31,6 +31,9 @@ RUN pip3 install --no-cache-dir --break-system-packages --ignore-installed \
       "frida==${FRIDA_VERSION}" \
       "frida-tools==${FRIDA_TOOLS_VERSION}" \
       "objection==${OBJECTION_VERSION}"
+
+ARG VERSION=dev
+LABEL io.redcell.mobile.version=$VERSION
 
 WORKDIR /root
 CMD ["sleep", "infinity"]

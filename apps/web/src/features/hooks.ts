@@ -992,6 +992,7 @@ export function useCheckReleases() {
       void qc.invalidateQueries({ queryKey: ['system', 'version'] });
       void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
       void qc.invalidateQueries({ queryKey: ['system', 'kali'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'mobile'] });
       void qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -1021,6 +1022,11 @@ export function useUpdateHistory() {
 export function useKaliInfo() {
   const api = useApi();
   return useQuery({ queryKey: ['system', 'kali'], queryFn: () => api.system.kali() });
+}
+
+export function useMobileInfo() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'mobile'], queryFn: () => api.system.mobile() });
 }
 
 export function useFiles(sessionId: string | null) {

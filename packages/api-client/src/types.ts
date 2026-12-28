@@ -876,6 +876,7 @@ export interface ReleaseNote {
   body: string;
   url: string;
   kaliVersion?: string | null;
+  mobileVersion?: string | null;
 }
 
 export interface ReleasesInfo {
@@ -934,7 +935,7 @@ export interface UpdateStatus {
   update?: UpdateRecord | null;
 }
 
-export interface KaliInfo {
+export interface ImageInfo {
   image: string;
   inUse?: string | null;
   expected?: string | null;

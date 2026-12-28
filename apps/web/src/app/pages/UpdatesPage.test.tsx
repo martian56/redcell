@@ -263,6 +263,40 @@ describe('UpdatesPage', () => {
     expect(within(kali).getByText('1.4.0')).toBeInTheDocument();
   });
 
+  it('shows the mobile image and how to pull the version this release expects', async () => {
+    const info = await h.client.system.mobile();
+    vi.spyOn(h.client.system, 'mobile').mockResolvedValue({ ...info, expected: '1.2.0', differs: true });
+    renderPage();
+    const mobile = (await screen.findByRole('heading', { name: 'Mobile image' })).closest('.card') as HTMLElement;
+    expect(await within(mobile).findByText('ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+    expect(within(mobile).getByText('Different version')).toBeInTheDocument();
+    expect(within(mobile).getByText('1.1.0')).toBeInTheDocument();
+    expect(within(mobile).getByText('1.2.0')).toBeInTheDocument();
+    expect(
+      await within(mobile).findByText('docker pull ghcr.io/martian56/redcell-mobile:latest', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the image cards on the page while they load', async () => {
+    vi.spyOn(h.client.system, 'kali').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(h.client.system, 'mobile').mockReturnValue(new Promise(() => {}));
+    renderPage();
+    for (const name of ['Kali image', 'Mobile image']) {
+      const card = (await screen.findByRole('heading', { name })).closest('.card') as HTMLElement;
+      expect(within(card).getByText('Loading…')).toBeInTheDocument();
+    }
+  });
+
+  it('says when an image could not be checked and tries again', async () => {
+    const info = await h.client.system.mobile();
+    vi.spyOn(h.client.system, 'mobile').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(info);
+    renderPage();
+    const mobile = (await screen.findByRole('heading', { name: 'Mobile image' })).closest('.card') as HTMLElement;
+    expect(await within(mobile).findByText(/the mobile image status/)).toBeInTheDocument();
+    fireEvent.click(within(mobile).getByRole('button'));
+    expect(await within(mobile).findByText('ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+  });
+
   it('checks for releases on demand', async () => {
     const checkReleases = vi.spyOn(h.client.system, 'checkReleases');
     renderPage();
