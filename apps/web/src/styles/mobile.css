@@ -289,6 +289,9 @@
 :where(.rc-phone) .btn {
   min-height: 38px;
 }
+:where(.rc-phone) .input {
+  min-height: 40px;
+}
 :where(.rc-phone) .chip {
   min-height: 36px;
 }

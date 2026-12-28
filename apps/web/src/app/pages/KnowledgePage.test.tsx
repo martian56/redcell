@@ -160,6 +160,15 @@ describe('KnowledgePage origins', () => {
     expect(await screen.findByText('The linked entry no longer exists.')).toBeInTheDocument();
   });
 
+  it('draws the text fields of the entry form as form controls', async () => {
+    renderAt('/knowledge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Content')).toHaveClass('textarea');
+    expect(within(dialog).getByLabelText('Tags (comma-separated)')).toHaveClass('input');
+    expect(within(dialog).getByLabelText('Confidence (0.0 to 1.0)')).toHaveClass('input');
+  });
+
   it('still edits and deletes entries', async () => {
     renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
