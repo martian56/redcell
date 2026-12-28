@@ -218,6 +218,7 @@ describe('Session settings VPN on a phone', () => {
     expect(section.queryByText('The VPN server did not answer.')).toBeNull();
     fireEvent.click(section.getByRole('button', { name: 'Disconnect' }));
     expect(await section.findByText('Off')).toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
   });
 
   it('still says that the tunnel failed after the run has ended', async () => {

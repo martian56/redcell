@@ -86,7 +86,7 @@ export function VpnDetails({
           type="button"
           className="btn sm phone:min-h-[var(--rc-tap-min)]!"
           style={{ flex: 1, justifyContent: 'center' }}
-          disabled={!(live || kept) || reconnect.isPending}
+          disabled={!active || reconnect.isPending}
           onClick={() => void run('reconnect')}
         >
           Reconnect
