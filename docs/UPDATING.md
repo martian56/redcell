@@ -17,7 +17,7 @@ The Updates page shows the running version and, when available, the latest relea
 - Pre-update checks: runs in progress, free disk space, and whether the target release adds database migrations (from GitHub's compare API; it says so when this can't be known).
 - The update itself with live steps: refresh the install files, download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts. If the API cannot find a named data volume, the steps are written inside the updater container instead and the page shows no progress. In that case, check the update on the server itself.
 - Update history, stored in the `system_updates` table: when, from and to which version, who started it, the result and the error.
-- The Kali and mobile images in use next to the versions this release expects (`docker/kali/VERSION` and `docker/mobile/VERSION`, shipped in the api image).
+- The Kali and mobile images in use next to the versions this release expects (`docker/kali/VERSION` and `docker/mobile/VERSION`, shipped in the api image). Only the images on this server are checked, not the ones on an attached device host.
 
 When the install can't update itself (no `REDCELL_COMPOSE_DIR`, no Docker, or a dev build), the page shows the shell commands below instead of the button.
 
