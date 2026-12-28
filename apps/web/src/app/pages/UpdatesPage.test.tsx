@@ -263,6 +263,18 @@ describe('UpdatesPage', () => {
     expect(within(kali).getByText('1.4.0')).toBeInTheDocument();
   });
 
+  it('shows the mobile image and how to pull the version this release expects', async () => {
+    const info = await h.client.system.mobile();
+    vi.spyOn(h.client.system, 'mobile').mockResolvedValue({ ...info, expected: '1.2.0', differs: true });
+    renderPage();
+    const mobile = (await screen.findByRole('heading', { name: 'Mobile image' })).closest('.card') as HTMLElement;
+    expect(within(mobile).getByText('ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+    expect(within(mobile).getByText('Different version')).toBeInTheDocument();
+    expect(within(mobile).getByText('1.1.0')).toBeInTheDocument();
+    expect(within(mobile).getByText('1.2.0')).toBeInTheDocument();
+    expect(within(mobile).getByText('docker pull ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+  });
+
   it('checks for releases on demand', async () => {
     const checkReleases = vi.spyOn(h.client.system, 'checkReleases');
     renderPage();

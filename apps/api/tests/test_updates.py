@@ -25,6 +25,7 @@ NOTES = """Container images on GHCR:
 | --- | --- | --- |
 | API | `ghcr.io/martian56/redcell-api` | 0.20.0 |
 | Kali | `ghcr.io/martian56/redcell-kali` | 1.4.0 |
+| Mobile | `ghcr.io/martian56/redcell-mobile` | 1.2.0 |
 
 ## What's Changed
 * feat: updates page
@@ -94,7 +95,8 @@ def test_refresh_parses_sorts_and_skips_prereleases(monkeypatch):
     ], {"etag": '"abc"'})])
     c = asyncio.run(rel.refresh())
     assert [r.tag for r in c.releases] == ["v0.20.0", "v0.19.2", "v0.9.0"]
-    assert c.releases[0].kali_version == "1.4.0"
+    assert c.releases[0].kali_version == "1.4.0" and c.releases[0].mobile_version == "1.2.0"
+    assert c.releases[1].kali_version is None and c.releases[1].mobile_version is None
     assert c.error is None and c.checked_at
 
 
@@ -429,9 +431,9 @@ def test_kali_version_detection(monkeypatch):
     assert kali_mod.split_image("ghcr.io/x/kali@sha256:ab") == ("ghcr.io/x/kali", None, "sha256:ab")
     assert kali_mod.split_image("ghcr.io/x/kali:1.3.0@sha256:ab") == ("ghcr.io/x/kali", "1.3.0", "sha256:ab")
     repo = "ghcr.io/martian56/redcell-kali"
-    assert kali_mod.version_from_inspect(repo, {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.3.0"}}}) == "1.3.0"
-    assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0", f"{repo}:1.3.0"]}) == "1.3.0"
-    assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest"]}) is None
+    assert kali_mod.version_from_inspect(kali_mod.KALI, repo, {"Config": {"Labels": {kali_mod.KALI.label: "1.3.0"}}}) == "1.3.0"
+    assert kali_mod.version_from_inspect(kali_mod.KALI, repo, {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0", f"{repo}:1.3.0"]}) == "1.3.0"
+    assert kali_mod.version_from_inspect(kali_mod.KALI, repo, {"RepoTags": [f"{repo}:latest"]}) is None
 
     monkeypatch.setenv("REDCELL_KALI_VERSION", "1.3.0")
 
@@ -439,7 +441,7 @@ def test_kali_version_detection(monkeypatch):
         return {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0"]}
 
     monkeypatch.setattr(kali_mod, "inspect_image", inspect_old)
-    out = asyncio.run(kali_mod.kali_status(f"{repo}:latest", "1.4.0"))
+    out = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:latest", "1.4.0"))
     assert out["in_use"] == "1.2.0" and out["expected"] == "1.3.0" and out["differs"] is True
     assert out["latest_release_expects"] == "1.4.0"
     assert out["pull_command"] == f"docker pull {repo}:latest"
@@ -448,23 +450,47 @@ def test_kali_version_detection(monkeypatch):
         return {}
 
     monkeypatch.setattr(kali_mod, "inspect_image", inspect_missing)
-    out = asyncio.run(kali_mod.kali_status(f"{repo}:latest", None))
+    out = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:latest", None))
     assert out["in_use"] is None and out["differs"] is None and "not on this host" in out["detail"]
 
-    pinned = asyncio.run(kali_mod.kali_status(f"{repo}:1.1.0", None))
+    pinned = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:1.1.0", None))
     assert pinned["differs"] is True and pinned["pull_command"] is None and "Settings" in pinned["detail"]
 
     async def inspect_digest(image):
-        return {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.2.0"}}}
+        return {"Config": {"Labels": {kali_mod.KALI.label: "1.2.0"}}}
 
     monkeypatch.setattr(kali_mod, "inspect_image", inspect_digest)
-    by_digest = asyncio.run(kali_mod.kali_status(f"{repo}@sha256:ab", None))
+    by_digest = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}@sha256:ab", None))
     assert by_digest["in_use"] == "1.2.0" and by_digest["pull_command"] is None and "sha256:ab" in by_digest["detail"]
 
 
-def test_expected_kali_version_reads_repo_file(monkeypatch):
-    monkeypatch.delenv("REDCELL_KALI_VERSION", raising=False)
-    assert kali_mod.expected_version()
+def test_mobile_version_is_not_the_one_of_its_kali_base(monkeypatch):
+    repo = "ghcr.io/martian56/redcell-mobile"
+    monkeypatch.setenv("REDCELL_KALI_VERSION", "1.3.0")
+    monkeypatch.setenv("REDCELL_MOBILE_VERSION", "1.2.0")
+    labels = {kali_mod.KALI.label: "1.3.0"}
+
+    async def inspect(image):
+        return {"Config": {"Labels": labels}, "RepoTags": [f"{repo}:latest"]}
+
+    monkeypatch.setattr(kali_mod, "inspect_image", inspect)
+    unlabelled = asyncio.run(kali_mod.image_status(kali_mod.MOBILE, f"{repo}:latest", None))
+    assert unlabelled["in_use"] is None and unlabelled["differs"] is None and unlabelled["expected"] == "1.2.0"
+    assert f"docker pull {repo}:latest" in unlabelled["detail"]
+
+    labels[kali_mod.MOBILE.label] = "1.2.0"
+    current = asyncio.run(kali_mod.image_status(kali_mod.MOBILE, f"{repo}:latest", "1.3.0"))
+    assert current["in_use"] == "1.2.0" and current["differs"] is False
+    assert current["latest_release_expects"] == "1.3.0" and current["detail"] == ""
+
+    pinned = asyncio.run(kali_mod.image_status(kali_mod.MOBILE, f"{repo}:1.1.0", None))
+    assert pinned["differs"] is True and "pin the mobile image to 1.1.0" in pinned["detail"]
+
+
+def test_expected_image_versions_read_the_repo_files(monkeypatch):
+    for kind in (kali_mod.KALI, kali_mod.MOBILE):
+        monkeypatch.delenv(kind.env, raising=False)
+        assert kali_mod.expected_version(kind)
 
 
 async def _boot(updates_pref=True):
@@ -507,7 +533,9 @@ def test_release_notification_once_per_version(monkeypatch):
         _login(c)
         r = c.get("/api/v1/system/releases").json()
         assert r["latest"] == "v0.20.0" and r["updateAvailable"] is True
-        assert r["releases"][0]["kaliVersion"] == "1.4.0"
+        assert r["releases"][0]["kaliVersion"] == "1.4.0" and r["releases"][0]["mobileVersion"] == "1.2.0"
+        mobile = c.get("/api/v1/system/mobile").json()
+        assert "redcell-mobile" in mobile["image"] and mobile["latestReleaseExpects"] == "1.2.0"
         c.post("/api/v1/system/releases/check")
         c.get("/api/v1/system/version")
     rows = asyncio.run(_notifications())

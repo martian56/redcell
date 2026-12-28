@@ -45,6 +45,7 @@ class ReleaseNote(Camel):
     body: str = ""
     url: str
     kali_version: str | None = None
+    mobile_version: str | None = None
 
 
 class ReleasesInfo(Camel):
@@ -123,7 +124,7 @@ class UpdateStatus(Camel):
     update: UpdateRecord | None = None
 
 
-class KaliInfo(Camel):
+class ImageInfo(Camel):
     image: str
     in_use: str | None = None
     expected: str | None = None
@@ -184,7 +185,8 @@ def _releases_info(current: str, cache: rel.ReleaseCache) -> ReleasesInfo:
         checked_at=cache.checked_at,
         error=cache.error,
         releases=[ReleaseNote(tag=r.tag, version=r.version, name=r.name, published_at=r.published_at,
-                              body=r.body, url=r.url, kali_version=r.kali_version) for r in cache.releases],
+                              body=r.body, url=r.url, kali_version=r.kali_version,
+                              mobile_version=r.mobile_version) for r in cache.releases],
     )
 
 
@@ -294,12 +296,20 @@ async def update_checks(s: AsyncSession = Depends(db)) -> UpdateChecks:
                         target=target, checks=checks)
 
 
-@router.get("/system/kali", response_model=KaliInfo)
-async def kali(s: AsyncSession = Depends(db)) -> KaliInfo:
+@router.get("/system/kali", response_model=ImageInfo)
+async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
     image = str((cfg.execution or {}).get("docker_image") or "ghcr.io/martian56/redcell-kali:latest")
     top = rel.latest(rel.cache)
-    return KaliInfo(**await kali_mod.kali_status(image, top.kali_version if top else None))
+    return ImageInfo(**await kali_mod.image_status(kali_mod.KALI, image, top.kali_version if top else None))
+
+
+@router.get("/system/mobile", response_model=ImageInfo)
+async def mobile(s: AsyncSession = Depends(db)) -> ImageInfo:
+    cfg = await settings_repo.get(s)
+    image = str((cfg.execution or {}).get("mobile_docker_image") or "ghcr.io/martian56/redcell-mobile:latest")
+    top = rel.latest(rel.cache)
+    return ImageInfo(**await kali_mod.image_status(kali_mod.MOBILE, image, top.mobile_version if top else None))
 
 
 @router.post("/system/update", response_model=UpdateStarted)

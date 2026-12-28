@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { KaliInfo, ReleaseNote, UpdateCheck, UpdateChecks, UpdateRecord } from '@redcell/api-client';
+import type { ImageInfo, ReleaseNote, UpdateCheck, UpdateChecks, UpdateRecord } from '@redcell/api-client';
 import {
   useCheckReleases,
   useKaliInfo,
+  useMobileInfo,
   useMe,
   useReleases,
   useSelfUpdate,
@@ -297,15 +298,15 @@ function UpdateCard({
   );
 }
 
-function KaliCard({ kali }: { kali: KaliInfo | undefined }) {
-  if (!kali) return null;
+function ImageCard({ title, about, info }: { title: string; about: string; info: ImageInfo | undefined }) {
+  if (!info) return null;
   const badge =
-    kali.differs === true ? (
+    info.differs === true ? (
       <span className="badge warn">
         <span className="hd warn" />
         Different version
       </span>
-    ) : kali.differs === false ? (
+    ) : info.differs === false ? (
       <span className="badge ok">
         <span className="hd ok" />
         Matches
@@ -317,40 +318,40 @@ function KaliCard({ kali }: { kali: KaliInfo | undefined }) {
       </span>
     );
   const nextDiffers =
-    kali.latestReleaseExpects && kali.expected && compareVersions(kali.latestReleaseExpects, kali.expected) !== 0;
+    info.latestReleaseExpects && info.expected && compareVersions(info.latestReleaseExpects, info.expected) !== 0;
   return (
     <div className="card">
       <div className="card-h">
-        <h3>Kali image</h3>
-        <span className="cs">· runs the tools for local sessions</span>
+        <h3>{title}</h3>
+        <span className="cs">· {about}</span>
         <span className="rt">{badge}</span>
       </div>
       <div className="card-b">
         <div className="upd-kv">
           <div>
             <span className="k">Image</span>
-            <span className="v mono">{kali.image}</span>
+            <span className="v mono">{info.image}</span>
           </div>
           <div>
             <span className="k">In use</span>
-            <span className="v mono">{kali.inUse ?? 'Unknown'}</span>
+            <span className="v mono">{info.inUse ?? 'Unknown'}</span>
           </div>
           <div>
             <span className="k">This release expects</span>
-            <span className="v mono">{kali.expected ?? 'Unknown'}</span>
+            <span className="v mono">{info.expected ?? 'Unknown'}</span>
           </div>
           {nextDiffers ? (
             <div>
               <span className="k">The latest release expects</span>
-              <span className="v mono">{kali.latestReleaseExpects}</span>
+              <span className="v mono">{info.latestReleaseExpects}</span>
             </div>
           ) : null}
         </div>
-        {kali.detail ? <p className="fd upd-note">{kali.detail}</p> : null}
-        {kali.differs && kali.pullCommand ? (
+        {info.detail ? <p className="fd upd-note">{info.detail}</p> : null}
+        {info.differs && info.pullCommand ? (
           <div className="upd-manual">
             <p className="fd">Pull the image again on the server to get the expected version:</p>
-            <CommandBlock command={kali.pullCommand} />
+            <CommandBlock command={info.pullCommand} />
           </div>
         ) : null}
       </div>
@@ -387,6 +388,7 @@ export function UpdatesPage() {
   const checks = useUpdateChecks();
   const history = useUpdateHistory();
   const kali = useKaliInfo();
+  const mobile = useMobileInfo();
   const start = useSelfUpdate();
 
   const [startedId, setStartedId] = useState<string | null>(null);
@@ -547,7 +549,8 @@ export function UpdatesPage() {
         </div>
       ) : null}
 
-      <KaliCard kali={kali.data} />
+      <ImageCard title="Kali image" about="runs the tools for local sessions" info={kali.data} />
+      <ImageCard title="Mobile image" about="runs the tools for mobile sessions" info={mobile.data} />
 
       {older.length ? (
         <div className="card">

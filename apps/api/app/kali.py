@@ -1,4 +1,4 @@
-"""Which Kali execution image this install uses, and which one its release expects."""
+"""Which Kali and mobile execution images this install uses, and which ones its release expects."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
@@ -13,7 +14,18 @@ from .releases import norm
 
 _SEMVER = re.compile(r"^v?\d+\.\d+(\.\d+)?$")
 _DOCKER_SOCK = "/var/run/docker.sock"
-VERSION_LABEL = "io.redcell.kali.version"
+
+
+@dataclass(frozen=True)
+class ExecutionImage:
+    name: str
+    directory: str
+    env: str
+    label: str
+
+
+KALI = ExecutionImage("Kali", "kali", "REDCELL_KALI_VERSION", "io.redcell.kali.version")
+MOBILE = ExecutionImage("mobile", "mobile", "REDCELL_MOBILE_VERSION", "io.redcell.mobile.version")
 
 
 def split_image(image: str) -> tuple[str, str | None, str | None]:
@@ -25,12 +37,12 @@ def split_image(image: str) -> tuple[str, str | None, str | None]:
     return ref, None, digest or None
 
 
-def expected_version() -> str | None:
-    env = (os.environ.get("REDCELL_KALI_VERSION") or "").strip()
+def expected_version(kind: ExecutionImage) -> str | None:
+    env = (os.environ.get(kind.env) or "").strip()
     if env:
         return env
     for parent in Path(__file__).resolve().parents:
-        path = parent / "docker" / "kali" / "VERSION"
+        path = parent / "docker" / kind.directory / "VERSION"
         if path.is_file():
             try:
                 return path.read_text().strip() or None
@@ -90,9 +102,9 @@ async def inspect_image(image: str) -> dict | None:
     return await _inspect_cli(image)
 
 
-def version_from_inspect(repo: str, data: dict) -> str | None:
+def version_from_inspect(kind: ExecutionImage, repo: str, data: dict) -> str | None:
     labels = (data.get("Config") or {}).get("Labels") or {}
-    label = str(labels.get(VERSION_LABEL) or "").strip()
+    label = str(labels.get(kind.label) or "").strip()
     if label and _SEMVER.match(label):
         return label.lstrip("vV")
     tags = [t for t in (data.get("RepoTags") or []) if isinstance(t, str)]
@@ -106,9 +118,10 @@ def version_from_inspect(repo: str, data: dict) -> str | None:
     return None
 
 
-async def kali_status(image: str, release_expects: str | None) -> dict:
+async def image_status(kind: ExecutionImage, image: str, release_expects: str | None) -> dict:
     repo, tag, digest = split_image(image)
-    expected = expected_version()
+    expected = expected_version(kind)
+    pinned = bool(digest) or bool(tag and tag != "latest")
     in_use: str | None = None
     detail = ""
     if tag and _SEMVER.match(tag):
@@ -120,15 +133,16 @@ async def kali_status(image: str, release_expects: str | None) -> dict:
         elif not data:
             detail = "The image is not on this host yet. It is pulled the first time a session needs it."
         else:
-            in_use = version_from_inspect(repo, data)
+            in_use = version_from_inspect(kind, repo, data)
             if in_use is None:
                 detail = "The image on this host does not record its version, so it can't be compared."
+                if not pinned:
+                    detail += f" Run docker pull {image} on the server to get the current one."
     differs = None
     if in_use and expected:
         differs = norm(in_use) != norm(expected)
-    pinned = bool(digest) or bool(tag and tag != "latest")
     if differs and pinned:
-        detail = (f"Settings pin the Kali image to {tag or digest}. Change it under Settings, Execution "
+        detail = (f"Settings pin the {kind.name} image to {tag or digest}. Change it under Settings, Execution "
                   f"to {repo}:{expected} to use the version this release expects.")
     return {
         "image": image,
