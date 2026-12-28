@@ -24,9 +24,10 @@ address each.
   to start on the built-in placeholder secrets and fails fast until real ones are
   provided.
 - **Provide real secrets.** `REDCELL_JWT_SECRET`, `REDCELL_SECRET_KEY` (a Fernet
-  key), `REDCELL_ADMIN_PASSWORD`, and a database password (in `REDCELL_DATABASE_URL`,
-  or in the file `REDCELL_DATABASE_PASSWORD_FILE` points at) - via env vars or
-  `*_FILE` paths. The shipped `docker compose up` generates unique ones into a volume
+  key), `REDCELL_ADMIN_PASSWORD`, a database password (in `REDCELL_DATABASE_URL`,
+  or in the file `REDCELL_DATABASE_PASSWORD_FILE` points at) and a Redis password (in
+  `REDCELL_REDIS_URL` or `REDCELL_REDIS_PASSWORD_FILE`) - via env vars or `*_FILE`
+  paths. The shipped `docker compose up` generates unique ones into a volume
   on first run and prints the admin password once; change it after logging in. Never
   reuse the dev values. See [Database password](DEPLOY.md#database-password).
 - **Serve over HTTPS and keep secure cookies on.** The default compose sets
@@ -122,6 +123,12 @@ for the rest of that run; anything hedged ("yes but not the database") or negati
 it. To start a run without limits, leave the limiting phrase out of its instruction and of
 the rules of engagement. The raised mode is not saved, so a run resumed after a worker
 restart starts again from the detected mode.
+
+**Signed answers.** Your answers, messages and interception decisions reach the engine
+through Redis. The API signs each one with a key derived from `REDCELL_SECRET_KEY`, and the
+engine ignores one without a valid signature for that run, so write access to Redis alone is
+not enough to lift a mode. The API and the worker need the same `REDCELL_SECRET_KEY`, and
+their clocks must agree to within 30 seconds.
 
 **Truthful status.** The orchestrator has a `run_facts` tool that returns REDCELL's own
 record: the mode, reverse shells caught, listeners open, executors running, findings by

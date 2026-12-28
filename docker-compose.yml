@@ -5,6 +5,7 @@ x-app-env: &app-env
   REDCELL_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-redcell}:${POSTGRES_PASSWORD:-redcell}@postgres:5432/${POSTGRES_DB:-redcell}
   REDCELL_DATABASE_PASSWORD_FILE: /run/redcell/postgres_password
   REDCELL_REDIS_URL: redis://redis:6379/0
+  REDCELL_REDIS_PASSWORD_FILE: /run/redcell/redis_password
   REDCELL_REDIS_CONNECT_ATTEMPTS: ${REDCELL_REDIS_CONNECT_ATTEMPTS:-5}
   REDCELL_REDIS_CONNECT_DELAY: ${REDCELL_REDIS_CONNECT_DELAY:-1.0}
   REDCELL_S3_ENDPOINT: http://seaweedfs:8333
@@ -84,11 +85,25 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    entrypoint: ['sh', '-c']
+    command:
+      - |
+        set -e
+        test -s /run/redcell/redis_password
+        password="$$(cat /run/redcell/redis_password)"
+        exec docker-entrypoint.sh redis-server - <<CONFIG
+        requirepass $$password
+        CONFIG
+    volumes:
+      - redcell_secrets:/run/redcell:ro
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$(cat /run/redcell/redis_password)" redis-cli ping | grep -q PONG']
       interval: 5s
       timeout: 3s
       retries: 10
+    depends_on:
+      init-secrets:
+        condition: service_completed_successfully
 
   seaweedfs:
     image: chrislusf/seaweedfs:3.97
@@ -131,6 +146,10 @@ services:
         elif [ ! -s "$$d/postgres_password" ]; then
           python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$$d/postgres_password.tmp"
           mv "$$d/postgres_password.tmp" "$$d/postgres_password"
+        fi
+        if [ ! -s "$$d/redis_password" ]; then
+          python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$$d/redis_password.tmp"
+          mv "$$d/redis_password.tmp" "$$d/redis_password"
         fi
         python -c 'import json,sys; ak,sk=open(sys.argv[1]).read().strip(),open(sys.argv[2]).read().strip(); print(json.dumps({"identities":[{"name":"redcell","credentials":[{"accessKey":ak,"secretKey":sk}],"actions":["Admin","Read","Write","List","Tagging"]}]}))' "$$d/s3_access_key" "$$d/s3_secret_key" > "$$d/s3.json.tmp" && mv "$$d/s3.json.tmp" "$$d/s3.json"
         if [ ! -s "$$d/admin_password" ]; then

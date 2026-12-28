@@ -50,12 +50,12 @@ The script that runs an update belongs to the version being replaced. On 0.22.1 
 git pull && docker compose up -d
 ```
 
-## Updating to a release that generates the database password
+## Updating to a release that generates the database and Redis passwords
 
-Releases after 0.22.2 generate the database password. The first start with the new `docker-compose.yml` gives an existing database its new password, so there is nothing to set by hand and no data to migrate.
+Releases after 0.22.2 generate the database and Redis passwords. The first start with the new `docker-compose.yml` gives an existing database its new password and starts Redis with one, so there is nothing to set by hand and no data to migrate. A message sent to a run that is paused or busy during this update may have to be sent again.
 
 - **From 0.22.2 with the button:** the update refreshes the install files and does the rest. Between "Apply database changes" and "Restart REDCELL" the old containers can't reach the database, so expect errors in the console for that time. If "Apply database changes" fails, run `docker compose up -d` in the checkout after fixing the cause.
-- **From 0.22.1 or older with the button:** the old updater does not refresh `docker-compose.yml`, so "Apply database changes" fails with a message that names `REDCELL_DATABASE_URL`, and the running version stays up. Run `git pull && docker compose up -d` in the checkout to finish the update. The same applies when "Refresh the install files" is skipped: fix the cause first, then run the command.
+- **From 0.22.1 or older with the button:** the old updater does not refresh `docker-compose.yml`, so "Apply database changes" fails with a message that names `REDCELL_DATABASE_URL` and `REDCELL_REDIS_URL`, and the running version stays up. Run `git pull && docker compose up -d` in the checkout to finish the update. The same applies when "Refresh the install files" is skipped: fix the cause first, then run the command.
 - **From the shell, or with `install.sh`:** the usual commands are enough. Do not skip `git pull`: with the old compose file the new images refuse to start.
 
 If `.env` sets its own `POSTGRES_PASSWORD`, it stays in use. See [Database password](DEPLOY.md#database-password).
@@ -111,7 +111,7 @@ Without `COMPOSE_FILE` in `.env`, the button uses the files the worker was last 
 
 Pin the image tags to a previous version (for example `:0.3.2`) in an override, or check out the matching commit and `docker compose up -d`.
 
-Versions up to 0.22.2 read the database password only from `.env`. Before going back to one of them, save the generated password there:
+Versions up to 0.22.2 can't use a Redis password, so go back to one by checking out its commit, not by pinning tags. They also read the database password only from `.env`. Before going back to one of them, save the generated password there:
 
 ```bash
 echo "POSTGRES_PASSWORD=$(docker compose exec -T api cat /run/redcell/postgres_password)" >> .env
