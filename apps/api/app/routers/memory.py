@@ -13,6 +13,7 @@ from redcell_core.schemas import (
     EmbeddingIndex,
     EngagementMemory,
     KnowledgeEntry,
+    MemoryCount,
     MemorySearchInput,
     UpdateKnowledgeInput,
 )
@@ -36,6 +37,16 @@ async def list_engagements(
     return [EngagementMemory.model_validate(r) for r in rows]
 
 
+@router.get("/engagements/count", response_model=MemoryCount)
+async def count_engagements(
+    session_id: str | None = Query(None),
+    category: str | None = Query(None),
+    q: str | None = Query(None),
+):
+    async with session_scope() as s:
+        return MemoryCount(total=await memory_repo.count_memories(s, session_id=session_id, category=category, q=q))
+
+
 @router.get("/knowledge", response_model=list[KnowledgeEntry])
 async def list_knowledge(
     category: str | None = Query(None),
@@ -48,6 +59,16 @@ async def list_knowledge(
         rows = await memory_repo.list_knowledge(s, limit=limit, offset=offset, category=category, q=q,
                                                 origin=origin)
     return [KnowledgeEntry.model_validate(r) for r in rows]
+
+
+@router.get("/knowledge/count", response_model=MemoryCount)
+async def count_knowledge(
+    category: str | None = Query(None),
+    origin: Literal["learned", "imported", "operator"] | None = Query(None),
+    q: str | None = Query(None),
+):
+    async with session_scope() as s:
+        return MemoryCount(total=await memory_repo.count_knowledge(s, category=category, q=q, origin=origin))
 
 
 @router.get("/knowledge/{kid}", response_model=KnowledgeEntry)

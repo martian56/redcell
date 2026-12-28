@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, NotificationFeed, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 import { STOP_RUN_KEY, announceStop, showStopped, useStoppingRuns } from './stoppingRuns';
@@ -30,13 +30,28 @@ export function useNotifications() {
   });
 }
 
+export function useNotificationList(params: { limit: number; unread?: boolean; kind?: string }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['notifications', 'list', params],
+    queryFn: () => api.notifications.list(params),
+    refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+function takeFeed(qc: QueryClient, feed: NotificationFeed) {
+  qc.setQueryData(['notifications'], feed);
+  return qc.invalidateQueries({ queryKey: ['notifications', 'list'] });
+}
+
 export function useMarkNotificationRead() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     meta: { failure: 'Could not mark the notification as read.' },
     mutationFn: (id: string) => api.notifications.markRead(id),
-    onSuccess: (feed) => qc.setQueryData(['notifications'], feed),
+    onSuccess: (feed) => takeFeed(qc, feed),
   });
 }
 
@@ -46,7 +61,7 @@ export function useMarkAllNotificationsRead() {
   return useMutation({
     meta: { failure: 'Could not mark the notifications as read.' },
     mutationFn: () => api.notifications.markAllRead(),
-    onSuccess: (feed) => qc.setQueryData(['notifications'], feed),
+    onSuccess: (feed) => takeFeed(qc, feed),
   });
 }
 
@@ -138,20 +153,19 @@ export function useRun(id: string | null) {
 }
 
 export function useElapsed(run: Run | undefined): number {
-  const active = run?.status === 'running';
-  const startMs = run?.startedAt ? new Date(run.startedAt).getTime() : 0;
+  const sinceMs = run?.activeSince ? new Date(run.activeSince).getTime() : 0;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!active || !startMs) return;
+    if (!sinceMs) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [active, startMs]);
+  }, [sinceMs]);
 
   if (!run) return 0;
-  if (!active) return run.elapsedSec;
-  return Math.max(0, Math.floor((now - startMs) / 1000));
+  if (!sinceMs) return run.elapsedSec;
+  return run.elapsedSec + Math.max(0, Math.floor((now - sinceMs) / 1000));
 }
 
 // Panels poll while open to track a live run without a per-entity websocket.
@@ -655,17 +669,18 @@ export function useRemoveProxy() {
   });
 }
 
-export function useVpnProfiles() {
+export function useVpnProfiles(refetchInterval?: number) {
   const api = useApi();
-  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list() });
+  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list(), refetchInterval });
 }
 
-export function useVpnProfile(id: string | null) {
+export function useVpnProfile(id: string | null, refetchInterval?: number) {
   const api = useApi();
   return useQuery({
     queryKey: ['vpn-profile', id],
     queryFn: () => api.vpn.get(id as string),
     enabled: !!id,
+    refetchInterval,
   });
 }
 
@@ -1029,6 +1044,7 @@ export function useCheckReleases() {
       void qc.invalidateQueries({ queryKey: ['system', 'version'] });
       void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
       void qc.invalidateQueries({ queryKey: ['system', 'kali'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'mobile'] });
       void qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -1058,6 +1074,11 @@ export function useUpdateHistory() {
 export function useKaliInfo() {
   const api = useApi();
   return useQuery({ queryKey: ['system', 'kali'], queryFn: () => api.system.kali() });
+}
+
+export function useMobileInfo() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'mobile'], queryFn: () => api.system.mobile() });
 }
 
 export function useFiles(sessionId: string | null) {
@@ -1201,11 +1222,48 @@ export function useEngagementMemories(sessionId?: string) {
   });
 }
 
+const MEMORY_PAGE = 50;
+
+function nextOffset(last: unknown[], pages: unknown[][]): number | undefined {
+  return last.length < MEMORY_PAGE ? undefined : pages.reduce((sum, page) => sum + page.length, 0);
+}
+
+function uniqueRows<T extends { id: string }>({ pages }: { pages: T[][] }): T[] {
+  return [...new Map(pages.flat().map((row) => [row.id, row])).values()];
+}
+
+export function useEngagementHistory() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['memory', 'engagements', 'pages'],
+    queryFn: ({ pageParam }) => api.memory.engagements({ limit: MEMORY_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: uniqueRows,
+  });
+}
+
+export function useEngagementCount() {
+  const api = useApi();
+  return useQuery({ queryKey: ['memory', 'engagements', 'count'], queryFn: () => api.memory.engagementCount() });
+}
+
 export function useKnowledge(origin?: KnowledgeOrigin) {
   const api = useApi();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['memory', 'knowledge', 'list', origin],
-    queryFn: () => api.memory.knowledge(origin ? { origin } : undefined),
+    queryFn: ({ pageParam }) => api.memory.knowledge({ origin, limit: MEMORY_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: uniqueRows,
+  });
+}
+
+export function useKnowledgeCount(origin?: KnowledgeOrigin) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'knowledge', 'count', origin],
+    queryFn: () => api.memory.knowledgeCount({ origin }),
   });
 }
 

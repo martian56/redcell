@@ -15,6 +15,7 @@ import { PLANNING_KIND, useWorkspace } from '@/store/workspace';
 import { QuickStarts } from '../panels/ChatPanel';
 import { PendingRows } from '../panels/chat/Attachments';
 import { usePendingFiles } from '../panels/chat/pending';
+import { START_PLACEHOLDER, StartHead } from './StartWelcome';
 
 export function StartPage() {
   const nav = useNavigate();
@@ -136,6 +137,17 @@ export function StartPage() {
     void open(value, false);
   };
 
+  const pickStart = (value: string) => {
+    setText(value);
+    setCaret(value.length);
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(value.length, value.length);
+    });
+  };
+
   const onKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (!slashOpen || !token) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -176,6 +188,7 @@ export function StartPage() {
         }}
       />
       <div className="w-full max-w-3xl">
+        <StartHead leaving={busy || create.isPending} />
         <div className="relative">
           {slashOpen ? (
             <SlashMenu listId={listId} items={items} active={active} onPick={pick} onHover={setSlashIndex} />
@@ -189,7 +202,7 @@ export function StartPage() {
             }}
             onSubmit={submit}
             onPasteFiles={pending.add}
-            placeholder="What are you testing?"
+            placeholder={START_PLACEHOLDER}
             sendDisabled={(!text.trim() && !pending.ready) || pending.uploading || create.isPending || busy}
             topSlot={
               pending.files.length ? (
@@ -220,18 +233,7 @@ export function StartPage() {
             }}
           />
         </div>
-        <QuickStarts
-          onPick={(value) => {
-            setText(value);
-            setCaret(value.length);
-            requestAnimationFrame(() => {
-              const el = inputRef.current;
-              if (!el) return;
-              el.focus();
-              el.setSelectionRange(value.length, value.length);
-            });
-          }}
-        />
+        <QuickStarts onPick={pickStart} />
       </div>
       {dragOver ? (
         <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-dim/80">

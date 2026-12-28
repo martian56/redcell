@@ -34,11 +34,7 @@ jobs:
             file: docker/kali/Dockerfile
             context: docker/kali
             version_file: docker/kali/VERSION
-          - app: mobile
-            file: docker/mobile/Dockerfile
-            context: docker/mobile
-            version_file: docker/mobile/VERSION
-    steps:
+    steps: &image-steps
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -59,8 +55,11 @@ jobs:
             *) ver=$(grep -m1 -E '^version' "${{ matrix.version_file }}" | sed -E 's/.*"([^"]+)".*/\1/') ;;
           esac
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/$owner/redcell-${{ matrix.app }}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$ver"
+            echo "kali=$(tr -d '[:space:]' < docker/kali/VERSION)"
+            echo "image=ghcr.io/$owner/redcell-${{ matrix.app }}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Skip if this version is already on GHCR
         id: gate
@@ -92,14 +91,31 @@ jobs:
           push: true
           build-args: |
             VERSION=${{ steps.v.outputs.version }}
+            ${{ matrix.app == 'mobile' && format('KALI_VERSION={0}', steps.v.outputs.kali) || '' }}
           tags: |
             ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
             ${{ steps.v.outputs.image }}:latest
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
 
-  release:
+  mobile:
     needs: images
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - app: mobile
+            file: docker/mobile/Dockerfile
+            context: docker/mobile
+            version_file: docker/mobile/VERSION
+    steps: *image-steps
+
+  release:
+    needs: [images, mobile]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

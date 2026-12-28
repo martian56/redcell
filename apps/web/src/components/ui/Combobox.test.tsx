@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { Combobox } from './Combobox';
+import { Dialog } from './Dialog';
 
 function open(items = ['alpha', 'alpha-mini'], onSelect = vi.fn(), withCustom = true) {
   render(
@@ -18,6 +20,32 @@ function open(items = ['alpha', 'alpha-mini'], onSelect = vi.fn(), withCustom = 
 }
 
 const type = (value: string) => fireEvent.change(screen.getByPlaceholderText('Search…'), { target: { value } });
+
+describe('Combobox in a dialog', () => {
+  it('returns focus to its trigger when Escape closes the list', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(
+      <Dialog open onClose={onClose} title="New run">
+        <Combobox
+          items={['alpha']}
+          getKey={(m) => m}
+          getLabel={(m) => m}
+          onSelect={() => undefined}
+          trigger="Model"
+          placeholder="Search models"
+        />
+      </Dialog>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Model' });
+    await user.click(trigger);
+    expect(screen.getByPlaceholderText('Search models')).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByPlaceholderText('Search models')).toBeNull();
+    expect(trigger).toHaveFocus();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
 
 describe('Combobox with typed values', () => {
   it('offers the typed text and selects it', () => {

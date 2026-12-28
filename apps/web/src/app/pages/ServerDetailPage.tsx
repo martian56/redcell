@@ -2,18 +2,21 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveServer, useServer, useTestServer, useUpdateServer } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
+import { errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { serverTone } from './parts';
 import type { ServerTestResult } from '@redcell/api-client';
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
-      <span className="font-mono text-[12px] text-text">{value}</span>
+      <span className="break-words font-mono text-[12px] text-text">{value}</span>
     </div>
   );
 }
@@ -21,7 +24,9 @@ function Fact({ label, value }: { label: string; value: string }) {
 export function ServerDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const { data: server, isLoading } = useServer(id);
+  const [confirm, confirmDialog] = useConfirm();
+  const query = useServer(id);
+  const { data: server, isLoading, error } = query;
   const test = useTestServer();
   const update = useUpdateServer();
   const remove = useRemoveServer();
@@ -30,6 +35,7 @@ export function ServerDetailPage() {
   const [edit, setEdit] = useState(false);
   const [form, setForm] = useState({ name: '', host: '', region: '', username: '', authMethod: 'key' as 'key' | 'password', password: '', privateKey: '' });
 
+  if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the server" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!server) return <Empty>Server not found.</Empty>;
 
@@ -87,6 +93,14 @@ export function ServerDetailPage() {
     nav('/servers');
   };
 
+  const askDelete = () =>
+    confirm({
+      title: 'Delete server',
+      body: `Delete "${server.name}"? Its saved SSH credentials are removed too. This cannot be undone.`,
+      action: 'Delete',
+      run: () => void del(),
+    });
+
   return (
     <PageShell
       title={server.name}
@@ -103,7 +117,7 @@ export function ServerDetailPage() {
           <Button variant="primary" disabled={test.isPending} onClick={() => void runTest()}>
             {test.isPending ? 'Testing…' : 'Test connection'}
           </Button>
-          <Button onClick={() => void del()}>Delete</Button>
+          <Button onClick={askDelete}>Delete</Button>
         </>
       }
     >
@@ -216,6 +230,7 @@ export function ServerDetailPage() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </PageShell>
   );
 }

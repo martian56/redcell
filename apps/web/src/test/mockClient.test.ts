@@ -32,6 +32,15 @@ describe('sessions', () => {
   });
 });
 
+describe('notifications', () => {
+  it('treats an empty kind as no filter', async () => {
+    const all = (await client.notifications.list()).items;
+    expect(all.length).toBeGreaterThan(0);
+    expect((await client.notifications.list({ kind: '' })).items).toEqual(all);
+    expect((await client.notifications.list({ kind: 'nothing' })).items).toEqual([]);
+  });
+});
+
 describe('knowledge used by runs', () => {
   it('stays in the session history after a run is paused or stopped', async () => {
     const used = async () =>
@@ -41,6 +50,28 @@ describe('knowledge used by runs', () => {
     expect(await used()).toContain('run-acme-1');
     await client.runs.stop('run-acme-1');
     expect(await used()).toContain('run-acme-1');
+  });
+});
+
+describe('knowledge list and count', () => {
+  it.each([
+    [{}, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
+    [{ category: 'technique' }, ['ke-1', 'ke-4']],
+    [{ q: 'LOCKOUT' }, ['ke-2']],
+    [{ q: 'jwt' }, []],
+    [{ q: '', category: '' }, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
+    [{ category: 'technique', q: 'express', origin: 'learned' }, ['ke-1']],
+    [{ category: 'technique', q: 'express', origin: 'operator' }, []],
+  ])('apply the same filters for %o', async (params, expected) => {
+    const memory = createMockClient().memory;
+    expect((await memory.knowledge(params)).map((e) => e.id)).toEqual(expected);
+    expect(await memory.knowledgeCount(params)).toEqual({ total: expected.length });
+  });
+
+  it('counts every match, not just the page', async () => {
+    const memory = createMockClient().memory;
+    expect(await memory.knowledge({ category: 'technique', limit: 1 })).toHaveLength(1);
+    expect(await memory.knowledgeCount({ category: 'technique', limit: 1 })).toEqual({ total: 2 });
   });
 });
 

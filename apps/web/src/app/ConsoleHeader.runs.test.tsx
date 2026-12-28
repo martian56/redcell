@@ -91,6 +91,17 @@ describe('ConsoleHeader run selection', () => {
     expect(screen.getByRole('button', { name: 'Stopping live run' })).toBeDisabled();
   });
 
+  it('shows Pause and Stop as named icons on a phone, where the text does not fit', () => {
+    useUI.setState({ activeRunId: 'run-2' });
+    renderHeader();
+    for (const name of ['Pause', 'Stop']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveAttribute('aria-label', name);
+      expect(button.querySelector('svg.btn-phone-icon')).not.toBeNull();
+      expect(screen.getByText(name)).toHaveClass('mobile-hide');
+    }
+  });
+
   it('falls back to the server active run when the selection belongs to no run of this session', () => {
     useUI.setState({ activeRunId: 'run-elsewhere' });
     renderHeader();

@@ -8,6 +8,7 @@ import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { ASK_PARAM } from '../useJumpToQuestion';
+import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
 
 export function onActivate(fn: () => void) {
   return (e: KeyboardEvent) => {
@@ -35,6 +36,24 @@ export function sessionHref(s: Session): string {
 }
 
 export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
+  const [confirm, confirmDialog] = useConfirm();
+  return (
+    <>
+      <SessionCells s={s} onOpen={onOpen} confirm={confirm} />
+      {confirmDialog}
+    </>
+  );
+}
+
+function SessionCells({
+  s,
+  onOpen,
+  confirm,
+}: {
+  s: Session;
+  onOpen: () => void;
+  confirm: (confirmation: Confirmation) => void;
+}) {
   const waiting = !!s.waitingRunId;
   const dot = waiting ? 'waiting' : s.status === 'active' ? 'live' : 'done';
   const update = useUpdateSession();
@@ -106,7 +125,12 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
             data-tip="Delete session"
             onClick={(e) => {
               e.stopPropagation();
-              if (confirm(`Delete session "${s.name}"? This cannot be undone.`)) remove.mutate(s.id);
+              confirm({
+                title: 'Delete session',
+                body: `Delete session "${s.name}"? This cannot be undone.`,
+                action: 'Delete',
+                run: () => remove.mutate(s.id),
+              });
             }}
           >
             Delete

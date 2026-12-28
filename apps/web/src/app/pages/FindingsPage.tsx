@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import type { Finding, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar } from '@/lib/format';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { FilterMenu, onActivate } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -19,7 +21,8 @@ const SEV_FILTER = ['all', ...SEVERITIES] as const;
 const STATUS_FILTER = ['all', 'verified', 'candidate', 'dismissed'] as const;
 
 export function FindingsPage() {
-  const { data: sessions } = useSessions();
+  const sessionsQuery = useSessions();
+  const { data: sessions } = sessionsQuery;
   const list = useMemo(() => sessions ?? [], [sessions]);
 
   const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
@@ -32,8 +35,11 @@ export function FindingsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
-  const { data: findings, isLoading: findingsLoading } = useFindings(sessionId || null);
+  const findingsQuery = useFindings(sessionId || null);
+  const { data: findings, isLoading: findingsLoading } = findingsQuery;
   const setStatusM = useSetFindingStatus();
+  const detailRef = useRef<HTMLDivElement>(null);
+  const isMobile = useIsMobile();
 
   const filtered = useMemo(() => {
     return (findings ?? [])
@@ -48,6 +54,11 @@ export function FindingsPage() {
   const counts: Record<string, number> = {};
   filtered.forEach((f) => (counts[f.severity] = (counts[f.severity] ?? 0) + 1));
 
+  const pick = (id: string) => {
+    setSelId(id);
+    if (isMobile) requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+  };
+
   const act = async (f: Finding, next: 'verified' | 'dismissed' | 'candidate') => {
     try {
       await setStatusM.mutateAsync({ id: f.id, status: next });
@@ -61,6 +72,14 @@ export function FindingsPage() {
   };
 
   let lastSev: string | null = null;
+
+  if (loadFailed(sessionsQuery)) {
+    return (
+      <div className="wrap">
+        <LoadError what="the sessions" onRetry={sessionsQuery.refetch} />
+      </div>
+    );
+  }
 
   return (
     <div className="wrap">
@@ -96,7 +115,9 @@ export function FindingsPage() {
       <div className="tri">
         <div className="card">
           <div style={{ padding: 0 }}>
-            {filtered.length === 0 ? (
+            {loadFailed(findingsQuery) ? (
+              <LoadError what="the findings" onRetry={findingsQuery.refetch} />
+            ) : filtered.length === 0 ? (
               <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                 {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? 'Loading...' : 'No findings match.'}
               </div>
@@ -117,8 +138,8 @@ export function FindingsPage() {
                       className={`fitem${f.id === selId ? ' sel' : ''}${f.status === 'dismissed' ? ' dismissed' : ''}`}
                       role="button"
                       tabIndex={0}
-                      onClick={() => setSelId(f.id)}
-                      onKeyDown={onActivate(() => setSelId(f.id))}
+                      onClick={() => pick(f.id)}
+                      onKeyDown={onActivate(() => pick(f.id))}
                     >
                       <span className={`sev ${f.severity}`} />
                       <span className="fid mono">{shortId(f.id)}</span>
@@ -132,7 +153,7 @@ export function FindingsPage() {
             )}
           </div>
         </div>
-        <div className="detail">
+        <div className="detail" ref={detailRef}>
           <div className="card">
             <div className="card-b">
               {!sel ? (

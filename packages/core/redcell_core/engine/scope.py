@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import unquote, urlparse
 
 
@@ -32,16 +34,93 @@ def _as_ip(value: str):
     return None
 
 
-def _as_network(value: str):
-    if "/" not in value:
-        return None
+_BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
+
+
+def _strict_ip(value: str):
     try:
-        return ipaddress.ip_network(value, strict=False)
+        return ipaddress.ip_address(value)
     except ValueError:
         return None
 
 
-_BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
+_OCTET_PIECE = r"(?:\d{1,3}-\d{0,3}|-\d{0,3}|\d{1,3})"
+_OCTET = rf"(?:{_OCTET_PIECE}(?:,{_OCTET_PIECE})*|\*)"
+_OCTET_RANGE_RE = re.compile(rf"(?:{_OCTET}\.){{3}}{_OCTET}")
+_ANY_OCTET = frozenset(range(256))
+
+
+@dataclass(frozen=True)
+class _Range:
+    first: Any
+    last: Any
+    octets: tuple[frozenset[int], ...] | None = None
+
+
+def _octet_values(part: str) -> frozenset[int]:
+    if part == "*":
+        return _ANY_OCTET
+    values: set[int] = set()
+    for piece in part.split(","):
+        first_text, dash, last_text = piece.partition("-")
+        first = int(first_text) if first_text else 0
+        last = int(last_text) if last_text else (255 if dash else first)
+        if first > last or last > 255:
+            raise ValueError(part)
+        values.update(range(first, last + 1))
+    return frozenset(values)
+
+
+def _address_range(target: str) -> _Range | None:
+    """A target written as a range: a network (10.0.0.0/24, 10.0.0.0/255.255.255.0),
+    two addresses (10.0.0.1-10.0.0.9) or nmap octet ranges (10.0.0.1-50, 10.0.0.1-,
+    10.0.*.1,5). None when the target is not a range. Raises ValueError for an
+    address followed by something that is neither a prefix nor a path, so the
+    caller can refuse it."""
+    t = (target or "").strip()
+    if not t or "://" in t:
+        return None
+    head, slash, tail = t.partition("/")
+    if slash and _strict_ip(head) is not None:
+        if tail.isdigit() or _strict_ip(tail) is not None:
+            net = ipaddress.ip_network(t, strict=False)
+            return _Range(net[0], net[-1])
+        digits = re.match(r"\d+", tail)
+        if digits and not tail[digits.end():].startswith("/"):
+            raise ValueError(t)
+        return None
+    if slash:
+        return None
+    first_text, dash, last_text = t.partition("-")
+    first, last = _strict_ip(first_text), _strict_ip(last_text) if dash else None
+    if first is not None and last is not None:
+        if first.version != last.version or first > last:
+            raise ValueError(t)
+        return _Range(first, last)
+    if _OCTET_RANGE_RE.fullmatch(t) and any(c in t for c in "-,*"):
+        octets = tuple(_octet_values(part) for part in t.split("."))
+        return _Range(ipaddress.IPv4Address(".".join(str(min(o)) for o in octets)),
+                      ipaddress.IPv4Address(".".join(str(max(o)) for o in octets)), octets)
+    return None
+
+
+def _entry_range(entry: str) -> _Range | None:
+    try:
+        return _address_range(entry)
+    except ValueError:
+        return None
+
+
+def _octet_box(span: _Range) -> tuple[frozenset[int], ...] | None:
+    if span.octets is not None:
+        return span.octets
+    if span.first.version != 4:
+        return None
+    box: list[frozenset[int]] = []
+    for shift in (24, 16, 8, 0):
+        low, high = int(span.first) >> shift, int(span.last) >> shift
+        box.append(_ANY_OCTET if high - low >= 255 else frozenset(n & 255 for n in range(low, high + 1)))
+    return tuple(box)
 
 
 def _bracketed_ipv6(authority: str) -> str:
@@ -102,6 +181,71 @@ _NOT_TLDS = frozenset(
     "lastrowid description".split())
 
 
+_CIDR_RE = re.compile(r"(?<![\w./])(?:\d{1,3}\.){3}\d{1,3}/\d{1,3}(?![\w./])")
+_PREFIX_RE = re.compile(r"/\d{1,3}(?![\w./])")
+_IP_PAIR_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}-(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+_OCTET_TOKEN_RE = re.compile(rf"(?<![\w.,*-])(?:{_OCTET}\.){{3}}{_OCTET}(?![\w.*-])")
+_HEX_DOTTED_RE = re.compile(r"(?<![\w.])(?:(?:0[xX][0-9a-fA-F]+|\d+)\.){1,3}(?:0[xX][0-9a-fA-F]+|\d+)(?![\w.])")
+_INT_HOST_RE = re.compile(r"(?<![\w.:/=+(\[{-])(0[xX][0-9a-fA-F]{7,8}|\d{8,11})(?![\w.])")
+_SMALLEST_INT_HOST = 1 << 24
+_COMMAND_BREAK_RE = re.compile(r"[|;&\n(`]")
+_LOCAL_TOOLS = frozenset(
+    "echo printf head tail dd truncate sleep split fallocate seq kill date touch grep egrep fgrep rg sed awk "
+    "cut wc test expr bc sort uniq tr".split())
+_SKIPPED_WORDS = frozenset({"sudo", "doas", "nohup", "command", "builtin", "exec", "env", "stdbuf", "nice",
+                            "ionice", "setsid", "proxychains", "proxychains4", "torsocks", "unbuffer", "time",
+                            "timeout"})
+_WRAPPER_ARG_RE = re.compile(r"-\S*|\d+(?:\.\d+)?[smhd]?")
+_NUMBER_OPTION_WORDS = frozenset(
+    "size filesize rate time timeout retry retries delay count bytes lines limit max min port ports seed wait "
+    "depth length threads pid offset skip interval ttl mtu".split())
+
+
+def _follows_number_option(command: str, position: int) -> bool:
+    words = command[:position].split()
+    if not words or not words[-1].startswith("--"):
+        return False
+    parts = words[-1].lstrip("-").lower().split("-")
+    return parts[0] not in ("no", "ignore") and parts[-1] in _NUMBER_OPTION_WORDS
+
+
+def _runs_local_tool(command: str, position: int) -> bool:
+    start = 0
+    for brk in _COMMAND_BREAK_RE.finditer(command, 0, position):
+        start = brk.end()
+    for word in command[start:position].split():
+        if word in _SKIPPED_WORDS or "=" in word or _WRAPPER_ARG_RE.fullmatch(word):
+            continue
+        return word.rsplit("/", 1)[-1] in _LOCAL_TOOLS
+    return False
+
+
+def _ranges_in_command(cmd: str) -> list[str]:
+    found = [m.group(0) for m in _CIDR_RE.finditer(cmd)]
+    for m in _IPV6_RE.finditer(cmd):
+        prefix = _PREFIX_RE.match(cmd, m.end())
+        if prefix and _looks_ipv6(m.group(0)):
+            found.append(m.group(0) + prefix.group(0))
+    found += [m.group(0) for m in _IP_PAIR_RE.finditer(cmd)]
+    found += [m.group(0) for m in _OCTET_TOKEN_RE.finditer(cmd) if any(c in m.group(0) for c in "-,*")]
+    found += [m.group(0).lower() for m in _HEX_DOTTED_RE.finditer(cmd) if "x" in m.group(0).lower()]
+    return found
+
+
+def _integer_hosts_in_command(cmd: str) -> list[str]:
+    found: list[str] = []
+    for m in _INT_HOST_RE.finditer(cmd):
+        ip = _as_ip(m.group(1))
+        if ip is None or int(ip) < _SMALLEST_INT_HOST:
+            continue
+        if cmd[:m.start()].rstrip().endswith(("(", "[", "{")):
+            continue
+        if _runs_local_tool(cmd, m.start()) or _follows_number_option(cmd, m.start()):
+            continue
+        found.append(str(ip))
+    return found
+
+
 def _looks_ipv6(tok: str) -> bool:
     return "::" in tok or any(c in "abcdefABCDEF" for c in tok)
 
@@ -110,8 +254,11 @@ def hosts_in_command(command: str) -> list[str]:
     """Best-effort extraction of target hosts from a shell command: hostnames from
     http(s) URLs (including integer-encoded IPv4 like http://2130706433/), bare
     IPv4 and IPv6 addresses, and bare FQDNs (excluding tokens whose last label is a
-    common file extension). Encoded-IP forms are canonicalised in in_scope. Used to
-    scope-gate free-form commands without false-positiving on flags/paths/filenames."""
+    common file extension). Address ranges (10.0.0.0/8, 10.0.0.1-50) are returned
+    whole so in_scope can check both ends, and an address written as one integer
+    (3405803797, 0xcb007115) is returned in dotted form. Encoded-IP forms are
+    canonicalised in in_scope. Used to scope-gate free-form commands without
+    false-positiving on flags/paths/filenames."""
     cmd = command or ""
     raw: list[str] = list(_URL_HOST_RE.findall(cmd)) + list(_BARE_IP_RE.findall(cmd))
     raw += [m for m in _IPV6_RE.findall(cmd) if _looks_ipv6(m)]
@@ -129,7 +276,21 @@ def hosts_in_command(command: str) -> list[str]:
         if host and "[" not in host and host not in seen:
             seen.add(host)
             out.append(host)
+    for whole in _ranges_in_command(cmd) + _integer_hosts_in_command(cmd):
+        if whole not in seen:
+            seen.add(whole)
+            out.append(whole)
     return out
+
+
+def _range_within(span: _Range, entry: str) -> bool:
+    allowed = _entry_range(entry)
+    if allowed is None:
+        return span.first == span.last and span.first == _as_ip(target_host(entry))
+    if allowed.octets is not None:
+        box = _octet_box(span)
+        return box is not None and all(got <= ok for got, ok in zip(box, allowed.octets, strict=True))
+    return span.first.version == allowed.first.version and allowed.first <= span.first and span.last <= allowed.last
 
 
 def in_scope(target: str, scope: list[str] | None) -> bool:
@@ -138,14 +299,19 @@ def in_scope(target: str, scope: list[str] | None) -> bool:
     entries = [s.strip() for s in (scope or []) if s and s.strip()]
     if not entries:
         return True
+    try:
+        span = _address_range(target)
+    except ValueError:
+        return False
+    if span is not None:
+        return any(_range_within(span, entry) for entry in entries)
     host = target_host(target)
     if not host:
         return False
     ip = _as_ip(host)
     for entry in entries:
-        net = _as_network(entry)
-        if net is not None:
-            if ip is not None and ip in net:
+        if _entry_range(entry) is not None:
+            if ip is not None and _range_within(_Range(ip, ip), entry):
                 return True
             continue
         eh = target_host(entry)

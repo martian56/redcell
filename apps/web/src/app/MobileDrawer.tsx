@@ -1,7 +1,7 @@
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
 import { useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
-import { DRAWER_NAV, SECONDARY_NAV } from './nav';
+import { DRAWER_NAV, NOTIFICATIONS_NAV, SECONDARY_NAV } from './nav';
 
 interface VersionInfo {
   current?: string;
@@ -13,6 +13,7 @@ export function MobileDrawer({
   open,
   onClose,
   version,
+  unread = 0,
   onUpdate,
   onToggleTheme,
   onSignOut,
@@ -20,6 +21,7 @@ export function MobileDrawer({
   open: boolean;
   onClose: () => void;
   version?: VersionInfo;
+  unread?: number;
   onUpdate: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
@@ -70,17 +72,22 @@ export function MobileDrawer({
           ) : null}
         </div>
         <nav className="mdrawer-nav" aria-label="Secondary">
-          {[...DRAWER_NAV, ...SECONDARY_NAV].map((n) => (
-            <NavLink
-              key={n.to}
-              to={n.to}
-              onClick={onClose}
-              className={({ isActive }) => `mdrawer-item${isActive ? ' on' : ''}`}
-            >
-              {n.icon}
-              <span>{n.label}</span>
-            </NavLink>
-          ))}
+          {[...DRAWER_NAV, ...SECONDARY_NAV].map((n) => {
+            const count = n === NOTIFICATIONS_NAV ? unread : 0;
+            return (
+              <NavLink
+                key={n.to}
+                to={n.to}
+                onClick={onClose}
+                aria-label={count > 0 ? `${count} unread notifications` : undefined}
+                className={({ isActive }) => `mdrawer-item${isActive ? ' on' : ''}`}
+              >
+                {n.icon}
+                <span>{n.label}</span>
+                {count > 0 ? <span className="mdrawer-count">{count}</span> : null}
+              </NavLink>
+            );
+          })}
         </nav>
         <div className="mdrawer-foot">
           <button type="button" className="mdrawer-item" onClick={onToggleTheme}>
