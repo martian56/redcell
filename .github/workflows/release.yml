@@ -71,6 +71,16 @@ jobs:
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check the published image records its version
+        if: steps.gate.outputs.publish == 'false' && (matrix.app == 'kali' || matrix.app == 'mobile')
+        run: |
+          label=$(docker buildx imagetools inspect "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" \
+            --format '{{ index .Image.Config.Labels "io.redcell.${{ matrix.app }}.version" }}')
+          if [ "$label" != "${{ steps.v.outputs.version }}" ]; then
+            echo "::error::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} is on GHCR without its version label (found '$label'). Raise ${{ matrix.version_file }} so the image is published again."
+            exit 1
+          fi
+
       - name: Free disk space
         if: steps.gate.outputs.publish == 'true' && (matrix.app == 'kali' || matrix.app == 'mobile')
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
