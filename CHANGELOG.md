@@ -3,6 +3,48 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.23.0] - 2026-12-29
+
+This release fixes five security reports. Update when you can.
+
+**Before you update**
+- Updating with `git pull && docker compose up -d`, or with the Update button on 0.22.2, needs nothing else.
+- The Update button on 0.22.1 or older does not refresh the install files, so the new version stops at the migration step and tells you to run `git pull && docker compose up -d` in the checkout. The running version keeps working until you do. See `docs/UPDATING.md`.
+- Behind a CDN such as Cloudflare, set `TRUSTED_PROXIES` in `.env` to the CDN's address ranges. See `docs/DEPLOY.md`.
+
+**Security**
+- The database password is generated per install instead of shipping a default, and an existing install has its password changed in place on start. A production start refuses a missing or default database password (#802)
+- A code session can no longer use the root folder, a system folder, a home folder or a folder that holds a Docker socket as its source (#802)
+- Redis has a generated password, and a production start refuses a Redis address without one (#803)
+- What the operator sends to a run (answers, messages to a running agent, approve or deny on a held command) is signed by the API, and the engine ignores anything unsigned. Code inside the tool container can no longer approve its own request to leave read-only mode (#803)
+- A target range has to sit completely inside the scope. `10.0.0.0/8` no longer passes a scope of `10.0.0.0/25`, in the scan tools and in free-form commands, and an address written as a single integer is checked too (#800)
+- In proxy mode the visitor's address is taken only from trusted proxies, so one visitor can no longer use up the sign-in limit for everyone (#801)
+
+**Runs**
+- A failed scan is reported as an error instead of a clean target (#693)
+- The run timer counts only active time (#795)
+- A continued run is told about settings edited since it last ran, and follows the run instruction instead of the run name (#651, #650)
+- The planner keeps settings the operator edits during its turn, stays off model providers that are not set up, and reads more ways of excluding a host (#773, #648, #782)
+- Reports and retests are booked on the run they belong to (#769)
+- OpenVPN applies the DNS servers the server pushes (#786)
+- Mobile: Frida and Objection commands updated, with a time limit so a stalled start cannot hang (#787, #798). The mobile image is built on the current Kali image and shown on the Updates page (#796)
+
+**Interface**
+- Every button shows a press, and Save shows a working state (#781)
+- The Knowledge lists are paged with a count, and an engagement summary opens in full (#745)
+- A maximized panel is kept in the address and restored with Escape (#653)
+- A refused chat message goes back to the session it was sent from (#649)
+- A saved VPN test is shown as a past result, not a live connection (#791)
+- Tooltips stay inside the window and no longer open on tap or click (#775, #783)
+- Phones: Notifications in the menu and in search, the findings filter on its own line, a tapped finding scrolls into view, long values wrap on the proxy, VPN and server pages, larger tap areas for switches, panel buttons and the dialog close button, toasts above the bottom navigation, the drawer scrolls in landscape, badges stay on one line (#793, #794, #790, #789, #778, #774, #770, #771, #785, #784, #777, #779, #776)
+- The layout of a session dropped for age keeps saving (#772)
+
+**Project**
+- `AGENTS.md` and `CLAUDE.md` tell coding agents how to contribute (#799, #804)
+- Model catalog refreshed (#736, #752, #788). Docker base images updated (#709)
+
+Thanks to @anagnorisis2peripeteia and @dreamer1eh for the security reports, and to @neuropathogens, @drdixit, @fasyaziyan, @KasenDing, @shreyanshverma7, @kamalbuilds, @imanhaikal, @VSK-18, @Pooria82, @NISTALTALSON, @MikeFTV and @Malekabokhatwa for the pull requests.
+
 ## [0.22.2] - 2026-12-27
 
 - The Update button now refreshes the install files and restarts every service whose definition changed. Before, it only pulled the api, worker and web images, so a change in `docker-compose.yml` never arrived. If the checkout cannot be refreshed the step shows as Skipped and the update carries on. Installs on 0.22.1 or older get this from the update after this one: run `git pull && docker compose up -d` once in the checkout to pick up the storage fix from 0.22.1. If you start the stack with an extra compose file, set `COMPOSE_FILE` in `.env` first as described in `docs/UPDATING.md`, or the worker comes back without it (#744)
