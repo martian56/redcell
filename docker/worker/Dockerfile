@@ -16,7 +16,7 @@ ENV UV_LINK_MODE=copy \
     PYTHONUNBUFFERED=1
 WORKDIR /app
 
-FROM python:3.12-slim-bookworm AS embedding-model
+FROM python:3.15-slim-bookworm AS embedding-model
 COPY packages/core/redcell_core/embed_model.py /embed_model.py
 RUN python /embed_model.py /opt/redcell/embed \
     && cp /usr/share/common-licenses/Apache-2.0 /opt/redcell/embed/all-MiniLM-L6-v2-int8/LICENSE

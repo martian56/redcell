@@ -130,6 +130,26 @@ describe('a layout per session', () => {
     expect(kept).not.toContain('s1');
   });
 
+  it.each([
+    ['is saved again when it is still edited', false],
+    ['stays gone when it was deleted as well', true],
+  ])('a session dropped for age %s', async (_, deleted) => {
+    visit('a');
+    const tabA = mod;
+    await reload();
+    for (let i = 0; i < 30; i++) ws().openSession(`s${i}`);
+    expect(stored().saved.a).toBeUndefined();
+    if (deleted) ws().forgetSession('a');
+    mod = tabA;
+    ws().revealPanel('findings');
+    const edited = live();
+    await reload();
+    ws().openSession('a');
+    expect(panels().includes('findings')).toBe(!deleted);
+    if (!deleted) expect(live()).toEqual(edited);
+    expect(Object.keys(stored().saved)).toHaveLength(30);
+  });
+
   it('forgets the layout of a deleted session', () => {
     visit('a');
     visit('b');

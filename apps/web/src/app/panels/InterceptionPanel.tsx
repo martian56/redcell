@@ -105,17 +105,23 @@ function RulesTab({ sessionId }: { sessionId: string }) {
 
   const handleAdd = () => {
     if (!pattern.trim()) return;
-    createRule.mutate({
-      sessionId,
-      input: {
-        pattern: pattern.trim(),
-        patternType,
-        toolFilter: toolFilter.trim() || undefined,
-        action,
+    createRule.mutate(
+      {
+        sessionId,
+        input: {
+          pattern: pattern.trim(),
+          patternType,
+          toolFilter: toolFilter.trim() || undefined,
+          action,
+        },
       },
-    });
-    setPattern('');
-    setToolFilter('');
+      {
+        onSuccess: () => {
+          setPattern((current) => (current === pattern ? '' : current));
+          setToolFilter((current) => (current === toolFilter ? '' : current));
+        },
+      },
+    );
   };
 
   return (
@@ -169,7 +175,12 @@ function RulesTab({ sessionId }: { sessionId: string }) {
             />
           </div>
         </div>
-        <Button variant="primary" className="h-7 px-3 text-[11px]" onClick={handleAdd}>
+        <Button
+          variant="primary"
+          className="h-7 px-3 text-[11px]"
+          disabled={createRule.isPending}
+          onClick={handleAdd}
+        >
           + Add rule
         </Button>
       </div>

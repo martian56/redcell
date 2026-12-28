@@ -44,7 +44,8 @@ describe('StartPage', () => {
   it('turns the first message into a planning draft with only the chat open', async () => {
     const createDraft = vi.spyOn(h.client.sessions, 'createDraft');
     renderPage();
-    expect(box()).toHaveAttribute('placeholder', 'What are you testing?');
+    expect(box()).toHaveAttribute('placeholder', 'A URL, an IP, a repo or a CTF room');
+    expect(screen.getByRole('heading', { name: 'What are you testing?' })).toHaveClass('text-[26px]');
     fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
     fireEvent.keyDown(box(), { key: 'Enter' });
     const landed = await screen.findByText(/^session ses-/);
@@ -130,6 +131,17 @@ describe('StartPage', () => {
     expect(chat[0]!.text).toBe('Here is the scope');
     expect(chat[0]!.attachments?.[0]?.filename).toBe('scope.png');
     expect(createDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it('deletes the upload of an attachment that is removed before sending', async () => {
+    const attach = vi.spyOn(h.client.files, 'attach');
+    const remove = vi.spyOn(h.client.files, 'remove');
+    renderPage();
+    fireEvent.paste(box(), { clipboardData: { files: [new File(['x'], 'shot.png', { type: 'image/png' })] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove shot.png' }));
+    await waitFor(() => expect(attach).toHaveBeenCalled());
+    const uploaded = await attach.mock.results[0]!.value;
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(uploaded.fileId));
   });
 
   it('takes pasted files and can send them without text', async () => {

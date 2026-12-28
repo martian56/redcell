@@ -64,6 +64,24 @@ def test_thin_provider_falls_back_to_older_models():
     assert sync.select("groq", models, TODAY) == ["new", "older", "oldest"]
 
 
+def test_new_models_never_push_out_ones_the_provider_still_lists():
+    before = [_model(f"alpha-{i}x", released=f"2026-06-{i + 1:02}") for i in range(28)]
+    after = [*before, *(_model(f"beta-{i}x", released="2026-12-10") for i in range(10))]
+    listed = sync.select("qwen", _models(*before), TODAY)
+    assert len(listed) == 28
+    picked = sync.select("qwen", _models(*after), TODAY)
+    assert picked[10:] == listed and all(m.startswith("beta-") for m in picked[:10])
+
+
+def test_models_stay_for_two_years_unless_deprecated():
+    current = [_model(f"alpha-{i}x") for i in range(5)]
+    models = _models(*current, _model("last-year", released="2025-02-01"),
+                     _model("too-old", released="2024-12-01"),
+                     _model("last-year-retired", released="2025-02-01", status="deprecated"))
+    picked = sync.select("openai", models, TODAY)
+    assert picked[-1] == "last-year" and len(picked) == 6
+
+
 def test_fireworks_routers_are_dropped():
     models = _models(_model("accounts/fireworks/models/glm-5p3"), _model("accounts/fireworks/routers/glm-latest"))
     assert sync.select("fireworks", models, TODAY) == ["accounts/fireworks/models/glm-5p3"]
@@ -85,7 +103,7 @@ def test_checked_in_catalog_covers_every_direct_provider():
     catalog = json.loads((data / "provider_models.json").read_text(encoding="utf-8"))
     assert set(catalog) == set(sync.SOURCES)
     assert all(catalog[p] for p in catalog)
-    assert all(len(catalog[p]) <= sync.MAX_MODELS for p in catalog)
+    assert all(len(set(catalog[p])) == len(catalog[p]) for p in catalog)
 
 
 def test_seed_uses_the_synced_lists():
