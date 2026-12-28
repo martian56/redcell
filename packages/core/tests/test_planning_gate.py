@@ -558,3 +558,8 @@ def test_exclusion_phrasings_from_issue_735_are_read(text, excluded, hosts):
 def test_a_targets_heading_still_ends_an_exclusion_list():
     n = _named("Out of scope:\n- a.example.com\nTargets:\n- b.example.com")
     assert n.excluded_hosts == {"a.example.com"} and n.hosts == {"b.example.com"}
+
+
+def test_leave_me_alone_in_planning_text_keeps_the_target():
+    n = _named("leave me alone and scan app.example.com")
+    assert n.excluded_hosts == set() and n.hosts == {"app.example.com"}
