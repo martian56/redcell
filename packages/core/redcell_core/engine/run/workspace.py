@@ -236,7 +236,7 @@ class WorkspaceMixin:
         """Seed the attack surface with the in-scope targets."""
         import urllib.parse
         for t in self.targets:
-            host = urllib.parse.urlparse(t).hostname or split_host(t)[0] or t
+            host = split_host(urllib.parse.urlparse(t).hostname or t)[0] or t
             try:
                 async with session_scope() as s:
                     await hosts_repo.lock_session(s, self.session_id)

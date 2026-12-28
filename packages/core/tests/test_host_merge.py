@@ -7,7 +7,7 @@ import pytest
 from redcell_core.bus import Bus
 from redcell_core.db import session_scope
 from redcell_core.engine.execution import ExecResult, SimBackend
-from redcell_core.engine.host_merge import clean_ports, merge_ports, split_host
+from redcell_core.engine.host_merge import clean_ports, find_host, merge_ports, split_host
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.models import Host
 from redcell_core.repositories import hosts as hosts_repo
@@ -142,3 +142,26 @@ def test_split_host():
     assert split_host("10.0.0.0/24") == ("10.0.0.0/24", None)
     assert split_host("web.box/Admin") == ("web.box/Admin", None)
     assert split_host(SimpleNamespace(host="").host) == ("", None)
+
+
+def _row(host, ip=None):
+    return SimpleNamespace(host=host, ip=ip)
+
+
+def test_an_address_scan_goes_to_the_row_of_that_address_not_to_a_name_on_another():
+    named, seeded = _row("shared.lan", "10.0.0.5"), _row("10.0.0.6")
+    assert find_host([named, seeded], "shared.lan", "10.0.0.6", by_address=True) is seeded
+    assert find_host([named, seeded], "shared.lan", "10.0.0.6") is named
+    assert find_host([named], "shared.lan", "10.0.0.5", by_address=True) is named
+    assert find_host([named], "shared.lan", "10.0.0.6", by_address=True) is named
+
+
+def test_a_port_stored_twice_keeps_its_details():
+    old = [{"port": 80, "service": "http", "version": "nginx"}, {"port": 80}]
+    merged = merge_ports(old, [{"port": 443}])
+    assert merged[0] == {"port": 80, "service": "http", "version": "nginx"}
+    assert [p["port"] for p in merged] == [80, 443]
+
+
+def test_a_trailing_dot_in_a_name_is_dropped():
+    assert split_host("app.example.")[0] == "app.example"

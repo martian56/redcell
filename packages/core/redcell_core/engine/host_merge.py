@@ -42,13 +42,13 @@ def find_host(rows: Iterable[Any], host: str, ip: str | None, *, by_address: boo
     scans of an address, where the name is only what a reverse lookup said."""
     rows = list(rows)
     same_name = next((r for r in rows if split_host(r.host)[0] == host), None)
-    if same_name is not None:
-        return same_name
     address = host if _is_ip(host) else ip if by_address else None
+    if same_name is not None and not (by_address and address and same_name.ip not in (None, "", address)):
+        return same_name
     if not address:
         return None
     return next((r for r in rows if split_host(r.host)[0] == address), None) or next(
-        (r for r in rows if r.ip == address), None)
+        (r for r in rows if r.ip == address), None) or same_name
 
 
 def clean_ports(ports: Any) -> list[dict[str, Any]]:
@@ -66,8 +66,8 @@ def clean_ports(ports: Any) -> list[dict[str, Any]]:
 
 def merge_ports(old: list[dict[str, Any]], new: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Add new ports. A known port takes the new service and version only where they say more."""
-    merged = {p["port"]: p for p in clean_ports(old)}
-    for port in clean_ports(new):
+    merged: dict[int, dict[str, Any]] = {}
+    for port in [*clean_ports(old), *clean_ports(new)]:
         known = merged.get(port["port"])
         if known is None:
             merged[port["port"]] = port
