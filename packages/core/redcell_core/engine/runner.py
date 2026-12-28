@@ -80,7 +80,14 @@ from .run.panels import PanelHintMixin
 from .run.pivoting import PivotMixin
 from .run.plan import PlanMixin, cut_short_message, cut_short_note, plan_context
 from .run.recording import RecordingMixin
-from .run.support import bad_call_result, not_run_result, parse_tool_args
+from .run.support import (
+    SourceError,
+    bad_call_result,
+    normalize_source,
+    not_run_result,
+    parse_tool_args,
+    source_problem,
+)
 from .run.support import is_source_url as _is_source_url
 from .run.support import proxy_url_with_creds as _proxy_url_with_creds
 from .run.support import resolve_cvss as _resolve_cvss  # noqa: F401
@@ -276,6 +283,8 @@ class LiveRunner(
             await self._seed_targets()
         adopted = await self._adopt_kept_vpn()
         try:
+            if self._kindspec.mounts_source and (problem := source_problem(self.source)):
+                raise SourceError(problem)
             if self._source_refused is not None:
                 raise self._source_refused
             await self._decide_objective()
@@ -395,6 +404,14 @@ class LiveRunner(
                 get_logger("engine.runner").warning("could not post the VPN failure to chat for run %s",
                                                     self.run_id)
             return f"VPN did not connect: {exc}"
+        if isinstance(exc, (SourceError, SourceFolderError)):
+            await self._event("orchestrator", "steer", f"source not available: {exc}")
+            try:
+                await self._message_operator(f"The run stopped before the review began. {exc}")
+            except Exception:
+                get_logger("engine.runner").warning("could not post the source failure to chat for run %s",
+                                                    self.run_id)
+            return f"Source not available: {exc}"
         info = describe_provider_error(exc, secrets=self._llm_secrets())
         if not info.from_provider:
             await self._event("orchestrator", "steer", f"engine error: {exc}")
@@ -445,7 +462,7 @@ class LiveRunner(
             self._budget_exhausted = self._over_budget(run.tokens or 0)
             self.kind = session.kind or DEFAULT_KIND
             self._kindspec = get_kind(self.kind)
-            self.source = session.source
+            self.source = normalize_source(session.source)
             self.brief = session.brief
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)

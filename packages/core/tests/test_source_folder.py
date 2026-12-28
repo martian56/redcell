@@ -91,3 +91,7 @@ def test_a_draft_with_a_host_folder_cannot_start():
     snap = {"name": "Review", "kind": "code", "source": "/etc"}
     assert "refused" in start_problems(snap, CATALOG, has_app_file=False)[0]
     assert start_problems({**snap, "source": "/srv/app"}, CATALOG, has_app_file=False) == []
+
+
+def test_a_repository_written_without_a_scheme_is_not_treated_as_a_folder():
+    assert source_problem("code", "github.com/acme/app") is None
