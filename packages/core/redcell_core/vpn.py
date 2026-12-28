@@ -131,6 +131,8 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
     remotes: list[tuple[str, str | None, str | None]] = []
     state = {"port": None, "proto": None, "client": False, "pull": False, "tls_client": False,
              "needs_auth": False, "redirect": False, "routes": []}
+    dns_servers: list[tuple[int | None, str]] = []
+    dns_domains: list[str] = []
     lines = text.split("\n")
     i = 0
     in_connection = False
@@ -242,6 +244,10 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
             state["redirect"] = True
         elif name == "route" and args:
             state["routes"].append(_ovpn_route(args))
+        elif name in ("dhcp-option", "dns"):
+            servers, domains = extract_openvpn_dns(tokens)
+            dns_servers.extend(servers)
+            dns_domains.extend(domains)
         kept.append(raw)
     if in_connection:
         raise VpnConfigError("A <connection> block is never closed.")
@@ -266,11 +272,117 @@ def parse_openvpn(text: str, *, username: str | None = None, password: str | Non
         "needs_credentials": bool(state["needs_auth"]),
         "redirect_gateway": bool(state["redirect"]),
         "routes": [r for r in state["routes"] if r],
+        "dns": merge_dns_entries(dns_servers, dns_domains),
         "warnings": warnings,
     }
     return ParsedConfig(kind=OPENVPN, config="\n".join(kept).strip("\n") + "\n", summary=summary,
                         warnings=warnings, username=username or None,
                         password=password if state["needs_auth"] else None)
+
+
+_DNS_DOMAIN_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?$"
+)
+
+
+def is_dns_domain(value: str) -> bool:
+    if not value or len(value) > 253:
+        return False
+    try:
+        ipaddress.ip_address(value)
+        return False
+    except ValueError:
+        pass
+    return _DNS_DOMAIN_RE.fullmatch(value) is not None
+
+
+def _parse_dns_server(raw: str, *, allow_port: bool = False) -> str | None:
+    value = raw.strip()
+    if not value:
+        return None
+    if allow_port:
+        m = re.fullmatch(r"\[([^\]]+)\]:(\d+)", value)
+        if m:
+            if m.group(2) != "53":
+                return None
+            try:
+                ip = ipaddress.ip_address(m.group(1))
+            except ValueError:
+                return None
+            return str(ip) if ip.version == 6 else None
+        if value.count(":") == 1:
+            host, port = value.split(":", 1)
+            if port != "53":
+                return None
+            try:
+                ip = ipaddress.ip_address(host)
+            except ValueError:
+                return None
+            return str(ip) if ip.version == 4 else None
+    try:
+        return str(ipaddress.ip_address(value))
+    except ValueError:
+        return None
+
+
+def extract_openvpn_dns(tokens: list[str]) -> tuple[list[tuple[int | None, str]], list[str]]:
+    if not tokens:
+        return [], []
+    name = _strip_dashes(tokens[0]).lower()
+    args = tokens[1:]
+    servers: list[tuple[int | None, str]] = []
+    domains: list[str] = []
+    if name == "dhcp-option" and len(args) >= 2:
+        opt = args[0].lower()
+        if opt in ("dns", "dns6"):
+            for item in args[1:]:
+                ip = _parse_dns_server(item, allow_port=False)
+                if ip is not None:
+                    servers.append((None, ip))
+        elif opt in ("domain", "domain-search", "adapter_domain_suffix"):
+            for item in args[1:]:
+                if is_dns_domain(item):
+                    domains.append(item)
+    elif name == "dns" and len(args) >= 2:
+        sub = args[0].lower()
+        if sub == "server" and len(args) >= 4 and args[2].lower() == "address":
+            try:
+                prio = int(args[1])
+            except ValueError:
+                return [], []
+            for token in args[3:]:
+                for piece in token.split(","):
+                    if not piece.strip():
+                        continue
+                    ip = _parse_dns_server(piece, allow_port=True)
+                    if ip is not None:
+                        servers.append((prio, ip))
+        elif sub == "search-domains":
+            for item in args[1:]:
+                if is_dns_domain(item):
+                    domains.append(item)
+    return servers, domains
+
+
+def merge_dns_entries(servers: list[tuple[int | None, str]], domains: list[str]) -> list[str]:
+    unprioritized = [ip for prio, ip in servers if prio is None]
+    prioritized = [
+        ip for _, _, ip in sorted((prio, idx, ip) for idx, (prio, ip) in enumerate(servers) if prio is not None)
+    ]
+    dedup_servers: list[str] = []
+    seen_servers: set[str] = set()
+    for ip in unprioritized + prioritized:
+        if ip not in seen_servers:
+            seen_servers.add(ip)
+            dedup_servers.append(ip)
+    dedup_domains: list[str] = []
+    seen_domains: set[str] = set()
+    for domain in domains:
+        key = domain.lower()
+        if key not in seen_domains:
+            seen_domains.add(key)
+            dedup_domains.append(domain)
+    return dedup_servers + dedup_domains
 
 
 def _ovpn_route(args: list[str]) -> str:

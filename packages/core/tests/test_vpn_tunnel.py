@@ -10,6 +10,7 @@ from redcell_core.engine.vpn import (
     VpnSpec,
     VpnTunnel,
     last_useful_line,
+    parse_openvpn_pushed_dns,
     parse_routes,
     redact,
     wireguard_ipv4_only,
@@ -33,12 +34,14 @@ class FakeContainer:
     kind = "local-docker"
 
     def __init__(self, *, client=True, tun=True, net_admin=True, mode="ok", polls_until_up=2,
-                 ipv6=True, handshake=True):
+                 ipv6=True, handshake=True, ovpn_log=None, push_log=None):
         self.client, self.tun, self.net_admin = client, tun, net_admin
         self.mode = mode
         self.polls_until_up = polls_until_up
         self.ipv6 = ipv6
         self.handshake = handshake
+        self.ovpn_log = ovpn_log
+        self.push_log = push_log
         self.files: dict[str, bytes] = {}
         self.scripts: list[str] = []
         self.alive = False
@@ -81,7 +84,7 @@ class FakeContainer:
                 log += "2026-12-19 10:00:03 Exiting due to fatal error\n"
             elif self.mode == "ok" and self.polls >= self.polls_until_up:
                 self.iface = True
-                log = OVPN_LOG_OK
+                log = self.ovpn_log if self.ovpn_log is not None else OVPN_LOG_OK
             else:
                 log += "2026-12-19 10:00:02 UDPv4 link remote: [AF_INET]203.0.113.10:1337\n"
             addr = "5: rcvpn0    inet 10.10.14.7/23 scope global rcvpn0\n" if self.iface else ""
@@ -117,6 +120,8 @@ class FakeContainer:
             else:
                 out += f"HS {self.wg_hs}\nNOW {self.now}\n"
             return ExecResult(0, out)
+        if "grep 'PUSH_REPLY'" in script:
+            return ExecResult(0, self.push_log or "")
         if "pkill -x openvpn" in script or "wg-quick down" in script:
             self.alive = False
             self.iface = False
@@ -368,3 +373,136 @@ async def test_reconnect_restores_dns_before_the_tunnel_comes_up():
     restore = next(i for i, s in enumerate(c.scripts) if "cat /run/rcvpn/resolv.conf.orig" in s)
     connect = next(i for i, s in enumerate(c.scripts) if "openvpn --config" in s)
     assert restore < connect
+
+
+async def test_openvpn_applies_pushed_dns_and_search_domains_to_resolv_conf():
+    pushed_log = (
+        "2026-12-19 10:00:00 OpenVPN 2.7.10 x86_64-pc-linux-gnu\n"
+        "2026-12-19 10:00:02 [corp] Peer Connection Initiated with [AF_INET]203.0.113.10:1194\n"
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,route 10.10.10.0 255.255.254.0,dhcp-option DNS 10.10.10.2,"
+        "dhcp-option DNS 10.10.10.3,dhcp-option DOMAIN corp.internal,"
+        "dhcp-option DOMAIN-SEARCH lab.internal,redirect-gateway def1,"
+        "ifconfig 10.10.14.7 10.10.14.1,peer-id 0'\n"
+        "2026-12-19 10:00:03 Initialization Sequence Completed\n"
+    )
+    c = FakeContainer(ovpn_log=pushed_log)
+    t = _tunnel(c, _ovpn_spec())
+    await t.connect()
+
+    cmd = next(s for s in c.scripts if "openvpn --config" in s)
+    assert "--verb 3" in cmd
+    assert t.dns == ["10.10.10.2", "10.10.10.3", "corp.internal", "lab.internal"]
+    dns_writes = [s for s in c.scripts if "> /etc/resolv.conf" in s]
+    assert len(dns_writes) == 1
+    assert "nameserver 10.10.10.2" in dns_writes[0]
+    assert "nameserver 10.10.10.3" in dns_writes[0]
+    assert "search corp.internal lab.internal" in dns_writes[0]
+    assert "cp /etc/resolv.conf /run/rcvpn/resolv.conf.orig" in dns_writes[0]
+
+    await t.disconnect()
+    assert any("cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s for s in c.scripts)
+
+
+async def test_openvpn_reads_pushed_dns_from_full_log_when_tail_omits_push_reply():
+    push_line = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 10.10.10.2,dhcp-option DOMAIN corp.internal'\n"
+    )
+    c = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t = _tunnel(c, _ovpn_spec())
+    await t.connect()
+
+    assert t.dns == ["10.10.10.2", "corp.internal"]
+    dns_writes = [s for s in c.scripts if "> /etc/resolv.conf" in s]
+    assert len(dns_writes) == 1
+    assert "nameserver 10.10.10.2" in dns_writes[0]
+    assert "search corp.internal" in dns_writes[0]
+
+
+async def test_openvpn_pushed_dns_skips_ipv6_when_disabled_and_never_wipes_resolv_conf():
+    ipv6_only = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS6 fd00::53'\n"
+    )
+    c1 = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=ipv6_only, ipv6=False)
+    t1 = _tunnel(c1, _ovpn_spec())
+    await t1.connect()
+
+    assert t1.dns == []
+    assert not any("> /etc/resolv.conf" in s for s in c1.scripts)
+    assert any("IPv6 DNS servers were skipped" in n for n in t1.notes)
+
+    mixed = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 10.10.10.2,dhcp-option DNS6 fd00::53'\n"
+    )
+    c2 = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=mixed, ipv6=False)
+    t2 = _tunnel(c2, _ovpn_spec())
+    await t2.connect()
+
+    assert t2.dns == ["10.10.10.2"]
+    dns_writes = [s for s in c2.scripts if "> /etc/resolv.conf" in s]
+    assert len(dns_writes) == 1
+    assert "nameserver 10.10.10.2" in dns_writes[0]
+    assert "fd00::53" not in dns_writes[0]
+    assert any("IPv6 DNS servers were skipped" in n for n in t2.notes)
+
+
+async def test_openvpn_pushed_dns_preserves_nameservers_when_only_search_domain_pushed():
+    domain_only = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DOMAIN corp.internal'\n"
+    )
+    c = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=domain_only)
+    t = _tunnel(c, _ovpn_spec())
+    await t.connect()
+
+    assert t.dns == ["corp.internal"]
+    dns_writes = [s for s in c.scripts if "> /etc/resolv.conf" in s]
+    assert len(dns_writes) == 1
+    assert "grep -E '^[[:space:]]*nameserver[[:space:]]' /run/rcvpn/resolv.conf.orig" in dns_writes[0]
+    assert "search corp.internal" in dns_writes[0]
+
+
+async def test_openvpn_merges_pushed_dns_with_static_config_dns():
+    push_line = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 10.10.10.2,dhcp-option DOMAIN corp.internal'\n"
+    )
+    spec = _ovpn_spec(
+        summary={
+            "needs_credentials": True,
+            "remote_host": "edge.example",
+            "dns": ["10.10.10.2", "10.10.10.5", "CORP.INTERNAL", "lab.internal"],
+        }
+    )
+    c = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
+    t = _tunnel(c, spec)
+    await t.connect()
+
+    assert t.dns == ["10.10.10.2", "10.10.10.5", "corp.internal", "lab.internal"]
+    dns_writes = [s for s in c.scripts if "> /etc/resolv.conf" in s]
+    assert len(dns_writes) == 1
+    assert "nameserver 10.10.10.2\nnameserver 10.10.10.5\nsearch corp.internal lab.internal" in dns_writes[0]
+
+
+def test_parse_openvpn_pushed_dns_handles_continuations_retries_v26_and_rejects_injection():
+    log = (
+        "2026-12-19 10:00:01 PUSH: Received control message: "
+        "'PUSH_REPLY,dhcp-option DNS 192.0.2.99'\n"
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,echo \"hello, world\",dhcp-option DNS 10.10.10.1,"
+        "dns server 10 address 10.10.10.3,push-continuation 2'\n"
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dns server 0 address 10.10.10.2:53,10.10.10.9:5353,"
+        "dns search-domains corp.internal lab.internal,"
+        "dhcp-option DOMAIN \"corp.internal';id #\",push-continuation 1'\n"
+    )
+    assert parse_openvpn_pushed_dns(log) == [
+        "10.10.10.1",
+        "10.10.10.2",
+        "10.10.10.3",
+        "corp.internal",
+        "lab.internal",
+    ]

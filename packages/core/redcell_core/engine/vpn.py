@@ -3,13 +3,14 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
+import shlex
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..vpn import OPENVPN, WIREGUARD
+from ..vpn import OPENVPN, WIREGUARD, extract_openvpn_dns, is_dns_domain, merge_dns_entries
 
 VPN_DIR = "/run/rcvpn"
 INTERFACES = {OPENVPN: "rcvpn0", WIREGUARD: "rcwg0"}
@@ -29,6 +30,7 @@ _ERROR_HINTS = ("error", "fail", "fatal", "cannot", "can't", "refused", "unreach
 _NOISE = ("note: --", "deprecated", "warning: file", "warning: --", "--cipher is not set",
           "ovpn-dco", "data channel offload", "wg-quick(8)")
 _ENDPOINT_LOG = re.compile(r"(?:Peer Connection Initiated with|link remote:)\s*\[AF_INET6?\]([0-9A-Fa-f.:]+?):(\d+)")
+_PUSH_REPLY_LOG = re.compile(r"PUSH:\s+Received control message:\s+'(PUSH_REPLY(?:,.*)?)'\s*$", re.M)
 
 
 class VpnError(RuntimeError):
@@ -138,6 +140,62 @@ def parse_addr(output: str) -> str | None:
     return m.group(1) if m else None
 
 
+def _split_push_options(payload: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    in_quotes = False
+    escaped = False
+    for ch in payload:
+        if escaped:
+            buf.append(ch)
+            escaped = False
+            continue
+        if ch == "\\" and in_quotes:
+            buf.append(ch)
+            escaped = True
+            continue
+        if ch == '"':
+            in_quotes = not in_quotes
+            buf.append(ch)
+            continue
+        if ch == "," and not in_quotes:
+            parts.append("".join(buf))
+            buf = []
+            continue
+        buf.append(ch)
+    if buf:
+        parts.append("".join(buf))
+    if parts and parts[0].strip() == "PUSH_REPLY":
+        return parts[1:]
+    return parts
+
+
+def parse_openvpn_pushed_dns(log: str) -> list[str]:
+    servers: list[tuple[int | None, str]] = []
+    domains: list[str] = []
+    continuing = False
+    for match in _PUSH_REPLY_LOG.finditer(log or ""):
+        if not continuing:
+            servers = []
+            domains = []
+        next_continuing = False
+        for item in _split_push_options(match.group(1)):
+            try:
+                tokens = shlex.split(item, comments=False, posix=True)
+            except ValueError:
+                tokens = item.split()
+            if not tokens:
+                continue
+            if tokens[0].lower() == "push-continuation" and len(tokens) >= 2 and tokens[1] == "2":
+                next_continuing = True
+                continue
+            s, d = extract_openvpn_dns(tokens)
+            servers.extend(s)
+            domains.extend(d)
+        continuing = next_continuing
+    return merge_dns_entries(servers, domains)
+
+
 def wireguard_ipv4_only(config: str) -> str:
     out = []
     for line in config.splitlines():
@@ -194,6 +252,7 @@ class VpnTunnel:
         self.status = "disconnected"
         self.tunnel_ip: str | None = None
         self.routes: list[str] = []
+        self.dns: list[str] = []
         self.endpoint_ip: str | None = None
         self.error: str | None = None
         self.notes: list[str] = []
@@ -260,6 +319,7 @@ class VpnTunnel:
     async def connect(self) -> None:
         self.status = "connecting"
         self.error = None
+        self.dns = []
         await self.preflight()
         await self._write_files()
         if self.spec.kind == OPENVPN:
@@ -287,7 +347,7 @@ class VpnTunnel:
     def _openvpn_command(self) -> str:
         auth = f"--auth-user-pass {VPN_DIR}/auth " if self.spec.uses_credentials else ""
         return (f"openvpn --config {VPN_DIR}/client.ovpn --dev {self.interface} --dev-type tun "
-                f"--script-security 1 {auth}--auth-retry none --connect-retry-max 2 "
+                f"--script-security 1 {auth}--auth-retry none --connect-retry-max 2 --verb 3 "
                 f"--daemon rcvpn --log {VPN_DIR}/openvpn.log --writepid {VPN_DIR}/openvpn.pid")
 
     async def _connect_openvpn(self) -> None:
@@ -318,6 +378,10 @@ class VpnTunnel:
             if "Initialization Sequence Completed" in log and parse_addr(out):
                 for m in _ENDPOINT_LOG.finditer(log):
                     self.endpoint_ip = m.group(1)
+                _, push_out = await self._sh(f"grep 'PUSH_REPLY' {VPN_DIR}/openvpn.log 2>/dev/null; true")
+                pushed_dns = parse_openvpn_pushed_dns(push_out if "PUSH_REPLY" in push_out else log)
+                static_dns = [d for d in (self.spec.summary.get("dns") or []) if isinstance(d, str)]
+                await self._apply_dns(pushed_dns + static_dns)
                 return
             alive = "ALIVE" in out.split("@@LOG", 1)[0]
             if not alive and polls > 1:
@@ -371,18 +435,52 @@ class VpnTunnel:
                                  "and that the UDP port is reachable from the execution host.")
             await self._sleep(self.poll)
 
-    async def _apply_dns(self) -> None:
-        dns = [d for d in (self.spec.summary.get("dns") or []) if isinstance(d, str)]
-        if not dns:
+    async def _apply_dns(self, dns: list[str] | None = None) -> None:
+        raw = self.spec.summary.get("dns") or [] if dns is None else dns
+        servers: list[str] = []
+        seen_servers: set[str] = set()
+        search: list[str] = []
+        seen_search: set[str] = set()
+        skipped_ipv6 = False
+        for entry in raw:
+            if not isinstance(entry, str):
+                continue
+            d = entry.strip()
+            if _is_ip(d):
+                norm = str(ipaddress.ip_address(d))
+                if ":" in norm and not self._ipv6:
+                    skipped_ipv6 = True
+                    continue
+                if norm not in seen_servers:
+                    seen_servers.add(norm)
+                    servers.append(norm)
+            elif is_dns_domain(d):
+                key = d.lower()
+                if key not in seen_search:
+                    seen_search.add(key)
+                    search.append(d)
+        if skipped_ipv6:
+            self.notes.append("IPv6 is off in the container, so IPv6 DNS servers were skipped.")
+        if not servers and not search:
             return
-        servers = [d for d in dns if _is_ip(d) and (self._ipv6 or ":" not in d)]
-        search = [d for d in dns if not _is_ip(d)]
-        lines = [f"nameserver {d}" for d in servers]
-        if search:
-            lines.append("search " + " ".join(search))
-        body = "\\n".join(lines)
-        await self._sh(f"[ -f {VPN_DIR}/resolv.conf.orig ] || cp /etc/resolv.conf {VPN_DIR}/resolv.conf.orig "
-                       f"2>/dev/null; printf '{body}\\n' > /etc/resolv.conf")
+        self.dns = servers + search
+        if servers:
+            lines = [f"nameserver {d}" for d in servers]
+            if search:
+                lines.append("search " + " ".join(search))
+            body = "\n".join(lines)
+            await self._sh(
+                f"[ -f {VPN_DIR}/resolv.conf.orig ] || cp /etc/resolv.conf {VPN_DIR}/resolv.conf.orig "
+                f"2>/dev/null; printf '%s\\n' {_shq(body)} > /etc/resolv.conf"
+            )
+        else:
+            search_line = "search " + " ".join(search)
+            await self._sh(
+                f"[ -f {VPN_DIR}/resolv.conf.orig ] || cp /etc/resolv.conf {VPN_DIR}/resolv.conf.orig "
+                f"2>/dev/null; "
+                f"{{ grep -E '^[[:space:]]*nameserver[[:space:]]' {VPN_DIR}/resolv.conf.orig 2>/dev/null; "
+                f"printf '%s\\n' {_shq(search_line)}; }} > /etc/resolv.conf"
+            )
 
     async def _read_facts(self) -> None:
         _, out = await self._sh(f"ip -4 -o addr show dev {self.interface} 2>/dev/null; echo @@ROUTES; "

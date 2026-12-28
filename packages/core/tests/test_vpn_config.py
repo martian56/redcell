@@ -226,3 +226,29 @@ def test_wireguard_full_tunnel_is_flagged():
 def test_unknown_type_is_rejected():
     with pytest.raises(VpnConfigError, match="openvpn or wireguard"):
         parse(HTB_LIKE, "ipsec")
+
+
+def test_openvpn_extracts_static_dns_options_into_summary():
+    cfg = (
+        HTB_LIKE
+        + "dhcp-option DNS 10.10.10.2\n"
+        + "dhcp-option DNS6 fd00::53\n"
+        + "dhcp-option DOMAIN corp.internal\n"
+        + "dhcp-option DOMAIN-SEARCH lab.internal\n"
+        + "dhcp-option DNS not-an-ip\n"
+        + "dhcp-option DOMAIN bad;domain\n"
+        + "dns server 10 address 10.10.10.4\n"
+        + "dns server 0 address 10.10.10.3:53 10.10.10.9:5353 [fd00::54]:53\n"
+        + "dns search-domains dev.internal CORP.INTERNAL\n"
+    )
+    parsed = parse(cfg)
+    assert parsed.summary["dns"] == [
+        "10.10.10.2",
+        "fd00::53",
+        "10.10.10.3",
+        "fd00::54",
+        "10.10.10.4",
+        "corp.internal",
+        "lab.internal",
+        "dev.internal",
+    ]
