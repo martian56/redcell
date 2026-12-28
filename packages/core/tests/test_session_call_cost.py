@@ -97,3 +97,16 @@ async def test_a_session_without_an_engagement_run_is_left_alone(session):
     planning = await _run(session.id, 1, kind="planning")
     await usage.book_session_call(session.id, dict(USED), [], ("moonshot", "kimi-k3"))
     assert await _booked(planning) == (0, 0, 0, 0.0)
+
+
+async def test_a_report_survives_a_booking_failure(session, monkeypatch):
+    rid = await _run(session.id, 1)
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("database gone")
+
+    monkeypatch.setattr(runs_repo, "set_meters", broken)
+    answer = {"content": json.dumps({"executive_summary": "Tested."}), **USED}
+    out = await write_narrative(ReportLLM(answer), session, [], [], [])
+    assert "Tested" in out["executive_summary"]
+    assert await _booked(rid) == (0, 0, 0, 0.0)
