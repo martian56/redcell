@@ -7,6 +7,7 @@ import pytest
 from redcell_core.bus import Bus
 from redcell_core.db import session_scope
 from redcell_core.engine.execution import SimBackend
+from redcell_core.engine.kinds import get_kind
 from redcell_core.engine.run import objective as obj
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.repositories import chat as chat_repo
@@ -105,6 +106,32 @@ async def _quiet(r, monkeypatch, posted=None, events=None):
     monkeypatch.setattr(r, "_save_objective", nothing)
     monkeypatch.setattr(r, "_objective_planning_notes", nothing)
     monkeypatch.setattr(r, "_update_plan", update_plan)
+
+
+NARROW = "Look only at /src/csrf and /src/xss_r. Report what is new compared with the earlier run, then stop."
+
+
+async def test_the_run_name_is_not_part_of_the_objective_question():
+    r = _runner(instruction=NARROW)
+    r.run_name = "Full assessment"
+    assert NARROW in r._objective_question() and "Full assessment" not in r._objective_question()
+
+
+@pytest.mark.parametrize("kind", ["code", "network", "general", "osint", "mobile"])
+def test_the_run_name_is_not_given_to_the_orchestrator_as_an_objective(kind):
+    r = _runner(instruction=NARROW, brief="Report the three most serious bugs, then stop.")
+    r.run_name, r.kind, r._kindspec = "Full assessment", kind, get_kind(kind)
+    system = r._orchestrator_preamble()[0]["content"]
+    assert "Full assessment" not in system
+    assert f"This run's instructions: {NARROW}" in system
+    assert "Engagement brief: Report the three most serious bugs, then stop." in system
+    assert "state the limit in every executor objective" in system
+
+
+def test_a_run_without_instructions_or_brief_is_a_full_assessment():
+    assert "Objective: a full assessment of what is in scope" in _runner()._orchestrator_preamble()[0]["content"]
+    briefed = _runner(brief="Find the admin panel.")._orchestrator_preamble()[0]["content"]
+    assert "Objective: do what the engagement brief below asks for" in briefed
 
 
 async def test_the_model_decides_objective_mode_at_run_start(monkeypatch):

@@ -168,6 +168,7 @@ class Run(Camel):
     phase: str
     started_at: str
     elapsed_sec: int = 0
+    active_since: str | None = None
     tokens: int = 0
     cost_usd: float = 0.0
     model: str
@@ -351,11 +352,6 @@ class Listener(Camel):
     bind: str
     status: str
     sessions: int = 0
-
-
-class StartListenerInput(Camel):
-    kind: str
-    bind: str
 
 
 class ProxyEntry(Camel):
@@ -771,6 +767,13 @@ class VpnSummary(Camel):
     warnings: list[str] = []
 
 
+class VpnConnectedSession(Camel):
+    id: str
+    name: str
+    tunnel_ip: str | None = None
+    routes: list[str] = []
+
+
 class VpnProfile(Camel):
     id: str
     name: str
@@ -784,6 +787,7 @@ class VpnProfile(Camel):
     tunnel_ip: str | None = None
     routes: list[str] = []
     sessions: int = 0
+    connected_sessions: list[VpnConnectedSession] = []
     created_at: str
 
     @field_validator("routes", mode="before")

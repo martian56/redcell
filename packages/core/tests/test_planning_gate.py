@@ -541,3 +541,46 @@ def test_parsers_return_compact_facts():
     ct = gate.parse_ct('[{"name_value":"a.acme.com\\nwww.acme.com"},{"name_value":"*.acme.com"},'
                        '{"name_value":"evil.net"}]', "acme.com")
     assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]
+
+
+@pytest.mark.parametrize("text,excluded,hosts", [
+    ("Out of scope:\n- a.example.com\nDatabases:\n- b.example.com", {"a.example.com", "b.example.com"}, set()),
+    ("leave db01 alone", {"db01"}, set()),
+    ("Out of scope: https://a.example.com/x,b.example.com", {"a.example.com", "b.example.com"}, set()),
+])
+def test_exclusion_phrasings_from_issue_735_are_read(text, excluded, hosts):
+    n = _named(text)
+    assert n.excluded_hosts == excluded
+    n.add_values([*sorted(excluded), "app.example.com"])
+    assert n.hosts == {"app.example.com"} | hosts
+
+
+def test_a_targets_heading_still_ends_an_exclusion_list():
+    n = _named("Out of scope:\n- a.example.com\nTargets:\n- b.example.com")
+    assert n.excluded_hosts == {"a.example.com"} and n.hosts == {"b.example.com"}
+
+
+@pytest.mark.parametrize("text", ["leave me alone and scan app.example.com",
+                                  "leave me alone and you can scan app.example.com",
+                                  "leave us alone, you can scan app.example.com"])
+def test_leave_me_alone_in_planning_text_keeps_the_target(text):
+    n = _named(text)
+    assert n.excluded_hosts == set() and n.hosts == {"app.example.com"}
+
+
+def test_a_host_that_starts_like_a_pronoun_is_still_left_alone():
+    n = _named("leave us-east-1 alone")
+    assert n.excluded_hosts == {"us-east-1"}
+
+
+@pytest.mark.parametrize("host", ["b.company.md", "api.backup.zip", "company.md", "tools.sh", "192.0.2.9"])
+def test_a_host_after_a_comma_in_a_path_is_excluded_whatever_its_ending(host):
+    n = _named(f"Out of scope: https://a.example.com/x,{host}")
+    assert n.excluded_hosts == {"a.example.com", host}
+
+
+def test_a_file_name_after_a_comma_in_a_path_is_not_read_as_a_host():
+    n = _named("Out of scope: https://a.example.com/files/a,backup.zip")
+    assert n.excluded_hosts == {"a.example.com"}
+    n.add_values(["api.backup.zip"])
+    assert n.hosts == {"api.backup.zip"}

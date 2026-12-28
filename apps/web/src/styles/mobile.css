@@ -16,6 +16,10 @@
   display: none;
 }
 
+.btn-phone-icon {
+  display: none;
+}
+
 :where(.rc-phone) .mobile-hide {
   display: none !important;
 }
@@ -23,8 +27,39 @@
 :where(.rc-phone) .head .spend {
   display: none;
 }
+:where(.rc-phone) .btn-phone-icon {
+  display: block;
+}
 :where(.rc-phone) .head .crumb {
+  flex-shrink: 1000;
   min-width: 0;
+}
+:where(.rc-phone) .head > .menu-wrap {
+  min-width: 0;
+}
+:where(.rc-phone) .head > .menu-wrap > .chip {
+  max-width: 100%;
+  padding: 0 5px;
+}
+:where(.rc-phone) .head > .menu-wrap > .chip > .caret {
+  flex: none;
+}
+:where(.rc-phone) .head > .menu-wrap > .chip > .truncate {
+  min-width: 0;
+}
+:where(.rc-phone) .head > .btn,
+:where(.rc-phone) .head > .iconbtn {
+  flex: none;
+}
+:where(.rc-phone) .head > .btn:has(> .btn-phone-icon) {
+  position: relative;
+  min-width: 38px;
+  justify-content: center;
+}
+:where(.rc-phone) .head > .btn:has(> .btn-phone-icon)::after {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--rc-tap-min)) / 2);
 }
 :where(.rc-phone) .head .crumb .s,
 :where(.rc-phone) .head .crumb .cl {
@@ -282,11 +317,23 @@
   width: 38px;
   height: 38px;
 }
+:where(.rc-phone) .tiletb-btn {
+  width: var(--rc-tap-min);
+  height: var(--rc-tap-min);
+}
 :where(.rc-phone) .btn {
   min-height: 38px;
 }
+:where(.rc-phone) .input {
+  min-height: 40px;
+}
 :where(.rc-phone) .chip {
   min-height: 36px;
+}
+:where(.rc-phone) .toggle::after {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--rc-tap-min)) / 2) -6px;
 }
 :where(.rc-phone) .fitem {
   height: auto;
@@ -403,6 +450,7 @@
   }
 }
 .mdrawer-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -410,11 +458,14 @@
 }
 .mdrawer-nav {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .mdrawer-foot {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -422,6 +473,7 @@
   padding-top: 8px;
 }
 .mdrawer-item {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -444,6 +496,12 @@
   stroke: currentcolor;
   fill: none;
   stroke-width: 1.6;
+}
+.mdrawer-count {
+  margin-left: auto;
+  color: var(--tx-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .mdrawer-item.on {
   background: var(--bg-active);

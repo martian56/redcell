@@ -15,6 +15,7 @@ from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
+from redcell_core.signing import signed
 
 
 def _tc(name, args):
@@ -85,8 +86,8 @@ async def test_engine_runs_and_persists():
                 msgs = await chat_repo.list_for_run(s, rid)
             if any(m.role == "assistant" and m.options for m in msgs):
                 for _ in range(3):
-                    await bus.publish_json(chat_channel(rid), {"id": "op", "runId": rid, "role": "operator",
-                                                               "text": "Yes", "ts": "t"})
+                    await bus.publish_json(chat_channel(rid), signed(chat_channel(rid), {
+                        "id": "op", "runId": rid, "role": "operator", "text": "Yes", "ts": "t"}))
                     await asyncio.sleep(0.1)
                 return
             await asyncio.sleep(0.02)

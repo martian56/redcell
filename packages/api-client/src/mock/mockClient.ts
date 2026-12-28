@@ -640,7 +640,13 @@ export function createMockClient(): ApiClient {
   };
 
   const vpnView = (p: VpnProfile): VpnProfile =>
-    structuredClone({ ...p, sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length });
+    structuredClone({
+      ...p,
+      sessions: db.sessions.filter((s) => s.vpnProfileId === p.id).length,
+      connectedSessions: db.sessions
+        .filter((s) => s.vpnState?.profileId === p.id && s.vpnState.status === 'connected')
+        .map((s) => ({ id: s.id, name: s.name, tunnelIp: s.vpnState?.tunnelIp, routes: s.vpnState?.routes ?? [] })),
+    });
 
   const checkEgress = (kind: SessionKind, proxyId?: string, vpnProfileId?: string) => {
     const reject = (detail: string) => {
@@ -736,6 +742,7 @@ export function createMockClient(): ApiClient {
       phase: 'Reconnaissance',
       startedAt: now(),
       elapsedSec: 0,
+      activeSince: now(),
       tokens: 0,
       costUsd: 0,
       model: session.model || settings.llm.model,
@@ -1078,6 +1085,7 @@ export function createMockClient(): ApiClient {
           phase: 'Reconnaissance',
           startedAt: now(),
           elapsedSec: 0,
+          activeSince: now(),
           tokens: 0,
           costUsd: 0,
           model:
@@ -1224,19 +1232,6 @@ export function createMockClient(): ApiClient {
       async list(sessionId) {
         await delay();
         return structuredClone(db.listeners.filter((l) => l.sessionId === sessionId));
-      },
-      async start(sessionId, input) {
-        await delay(160);
-        const listener = {
-          id: nid('ls'),
-          sessionId,
-          kind: input.kind,
-          bind: input.bind,
-          status: 'listening' as const,
-          sessions: 0,
-        };
-        db.listeners.push(listener);
-        return structuredClone(listener);
       },
     },
 
@@ -1585,6 +1580,7 @@ export function createMockClient(): ApiClient {
           status: 'unchecked',
           routes: [],
           sessions: 0,
+          connectedSessions: [],
           createdAt: now(),
         };
         db.vpnProfiles.unshift(profile);
@@ -1645,10 +1641,13 @@ export function createMockClient(): ApiClient {
         if (!session.vpnProfileId) {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session does not use a VPN.' });
         }
+        const profile = requireVpn(session.vpnProfileId);
         session.vpnState = {
-          ...(session.vpnState ?? { routes: [] }),
+          ...session.vpnState,
           status: 'connected',
-          profileId: session.vpnProfileId,
+          profileId: profile.id,
+          tunnelIp: profile.tunnelIp,
+          routes: [...profile.routes],
           updatedAt: now(),
         };
         return structuredClone(session);
@@ -1994,6 +1993,13 @@ async function setRunStatus(
   await delay(120);
   const run = db.runs.find((r) => r.id === id);
   if (!run) throw new Error(`run ${id} not found`);
+  const at = Date.now();
+  if (status === 'running') {
+    run.activeSince ??= new Date(at).toISOString();
+  } else if (run.activeSince) {
+    run.elapsedSec += Math.max(0, Math.floor((at - Date.parse(run.activeSince)) / 1000));
+    run.activeSince = null;
+  }
   run.status = status;
   changed();
   return structuredClone(run);

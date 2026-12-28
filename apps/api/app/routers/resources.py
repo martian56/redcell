@@ -22,6 +22,7 @@ from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
+from redcell_core.engine.source_folder import source_problem
 from redcell_core.events import emit
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
@@ -88,11 +89,11 @@ from redcell_core.schemas import (
     SetFindingStatusInput,
     Shell,
     ShellWriteInput,
-    StartListenerInput,
     UpdateSessionInput,
 )
 from redcell_core.security import current_user
 from redcell_core.shell_output import pick_buffer
+from redcell_core.signing import signed
 from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -185,6 +186,8 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    if problem := source_problem(body.kind, body.source):
+        raise HTTPException(422, problem)
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
@@ -721,14 +724,6 @@ async def list_listeners(sid: str, s: AsyncSession = Depends(db), p: ListParams 
     return [_listener_schema(row) for row in rows]
 
 
-@router.post("/sessions/{sid}/listeners", response_model=Listener)
-async def start_listener(sid: str, body: StartListenerInput, s: AsyncSession = Depends(db)) -> Listener:
-    await _get_session(s, sid)
-    row = await listeners_repo.create(s, {"session_id": sid, "kind": body.kind, "bind": body.bind,
-                                          "status": "listening", "sessions_count": 0})
-    return _listener_schema(row)
-
-
 # ---- proxy history / hosts / loot ----
 @router.get("/sessions/{sid}/proxy", response_model=list[ProxyEntry])
 async def proxy_history(sid: str, s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
@@ -920,11 +915,12 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                                              message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
     await s.commit()
-    await bus.publish_json(chat_channel(rid), {
+    channel = chat_channel(rid)
+    await bus.publish_json(channel, signed(channel, {
         "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
         "options": None, "attachments": att_dicts, "priority": body.priority,
         "playbooks": playbooks or None, "ts": msg.ts,
-    })
+    }))
 
     if awaiting:
         await steer.clear_awaiting_if(rid, answering)

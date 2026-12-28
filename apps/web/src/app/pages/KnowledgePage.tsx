@@ -17,6 +17,7 @@ import { KNOWLEDGE_ORIGINS, knowledgeOrigin, originLabel, type KnowledgeOrigin }
 import { errorStatus } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -154,7 +155,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Content
           <textarea
-            className="field"
+            className="textarea"
             rows={4}
             value={content}
             onChange={(e) => setContent(e.target.value)}
@@ -179,7 +180,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Tags (comma-separated)
           <input
-            className="field"
+            className="input"
             value={tags}
             onChange={(e) => setTags(e.target.value)}
             placeholder="e.g. sqli, auth-bypass"
@@ -188,7 +189,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Confidence (0.0 to 1.0)
           <input
-            className="field"
+            className="input"
             type="number"
             step="0.1"
             min="0"
@@ -209,13 +210,13 @@ function EngagementDialog({ memory, sessions, onClose }: {
 }) {
   const session = sessions?.find((s) => s.id === memory.sessionId);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const [opener] = useState(() => document.activeElement);
   useEffect(() => {
-    const opener = document.activeElement;
     summaryRef.current?.focus();
     return () => {
       if (opener instanceof HTMLElement) opener.focus();
     };
-  }, []);
+  }, [opener]);
   return (
     <Dialog open onClose={onClose} title="Engagement summary" width={680}>
       <div className="flex flex-col gap-3">
@@ -289,6 +290,7 @@ export function KnowledgePage() {
   const updateKnowledge = useUpdateKnowledge();
   const deleteKnowledge = useDeleteKnowledge();
   const searchMutation = useMemorySearch();
+  const [confirm, confirmDialog] = useConfirm();
 
   const searchResults = searchMutation.data;
   const isSearching = searchMutation.isPending;
@@ -370,8 +372,17 @@ export function KnowledgePage() {
     }
   };
 
+  const askDelete = (entry: { id: string; content: string }) =>
+    confirm({
+      title: 'Delete knowledge entry',
+      body: `Delete "${entry.content.length > 160 ? `${entry.content.slice(0, 160).trimEnd()}...` : entry.content}"? This cannot be undone.`,
+      action: 'Delete',
+      run: () => void handleDelete(entry.id),
+    });
+
   return (
     <div className="wrap">
+      {confirmDialog}
       <div className="filters">
         <div className="flex gap-2">
           <button
@@ -612,7 +623,7 @@ export function KnowledgePage() {
                           <button
                             type="button"
                             className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
-                            onClick={() => handleDelete(k.id)}
+                            onClick={() => askDelete(k)}
                           >
                             Delete
                           </button>

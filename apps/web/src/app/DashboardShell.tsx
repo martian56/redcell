@@ -257,7 +257,13 @@ export function DashboardShell() {
               <NotificationsBell below />
             </span>
           ) : null}
-          <button type="button" className="iconbtn" onClick={flipTheme} data-tip="Toggle theme" aria-label="Toggle theme">
+          <button
+            type="button"
+            className={`iconbtn${consoleId ? ' mobile-hide' : ''}`}
+            onClick={flipTheme}
+            data-tip="Toggle theme"
+            aria-label="Toggle theme"
+          >
             <Icon name="theme" />
           </button>
         </header>
@@ -282,6 +288,7 @@ export function DashboardShell() {
         open={drawer}
         onClose={() => setDrawer(false)}
         version={version}
+        unread={notifUnread}
         onUpdate={() => navigate('/updates')}
         onToggleTheme={flipTheme}
         onSignOut={onSignOut}
