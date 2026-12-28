@@ -22,7 +22,7 @@ it('gives the unread count to the phone menu and keeps the page out of the sideb
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  const side = document.querySelector('aside')!;
+  const side = screen.getByRole('complementary');
   await within(side).findByRole('button', { name: '3 unread notifications' });
   expect(within(side).queryByRole('link', { name: /notifications/i })).toBeNull();
 
@@ -39,7 +39,7 @@ it('moves the bell to the header while the sidebar is closed', async () => {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  const side = document.querySelector('aside')!;
+  const side = screen.getByRole('complementary');
   const header = document.querySelector('header')!;
   expect(await within(side).findByRole('button', { name: '3 unread notifications' })).toBeInTheDocument();
   expect(within(header).queryByRole('button', { name: /notifications/i })).toBeNull();
