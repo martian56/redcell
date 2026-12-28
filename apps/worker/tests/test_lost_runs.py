@@ -106,6 +106,34 @@ async def test_a_run_waiting_for_a_free_worker_is_left_alone(pool, only):
         await pool.delete(f"arq:job:{job.job_id}", f"arq:in-progress:{job.job_id}")
 
 
+async def test_a_run_is_not_lost_before_startup_recovery_has_run(pool, only):
+    rid = await _run()
+    only.append(rid)
+    before = set(await pool.zrange("arq:queue", 0, -1))
+    try:
+        await tasks.fail_lost_runs({"redis": pool})
+        await liveness.queue_recovery(pool)
+        [recovery] = set(await pool.zrange("arq:queue", 0, -1)) - before
+        for _ in range(3):
+            await tasks.fail_lost_runs({"redis": pool})
+        assert await _status(rid) == "running"
+        await tasks.resume_running({"redis": pool})
+        await pool.zrem("arq:queue", recovery)
+        for _ in range(3):
+            await tasks.fail_lost_runs({"redis": pool})
+        assert await _status(rid) == "running"
+        [resumed] = set(await pool.zrange("arq:queue", 0, -1)) - before
+        await pool.zrem("arq:queue", resumed)
+        for _ in range(2):
+            await tasks.fail_lost_runs({"redis": pool})
+        assert await _status(rid) == "failed"
+    finally:
+        for job_id in set(await pool.zrange("arq:queue", 0, -1)) - before:
+            await pool.zrem("arq:queue", job_id)
+        async for key in pool.scan_iter("arq:job:resume-running:*"):
+            await pool.delete(key)
+
+
 async def test_one_good_sign_clears_the_suspicion(pool, only):
     rid = await _run()
     only.append(rid)

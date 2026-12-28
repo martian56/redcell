@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Iterable
+from uuid import uuid4
 
 import redis.asyncio as redis
 from arq.constants import default_queue_name, in_progress_key_prefix
@@ -18,6 +19,7 @@ BEAT_EXPIRES = 120
 SUSPECT_EXPIRES = 300
 CHECK_EVERY = 60
 _CHECK_KEY = "run-lost-check"
+_RECOVERY_JOB = "resume-running:"
 
 _r = redis.from_url(settings.redis_url)
 _here: set[str] = set()
@@ -68,10 +70,18 @@ async def my_turn_to_check(r) -> bool:
     return bool(await r.set(_CHECK_KEY, "1", nx=True, ex=CHECK_EVERY - 5))
 
 
-async def _waiting_for_a_worker(r) -> set[str]:
+async def queue_recovery(r) -> None:
+    """Ask for the running runs to be picked up again. No run counts as lost while this job is in the queue."""
+    await r.enqueue_job("resume_running", _job_id=f"{_RECOVERY_JOB}{uuid4().hex}")
+
+
+async def _queued_jobs(r) -> list[str]:
+    return [raw.decode() if isinstance(raw, bytes) else raw for raw in await r.zrange(default_queue_name, 0, -1)]
+
+
+async def _waiting_for_a_worker(r, job_ids: Iterable[str]) -> set[str]:
     waiting: set[str] = set()
-    for raw in await r.zrange(default_queue_name, 0, -1):
-        job_id = raw.decode() if isinstance(raw, bytes) else raw
+    for job_id in job_ids:
         if await r.exists(in_progress_key_prefix + job_id):
             continue
         job = await Job(job_id, r).info()
@@ -90,7 +100,10 @@ async def lost(r, run_ids: Iterable[str]) -> list[str]:
             silent.append(run_id)
     if not silent:
         return []
-    waiting = await _waiting_for_a_worker(r)
+    job_ids = await _queued_jobs(r)
+    if any(job_id.startswith(_RECOVERY_JOB) for job_id in job_ids):
+        return []
+    waiting = await _waiting_for_a_worker(r, job_ids)
     found = []
     for run_id in silent:
         if run_id in waiting:
