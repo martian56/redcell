@@ -109,3 +109,50 @@ async def test_command_scope_block_passive_and_empty_scope():
     r._kindspec = get_kind("network")
     r.scope = []
     assert await r._command_scope_block("curl https://evil.com") is None
+
+
+def test_ranges_in_a_command_are_returned_whole():
+    assert "10.0.0.0/8" in scope.hosts_in_command("nmap -sS 10.0.0.0/8")
+    assert "10.0.0.1-254" in scope.hosts_in_command("nmap -sn 10.0.0.1-254")
+    assert "10.0.0.1-10.0.0.9" in scope.hosts_in_command("hydra -M x 10.0.0.1-10.0.0.9")
+    assert "2001:db8::/32" in scope.hosts_in_command("nmap -6 2001:db8::/32")
+    assert "10.0.0.*" in scope.hosts_in_command("nmap 10.0.0.*")
+
+
+def test_a_wide_range_in_a_command_is_out_of_scope():
+    allowed = ["10.0.0.0/25"]
+    assert [h for h in scope.hosts_in_command("nmap 10.0.0.0/8") if not scope.in_scope(h, allowed)] == ["10.0.0.0/8"]
+    assert [h for h in scope.hosts_in_command("nmap 10.0.0.0/26") if not scope.in_scope(h, allowed)] == []
+    assert [h for h in scope.hosts_in_command("nmap 10.0.0.1-254") if not scope.in_scope(h, allowed)] == ["10.0.0.1-254"]
+
+
+def test_a_url_path_that_looks_like_a_prefix_is_not_a_range():
+    assert scope.hosts_in_command("curl http://10.0.0.5/24/x") == ["10.0.0.5"]
+    assert scope.hosts_in_command("curl http://10.0.0.5/24") == ["10.0.0.5"]
+
+
+def test_an_address_written_as_one_integer_is_found():
+    assert scope.hosts_in_command("nmap -p- 3405803797") == ["203.0.113.21"]
+    assert scope.hosts_in_command("ping -c1 0xcb007115") == ["203.0.113.21"]
+    assert scope.hosts_in_command("ssh root@3405803797") == ["203.0.113.21"]
+    assert scope.hosts_in_command("sleep 1; nmap 3405803797") == ["203.0.113.21"]
+    assert not scope.in_scope("203.0.113.21", ["*.acme-corp.io"])
+
+
+def test_an_address_with_hex_parts_is_found_and_refused():
+    assert scope.hosts_in_command("ping 0xcb.0.113.21") == ["0xcb.0.113.21"]
+    assert not scope.in_scope("0xcb.0.113.21", ["203.0.113.0/24"])
+
+
+def test_plain_numbers_are_not_taken_for_addresses():
+    for command in (
+        "head -c 20000000 dump.bin",
+        "date -d @1767000000",
+        "dd if=/dev/zero of=f bs=16777216 count=1",
+        "curl -d id=12345678 http://a.example.org/users/12345678",
+        "nmap -p 1-1000,8080 10.0.0.5",
+        "python3 -c 'print(1.5)'",
+        "sudo timeout 30 grep 3405803797 access.log",
+        "kill 12345678",
+    ):
+        assert all(h in ("a.example.org", "10.0.0.5") for h in scope.hosts_in_command(command)), command

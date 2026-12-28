@@ -121,3 +121,68 @@ def test_file_write_heredoc_body_is_not_destructive():
 def test_heredoc_piped_to_shell_is_still_scanned():
     assert is_destructive("bash <<'EOF'\nrm -rf /\nEOF")
     assert is_destructive("sh <<EOF\nshutdown -h now\nEOF")
+
+
+def test_a_range_must_sit_inside_one_allowed_network():
+    allowed = ["10.0.0.0/25"]
+    assert in_scope("10.0.0.0/25", allowed)
+    assert in_scope("10.0.0.0/26", allowed)
+    assert in_scope("10.0.0.64/26", allowed)
+    assert not in_scope("10.0.0.0/8", allowed)
+    assert not in_scope("10.0.0.0/24", allowed)
+    assert not in_scope("10.0.0.5/24", allowed)
+    assert not in_scope("10.0.1.0/26", allowed)
+
+
+def test_a_range_is_not_covered_by_two_neighbouring_networks():
+    assert not in_scope("10.0.0.0/24", ["10.0.0.0/25", "10.0.0.128/25"])
+
+
+def test_single_address_entries_allow_only_that_address_as_a_range():
+    assert in_scope("10.0.0.5/32", ["10.0.0.5"])
+    assert not in_scope("10.0.0.4/31", ["10.0.0.5"])
+    assert not in_scope("10.0.0.0/24", ["10.0.0.5"])
+    assert not in_scope("10.0.0.0/24", ["example.com"])
+
+
+def test_nmap_octet_ranges_are_checked_at_both_ends():
+    allowed = ["10.0.0.0/25"]
+    assert in_scope("10.0.0.1-50", allowed)
+    assert in_scope("10.0.0.1,5,9", allowed)
+    assert not in_scope("10.0.0.1-200", allowed)
+    assert not in_scope("10.0.0.*", allowed)
+    assert not in_scope("10.0.*.1", allowed)
+    assert not in_scope("10.0.0-1.1", allowed)
+    assert not in_scope("10.0.0.50-1", allowed)
+
+
+def test_two_address_ranges_are_checked_at_both_ends():
+    allowed = ["10.0.0.0/25"]
+    assert in_scope("10.0.0.1-10.0.0.9", allowed)
+    assert not in_scope("10.0.0.1-10.0.1.9", allowed)
+    assert not in_scope("10.0.0.9-10.0.0.1", allowed)
+
+
+def test_ipv6_ranges_follow_the_same_rule():
+    assert in_scope("2001:db8::/64", ["2001:db8::/32"])
+    assert not in_scope("2001:db8::/16", ["2001:db8::/32"])
+    assert not in_scope("2001:db8::/64", ["10.0.0.0/8"])
+    assert not in_scope("10.0.0.0/26", ["2001:db8::/32"])
+
+
+def test_an_address_followed_by_a_broken_prefix_is_refused():
+    assert not in_scope("10.0.0.0/8:80", ["10.0.0.0/25"])
+    assert not in_scope("10.0.0.0/8x", ["10.0.0.0/25"])
+
+
+def test_a_path_after_an_address_is_still_a_path():
+    assert in_scope("10.0.0.5/admin", ["10.0.0.0/25"])
+    assert in_scope("http://10.0.0.5/24/x", ["10.0.0.5"])
+    assert in_scope("example.com/admin", ["example.com"])
+
+
+def test_scope_entries_written_as_ranges_allow_what_they_cover():
+    assert in_scope("10.0.0.7", ["10.0.0.1-9"])
+    assert in_scope("10.0.0.2-4", ["10.0.0.1-9"])
+    assert not in_scope("10.0.0.10", ["10.0.0.1-9"])
+    assert in_scope("10.0.0.7", ["10.0.0.1-10.0.0.9"])
