@@ -60,6 +60,7 @@ Open http://localhost:5183 and sign in with `admin` / `admin`. Health check:
 | --- | --- | --- |
 | `REDCELL_ENV` | `dev` | `unseed` is guarded outside dev |
 | `REDCELL_DATABASE_URL` | `postgresql+asyncpg://redcell:redcell@localhost:5432/redcell` | |
+| `REDCELL_DATABASE_PASSWORD_FILE` | | used when the URL has no password or the default one |
 | `REDCELL_REDIS_URL` | `redis://localhost:6379/0` | pub/sub + arq + cache |
 | `REDCELL_RUN_MODE` | `live` | `live` or `sim` |
 | `REDCELL_S3_ENDPOINT` / `_ACCESS_KEY` / `_SECRET_KEY` | localhost:8333 / redcelldev | SeaweedFS / S3 (`_ACCESS_KEY_FILE` / `_SECRET_KEY_FILE` also supported) |

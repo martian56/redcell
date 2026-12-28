@@ -24,9 +24,11 @@ address each.
   to start on the built-in placeholder secrets and fails fast until real ones are
   provided.
 - **Provide real secrets.** `REDCELL_JWT_SECRET`, `REDCELL_SECRET_KEY` (a Fernet
-  key), and `REDCELL_ADMIN_PASSWORD` - via env vars or `*_FILE` paths. The shipped
-  `docker compose up` generates unique ones into a volume on first run and prints
-  the admin password once; change it after logging in. Never reuse the dev values.
+  key), `REDCELL_ADMIN_PASSWORD`, and a database password (in `REDCELL_DATABASE_URL`,
+  or in the file `REDCELL_DATABASE_PASSWORD_FILE` points at) - via env vars or
+  `*_FILE` paths. The shipped `docker compose up` generates unique ones into a volume
+  on first run and prints the admin password once; change it after logging in. Never
+  reuse the dev values. See [Database password](DEPLOY.md#database-password).
 - **Serve over HTTPS and keep secure cookies on.** The default compose sets
   `REDCELL_COOKIE_SECURE=true`; the `docker-compose.local.yml` override turns it off
   only for local http. Behind a TLS reverse proxy, keep it on.
@@ -34,6 +36,13 @@ address each.
   it, the worker, Postgres, Redis, or SeaweedFS to untrusted networks. The Kali
   container runs with host networking so it can reach targets and catch shells;
   run REDCELL on a host you control and segment it from anything you care about.
+- **Point code sessions at a project folder.** A code session can mount a local folder
+  read-only into its tool container. REDCELL refuses `/`, system folders (such as
+  `/etc`, `/proc`, `/sys`, `/dev`, `/run`, `/var/run` and `/var/lib/docker`), home
+  folders themselves and hidden folders directly inside them, and folders that hold a
+  Docker socket. The path is checked when the session is saved and again when the run
+  starts. In the default install the API and the worker run in containers, so they
+  can't see where a symlink on the host leads: do not use a link to a system folder.
 - **Scope every engagement.** Set the session scope; the engine enforces it in code
   at the tool boundary (out-of-scope targets are refused, and an obviously
   destructive `run_command` is blocked). Scope is matched by host, never by port: an
