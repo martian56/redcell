@@ -121,6 +121,12 @@ def test_non_dev_rejects_the_default_database_password_when_the_file_is_missing(
     assert "REDCELL_DATABASE_URL" in str(exc.value)
 
 
+def test_a_refused_start_does_not_print_the_other_secrets():
+    with pytest.raises(ValidationError) as exc:
+        Settings(**{**REAL, "database_url": DEFAULT_DATABASE_URL, "s3_secret_key": "real-s3-secret"})
+    assert "real-s3-secret" not in str(exc.value)
+
+
 def test_dev_keeps_the_default_database_password():
     assert Settings(env="dev", database_url=DEFAULT_DATABASE_URL).database_url == DEFAULT_DATABASE_URL
 

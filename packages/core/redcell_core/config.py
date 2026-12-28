@@ -58,7 +58,8 @@ def _dev_secret(name: str, generator) -> str:
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="REDCELL_", env_file=str(_ROOT_ENV), extra="ignore")
+    model_config = SettingsConfigDict(env_prefix="REDCELL_", env_file=str(_ROOT_ENV), extra="ignore",
+                                      hide_input_in_errors=True)
 
     env: str = "dev"
     api_prefix: str = "/api/v1"
