@@ -79,6 +79,8 @@ class PlanningRunner(LiveRunner):
         self._probe_error: str | None = None
         self._state: dict[str, Any] = {}
         self._snap: dict[str, Any] = {}
+        self._unseen_fields: set[str] = set()
+        self._unseen_edits: list[str] = []
         self._named = gate.Named()
         self._operator_texts: list[str] = []
         self._fresh_texts: list[str] = []
@@ -306,6 +308,7 @@ class PlanningRunner(LiveRunner):
                 await self._post(text)
             if not calls:
                 return transcript
+            self._unseen_fields, self._unseen_edits = set(), []
             for call in calls:
                 name = call["name"]
                 args, problem = parse_tool_args(call["arguments"])
@@ -316,6 +319,8 @@ class PlanningRunner(LiveRunner):
                     if result is None:
                         raise
                     _log.warning("%s failed in run %s", name, self.run_id, exc_info=True)
+                if name == "propose_settings" and self._unseen_edits and isinstance(result, dict):
+                    result = {**result, "operator_edit": "; ".join(self._unseen_edits)}
                 content = gate.result_text(result)
                 if name in gate.FOOTPRINT_TOOLS and not problem and not result.get("blocked"):
                     content = self._wrap_untrusted(content)
@@ -397,10 +402,27 @@ class PlanningRunner(LiveRunner):
             self._catalog = await draft.load_catalog(s)
             session = await sessions_repo.get(s, self.session_id)
             current = await draft.snapshot(s, session)
+            unseen = draft.changed_fields(self._snap, current)
+            operator_edit = _edit_line(self._snap, current, unseen) if unseen else ""
+            if unseen:
+                self._snap = current
+                self._rebuild_named()
+                self._unseen_fields.update(unseen)
+                self._unseen_edits.append(operator_edit)
+            overwritten = {"ok": False, "errors": list(self._unseen_edits),
+                           "note": "Nothing was applied. Propose again on top of the operator's values."}
+            if self._unseen_fields.intersection(fields):
+                return overwritten
             clean, errors = draft.validate(fields, current, self._catalog)
             errors = draft.placeholder_errors(fields) + errors
             if errors:
-                return {"ok": False, "errors": errors, "note": "Nothing was applied. Fix these and call again."}
+                refused: dict[str, Any] = {"ok": False, "errors": errors,
+                                           "note": "Nothing was applied. Fix these and call again."}
+                if operator_edit:
+                    refused["operator_edit"] = operator_edit
+                return refused
+            if self._unseen_fields.intersection(clean):
+                return overwritten
             await draft.apply(s, self.session_id, clean)
             await s.flush()
             session = await sessions_repo.get(s, self.session_id)
@@ -419,6 +441,8 @@ class PlanningRunner(LiveRunner):
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, {"card_snapshot": after, "snapshot": after})
         out: dict[str, Any] = {"ok": True, "changed": operator_view or list(clean), "card_shown": True}
+        if operator_edit:
+            out["operator_edit"] = operator_edit
         await self._refresh_files()
         problems = draft.start_problems(after, self._catalog, has_app_file=bool(self._files))
         if problems:

@@ -3,6 +3,7 @@ never start a run, whatever the target's content tells it."""
 
 import json
 
+import pytest
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.execution import ExecResult
@@ -318,6 +319,60 @@ async def test_removing_a_host_from_settings_revokes_it(monkeypatch):
     assert results[1][0]["checked"] == [80, 443, 8000, 8080, 8443, 8888]
     assert results[1][1] is True
     assert "staging.acme.com" not in run.planner["named"]["hosts"]
+
+
+@pytest.mark.parametrize("proposal", [{"scope": ["acme.com", "api.acme.com"]}, {"noise_profile": "quiet"},
+                                      {"name": ""}])
+async def test_an_edit_made_while_the_planner_was_thinking_is_kept_and_reported(monkeypatch, proposal):
+    sid, rid = await _draft()
+    await _turn(rid, [_call("propose_settings", name="Acme", kind="network", scope=["acme.com"],
+                            targets=["https://app.acme.com"]), _say("Drafted.")], monkeypatch)
+    await _say_operator(rid, "Carry on.")
+
+    class EditedDuringTheCall(_FakeLlm):
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            if not self.seen:
+                async with session_scope() as s:
+                    await sessions_repo.update(s, sid, {"scope": ["acme.com", "staging.acme.com"]})
+            return await super().complete(messages, tools, tool_choice)
+
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = EditedDuringTheCall([_call("propose_settings", **proposal), _say("Done.")])
+    await r.turn()
+
+    session, run, _, _ = await _state(sid, rid)
+    assert session.scope == ["acme.com", "staging.acme.com"]
+    result = next(m["content"] for m in r.llm.seen[1][0][::-1] if m.get("role") == "tool")
+    assert "[Operator changed the settings] scope: acme.com, staging.acme.com (was acme.com)" in result
+    assert "staging.acme.com" in run.planner["named"]["hosts"]
+
+
+async def test_a_second_proposal_in_the_same_reply_cannot_undo_an_unseen_edit(monkeypatch):
+    sid, rid = await _draft()
+    await _turn(rid, [_call("propose_settings", name="Acme", kind="network", scope=["acme.com"],
+                            targets=["https://app.acme.com"]), _say("Drafted.")], monkeypatch)
+    await _say_operator(rid, "Carry on.")
+
+    class EditedDuringTheCall(_FakeLlm):
+        async def complete(self, messages, tools=None, tool_choice="auto"):
+            if not self.seen:
+                async with session_scope() as s:
+                    await sessions_repo.update(s, sid, {"scope": ["acme.com", "staging.acme.com"]})
+            return await super().complete(messages, tools, tool_choice)
+
+    twice = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": f"c-{n}", "name": "propose_settings", "arguments": json.dumps({"scope": ["acme.com", f"{n}.acme.com"]})}
+        for n in ("api", "dev")]}
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = EditedDuringTheCall([twice, _say("Done.")])
+    await r.turn()
+
+    session, _, _, _ = await _state(sid, rid)
+    assert session.scope == ["acme.com", "staging.acme.com"]
+    results = [m["content"] for m in r.llm.seen[1][0] if m.get("role") == "tool"][-2:]
+    assert all("[Operator changed the settings] scope: acme.com, staging.acme.com (was acme.com)" in x for x in results)
 
 
 async def test_a_started_session_is_left_alone(monkeypatch):
