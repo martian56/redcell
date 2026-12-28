@@ -9,6 +9,9 @@ import json
 import secrets
 from typing import Any, TypedDict
 
+from cryptography.fernet import InvalidToken
+from sqlalchemy.exc import SQLAlchemyError
+
 from .. import steer
 from ..bus import Bus, shell_channel
 from ..capabilities import host_capabilities
@@ -99,6 +102,7 @@ from .run.workspace import WorkspaceMixin
 from .source_folder import SourceFolderError, mountable_folder
 from .tools import ORCHESTRATOR_TOOLS
 from .vpn import VpnError, VpnSpec
+from .vpn_keeper import get_vpn_keeper
 
 MAX_ORCH_STEPS = 100
 
@@ -222,6 +226,7 @@ class LiveRunner(
         self._objective_met = False
         self._end_reason: str | None = None
         self._limit_hit = False
+        self._set_up = False
         self._target_ready = False
         self._target_cleaned = False
         self._learn_due = False
@@ -275,14 +280,15 @@ class LiveRunner(
 
     async def _run(self) -> str:
         outcome = "failed"
-        await self._load()
-        await self._announce_engagement()
-        if self._browser is not None:
-            self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
-        if self._kindspec.seeds_hosts:
-            await self._seed_targets()
-        adopted = await self._adopt_kept_vpn()
         try:
+            await self._load()
+            await self._announce_engagement()
+            if self._browser is not None:
+                self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
+            if self._kindspec.seeds_hosts:
+                await self._seed_targets()
+            adopted = await self._adopt_kept_vpn()
+            self._set_up = True
             if self._kindspec.mounts_source and (problem := source_problem(self.source)):
                 raise SourceError(problem)
             if self._source_refused is not None:
@@ -315,7 +321,8 @@ class LiveRunner(
             await self._close_objective()
             async with session_scope() as s:
                 run = await runs_repo.get(s, self.run_id)
-                completing = not self._stop_requested and run is not None and run.status != "stopped"
+                completing = not self._stop_requested and run is not None and (
+                    run.status not in ("stopped", "failed"))
             cut_short = completing and self._limit_hit
             outcome = "done" if completing and not cut_short else "idle"
             if completing:
@@ -347,15 +354,16 @@ class LiveRunner(
             note = await self._report_failure(exc)
             await self._cleanup_target()
             async with session_scope() as s:
-                await runs_repo.set_failed(s, self.run_id, note)
-                session = await sessions_repo.get(s, self.session_id)
+                run = await runs_repo.set_failed(s, self.run_id, note)
+                session_id = self.session_id or (run.session_id if run else "")
+                session = await sessions_repo.get(s, session_id)
                 label = session.name if session else "A run"
                 await notifications_repo.notify(
                     s,
                     kind="run_failed",
                     title="Run failed",
                     body=f"{label} run failed: {note[:160]}",
-                    link=f"sessions/{self.session_id}",
+                    link=f"sessions/{session_id}",
                 )
         finally:
             clear_run_mode(self.run_id)
@@ -383,7 +391,8 @@ class LiveRunner(
                     await self._browser.stop()
                 except Exception:
                     pass
-            if self.backend is not None and not handed_over:
+            kept = self.session_id in get_vpn_keeper().kept_session_ids()
+            if self.backend is not None and not handed_over and not kept:
                 await self.backend.close()
         return outcome
 
@@ -393,7 +402,9 @@ class LiveRunner(
         return [k for k in keys if isinstance(k, str) and k]
 
     async def _report_failure(self, exc: Exception) -> str:
-        """Log why the run failed and, for a model provider error, tell the operator in the chat."""
+        """Log why the run failed and, for a setup, VPN or model provider error, tell the operator in the chat."""
+        if not self._set_up:
+            return await self._report_setup_failure(exc)
         if isinstance(exc, VpnError):
             await self._event("vpn", "steer", f"VPN failed: {exc}")
             try:
@@ -425,6 +436,27 @@ class LiveRunner(
                                                 self.run_id, detail[:300])
         return info.summary()
 
+    async def _report_setup_failure(self, exc: Exception) -> str:
+        if isinstance(exc, InvalidToken):
+            reason = ("a stored key or password could not be decrypted. Check that REDCELL_SECRET_KEY has not "
+                      "changed, or save the provider key, server and VPN credentials again")
+        elif isinstance(exc, SQLAlchemyError):
+            reason = f"the database returned an error ({type(exc).__name__}). See the worker log for details"
+        else:
+            reason = redact(str(exc), self._llm_secrets()).strip().rstrip(".") or type(exc).__name__
+        log = get_logger("engine.runner")
+        log.error("run %s failed while it was loading: %s", self.run_id,
+                  redact(f"{type(exc).__name__}: {exc}", self._llm_secrets())[:600])
+        try:
+            await self._event("orchestrator", "steer", f"engine error: the run could not be loaded: {reason}")
+        except Exception:
+            log.warning("could not record the loading failure in the activity of run %s", self.run_id)
+        try:
+            await self._message_operator(f"The run could not start: {reason[:600]}. Once this is fixed, press Resume.")
+        except Exception:
+            log.warning("could not post the loading failure to chat for run %s", self.run_id)
+        return f"The run could not start: {reason}"
+
     def _stop_reason(self) -> str:
         if self._budget_exhausted:
             return f"the token budget ran out ({self.budget_tokens:,} tokens)"
@@ -447,7 +479,9 @@ class LiveRunner(
         mounts = None
         async with session_scope() as s:
             run = await runs_repo.get(s, self.run_id)
-            session = await sessions_repo.get(s, run.session_id)
+            session = await sessions_repo.get(s, run.session_id) if run is not None else None
+            if session is None:
+                raise RuntimeError("the session of this run no longer exists")
             cfg = await settings_repo.get(s)
             self.session_id = session.id
             if self._opens_run:

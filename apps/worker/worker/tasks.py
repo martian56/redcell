@@ -7,7 +7,8 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from redcell_core.bus import bus
+from redcell_core import liveness
+from redcell_core.bus import bus, chat_channel
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.simulator import Simulator
@@ -16,6 +17,7 @@ from redcell_core.repositories import runs as runs_repo
 
 _log = get_logger("worker.tasks")
 
+LOST_RUN = "The worker behind this run is gone. It crashed, or the run passed the 24 hour limit."
 RETEST_CONCURRENCY = 5
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
 _VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
@@ -40,15 +42,16 @@ class RetestResult:
 
 
 async def run_engagement(ctx, run_id: str) -> None:
-    async with session_scope() as s:
-        if not await runs_repo.claim(s, run_id):
-            _log.info("run %s is not waiting to start, skipping its job", run_id)
-            return
-    if settings.run_mode == "live":
-        from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
-        await LiveRunner(bus, run_id).run()
-    else:
-        await Simulator(bus).run_one(run_id)
+    async with liveness.beating(run_id):
+        async with session_scope() as s:
+            if not await runs_repo.claim(s, run_id):
+                _log.info("run %s is not waiting to start, skipping its job", run_id)
+                return
+        if settings.run_mode == "live":
+            from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
+            await LiveRunner(bus, run_id).run()
+        else:
+            await Simulator(bus).run_one(run_id)
     await compact_run(ctx, run_id)
 
 
@@ -71,6 +74,48 @@ async def resume_running(ctx) -> None:
         running = await runs_repo.list_by_status(s, "running")
     for r in running:
         await ctx["redis"].enqueue_job("run_engagement", r.id)
+
+
+async def fail_lost_runs(ctx) -> None:
+    async with session_scope() as s:
+        running = [r.id for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
+    for run_id in await liveness.lost(ctx["redis"], running):
+        await _fail_lost_run(ctx["redis"], run_id)
+
+
+async def watch_for_lost_runs(ctx) -> None:
+    while True:
+        await asyncio.sleep(liveness.CHECK_EVERY)
+        try:
+            if await liveness.my_turn_to_check(ctx["redis"]):
+                await fail_lost_runs(ctx)
+        except Exception:
+            _log.exception("could not check for runs without a worker")
+
+
+async def _fail_lost_run(redis, run_id: str) -> None:
+    from redcell_core.repositories import agents as agents_repo
+    from redcell_core.repositories import chat as chat_repo
+    from redcell_core.repositories import notifications as notifications_repo
+    from redcell_core.repositories import sessions as sessions_repo
+
+    async with session_scope() as s:
+        if not await runs_repo.change_status(s, run_id, "failed", allowed=("running",)):
+            return
+        if await liveness.alive(redis, run_id):
+            await s.rollback()
+            return
+        run = await runs_repo.set_failed(s, run_id, LOST_RUN)
+        await agents_repo.close_open(s, run_id, "failed")
+        msg = await chat_repo.create(s, run_id, "assistant", f"{LOST_RUN} Press Resume to continue it.")
+        session = await sessions_repo.get(s, run.session_id)
+        await notifications_repo.notify(
+            s, kind="run_failed", title="Run failed",
+            body=f"{session.name if session else 'A run'} run failed: {LOST_RUN}", link=f"sessions/{run.session_id}")
+        payload = {"id": msg.id, "runId": run_id, "role": "assistant", "text": msg.text, "options": None,
+                   "ts": msg.ts}
+    _log.error("run %s had no worker behind it and was marked as failed", run_id)
+    await bus.publish_json(chat_channel(run_id), payload)
 
 
 async def reindex_embeddings(ctx) -> None:
