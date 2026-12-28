@@ -954,7 +954,10 @@ class LiveRunner(
             if await self._waiting_messages():
                 return {"finish_deferred": True,
                         "note": "The operator wrote a message. It comes next. Handle it, then call finish again."}
-            self._drain_reports()
+            if self._executor_reports or getattr(self, "_lost_executors", None):
+                return {"finish_deferred": True,
+                        "note": "There is news from executors that you have not read. It comes next. Read it, then "
+                                "call finish again."}
             await self._event("orchestrator", "steer", "run finished: " + args.get("summary", ""))
             await self._post_closing_summary(str(args.get("summary") or ""))
             return {"ok": True}
