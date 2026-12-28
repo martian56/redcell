@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 interface Point {
   label: string;
@@ -6,10 +6,25 @@ interface Point {
 }
 
 export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: string }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
+  const [W, setW] = useState(640);
   const [hover, setHover] = useState<{ x: number; y: number; i: number } | null>(null);
 
-  const W = 640;
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const read = () => {
+      const width = wrap.clientWidth;
+      if (width > 0) setW(width);
+    };
+    read();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(read);
+    observer.observe(wrap);
+    return () => observer.disconnect();
+  }, []);
+
   const H = 200;
   const padL = 28;
   const padR = 10;
@@ -39,10 +54,11 @@ export function AreaChart({ data, unit = 'finding' }: { data: Point[]; unit?: st
   };
 
   return (
-    <div className="chartwrap">
+    <div className="chartwrap" ref={wrapRef}>
       <svg
         ref={svgRef}
         className="chart"
+        style={{ height: H }}
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
         role="img"
