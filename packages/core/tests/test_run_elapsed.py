@@ -1,8 +1,10 @@
 import datetime as dt
+import importlib
 
 import pytest
-from redcell_core.db import session_scope
+from redcell_core.db import engine, session_scope
 from redcell_core.repositories import runs as runs_repo
+from sqlalchemy import text
 
 
 async def _run(status: str, **data) -> str:
@@ -83,3 +85,28 @@ async def test_every_way_a_run_ends_books_its_active_time_once(end):
     async with session_scope() as s:
         await end(s, rid)
     assert await _meters(rid) == first
+
+
+async def test_the_migration_starts_the_clock_of_runs_already_running():
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+
+    step = importlib.import_module("redcell_core.alembic.versions.a1c2e3g4i5k6_run_active_since")
+
+    def upgrade(connection):
+        with Operations.context(MigrationContext.configure(connection)):
+            step.upgrade()
+
+    async with engine.connect() as c:
+        await c.execute(text("CREATE SCHEMA migration_check"))
+        await c.execute(text("SET LOCAL search_path TO migration_check, public"))
+        await c.execute(text("CREATE TABLE runs (id varchar, status varchar, elapsed_sec integer)"))
+        await c.execute(text("INSERT INTO runs VALUES ('a', 'running', 40), ('b', 'paused', 50), ('c', 'done', 60)"))
+        before = dt.datetime.now(dt.UTC)
+        await c.run_sync(upgrade)
+        after = dt.datetime.now(dt.UTC)
+        rows = {r.id: r for r in (await c.execute(text("SELECT * FROM runs"))).all()}
+        assert before <= dt.datetime.fromisoformat(rows["a"].active_since) <= after
+        assert rows["b"].active_since is None and rows["c"].active_since is None
+        assert [rows[i].elapsed_sec for i in "abc"] == [40, 50, 60]
+        await c.rollback()

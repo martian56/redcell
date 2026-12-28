@@ -5,6 +5,7 @@ Revises: c4d5e6f7a8b9
 Create Date: 2026-12-28
 """
 
+import datetime as dt
 from typing import Sequence, Union
 
 import sqlalchemy as sa
@@ -18,6 +19,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     op.add_column("runs", sa.Column("active_since", sa.String(), nullable=True))
+    # Runs already going have no recorded start for this stretch: count them from the upgrade on.
+    runs = sa.table("runs", sa.column("status", sa.String), sa.column("active_since", sa.String))
+    op.execute(runs.update().where(runs.c.status == "running")
+               .values(active_since=dt.datetime.now(dt.UTC).isoformat()))
 
 
 def downgrade() -> None:
