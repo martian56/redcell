@@ -202,6 +202,7 @@ Backend config is one root `.env` (see `.env.example`), read by both the API and
 
 - `REDCELL_RUN_MODE`: `live` (default) or `sim`.
 - `REDCELL_DATABASE_URL`, `REDCELL_REDIS_URL`, `REDCELL_S3_*`: infrastructure.
+- `REDCELL_DATABASE_PASSWORD_FILE`: file with the database password, used when the URL has none or the default. The self-host stack generates it.
 - `REDCELL_REDIS_CONNECT_ATTEMPTS`: Redis connection attempts at startup in live mode (default 5).
 - `REDCELL_REDIS_CONNECT_DELAY`: seconds between two Redis connection attempts (default 1.0).
 - `REDCELL_SECRET_KEY`: Fernet key for encrypting stored credentials. Set a real one before you go to production.

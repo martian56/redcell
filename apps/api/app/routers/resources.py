@@ -22,6 +22,7 @@ from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
+from redcell_core.engine.source_folder import source_problem
 from redcell_core.events import emit
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
@@ -184,6 +185,8 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    if problem := source_problem(body.kind, body.source):
+        raise HTTPException(422, problem)
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
