@@ -245,7 +245,7 @@ export function SettingsPage() {
                       ))}
                     </div>
                   </div>
-                  <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
+                  <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                     Save
                   </button>
                 </div>
@@ -369,7 +369,7 @@ export function SettingsPage() {
                   />
                 </div>
                 <ContextLimits value={draft.execution} onChange={setExec} />
-                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save
                 </button>
                 <CapabilitiesList />
@@ -409,7 +409,7 @@ export function SettingsPage() {
                     onChange={(e) => setScope({ requestsPerSecond: Number(e.target.value) || 0 })}
                   />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save
                 </button>
               </div>
@@ -443,7 +443,7 @@ export function SettingsPage() {
                     onChange={(e) => setReport({ contact: e.target.value })}
                   />
                 </label>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save branding
                 </button>
               </div>
@@ -489,7 +489,7 @@ export function SettingsPage() {
                     label="Open panels when the agent starts using them"
                   />
                 </div>
-                <button type="button" className="btn pri" disabled={save.isPending} onClick={onSave}>
+                <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save notifications
                 </button>
               </div>

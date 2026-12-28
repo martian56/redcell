@@ -155,7 +155,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Content
           <textarea
-            className="field"
+            className="textarea"
             rows={4}
             value={content}
             onChange={(e) => setContent(e.target.value)}
@@ -180,7 +180,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Tags (comma-separated)
           <input
-            className="field"
+            className="input"
             value={tags}
             onChange={(e) => setTags(e.target.value)}
             placeholder="e.g. sqli, auth-bypass"
@@ -189,7 +189,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Confidence (0.0 to 1.0)
           <input
-            className="field"
+            className="input"
             type="number"
             step="0.1"
             min="0"

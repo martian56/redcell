@@ -1064,6 +1064,7 @@ export function ChatPanel() {
               <button
                 type="button"
                 aria-label="Add context"
+                aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className={cn(
                   'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',

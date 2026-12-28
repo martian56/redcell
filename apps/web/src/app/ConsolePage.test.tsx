@@ -1,6 +1,6 @@
 import { useLayoutEffect } from 'react';
 import { act, render, screen } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useUI } from '@/store/ui';
 import { usedPanels, useWorkspace } from '@/store/workspace';
@@ -33,14 +33,16 @@ vi.mock('./Workspace', () => ({
 import { ConsolePage } from './ConsolePage';
 
 let go: NavigateFunction;
+let search = '';
 function Nav() {
   go = useNavigate();
+  search = useLocation().search;
   return null;
 }
 
-function tree() {
+function tree(at = '/sessions/a') {
   return (
-    <MemoryRouter initialEntries={['/sessions/a']}>
+    <MemoryRouter initialEntries={[at]}>
       <Nav />
       <Routes>
         <Route path="/sessions/:id" element={<ConsolePage />} />
@@ -64,6 +66,87 @@ beforeEach(() => {
   useWorkspace.setState({ sessionId: null, saved: {}, carried: null, popped: {}, maximized: null });
   useUI.setState({ activeSessionId: null });
   put({ id: 'a', kind: 'network', status: 'active' }, { id: 'b', kind: 'code', status: 'active' });
+});
+
+function tileOf(panel: string): string {
+  const { tiles } = useWorkspace.getState();
+  return Object.keys(tiles).find((t) => tiles[t]!.panels.includes(panel as never))!;
+}
+
+function maximizedPanels(): string[] {
+  const { maximized, tiles } = useWorkspace.getState();
+  return maximized ? tiles[maximized]!.panels : [];
+}
+
+describe('the maximized panel in the address', () => {
+  it('is written when a panel is maximized and removed when the layout is restored', () => {
+    render(tree('/sessions/a?run=r1'));
+    act(() => useWorkspace.getState().toggleMaximize(tileOf('chat')));
+    expect(search).toBe('?run=r1&max=chat');
+    act(() => useWorkspace.getState().restore());
+    expect(search).toBe('?run=r1');
+  });
+
+  it('is maximized again after a refresh', () => {
+    const view = render(tree());
+    act(() => useWorkspace.getState().revealPanel('findings'));
+    act(() => useWorkspace.getState().toggleMaximize(tileOf('findings')));
+    const address = `/sessions/a${search}`;
+    view.unmount();
+    expect(useWorkspace.getState().maximized).toBeNull();
+    render(tree(address));
+    expect(maximizedPanels()).toEqual(['findings']);
+    expect(search).toBe('?max=findings');
+    act(() => useWorkspace.getState().restore());
+    expect(search).toBe('');
+  });
+
+  it('opens a panel from a shared address that this layout does not have', () => {
+    render(tree('/sessions/a?max=loot'));
+    expect(maximizedPanels()).toEqual(['loot']);
+    expect(shown()).toBe('chat loot');
+  });
+
+  it('names the tab in front of the maximized group', () => {
+    render(tree());
+    const id = tileOf('chat');
+    act(() => useWorkspace.getState().addTab(id, 'files'));
+    act(() => useWorkspace.getState().toggleMaximize(id));
+    expect(search).toBe('?max=files');
+    act(() => useWorkspace.getState().setActive(id, 'chat'));
+    expect(search).toBe('?max=chat');
+  });
+
+  it('drops a panel that does not exist or does not fit the session', () => {
+    const view = render(tree('/sessions/a?max=nothing'));
+    expect(useWorkspace.getState().maximized).toBeNull();
+    expect(search).toBe('');
+    view.unmount();
+    render(tree('/sessions/a?max=device'));
+    expect(shown()).toBe('chat');
+    expect(search).toBe('');
+  });
+
+  it('follows the address and does not carry over to another session', () => {
+    render(tree('/sessions/a?max=chat'));
+    act(() => go('/sessions/b'));
+    expect(useWorkspace.getState().maximized).toBeNull();
+    expect(search).toBe('');
+    act(() => go(-1));
+    expect(maximizedPanels()).toEqual(['chat']);
+    expect(search).toBe('?max=chat');
+  });
+
+  it('stays restored when a run starting brings up Activity', () => {
+    put({ id: 'a', kind: 'network', status: 'planning' });
+    const view = render(tree('/sessions/a?max=chat'));
+    expect(maximizedPanels()).toEqual(['chat']);
+    put({ id: 'a', kind: 'network', status: 'active' });
+    view.rerender(tree());
+    expect(shown()).toBe('chat feed');
+    expect(useWorkspace.getState().maximized).toBeNull();
+    expect(search).toBe('');
+  });
 });
 
 describe('ConsolePage layouts', () => {

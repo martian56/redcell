@@ -89,6 +89,7 @@ export function FilesPanel() {
                 type="button"
                 className="tiletb-btn"
                 data-tip="Delete file"
+                aria-label={`Delete ${f.filename}`}
                 onClick={() =>
                   confirm({
                     title: 'Delete file',
