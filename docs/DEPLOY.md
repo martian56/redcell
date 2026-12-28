@@ -17,7 +17,7 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 - **postgres** - application database (named volume `redcell_pg`).
 - **redis** - job queue and pub/sub for live updates.
 - **seaweedfs** - S3-compatible object storage (named volume `redcell_seaweed`).
-- **init-secrets** - generates the secret key, JWT secret, object storage keys, database password, and first admin password on first run.
+- **init-secrets** - generates the secret key, JWT secret, object storage keys, database and Redis passwords, and first admin password on first run.
 - **postgres-password** - sets the database role's password to the one in the `redcell_secrets` volume, then exits. It runs on every `docker compose up`, before anything connects to the database.
 - **migrate** - applies database migrations and seeds the provider catalog, then exits.
 - **api** - the FastAPI backend.
@@ -222,6 +222,14 @@ If you remove `POSTGRES_PASSWORD` from `.env` later, the last value stays in use
 docker compose exec api cat /run/redcell/postgres_password
 ```
 
+## Redis password
+
+`init-secrets` generates a Redis password too. Redis reads it from the `redcell_secrets` volume when it starts, and so do the API and the worker. An existing install gets one on the next `docker compose up -d`, with nothing to migrate. To run a Redis command by hand:
+
+```bash
+docker compose exec redis sh -c 'REDISCLI_AUTH="$(cat /run/redcell/redis_password)" redis-cli info clients'
+```
+
 ## Updating
 
 ```bash
@@ -241,7 +249,7 @@ Re-run `./deploy.sh` and pick a different option, or edit `SITE_ADDRESS`, `CADDY
 
 ## Backups
 
-State lives in named volumes: `redcell_pg` (database), `redcell_seaweed` (files), and `redcell_secrets` (keys, database password and first admin password). Back these up. If `redcell_secrets` is lost, a new database password is generated and applied on the next start, but credentials stored encrypted in the database can't be read without the old secret key.
+State lives in named volumes: `redcell_pg` (database), `redcell_seaweed` (files), and `redcell_secrets` (keys, database and Redis passwords, and first admin password). Back these up. If `redcell_secrets` is lost, new database and Redis passwords are generated and applied on the next start, but credentials stored encrypted in the database can't be read without the old secret key.
 
 Database dump:
 
@@ -279,7 +287,7 @@ curl -so /dev/null -w '%{http_code}\n' "$BASE_URL/api/v1/sessions"
 
 **CORS errors.** All traffic should go through Caddy on one origin. Reach REDCELL at its `SITE_ADDRESS`, not the API port directly.
 
-**The API, worker or migrate stops with "requires real values (not the dev defaults) for: REDCELL_DATABASE_URL".** The new images run with an older `docker-compose.yml`, or `redcell_secrets` can't be read. Run `git pull` and `docker compose up -d` in the checkout.
+**The API, worker or migrate stops with "requires real values (not the dev defaults) for: REDCELL_DATABASE_URL" or "REDCELL_REDIS_URL".** The new images run with an older `docker-compose.yml`, or `redcell_secrets` can't be read. Run `git pull` and `docker compose up -d` in the checkout.
 
 **`postgres-password` failed.** Read `docker compose logs postgres-password`. It connects over Postgres's local socket, which the Postgres image trusts by default. If you changed `pg_hba.conf`, allow `local` connections for the database user again.
 
@@ -287,7 +295,7 @@ curl -so /dev/null -w '%{http_code}\n' "$BASE_URL/api/v1/sessions"
 
 ## Security notes
 
-Secrets are generated per deployment and stored in the `redcell_secrets` volume, including the database password. There are no usable default credentials outside dev: the API and the worker refuse to start with one.
+Secrets are generated per deployment and stored in the `redcell_secrets` volume, including the database and Redis passwords. There are no usable default credentials outside dev: the API and the worker refuse to start with one.
 
 In proxy mode the origin serves plain HTTP on :80, so a client reaching the server IP directly would bypass the proxy's TLS. Restrict the origin to the proxy: firewall ports 80 and 443 to the proxy's source ranges (for Cloudflare, its published IP ranges, ideally with Authenticated Origin Pulls), or bind the server to a private network the proxy reaches.
 
