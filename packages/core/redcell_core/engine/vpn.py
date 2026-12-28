@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import re
-import shlex
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -14,6 +13,7 @@ from ..vpn import (
     OPENVPN,
     WIREGUARD,
     OpenVpnDnsConfig,
+    _ovpn_tokenize,
     apply_openvpn_dns_tokens,
     is_dns_domain,
     parse_openvpn_config_dns,
@@ -151,30 +151,7 @@ def parse_addr(output: str) -> str | None:
 
 
 def _split_push_options(payload: str) -> list[str]:
-    parts: list[str] = []
-    buf: list[str] = []
-    in_quotes = False
-    escaped = False
-    for ch in payload:
-        if escaped:
-            buf.append(ch)
-            escaped = False
-            continue
-        if ch == "\\" and in_quotes:
-            buf.append(ch)
-            escaped = True
-            continue
-        if ch == '"':
-            in_quotes = not in_quotes
-            buf.append(ch)
-            continue
-        if ch == "," and not in_quotes:
-            parts.append("".join(buf))
-            buf = []
-            continue
-        buf.append(ch)
-    if buf:
-        parts.append("".join(buf))
+    parts = payload.split(",")
     if parts and parts[0].strip() == "PUSH_REPLY":
         return parts[1:]
     return parts
@@ -193,9 +170,9 @@ def _parse_openvpn_pushed_dns_config(
         next_continuing = False
         for item in _split_push_options(match.group(1)):
             try:
-                tokens = shlex.split(item, comments=False, posix=True)
+                tokens = _ovpn_tokenize(item)
             except ValueError:
-                tokens = item.split()
+                continue
             if not tokens:
                 continue
             if tokens[0].lower() == "push-continuation":
@@ -214,8 +191,7 @@ def parse_openvpn_pushed_dns(
     *,
     pull_filters: list[tuple[str, str]] | None = None,
 ) -> list[str]:
-    resolved, _, _ = resolve_openvpn_dns(pushed=_parse_openvpn_pushed_dns_config(log, pull_filters=pull_filters))
-    return resolved
+    return resolve_openvpn_dns(pushed=_parse_openvpn_pushed_dns_config(log, pull_filters=pull_filters)).entries
 
 
 def wireguard_ipv4_only(config: str) -> str:
@@ -356,8 +332,10 @@ class VpnTunnel:
             await self._sh(f"rm -f {VPN_DIR}/client.ovpn {VPN_DIR}/auth {self._wg_conf()}")
         except BaseException as exc:
             rb_err: str | None = None
+            retried_rollback = False
             try:
                 if self._dns_needs_rollback:
+                    retried_rollback = True
                     rb_err = await self._rollback_dns()
             except Exception as rb_exc:
                 rb_err = redact(str(rb_exc), self.secrets) or type(rb_exc).__name__
@@ -366,9 +344,15 @@ class VpnTunnel:
                     await self.stop()
                 except Exception:
                     pass
-            if rb_err:
-                if isinstance(exc, VpnError):
-                    raise self._fail(f"{exc} (rollback restore also failed: {rb_err})") from exc
+            if isinstance(exc, VpnError):
+                marker = " (rollback restore also failed:"
+                if rb_err:
+                    base_msg = str(exc).split(marker, 1)[0]
+                    raise self._fail(f"{base_msg} (rollback restore also failed: {rb_err})") from exc
+                if retried_rollback and marker in str(exc):
+                    base_msg = str(exc).split(marker, 1)[0]
+                    raise self._fail(base_msg) from exc
+            elif rb_err:
                 self.error = redact(f"Could not roll back {RESOLV_CONF}: {rb_err}", self.secrets)
             raise
         self._dns_needs_rollback = False
@@ -429,24 +413,32 @@ class VpnTunnel:
                         push_out if "PUSH_REPLY" in push_out else log,
                         pull_filters=cfg_dns.pull_filters,
                     )
-                resolved_dns, skipped_scoped, skipped_transport = resolve_openvpn_dns(
+                resolved = resolve_openvpn_dns(
                     pushed=pushed_dns_cfg,
                     static=cfg_dns,
                 )
+                resolved_dns = resolved.entries
                 if not cfg_dns.has_dns and "dns" in self.spec.summary:
                     summary_static = [d for d in (self.spec.summary.get("dns") or []) if isinstance(d, str)]
                     resolved_dns = resolved_dns + summary_static
-                if skipped_scoped:
+                if resolved.skipped_scoped:
                     note = (
                         "Skipped domain-scoped OpenVPN DNS server entries: "
                         "/etc/resolv.conf cannot restrict a nameserver to specific domains."
                     )
                     if note not in self.notes:
                         self.notes.append(note)
-                if skipped_transport:
+                if resolved.skipped_transport:
                     note = (
                         "Skipped OpenVPN DNS server entries using a non-plain transport: "
                         "/etc/resolv.conf only supports plain DNS."
+                    )
+                    if note not in self.notes:
+                        self.notes.append(note)
+                if resolved.skipped_dnssec:
+                    note = (
+                        "Skipped OpenVPN DNS server entries requiring DNSSEC: "
+                        "/etc/resolv.conf cannot enforce DNSSEC validation."
                     )
                     if note not in self.notes:
                         self.notes.append(note)
@@ -630,11 +622,11 @@ class VpnTunnel:
                            f"ip link del {self.interface} 2>/dev/null; true")
 
     async def _rollback_dns(self) -> str | None:
-        self._dns_needs_rollback = False
         orig = f"{VPN_DIR}/resolv.conf.orig"
         rc, out = await self._sh(f"if [ -f {orig} ]; then cat {orig} > {RESOLV_CONF}; fi")
         if rc != 0:
             return last_useful_line(out, self.secrets) or f"exit {rc}"
+        self._dns_needs_rollback = False
         self.dns = []
         return None
 
@@ -650,6 +642,7 @@ class VpnTunnel:
         if rc != 0:
             detail = last_useful_line(out, self.secrets) or f"exit {rc}"
             raise self._fail(f"Could not restore {RESOLV_CONF} from the saved VPN backup: {detail}")
+        self._dns_needs_rollback = False
         self.dns = []
 
     async def reconnect(self) -> None:

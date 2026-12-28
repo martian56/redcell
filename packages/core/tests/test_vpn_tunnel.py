@@ -504,7 +504,7 @@ def test_parse_openvpn_pushed_dns_handles_continuations_retries_v26_and_rejects_
         "2026-12-19 10:00:01 PUSH: Received control message: "
         "'PUSH_REPLY,dhcp-option DNS 192.0.2.99'\n"
         "2026-12-19 10:00:02 PUSH: Received control message: "
-        "'PUSH_REPLY,echo \"hello, world\",dhcp-option DNS 10.10.10.1,"
+        "'PUSH_REPLY,echo 'a\"b',dhcp-option DNS 10.10.10.1,"
         "dns server 10 address 10.10.10.3,push-continuation 2'\n"
         "2026-12-19 10:00:02 PUSH: Received control message: "
         "'PUSH_REPLY,dns server 0 address 10.10.10.2:53,10.10.10.9:5353,"
@@ -518,6 +518,12 @@ def test_parse_openvpn_pushed_dns_handles_continuations_retries_v26_and_rejects_
         "corp.internal",
         "lab.internal",
     ]
+
+    unmatched_quote_log = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,echo 'a\"b',dhcp-option DNS 10.1.0.53'\n"
+    )
+    assert parse_openvpn_pushed_dns(unmatched_quote_log) == ["10.1.0.53"]
 
 
 async def test_openvpn_connect_fails_and_stops_daemon_when_resolv_conf_write_fails():
@@ -1003,11 +1009,12 @@ async def test_failed_reconnect_rolls_back_partial_and_post_apply_resolv_conf_wr
     stop_idx = next(i for i, s in enumerate(c_a.scripts) if i > rollback_idx and "pkill -x openvpn" in s)
     assert write_idx < rollback_idx < stop_idx
 
-    # Case B: rollback failure itself is reported, backup is retained, OpenVPN is stopped.
+    # Case B: persistent rollback failure is reported once, backup is retained, OpenVPN is stopped.
     c_b = _QueuedRestoreContainer(
         [0, 1],
         ovpn_log=OVPN_LOG_OK,
         push_log=push_line,
+        dns_restore_exit=1,
         dns_restore_out="disk offline",
     )
     t_b = _tunnel(c_b, _ovpn_spec())
@@ -1015,12 +1022,43 @@ async def test_failed_reconnect_rolls_back_partial_and_post_apply_resolv_conf_wr
     c_b.scripts.clear()
     c_b.dns_write_exit = 1
     c_b.dns_write_out = "truncated write"
-    with pytest.raises(VpnError, match="rollback restore also failed.*disk offline"):
+    with pytest.raises(VpnError) as exc_b:
         await t_b.reconnect()
+    msg_b = str(exc_b.value)
+    assert "rollback restore also failed" in msg_b and "disk offline" in msg_b
+    assert msg_b.count("rollback restore also failed") == 1
     assert t_b.status == "failed"
     assert t_b.dns == []
+    assert t_b._dns_needs_rollback is True
     assert not any("rm -rf /run/rcvpn" in s for s in c_b.scripts)
     assert any("pkill -x openvpn" in s for s in c_b.scripts[-1:])
+
+    # Case D: transient rollback failure succeeds when connect() retries restoration.
+    c_d = _QueuedRestoreContainer(
+        [0, 1, 0],
+        ovpn_log=OVPN_LOG_OK,
+        push_log=push_line,
+        dns_restore_out="temporary failure",
+    )
+    t_d = _tunnel(c_d, _ovpn_spec())
+    await t_d.connect()
+    c_d.scripts.clear()
+    c_d.dns_write_exit = 1
+    c_d.dns_write_out = "truncated write"
+    with pytest.raises(VpnError) as exc_d:
+        await t_d.reconnect()
+    assert "truncated write" in str(exc_d.value)
+    assert "rollback restore also failed" not in str(exc_d.value)
+    assert t_d.status == "failed"
+    assert t_d.dns == []
+    assert t_d._dns_needs_rollback is False
+    write_idx_d = next(i for i, s in enumerate(c_d.scripts) if "> /etc/resolv.conf" in s and "cat " not in s)
+    rb_attempts = [
+        i for i, s in enumerate(c_d.scripts)
+        if i > write_idx_d and "cat /run/rcvpn/resolv.conf.orig > /etc/resolv.conf" in s
+    ]
+    assert len(rb_attempts) == 2
+    assert any("pkill -x openvpn" in s for s in c_d.scripts[-1:])
 
     # Case C: post-apply failure in _read_facts rolls back resolv.conf and stops OpenVPN.
     c_c = _MissingAddrOnFactsContainer(ovpn_log=OVPN_LOG_OK, push_log=push_line)
@@ -1188,3 +1226,107 @@ async def test_openvpn_route_nopull_suppresses_pushed_dns_but_preserves_static_d
     t_commented = _tunnel(c_commented, _ovpn_spec(config=commented_cfg))
     await t_commented.connect()
     assert t_commented.dns == ["10.1.0.54", "10.1.0.53", "pushed.internal", "pushed2.internal"]
+
+
+class _InterruptedRollbackShellContainer(_ShellContainer):
+    def __init__(self, resolv_path, partial_text):
+        self._resolv_path = resolv_path
+        self._partial_text = partial_text
+        self.phase = "idle"
+        self.scripts: list[str] = []
+        self.rollback_attempts = 0
+        self._fake = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dhcp-option DNS 10.10.10.9'\n"
+        ))
+
+    async def write_secret(self, path, data):
+        await self._fake.write_secret(path, data)
+
+    async def run(self, script, on_output=None):
+        self.scripts.append(script)
+        if "PREFLIGHT_DONE" in script or "openvpn --config" in script or "echo @@PID" in script \
+                or "grep 'PUSH_REPLY'" in script or "pkill -x openvpn" in script:
+            return await self._fake.run(script, on_output=on_output)
+        if self.phase == "corrupt_write" and "printf" in script:
+            self.phase = "cancel_first_rollback"
+            self._resolv_path.write_text(self._partial_text)
+            return ExecResult(1, "no space left on device")
+        if "cat " in script and "resolv.conf.orig" in script:
+            self.rollback_attempts += 1
+            if self.phase == "cancel_first_rollback":
+                self.phase = "allow_retry_rollback"
+                raise asyncio.CancelledError()
+        return await super().run(script, on_output=on_output)
+
+
+async def test_interrupted_rollback_is_retried_by_connect_and_restores_resolv_conf(tmp_path, monkeypatch):
+    vpn_dir = tmp_path / "rcvpn"
+    resolv = tmp_path / "resolv.conf"
+    orig_text = "nameserver 127.0.0.11\noptions ndots:0\n"
+    resolv.write_text(orig_text)
+    vpn_dir.mkdir()
+    (vpn_dir / "resolv.conf.orig").write_text(orig_text)
+    monkeypatch.setattr(vpn_mod, "VPN_DIR", str(vpn_dir))
+    monkeypatch.setattr(vpn_mod, "RESOLV_CONF", str(resolv))
+
+    backend = _InterruptedRollbackShellContainer(resolv, "nameserver 10.0.")
+    backend.phase = "corrupt_write"
+    t = _tunnel(backend, _ovpn_spec())
+    with pytest.raises(asyncio.CancelledError):
+        await t.connect()
+    assert backend.rollback_attempts == 2
+    assert t._dns_needs_rollback is False
+    assert t.dns == []
+    assert resolv.read_text() == orig_text
+    assert (vpn_dir / "resolv.conf.orig").read_text() == orig_text
+    assert any("pkill -x openvpn" in s for s in backend.scripts[-1:])
+
+
+async def test_openvpn_static_trailing_comments_and_dnssec_yes_runtime():
+    legacy_cfg = (
+        "client\nremote edge.example 1337\n"
+        "dhcp-option DNS 10.1.0.53 # previous DNS 8.8.8.8\n"
+        "route-nopull # ignore pushed routes and DNS\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c_legacy = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dhcp-option DNS 8.8.4.4'\n"
+        ),
+    )
+    t_legacy = _tunnel(c_legacy, _ovpn_spec(config=legacy_cfg))
+    await t_legacy.connect()
+    assert t_legacy.dns == ["10.1.0.53"]
+
+    dnssec_push = (
+        "2026-12-19 10:00:02 PUSH: Received control message: "
+        "'PUSH_REPLY,dns server 0 address 10.1.0.53,dns server 0 dnssec yes,"
+        "dns server 1 address 10.1.0.54,dns server 1 dnssec optional,"
+        "dns server 2 address 10.1.0.55,dns server 2 dnssec yes,dns server 2 dnssec no'\n"
+    )
+    c_dnssec = FakeContainer(ovpn_log=OVPN_LOG_OK, push_log=dnssec_push)
+    t_dnssec = _tunnel(c_dnssec, _ovpn_spec())
+    await t_dnssec.connect()
+    assert t_dnssec.dns == ["10.1.0.54", "10.1.0.55"]
+    assert any("requiring DNSSEC" in n for n in t_dnssec.notes)
+
+    static_dnssec_cfg = (
+        "client\nremote edge.example 1337\n"
+        "dns server 0 address 10.10.10.5\n"
+        "dns server 0 dnssec yes\n"
+        "<ca>\nX\n</ca>\n"
+    )
+    c_replace = FakeContainer(
+        ovpn_log=OVPN_LOG_OK,
+        push_log=(
+            "2026-12-19 10:00:02 PUSH: Received control message: "
+            "'PUSH_REPLY,dns server 0 address 10.1.0.53'\n"
+        ),
+    )
+    t_replace = _tunnel(c_replace, _ovpn_spec(config=static_dnssec_cfg))
+    await t_replace.connect()
+    assert t_replace.dns == ["10.1.0.53"]
+    assert not any("requiring DNSSEC" in n for n in t_replace.notes)
