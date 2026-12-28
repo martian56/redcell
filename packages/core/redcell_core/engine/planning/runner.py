@@ -415,6 +415,9 @@ class PlanningRunner(LiveRunner):
                 return overwritten
             clean, errors = draft.validate(fields, current, self._catalog)
             errors = draft.placeholder_errors(fields) + errors
+            unreachable = await draft.endpoint_error(clean, current, self._catalog)
+            if unreachable:
+                errors.append(unreachable)
             if errors:
                 refused: dict[str, Any] = {"ok": False, "errors": errors,
                                            "note": "Nothing was applied. Fix these and call again."}
@@ -463,7 +466,9 @@ class PlanningRunner(LiveRunner):
             return {"ok": False, "problems": problems,
                     "note": "The run cannot start yet. Fix these with propose_settings or ask the operator."}
         summary = re.sub(r"\s+", " ", summary).strip()[:600]
-        card = {"type": "start", "summary": summary, "values": draft.camel_values(snap)}
+        provider, model = (snap["provider"], snap["model"]) if snap["model"] else catalog.default_model
+        shown = f"{summary} Model: {provider}/{model}.".strip()
+        card = {"type": "start", "summary": shown, "values": draft.camel_values(snap)}
         message_id = await self._post("", card)
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, {"confirm": {"messageId": message_id},
