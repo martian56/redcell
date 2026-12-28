@@ -43,7 +43,11 @@ def _run_brief(ctx: OrchestratorContext) -> str:
         text += (
             f"This run's instructions: {ctx.instruction}\n"
             "If this run's instructions conflict with the engagement brief, follow this run's "
-            "instructions.\n")
+            "instructions.\n"
+            "If this run's instructions narrow the work (\"only\", \"just\", or a list of paths, hosts or "
+            "features), delegate work inside that limit only and state the limit in every executor objective. "
+            "Do not widen it to a full assessment. If they ask for a comparison with an earlier run, compare "
+            "with the findings already on record and report the difference instead of starting over.\n")
     return text
 
 
