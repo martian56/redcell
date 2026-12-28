@@ -66,8 +66,11 @@ def frida_ps() -> str:
     return f"frida-ps -H 127.0.0.1:{FRIDA_PORT}"
 
 
+FRIDA_START_GRACE = 20
+
+
 def frida_run_script(package: str, script_path: str, timeout: int = 30) -> str:
-    return (f"frida -H 127.0.0.1:{FRIDA_PORT} -f {_q(package)} "
+    return (f"timeout {timeout + FRIDA_START_GRACE} frida -H 127.0.0.1:{FRIDA_PORT} -f {_q(package)} "
             f"-l {_q(script_path)} -q -t {timeout} --exit-on-error")
 
 
