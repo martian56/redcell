@@ -208,7 +208,7 @@ export function Seg<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className="seg flex-wrap" role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.value}
