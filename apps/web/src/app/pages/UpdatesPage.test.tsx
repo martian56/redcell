@@ -272,7 +272,9 @@ describe('UpdatesPage', () => {
     expect(within(mobile).getByText('Different version')).toBeInTheDocument();
     expect(within(mobile).getByText('1.1.0')).toBeInTheDocument();
     expect(within(mobile).getByText('1.2.0')).toBeInTheDocument();
-    expect(within(mobile).getByText('docker pull ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+    expect(
+      await within(mobile).findByText('docker pull ghcr.io/martian56/redcell-mobile:latest', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
   });
 
   it('checks for releases on demand', async () => {

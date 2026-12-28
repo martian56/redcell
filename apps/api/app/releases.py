@@ -20,7 +20,7 @@ _HEADERS = {
     "x-github-api-version": "2022-11-28",
     "user-agent": "redcell-updates",
 }
-_IMAGE_ROW = re.compile(r"^\|\s*([A-Za-z]+)\s*\|[^|]*\|\s*v?([0-9][0-9A-Za-z.\-+]*)\s*\|", re.M)
+_IMAGE_ROW = re.compile(r"^\|\s*([A-Za-z]+)\s*\|[^|]*\|\s*[vV]?([0-9][0-9A-Za-z.\-+]*)\s*\|", re.M)
 
 
 def norm(v: str | None) -> tuple[int, ...]:

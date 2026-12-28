@@ -124,7 +124,7 @@ async def image_status(kind: ExecutionImage, image: str, release_expects: str | 
     pinned = bool(digest) or bool(tag and tag != "latest")
     in_use: str | None = None
     detail = ""
-    if tag and _SEMVER.match(tag):
+    if tag and not digest and _SEMVER.match(tag):
         in_use = tag.lstrip("vV")
     else:
         data = await inspect_image(image)
@@ -142,7 +142,7 @@ async def image_status(kind: ExecutionImage, image: str, release_expects: str | 
     if in_use and expected:
         differs = norm(in_use) != norm(expected)
     if differs and pinned:
-        detail = (f"Settings pin the {kind.name} image to {tag or digest}. Change it under Settings, Execution "
+        detail = (f"Settings pin the {kind.name} image to {digest or tag}. Change it under Settings, Execution "
                   f"to {repo}:{expected} to use the version this release expects.")
     return {
         "image": image,

@@ -300,7 +300,7 @@ async def update_checks(s: AsyncSession = Depends(db)) -> UpdateChecks:
 async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
     image = str((cfg.execution or {}).get("docker_image") or "ghcr.io/martian56/redcell-kali:latest")
-    top = rel.latest(rel.cache)
+    top = rel.latest(await rel.refresh())
     return ImageInfo(**await kali_mod.image_status(kali_mod.KALI, image, top.kali_version if top else None))
 
 
@@ -308,7 +308,7 @@ async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
 async def mobile(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
     image = str((cfg.execution or {}).get("mobile_docker_image") or "ghcr.io/martian56/redcell-mobile:latest")
-    top = rel.latest(rel.cache)
+    top = rel.latest(await rel.refresh())
     return ImageInfo(**await kali_mod.image_status(kali_mod.MOBILE, image, top.mobile_version if top else None))
 
 

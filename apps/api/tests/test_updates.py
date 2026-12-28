@@ -100,6 +100,12 @@ def test_refresh_parses_sorts_and_skips_prereleases(monkeypatch):
     assert c.error is None and c.checked_at
 
 
+def test_image_versions_from_notes_accepts_a_v_prefix():
+    for shown in ("1.3.0", "v1.3.0", "V1.3.0"):
+        notes = f"| Kali | `ghcr.io/x/kali` | {shown} |\n| Mobile | `ghcr.io/x/mobile` | {shown} |\n"
+        assert rel.image_versions_from_notes(notes) == {"kali": "1.3.0", "mobile": "1.3.0"}
+
+
 def test_refresh_is_cached_and_check_now_sends_etag(monkeypatch):
     calls = _serve(monkeypatch, [FakeResponse(200, [_release("v0.20.0")], {"etag": '"abc"'}),
                                  FakeResponse(304)])
@@ -463,6 +469,10 @@ def test_kali_version_detection(monkeypatch):
     by_digest = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}@sha256:ab", None))
     assert by_digest["in_use"] == "1.2.0" and by_digest["pull_command"] is None and "sha256:ab" in by_digest["detail"]
 
+    tag_and_digest = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:1.3.0@sha256:ab", None))
+    assert tag_and_digest["in_use"] == "1.2.0" and tag_and_digest["differs"] is True
+    assert "pin the Kali image to sha256:ab" in tag_and_digest["detail"]
+
 
 def test_mobile_version_is_not_the_one_of_its_kali_base(monkeypatch):
     repo = "ghcr.io/martian56/redcell-mobile"
@@ -523,6 +533,16 @@ def _stub_github(monkeypatch, latest="v0.20.0"):
         return FakeResponse(200, [_release(latest, body=NOTES), _release("v0.19.2", body="* fix")])
 
     monkeypatch.setattr(rel, "_get", fake_get)
+
+
+@pytest.mark.parametrize(("image", "expected"), [("kali", "1.4.0"), ("mobile", "1.2.0")])
+def test_image_status_loads_the_releases_when_none_are_cached(monkeypatch, image, expected):
+    _stub_github(monkeypatch)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        rel.reset()
+        assert c.get(f"/api/v1/system/{image}").json()["latestReleaseExpects"] == expected
 
 
 def test_release_notification_once_per_version(monkeypatch):
