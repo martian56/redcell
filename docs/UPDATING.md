@@ -17,7 +17,7 @@ The Updates page shows the running version and, when available, the latest relea
 - Pre-update checks: runs in progress, free disk space, and whether the target release adds database migrations (from GitHub's compare API; it says so when this can't be known).
 - The update itself with live steps: refresh the install files, download the new images, apply database changes, restart. The updater writes its steps to `updates/<id>/steps` in the `redcell_data` volume, so the page picks the result up again after the API restarts. If the API cannot find a named data volume, the steps are written inside the updater container instead and the page shows no progress. In that case, check the update on the server itself.
 - Update history, stored in the `system_updates` table: when, from and to which version, who started it, the result and the error.
-- The Kali image in use next to the version this release expects (`docker/kali/VERSION`, shipped in the api image).
+- The Kali and mobile images in use next to the versions this release expects (`docker/kali/VERSION` and `docker/mobile/VERSION`, shipped in the api image). Only the images on this server are checked, not the ones on an attached device host.
 
 When the install can't update itself (no `REDCELL_COMPOSE_DIR`, no Docker, or a dev build), the page shows the shell commands below instead of the button.
 
@@ -49,6 +49,16 @@ The script that runs an update belongs to the version being replaced. On 0.22.1 
 ```bash
 git pull && docker compose up -d
 ```
+
+## Updating to a release that generates the database and Redis passwords
+
+Releases after 0.22.2 generate the database and Redis passwords. The first start with the new `docker-compose.yml` gives an existing database its new password and starts Redis with one, so there is nothing to set by hand and no data to migrate. A message sent to a run that is paused or busy during this update may have to be sent again.
+
+- **From 0.22.2 with the button:** the update refreshes the install files and does the rest. Between "Apply database changes" and "Restart REDCELL" the old containers can't reach the database, so expect errors in the console for that time. If "Apply database changes" fails, run `docker compose up -d` in the checkout after fixing the cause.
+- **From 0.22.1 or older with the button:** the old updater does not refresh `docker-compose.yml`, so "Apply database changes" fails with a message that names `REDCELL_DATABASE_URL` and `REDCELL_REDIS_URL`, and the running version stays up. Run `git pull && docker compose up -d` in the checkout to finish the update. The same applies when "Refresh the install files" is skipped: fix the cause first, then run the command.
+- **From the shell, or with `install.sh`:** the usual commands are enough. Do not skip `git pull`: with the old compose file the new images refuse to start.
+
+If `.env` sets its own `POSTGRES_PASSWORD`, it stays in use. See [Database password](DEPLOY.md#database-password).
 
 ## Why a one-shot container
 
@@ -101,6 +111,12 @@ Without `COMPOSE_FILE` in `.env`, the button uses the files the worker was last 
 
 Pin the image tags to a previous version (for example `:0.3.2`) in an override, or check out the matching commit and `docker compose up -d`.
 
+Versions up to 0.22.2 can't use a Redis password, so go back to one by checking out its commit, not by pinning tags. They also read the database password only from `.env`. Before going back to one of them, save the generated password there:
+
+```bash
+echo "POSTGRES_PASSWORD=$(docker compose exec -T api cat /run/redcell/postgres_password)" >> .env
+```
+
 ## Verifying an update
 
 After the restart, the Updates page shows the new version and reads Up to date.
@@ -143,7 +159,7 @@ curl -s https://your-domain/api/v1/system/version
 
 - `GET /api/v1/system/releases` and `POST /api/v1/system/releases/check` return the cached release list; the POST skips the cache.
 
-- `GET /api/v1/system/update/checks`, `/system/update/status`, `/system/update/history` and `/system/kali` back the Updates page.
+- `GET /api/v1/system/update/checks`, `/system/update/status`, `/system/update/history`, `/system/kali` and `/system/mobile` back the Updates page.
 
 Both require a valid session; update additionally requires the admin role.
 

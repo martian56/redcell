@@ -5,6 +5,7 @@ from redcell_core.models import Notification
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import provider_credentials as creds_repo
+from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
 from sqlalchemy import select
@@ -179,3 +180,25 @@ async def test_a_retest_notification_leaves_the_model_reply_out(model):
 
 def test_the_worker_runs_bulk_retests():
     assert tasks.retest_findings in WorkerSettings.functions
+
+
+async def test_every_retest_is_booked_on_the_run_that_found_it(model, monkeypatch):
+    answered = llm.LlmClient.complete
+
+    async def complete(self, *args, **kwargs):
+        return {**await answered(self, *args, **kwargs), "usage_tokens": 12, "input_tokens": 10,
+                "output_tokens": 2, "cost": 0.5}
+
+    monkeypatch.setattr(llm.LlmClient, "complete", complete)
+    model.update({"one": "FIXED", "two": "no verdict", "three": RuntimeError("model offline")})
+    sid, fids = await _session(*model)
+    async with session_scope() as s:
+        found, later = [(await runs_repo.create(s, {"session_id": sid, "name": "r", "status": "completed",
+                                                    "model": "kimi-k3", "started_at": at})).id
+                        for at in ("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")]
+        for fid in fids:
+            (await findings_repo.get(s, fid)).run_id = found
+    await tasks.retest_findings({}, sid, fids)
+    async with session_scope() as s:
+        runs = [await runs_repo.get(s, rid) for rid in (found, later)]
+        assert [(r.tokens, r.cost_usd) for r in runs] == [(24, 1.0), (0, 0.0)]

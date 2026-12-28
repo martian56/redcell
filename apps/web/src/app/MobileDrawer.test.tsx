@@ -1,7 +1,11 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { MobileDrawer } from './MobileDrawer';
+
+const mobileCss = readFileSync(path.resolve(import.meta.dirname, '../styles/mobile.css'), 'utf8');
 
 function renderDrawer(props: Partial<Parameters<typeof MobileDrawer>[0]> = {}) {
   const base = {
@@ -36,6 +40,20 @@ describe('MobileDrawer', () => {
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
   });
 
+  it('links to the notifications page and shows how many are unread', () => {
+    const { onClose } = renderDrawer({ unread: 3 });
+    const link = screen.getByRole('link', { name: '3 unread notifications' });
+    expect(link).toHaveAttribute('href', '/notifications');
+    expect(link).toHaveTextContent('3');
+    fireEvent.click(link);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('shows no count when everything is read', () => {
+    renderDrawer({ unread: 0 });
+    expect(screen.getByRole('link', { name: 'Notifications' })).toBeInTheDocument();
+  });
+
   it('shows the Update control only when an update is available', () => {
     const { onUpdate, onClose } = renderDrawer({
       version: { current: '0.3.8', latest: 'v0.4.0', updateAvailable: true },
@@ -55,5 +73,41 @@ describe('MobileDrawer', () => {
     const { onClose } = renderDrawer();
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('lets the navigation list scroll while keeping header, footer, and items from shrinking', () => {
+    const style = document.createElement('style');
+    style.textContent = mobileCss;
+    document.head.appendChild(style);
+    try {
+      renderDrawer();
+      const drawer = screen.getByRole('dialog', { name: 'Menu' });
+      const head = drawer.querySelector('.mdrawer-head') as HTMLElement;
+      const nav = screen.getByRole('navigation', { name: 'Secondary' });
+      const foot = drawer.querySelector('.mdrawer-foot') as HTMLElement;
+
+      const drawerStyle = getComputedStyle(drawer);
+      expect(drawerStyle.display).toBe('flex');
+      expect(drawerStyle.flexDirection).toBe('column');
+      expect(drawerStyle.height).toBe('100%');
+
+      const navStyle = getComputedStyle(nav);
+      expect(navStyle.flexGrow).toBe('1');
+      expect(navStyle.minHeight).toBe('0px');
+      expect(navStyle.overflowY).toBe('auto');
+
+      expect(getComputedStyle(head).flexShrink).toBe('0');
+      expect(getComputedStyle(foot).flexShrink).toBe('0');
+
+      const items = drawer.querySelectorAll<HTMLElement>('.mdrawer-item');
+      expect(items.length).toBeGreaterThanOrEqual(8);
+      for (const item of items) {
+        const itemStyle = getComputedStyle(item);
+        expect(itemStyle.flexShrink).toBe('0');
+        expect(itemStyle.minHeight).toBe('44px');
+      }
+    } finally {
+      style.remove();
+    }
   });
 });

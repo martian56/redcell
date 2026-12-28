@@ -88,7 +88,7 @@ import type {
   UpdateChecks,
   UpdateStatus,
   UpdateRecord,
-  KaliInfo,
+  ImageInfo,
 } from './types';
 
 export type Unsubscribe = () => void;
@@ -152,11 +152,6 @@ export interface CreateRunInput {
 export interface OpenShellInput {
   kind: Shell['kind'];
   label?: string;
-}
-
-export interface StartListenerInput {
-  kind: Listener['kind'];
-  bind: string;
 }
 
 export interface CreateServerInput {
@@ -250,7 +245,6 @@ export interface ApiClient {
   };
   listeners: {
     list(sessionId: string, params?: ListQuery): Promise<Listener[]>;
-    start(sessionId: string, input: StartListenerInput): Promise<Listener>;
   };
   proxy: {
     history(sessionId: string, params?: ListQuery): Promise<ProxyEntry[]>;
@@ -349,7 +343,8 @@ export interface ApiClient {
     updateChecks(): Promise<UpdateChecks>;
     updateStatus(): Promise<UpdateStatus>;
     updateHistory(): Promise<UpdateRecord[]>;
-    kali(): Promise<KaliInfo>;
+    kali(): Promise<ImageInfo>;
+    mobile(): Promise<ImageInfo>;
   };
   notifications: {
     list(params?: { limit?: number; unread?: boolean; kind?: string }): Promise<NotificationFeed>;

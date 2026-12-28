@@ -5,11 +5,14 @@ from __future__ import annotations
 from arq import create_pool
 from arq.connections import RedisSettings
 
-from .config import settings
+from .config import settings, url_password
 
 
 def redis_settings() -> RedisSettings:
-    return RedisSettings.from_dsn(settings.redis_url)
+    parsed = RedisSettings.from_dsn(settings.redis_url)
+    parsed.username = parsed.username or None
+    parsed.password = url_password(settings.redis_url) or None
+    return parsed
 
 
 async def enqueue(func: str, *args, job_id: str | None = None) -> None:

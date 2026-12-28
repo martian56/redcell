@@ -30,6 +30,7 @@ const PAGES: Item[] = [
   { id: 'p-vpn', group: 'Pages', label: 'VPN', to: '/vpn', icon: 'vpn', keywords: 'openvpn wireguard hackthebox tryhackme' },
   { id: 'p-knowledge', group: 'Pages', label: 'Knowledge', to: '/knowledge', icon: 'knowledge', keywords: 'memory engagement' },
   { id: 'p-playbooks', group: 'Pages', label: 'Playbooks', to: '/playbooks', icon: 'playbooks', keywords: 'skills techniques' },
+  { id: 'p-notifications', group: 'Pages', label: 'Notifications', to: '/notifications', icon: 'bell', keywords: 'alerts unread' },
   { id: 'p-settings', group: 'Pages', label: 'Settings', to: '/settings', icon: 'settings' },
   { id: 'p-updates', group: 'Pages', label: 'Updates', to: '/updates', icon: 'updates', keywords: 'version release upgrade changelog' },
 ];

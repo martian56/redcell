@@ -1,17 +1,33 @@
 import { useState } from 'react';
-import type { SessionSettingsValues } from '@redcell/api-client';
-import { useSession, useUpdateSession } from '@/features/hooks';
+import type { Session, SessionSettingsValues } from '@redcell/api-client';
+import { useRuns, useSession, useUpdateSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { Empty } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { SessionSettingsForm } from '../session/SessionSettingsForm';
 import { AssessmentFiles } from '../session/AssessmentFiles';
 import { changedPatch, same, toUpdate, useSettingsLookups, valuesOf } from '../session/fields';
 import { useStartRun } from '../session/useStartRun';
+import { VpnDetails, useSessionVpn } from '../session/VpnDetails';
+
+function VpnSection({ session }: { session: Session }) {
+  const { data: runs } = useRuns(session.id);
+  const live = !!runs?.some((r) => r.status === 'running' || r.status === 'paused');
+  const current = useSessionVpn(session, live);
+  const vpn = current.failed ? { ...current, status: 'failed' as const } : current;
+  return (
+    <section aria-label="VPN status" className="mb-4 rounded-[var(--radius)] border border-border bg-panel2 p-3">
+      <div className="label mb-2">VPN</div>
+      <VpnDetails sessionId={session.id} live={live} vpn={vpn} />
+    </section>
+  );
+}
 
 export function SessionSettingsPanel() {
+  const isMobile = useIsMobile();
   const sessionId = useUI((s) => s.activeSessionId);
   const query = useSession(sessionId);
   const { data: session } = query;
@@ -61,6 +77,7 @@ export function SessionSettingsPanel() {
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-4">
         <div className="mx-auto w-full max-w-xl">
+          {isMobile && session.vpnProfileId ? <VpnSection session={session} /> : null}
           {!planning ? (
             <p className="mb-4 text-[12px] text-faint">
               Changes apply to the next run. Name, client and interception mode apply right away.

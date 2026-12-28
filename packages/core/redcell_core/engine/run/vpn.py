@@ -73,9 +73,10 @@ class VpnMixin:
         spec = self._vpn_spec
         same = (spec is not None and not self._vpn_missing and kept.tunnel.spec.profile_id == spec.profile_id
                 and getattr(kept.backend, "name", None) == getattr(self.backend, "name", None)
-                and type(kept.backend) is type(self.backend))
+                and type(kept.backend) is type(self.backend)
+                and not getattr(kept.backend, "mounts", None) and not getattr(self.backend, "mounts", None))
         if not same:
-            await keeper.discard(kept, "the session's VPN or execution server changed")
+            await keeper.discard(kept, "the session's VPN or execution server changed, or the run mounts a source folder")
             return False
         try:
             ok, reason = await kept.tunnel.healthy()

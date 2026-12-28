@@ -4,15 +4,19 @@ PATCH route so both refuse the same things for the same reasons."""
 
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import re
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
+import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ... import model_ids
 from ...repositories import files as files_repo
+from ...repositories import provider_credentials as creds_repo
 from ...repositories import providers as providers_repo
 from ...repositories import proxies as proxies_repo
 from ...repositories import servers as servers_repo
@@ -21,7 +25,11 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
+from ..llm import KEYLESS_PROVIDERS, OLLAMA_URL, resolve_provider_credentials
+from ..run.support import source_problem as code_source_problem
+from ..source_folder import source_problem
 
+PROBE_SECONDS = 3.0
 KINDS = ("general", "network", "osint", "code", "mobile")
 NOISE = ("quiet", "balanced", "aggressive")
 INTERCEPTION = ("autonomous", "supervised", "rules")
@@ -46,11 +54,37 @@ class Catalog:
     models: list[tuple[str, str]] = field(default_factory=list)
     default_model: tuple[str, str] = ("", "")
     providers: set[str] = field(default_factory=set)
+    keyless: dict[str, str] = field(default_factory=dict)
+    not_set_up: frozenset[str] = frozenset()
+
+    def set_up_models(self) -> list[tuple[str, str]]:
+        """Models the planner may suggest: a provider without a key counts only once its endpoint is set."""
+        return [(p, m) for p, m in self.models if p not in self.not_set_up]
+
+
+def keyless_endpoint(provider: Any, stored_key: str, stored_base: str | None, base: LlmSettings) -> str | None:
+    """The endpoint a run would use for a provider that works without an API key, or None when it uses a key."""
+    api_key, api_base = resolve_provider_credentials(
+        provider.id, stored_key, stored_base, base, inherit_same_provider_base=True)
+    if provider.needs_key and api_key:
+        return None
+    return api_base or (OLLAMA_URL if provider.id == "ollama" else None)
 
 
 async def load_catalog(s: AsyncSession) -> Catalog:
     cfg = await settings_repo.get(s)
     base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
+    keyless: dict[str, str] = {}
+    not_set_up: set[str] = set()
+    for p in await providers_repo.list_all(s):
+        if p.needs_key and p.id not in KEYLESS_PROVIDERS:
+            continue
+        key, saved = await creds_repo.get_secret(s, p.id)
+        if not saved and p.id != base.provider:
+            not_set_up.add(p.id)
+        endpoint = keyless_endpoint(p, key, saved, base)
+        if endpoint:
+            keyless[p.id] = endpoint
     return Catalog(
         servers={r.id: {"name": r.name, "status": r.status, "vpn_ready": r.vpn_ready}
                  for r in await servers_repo.list_all(s)},
@@ -59,7 +93,40 @@ async def load_catalog(s: AsyncSession) -> Catalog:
         models=[(p, m) for p, _, m in await providers_repo.available(s)],
         default_model=(base.provider, base.model),
         providers=await providers_repo.ready_ids(s),
+        keyless=keyless,
+        not_set_up=frozenset(not_set_up),
     )
+
+
+def _origin(url: str) -> str:
+    """The endpoint without a login, path or query, which can hold secrets."""
+    try:
+        parts = urlsplit(url)
+        host = f"[{parts.hostname}]" if ":" in (parts.hostname or "") else parts.hostname
+        port = f":{parts.port}" if parts.port else ""
+    except ValueError:
+        host = None
+    return f"{parts.scheme}://{host}{port}" if host else "that is saved for it"
+
+
+def _effective_model(values: dict[str, Any], catalog: Catalog) -> tuple[str, str]:
+    return (values.get("provider") or "", values["model"]) if values.get("model") else catalog.default_model
+
+
+async def endpoint_error(clean: dict[str, Any], current: dict[str, Any], catalog: Catalog) -> str | None:
+    """Why a newly picked model that needs no API key cannot be used, or None when its endpoint answers."""
+    if "model" not in clean:
+        return None
+    provider, model = _effective_model(clean, catalog)
+    if provider not in catalog.keyless or provider == _effective_model(current, catalog)[0]:
+        return None
+    url = catalog.keyless[provider]
+    try:
+        async with asyncio.timeout(PROBE_SECONDS), httpx.AsyncClient() as client, client.stream("GET", url):
+            return None
+    except (httpx.HTTPError, httpx.InvalidURL, TimeoutError):
+        return (f"The model {provider}/{model} cannot be used: nothing answers at the {provider} endpoint "
+                f"{_origin(url)}. Leave provider and model out to keep the current model.")
 
 
 async def snapshot(s: AsyncSession, session) -> dict[str, Any]:
@@ -198,6 +265,9 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
         else:
             errors.append(f"Type must be one of {', '.join(KINDS)}, not {changes['kind']!r}.")
     kind = clean.get("kind", current.get("kind") or "general")
+    if ("source" in clean or "kind" in clean) and (
+            bad_source := source_problem(kind, clean.get("source", current.get("source")))):
+        errors.append(bad_source)
     for key in ("scope", "targets"):
         if key in changes:
             entries = _entries(changes[key], key, errors)
@@ -279,7 +349,7 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
             if bad := model_ids.problem(hit[1] if hit else model):
                 errors.append(bad)
             elif hit is None:
-                sample = ", ".join(f"{p}/{m}" for p, m in catalog.models[:8]) or "none"
+                sample = ", ".join(f"{p}/{m}" for p, m in catalog.set_up_models()[:8]) or "none"
                 errors.append(f"The model {provider + '/' if provider else ''}{model} is not available. Only "
                               f"models with an API key can be used, for example: {sample}. For a model that is not "
                               "listed, name its provider too.")
@@ -325,8 +395,10 @@ def start_problems(snap: dict[str, Any], catalog: Catalog, *, has_app_file: bool
             problems.append("Add at least one target.")
     elif kind == "osint" and not (snap.get("scope") or snap.get("targets")):
         problems.append("Add the subject of the investigation as a target.")
-    elif kind == "code" and not (snap.get("source") or "").strip():
-        problems.append("Add the repository URL or folder to review.")
+    elif kind == "code" and (problem := code_source_problem(snap.get("source"))):
+        problems.append(problem)
+    elif bad_source := source_problem(kind, snap.get("source")):
+        problems.append(bad_source)
     elif kind == "mobile" and not has_app_file:
         problems.append("Upload the app binary (APK, AAB or IPA) first.")
     server = snap.get("server_id") or ""

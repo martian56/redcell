@@ -8,7 +8,6 @@ export type {
   AttachServerInput,
   CreateRunInput,
   OpenShellInput,
-  StartListenerInput,
   CreateServerInput,
   CreateProxyInput,
 } from './client';

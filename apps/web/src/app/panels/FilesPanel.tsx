@@ -7,6 +7,7 @@ import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { Icon } from '@/components/ui/Icon';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -22,6 +23,7 @@ export function FilesPanel() {
   const { data, isLoading } = query;
   const upload = useUploadFile(sessionId ?? '');
   const remove = useDeleteFile(sessionId ?? '');
+  const [confirm, confirmDialog] = useConfirm();
   const fileRef = useRef<HTMLInputElement>(null);
 
   if (!sessionId) return <Empty>No active session.</Empty>;
@@ -40,6 +42,7 @@ export function FilesPanel() {
 
   return (
     <div className="flex h-full flex-col">
+      {confirmDialog}
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-2">
         <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Files</span>
         <input
@@ -90,7 +93,15 @@ export function FilesPanel() {
                 type="button"
                 className="tiletb-btn"
                 data-tip="Delete file"
-                onClick={() => remove.mutate(f.id)}
+                aria-label={`Delete ${f.filename}`}
+                onClick={() =>
+                  confirm({
+                    title: 'Delete file',
+                    body: `Delete "${f.filename}"? This cannot be undone.`,
+                    action: 'Delete',
+                    run: () => remove.mutate(f.id),
+                  })
+                }
               >
                 <Icon name="close" size={12} />
               </button>

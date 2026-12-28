@@ -8,6 +8,7 @@ import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives'
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 function formatBytes(n: number): string {
@@ -183,6 +184,7 @@ export function FindingsPanel() {
   const { data, isLoading } = query;
   const setStatus = useSetFindingStatus();
   const merge = useMergeFindings();
+  const [confirm, confirmDialog] = useConfirm();
   const retest = useRetestFinding();
   const retestAll = useRetestAllFindings();
   const busy = setStatus.isPending || merge.isPending || retest.isPending || retestAll.isPending;
@@ -214,16 +216,37 @@ export function FindingsPanel() {
     setStatus.mutate({ id, status });
   };
 
+  const askMerge = (kept: Finding, duplicates: Finding[]) =>
+    confirm({
+      title: 'Merge findings',
+      body: (
+        <>
+          <p className="m-0">{`Keep ${kept.id} "${kept.title}" at ${kept.location} and dismiss these as duplicates of it?`}</p>
+          <ul className="mb-0 mt-2 max-h-60 list-none overflow-auto p-0">
+            {duplicates.map((d) => (
+              <li key={d.id} className="border-t border-border py-1.5">
+                <span className="text-text">{`${d.id} "${d.title}"`}</span>
+                <span className="block font-mono text-[11px]">{d.location}</span>
+              </li>
+            ))}
+          </ul>
+        </>
+      ),
+      action: `Merge ${duplicates.length}`,
+      run: () => merge.mutate({ primaryId: kept.id, duplicateIds: duplicates.map((d) => d.id) }),
+    });
+
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+      {confirmDialog}
+      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5 phone:flex-wrap">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="Filter findings..."
-          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
+          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
         />
-        <div className="w-28 flex-none">
+        <div className="w-28 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
           <Select
             value={sev}
             onChange={setSev}
@@ -235,7 +258,7 @@ export function FindingsPanel() {
             ]}
           />
         </div>
-        <div className="w-28 flex-none">
+        <div className="w-28 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
           <Select
             value={statusFilter}
             onChange={setStatusFilter}
@@ -348,7 +371,7 @@ export function FindingsPanel() {
                         disabled={busy}
                         onClick={(e) => {
                           e.stopPropagation();
-                          merge.mutate({ primaryId: f.id, duplicateIds: dupIds });
+                          askMerge(f, data.filter((d) => dupIds.includes(d.id)));
                         }}
                         data-tip="Dismiss the likely duplicates of this finding"
                       >
