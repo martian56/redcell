@@ -319,6 +319,8 @@ class PlanningRunner(LiveRunner):
                     if result is None:
                         raise
                     _log.warning("%s failed in run %s", name, self.run_id, exc_info=True)
+                if name == "propose_settings" and self._unseen_edits and isinstance(result, dict):
+                    result = {**result, "operator_edit": "; ".join(self._unseen_edits)}
                 content = gate.result_text(result)
                 if name in gate.FOOTPRINT_TOOLS and not problem and not result.get("blocked"):
                     content = self._wrap_untrusted(content)
