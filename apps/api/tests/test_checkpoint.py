@@ -139,20 +139,28 @@ async def test_forget_is_undone_when_the_transaction_fails(saver):
     assert await _rows(saver, thread) == before
 
 
-async def test_a_run_deleted_while_it_works_leaves_no_checkpoints(saver, monkeypatch):
+async def test_a_run_whose_session_is_deleted_while_it_works_leaves_no_checkpoints(saver, monkeypatch):
+    runs = {}
     async with session_scope() as s:
-        session = await sessions_repo.create(s, {"name": "Live", "client": "C", "scope": ["t"], "targets": ["t"]})
-        run = await runs_repo.create(s, {"session_id": session.id, "name": "run", "status": "completed",
-                                         "model": "m", "provider": "p", "kind": "engagement"})
-    deleted = f"run-{uuid.uuid4().hex}"
+        for name in ("deleted", "kept"):
+            session = await sessions_repo.create(s, {"name": name, "client": "C", "scope": ["t"], "targets": ["t"]})
+            run = await runs_repo.create(s, {"session_id": session.id, "name": "run", "status": "running",
+                                             "model": "m", "provider": "p", "kind": "engagement"})
+            runs[name] = (session.id, run.id)
 
     async def work(self):
+        if self.run_id == runs["deleted"][1]:
+            async with session_scope() as s:
+                await sessions_repo.delete(s, runs["deleted"][0])
         await _run_thread(saver, self.run_id, 3)
         return "idle"
 
     monkeypatch.setattr(LiveRunner, "_run", work)
-    for run_id in (deleted, run.id):
+    for _, run_id in runs.values():
         await LiveRunner(Bus("redis://unused"), run_id).run()
+    async with session_scope() as s:
+        for _, run_id in runs.values():
+            await runs_repo.set_status(s, run_id, "completed")
 
-    assert set((await _rows(saver, deleted)).values()) == {0}
-    assert (await _rows(saver, run.id))["checkpoints"] >= 3
+    assert set((await _rows(saver, runs["deleted"][1])).values()) == {0}
+    assert (await _rows(saver, runs["kept"][1]))["checkpoints"] >= 3

@@ -267,7 +267,8 @@ class LiveRunner(
     async def _forget_if_deleted(self) -> None:
         try:
             async with session_scope() as s:
-                if await runs_repo.get(s, self.run_id) is None:
+                run = await runs_repo.get(s, self.run_id)
+                if run is None or await sessions_repo.get(s, run.session_id, for_update=True) is None:
                     await checkpoint.forget(s, [self.run_id])
         except Exception:
             get_logger("engine.runner").exception("could not delete the checkpoints of run %s", self.run_id)
