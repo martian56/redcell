@@ -53,7 +53,7 @@ def test_connect_learns_first_host_key_and_reuses_it(tmp_path, monkeypatch):
     conn = asyncio.run(ssh_mod.connect("target.example", username="op", password="pw", port=2222))
     assert conn.host == "target.example"
     assert len(calls) == 2
-    assert calls[0]["known_hosts"] == str(known)
+    assert [c["known_hosts"] for c in calls] == [str(known), str(known)]
     assert "[target.example]:2222 ssh-ed25519 AAAATESTKEY" in known.read_text()
 
 

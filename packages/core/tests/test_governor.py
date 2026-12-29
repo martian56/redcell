@@ -3,11 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-import time
 
 import pytest
 from redcell_core.engine import governor as gov_mod
-from redcell_core.engine.governor import PROFILES, NoiseGovernor
+from redcell_core.engine.governor import PROFILES, HostBucket, NoiseGovernor
+
+
+def _patch_clock(monkeypatch, start: float = 100.0) -> list[float]:
+    clock = [start]
+    monkeypatch.setattr(gov_mod.time, "monotonic", lambda: clock[0])
+
+    def make_bucket(*args, **kwargs):
+        kwargs.setdefault("last_refill", clock[0])
+        return HostBucket(*args, **kwargs)
+
+    monkeypatch.setattr(gov_mod, "HostBucket", make_bucket)
+    return clock
 
 
 def test_unknown_profile_falls_back_to_balanced():
@@ -20,15 +31,13 @@ def test_unknown_profile_falls_back_to_balanced():
 
 
 def test_acquire_consumes_burst_then_waits_and_isolates_hosts(monkeypatch):
-    # HostBucket binds time.monotonic as default_factory at import time, so start at the real monotonic clock.
-    clock = [time.monotonic() + 10.0]
+    clock = _patch_clock(monkeypatch)
     sleeps: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
         clock[0] += seconds
 
-    monkeypatch.setattr(gov_mod.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     gov = NoiseGovernor("quiet")
@@ -40,13 +49,12 @@ def test_acquire_consumes_burst_then_waits_and_isolates_hosts(monkeypatch):
 
 
 def test_acquire_refills_tokens_over_time(monkeypatch):
-    clock = [time.monotonic() + 10.0]
+    clock = _patch_clock(monkeypatch)
     sleeps: list[float] = []
 
     async def fake_sleep(seconds: float) -> None:
         sleeps.append(seconds)
 
-    monkeypatch.setattr(gov_mod.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(asyncio, "sleep", fake_sleep)
 
     gov = NoiseGovernor("quiet")
@@ -57,8 +65,7 @@ def test_acquire_refills_tokens_over_time(monkeypatch):
 
 
 def test_backoff_scales_delay_and_clamps_to_max_delay(monkeypatch):
-    now = time.monotonic() + 10.0
-    monkeypatch.setattr(gov_mod.time, "monotonic", lambda: now)
+    _patch_clock(monkeypatch)
     gov = NoiseGovernor("quiet")
     gov.backoff("missing.example")
     assert gov.stats() == {}
