@@ -5,8 +5,12 @@ from typing import TypedDict
 import pytest
 import redcell_core.engine.checkpoint as cp
 from langgraph.graph import END, StateGraph
+from redcell_core.bus import Bus
 from redcell_core.config import settings
 from redcell_core.db import session_scope
+from redcell_core.engine.runner import LiveRunner
+from redcell_core.repositories import runs as runs_repo
+from redcell_core.repositories import sessions as sessions_repo
 
 
 def test_checkpoint_uri_strips_async_driver():
@@ -133,3 +137,22 @@ async def test_forget_is_undone_when_the_transaction_fails(saver):
             raise RuntimeError("the session could not be deleted")
 
     assert await _rows(saver, thread) == before
+
+
+async def test_a_run_deleted_while_it_works_leaves_no_checkpoints(saver, monkeypatch):
+    async with session_scope() as s:
+        session = await sessions_repo.create(s, {"name": "Live", "client": "C", "scope": ["t"], "targets": ["t"]})
+        run = await runs_repo.create(s, {"session_id": session.id, "name": "run", "status": "completed",
+                                         "model": "m", "provider": "p", "kind": "engagement"})
+    deleted = f"run-{uuid.uuid4().hex}"
+
+    async def work(self):
+        await _run_thread(saver, self.run_id, 3)
+        return "idle"
+
+    monkeypatch.setattr(LiveRunner, "_run", work)
+    for run_id in (deleted, run.id):
+        await LiveRunner(Bus("redis://unused"), run_id).run()
+
+    assert set((await _rows(saver, deleted)).values()) == {0}
+    assert (await _rows(saver, run.id))["checkpoints"] >= 3

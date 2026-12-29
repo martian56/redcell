@@ -260,8 +260,17 @@ class LiveRunner(
             raise
         finally:
             await self._close_agents(outcome)
+            await self._forget_if_deleted()
         if self._learn_due:
             await self._learn_from_run()
+
+    async def _forget_if_deleted(self) -> None:
+        try:
+            async with session_scope() as s:
+                if await runs_repo.get(s, self.run_id) is None:
+                    await checkpoint.forget(s, [self.run_id])
+        except Exception:
+            get_logger("engine.runner").exception("could not delete the checkpoints of run %s", self.run_id)
 
     async def _cancelled_agent_status(self) -> str | None:
         try:
