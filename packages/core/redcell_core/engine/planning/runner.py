@@ -182,7 +182,7 @@ class PlanningRunner(LiveRunner):
             await self._load()
         except InvalidToken as exc:
             _log.warning("planning turn could not read stored credentials for run %s", self.run_id)
-            await self._post(_unreadable_key_message(exc), {"type": "retry"})
+            await _post_planning_error(self.bus, self.run_id, _unreadable_key_message(exc))
             return
         self.backend = None
         self._browser = None

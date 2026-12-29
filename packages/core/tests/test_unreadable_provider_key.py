@@ -451,3 +451,26 @@ def test_unreadable_server_proxy_or_vpn_secret_names_the_page_to_fix_it_on():
     text = planning_runner_mod._unreadable_key_message(InvalidToken())
     assert "on the Servers, Proxies or VPN page" in text
     assert "in Settings" not in text
+
+
+@pytest.mark.asyncio
+async def test_unreadable_key_posts_nothing_once_the_run_has_started(monkeypatch):
+    run = SimpleNamespace(id="run-plan-4", kind=planning_runner_mod.runs_repo.PLANNING, status="running")
+    create = AsyncMock(return_value=SimpleNamespace(id="msg-4", ts="2026-01-01T00:00:04Z"))
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    monkeypatch.setattr(planning_runner_mod, "session_scope", fake_scope)
+    monkeypatch.setattr(planning_runner_mod.runs_repo, "get", AsyncMock(return_value=run))
+    monkeypatch.setattr(planning_runner_mod.chat_repo, "create", create)
+
+    bus = _Bus()
+    r = planning_runner_mod.PlanningRunner(bus, "run-plan-4")
+    monkeypatch.setattr(r, "_sync_model", AsyncMock(return_value=True))
+    monkeypatch.setattr(r, "_load", AsyncMock(side_effect=creds_repo.UnreadableCredentialError("openai")))
+    await r.turn()
+
+    create.assert_not_awaited()
+    assert bus.published == []
