@@ -499,6 +499,17 @@ function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<W
   return { ...patch, ...remember(s, s.sessionId, { ...s, ...patch }, false) };
 }
 
+function sameSaved(a: SavedArrangement | undefined, b: SavedArrangement | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.at === b.at &&
+    a.kind === b.kind &&
+    JSON.stringify(a.layout) === JSON.stringify(b.layout) &&
+    JSON.stringify(a.tiles) === JSON.stringify(b.tiles)
+  );
+}
+
 type Write = (change: (s: WorkspaceState) => Partial<WorkspaceState>) => void;
 
 function savedPerSession(actions: (set: Write, write: Write) => WorkspaceState): (write: Write) => WorkspaceState {
@@ -506,7 +517,13 @@ function savedPerSession(actions: (set: Write, write: Write) => WorkspaceState):
     const writeOnStored: Write = (change) =>
       write((s) => {
         const stored = storedNow();
-        return { ...stored, ...change({ ...s, ...stored }) };
+        const ownStored = stored && s.sessionId != null ? savedFor(stored.saved, s.sessionId) : undefined;
+        const ownKnown = s.sessionId != null ? savedFor(s.saved, s.sessionId) : undefined;
+        const newer = ownStored && !sameSaved(ownKnown, ownStored) ? ownStored : null;
+        const adopted = newer
+          ? { ...arrangementOf(newer), maximized: keepMaximized(s.maximized, newer.layout) }
+          : null;
+        return { ...stored, ...adopted, ...change({ ...s, ...stored, ...adopted }) };
       });
     return actions((change) => writeOnStored((s) => withSaved(s, change(s))), writeOnStored);
   };

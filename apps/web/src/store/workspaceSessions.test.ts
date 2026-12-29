@@ -277,6 +277,17 @@ describe('session layouts across windows and tabs', () => {
       localStorage.setItem(KEY, JSON.stringify({ state, version: 1 }));
     }
 
+    it('keeps what another tab saved for the same session', () => {
+      visit('a');
+      ws().revealPanel('findings');
+      savedUnheard((state) => {
+        state.saved.a = { ...oldLayout, at: state.saved.a.at };
+      });
+      ws().revealPanel('settings');
+      expect(panels()).toEqual(['chat', 'plan', 'feed', 'loot', 'settings']);
+      expect(stored().saved.a).toMatchObject(live());
+    });
+
     it('keeps what another tab saved for its own session', () => {
       visit('a');
       visit('b');

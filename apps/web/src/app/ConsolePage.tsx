@@ -53,16 +53,15 @@ export function ConsolePage() {
   }, [id]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || isFetching || isRefetchError) return;
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
-    const upToDate = !isFetching && !isRefetchError;
     if (session.status === 'planning') {
-      if (upToDate) applyKind(PLANNING_KIND);
+      applyKind(PLANNING_KIND);
     } else if (useWorkspace.getState().kind === PLANNING_KIND) {
       adoptKind(session.kind);
       if (before === 'planning') revealPanel('feed');
-    } else if (upToDate) {
+    } else {
       applyKind(session.kind);
     }
   }, [session, isFetching, isRefetchError, applyKind, adoptKind, revealPanel]);

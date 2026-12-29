@@ -264,4 +264,38 @@ describe('ConsolePage layouts', () => {
     expect(useWorkspace.getState().kind).toBe('osint');
     expect(shown()).toContain('intel');
   });
+
+  it('waits for a refresh before adopting a kind on the chat-only layout', () => {
+    h.fetching = true;
+    const view = render(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    expect(shown()).toBe('chat');
+    put({ id: 'a', kind: 'osint', status: 'active' });
+    h.fetching = false;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('osint');
+    expect(shown()).toBe('chat');
+  });
+
+  it('does not adopt a cached kind when refreshing fails', () => {
+    h.failed = true;
+    render(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    expect(shown()).toBe('chat');
+  });
+
+  it('adds Activity when planning turns into a run after a refresh', () => {
+    put({ id: 'a', kind: 'network', status: 'planning' });
+    const view = render(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    put({ id: 'a', kind: 'network', status: 'active' });
+    h.fetching = true;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    expect(shown()).toBe('chat');
+    h.fetching = false;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('network');
+    expect(shown()).toBe('chat feed');
+  });
 });
