@@ -99,9 +99,13 @@ class VpnMixin:
             await keeper.discard(kept, "the session's VPN or execution server changed, or the run mounts a source folder")
             return False
         try:
-            ok, reason = await kept.tunnel.healthy()
-            if not ok:
-                await kept.tunnel.reconnect()
+            async with keeper.session_lock(self.session_id):
+                ok, _ = await kept.tunnel.healthy()
+                if ok:
+                    kept.tunnel.status = "connected"
+                    kept.tunnel.error = None
+                else:
+                    await kept.tunnel.reconnect()
         except Exception as exc:
             await keeper.discard(kept, f"the kept tunnel could not be reused: {exc}")
             return False

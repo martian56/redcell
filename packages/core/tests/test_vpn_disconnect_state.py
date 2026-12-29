@@ -829,3 +829,53 @@ async def test_keeper_teardown_keeps_the_row_of_a_run_that_connected_meanwhile(m
                    connected_at="2026-01-01T00:01:00+00:00")
     await keeper._teardown(kept, "the operator disconnected it")
     assert db.rows["ses-kn"].vpn_state["status"] == "connected"
+
+
+@pytest.mark.parametrize("reconnect_works", [True, False])
+async def test_adoption_waits_for_an_operator_reconnect_of_the_kept_tunnel(monkeypatch, reconnect_works):
+    db = _FakeDb({"ses-ad": {"status": "connected", "kept": True, "profile_id": "vpn-1"}})
+    db.install(monkeypatch)
+    monkeypatch.setattr(run_vpn, "WATCH_INTERVAL", 60.0)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+
+    async def noop_event(kept_obj, typ, text):
+        pass
+
+    monkeypatch.setattr(keeper, "_event", noop_event)
+    reconnecting, finish = asyncio.Event(), asyncio.Event()
+    health_checks = 0
+
+    async def slow_reconnect():
+        reconnecting.set()
+        await finish.wait()
+        if not reconnect_works:
+            raise VpnError("handshake timed out")
+
+    async def healthy():
+        nonlocal health_checks
+        health_checks += 1
+        return reconnect_works, ""
+
+    tunnel = _Tunnel(reconnect_fn=slow_reconnect, healthy_fn=healthy)
+    backend = _Backend()
+    keeper._kept["ses-ad"] = KeptVpn(session_id="ses-ad", run_id="run-1", backend=backend, tunnel=tunnel)
+    runner = _Runner("ses-ad", "run-2", tunnel)
+    runner._vpn = None
+    try:
+        recover = asyncio.create_task(keeper.reconnect("ses-ad"))
+        await reconnecting.wait()
+        adopt = asyncio.create_task(runner._adopt_kept_vpn())
+        await asyncio.sleep(0.02)
+        assert health_checks == 0
+
+        finish.set()
+        await asyncio.wait_for(recover, timeout=1.0)
+        assert await asyncio.wait_for(adopt, timeout=1.0) is reconnect_works
+        assert health_checks == 1
+        assert runner._vpn_connected() is reconnect_works
+        assert backend.closed == (0 if reconnect_works else 1)
+        assert db.rows["ses-ad"].vpn_state["status"] == ("connected" if reconnect_works else "disconnected")
+    finally:
+        for task in runner._listener_tasks:
+            task.cancel()

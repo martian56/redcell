@@ -128,6 +128,9 @@ class VpnKeeper:
     def _lock(self, session_id: str) -> asyncio.Lock:
         return self._locks.setdefault(session_id, asyncio.Lock())
 
+    def session_lock(self, session_id: str) -> asyncio.Lock:
+        return self._lock(session_id)
+
     def clear_pending_disconnect(self, session_id: str) -> None:
         self._pending_disconnects.pop(session_id, None)
 
