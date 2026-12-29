@@ -120,6 +120,22 @@ describe('placePanel', () => {
       ),
     ).toEqual({ action: 'tab', tileId: 'c' });
   });
+
+  it('protects the displayed panel when the stored active panel is popped out', () => {
+    const popped = { agents: { sessionId: 'ses-1' } };
+    expect(
+      placePanel(
+        {
+          a: { panels: ['chat', 'agents'], active: 'agents' },
+          b: { panels: ['feed'], active: 'feed' },
+          c: { panels: ['plan'], active: 'plan' },
+        },
+        'reports',
+        popped,
+        'ses-1',
+      ),
+    ).toEqual({ action: 'tab', tileId: 'c' });
+  });
 });
 
 describe('usePanelHints', () => {
