@@ -501,14 +501,14 @@ async def test_failed_idle_update_does_not_replace_the_outcome_of_the_turn(monke
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("ciphertext", "ready"), [("", True), (_foreign_ciphertext(), False)])
-async def test_ready_ids_needs_a_readable_key_for_endpoints_that_can_go_without_one(monkeypatch, ciphertext, ready):
+@pytest.mark.parametrize("unreadable", [False, True])
+async def test_ready_ids_needs_a_readable_key_for_endpoints_that_can_go_without_one(monkeypatch, unreadable):
     from redcell_core.repositories import providers as providers_repo
     from redcell_core.repositories import settings as settings_repo
 
     rows = {
         pid: ProviderCredential(
-            provider_id=pid, api_key_enc=ciphertext, api_base="http://vllm:8000/v1", created_at="2026-01-01T00:00:00Z",
+            provider_id=pid, api_key_enc=_foreign_ciphertext() if unreadable else "", api_base="http://vllm:8000/v1", created_at="2026-01-01T00:00:00Z",
         )
         for pid in ("custom", "ollama")
     }
@@ -517,4 +517,4 @@ async def test_ready_ids_needs_a_readable_key_for_endpoints_that_can_go_without_
     monkeypatch.setattr(settings_repo, "get", AsyncMock(return_value=SimpleNamespace(llm=llm)))
     monkeypatch.setattr(providers_repo, "list_all", AsyncMock(return_value=fake_providers))
 
-    assert await providers_repo.ready_ids(_FakeSession(rows)) == ({"custom", "ollama"} if ready else set())
+    assert await providers_repo.ready_ids(_FakeSession(rows)) == (set() if unreadable else {"custom", "ollama"})
