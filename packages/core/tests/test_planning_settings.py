@@ -273,14 +273,16 @@ def test_exclusions_validate_and_appear_in_planner_tool_and_context():
     assert "exclusions" in prompt.PROPOSE["function"]["parameters"]["properties"]
 
     clean, errors = validate({
-        "exclusions": "http://admin.example.com:8443\n[2001:db8::1]:8443\npayroll\nadmin.example.com:443",
+        "exclusions": "http://admin.example.com:8443\n[2001:db8::1]:8443\n10.0.0.5:8443\npayroll\nadmin.example.com:443",
     }, BASE, CAT)
     assert errors == []
     assert clean["exclusions"] == [
-        "http://admin.example.com:8443", "[2001:db8::1]:8443", "payroll", "admin.example.com:443",
+        "http://admin.example.com:8443", "[2001:db8::1]:8443", "10.0.0.5:8443", "payroll", "admin.example.com:443",
     ]
     _, bad_errors = validate({"exclusions": ["not a host!"]}, BASE, CAT)
     assert bad_errors and "exclusions" in bad_errors[0]
+    _, bracketed_v4_errors = validate({"exclusions": ["[10.0.0.5]:8443"]}, BASE, CAT)
+    assert bracketed_v4_errors and "exclusions" in bracketed_v4_errors[0]
     assert len(placeholder_errors({"exclusions": ["none"]})) == 1
 
     free, free_errors = validate({"kind": "general", "exclusions": ["payroll intranet"]}, BASE, CAT)

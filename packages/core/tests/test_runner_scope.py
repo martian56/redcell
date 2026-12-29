@@ -61,6 +61,11 @@ async def test_scope_block_enforces_exclusions_over_scope_and_ports():
     assert any("blocked excluded target" in e for e in events)
     assert await r._scope_block("https://app.example.com:8443") is None
 
+    mapped, _ = _quiet_runner(scope=["10.0.0.0/16"], exclusions=["::ffff:10.0.0.0/120"])
+    blocked_mapped = await mapped._scope_block("10.0.0.5")
+    assert blocked_mapped is not None and "excluded" in blocked_mapped["error"]
+    assert await mapped._scope_block("10.0.1.5") is None
+
 
 @pytest.mark.asyncio
 async def test_command_scope_block_enforces_exclusions_without_llm_or_kind_bypass():
@@ -82,6 +87,15 @@ async def test_command_scope_block_enforces_exclusions_without_llm_or_kind_bypas
     osint_runner, _ = _quiet_runner(scope=[], exclusions=["admin.example.com:8443"], kind="osint")
     blocked_osint = await osint_runner._command_scope_block("curl -s https://admin.example.com:443/")
     assert blocked_osint is not None and "excluded" in blocked_osint["error"]
+
+    tokens_runner, _ = _quiet_runner(scope=["*.example.com"], exclusions=["intranet", "excluded.zip"])
+    blocked_bare = await tokens_runner._command_scope_block("nmap -p 443 intranet")
+    assert blocked_bare is not None and "excluded" in blocked_bare["error"]
+    blocked_zip_nmap = await tokens_runner._command_scope_block("nmap excluded.zip")
+    assert blocked_zip_nmap is not None and "excluded" in blocked_zip_nmap["error"]
+    blocked_zip_curl = await tokens_runner._command_scope_block("curl excluded.zip")
+    assert blocked_zip_curl is not None and "excluded" in blocked_zip_curl["error"]
+    assert await tokens_runner._command_scope_block("nmap -p 443 app.example.com") is None
 
 
 @pytest.mark.asyncio

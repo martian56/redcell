@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -283,11 +284,61 @@ def hosts_in_command(command: str) -> list[str]:
     return out
 
 
+_MAPPED_FIRST = ipaddress.IPv6Address("::ffff:0.0.0.0")
+_MAPPED_LAST = ipaddress.IPv6Address("::ffff:255.255.255.255")
+
+
 def _canonical_ip(ip: Any) -> Any:
     if ip is None:
         return None
     mapped = getattr(ip, "ipv4_mapped", None)
     return mapped if mapped is not None else ip
+
+
+def _canonical_ranges(span: _Range) -> tuple[_Range, ...]:
+    if span.first.version == 4:
+        return (span,)
+    if span.first >= _MAPPED_FIRST and span.last <= _MAPPED_LAST:
+        return (_Range(span.first.ipv4_mapped, span.last.ipv4_mapped),)
+    if span.first <= _MAPPED_LAST and _MAPPED_FIRST <= span.last:
+        lo = max(span.first, _MAPPED_FIRST)
+        hi = min(span.last, _MAPPED_LAST)
+        return (span, _Range(lo.ipv4_mapped, hi.ipv4_mapped))
+    return (span,)
+
+
+def _interval_intersects_octets(first: Any, last: Any, octets: tuple[frozenset[int], ...]) -> bool:
+    lo, hi = first.packed, last.packed
+
+    def exists(idx: int, tight_lo: bool, tight_hi: bool) -> bool:
+        if idx == 4 or (not tight_lo and not tight_hi):
+            return True
+        low = lo[idx] if tight_lo else 0
+        high = hi[idx] if tight_hi else 255
+        if low > high:
+            return False
+        allowed = octets[idx]
+        if any(low < b < high for b in allowed):
+            return True
+        if low in allowed and exists(idx + 1, tight_lo, tight_hi and low == high):
+            return True
+        if high != low and high in allowed and exists(idx + 1, False, tight_hi):
+            return True
+        return False
+
+    return exists(0, True, True)
+
+
+def _ranges_intersect(a: _Range, b: _Range) -> bool:
+    if a.first.version != b.first.version:
+        return False
+    if a.octets is not None and b.octets is not None:
+        return all(bool(x & y) for x, y in zip(a.octets, b.octets, strict=True))
+    if a.octets is not None:
+        return _interval_intersects_octets(b.first, b.last, a.octets)
+    if b.octets is not None:
+        return _interval_intersects_octets(a.first, a.last, b.octets)
+    return a.first <= b.last and b.first <= a.last
 
 
 def _range_within(span: _Range, entry: str) -> bool:
@@ -301,22 +352,81 @@ def _range_within(span: _Range, entry: str) -> bool:
 
 
 def _range_overlaps(span: _Range, entry: str) -> bool:
+    span_parts = _canonical_ranges(span)
     blocked = _entry_range(entry)
     if blocked is not None:
-        if span.first.version != blocked.first.version:
-            return False
-        if span.octets is not None or blocked.octets is not None:
-            box_a, box_b = _octet_box(span), _octet_box(blocked)
-            return box_a is not None and box_b is not None and all(
-                bool(a & b) for a, b in zip(box_a, box_b, strict=True))
-        return span.first <= blocked.last and blocked.first <= span.last
+        blocked_parts = _canonical_ranges(blocked)
+        return any(_ranges_intersect(a, b) for a in span_parts for b in blocked_parts)
     eh = target_host(entry)
     eip = _canonical_ip(_as_ip(eh)) if eh else None
-    if eip is None or eip.version != span.first.version:
+    if eip is None:
         return False
-    if span.octets is not None:
-        return all(byte in allowed for byte, allowed in zip(eip.packed, span.octets, strict=True))
-    return span.first <= eip <= span.last
+    point = _Range(eip, eip)
+    return any(_ranges_intersect(a, point) for a in span_parts)
+
+
+def _command_token_candidates(command: str) -> list[str]:
+    try:
+        tokens = shlex.split(command or "", posix=True)
+    except ValueError:
+        tokens = (command or "").split()
+    out: list[str] = []
+    for tok in tokens:
+        pieces = tok.split() if any(c.isspace() for c in tok) else [tok]
+        for raw in pieces:
+            for seg in re.split(r"[;|&()]+", raw):
+                cand = seg.strip(" \"'`<>{}")
+                if not cand:
+                    continue
+                eq = cand.find("=")
+                scheme = cand.find("://")
+                if eq != -1 and (scheme == -1 or eq < scheme):
+                    cand = cand[eq + 1:].strip(" \"'`<>{}")
+                if not cand or cand.startswith(("-", "/", "./", "../", "~/")):
+                    continue
+                cand = cand.rstrip(",;")
+                if cand.endswith(":") and cand.count(":") == 1:
+                    cand = cand[:-1]
+                if not cand:
+                    continue
+                out.append(cand)
+                if "://" not in cand:
+                    if "@" in cand:
+                        after_at = cand.rsplit("@", 1)[1]
+                        if after_at:
+                            out.append(after_at)
+                    elif "," in cand and _entry_range(cand) is None:
+                        for item in cand.split(","):
+                            item = item.strip()
+                            if item:
+                                out.append(item)
+                    elif cand.count(":") >= 2 and _as_ip(cand) is None and not cand.startswith("["):
+                        head = cand.split(":", 1)[0]
+                        if head:
+                            out.append(head)
+    return out
+
+
+def excluded_in_command(command: str, exclusions: list[str] | None) -> list[str]:
+    """Excluded hosts or ranges referenced anywhere in a shell command, including bare
+    single-label hostnames and archive-like TLDs that hosts_in_command filters out."""
+    entries = [s.strip() for s in (exclusions or []) if s and s.strip()]
+    if not entries:
+        return []
+    seen: set[str] = set()
+    found: list[str] = []
+    for host in hosts_in_command(command):
+        if is_excluded(host, entries) and host not in seen:
+            seen.add(host)
+            found.append(host)
+    for cand in _command_token_candidates(command):
+        if not is_excluded(cand, entries):
+            continue
+        label = cand if _entry_range(cand) is not None else (target_host(cand) or cand)
+        if label not in seen:
+            seen.add(label)
+            found.append(label)
+    return found
 
 
 def is_excluded(target: str, exclusions: list[str] | None) -> bool:

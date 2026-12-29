@@ -215,7 +215,7 @@ def _looks_like_target(item: str) -> bool:
         inner, sep, rest = item[1:].partition("]")
         if sep and (not rest or re.fullmatch(r":\d{1,5}", rest)):
             try:
-                ipaddress.ip_address(inner)
+                ipaddress.IPv6Address(inner)
                 return True
             except ValueError:
                 return False

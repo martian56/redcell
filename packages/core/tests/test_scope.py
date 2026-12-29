@@ -1,5 +1,5 @@
 import pytest
-from redcell_core.engine.scope import in_scope, is_destructive, is_excluded, target_host
+from redcell_core.engine.scope import excluded_in_command, in_scope, is_destructive, is_excluded, target_host
 
 
 def test_target_host_forms():
@@ -247,3 +247,24 @@ def test_exclusions_block_overlapping_ranges_and_encoded_ips():
     assert in_scope("10.0.1.5", ["10.0.0.0/16"], ["10.0.0.0/24"])
     assert not in_scope("http://167772165:9000/", ["10.0.0.0/16"], ["10.0.0.5:443"])
     assert not in_scope("::ffff:10.0.0.5", ["10.0.0.0/16"], ["10.0.0.5"])
+    assert is_excluded("10.0.0.5", ["::ffff:10.0.0.0/120"])
+    assert not is_excluded("10.0.1.5", ["::ffff:10.0.0.0/120"])
+    assert is_excluded("::ffff:10.0.0.0/120", ["10.0.0.5"])
+    assert not is_excluded("10.0.1.250-10.0.2.5", ["10.0.1.1-10"])
+    assert not is_excluded("10.0.1.1-10", ["10.0.1.250-10.0.2.5"])
+    assert is_excluded("10.0.1.250-10.0.2.5", ["10.0.2.1-10"])
+    assert is_excluded("10.0.1.250-10.0.2.5", ["10.0.1.250"])
+    assert is_excluded("10.0.1.250-10.0.2.5", ["10.0.2.5"])
+    assert not is_excluded("10.0.1.250-10.0.2.5", ["10.0.2.6"])
+
+
+def test_excluded_in_command_catches_bare_hosts_and_archive_tlds():
+    assert excluded_in_command("nmap -p 443 intranet", ["intranet"]) == ["intranet"]
+    assert excluded_in_command("nmap excluded.zip", ["excluded.zip"]) == ["excluded.zip"]
+    assert excluded_in_command("curl excluded.zip", ["excluded.zip"]) == ["excluded.zip"]
+    assert excluded_in_command("ssh root@intranet", ["intranet"]) == ["intranet"]
+    assert excluded_in_command("curl --url=http://intranet:8080/x", ["intranet"]) == ["intranet"]
+    assert excluded_in_command("curl -H 'Host: intranet' http://10.0.0.5/", ["intranet"]) == ["intranet"]
+    assert excluded_in_command("nmap -p 443 [2001:db8::1]:8443", ["[2001:db8::1]:443"]) == ["2001:db8::1"]
+    assert excluded_in_command("cat /tmp/intranet", ["intranet"]) == []
+    assert excluded_in_command("curl https://app.example.com/files/backup.zip", ["excluded.zip"]) == []

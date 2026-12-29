@@ -329,11 +329,23 @@ class PlanningRunner(LiveRunner):
                                             "content": content}]
         return transcript
 
+    async def _refresh_exclusions(self) -> None:
+        if not self.session_id:
+            return
+        async with session_scope() as s:
+            session = await sessions_repo.get(s, self.session_id)
+        if session is None:
+            return
+        latest = list(getattr(session, "exclusions", None) or [])
+        if latest:
+            self._named.exclude_values(latest)
+
     async def dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "propose_settings":
             return await self._propose(_llm_args_to_fields(args))
         if name == "request_start":
             return await self._request_start(str(args.get("summary") or ""))
+        await self._refresh_exclusions()
         verdict = gate.check(name, args if isinstance(args, dict) else {}, self._named, self._budget)
         if isinstance(verdict, dict):
             await self._event("planner", "steer", f"blocked while planning: {name}: {verdict['error'][:160]}")

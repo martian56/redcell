@@ -91,9 +91,8 @@ class GatingMixin:
         an LLM judge decides whether the command targets them offensively or just
         uses them as third-party recon tools."""
         exclusions = getattr(self, "exclusions", None) or []
-        command_hosts = scope.hosts_in_command(command)
         if exclusions:
-            excluded = [h for h in command_hosts if scope.is_excluded(h, exclusions)]
+            excluded = scope.excluded_in_command(command, exclusions)
             if excluded:
                 await self._event("orchestrator", "steer",
                                   f"blocked excluded command target: {', '.join(excluded)}")
@@ -103,7 +102,7 @@ class GatingMixin:
             return None
         suspects = []
         callbacks = self._callback_hosts()
-        for host in command_hosts:
+        for host in scope.hosts_in_command(command):
             hl = host.lower()
             if hl == "localhost" or hl.startswith("127.") or hl == "::1":
                 continue

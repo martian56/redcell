@@ -626,3 +626,42 @@ def test_structured_exclusions_prune_already_named_hosts():
     n.exclude_values(["admin.example.com:8443"])
     assert n.hosts == {"app.example.com"}
     assert all("admin.example.com" not in u for u in n.urls)
+
+
+def test_structured_exclusions_support_short_ipv4_ranges_single_label_wildcards_and_integer_ips():
+    ranged = Named()
+    ranged.exclude_values(["10.0.0.1-9"])
+    ranged.add_values(["10.0.0.1", "10.0.0.5", "10.0.0.9", "10.0.0.10"])
+    assert ranged.hosts == {"10.0.0.10"}
+    assert "off limits" in _blocked(check("port_check", {"host": "10.0.0.5"}, ranged, Budget()))
+
+    wild = Named()
+    wild.exclude_values(["*.internal"])
+    wild.add_values(["internal", "api.internal", "sub.api.internal", "api.external"])
+    assert wild.hosts == {"api.external"}
+    assert "off limits" in _blocked(check("dns_lookup", {"host": "api.internal"}, wild, Budget()))
+
+    plain_label = Named()
+    plain_label.exclude_values(["dev"])
+    plain_label.add_values(["dev", "app.dev"])
+    assert plain_label.hosts == {"app.dev"}
+
+    int_to_dotted = Named()
+    int_to_dotted.exclude_values(["2130706433"])
+    int_to_dotted.add_values(["127.0.0.1", "10.0.0.5"])
+    assert int_to_dotted.hosts == {"10.0.0.5"}
+    assert "off limits" in _blocked(check("port_check", {"host": "127.0.0.1"}, int_to_dotted, Budget()))
+
+    dotted_to_int = Named()
+    dotted_to_int.exclude_values(["127.0.0.1"])
+    dotted_to_int.add_values(["2130706433", "10.0.0.5"])
+    assert dotted_to_int.hosts == {"10.0.0.5"}
+    assert "off limits" in _blocked(check("port_check", {"host": "2130706433"}, dotted_to_int, Budget()))
+    assert "off limits" in _blocked(check("http_probe", {"url": "http://2130706433/"}, dotted_to_int, Budget()))
+
+
+def test_add_values_normalizes_bracketed_ipv6_with_port():
+    n = Named()
+    n.add_values(["[2001:db8::1]:8443", "[10.0.0.5]:8443"])
+    assert n.hosts == {"2001:db8::1"}
+    assert _ok(check("port_check", {"host": "2001:db8::1"}, n, Budget())).target == "2001:db8::1"
