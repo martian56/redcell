@@ -1,5 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '@/lib/cn';
+
+const GAP = 4;
+const PAD = 8;
+const MAX_H = 288;
+
+interface ListboxPos {
+  left: number;
+  width?: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
 
 export interface DropdownOption<T extends string> {
   value: T;
@@ -62,59 +75,123 @@ export function Dropdown<T extends string>({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<ListboxPos | null>(null);
+
+  const place = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const maxW = Math.max(0, window.innerWidth - PAD * 2);
+    const resolvedWidth = block
+      ? (r.width > 0 ? Math.min(r.width, maxW) : undefined)
+      : Math.min(width, maxW);
+    const span = resolvedWidth ?? 0;
+    const rawLeft = !block && align === 'right' ? r.right - span : r.left;
+    const left = Math.max(PAD, Math.min(rawLeft, window.innerWidth - span - PAD));
+    const below = window.innerHeight - r.bottom - GAP - PAD;
+    const above = r.top - GAP - PAD;
+    if (below < Math.min(MAX_H, 200) && above > below) {
+      setPos({
+        left,
+        width: resolvedWidth,
+        bottom: window.innerHeight - r.top + GAP,
+        maxHeight: above > 0 ? Math.min(MAX_H, above) : MAX_H,
+      });
+    } else {
+      setPos({
+        left,
+        width: resolvedWidth,
+        top: r.bottom + GAP,
+        maxHeight: below > 0 ? Math.min(MAX_H, below) : MAX_H,
+      });
+    }
+  }, [align, block, width]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || disabled) return;
+    place();
     const onDown = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (ref.current?.contains(t) || popRef.current?.contains(t)) return;
+      setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      triggerRef.current?.focus();
+      setOpen(false);
+    };
+    const onScroll = (e: Event) => {
+      if (e.target instanceof Node && popRef.current?.contains(e.target)) return;
+      place();
     };
     document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open]);
+  }, [open, disabled, place]);
 
   return (
     <div ref={ref} className={cn('relative', block && 'w-full')}>
       <button
+        ref={triggerRef}
         type="button"
         aria-haspopup="listbox"
-        aria-expanded={open}
+        aria-expanded={open && !disabled}
         disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (!open) place();
+          setOpen((o) => !o);
+        }}
         className={cn('flex items-center', block && 'w-full', disabled && 'cursor-not-allowed opacity-50')}
       >
         {trigger}
       </button>
-      {open ? (
-        <div
-          role="listbox"
-          style={block ? { left: 0, right: 0 } : { width, [align]: 0 }}
-          className="absolute top-[calc(100%+4px)] z-50 max-h-72 overflow-auto rounded-[var(--radius)] border border-border2 bg-panel2 p-1 shadow-[var(--shadow)] phone:max-w-[calc(100vw-32px)]"
-        >
-          {options.map((o) => (
-            <button type="button"
-              key={o.value}
-
-              onClick={() => {
-                onChange(o.value);
-                setOpen(false);
+      {open && !disabled && pos
+        ? createPortal(
+            <div
+              ref={popRef}
+              role="listbox"
+              data-popover=""
+              style={{
+                position: 'fixed',
+                left: pos.left,
+                width: pos.width,
+                top: pos.top,
+                bottom: pos.bottom,
+                maxHeight: pos.maxHeight,
+                zIndex: 100,
               }}
-              className={cn(
-                'flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-xs',
-                o.value === value ? 'bg-accent-dim text-accent-ink' : 'text-muted hover:bg-elev hover:text-text',
-              )}
+              className="overflow-auto rounded-[var(--radius)] border border-border2 bg-panel2 p-1 shadow-[var(--shadow)] phone:max-w-[calc(100vw-32px)]"
             >
-              {o.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {options.map((o) => (
+                <button
+                  type="button"
+                  key={o.value}
+                  onClick={() => {
+                    onChange(o.value);
+                    setOpen(false);
+                  }}
+                  className={cn(
+                    'flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-xs',
+                    o.value === value ? 'bg-accent-dim text-accent-ink' : 'text-muted hover:bg-elev hover:text-text',
+                  )}
+                >
+                  {o.label}
+                </button>
+              ))}
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 }

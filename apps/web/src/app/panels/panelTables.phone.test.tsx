@@ -2,12 +2,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
   createMockClient,
   type ApiClient,
   type EvidenceEntry,
+  type Finding,
   type InterceptionEvent,
   type InterceptionRule,
 } from '@redcell/api-client';
@@ -299,6 +300,65 @@ describe('session panel tables on a phone', () => {
       expect(bindBtn.firstElementChild).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
       fireEvent.click(bindBtn);
       expect(screen.getByRole('listbox')).toHaveClass('phone:max-w-[calc(100vw-32px)]');
+    });
+  });
+
+  it.each([
+    ['desktop', false],
+    ['phone', true],
+  ])('renders the Proxy binding listbox outside detail clipping boundaries on %s when an entry has no captured traffic', async (_, phone) => {
+    const base = createMockClient();
+    const bindEvidence = vi.fn(base.proxy.bindEvidence);
+    const findings: Finding[] = [
+      { id: 'RC-001', sessionId: 'ses-acme', title: 'SQL injection in search', severity: 'critical', cvss: 9.8, location: '/search', status: 'verified', createdAt: '2026-12-01T09:00:00Z' },
+      { id: 'RC-002', sessionId: 'ses-acme', title: 'Stored XSS in profile', severity: 'high', cvss: 8.1, location: '/profile', status: 'verified', createdAt: '2026-12-01T09:05:00Z' },
+      { id: 'RC-003', sessionId: 'ses-acme', title: 'Missing CSRF token', severity: 'medium', cvss: 5.4, location: '/settings', status: 'candidate', createdAt: '2026-12-01T09:10:00Z' },
+      { id: 'RC-004', sessionId: 'ses-acme', title: 'Verbose server banner', severity: 'low', cvss: 3.1, location: '/health', status: 'candidate', createdAt: '2026-12-01T09:15:00Z' },
+    ];
+    h.client = {
+      ...base,
+      findings: { ...base.findings, list: async () => findings },
+      proxy: {
+        ...base.proxy,
+        bindEvidence,
+        history: async () => [
+          {
+            id: '1099',
+            method: 'GET',
+            url: 'https://app.acme-corp.io/health',
+            status: 200,
+            length: '0',
+            ts: '2026-12-01T09:20:00Z',
+          },
+        ],
+      },
+    };
+
+    await withMobileCss(phone, async () => {
+      renderPanel(<ProxyPanel />);
+      const urlCell = await screen.findByText('https://app.acme-corp.io/health');
+      fireEvent.click(urlCell.closest('tr') as HTMLElement);
+
+      const emptyNote = await screen.findByText('No detailed traffic captured for this entry.');
+      const detailRow = emptyNote.closest('tr') as HTMLElement;
+      const detailWrap = emptyNote.parentElement as HTMLElement;
+      expect(detailRow).toHaveClass('panel-card-detail');
+      expect(detailWrap).toHaveClass('overflow-hidden');
+
+      const bindBtn = await screen.findByRole('button', { name: 'Bind to finding' });
+      fireEvent.click(bindBtn);
+
+      const listbox = screen.getByRole('listbox');
+      expect(detailRow.contains(listbox)).toBe(false);
+      expect(detailWrap.contains(listbox)).toBe(false);
+      expect(listbox.parentElement).toBe(document.body);
+      expect(listbox.style.position).toBe('fixed');
+
+      fireEvent.click(within(listbox).getByRole('button', { name: 'LOW: Verbose server banner' }));
+      await waitFor(() => {
+        expect(bindEvidence).toHaveBeenCalledWith('ses-acme', 'RC-004', ['1099']);
+      });
+      expect(screen.queryByRole('listbox')).toBeNull();
     });
   });
 
