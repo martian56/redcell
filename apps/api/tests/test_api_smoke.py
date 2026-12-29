@@ -159,6 +159,9 @@ def test_api_smoke():
         # browser control handoff (publishes the owner to the browser channel)
         rbc = c.post(f"/api/v1/sessions/{sid}/browser/control", json={"owner": "operator"})
         check("browser-control", rbc.status_code == 200 and rbc.json()["owner"] == "operator")
+        check("browser-start-owner", c.post(f"/api/v1/sessions/{sid}/browser/start").json()["owner"] == "operator")
+        c.post(f"/api/v1/sessions/{sid}/browser/control", json={"owner": "agent"})
+        check("browser-start-released", c.post(f"/api/v1/sessions/{sid}/browser/start").json()["owner"] == "agent")
 
         # WebSocket chat round-trip (REST publish -> WS receive)
         with c.websocket_connect(f"/api/v1/ws/chat/{rid}") as ws:

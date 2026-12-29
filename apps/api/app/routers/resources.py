@@ -492,9 +492,14 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     it even before the agent browses. Needs an active run (the container exists
     only while a run executes); local sessions only for now."""
     session = await _get_session(s, sid)
+    started = await _start_browser(session)
+    return {**started, "owner": await steer.get_browser_owner(sid)}
+
+
+async def _start_browser(session: SessionRow) -> dict[str, object]:
     if session.server_id:
         return {"ok": False, "detail": "live browser view is local-only for now"}
-    container = f"redcell-exec-{sid[:12]}"
+    container = f"redcell-exec-{session.id[:12]}"
     try:
         proc = await asyncio.create_subprocess_exec(
             "docker", "exec", container, "rc-browserd", "start",

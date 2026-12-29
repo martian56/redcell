@@ -553,6 +553,7 @@ export function createMockClient(): ApiClient {
   });
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
   const objectUrls = new Map<string, string>();
+  const browserOwners = new Map<string, 'operator' | 'agent'>();
   const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
   const helperStatus = (main?: { runId?: string; provider?: string; model?: string }): HelperStatus[] => {
     const run = main?.runId ? db.runs.find((r) => r.id === main.runId) : undefined;
@@ -1807,10 +1808,11 @@ export function createMockClient(): ApiClient {
       },
     },
     browser: {
-      async start() {
-        return { ok: true };
+      async start(sessionId) {
+        return { ok: true, owner: browserOwners.get(sessionId) ?? 'agent' };
       },
-      async control(_sessionId, owner) {
+      async control(sessionId, owner) {
+        browserOwners.set(sessionId, owner);
         return { owner };
       },
       vncUrl(sessionId) {

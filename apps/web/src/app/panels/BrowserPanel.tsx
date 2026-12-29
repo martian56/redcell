@@ -4,6 +4,7 @@ import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { Button, Empty } from '@/components/ui/primitives';
 
+type Owner = 'operator' | 'agent';
 type Status = 'idle' | 'starting' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 export function BrowserPanel() {
@@ -11,38 +12,62 @@ export function BrowserPanel() {
   const api = useApi();
   const screenRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
-  const operatorRef = useRef(false);
+  const heldSessionRef = useRef<string | null>(null);
+  const pendingControlRef = useRef<Promise<void> | null>(null);
   const busyRef = useRef(false);
   const sessionIdRef = useRef(sessionId);
   const attemptRef = useRef(0);
   const [status, setStatus] = useState<Status>('idle');
   const [detail, setDetail] = useState('');
   const [operator, setOperator] = useState(false);
+  const [serverOwner, setServerOwner] = useState<Owner | null>(null);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
+  const requestControl = useCallback(
+    (target: string, owner: Owner) => {
+      const send = () => api.browser.control(target, owner);
+      const request = pendingControlRef.current ? pendingControlRef.current.then(send) : send();
+      const settle = () => {
+        if (pendingControlRef.current === settled) pendingControlRef.current = null;
+      };
+      const settled: Promise<void> = request.then(settle, settle);
+      pendingControlRef.current = settled;
+      return request;
+    },
+    [api],
+  );
+
   const teardown = useCallback(() => {
     attemptRef.current += 1;
+    const held = heldSessionRef.current;
+    heldSessionRef.current = null;
+    if (held) requestControl(held, 'agent').catch(() => undefined);
     const rfb = rfbRef.current;
     rfbRef.current = null;
     rfb?.disconnect();
-  }, []);
+  }, [requestControl]);
 
   const connect = useCallback(async () => {
     if (!sessionId || !screenRef.current) return;
     teardown();
     const attempt = attemptRef.current;
     // Ownership is per session: never carry the previous session's control state over.
-    operatorRef.current = false;
     setOperator(false);
+    setServerOwner(null);
     setDetail('');
     setStatus('starting');
+    if (pendingControlRef.current) {
+      await pendingControlRef.current;
+      if (attempt !== attemptRef.current) return;
+    }
     const started = await api.browser
       .start(sessionId)
-      .catch(() => ({ ok: false, detail: 'could not reach the API' }));
+      .catch(() => ({ ok: false, detail: 'could not reach the API', owner: undefined }));
     if (attempt !== attemptRef.current || sessionId !== sessionIdRef.current) return;
+    setServerOwner(started.owner ?? null);
     const screen = screenRef.current;
     if (!screen) return;
     if (!started.ok) {
@@ -72,21 +97,32 @@ export function BrowserPanel() {
 
   useEffect(() => {
     void connect();
-    return teardown;
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void connect();
+    };
+    window.addEventListener('pagehide', teardown);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('pagehide', teardown);
+      window.removeEventListener('pageshow', onPageShow);
+      teardown();
+    };
   }, [connect, teardown]);
 
-  const toggleControl = async () => {
+  const changeControl = async (owner: Owner) => {
     if (!sessionId || busyRef.current) return;
     const target = sessionId;
     const attempt = attemptRef.current;
-    const next = !operator;
+    const take = owner === 'operator';
     busyRef.current = true;
+    if (take) heldSessionRef.current = target;
     try {
-      await api.browser.control(target, next ? 'operator' : 'agent');
+      await requestControl(target, owner);
       if (sessionIdRef.current !== target || attemptRef.current !== attempt) return;
-      operatorRef.current = next;
-      if (rfbRef.current) rfbRef.current.viewOnly = !next;
-      setOperator(next);
+      if (!take) heldSessionRef.current = null;
+      if (rfbRef.current) rfbRef.current.viewOnly = !take;
+      setOperator(take);
+      setServerOwner(owner);
     } finally {
       busyRef.current = false;
     }
@@ -100,23 +136,39 @@ export function BrowserPanel() {
         <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Browser</span>
         <span className="min-w-0 truncate font-mono text-[10px] text-muted">
           {status}
-          {operator ? ' · you have control' : ''}
+          {operator ? ' · you have control' : serverOwner ? ` · ${serverOwner} has control` : ''}
           {detail ? ` · ${detail}` : ''}
         </span>
-        {status === 'connected' ? (
-          <Button variant="subtle" className="ml-auto h-6 flex-none px-2 text-[11px]" onClick={toggleControl}>
-            {operator ? 'Release control' : 'Take control'}
-          </Button>
-        ) : (
-          <Button
-            variant="subtle"
-            className="ml-auto h-6 flex-none px-2 text-[11px]"
-            disabled={status === 'starting' || status === 'connecting'}
-            onClick={() => void connect()}
-          >
-            Connect
-          </Button>
-        )}
+        <div className="ml-auto flex flex-none gap-2">
+          {status === 'connected' && !operator && (
+            <Button
+              variant="subtle"
+              className="h-6 flex-none px-2 text-[11px]"
+              onClick={() => void changeControl('operator')}
+            >
+              Take control
+            </Button>
+          )}
+          {(operator || serverOwner === 'operator') && (
+            <Button
+              variant="subtle"
+              className="h-6 flex-none px-2 text-[11px]"
+              onClick={() => void changeControl('agent')}
+            >
+              Release control
+            </Button>
+          )}
+          {status !== 'connected' && (
+            <Button
+              variant="subtle"
+              className="h-6 flex-none px-2 text-[11px]"
+              disabled={status === 'starting' || status === 'connecting'}
+              onClick={() => void connect()}
+            >
+              Connect
+            </Button>
+          )}
+        </div>
       </div>
       <div ref={screenRef} className="min-h-0 flex-1 bg-black" />
     </div>
