@@ -277,15 +277,9 @@
 }
 
 
-.rc-modal,
-.rc-modal-panel,
-.rc-modal-panel *,
-.overlay,
-.modal,
-.modal *,
-.mdrawer-backdrop,
-.mdrawer,
-.mdrawer-nav {
+:where(.rc-phone) .rc-modal-body,
+:where(.rc-phone) .palette-list,
+:where(.rc-phone) .mdrawer-nav {
   overscroll-behavior: contain;
 }
 :where(.rc-phone):has([aria-modal='true']) .body-normal,

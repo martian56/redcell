@@ -165,27 +165,51 @@ describe('PullToRefresh', () => {
         <PullToRefresh className="body-normal">
           <p>page behind</p>
           <Dialog open={open} onClose={() => undefined} title="Add plugin">
-            <div className="overflow-y-auto" data-testid="dialog-list">
-              <p>item one</p>
-            </div>
+            <p className="truncate">item one</p>
           </Dialog>
         </PullToRefresh>
       );
       const { container, rerender } = render(view(true));
       const body = container.querySelector('.body-normal') as HTMLElement;
       const panel = screen.getByRole('dialog');
-      const list = screen.getByTestId('dialog-list');
+      const scrollArea = panel.querySelector('.rc-modal-body') as HTMLElement;
       expect(body.contains(panel)).toBe(false);
-      expect(getComputedStyle(panel).overscrollBehavior).toBe('contain');
-      expect(getComputedStyle(list).overscrollBehavior).toBe('contain');
+      expect(getComputedStyle(scrollArea).overscrollBehavior).toBe('contain');
+      expect(getComputedStyle(panel).overscrollBehavior).not.toBe('contain');
+      expect(getComputedStyle(screen.getByText('item one')).overscrollBehavior).not.toBe('contain');
       expect(getComputedStyle(body).overflow).toBe('hidden');
 
       document.documentElement.classList.remove('rc-phone');
       expect(getComputedStyle(body).overflow).not.toBe('hidden');
+      expect(getComputedStyle(scrollArea).overscrollBehavior).not.toBe('contain');
 
       document.documentElement.classList.add('rc-phone');
       rerender(view(false));
       expect(getComputedStyle(body).overflow).not.toBe('hidden');
+    } finally {
+      document.documentElement.classList.remove('rc-phone');
+      style.remove();
+    }
+  });
+
+  it.each(['palette-list', 'mdrawer-nav'])('contains overscroll in .%s on phone only', (name) => {
+    const style = document.createElement('style');
+    style.textContent = mobileCss;
+    document.head.appendChild(style);
+    document.documentElement.classList.add('rc-phone');
+    try {
+      render(
+        <div className={name}>
+          <span className="truncate">entry</span>
+        </div>,
+      );
+      const entry = screen.getByText('entry');
+      const area = entry.parentElement!;
+      expect(getComputedStyle(area).overscrollBehavior).toBe('contain');
+      expect(getComputedStyle(entry).overscrollBehavior).not.toBe('contain');
+
+      document.documentElement.classList.remove('rc-phone');
+      expect(getComputedStyle(area).overscrollBehavior).not.toBe('contain');
     } finally {
       document.documentElement.classList.remove('rc-phone');
       style.remove();
