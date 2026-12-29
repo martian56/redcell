@@ -769,3 +769,20 @@ async def test_run_ending_while_an_operator_disconnect_waits_does_not_keep_the_t
             keeper.take(kept.session_id)
         if keeper._control is not None:
             keeper._control.cancel()
+
+
+async def test_an_older_pending_disconnect_does_not_replace_a_newer_one(monkeypatch):
+    db = _FakeDb({"ses-q": {"status": "connected", "run_id": "run-2", "updated_at": "2026-01-01T00:02:00+00:00"}})
+    db.install(monkeypatch)
+    monkeypatch.setattr(keeper_mod, "DISCONNECT_RETRY_INTERVAL", 60.0)
+    keeper = VpnKeeper(_Bus())
+    try:
+        keeper.queue_disconnect_save("ses-q", "run-2", {}, disconnected_at="2026-01-01T00:03:00+00:00")
+        keeper.queue_disconnect_save("ses-q", "run-1", {}, disconnected_at="2026-01-01T00:01:00+00:00")
+        assert keeper._pending_disconnects["ses-q"].run_id == "run-2"
+
+        await keeper.flush_pending_disconnects_once()
+        assert db.rows["ses-q"].vpn_state["status"] == "disconnected"
+        assert db.rows["ses-q"].vpn_state["run_id"] == "run-2"
+    finally:
+        keeper._pending_task.cancel()

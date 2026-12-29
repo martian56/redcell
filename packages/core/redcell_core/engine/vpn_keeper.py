@@ -135,6 +135,11 @@ class VpnKeeper:
         if session_id in self._kept:
             return
         when = disconnected_at or ids.now_iso()
+        queued = self._pending_disconnects.get(session_id)
+        if queued is not None:
+            queued_at, new_at = _parse_iso(queued.disconnected_at), _parse_iso(when)
+            if queued_at is not None and new_at is not None and queued_at > new_at:
+                return
         self._pending_disconnects[session_id] = PendingDisconnect(
             run_id=run_id,
             state={**state, "status": "disconnected", "kept": False},
