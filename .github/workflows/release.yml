@@ -9,7 +9,57 @@ permissions:
   contents: read
 
 jobs:
+  verify-ci:
+    name: Wait for CI
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Refuse manual release off main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::workflow_dispatch releases must run from main (got ${{ github.ref }})."
+          exit 1
+
+      - name: Wait for green CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="${{ github.sha }}"
+          for i in $(seq 1 60); do
+            runs=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100")
+            state=$(printf '%s' "$runs" | jq -r '
+              .workflow_runs as $all
+              | ($all | map(select(.event == "push"))) as $push
+              | (if ($push | length) > 0 then $push else $all end) as $cand
+              | if ($cand | length) == 0 then "missing"
+                else ($cand | sort_by(.id) | last | "\(.status):\(.conclusion // "")")
+                end
+            ')
+            echo "CI check ($i/60) for ${sha}: ${state}"
+            case "$state" in
+              completed:success)
+                exit 0
+                ;;
+              completed:*)
+                echo "::error::CI run for ${sha} finished with state ${state}."
+                exit 1
+                ;;
+              missing)
+                if [ "$i" -ge 6 ]; then
+                  echo "::error::No CI run found for ${sha}."
+                  exit 1
+                fi
+                ;;
+            esac
+            sleep 20
+          done
+          echo "::error::Timed out waiting for CI on ${sha}."
+          exit 1
+
   images:
+    needs: verify-ci
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -104,13 +154,11 @@ jobs:
             ${{ matrix.app == 'mobile' && format('KALI_VERSION={0}', steps.v.outputs.kali) || '' }}
           tags: |
             ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
-            ${{ steps.v.outputs.image }}:latest
           cache-from: type=gha,scope=${{ matrix.app }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}
 
   mobile:
-    needs: images
-    if: ${{ !cancelled() }}
+    needs: [verify-ci, images]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -124,8 +172,46 @@ jobs:
             version_file: docker/mobile/VERSION
     steps: *image-steps
 
-  release:
+  promote-latest:
+    name: Move :latest tags
     needs: [images, mobile]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Promote version tags to :latest
+        run: |
+          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          api=$(grep -m1 -E '^version' apps/api/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          worker=$(grep -m1 -E '^version' apps/worker/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          web=$(jq -r .version apps/web/package.json)
+          kali=$(tr -d '[:space:]' < docker/kali/VERSION)
+          mobile=$(tr -d '[:space:]' < docker/mobile/VERSION)
+          for pair in "api:$api" "worker:$worker" "web:$web" "kali:$kali" "mobile:$mobile"; do
+            app="${pair%%:*}"
+            ver="${pair#*:}"
+            img="ghcr.io/$owner/redcell-$app"
+            echo "Promoting $img:$ver -> $img:latest"
+            docker buildx imagetools create -t "$img:latest" "$img:$ver"
+          done
+
+  release:
+    needs: [images, mobile, promote-latest]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
