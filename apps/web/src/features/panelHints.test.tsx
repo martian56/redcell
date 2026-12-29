@@ -107,6 +107,19 @@ describe('placePanel', () => {
     expect(placePanel({ a: { panels: ['chat', 'browser'], active: 'chat' } }, 'browser')).toEqual({ action: 'skip' });
     expect(placePanel({ a: { panels: ['chat', 'context'], active: 'chat' } }, 'plan')).toEqual({ action: 'tile' });
   });
+
+  it('tabs onto an existing non-feed tile instead of adding a fourth tile', () => {
+    expect(
+      placePanel(
+        {
+          a: { panels: ['chat'], active: 'chat' },
+          b: { panels: ['feed'], active: 'feed' },
+          c: { panels: ['plan'], active: 'plan' },
+        },
+        'terminals',
+      ),
+    ).toEqual({ action: 'tab', tileId: 'c' });
+  });
 });
 
 describe('usePanelHints', () => {

@@ -50,6 +50,7 @@ const HOSTS: Partial<Record<PanelId, PanelId[]>> = {
 };
 
 const PROTECTED: PanelId[] = ['chat'];
+const MAX_AUTO_TILES = 3;
 
 export function placePanel(tiles: Record<TileId, Tile>, panel: PanelId): Placement {
   const entries = Object.entries(tiles);
@@ -63,6 +64,12 @@ export function placePanel(tiles: Record<TileId, Tile>, panel: PanelId): Placeme
   for (const related of HOSTS[panel] ?? []) {
     const host = entries.find(([, t]) => t.panels.includes(related) && !PROTECTED.includes(t.active));
     if (host) return { action: 'tab', tileId: host[0] };
+  }
+  if (entries.length >= MAX_AUTO_TILES) {
+    const fallback =
+      entries.find(([, t]) => !PROTECTED.includes(t.active) && t.active !== 'feed') ??
+      entries.find(([, t]) => !PROTECTED.includes(t.active));
+    return fallback ? { action: 'tab', tileId: fallback[0] } : { action: 'skip' };
   }
   return { action: 'tile' };
 }
