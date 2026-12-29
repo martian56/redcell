@@ -529,7 +529,6 @@ class RemoteDockerBackend(ExecutionBackend):
     async def run(self, command: str, on_output: OnOutput | None = None) -> ExecResult:
         import asyncssh
 
-        conn = await self.connection()
         if self._setsid is None:
             self._setsid = (await self._sh(f"docker exec {self.name} sh -c 'setsid -w true'"))[0] == 0
         envs = "".join(f"-e {_shq(f'{k}={v}')} " for k, v in self.proxy_env.items())
@@ -539,6 +538,7 @@ class RemoteDockerBackend(ExecutionBackend):
             full = f"docker exec {envs}{self.name} setsid -w sh -c {_shq(inner)}"
         else:
             full = f"docker exec {envs}{self.name} sh -c {_shq(inner)}"
+        conn = await self.connection()
         proc = await conn.create_process(full, stderr=asyncssh.STDOUT, errors="replace")
         chunks: list[str] = []
         try:

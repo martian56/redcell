@@ -134,3 +134,18 @@ async def test_a_changed_host_key_is_refused_when_reconnecting(sshd):
         await backend.connection()
     assert len(sshd.conns) == 1
     await backend.close()
+
+
+async def test_remote_run_survives_a_drop_during_the_setsid_check(sshd, monkeypatch):
+    backend = RemoteDockerBackend("127.0.0.1", "root")
+    first = await backend.connection()
+
+    async def check(cmd):
+        first.abort()
+        await first.wait_closed()
+        return 0, ""
+
+    monkeypatch.setattr(backend, "_sh", check)
+    await backend.run("true")
+    assert backend._conn is not first
+    await backend.close()
