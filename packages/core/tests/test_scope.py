@@ -1,5 +1,5 @@
 import pytest
-from redcell_core.engine.scope import in_scope, is_destructive, target_host
+from redcell_core.engine.scope import in_scope, is_destructive, is_excluded, target_host
 
 
 def test_target_host_forms():
@@ -221,3 +221,29 @@ def test_a_range_across_two_blocks_is_compared_by_the_values_it_really_takes():
     assert in_scope("10.0.1.255-10.0.2.0", ["10.0.1-2.0,255"])
     assert not in_scope("10.0.1.254-10.0.2.0", ["10.0.1-2.0,255"])
     assert not in_scope("10.0.1.255-10.0.3.0", ["10.0.1-2.0,255"])
+
+
+def test_exclusions_match_by_host_ignoring_ports_and_win_over_scope():
+    assert is_excluded("admin.example.com", ["http://admin.example.com:8443/login"])
+    assert is_excluded("https://admin.example.com:9000/api", ["admin.example.com:443"])
+    assert is_excluded("api.admin.example.com:8080", ["admin.example.com:443"])
+    assert is_excluded("https://sub.prod.example.com:9443", ["*.prod.example.com:8443"])
+    assert is_excluded("http://[2001:db8::1]:9000/", ["[2001:db8::1]:8443"])
+    assert not is_excluded("app.example.com", ["admin.example.com:443"])
+    assert not is_excluded("notadmin.example.com", ["admin.example.com"])
+
+    assert not in_scope("https://admin.example.com:9000", ["*.example.com", "admin.example.com"],
+                        ["http://admin.example.com:8443"])
+    assert in_scope("https://app.example.com:9000", ["*.example.com"], ["http://admin.example.com:8443"])
+    assert not in_scope("admin.example.com", [], ["admin.example.com:443"])
+    assert in_scope("app.example.com", [], ["admin.example.com:443"])
+
+
+def test_exclusions_block_overlapping_ranges_and_encoded_ips():
+    assert not in_scope("10.0.0.0/24", ["10.0.0.0/16"], ["10.0.0.5"])
+    assert not in_scope("10.0.0.1-10", ["10.0.0.0/16"], ["10.0.0.5:8443"])
+    assert in_scope("10.0.0.6-10", ["10.0.0.0/16"], ["10.0.0.5"])
+    assert not in_scope("10.0.0.5", ["10.0.0.0/16"], ["10.0.0.0/24"])
+    assert in_scope("10.0.1.5", ["10.0.0.0/16"], ["10.0.0.0/24"])
+    assert not in_scope("http://167772165:9000/", ["10.0.0.0/16"], ["10.0.0.5:443"])
+    assert not in_scope("::ffff:10.0.0.5", ["10.0.0.0/16"], ["10.0.0.5"])

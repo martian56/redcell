@@ -791,6 +791,48 @@ class Named:
         if hosts or networks:
             self._prune()
 
+    def exclude_values(self, values: Iterable[str]) -> None:
+        excluded_hosts: set[str] = set()
+        excluded_networks: set[str] = set()
+        for raw in values:
+            value = (raw or "").strip()
+            if not value:
+                continue
+            if "://" in value:
+                try:
+                    host = normalize_host((urlsplit(value).hostname or "").removeprefix("*."))
+                except ValueError:
+                    host = None
+                if host:
+                    excluded_hosts.add(host)
+                continue
+            if "/" in value and _ip(value.split("/")[0]) is not None:
+                parsed = _parse_ip_or_net(value)
+                if parsed is not None:
+                    kind, item = parsed
+                    (excluded_hosts if kind == "host" else excluded_networks).add(item)
+                continue
+            first_text, dash, last_text = value.partition("-")
+            if dash:
+                first, last = _ip(first_text), _ip(last_text)
+                if first is not None and last is not None and first.version == last.version and first <= last:
+                    for net in ipaddress.summarize_address_range(first, last):
+                        if net.num_addresses == 1:
+                            excluded_hosts.add(str(net.network_address))
+                        else:
+                            excluded_networks.add(str(net))
+                    continue
+            host_part = value.split("/", 1)[0]
+            if host_part.startswith("["):
+                inner, sep, rest = host_part[1:].partition("]")
+                host_part = inner if sep and (not rest or re.fullmatch(r":\d*", rest)) else ""
+            elif "@" not in host_part and host_part.count(":") == 1 and _ip(host_part) is None:
+                host_part = host_part.split(":", 1)[0]
+            host = normalize_host(host_part.removeprefix("*."))
+            if host:
+                excluded_hosts.add(host)
+        self._add_exclusions(excluded_hosts, excluded_networks)
+
     def exclude_text(self, text: str) -> None:
         if not self._readable(text):
             return

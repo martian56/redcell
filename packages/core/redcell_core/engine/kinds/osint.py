@@ -6,7 +6,10 @@ from .sections import ExecutorContext, executor, orchestrator
 
 
 def _subject(ctx: OrchestratorContext) -> str:
-    return f"Subject / scope: {', '.join(ctx.scope) or ', '.join(ctx.targets) or 'unspecified'}\n"
+    text = f"Subject / scope: {', '.join(ctx.scope) or ', '.join(ctx.targets) or 'unspecified'}\n"
+    if ctx.exclusions:
+        text += f"Exclusions (out of scope, do not touch): {', '.join(ctx.exclusions)}\n"
+    return text
 
 
 def _rules(ctx: OrchestratorContext) -> str:

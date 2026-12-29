@@ -584,3 +584,45 @@ def test_a_file_name_after_a_comma_in_a_path_is_not_read_as_a_host():
     assert n.excluded_hosts == {"a.example.com"}
     n.add_values(["api.backup.zip"])
     assert n.hosts == {"api.backup.zip"}
+
+
+def test_structured_exclusions_normalize_hosts_ignore_ports_and_beat_scope_and_targets():
+    n = Named()
+    n.exclude_values([
+        "http://admin.example.com:8443/panel",
+        "b.example.com:443",
+        "*.prod.example.com:8443",
+        "[2001:db8::1]:8443",
+        "10.0.0.0/24",
+        "payroll",
+    ])
+    n.add_values([
+        "https://admin.example.com:9000",
+        "https://b.example.com:80",
+        "api.prod.example.com",
+        "2001:db8::1",
+        "10.0.0.5",
+        "payroll",
+        "https://app.example.com",
+    ])
+    n.add_text("- Test b.example.com and app.example.com")
+    assert n.hosts == {"app.example.com"}
+    assert "admin.example.com" in n.excluded_hosts
+    assert "b.example.com" in n.excluded_hosts
+    assert "prod.example.com" in n.excluded_hosts
+    assert "2001:db8::1" in n.excluded_hosts
+    assert "payroll" in n.excluded_hosts
+    assert "10.0.0.0/24" in n.excluded_networks
+    assert "off limits" in _blocked(check("http_probe", {"url": "https://admin.example.com:443/"}, n, Budget()))
+    assert "off limits" in _blocked(check("dns_lookup", {"host": "b.example.com"}, n, Budget()))
+    assert "off limits" in _blocked(check("port_check", {"host": "10.0.0.5"}, n, Budget()))
+    assert _ok(check("dns_lookup", {"host": "app.example.com"}, n, Budget())).target == "app.example.com"
+
+
+def test_structured_exclusions_prune_already_named_hosts():
+    n = Named()
+    n.add_values(["https://admin.example.com:443", "https://app.example.com"])
+    assert "admin.example.com" in n.hosts
+    n.exclude_values(["admin.example.com:8443"])
+    assert n.hosts == {"app.example.com"}
+    assert all("admin.example.com" not in u for u in n.urls)

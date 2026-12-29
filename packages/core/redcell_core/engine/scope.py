@@ -283,6 +283,13 @@ def hosts_in_command(command: str) -> list[str]:
     return out
 
 
+def _canonical_ip(ip: Any) -> Any:
+    if ip is None:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped if mapped is not None else ip
+
+
 def _range_within(span: _Range, entry: str) -> bool:
     allowed = _entry_range(entry)
     if allowed is None:
@@ -293,9 +300,65 @@ def _range_within(span: _Range, entry: str) -> bool:
     return span.first.version == allowed.first.version and allowed.first <= span.first and span.last <= allowed.last
 
 
-def in_scope(target: str, scope: list[str] | None) -> bool:
-    """True if target falls within scope. An empty scope is unrestricted by design
-    (the UI documents this); a non-empty scope is enforced."""
+def _range_overlaps(span: _Range, entry: str) -> bool:
+    blocked = _entry_range(entry)
+    if blocked is not None:
+        if span.first.version != blocked.first.version:
+            return False
+        if span.octets is not None or blocked.octets is not None:
+            box_a, box_b = _octet_box(span), _octet_box(blocked)
+            return box_a is not None and box_b is not None and all(
+                bool(a & b) for a, b in zip(box_a, box_b, strict=True))
+        return span.first <= blocked.last and blocked.first <= span.last
+    eh = target_host(entry)
+    eip = _canonical_ip(_as_ip(eh)) if eh else None
+    if eip is None or eip.version != span.first.version:
+        return False
+    if span.octets is not None:
+        return all(byte in allowed for byte, allowed in zip(eip.packed, span.octets, strict=True))
+    return span.first <= eip <= span.last
+
+
+def is_excluded(target: str, exclusions: list[str] | None) -> bool:
+    """True if target matches any exclusion entry by host, wildcard or overlapping address range."""
+    entries = [s.strip() for s in (exclusions or []) if s and s.strip()]
+    if not entries:
+        return False
+    try:
+        span = _address_range(target)
+    except ValueError:
+        return False
+    if span is not None:
+        return any(_range_overlaps(span, entry) for entry in entries)
+    host = target_host(target)
+    if not host:
+        return False
+    ip = _canonical_ip(_as_ip(host))
+    for entry in entries:
+        if _entry_range(entry) is not None:
+            if ip is not None and _range_overlaps(_Range(ip, ip), entry):
+                return True
+            continue
+        eh = target_host(entry)
+        if not eh:
+            continue
+        eip = _canonical_ip(_as_ip(eh))
+        if ip is not None and eip is not None and ip == eip:
+            return True
+        if eh.startswith("*."):
+            base = eh[2:]
+            if host == base or host.endswith("." + base):
+                return True
+        elif host == eh or host.endswith("." + eh):
+            return True
+    return False
+
+
+def in_scope(target: str, scope: list[str] | None, exclusions: list[str] | None = None) -> bool:
+    """True if target falls within scope and is not excluded. An empty scope is unrestricted by
+    design (the UI documents this); exclusions are always enforced when present."""
+    if is_excluded(target, exclusions):
+        return False
     entries = [s.strip() for s in (scope or []) if s and s.strip()]
     if not entries:
         return True

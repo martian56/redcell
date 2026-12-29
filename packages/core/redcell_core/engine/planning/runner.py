@@ -274,6 +274,7 @@ class PlanningRunner(LiveRunner):
 
     def _rebuild_named(self) -> None:
         named = gate.Named()
+        named.exclude_values(self._snap.get("exclusions") or [])
         for key in ("roe", "brief"):
             named.exclude_text(str(self._snap.get(key) or ""))
         for text in self._operator_texts:

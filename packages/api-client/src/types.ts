@@ -58,6 +58,7 @@ export interface Session {
   source?: string;
   scope: string[];
   targets: string[];
+  exclusions: string[];
   status: SessionStatus;
   /** Rules of engagement. */
   roe?: string;
@@ -517,6 +518,7 @@ export interface SessionSettingsValues {
   source: string;
   scope: string[];
   targets: string[];
+  exclusions: string[];
   serverId: string;
   proxyId: string;
   vpnProfileId: string;

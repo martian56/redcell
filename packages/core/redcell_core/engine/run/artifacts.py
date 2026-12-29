@@ -158,8 +158,9 @@ class TargetArtifactsMixin:
     async def _track_uploads(self, command: str, agent: str) -> None:
         try:
             items = upload_artifacts(command)
+            exclusions = getattr(self, "exclusions", None) or []
             for item in items:
-                if self.scope and not scope.in_scope(item["host"], self.scope):
+                if (self.scope or exclusions) and not scope.in_scope(item["host"], self.scope, exclusions):
                     continue
                 async with session_scope() as s:
                     if await artifacts_repo.find_open(s, self.session_id, item["host"], item["location"]):

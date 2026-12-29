@@ -60,11 +60,19 @@ def _assessment_files(ctx: OrchestratorContext) -> str:
         "task requires.\n")
 
 
+def _scope_targets(ctx: OrchestratorContext) -> str:
+    text = (
+        f"Scope: {', '.join(ctx.scope) or 'unspecified'}\n"
+        f"Targets: {', '.join(ctx.targets) or 'unspecified'}\n"
+    )
+    if ctx.exclusions:
+        text += f"Exclusions (out of scope, do not touch): {', '.join(ctx.exclusions)}\n"
+    return text
+
+
 _SHARED: tuple[Section, ...] = (
     orchestrator("objective", lambda ctx: f"Objective: {ctx.goal}\n"),
-    orchestrator("scope_targets", lambda ctx: (
-        f"Scope: {', '.join(ctx.scope) or 'unspecified'}\n"
-        f"Targets: {', '.join(ctx.targets) or 'unspecified'}\n")),
+    orchestrator("scope_targets", _scope_targets),
     orchestrator("rules_of_engagement",
                  lambda ctx: f"Rules of engagement: {ctx.roe or 'standard, no DoS, no data destruction'}\n"),
     orchestrator("run_brief", _run_brief),

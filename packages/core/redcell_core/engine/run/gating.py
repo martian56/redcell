@@ -86,14 +86,24 @@ class GatingMixin:
         """Scope-gate a free-form command for offensive kinds. Passive kinds
         (osint/code/mobile) legitimately reach third-party sources, so they are
         never gated here; tool/infra download hosts and loopback are allowed.
-        When the deterministic check flags potential violations, an LLM judge
-        decides whether the command targets them offensively or just uses them
-        as third-party recon tools."""
+        Explicit exclusions always block deterministically before any bypass or
+        LLM scope judge. When the deterministic check flags potential violations,
+        an LLM judge decides whether the command targets them offensively or just
+        uses them as third-party recon tools."""
+        exclusions = getattr(self, "exclusions", None) or []
+        command_hosts = scope.hosts_in_command(command)
+        if exclusions:
+            excluded = [h for h in command_hosts if scope.is_excluded(h, exclusions)]
+            if excluded:
+                await self._event("orchestrator", "steer",
+                                  f"blocked excluded command target: {', '.join(excluded)}")
+                return {"error": f"command targets excluded host(s) {', '.join(excluded)} "
+                                 f"(exclusions: {', '.join(exclusions)}); do not touch excluded hosts"}
         if not self._kindspec.exploits or not self.scope:
             return None
         suspects = []
         callbacks = self._callback_hosts()
-        for host in scope.hosts_in_command(command):
+        for host in command_hosts:
             hl = host.lower()
             if hl == "localhost" or hl.startswith("127.") or hl == "::1":
                 continue
@@ -101,7 +111,7 @@ class GatingMixin:
                 continue
             if hl in self._INFRA_HOSTS or hl.endswith(".ngrok.io"):
                 continue
-            if not scope.in_scope(host, self.scope):
+            if not scope.in_scope(host, self.scope, exclusions):
                 suspects.append(host)
         if not suspects:
             return None
@@ -121,7 +131,12 @@ class GatingMixin:
                          f"(scope: {', '.join(self.scope)}); target an in-scope host or ask the operator to widen scope"}
 
     async def _scope_block(self, target: str) -> dict[str, Any] | None:
-        if scope.in_scope(target, self.scope):
+        exclusions = getattr(self, "exclusions", None) or []
+        if exclusions and scope.is_excluded(target, exclusions):
+            await self._event("orchestrator", "steer", f"blocked excluded target: {target}")
+            return {"error": f"target {target!r} is excluded ({', '.join(exclusions)}); "
+                             "do not touch excluded hosts"}
+        if scope.in_scope(target, self.scope, exclusions):
             return None
         await self._event("orchestrator", "steer", f"blocked out-of-scope target: {target}")
         return {"error": f"target {target!r} is out of scope ({', '.join(self.scope) or 'unset'}); "

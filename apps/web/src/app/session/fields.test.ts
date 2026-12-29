@@ -9,6 +9,7 @@ const base: SessionSettingsValues = {
   source: '',
   scope: ['10.0.0.5'],
   targets: ['http://10.0.0.5:5000'],
+  exclusions: [],
   serverId: '',
   proxyId: '',
   vpnProfileId: '',

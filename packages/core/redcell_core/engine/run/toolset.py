@@ -11,7 +11,7 @@ from ...config import settings
 from ...db import session_scope
 from ...repositories import listeners as listeners_repo
 from ...repositories import shells as shells_repo
-from .. import msf, nmap, pivot, webscan
+from .. import msf, nmap, pivot, scope, webscan
 
 _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: ask the orchestrator to "
                 "call start_listener with a port first (it returns the callback address), then delegate "
@@ -67,10 +67,14 @@ class ToolsetMixin:
         domain = str(args.get("domain", "")).strip()
         if not domain:
             return {"error": "domain required"}
+        exclusions = getattr(self, "exclusions", None) or []
+        if exclusions and scope.is_excluded(domain, exclusions):
+            return await self._scope_block(domain)
         res = await self._exec(osint_tools.build_subfinder_command(domain))
         if self._was_interrupted(res):
             return {"interrupted": True}
-        subs = osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+        subs = [h for h in osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+                if not (exclusions and scope.is_excluded(h, exclusions))]
         for host in subs[:100]:
             await self._record_host({"host": host, "source": "subfinder"})
         return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}

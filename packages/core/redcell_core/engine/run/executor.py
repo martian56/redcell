@@ -324,6 +324,10 @@ class ExecutorMixin:
         constraints = self._engagement_constraints("executor")
         if constraints:
             messages.append({"role": "system", "content": constraints})
+        exclusions = getattr(self, "exclusions", None) or []
+        if exclusions:
+            messages.append({"role": "system", "content": (
+                f"Excluded hosts (out of scope, do not touch on any port): {', '.join(exclusions)}.")})
         vpn_note = self._vpn_note() if hasattr(self, "_vpn_note") else None
         if vpn_note:
             messages.append({"role": "system", "content": vpn_note})

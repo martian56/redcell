@@ -33,7 +33,13 @@ class BrowserMobileMixin:
         # take/release is honored even if the live subscription missed it.
         self._browser.set_owner(await steer.get_browser_owner(self.session_id))
         if name == "browser_open":
-            return await self._browser.open(args.get("url", ""))
+            url = str(args.get("url", ""))
+            exclusions = getattr(self, "exclusions", None) or []
+            if url and exclusions and scope.is_excluded(url, exclusions):
+                await self._event("orchestrator", "steer", f"blocked browser_open on excluded URL: {url[:200]}")
+                return {"ok": False, "error": f"browser_open refused: {url[:200]!r} is excluded "
+                                              f"({', '.join(exclusions)}); do not touch excluded hosts"}
+            return await self._browser.open(url)
         if name == "browser_click":
             return await self._browser.click(args.get("selector", ""))
         if name == "browser_type":
@@ -86,7 +92,12 @@ class BrowserMobileMixin:
         if not page_origin(url):
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is not an "
                                           "http(s) page; browser_open an in-scope URL first"}
-        if not scope.in_scope(url, self.scope):
+        exclusions = getattr(self, "exclusions", None) or []
+        if exclusions and scope.is_excluded(url, exclusions):
+            await self._event("orchestrator", "steer", f"blocked browser_eval on excluded page: {url[:200]}")
+            return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is excluded "
+                                          f"({', '.join(exclusions)}); scripts do not run on excluded hosts"}
+        if not scope.in_scope(url, self.scope, exclusions):
             await self._event("orchestrator", "steer", f"blocked browser_eval on out-of-scope page: {url[:200]}")
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is outside the "
                                           f"session scope ({', '.join(self.scope)}); scripts only run on "
