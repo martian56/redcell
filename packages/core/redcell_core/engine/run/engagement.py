@@ -39,6 +39,7 @@ class EngagementMixin:
                                             self.instruction, self.roe, audience=audience)
 
     def _orchestrator_tools(self, tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        tools = self._kindspec.orchestrator_tools(tools)
         if is_restricted(self._engagement_mode):
             return tools
         return [t for t in tools if t["function"]["name"] != "request_mode_change"]
