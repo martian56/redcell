@@ -76,7 +76,7 @@ There is a short gap while the containers restart. It is longer when a release a
 
 - The updater image (`REDCELL_UPDATER_IMAGE`, default `docker:cli`) needs the docker compose plugin. It also needs `git` to refresh the install files; without it that step is skipped.
 
-- Compose tracks `:latest` unless `.env` sets `REDCELL_VERSION`, so a pull fetches the new build.
+- Compose tracks `:latest` unless `.env` sets `REDCELL_VERSION`, so a pull fetches the new build. With a version set, the button can't move to a newer release. See [Staying on a version](#staying-on-a-version).
 
 ## Security
 
@@ -84,7 +84,7 @@ The docker socket is root-equivalent on the host. The update endpoint is a real 
 
 Only an admin can trigger an update, and only when `REDCELL_COMPOSE_DIR` is set. If you do not want in-app updates, leave it unset.
 
-Updates pull `:latest` from the project's registry. Trust that registry, or set `REDCELL_VERSION` in `.env` to a version you have reviewed.
+Updates pull `:latest` from the project's registry. Trust that registry, or [stay on a version](#staying-on-a-version) you have reviewed.
 
 ## Updating from the shell
 
@@ -115,10 +115,10 @@ Check the database first, then change the images.
 
 An older image does not know a database revision added after it. If the release you are leaving added a migration, `migrate` fails and the API waits for it. Before you switch images, do one of these:
 
-- Restore the database dump and `redcell_secrets` backup you took before the update. Run `docker compose stop api worker` first, so nothing writes during the restore, and leave them stopped until the older images are in place. See [Backups](DEPLOY.md#backups).
+- Restore the database dump and `redcell_secrets` backup you took before the update. Run `docker compose stop api worker` first, so nothing writes during the restore, and leave them stopped until the older images are in place. See [Backups](DEPLOY.md#backups). After restoring `redcell_secrets`, run `docker compose up -d --force-recreate redis seaweedfs`. Both read their passwords only when they start, and the app can't start while they still use the old ones.
 - Downgrade the schema while the newer images are still in place. Data held only in the newer columns and tables is lost, so take a dump first.
 
-If you are going back to 0.22.2 or older, save the database password before you stop `api`. See [0.23.0 and older](#0230-and-older).
+If you are going back to 0.22.2 or older, save the database password before you restore or downgrade anything. See [0.23.0 and older](#0230-and-older).
 
 To downgrade, ask the older image for its revision, stop the app, and downgrade to that revision. Replace `0.24.0` with the version you are going back to:
 
@@ -128,9 +128,26 @@ docker compose stop api worker
 docker compose run --rm migrate rc db downgrade <revision>
 ```
 
-### Image version
+### Staying on a version
 
-Set the version in `.env`, without the `v`, and restart. It applies to the api, worker and web images:
+Run the installer with the release tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | REDCELL_REF=v0.24.0 bash
+```
+
+It checks out that tag, so `docker-compose.yml` matches the images, and writes `REDCELL_VERSION=0.24.0` to `.env`, which sets the api, worker and web images. It then runs `deploy.sh`, which asks how REDCELL is reached, as on the first install. Running the installer again without `REDCELL_REF` stays on that version.
+
+To follow new releases again, run it with `REDCELL_REF=main`. That goes back to `main` and clears the version.
+
+This works for releases after 0.23.0. A full commit hash works too, but only the install files stay at that commit: the images are the newest ones.
+
+To do the same by hand, check out the tag, set the version in `.env` without the `v`, and restart:
+
+```bash
+git fetch origin tag v0.24.0
+git checkout v0.24.0
+```
 
 ```bash
 REDCELL_VERSION=0.24.0
@@ -141,9 +158,9 @@ docker compose pull
 docker compose up -d
 ```
 
-While it is set, the update button keeps pulling that version and reports that the update failed. Remove the line to follow new releases again.
+Do not set `REDCELL_VERSION` while the checkout stays on `main`. `git pull` and the update button would still move `docker-compose.yml` and the other install files forward while the images stay old, and the old images may not start with the newer files.
 
-`REDCELL_REF=v0.24.0` on `install.sh` checks out that tag and writes the same line. `REDCELL_REF=main` removes it. This works for tags whose `docker-compose.yml` reads `REDCELL_VERSION`.
+While a version is set, the update button downloads that same version again, restarts what changed, and reports that the update failed because REDCELL is still on it. On a tag, "Refresh the install files" shows Skipped, and the install files stay as they are.
 
 ### 0.23.0 and older
 
@@ -159,10 +176,11 @@ docker compose up -d
 
 Run `git checkout docker-compose.yml` before you move the checkout again.
 
-Versions up to 0.22.2 can't use a Redis password, so they need their own compose file. They also read the database password only from `.env`. Before going back to one of them, save the generated password there. The command needs `api` running, so run it before any step that stops the app:
+Versions up to 0.22.2 can't use a Redis password, so they need their own compose file. They also read the database password only from `.env`. Before going back to one of them, save the generated password there. Run this before the steps above. It reads the password from the `postgres` container, so it also works when `api` is stopped, and it leaves `.env` alone if there is no password to read:
 
 ```bash
-echo "POSTGRES_PASSWORD=$(docker compose exec -T api cat /run/redcell/postgres_password)" >> .env
+password=$(docker compose exec -T postgres cat /run/redcell/postgres_password)
+if [ -n "$password" ]; then echo "POSTGRES_PASSWORD=$password" >> .env; else echo "No password was read"; fi
 ```
 
 ## Verifying an update
@@ -185,7 +203,7 @@ curl -s https://your-domain/api/v1/system/version
 
 **Updater cannot run compose.** The updater image lacks the compose plugin. Set `REDCELL_UPDATER_IMAGE` to an image that includes it.
 
-**Update did not apply.** Confirm `.env` does not set `REDCELL_VERSION` and that the new images were published. Check `docker compose logs` for the pull.
+**Update did not apply.** If `.env` sets `REDCELL_VERSION`, the button stays on that version. See [Staying on a version](#staying-on-a-version) to follow new releases again. Otherwise confirm that the new images were published. Check `docker compose logs` for the pull.
 
 **Refresh the install files shows Skipped.** Run `git status` and `git pull` in the checkout to see why, fix it, then run `docker compose up -d`.
 
