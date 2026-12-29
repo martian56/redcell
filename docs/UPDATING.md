@@ -187,6 +187,8 @@ password=$(docker compose exec -T postgres cat /run/redcell/postgres_password)
 if [ -n "$password" ]; then echo "POSTGRES_PASSWORD=$password" >> .env; else echo "No password was read"; fi
 ```
 
+Going back past 0.12.16 also changes where files are kept. That release moved uploads, evidence and reports from MinIO to SeaweedFS, so an older release reads the `redcell_minio` volume and cannot see anything stored in `redcell_seaweed` since then. The database rows for those files stay, but the files will be missing. Back up the `redcell_seaweed` volume before such a rollback, and stay on 0.12.16 or newer if those files have to remain available. There is no supported way to copy them back into MinIO.
+
 ## Verifying an update
 
 After the restart, the Updates page shows the new version and reads Up to date.
