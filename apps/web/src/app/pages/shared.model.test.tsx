@@ -72,6 +72,7 @@ function makeSession(overrides: Partial<Session> & { id: string; name: string })
     kind: 'network',
     scope: [],
     targets: [],
+    exclusions: [],
     status: 'active',
     createdAt: '2026-12-01T09:00:00Z',
     noiseProfile: 'balanced',
