@@ -128,7 +128,7 @@ export function SettingsPage() {
     }
   };
 
-  const keyedIds = new Set((keys ?? []).filter((k) => k.hasKey).map((k) => k.providerId));
+  const keyByProvider = new Map((keys ?? []).map((k) => [k.providerId, k]));
   const provider = providers.find((p) => p.id === draft.llm.provider);
   const models = provider?.models ?? [];
 
@@ -270,7 +270,9 @@ export function SettingsPage() {
                 </div>
                 <div className="card-b">
                   {providers.map((p) => {
-                    const has = keyedIds.has(p.id);
+                    const status = keyByProvider.get(p.id);
+                    const has = !!status?.hasKey;
+                    const unreadable = !!status?.unreadable;
                     return (
                       <div className="prow" key={p.id}>
                         <span className="plogo">{p.label[0]}</span>
@@ -290,6 +292,14 @@ export function SettingsPage() {
                             <span className="hd ok" />
                             Key set
                           </span>
+                        ) : unreadable ? (
+                          <span
+                            className="badge bad"
+                            data-tip="The saved key can no longer be read. Enter it again."
+                          >
+                            <span className="hd bad" />
+                            Key unreadable
+                          </span>
                         ) : p.needsKey ? (
                           <span className="badge off">
                             <span className="hd un" />
@@ -298,7 +308,7 @@ export function SettingsPage() {
                         ) : (
                           <span className="badge off">Keyless</span>
                         )}
-                        {p.needsKey && (
+                        {(p.needsKey || unreadable) && (
                           <button type="button"
                             className="btn sm"
                             disabled={!keys}
@@ -307,10 +317,10 @@ export function SettingsPage() {
                               setKeyInput('');
                             }}
                           >
-                            {has ? 'Replace' : 'Add key'}
+                            {has || unreadable ? 'Replace' : 'Add key'}
                           </button>
                         )}
-                        {has && (
+                        {(has || unreadable) && (
                           <button type="button"
                             className="btn sm danger"
                             disabled={removeKey.isPending}

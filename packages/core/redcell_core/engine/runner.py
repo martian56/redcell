@@ -31,6 +31,7 @@ from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..repositories import skills as skills_repo
 from ..repositories import vpn_profiles as vpn_repo
+from ..repositories.provider_credentials import UnreadableCredentialError
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
 from . import context_window, media, pivot
@@ -438,7 +439,12 @@ class LiveRunner(
         return info.summary()
 
     async def _report_setup_failure(self, exc: Exception) -> str:
-        if isinstance(exc, InvalidToken):
+        if isinstance(exc, UnreadableCredentialError):
+            reason = (
+                f"the saved key for {exc.provider_id} could not be decrypted. "
+                "Check that REDCELL_SECRET_KEY has not changed, or enter the key again in Settings"
+            )
+        elif isinstance(exc, InvalidToken):
             reason = ("a stored key or password could not be decrypted. Check that REDCELL_SECRET_KEY has not "
                       "changed, or save the provider key, server and VPN credentials again")
         elif isinstance(exc, SQLAlchemyError):
@@ -536,7 +542,14 @@ class LiveRunner(
             for fb in base.fallbacks:
                 if (fb.provider, fb.model) == (provider, model):
                     continue
-                fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                try:
+                    fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                except InvalidToken:
+                    get_logger("engine.runner").warning(
+                        "skipping fallback %s/%s for run %s: stored key could not be decrypted",
+                        fb.provider, fb.model, self.run_id,
+                    )
+                    continue
                 if not has_usable_credentials(fb.provider, fb_key, fb_base):
                     continue
                 fallback_cfgs.append(LlmSettings(

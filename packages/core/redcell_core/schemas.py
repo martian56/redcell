@@ -866,6 +866,7 @@ class CreateReportInput(Camel):
 class ProviderKeyStatus(Camel):
     provider_id: str
     has_key: bool = False
+    unreadable: bool = False
     api_base: str | None = None
 
 

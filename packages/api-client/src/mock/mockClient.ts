@@ -1316,12 +1316,12 @@ export function createMockClient(): ApiClient {
       },
       async providerKeys() {
         await delay();
-        return mockKeys.map((providerId) => ({ providerId, hasKey: true, apiBase: null }));
+        return mockKeys.map((providerId) => ({ providerId, hasKey: true, unreadable: false, apiBase: null }));
       },
       async setProviderKey(input) {
         await delay(150);
         if (!mockKeys.includes(input.providerId)) mockKeys.push(input.providerId);
-        return { providerId: input.providerId, hasKey: true, apiBase: input.apiBase ?? null };
+        return { providerId: input.providerId, hasKey: true, unreadable: false, apiBase: input.apiBase ?? null };
       },
       async removeProviderKey(providerId) {
         await delay(150);
