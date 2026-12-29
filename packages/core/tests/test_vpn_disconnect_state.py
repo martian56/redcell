@@ -731,3 +731,41 @@ async def test_a_second_operator_disconnect_does_not_post_the_notice_twice(monke
 
     assert tunnel.disconnected == 1
     assert len(runner.messages) == 1
+
+
+async def test_run_ending_while_an_operator_disconnect_waits_does_not_keep_the_tunnel(monkeypatch):
+    db = _FakeDb({"ses-off": {"status": "connected", "kept": False, "profile_id": "vpn-1"}})
+    db.install(monkeypatch)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+    reconnecting = asyncio.Event()
+
+    async def slow_reconnect():
+        reconnecting.set()
+        await asyncio.sleep(3600)
+
+    tunnel = _Tunnel(reconnect_fn=slow_reconnect)
+    runner = _Runner("ses-off", "run-1", tunnel)
+    shell = asyncio.create_task(asyncio.sleep(3600))
+    runner._vpn_tasks().append(shell)
+    recover = asyncio.create_task(runner._vpn_recover("tunnel dropped", manual=True))
+    await reconnecting.wait()
+    operator = asyncio.create_task(runner._vpn_operator_disconnect())
+    await asyncio.sleep(0.02)
+    recover.cancel()
+    operator.cancel()
+    try:
+        assert await runner._hand_over_vpn() is False
+        await asyncio.wait_for(runner._disconnect_vpn(), timeout=1.0)
+        await asyncio.gather(recover, operator, shell, return_exceptions=True)
+
+        assert not keeper.kept_session_ids()
+        assert shell.cancelled()
+        assert tunnel.disconnected == 1
+        assert db.rows["ses-off"].vpn_state["status"] == "disconnected"
+    finally:
+        shell.cancel()
+        for kept in list(keeper._kept.values()):
+            keeper.take(kept.session_id)
+        if keeper._control is not None:
+            keeper._control.cancel()

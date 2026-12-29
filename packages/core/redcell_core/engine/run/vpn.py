@@ -117,6 +117,8 @@ class VpnMixin:
         return True
 
     async def _hand_over_vpn(self) -> bool:
+        if self._vpn_operator_off:
+            return False
         if self._vpn is None or self._vpn.status not in ("connected", "reconnecting"):
             return False
         if not any(not t.done() for t in self._vpn_tasks()):
