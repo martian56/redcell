@@ -44,6 +44,8 @@ main() {
     fi
   fi
 
+  local version=""
+
   checkout_ref() {
     if git -C "$dir" ls-remote --exit-code --heads origin "refs/heads/$ref" >/dev/null; then
       git -C "$dir" remote set-branches --add origin "$ref"
@@ -52,6 +54,14 @@ main() {
       git -C "$dir" merge --ff-only "origin/$ref"
     else
       git -C "$dir" fetch origin "$ref"
+      if [[ "$ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+        version="${BASH_REMATCH[1]}"
+        # Check before the checkout, so a refusal leaves the previous one in place.
+        if ! git -C "$dir" grep -q 'REDCELL_VERSION' FETCH_HEAD -- docker-compose.yml; then
+          say "$ref cannot be pinned: its docker-compose.yml always uses the newest images. See Rolling back in docs/UPDATING.md."
+          exit 1
+        fi
+      fi
       git -C "$dir" checkout --detach FETCH_HEAD
     fi
   }
@@ -70,19 +80,16 @@ main() {
     exit 1
   else
     say "Downloading REDCELL into $dir..."
-    git clone --depth 1 --branch "${ref:-main}" "$repo" "$dir"
+    git clone --depth 1 --branch main "$repo" "$dir"
+    if [ -n "$ref" ]; then
+      checkout_ref
+    fi
   fi
 
   cd "$dir"
 
-  if [[ "$ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-    if ! grep -q 'REDCELL_VERSION' docker-compose.yml; then
-      say "$ref cannot be pinned: its docker-compose.yml always uses the newest images. See Rolling back in docs/UPDATING.md."
-      exit 1
-    fi
-    export REDCELL_DEPLOY_VERSION="${BASH_REMATCH[1]}"
-  elif [ -n "$ref" ]; then
-    export REDCELL_DEPLOY_VERSION=""
+  if [ -n "$ref" ]; then
+    export REDCELL_DEPLOY_VERSION="$version"
   fi
 
   chmod +x deploy.sh

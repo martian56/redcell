@@ -115,8 +115,10 @@ Check the database first, then change the images.
 
 An older image does not know a database revision added after it. If the release you are leaving added a migration, `migrate` fails and the API waits for it. Before you switch images, do one of these:
 
-- Restore the database dump and `redcell_secrets` backup you took before the update. See [Backups](DEPLOY.md#backups).
+- Restore the database dump and `redcell_secrets` backup you took before the update. Run `docker compose stop api worker` first, so nothing writes during the restore, and leave them stopped until the older images are in place. See [Backups](DEPLOY.md#backups).
 - Downgrade the schema while the newer images are still in place. Data held only in the newer columns and tables is lost, so take a dump first.
+
+If you are going back to 0.22.2 or older, save the database password before you stop `api`. See [0.23.0 and older](#0230-and-older).
 
 To downgrade, ask the older image for its revision, stop the app, and downgrade to that revision. Replace `0.24.0` with the version you are going back to:
 
@@ -157,7 +159,7 @@ docker compose up -d
 
 Run `git checkout docker-compose.yml` before you move the checkout again.
 
-Versions up to 0.22.2 can't use a Redis password, so they need their own compose file. They also read the database password only from `.env`. Before going back to one of them, save the generated password there:
+Versions up to 0.22.2 can't use a Redis password, so they need their own compose file. They also read the database password only from `.env`. Before going back to one of them, save the generated password there. The command needs `api` running, so run it before any step that stops the app:
 
 ```bash
 echo "POSTGRES_PASSWORD=$(docker compose exec -T api cat /run/redcell/postgres_password)" >> .env

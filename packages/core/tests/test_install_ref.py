@@ -42,8 +42,9 @@ def install(tmp_path):
 
     def git(*args):
         identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
-        return subprocess.run([_GIT, *identity, *args], cwd=origin, env=env, check=True,
-                              capture_output=True, text=True).stdout.strip()
+        return subprocess.run(
+            [_GIT, *identity, *args], cwd=origin, env=env, check=True, capture_output=True, text=True
+        ).stdout.strip()
 
     def commit(message):
         (origin / "release").write_text(message)
@@ -52,8 +53,9 @@ def install(tmp_path):
 
     def run(ref=None):
         extra = {"REDCELL_REF": ref} if ref else {}
-        return subprocess.run([_BASH, (_ROOT / "install.sh").as_posix()], env=env | extra,
-                              capture_output=True, text=True)
+        return subprocess.run(
+            [_BASH, (_ROOT / "install.sh").as_posix()], env=env | extra, capture_output=True, text=True
+        )
 
     def state():
         lines = (copy / ".env").read_text().splitlines()
@@ -71,6 +73,7 @@ def install(tmp_path):
     commit("one")
     git("tag", "v1.0.0")
     commit("two")
+    run.git = git
     return run, state, commit
 
 
@@ -115,3 +118,25 @@ def test_a_tag_whose_compose_file_cannot_be_pinned_is_refused(install):
     result = run("v0.9.0")
     assert result.returncode == 1
     assert "cannot be pinned" in result.stdout
+
+
+@needs_shell
+def test_a_refused_tag_keeps_the_previous_checkout(install):
+    run, state, _ = install
+    assert run("v1.0.0").returncode == 0
+
+    assert run("v0.9.0").returncode == 1
+    result = run()
+    assert result.returncode == 0, result.stderr
+    assert state() == ("one", "1.0.0")
+
+
+@needs_shell
+def test_a_branch_named_like_a_release_is_not_pinned(install):
+    run, state, _ = install
+    run.git("branch", "v2.0.0")
+    assert run("v1.0.0").returncode == 0
+
+    result = run("v2.0.0")
+    assert result.returncode == 0, result.stderr
+    assert state() == ("two", "")
