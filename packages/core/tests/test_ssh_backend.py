@@ -14,6 +14,8 @@ class _Sshd:
         self.port = 0
         self.server = None
         self.conns = []
+        self.hang = False
+        self.commands = []
 
     async def start(self):
         sshd = self
@@ -26,6 +28,10 @@ class _Sshd:
                 return False
 
         async def handle(process):
+            sshd.commands.append(process.command)
+            if sshd.hang:
+                process.stdout.write(b"partial\n")
+                await asyncio.Event().wait()
             proc = await asyncio.create_subprocess_shell(
                 process.command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
             out, _ = await proc.communicate()
@@ -175,3 +181,31 @@ async def test_a_connection_attempt_that_hangs_is_given_up(monkeypatch):
     with pytest.raises(TimeoutError, match="no SSH connection to 203.0.113.9"):
         await asyncio.wait_for(ssh.reconnect(None, "203.0.113.9"), 2)
     assert len(calls) == 3
+
+
+@pytest.mark.parametrize("how", ["abort", "close"])
+@pytest.mark.parametrize("backend_cls, method, args", [
+    (SSHBackend, "run", ("id",)),
+    (SSHBackend, "read_file", ("/x",)),
+    (SSHBackend, "file_exists", ("/x",)),
+    (SSHBackend, "stage_file", ("/x", b"data")),
+    (RemoteDockerBackend, "run", ("id",)),
+    (RemoteDockerBackend, "_sh", ("id",)),
+    (RemoteDockerBackend, "read_file", ("/x",)),
+    (RemoteDockerBackend, "file_exists", ("/x",)),
+    (RemoteDockerBackend, "stage_file", ("/x", b"data")),
+    (RemoteDockerBackend, "write_secret", ("/x", b"data")),
+])
+async def test_a_drop_during_a_command_is_an_error_and_it_runs_once(sshd, backend_cls, method, args, how):
+    sshd.hang = True
+    backend = backend_cls("127.0.0.1", "root")
+    backend._setsid = True
+    pending = asyncio.create_task(getattr(backend, method)(*args))
+    while not sshd.commands:
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+    getattr(sshd.conns[-1], how)()
+    with pytest.raises((ConnectionError, asyncssh.ConnectionLost)):
+        await asyncio.wait_for(pending, 5)
+    assert len(sshd.commands) == 1
+    await backend.close()

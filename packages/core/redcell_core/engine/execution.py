@@ -53,6 +53,12 @@ def _kill_script(tag: str, setsid: bool) -> str:
             f'pkill -KILL -P "$pg" 2>/dev/null; kill -KILL "$pg" 2>/dev/null; }}; rm -f {f}; true')
 
 
+def _require_finished(conn, result) -> None:
+    if result.exit_status is None and conn.is_closed():
+        raise ConnectionError("the SSH connection dropped before the command finished; it may have partly run "
+                              "and was not run again")
+
+
 class ExecutionBackend:
     kind = "base"
     supports_vpn = False
@@ -361,6 +367,7 @@ class SSHBackend(ExecutionBackend):
                 if on_output:
                     await on_output(line.rstrip("\n") + "\r\n")
             result = await proc.wait()
+            _require_finished(conn, result)
             return ExecResult(exit_code=result.exit_status or 0, output="".join(chunks))
         except asyncio.CancelledError:
             try:
@@ -377,12 +384,14 @@ class SSHBackend(ExecutionBackend):
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed ({result.exit_status})")
 
     async def file_exists(self, path: str) -> bool:
         conn = await self.connection()
         result = await conn.run(f"test -f {_shq(path)}", check=False)
+        _require_finished(conn, result)
         return result.exit_status == 0
 
     async def read_file(self, path: str) -> bytes | None:
@@ -390,6 +399,7 @@ class SSHBackend(ExecutionBackend):
         proc = await conn.create_process(f"cat {_shq(path)}", encoding=None)
         data = await proc.stdout.read()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             return None
         return data
@@ -438,6 +448,7 @@ class RemoteDockerBackend(ExecutionBackend):
     async def _sh(self, cmd: str) -> tuple[int, str]:
         conn = await self.connection()
         r = await conn.run(cmd, check=False, errors="replace")
+        _require_finished(conn, r)
         return (r.exit_status or 0), ((r.stdout or "") + (r.stderr or ""))
 
     async def _install_docker(self, on_status: OnOutput | None) -> None:
@@ -548,6 +559,7 @@ class RemoteDockerBackend(ExecutionBackend):
                 if on_output:
                     await on_output(line.rstrip("\n") + "\r\n")
             result = await proc.wait()
+            _require_finished(conn, result)
             return ExecResult(exit_code=result.exit_status or 0, output="".join(chunks))
         except asyncio.CancelledError:
             await self._kill_job(tag)
@@ -573,6 +585,7 @@ class RemoteDockerBackend(ExecutionBackend):
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed on remote ({result.exit_status})")
 
@@ -584,6 +597,7 @@ class RemoteDockerBackend(ExecutionBackend):
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             raise RuntimeError(f"could not write {path} in the remote container ({result.exit_status})")
 
@@ -608,6 +622,7 @@ class RemoteDockerBackend(ExecutionBackend):
         proc = await conn.create_process(full, encoding=None)
         data = await proc.stdout.read()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             return None
         return data
