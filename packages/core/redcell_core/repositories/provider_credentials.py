@@ -14,7 +14,7 @@ from . import ids
 class UnreadableCredentialError(InvalidToken):
     def __init__(self, provider_id: str) -> None:
         self.provider_id = provider_id
-        super().__init__(provider_id)
+        super().__init__(f"the saved key for {provider_id} can no longer be read, enter it again in Settings")
 
 
 def _can_decrypt(ciphertext: str | None) -> bool:

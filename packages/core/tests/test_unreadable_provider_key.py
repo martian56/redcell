@@ -59,6 +59,7 @@ async def test_get_secret_raises_unreadable_credential_error_with_provider_id():
         await creds_repo.get_secret(session, "openai")
     assert isinstance(exc_info.value, InvalidToken)
     assert exc_info.value.provider_id == "openai"
+    assert str(exc_info.value) == "the saved key for openai can no longer be read, enter it again in Settings"
 
 
 @pytest.mark.asyncio
