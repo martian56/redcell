@@ -63,7 +63,7 @@ from .run.decisions import _decision_outcome as _decision_outcome
 from .run.decisions import _decision_summary as _decision_summary
 from .run.decisions import _decision_text as _decision_text
 from .run.decisions import _is_block_text as _is_block_text
-from .run.engagement import EngagementMixin
+from .run.engagement import ENGAGEMENT_KEY, EngagementMixin
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
@@ -214,6 +214,7 @@ class LiveRunner(
         self._hinted_panels: set[str] = set()
         self._engagement_mode = FULL
         self._engagement_reason = ""
+        self._detected_engagement_mode: str | None = None
         self._blocked_actions = 0
         self._last_chat_text: str | None = None
         self._reported_caught_shells: set[str] = set()
@@ -501,7 +502,11 @@ class LiveRunner(
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)
             self._objective_stored = planner.get("objective") if isinstance(planner, dict) else None
-            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe, self.brief))
+            detected = detect_engagement_mode(self.instruction, self.roe, self.brief)
+            has_engagement = isinstance(planner, dict) and ENGAGEMENT_KEY in planner
+            stored_engagement = planner.get(ENGAGEMENT_KEY) if has_engagement else None
+            if not self._restore_engagement(detected, stored_engagement) and has_engagement:
+                await runs_repo.drop_planner_key(s, self.run_id, ENGAGEMENT_KEY)
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
@@ -878,6 +883,7 @@ class LiveRunner(
             return {**state, "messages": state["messages"] + [nudge]}
         messages = state["messages"]
         done = False
+        mode_raised = False
         thought = str(msg.get("content") or "").strip()
         attached = list(state.get("operator_playbooks") or [])
         carried: set[str] = set()
@@ -915,14 +921,19 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
+            if name == "request_mode_change" and result.get("approved"):
+                mode_raised = True
             if name == "finish" and not result.get("finish_deferred") and not result.get("error"):
                 done = True
                 self._end_reason = None
             if name == "objective_met" and result.get("ok"):
                 done = True
         remaining = [n for n in attached if n.lower() not in carried]
-        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
-                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
+        out: _State = {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
+                       "used_reports": [*state["used_reports"], *self._take_used_reports()]}
+        if mode_raised:
+            out["settings"] = self._settings_text()
+        return out
 
     async def _dispatch(self, name: str, args: dict[str, Any],
                         operator_playbooks: list[str] | None = None) -> dict[str, Any]:

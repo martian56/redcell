@@ -8,10 +8,13 @@ from ...db import session_scope
 from ...logs import get_logger
 from ...repositories import findings as findings_repo
 from ...repositories import listeners as listeners_repo
+from ...repositories import runs as runs_repo
 from ...repositories import shells as shells_repo
 from ...repositories import target_artifacts as target_artifacts_repo
 from .. import engagement
 from ..engagement import FULL, EngagementMode, is_restricted
+
+ENGAGEMENT_KEY = "engagement"
 
 _FOOTHOLD_TOOLS = {
     "start_listener": "starting a listener to catch a reverse shell",
@@ -24,9 +27,34 @@ _SEVERITIES = ("critical", "high", "medium", "low", "info")
 
 class EngagementMixin:
     def _apply_engagement(self, em: EngagementMode) -> None:
+        self._detected_engagement_mode = em.mode
         self._engagement_mode = em.mode
         self._engagement_reason = em.describe() if em.mode != FULL else ""
         engagement.set_run_mode(self.run_id, em.mode)
+
+    def _restore_engagement(self, detected: EngagementMode, stored: Any) -> bool:
+        if isinstance(stored, dict):
+            mode = stored.get("mode")
+            if (stored.get("detected") == detected.mode and isinstance(mode, str)
+                    and engagement.is_raise(detected.mode, mode)):
+                reason = stored.get("reason")
+                if not isinstance(reason, str) or not reason.strip():
+                    reason = f"raised from {detected.mode} by the operator during the run"
+                else:
+                    reason = reason.strip()
+                self._detected_engagement_mode = detected.mode
+                self._engagement_mode = mode
+                self._engagement_reason = reason
+                engagement.set_run_mode(self.run_id, mode)
+                return True
+        self._apply_engagement(detected)
+        return False
+
+    async def _save_engagement(self, detected: str, mode: str, reason: str) -> None:
+        async with session_scope() as s:
+            await runs_repo.merge_planner(s, self.run_id, {
+                ENGAGEMENT_KEY: {"detected": detected, "mode": mode, "reason": reason},
+            })
 
     async def _announce_engagement(self) -> None:
         if not is_restricted(self._engagement_mode):
@@ -81,9 +109,16 @@ class EngagementMixin:
                               f"engagement mode stays {current}: the operator did not approve {requested}")
             return {"approved": False, "mode": current, "operator_reply": reply,
                     "note": "the operator did not approve; stay inside the current mode"}
+        baseline = getattr(self, "_detected_engagement_mode", None) or current
+        self._detected_engagement_mode = baseline
         self._engagement_mode = requested
         self._engagement_reason = f"raised from {current} by the operator during the run"
         engagement.set_run_mode(self.run_id, requested)
+        try:
+            await self._save_engagement(baseline, requested, self._engagement_reason)
+        except Exception:
+            get_logger("engine.engagement").warning("could not store the engagement mode for run %s",
+                                                    self.run_id, exc_info=True)
         await self._event("orchestrator", "steer",
                           f"engagement mode raised from {current} to {requested} by the operator")
         out: dict[str, Any] = {"approved": True, "mode": requested, "operator_reply": reply}
