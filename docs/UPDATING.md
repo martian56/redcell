@@ -113,7 +113,7 @@ Check the database first, then change the images.
 
 ### Database migrations
 
-An older image does not know a database revision added after it. If the release you are leaving added a migration, `migrate` fails and the API waits for it. Before you switch images, do one of these:
+An older image does not know a database revision added after it. If any release after the one you are going back to added a migration, `migrate` fails and the API waits for it. Before you switch images, do one of these:
 
 - Restore the database dump and `redcell_secrets` backup you took before the update. Run `docker compose stop api worker` first, so nothing writes during the restore, and leave them stopped until the older images are in place. See [Backups](DEPLOY.md#backups). After restoring `redcell_secrets`, run `docker compose up -d --force-recreate redis seaweedfs`. Both read their passwords only when they start, and the app can't start while they still use the old ones.
 - Downgrade the schema while the newer images are still in place. Data held only in the newer columns and tables is lost, so take a dump first.
@@ -142,16 +142,20 @@ To follow new releases again, run it with `REDCELL_REF=main`. That goes back to 
 
 This works for releases after 0.23.0. A full commit hash works too, but only the install files stay at that commit: the images are the newest ones.
 
-To do the same by hand, check out the tag, set the version in `.env` without the `v`, and restart:
+To do the same by hand, check out the tag:
 
 ```bash
 git fetch origin tag v0.24.0
 git checkout v0.24.0
 ```
 
-```bash
+Open `.env` and add this line, or change it if it is there. The version has no `v`:
+
+```
 REDCELL_VERSION=0.24.0
 ```
+
+Then restart:
 
 ```bash
 docker compose pull
