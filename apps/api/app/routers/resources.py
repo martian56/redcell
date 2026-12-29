@@ -529,11 +529,12 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
 @router.post("/sessions/{sid}/browser/control")
 async def browser_control(sid: str, body: BrowserControlInput, s: AsyncSession = Depends(db)) -> dict[str, str]:
     await _get_session(s, sid)
-    if not await steer.set_browser_owner(sid, body.owner):
+    owner = await steer.set_browser_owner(sid, body.owner, body.claim, if_held=body.if_held)
+    if owner is None:
         raise HTTPException(503, "could not persist browser control; retry")
     # Publish only after the durable write succeeds (live update; the worker reads the durable value authoritatively).
-    await bus.publish_json(browser_channel(sid), {"owner": body.owner})
-    return {"owner": body.owner}
+    await bus.publish_json(browser_channel(sid), {"owner": owner})
+    return {"owner": owner}
 
 
 # ---- agents ----

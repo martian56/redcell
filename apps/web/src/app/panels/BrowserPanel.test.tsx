@@ -37,7 +37,7 @@ vi.mock('@novnc/novnc', () => ({
 // vi.hoisted so the spies exist before vi.mock's factory runs (it is hoisted above imports).
 const h = vi.hoisted(() => {
   const start = vi.fn(async (_id: string): Promise<{ ok: boolean; owner?: string }> => ({ ok: true }));
-  const control = vi.fn(async (_id: string, owner: string) => ({ owner }));
+  const control = vi.fn(async (_id: string, owner: string, _options?: { claim?: string; ifHeld?: boolean }) => ({ owner }));
   return {
     start,
     control,
@@ -68,6 +68,8 @@ describe('BrowserPanel', () => {
     h.sessionId = 'ses-1';
   });
 
+  const takenClaim = () => h.control.mock.calls[0]?.[2]?.claim;
+
   const takeControl = async () => {
     fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
     await screen.findByText(/you have control/);
@@ -80,7 +82,7 @@ describe('BrowserPanel', () => {
     expect(h.start).toHaveBeenCalledWith('ses-1');
     fireEvent.click(takeBtn);
     expect(await screen.findByRole('button', { name: /release control/i })).toBeInTheDocument();
-    expect(h.control).toHaveBeenCalledWith('ses-1', 'operator');
+    expect(h.control).toHaveBeenCalledWith('ses-1', 'operator', { claim: expect.stringMatching(/^[0-9a-f]{32}$/) });
   });
 
   it('does not touch the noVNC client after the server closed it when the panel is left', async () => {
@@ -139,14 +141,14 @@ describe('BrowserPanel', () => {
     const { unmount } = render(<BrowserPanel />);
     await takeControl();
     unmount();
-    await vi.waitFor(() => expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent'));
+    await vi.waitFor(() => expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim(), ifHeld: true }));
   });
 
   it('gives control back when the window is closed and reconnects if the page is restored', async () => {
     render(<BrowserPanel />);
     await takeControl();
     act(() => void window.dispatchEvent(new Event('pagehide')));
-    expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent');
+    expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim(), ifHeld: true });
     await act(async () => void window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true })));
     expect(h.start).toHaveBeenCalledTimes(2);
     expect(await screen.findByRole('button', { name: /take control/i })).toBeInTheDocument();
@@ -161,20 +163,72 @@ describe('BrowserPanel', () => {
     expect(h.control).not.toHaveBeenCalled();
   });
 
-  it('gives control back after a pending take when the panel is closed first', async () => {
-    let accept: (v: { owner: string }) => void = () => undefined;
-    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+  it.each(['closed', 'hidden'])('gives control back without waiting for a pending take when the page is %s', async (how) => {
+    h.control.mockImplementationOnce(() => new Promise(() => undefined));
     const { unmount } = render(<BrowserPanel />);
     fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
-    await vi.waitFor(() => expect(h.control).toHaveBeenCalledTimes(1));
-    unmount();
-    await act(async () => undefined);
-    expect(h.control).toHaveBeenCalledTimes(1);
-    await act(async () => accept({ owner: 'operator' }));
+    if (how === 'closed') unmount();
+    else act(() => void window.dispatchEvent(new Event('pagehide')));
     expect(h.control.mock.calls).toEqual([
-      ['ses-1', 'operator'],
-      ['ses-1', 'agent'],
+      ['ses-1', 'operator', { claim: takenClaim() }],
+      ['ses-1', 'agent', { claim: takenClaim(), ifHeld: true }],
     ]);
+  });
+
+  it('opens the next session while the release of the previous one is stalled', async () => {
+    const { rerender } = render(<BrowserPanel />);
+    await takeControl();
+    h.control.mockImplementationOnce(() => new Promise(() => undefined));
+    h.sessionId = 'ses-2';
+    rerender(<BrowserPanel />);
+    expect(await screen.findByRole('button', { name: /take control/i })).toBeInTheDocument();
+    expect(h.start).toHaveBeenLastCalledWith('ses-2');
+  });
+
+  it('retries a failed release after the panel is closed and stops once it is stored', async () => {
+    const { unmount } = render(<BrowserPanel />);
+    await takeControl();
+    vi.useFakeTimers();
+    try {
+      h.control.mockRejectedValueOnce(new Error('503')).mockRejectedValueOnce(new Error('503'));
+      unmount();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.control).toHaveBeenCalledTimes(4);
+      expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim(), ifHeld: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('gives up on a release that keeps failing', async () => {
+    const { unmount } = render(<BrowserPanel />);
+    await takeControl();
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 4; i += 1) h.control.mockRejectedValueOnce(new Error('503'));
+      unmount();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.control).toHaveBeenCalledTimes(5);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends a release clicked while a take is pending and ignores the late take', async () => {
+    let accept: (v: { owner: string }) => void = () => undefined;
+    h.start.mockImplementation(async () => ({ ok: true, owner: 'operator' }));
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+    expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim() });
+    expect(await screen.findByText(/agent has control/)).toBeInTheDocument();
+    await act(async () => accept({ owner: 'operator' }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /take control/i }));
+    await screen.findByText(/you have control/);
+    expect(h.control.mock.calls[2]?.[2]?.claim).not.toBe(takenClaim());
   });
 
   it('releases the previous session and starts the next one view only', async () => {
@@ -184,8 +238,8 @@ describe('BrowserPanel', () => {
     rerender(<BrowserPanel />);
     expect(await screen.findByRole('button', { name: /take control/i })).toBeInTheDocument();
     expect(h.control.mock.calls).toEqual([
-      ['ses-1', 'operator'],
-      ['ses-1', 'agent'],
+      ['ses-1', 'operator', { claim: takenClaim() }],
+      ['ses-1', 'agent', { claim: takenClaim(), ifHeld: true }],
     ]);
     expect(h.start).toHaveBeenLastCalledWith('ses-2');
     expect(h.instances[1]?.viewOnly).toBe(true);
@@ -197,7 +251,7 @@ describe('BrowserPanel', () => {
     act(() => h.instances[0]?.serverClosed());
     fireEvent.click(await screen.findByRole('button', { name: /^connect$/i }));
     await vi.waitFor(() => expect(h.start).toHaveBeenCalledTimes(2));
-    expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent');
+    expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim(), ifHeld: true });
     expect(h.control.mock.invocationCallOrder[1]).toBeLessThan(h.start.mock.invocationCallOrder[1] ?? 0);
     expect(await screen.findByRole('button', { name: /take control/i })).toBeInTheDocument();
   });
@@ -208,6 +262,6 @@ describe('BrowserPanel', () => {
     expect(await screen.findByText(/operator has control/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /release control/i }));
     expect(await screen.findByText(/agent has control/)).toBeInTheDocument();
-    expect(h.control.mock.calls).toEqual([['ses-1', 'agent']]);
+    expect(h.control.mock.calls).toEqual([['ses-1', 'agent', undefined]]);
   });
 });

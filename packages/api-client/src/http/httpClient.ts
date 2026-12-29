@@ -281,8 +281,12 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),
-      control: (sessionId, owner) =>
-        req(`/sessions/${sessionId}/browser/control`, { ...json({ owner }), keepalive: true }),
+      control: (sessionId, owner, options) =>
+        req(`/sessions/${sessionId}/browser/control`, {
+          ...json({ owner, ...options }),
+          keepalive: true,
+          signal: AbortSignal.timeout(10_000),
+        }),
       vncUrl: (sessionId) => `${wsUrl}/browser/${encodeURIComponent(sessionId)}`,
     },
     device: {
