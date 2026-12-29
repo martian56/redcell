@@ -963,7 +963,7 @@ class LiveRunner(
         if name == "list_skills":
             return self._list_skills()
         if name == "set_phase":
-            return {"phase": await self._advance_phase(str(args.get("phase", "")))}
+            return {"phase": await self._set_phase(str(args.get("phase", "")))}
         if name == "await_executors":
             out = await self._await_executors()
             reminder = self._access_reminder(json.dumps(out.get("executor_reports") or [], default=str))
@@ -1083,6 +1083,10 @@ class LiveRunner(
         await self._book_usage(out, source)
         return out
 
+    async def _set_phase(self, name: str) -> str | None:
+        effective = await self._advance_phase(self._kindspec.stored_phase(name))
+        return self._kindspec.shown_phase(effective) if effective else effective
+
     async def _advance_phase(self, phase: str) -> str | None:
         """Move the operator-visible engagement phase forward and log the transition."""
         async with session_scope() as s:
@@ -1090,7 +1094,7 @@ class LiveRunner(
             before = run.phase if run else None
             effective = await runs_repo.set_phase(s, self.run_id, phase)
         if effective and effective != before:
-            await self._event("orchestrator", "steer", f"phase: {effective}")
+            await self._event("orchestrator", "steer", f"phase: {self._kindspec.shown_phase(effective)}")
         return effective
 
     async def _status(self, text: str) -> None:
