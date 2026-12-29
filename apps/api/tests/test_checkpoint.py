@@ -6,6 +6,7 @@ import pytest
 import redcell_core.engine.checkpoint as cp
 from langgraph.graph import END, StateGraph
 from redcell_core.config import settings
+from redcell_core.db import session_scope
 
 
 def test_checkpoint_uri_strips_async_driver():
@@ -113,7 +114,22 @@ async def test_forget_deletes_every_checkpoint_of_a_run_and_only_that_run(saver)
     await _run_thread(saver, gone, 3)
     await _run_thread(saver, kept, 3)
 
-    await cp.forget([gone])
+    async with session_scope() as s:
+        await cp.forget(s, [])
+        await cp.forget(s, [gone])
 
     assert set((await _rows(saver, gone)).values()) == {0}
     assert (await _rows(saver, kept))["checkpoints"] >= 3
+
+
+async def test_forget_is_undone_when_the_transaction_fails(saver):
+    thread = f"run-{uuid.uuid4().hex}"
+    await _run_thread(saver, thread, 3)
+    before = await _rows(saver, thread)
+
+    with pytest.raises(RuntimeError):
+        async with session_scope() as s:
+            await cp.forget(s, [thread])
+            raise RuntimeError("the session could not be deleted")
+
+    assert await _rows(saver, thread) == before

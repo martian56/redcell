@@ -313,10 +313,10 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
             await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
         else:
             await reports_repo.delete(s, report.id)
+    await s.commit()
     if kept:
-        await s.commit()
         raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
-    await checkpoint.forget([run.id for run in await runs_repo.list_for_session(s, sid)])
+    await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
     await sessions_repo.delete(s, sid)
     await _release_kept_vpn(sid, "the session was deleted")
 
