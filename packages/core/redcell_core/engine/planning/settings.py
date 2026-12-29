@@ -26,6 +26,7 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
+from .. import scope
 from ..llm import KEYLESS_PROVIDERS, OLLAMA_URL, resolve_provider_credentials
 from ..run.support import source_problem as code_source_problem
 from ..source_folder import source_problem
@@ -35,8 +36,8 @@ KINDS = ("general", "network", "osint", "code", "mobile")
 NOISE = ("quiet", "balanced", "aggressive")
 INTERCEPTION = ("autonomous", "supervised", "rules")
 EXTRA_ROLES = ("pivot", "mobile")
-FIELDS = ("name", "client", "kind", "source", "scope", "targets", "server_id", "proxy_id", "vpn_profile_id",
-          "servers", "provider", "model", "noise_profile", "interception_mode", "roe", "brief")
+FIELDS = ("name", "client", "kind", "source", "scope", "targets", "exclusions", "server_id", "proxy_id",
+          "vpn_profile_id", "servers", "provider", "model", "noise_profile", "interception_mode", "roe", "brief")
 CAMEL = {"server_id": "serverId", "proxy_id": "proxyId", "vpn_profile_id": "vpnProfileId",
          "noise_profile": "noiseProfile", "interception_mode": "interceptionMode"}
 PROXY_OR_VPN = ("Choose either an egress proxy or a VPN, not both. A VPN already carries the session's traffic, "
@@ -139,6 +140,7 @@ async def snapshot(s: AsyncSession, session) -> dict[str, Any]:
     return {
         "name": session.name or "", "client": session.client or "", "kind": session.kind or "general",
         "source": session.source or "", "scope": list(session.scope or []), "targets": list(session.targets or []),
+        "exclusions": list(getattr(session, "exclusions", None) or []),
         "server_id": session.server_id or "", "proxy_id": session.proxy_id or "",
         "vpn_profile_id": session.vpn_profile_id or "", "servers": extra,
         "provider": session.provider or "", "model": session.model or "",
@@ -191,10 +193,10 @@ def _entries(value: Any, field_name: str, errors: list[str]) -> list[str] | None
 def placeholder_errors(changes: dict[str, Any]) -> list[str]:
     """Refuse text the planner uses to mean "nothing here" in place of an empty value."""
     errors: list[str] = []
-    for key in (*_TEXT_LIMITS, "scope", "targets"):
+    for key in (*_TEXT_LIMITS, "scope", "targets", "exclusions"):
         value = changes.get(key)
         if isinstance(value, str):
-            items = re.split(r"[\n,]", value) if key in ("scope", "targets") else [value]
+            items = re.split(r"[\n,]", value) if key in ("scope", "targets", "exclusions") else [value]
         else:
             items = value if isinstance(value, list) else []
         bad = next((x.strip() for x in items if isinstance(x, str) and x.strip().lower() in PLACEHOLDERS), None)
@@ -214,11 +216,29 @@ def _looks_like_target(item: str) -> bool:
             return True
         except ValueError:
             return False
+    if item.startswith("["):
+        inner, sep, rest = item[1:].partition("]")
+        if sep and (not rest or re.fullmatch(r":\d{1,5}", rest)):
+            try:
+                ipaddress.IPv6Address(inner)
+                return True
+            except ValueError:
+                return False
+        return False
     try:
-        ipaddress.ip_address(item.strip("[]"))
+        ipaddress.ip_address(item)
         return True
     except ValueError:
         return bool(_HOSTLIKE.match(item))
+
+
+def exclusion_problem(entries: list[str]) -> str | None:
+    """Why some exclusions could not be enforced, or None. Saving one anyway would show a limit nothing keeps."""
+    bad = [e for e in entries if not scope.can_exclude(e)]
+    if not bad:
+        return None
+    return (f"These exclusions are not a host, wildcard, IP, range, CIDR or URL: {', '.join(bad[:5])}. "
+            "Put other limits in the rules of engagement.")
 
 
 def _match_model(provider: str, model: str, catalog: Catalog) -> tuple[str, str] | None:
@@ -272,12 +292,16 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
     if ("source" in clean or "kind" in clean) and (
             bad_source := source_problem(kind, clean.get("source", current.get("source")))):
         errors.append(bad_source)
-    for key in ("scope", "targets"):
+    for key in ("scope", "targets", "exclusions"):
         if key in changes:
             entries = _entries(changes[key], key, errors)
             if entries is None:
                 continue
-            if kind == "network":
+            if key == "exclusions":
+                if problem := exclusion_problem(entries):
+                    errors.append(problem)
+                    continue
+            elif kind == "network":
                 bad = [e for e in entries if not _looks_like_target(e)]
                 if bad:
                     errors.append(f"These {key} entries are not a domain, wildcard, IP, CIDR or URL: "

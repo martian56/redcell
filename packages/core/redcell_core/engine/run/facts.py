@@ -199,6 +199,8 @@ class FactsMixin:
             lines.append(f"Run instruction: {str(self.instruction).strip()[:3000]}")
         lines.append(f"Scope: {', '.join(self.scope) or 'not set'}")
         lines.append(f"Targets: {', '.join(self.targets) or 'not set'}")
+        if getattr(self, "exclusions", None):
+            lines.append(f"Exclusions: {', '.join(self.exclusions)}")
         lines.append(f"Rules of engagement: {str(self.roe or '').strip()[:3000] or 'none written'}")
         lines.append(f"Engagement mode: {self._engagement_mode}")
         return "\n".join(lines)

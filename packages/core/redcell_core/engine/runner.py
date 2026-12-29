@@ -174,6 +174,7 @@ class LiveRunner(
         self.session_id = ""
         self.scope: list[str] = []
         self.targets: list[str] = []
+        self.exclusions: list[str] = []
         self.roe: str | None = None
         self.run_name = ""
         self.kind = DEFAULT_KIND
@@ -497,6 +498,7 @@ class LiveRunner(
                 _clear_caught(self.session_id)
             self.scope = session.scope or []
             self.targets = session.targets or []
+            self.exclusions = list(getattr(session, "exclusions", None) or [])
             self.roe = session.roe
             self.run_name = run.name
             self.budget_tokens = int(getattr(run, "budget_tokens", 0) or 0)
@@ -769,8 +771,8 @@ class LiveRunner(
 
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
-            goal=self._run_goal(), scope=self.scope, targets=self.targets, roe=self.roe,
-            brief=self.brief, instruction=self.instruction, files=self.assessment_files,
+            goal=self._run_goal(), scope=self.scope, targets=self.targets, exclusions=self.exclusions,
+            roe=self.roe, brief=self.brief, instruction=self.instruction, files=self.assessment_files,
             source=self.source, mode=self._engagement_mode))
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system},
@@ -793,6 +795,7 @@ class LiveRunner(
         lines = [
             f"Scope: {', '.join(self.scope) or 'unspecified'}",
             f"Targets: {', '.join(self.targets) or 'unspecified'}",
+            f"Exclusions: {', '.join(self.exclusions) or 'none'}",
             f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
             f"Engagement brief: {self.brief or 'none'}",
             f"Engagement mode: {self._engagement_mode}",
@@ -1035,12 +1038,15 @@ class LiveRunner(
 
     _INTERRUPT_MARK = "[interrupted by operator]"
 
-    async def _exec(self, command: str, on_output=None) -> ExecResult:
+    async def _exec(self, command: str, on_output=None, guard=None) -> ExecResult:
         held = await self._vpn_gate(command)
         if held is not None:
             if on_output:
                 await on_output(held.output + "\r\n")
             return held
+        refused = await guard() if guard is not None else None
+        if refused:
+            return ExecResult(exit_code=1, output=f"[REDCELL] {refused}")
         task = asyncio.create_task(self.backend.run(command, on_output=on_output))
         self._cmd_tasks.add(task)
         try:

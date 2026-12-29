@@ -100,6 +100,7 @@ export interface CreateSessionInput {
   source?: string;
   scope: string[];
   targets: string[];
+  exclusions?: string[];
   roe?: string;
   brief?: string;
   serverId?: ID;
@@ -124,6 +125,7 @@ export interface UpdateSessionInput {
   source?: string;
   scope?: string[];
   targets?: string[];
+  exclusions?: string[];
   roe?: string;
   brief?: string;
   status?: 'active' | 'archived';

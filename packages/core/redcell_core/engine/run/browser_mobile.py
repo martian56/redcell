@@ -33,12 +33,18 @@ class BrowserMobileMixin:
         # take/release is honored even if the live subscription missed it.
         self._browser.set_owner(await steer.get_browser_owner(self.session_id))
         if name == "browser_open":
-            return await self._browser.open(args.get("url", ""))
+            url = str(args.get("url", ""))
+            exclusions = await self._current_exclusions()
+            if scope.is_excluded(url, exclusions):
+                await self._event("orchestrator", "steer", f"blocked browser_open on excluded URL: {url[:200]}")
+                return {"ok": False, "error": f"browser_open refused: {url[:200]!r} is excluded "
+                                              f"({', '.join(exclusions)}); do not touch excluded hosts"}
+            return await self._leave_excluded(await self._browser.open(url))
         if name == "browser_click":
-            return await self._browser.click(args.get("selector", ""))
+            return await self._leave_excluded(await self._browser.click(args.get("selector", "")))
         if name == "browser_type":
-            return await self._browser.type(args.get("selector", ""), args.get("text", ""),
-                                            bool(args.get("submit")))
+            return await self._leave_excluded(await self._browser.type(
+                args.get("selector", ""), args.get("text", ""), bool(args.get("submit"))))
         if name == "browser_read":
             return await self._browser.read()
         if name == "browser_cookies":
@@ -61,6 +67,8 @@ class BrowserMobileMixin:
             url = str(loc.get("url") or "")
             if (blocked := await self._eval_gate(url)) is not None:
                 return blocked
+            if (blocked := await self._exclusion_block(expression)) is not None:
+                return {"ok": False, **blocked}
             return await self._browser.evaluate(expression, page_origin(url))
         if name == "browser_screenshot":
             res = await self._browser.screenshot()
@@ -79,6 +87,17 @@ class BrowserMobileMixin:
             return res
         return {"error": f"unknown browser tool {name}"}
 
+    async def _leave_excluded(self, res: dict[str, Any]) -> dict[str, Any]:
+        exclusions = await self._current_exclusions()
+        visited = [res.get("url"), *(hop.get("url") for hop in res.get("redirects") or [])]
+        excluded = next((str(u) for u in visited if u and scope.is_excluded(str(u), exclusions)), None)
+        if excluded is None:
+            return res
+        await self._browser.open("about:blank")
+        await self._event("orchestrator", "steer", f"left an excluded page the browser was sent to: {excluded[:200]}")
+        return {"ok": False, "error": f"the browser was sent to {excluded[:200]!r}, which is excluded "
+                                      f"({', '.join(exclusions)}); the page was closed. Do not follow that path again"}
+
     async def _eval_gate(self, url: str) -> dict[str, Any] | None:
         if getattr(self, "_engagement_mode", "full") == "read_only":
             return {"ok": False, "error": await self._engagement_refuse(
@@ -86,7 +105,12 @@ class BrowserMobileMixin:
         if not page_origin(url):
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is not an "
                                           "http(s) page; browser_open an in-scope URL first"}
-        if not scope.in_scope(url, self.scope):
+        exclusions = await self._current_exclusions()
+        if scope.is_excluded(url, exclusions):
+            await self._event("orchestrator", "steer", f"blocked browser_eval on excluded page: {url[:200]}")
+            return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is excluded "
+                                          f"({', '.join(exclusions)}); scripts do not run on excluded hosts"}
+        if not scope.in_scope(url, self.scope, exclusions):
             await self._event("orchestrator", "steer", f"blocked browser_eval on out-of-scope page: {url[:200]}")
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is outside the "
                                           f"session scope ({', '.join(self.scope)}); scripts only run on "
@@ -103,6 +127,9 @@ class BrowserMobileMixin:
         pkg = str(args.get("package") or "")
         command = str(args.get("command") or "")
         timeout = max(1, min(int(args.get("timeout") or 30), 300))
+        sent = {"shell": command, "frida_run": str(args.get("script") or "")}.get(action)
+        if sent and (blocked := await self._exclusion_block(sent)):
+            return {"ok": False, **blocked}
 
         async def run(cmd: str) -> tuple[int, str]:
             res = await self.backend.run(cmd)

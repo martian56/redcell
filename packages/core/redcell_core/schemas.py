@@ -85,6 +85,7 @@ class Session(Camel):
     source: str | None = None
     scope: list[str] = []
     targets: list[str] = []
+    exclusions: list[str] = []
     status: str = "active"
     roe: str | None = None
     brief: str | None = None
@@ -112,6 +113,7 @@ class UpdateSessionInput(Camel):
     source: str | None = None
     scope: list[str] | None = None
     targets: list[str] | None = None
+    exclusions: list[str] | None = None
     roe: str | None = None
     brief: str | None = None
     status: str | None = None
@@ -132,6 +134,7 @@ class CreateSessionInput(Camel):
     source: str | None = None
     scope: list[str] = []
     targets: list[str] = []
+    exclusions: list[str] = []
     roe: str | None = None
     brief: str | None = None
     server_id: str | None = None
