@@ -13,7 +13,7 @@ import json
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import redis.asyncio as redis
 
@@ -316,7 +316,29 @@ async def compacting(run_id: str) -> bool:
 
 PLANNING_LOCK_TTL = 60
 PLANNING_LOCK_RENEW = 20
+PLANNING_LOCK_MARGIN = 10
+PLANNING_DIRTY_TTL = 900
+REDIS_ANSWER = 5
+REDIS_RETRY = 2
+_PENDING_PLANNING_KEY = "planning-pending"
+_TAKE_PLANNING = """
+local holder = redis.call('get', KEYS[1])
+if holder and holder ~= ARGV[1] then return 0 end
+redis.call('set', KEYS[1], ARGV[1], 'ex', ARGV[2])
+redis.call('sadd', KEYS[2], ARGV[3])
+return 1
+"""
+_RELEASE_PLANNING = """
+if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('del', KEYS[1])
+redis.call('srem', KEYS[2], ARGV[2])
+return 1
+"""
 _EXPIRE_IF_SAME = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
+
+
+class PlanningLockLost(Exception):
+    """The planning lock could not be kept, so the turn that held it was stopped."""
 
 
 def _planning_lock_key(run_id: str) -> str:
@@ -327,59 +349,84 @@ def _planning_dirty_key(run_id: str) -> str:
     return f"planning-dirty:{run_id}"
 
 
+async def _until_redis_answers[T](ask: Callable[[], Awaitable[T]]) -> T:
+    while True:
+        try:
+            async with asyncio.timeout(REDIS_ANSWER):
+                return await ask()
+        except Exception as exc:
+            get_logger("steer").warning("planning waits for Redis: %s", exc)
+        await asyncio.sleep(REDIS_RETRY)
+
+
 async def acquire_planning(run_id: str) -> str | None:
-    """The owner token of the planning lock, or None when another turn holds it."""
+    """The owner token of the planning lock, or None when another turn holds it. Waits while Redis is down.
+    The run counts as pending from here until its turn releases the lock."""
     token = uuid.uuid4().hex
-    try:
-        return token if await _r.set(_planning_lock_key(run_id), token, nx=True, ex=PLANNING_LOCK_TTL) else None
-    except Exception:
-        return token
+    taken = await _until_redis_answers(lambda: _r.eval(
+        _TAKE_PLANNING, 2, _planning_lock_key(run_id), _PENDING_PLANNING_KEY, token, PLANNING_LOCK_TTL, run_id))
+    return token if taken else None
 
 
 @contextlib.asynccontextmanager
 async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
-    """Renew the planning lock while the block runs, so a turn that dies lets go of it within the TTL."""
-    async def renew() -> None:
-        while True:
-            await asyncio.sleep(PLANNING_LOCK_RENEW)
-            try:
-                await _r.eval(_EXPIRE_IF_SAME, 1, _planning_lock_key(run_id), token, PLANNING_LOCK_TTL)
-            except Exception:
-                pass
+    """Renew the planning lock while the block runs. The block is cancelled and PlanningLockLost raised when
+    someone else has the lock, or before it can expire because Redis did not renew it."""
+    clock = asyncio.get_running_loop().time
+    lease_time = PLANNING_LOCK_TTL - PLANNING_LOCK_MARGIN
 
-    task = asyncio.create_task(renew())
+    async def renew(lease: asyncio.Timeout) -> None:
+        delay = PLANNING_LOCK_RENEW
+        while True:
+            await asyncio.sleep(delay)
+            asked = clock()
+            try:
+                async with asyncio.timeout(REDIS_ANSWER):
+                    kept = await _r.eval(_EXPIRE_IF_SAME, 1, _planning_lock_key(run_id), token, PLANNING_LOCK_TTL)
+            except Exception as exc:
+                get_logger("steer").warning("could not renew the planning lock of run %s: %s", run_id, exc)
+                delay = REDIS_RETRY
+                continue
+            if lease.expired():
+                return
+            if not kept:
+                lease.reschedule(clock())
+                return
+            lease.reschedule(asked + lease_time)
+            delay = PLANNING_LOCK_RENEW
+
+    lease = asyncio.timeout(lease_time)
     try:
-        yield
-    finally:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
+        async with lease:
+            task = asyncio.create_task(renew(lease))
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    except TimeoutError as exc:
+        if lease.expired():
+            raise PlanningLockLost(run_id) from exc
+        raise
 
 
 async def release_planning(run_id: str, token: str) -> None:
     try:
-        await _r.eval(_CLEAR_IF_SAME, 1, _planning_lock_key(run_id), token)
-    except Exception:
-        pass
+        async with asyncio.timeout(REDIS_ANSWER):
+            await _r.eval(_RELEASE_PLANNING, 2, _planning_lock_key(run_id), _PENDING_PLANNING_KEY, token, run_id)
+    except Exception as exc:
+        get_logger("steer").warning("could not release the planning lock of run %s: %s", run_id, exc)
 
 
-async def clear_planning_locks() -> list[str]:
-    """Drop every planning lock, for a worker that has just started and so holds none. Returns their run ids."""
-    prefix = _planning_lock_key("")
-    try:
-        keys = [key async for key in _r.scan_iter(match=f"{prefix}*")]
-        if keys:
-            await _r.delete(*keys)
-        return [key.removeprefix(prefix) for key in keys]
-    except Exception:
-        return []
+async def pending_planning() -> list[str]:
+    """The runs whose planning turn has not finished, including those whose worker died."""
+    return sorted(await _r.smembers(_PENDING_PLANNING_KEY))
 
 
-async def mark_planning_dirty(run_id: str) -> None:
-    try:
-        await _r.set(_planning_dirty_key(run_id), "1", ex=900)
-    except Exception:
-        pass
+async def mark_planning_dirty(run_id: str, only_if_marked: bool = False) -> bool:
+    """Say that operator input is waiting. With only_if_marked, False when a turn has already taken it."""
+    return bool(await _until_redis_answers(lambda: _r.set(
+        _planning_dirty_key(run_id), "1", ex=PLANNING_DIRTY_TTL, xx=only_if_marked)))
 
 
 async def clear_planning_dirty(run_id: str) -> None:

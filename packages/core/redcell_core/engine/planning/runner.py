@@ -584,13 +584,16 @@ class PlanningRunner(LiveRunner):
         return transcript
 
 
-async def run_planning_turn(bus: Bus, run_id: str) -> None:
+async def run_planning_turn(bus: Bus, run_id: str, *, again: bool = False) -> bool:
     """Run planning turns for a session until no operator input is waiting. Concurrent jobs for the
-    same run hand their work to the one holding the lock instead of answering twice."""
-    await steer.mark_planning_dirty(run_id)
+    same run hand their work to the one holding the lock instead of answering twice. False when the lock
+    was held, so the caller has to come back with `again` in case that holder died."""
+    if not await steer.mark_planning_dirty(run_id, only_if_marked=again):
+        return True
     token = await steer.acquire_planning(run_id)
     if token is None:
-        return
+        return False
+    lost = False
     try:
         async with steer.keeping_planning(run_id, token):
             while True:
@@ -610,10 +613,14 @@ async def run_planning_turn(bus: Bus, run_id: str) -> None:
                         _log.warning("could not post planning turn failure to chat for run %s", run_id)
                 if not await steer.planning_dirty(run_id):
                     break
+    except steer.PlanningLockLost:
+        _log.warning("a planning turn lost its lock and was stopped for run %s", run_id)
+        lost = True
     finally:
         await steer.release_planning(run_id, token)
-    if await steer.planning_dirty(run_id):
-        await run_planning_turn(bus, run_id)
+    if lost or await steer.planning_dirty(run_id):
+        return await run_planning_turn(bus, run_id)
+    return True
 
 
 async def compact_planning(bus: Bus, run_id: str) -> None:

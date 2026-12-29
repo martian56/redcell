@@ -34,7 +34,7 @@ async def on_startup(ctx) -> None:
     from redcell_core.engine.live import reconcile_live_connections
     await reconcile_live_connections()
     await bus.mark_buffered_shells_dirty()
-    for run_id in await steer.clear_planning_locks():
+    for run_id in await steer.pending_planning():
         await ctx["redis"].enqueue_job("plan_turn", run_id)
     ctx["shell_flush"] = asyncio.create_task(shell_output.flush_forever(bus))
     await liveness.queue_recovery(ctx["redis"])

@@ -524,8 +524,10 @@ async def test_a_turn_leaves_a_lock_that_another_turn_took_over(monkeypatch):
     try:
         await run_planning_turn(None, "run-owner-test")
         assert await steer._r.get(key) == "another-turn"
+        assert "run-owner-test" in await steer.pending_planning()
     finally:
         await steer._r.delete(key)
+        await steer._r.srem(steer._PENDING_PLANNING_KEY, "run-owner-test")
 
 
 async def test_the_planning_lock_is_renewed_while_a_turn_runs(monkeypatch):
@@ -544,6 +546,28 @@ async def test_the_planning_lock_is_renewed_while_a_turn_runs(monkeypatch):
     assert 0 < seen["ttl"] <= steer.PLANNING_LOCK_TTL
     assert seen["held"]
     assert not await steer._r.exists(key)
+    assert "run-renew-test" not in await steer.pending_planning()
+
+
+async def test_a_turn_that_loses_its_lock_is_stopped(monkeypatch):
+    run_id = "run-lost-test"
+    key = f"planning-lock:{run_id}"
+    monkeypatch.setattr(steer, "PLANNING_LOCK_RENEW", 0.05)
+    finished = []
+
+    async def fake_turn(self):
+        await steer._r.set(key, "another-turn", ex=60)
+        await asyncio.sleep(3)
+        finished.append(self.run_id)
+
+    monkeypatch.setattr(planning_runner.PlanningRunner, "turn", fake_turn)
+    try:
+        assert await run_planning_turn(None, run_id) is False
+        assert finished == [] and await steer._r.get(key) == "another-turn"
+        assert await steer.planning_dirty(run_id)
+    finally:
+        await steer._r.delete(key, f"planning-dirty:{run_id}")
+        await steer._r.srem(steer._PENDING_PLANNING_KEY, run_id)
 
 
 async def test_a_message_that_lands_as_the_turn_ends_is_still_answered(monkeypatch):
