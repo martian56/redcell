@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProxies, useServers, useSessions, useVpnProfiles } from '@/features/hooks';
+import { keepTabInside, useRestoreFocusOnClose } from '@/components/ui/Dialog';
 import { Icon, type IconName } from '@/components/ui/Icon';
 
 type Group = 'Actions' | 'Pages' | 'Sessions' | 'Servers' | 'Proxies' | 'VPN';
@@ -36,6 +37,10 @@ const PAGES: Item[] = [
 ];
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+  return open ? <CommandPalettePanel onClose={onClose} /> : null;
+}
+
+function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const { data: sessions } = useSessions();
   const { data: servers } = useServers();
@@ -43,7 +48,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const { data: vpnProfiles } = useVpnProfiles();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
+  const panelRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  useRestoreFocusOnClose(panelRef);
 
   const entities = useMemo<Item[]>(
     () => [
@@ -76,16 +83,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   }, [q, entities]);
 
   useEffect(() => {
-    if (open) {
-      setQ('');
-      setActive(0);
-      queueMicrotask(() => inputRef.current?.focus());
-    }
-  }, [open]);
+    inputRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   useEffect(() => setActive(0), [q]);
-
-  if (!open) return null;
 
   const choose = (it?: Item) => {
     const target = it ?? items[active] ?? items[0];
@@ -97,7 +106,15 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   return (
     <div className="overlay on" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div
+        ref={panelRef}
+        className="modal palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        tabIndex={-1}
+        onKeyDown={keepTabInside}
+      >
         <div className="palette-in">
           <Icon name="search" />
           <input
