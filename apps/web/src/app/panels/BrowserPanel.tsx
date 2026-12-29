@@ -6,6 +6,7 @@ import { Button, Empty } from '@/components/ui/primitives';
 
 type Owner = 'operator' | 'agent';
 type Held = { sessionId: string; claim: string; releasing: boolean };
+type Release = { sessionId: string; stored: Promise<boolean>; recovered: Promise<string | null> };
 type Status = 'idle' | 'starting' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 const RELEASE_RETRY_MS = [1000, 3000, 10000];
@@ -13,18 +14,20 @@ const RELEASE_RETRY_MS = [1000, 3000, 10000];
 const newClaim = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-async function retryRelease(first: Promise<unknown>, release: () => Promise<unknown>) {
+async function retryRelease(first: Promise<{ owner: string }>, release: () => Promise<{ owner: string }>) {
   let attempt = first;
   for (const delay of RELEASE_RETRY_MS) {
     try {
-      await attempt;
-      return;
+      return (await attempt).owner;
     } catch {
       await new Promise((resolve) => setTimeout(resolve, delay));
       attempt = release();
     }
   }
-  await attempt.catch(() => undefined);
+  return attempt.then(
+    (result) => result.owner,
+    () => null,
+  );
 }
 
 export function BrowserPanel() {
@@ -33,7 +36,7 @@ export function BrowserPanel() {
   const screenRef = useRef<HTMLDivElement>(null);
   const rfbRef = useRef<RFB | null>(null);
   const heldRef = useRef<Held | null>(null);
-  const releaseRef = useRef<{ sessionId: string; settled: Promise<void> } | null>(null);
+  const releaseRef = useRef<Release | null>(null);
   const takingRef = useRef(false);
   const changeRef = useRef(0);
   const sessionIdRef = useRef(sessionId);
@@ -54,12 +57,16 @@ export function BrowserPanel() {
     if (held) {
       const release = () => api.browser.control(held.sessionId, 'agent', { claim: held.claim, ifHeld: true });
       const first = release();
-      const settled = first.then(
-        () => undefined,
-        () => undefined,
+      const stored = first.then(
+        () => true,
+        () => false,
       );
-      releaseRef.current = { sessionId: held.sessionId, settled };
-      void retryRelease(first, release);
+      const recovered = retryRelease(first, release);
+      const entry = { sessionId: held.sessionId, stored, recovered };
+      releaseRef.current = entry;
+      void recovered.then(() => {
+        if (releaseRef.current === entry) releaseRef.current = null;
+      });
     }
     const rfb = rfbRef.current;
     rfbRef.current = null;
@@ -70,15 +77,17 @@ export function BrowserPanel() {
     if (!sessionId || !screenRef.current) return;
     teardown();
     const attempt = attemptRef.current;
-    changeRef.current += 1;
+    const change = ++changeRef.current;
     takingRef.current = false;
     // Ownership is per session: never carry the previous session's control state over.
     setOperator(false);
     setServerOwner(null);
     setDetail('');
     setStatus('starting');
-    if (releaseRef.current?.sessionId === sessionId) {
-      await releaseRef.current.settled;
+    const release = releaseRef.current;
+    let recovered: Promise<string | null> | null = null;
+    if (release?.sessionId === sessionId) {
+      if (!(await release.stored)) recovered = release.recovered;
       if (attempt !== attemptRef.current) return;
     }
     const started = await api.browser
@@ -86,6 +95,10 @@ export function BrowserPanel() {
       .catch(() => ({ ok: false, detail: 'could not reach the API', owner: undefined }));
     if (attempt !== attemptRef.current || sessionId !== sessionIdRef.current) return;
     setServerOwner(started.owner ?? null);
+    void recovered?.then((owner) => {
+      if (!owner || attempt !== attemptRef.current || change !== changeRef.current) return;
+      setServerOwner(owner === 'operator' ? 'operator' : 'agent');
+    });
     const screen = screenRef.current;
     if (!screen) return;
     if (!started.ok) {

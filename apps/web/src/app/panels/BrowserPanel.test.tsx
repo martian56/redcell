@@ -264,4 +264,16 @@ describe('BrowserPanel', () => {
     expect(await screen.findByText(/agent has control/)).toBeInTheDocument();
     expect(h.control.mock.calls).toEqual([['ses-1', 'agent', undefined]]);
   });
+
+  it('shows the new owner once a failed release is stored after a reconnect', async () => {
+    render(<BrowserPanel />);
+    await takeControl();
+    h.start.mockImplementation(async () => ({ ok: true, owner: 'operator' }));
+    h.control.mockRejectedValueOnce(new Error('503'));
+    act(() => h.instances[0]?.serverClosed());
+    fireEvent.click(await screen.findByRole('button', { name: /^connect$/i }));
+    expect(await screen.findByText(/operator has control/)).toBeInTheDocument();
+    expect(await screen.findByText(/agent has control/, undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(h.control).toHaveBeenCalledTimes(3);
+  });
 });
