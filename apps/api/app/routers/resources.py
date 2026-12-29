@@ -187,11 +187,15 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
+    exclusions = [e.strip() for e in body.exclusions if e.strip()]
+    if problem := draft.exclusion_problem(exclusions):
+        raise HTTPException(422, problem)
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
         "name": body.name, "client": body.client, "kind": body.kind, "source": body.source,
-        "scope": body.scope, "targets": body.targets, "roe": body.roe, "brief": body.brief,
+        "scope": body.scope, "targets": body.targets, "exclusions": exclusions,
+        "roe": body.roe, "brief": body.brief,
         "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id or None,
         "vpn_profile_id": body.vpn_profile_id or None,
         "provider": body.provider, "model": body.model,
@@ -204,7 +208,9 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
     return await _session_schema(s, row)
 
 
-_KEEP_ON_NULL = frozenset({"name", "client", "kind", "scope", "targets", "noise_profile", "interception_mode"})
+_KEEP_ON_NULL = frozenset({
+    "name", "client", "kind", "scope", "targets", "exclusions", "noise_profile", "interception_mode",
+})
 
 
 @router.patch("/sessions/{sid}", response_model=Session)
@@ -492,9 +498,14 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     it even before the agent browses. Needs an active run (the container exists
     only while a run executes); local sessions only for now."""
     session = await _get_session(s, sid)
+    started = await _start_browser(session)
+    return {**started, "owner": await steer.get_browser_owner(sid)}
+
+
+async def _start_browser(session: SessionRow) -> dict[str, object]:
     if session.server_id:
         return {"ok": False, "detail": "live browser view is local-only for now"}
-    container = f"redcell-exec-{sid[:12]}"
+    container = f"redcell-exec-{session.id[:12]}"
     try:
         proc = await asyncio.create_subprocess_exec(
             "docker", "exec", container, "rc-browserd", "start",
@@ -524,11 +535,12 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
 @router.post("/sessions/{sid}/browser/control")
 async def browser_control(sid: str, body: BrowserControlInput, s: AsyncSession = Depends(db)) -> dict[str, str]:
     await _get_session(s, sid)
-    if not await steer.set_browser_owner(sid, body.owner):
+    owner = await steer.set_browser_owner(sid, body.owner, body.claim, if_held=body.if_held)
+    if owner is None:
         raise HTTPException(503, "could not persist browser control; retry")
     # Publish only after the durable write succeeds (live update; the worker reads the durable value authoritatively).
-    await bus.publish_json(browser_channel(sid), {"owner": body.owner})
-    return {"owner": body.owner}
+    await bus.publish_json(browser_channel(sid), {"owner": owner})
+    return {"owner": owner}
 
 
 # ---- agents ----

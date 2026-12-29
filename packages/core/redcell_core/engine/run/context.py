@@ -56,6 +56,8 @@ class ContextMixin:
             summary_parts.append(f"Asked for: {' '.join(asked.split())[:ASKED_MAX]}")
         summary_parts.append(f"Kind: {self.kind}")
         summary_parts.append(f"Scope: {', '.join(self.scope)}")
+        if getattr(self, "exclusions", None):
+            summary_parts.append(f"Exclusions: {', '.join(self.exclusions)}")
         if findings:
             summary_parts.append(
                 f"Findings ({len(findings)}): "

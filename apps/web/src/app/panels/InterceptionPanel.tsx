@@ -33,11 +33,11 @@ const ACTION_TONE: Record<string, string> = {
 
 function argumentText(value: unknown): string {
   if (typeof value !== 'string') return JSON.stringify(value, null, 2);
-  if (value.trim() === '') return JSON.stringify(value);
+  if (value.trim() === '') return `"${value}"`;
   try {
     const parsed: unknown = JSON.parse(value);
     const isPlainText = typeof parsed === 'object' && parsed !== null && JSON.stringify(parsed, null, 2) !== value;
-    return isPlainText ? value : JSON.stringify(value);
+    return isPlainText ? value : `"${value}"`;
   } catch {
     return value;
   }
@@ -66,15 +66,15 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
 
   return (
     <tr className="border-b border-border align-top hover:bg-panel2">
-      <td className="px-3 py-2 font-mono text-text">{event.toolName}</td>
-      <td className="min-w-[200px] px-3 py-2 font-mono text-[11px]">
+      <td className="px-3 py-2 font-mono text-text" data-label="Tool">{event.toolName}</td>
+      <td className="min-w-[200px] px-3 py-2 font-mono text-[11px] panel-card-stack panel-card-val" data-label="Arguments">
         <CallArguments args={event.arguments} />
       </td>
-      <td className="px-3 py-2 font-mono text-[11px] text-faint">
+      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Rule">
         {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
       </td>
-      <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(event.createdAt)}</td>
-      <td className="px-3 py-2">
+      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(event.createdAt)}</td>
+      <td className="px-3 py-2 panel-card-actions">
         <span className="flex items-center gap-1.5">
           <Button
             variant="primary"
@@ -107,7 +107,7 @@ function PendingTab({ sessionId }: { sessionId: string }) {
   if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
 
   return (
-    <table className="w-full border-collapse text-xs">
+    <table className="w-full border-collapse text-xs tbl-cards panel-cards">
       <thead>
         <tr>
           <th className={th}>Tool</th>
@@ -221,7 +221,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
         ) : !data || data.length === 0 ? (
           <Empty>No interception rules configured.</Empty>
         ) : (
-          <table className="w-full border-collapse text-xs">
+          <table className="w-full border-collapse text-xs tbl-cards panel-cards">
             <thead>
               <tr>
                 <th className={th}>Pattern</th>
@@ -235,10 +235,10 @@ function RulesTab({ sessionId }: { sessionId: string }) {
             <tbody>
               {data.map((rule) => (
                 <tr key={rule.id} className="border-b border-border hover:bg-panel2">
-                  <td className="px-3 py-2 font-mono text-text">{rule.pattern}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{rule.patternType}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-muted">{rule.toolFilter || '*'}</td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 font-mono text-text" data-label="Pattern">{rule.pattern}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Type">{rule.patternType}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Tool">{rule.toolFilter || '*'}</td>
+                  <td className="px-3 py-2" data-label="Action">
                     <span
                       className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
                       style={{
@@ -249,8 +249,8 @@ function RulesTab({ sessionId }: { sessionId: string }) {
                       {rule.action}
                     </span>
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(rule.createdAt)}</td>
-                  <td className="px-3 py-2">
+                  <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Created">{timeAgo(rule.createdAt)}</td>
+                  <td className="px-3 py-2 panel-card-actions">
                     <Button
                       variant="ghost"
                       className="h-6 px-2 text-[10px] text-faint hover:text-crit"
@@ -278,7 +278,7 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
   if (resolved.length === 0) return <Empty>No past interception decisions.</Empty>;
 
   return (
-    <table className="w-full border-collapse text-xs">
+    <table className="w-full border-collapse text-xs tbl-cards panel-cards">
       <thead>
         <tr>
           <th className={th}>Tool</th>
@@ -290,8 +290,8 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
       <tbody>
         {resolved.map((ev) => (
           <tr key={ev.id} className="border-b border-border hover:bg-panel2">
-            <td className="px-3 py-2 font-mono text-text">{ev.toolName}</td>
-            <td className="px-3 py-2">
+            <td className="px-3 py-2 font-mono text-text" data-label="Tool">{ev.toolName}</td>
+            <td className="px-3 py-2" data-label="Status">
               <span
                 className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
                 style={{
@@ -302,8 +302,8 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
                 {ev.status}
               </span>
             </td>
-            <td className="px-3 py-2 font-mono text-[11px] text-muted">{ev.decidedBy || '-'}</td>
-            <td className="px-3 py-2 font-mono text-[11px] text-faint">
+            <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Decided by">{ev.decidedBy || '-'}</td>
+            <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
               {ev.decidedAt ? timeAgo(ev.decidedAt) : '-'}
             </td>
           </tr>

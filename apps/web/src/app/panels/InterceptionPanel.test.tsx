@@ -132,7 +132,7 @@ describe('InterceptionPanel pending calls', () => {
 
   it('tells text apart from the number or value it looks like', async () => {
     h.api.interceptions.listEvents.mockResolvedValue([
-      pending('ev-1', { text: 'false', flag: false, port: '80', blank: '', body: '{"a": 1}', plain: 'whoami' }),
+      pending('ev-1', { text: 'false', flag: false, port: '80', blank: '', body: '{"a": 1}', pretty: '{\n  "a": 1\n}', plain: 'whoami' }),
     ]);
     renderPending();
 
@@ -142,6 +142,7 @@ describe('InterceptionPanel pending calls', () => {
     expect(await shown('port')).toBe('"80"');
     expect(await shown('blank')).toBe('""');
     expect(await shown('body')).toBe('{"a": 1}');
+    expect(await shown('pretty')).toBe('"{\n  "a": 1\n}"');
     expect(await shown('plain')).toBe('whoami');
   });
 

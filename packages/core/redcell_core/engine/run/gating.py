@@ -82,13 +82,37 @@ class GatingMixin:
                 hosts.add(host)
         return hosts
 
+    async def _current_exclusions(self) -> list[str]:
+        """The session's exclusions as saved now, so one added while the run is going counts at once."""
+        session_id = getattr(self, "session_id", "")
+        if session_id:
+            async with session_scope() as s:
+                session = await sessions_repo.get(s, session_id)
+            if session is not None:
+                self.exclusions = list(session.exclusions or [])
+        return getattr(self, "exclusions", None) or []
+
+    async def _exclusion_block(self, text: str) -> dict[str, Any] | None:
+        exclusions = await self._current_exclusions()
+        excluded = scope.excluded_in_command(text, exclusions)
+        if not excluded:
+            return None
+        await self._event("orchestrator", "steer", f"blocked excluded command target: {', '.join(excluded)}")
+        return {"error": f"blocked: this targets excluded host(s) {', '.join(excluded)} "
+                         f"(exclusions: {', '.join(exclusions)}); do not touch excluded hosts, and leave them "
+                         "out of any range"}
+
     async def _command_scope_block(self, command: str) -> dict[str, Any] | None:
         """Scope-gate a free-form command for offensive kinds. Passive kinds
         (osint/code/mobile) legitimately reach third-party sources, so they are
         never gated here; tool/infra download hosts and loopback are allowed.
-        When the deterministic check flags potential violations, an LLM judge
-        decides whether the command targets them offensively or just uses them
-        as third-party recon tools."""
+        Explicit exclusions always block deterministically before any bypass or
+        LLM scope judge. When the deterministic check flags potential violations,
+        an LLM judge decides whether the command targets them offensively or just
+        uses them as third-party recon tools."""
+        if (blocked := await self._exclusion_block(command)):
+            return blocked
+        exclusions = self.exclusions
         if not self._kindspec.exploits or not self.scope:
             return None
         suspects = []
@@ -101,7 +125,7 @@ class GatingMixin:
                 continue
             if hl in self._INFRA_HOSTS or hl.endswith(".ngrok.io"):
                 continue
-            if not scope.in_scope(host, self.scope):
+            if not scope.in_scope(host, self.scope, exclusions):
                 suspects.append(host)
         if not suspects:
             return None
@@ -121,7 +145,12 @@ class GatingMixin:
                          f"(scope: {', '.join(self.scope)}); target an in-scope host or ask the operator to widen scope"}
 
     async def _scope_block(self, target: str) -> dict[str, Any] | None:
-        if scope.in_scope(target, self.scope):
+        exclusions = await self._current_exclusions()
+        if scope.is_excluded(target, exclusions) or scope.excluded_in_command(target, exclusions):
+            await self._event("orchestrator", "steer", f"blocked excluded target: {target}")
+            return {"error": f"target {target!r} is excluded ({', '.join(exclusions)}); "
+                             "do not touch excluded hosts, and leave them out of any range"}
+        if scope.in_scope(target, self.scope, exclusions):
             return None
         await self._event("orchestrator", "steer", f"blocked out-of-scope target: {target}")
         return {"error": f"target {target!r} is out of scope ({', '.join(self.scope) or 'unset'}); "

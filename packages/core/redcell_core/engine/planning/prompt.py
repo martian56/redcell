@@ -34,7 +34,8 @@ SYSTEM = (
     "- Leave provider and model out of propose_settings unless the operator asks for a different model. The run "
     "uses the default model on its own.\n"
     "- The brief is a few sentences of objectives, constraints and specifics for the agents that run the "
-    "engagement. Rules of engagement hold the testing window, exclusions and limits.\n"
+    "engagement. Rules of engagement hold the testing window and limits. Put hosts, domains, wildcards, IPs, "
+    "CIDRs or URLs the operator ruled out in exclusions so both planning and the run stay off them.\n"
     "- When the operator wants one specific result rather than a broad assessment (capture a flag, prove one "
     "named issue, get access to one host, answer one question), start the brief with that objective in plain "
     "words and say the run should stop and report once it is reached, for example: Objective: buy the hidden "
@@ -72,6 +73,10 @@ PROPOSE = {
                           "description": "In-scope domains, wildcards, IPs or CIDRs."},
                 "targets": {"type": "array", "items": {"type": "string"},
                             "description": "Concrete starting points: URLs, hosts or IPs."},
+                "exclusions": {"type": "array", "items": {"type": "string"},
+                               "description": ("Out-of-scope domains, wildcards, hosts, IPs, CIDRs or URLs "
+                                               "the operator ruled out. Exclusions override scope and targets "
+                                               "on the same host regardless of port.")},
                 "server_id": {"type": "string", "description": "Execution server id, or empty for this host."},
                 "proxy_id": {"type": "string", "description": "Egress proxy id, or empty for direct."},
                 "vpn_profile_id": {"type": "string", "description": "VPN profile id, or empty for none."},
@@ -169,6 +174,7 @@ def context(snap: dict[str, Any], catalog: Catalog, named: Named, budget: Budget
             "source": snap.get("source"),
             "scope": snap.get("scope"),
             "targets": snap.get("targets"),
+            "exclusions": snap.get("exclusions"),
             "execution server": servers[server]["name"] if server in servers else "this host",
             "egress proxy": catalog.proxies.get(snap.get("proxy_id") or "", "direct"),
             "VPN": catalog.vpns.get(snap.get("vpn_profile_id") or "", {}).get("name", "none"),

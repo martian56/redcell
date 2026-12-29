@@ -199,7 +199,7 @@ function CardRows({
       ) : undefined,
     );
   };
-  const list = (key: 'scope' | 'targets') =>
+  const list = (key: 'scope' | 'targets' | 'exclusions') =>
     row(
       key,
       <span className="font-mono text-[12px]">{listText(values[key])}</span>,
@@ -251,6 +251,7 @@ function CardRows({
         ) : null}
         {!isCode && !isMobile ? list('scope') : null}
         {!isCode && !isMobile ? list('targets') : null}
+        {!isCode && !isMobile ? list('exclusions') : null}
       </Group>
       <Group title="Where it runs">
         {row(

@@ -57,6 +57,7 @@ export function settingsValues(s: Session): SessionSettingsValues {
     source: s.source ?? '',
     scope: [...s.scope],
     targets: [...s.targets],
+    exclusions: [...(s.exclusions ?? [])],
     serverId: s.serverId ?? '',
     proxyId: s.proxyId ?? '',
     vpnProfileId: s.vpnProfileId ?? '',
@@ -553,6 +554,9 @@ export function createMockClient(): ApiClient {
   });
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
   const objectUrls = new Map<string, string>();
+  const browserOwners = new Map<string, 'operator' | 'agent'>();
+  const browserHolders = new Map<string, string>();
+  const releasedBrowserClaims = new Set<string>();
   const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
   const helperStatus = (main?: { runId?: string; provider?: string; model?: string }): HelperStatus[] => {
     const run = main?.runId ? db.runs.find((r) => r.id === main.runId) : undefined;
@@ -814,6 +818,7 @@ export function createMockClient(): ApiClient {
           source: input.source,
           scope: input.scope,
           targets: input.targets,
+          exclusions: [...(input.exclusions ?? [])],
           roe: input.roe,
           brief: input.brief,
           status: 'active',
@@ -845,6 +850,7 @@ export function createMockClient(): ApiClient {
           kind: 'general',
           scope: [],
           targets: [],
+          exclusions: [],
           status: 'planning',
           createdAt: now(),
           servers: [],
@@ -1807,10 +1813,22 @@ export function createMockClient(): ApiClient {
       },
     },
     browser: {
-      async start() {
-        return { ok: true };
+      async start(sessionId) {
+        return { ok: true, owner: browserOwners.get(sessionId) ?? 'agent' };
       },
-      async control(_sessionId, owner) {
+      async control(sessionId, owner, { claim, ifHeld } = {}) {
+        const current = { owner: browserOwners.get(sessionId) ?? 'agent' };
+        const claimKey = `${sessionId}:${claim}`;
+        if (owner === 'operator') {
+          if (claim && releasedBrowserClaims.has(claimKey)) return current;
+          if (claim) browserHolders.set(sessionId, claim);
+          else browserHolders.delete(sessionId);
+        } else {
+          if (claim) releasedBrowserClaims.add(claimKey);
+          if (ifHeld && (!claim || browserHolders.get(sessionId) !== claim)) return current;
+          browserHolders.delete(sessionId);
+        }
+        browserOwners.set(sessionId, owner);
         return { owner };
       },
       vncUrl(sessionId) {

@@ -94,6 +94,7 @@ class OrchestratorContext:
     goal: str
     scope: list[str]
     targets: list[str]
+    exclusions: list[str] | None = None
     roe: str | None = None
     brief: str | None = None
     instruction: str | None = None

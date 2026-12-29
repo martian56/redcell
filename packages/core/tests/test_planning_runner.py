@@ -683,3 +683,39 @@ async def test_an_app_uploaded_during_the_model_call_counts_for_start_blockers(m
     results = {m["name"]: json.loads(m["content"]) for m in run.planner["messages"] if m.get("role") == "tool"}
     assert not any("app binary" in p for p in results["propose_settings"].get("start_blockers", []))
     assert r._files == ["app.apk"]
+
+
+async def test_exclusion_saved_mid_turn_blocks_the_next_planner_probe(monkeypatch):
+    sid, rid = await _draft("Test https://app.acme.com and https://admin.acme.com")
+    r = PlanningRunner(_Bus(), rid)
+    r.session_id = sid
+    r._snap = {
+        "name": "Acme", "client": "", "kind": "network", "source": "",
+        "scope": ["*.acme.com"], "targets": ["https://app.acme.com", "https://admin.acme.com"],
+        "exclusions": [], "server_id": "", "proxy_id": "", "vpn_profile_id": "", "servers": [],
+        "provider": "", "model": "", "noise_profile": "balanced", "interception_mode": "autonomous",
+        "roe": "", "brief": "",
+    }
+    r._rebuild_named()
+    probed: list[str] = []
+
+    async def fake_probe(probe):
+        probed.append(probe.target)
+        return {"ok": True}
+
+    async def quiet_event(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(r, "_probe", fake_probe)
+    monkeypatch.setattr(r, "_event", quiet_event)
+
+    first = await r.dispatch("port_check", {"host": "app.acme.com"})
+    assert first == {"ok": True} and probed == ["app.acme.com"]
+
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"exclusions": ["admin.acme.com:8443"]})
+
+    blocked = await r.dispatch("port_check", {"host": "admin.acme.com"})
+    assert blocked.get("blocked") is True
+    assert "not named by the operator" in blocked["error"]
+    assert probed == ["app.acme.com"]
