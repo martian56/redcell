@@ -236,6 +236,8 @@ class TargetArtifactsMixin:
         return artifacts_repo.LEFT, f"cleanup command exited {res.exit_code}"
 
     async def _http_status(self, url: str) -> int:
+        if scope.is_excluded(url, await self._current_exclusions()):
+            return 0
         cmd = f"curl -sk -o /dev/null -w '%{{http_code}}' --max-time 15 {shlex.quote(url)}"
         try:
             res = await asyncio.wait_for(self._exec(cmd), 30.0)
