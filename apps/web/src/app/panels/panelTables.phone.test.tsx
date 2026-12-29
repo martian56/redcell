@@ -71,6 +71,25 @@ describe('session panel tables on a phone', () => {
     });
   });
 
+  it('leaves the shared phone cards of the list pages without the panel sizing rules', async () => {
+    await withMobileCss(true, () => {
+      render(
+        <table className="tbl tbl-cards">
+          <tbody>
+            <tr>
+              <td data-label="Host">10.0.0.5</td>
+            </tr>
+          </tbody>
+        </table>,
+      );
+      const cell = screen.getByText('10.0.0.5');
+      expect(getComputedStyle(cell).display).toBe('flex');
+      expect(getComputedStyle(cell).minWidth).not.toBe('0px');
+      expect(getComputedStyle(cell.closest('tr') as HTMLElement).gridTemplateColumns).not.toBe('minmax(0px, 1fr)');
+      expect(getComputedStyle(screen.getByRole('table')).display).not.toBe('block');
+    });
+  });
+
   it('turns Findings rows into phone cards with visible actions and a full-width detail drawer', async () => {
     const base = createMockClient();
     const evidence: EvidenceEntry[] = [

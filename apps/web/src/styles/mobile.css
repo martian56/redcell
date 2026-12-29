@@ -185,7 +185,6 @@
   flex-wrap: wrap;
 }
 :where(.rc-phone) .tbl-cards {
-  display: block;
   overflow-x: visible;
   white-space: normal;
 }
@@ -197,7 +196,6 @@
 }
 :where(.rc-phone) .tbl-cards tbody tr {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
   gap: 7px;
   padding: 12px;
   margin-bottom: 8px;
@@ -209,13 +207,11 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-width: 0;
   padding: 0;
   border: none;
 }
 :where(.rc-phone) .tbl-cards tbody tr td[data-label]::before {
   content: attr(data-label);
-  flex: none;
   color: var(--tx-3);
   font-size: 12px;
   font-weight: 500;
@@ -562,7 +558,11 @@
 }
 
 :where(.rc-phone) .panel-cards {
+  display: block;
   padding: 8px;
+}
+:where(.rc-phone) .panel-cards tbody tr {
+  grid-template-columns: minmax(0, 1fr);
 }
 :where(.rc-phone) .panel-cards tbody tr:last-child {
   margin-bottom: 0;
@@ -572,9 +572,13 @@
   border-bottom-right-radius: 0;
 }
 :where(.rc-phone) .panel-cards tbody tr td {
+  min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;
   text-align: right;
+}
+:where(.rc-phone) .panel-cards tbody tr td[data-label]::before {
+  flex: none;
 }
 :where(.rc-phone) .panel-cards tbody tr td:not([data-label]) {
   text-align: left;
