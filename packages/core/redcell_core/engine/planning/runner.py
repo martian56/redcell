@@ -82,6 +82,7 @@ class PlanningRunner(LiveRunner):
         self._unseen_fields: set[str] = set()
         self._unseen_edits: list[str] = []
         self._named = gate.Named()
+        self._named_exclusions: list[str] = []
         self._operator_texts: list[str] = []
         self._fresh_texts: list[str] = []
         self._budget = gate.Budget()
@@ -272,9 +273,10 @@ class PlanningRunner(LiveRunner):
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, patch)
 
-    def _rebuild_named(self) -> None:
+    def _rebuild_named(self, exclusions: list[str] | None = None) -> None:
         named = gate.Named()
-        named.exclude_values(self._snap.get("exclusions") or [])
+        self._named_exclusions = list(self._snap.get("exclusions") or []) if exclusions is None else exclusions
+        named.exclude_values(self._named_exclusions)
         for key in ("roe", "brief"):
             named.exclude_text(str(self._snap.get(key) or ""))
         for text in self._operator_texts:
@@ -337,8 +339,14 @@ class PlanningRunner(LiveRunner):
         if session is None:
             return
         latest = list(getattr(session, "exclusions", None) or [])
-        if latest:
-            self._named.exclude_values(latest)
+        if latest != self._named_exclusions:
+            self._rebuild_named(latest)
+
+    async def _probe_excluded(self, target: str) -> str | None:
+        await self._refresh_exclusions()
+        if not self._named.excludes(target):
+            return None
+        return f"{target} is excluded now, so the lookup was not run."
 
     async def dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "propose_settings":
@@ -365,7 +373,7 @@ class PlanningRunner(LiveRunner):
             return {"error": problem}
         await self._governor_acquire(probe.target, "planner")
         await self._event("planner", "tool", f"{probe.tool} {probe.target}")
-        res = await self._exec(probe.command)
+        res = await self._exec(probe.command, guard=lambda: self._probe_excluded(probe.target))
         self._budget.calls_used += 1
         output = getattr(res, "output", "") or ""
         if output.startswith("[REDCELL]"):

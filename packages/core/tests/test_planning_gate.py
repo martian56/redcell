@@ -644,7 +644,7 @@ def test_structured_exclusions_support_short_ipv4_ranges_single_label_wildcards_
     plain_label = Named()
     plain_label.exclude_values(["dev"])
     plain_label.add_values(["dev", "app.dev"])
-    assert plain_label.hosts == {"app.dev"}
+    assert plain_label.hosts == set()
 
     int_to_dotted = Named()
     int_to_dotted.exclude_values(["2130706433"])

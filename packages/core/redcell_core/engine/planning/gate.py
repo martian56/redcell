@@ -798,6 +798,7 @@ class Named:
     networks: set[str] = field(default_factory=set)
     excluded_hosts: set[str] = field(default_factory=set)
     excluded_networks: set[str] = field(default_factory=set)
+    exclusion_entries: set[str] = field(default_factory=set)
     unread: bool = False
 
     @classmethod
@@ -807,12 +808,14 @@ class Named:
                    networks=set(data.get("networks") or []),
                    excluded_hosts=set(data.get("excluded_hosts") or []),
                    excluded_networks=set(data.get("excluded_networks") or []),
+                   exclusion_entries=set(data.get("exclusion_entries") or []),
                    unread=bool(data.get("unread")))
 
     def to_json(self) -> dict[str, Any]:
         return {"hosts": sorted(self.hosts), "urls": sorted(self.urls), "networks": sorted(self.networks),
                 "excluded_hosts": sorted(self.excluded_hosts),
-                "excluded_networks": sorted(self.excluded_networks), "unread": self.unread}
+                "excluded_networks": sorted(self.excluded_networks),
+                "exclusion_entries": sorted(self.exclusion_entries), "unread": self.unread}
 
     def _network_excluded(self, network: str, index: dict[tuple[int, int], set[int]] | None = None) -> bool:
         return self.unread or _covered(network, _network_index(self.excluded_networks) if index is None else index)
@@ -823,7 +826,7 @@ class Named:
         host = (host or "").strip().lower().rstrip(".")
         if not host:
             return False
-        if host in self.excluded_hosts:
+        if host in self.excluded_hosts or scope_mod.is_excluded(host, list(self.exclusion_entries)):
             return True
         ip = _canonical_ip(host)
         if ip is None:
@@ -879,6 +882,7 @@ class Named:
             value = (raw or "").strip()
             if not value:
                 continue
+            self.exclusion_entries.add(value)
             if "://" in value:
                 try:
                     raw_host = urlsplit(value).hostname or ""
@@ -892,7 +896,8 @@ class Named:
                         excluded_hosts.add(f"*.{host}")
                 continue
             span = scope_mod._entry_range(value)
-            if span is not None and _add_range_exclusions(span, excluded_hosts, excluded_networks):
+            if span is not None:
+                _add_range_exclusions(span, excluded_hosts, excluded_networks)
                 continue
             host_part = _host_part(value)
             is_wildcard = host_part.startswith("*.")
@@ -902,6 +907,7 @@ class Named:
                 if is_wildcard and "." not in host and _ip(host) is None:
                     excluded_hosts.add(f"*.{host}")
         self._add_exclusions(excluded_hosts, excluded_networks)
+        self._prune()
 
     def exclude_text(self, text: str) -> None:
         if not self._readable(text):
@@ -969,6 +975,9 @@ class Named:
                 self.hosts.add(value)
         elif not self._network_excluded(value):
             self.networks.add(value)
+
+    def excludes(self, host: str) -> bool:
+        return self._is_excluded(host)
 
     def names_host(self, host: str) -> bool:
         return host in self.hosts and not self._is_excluded(host)

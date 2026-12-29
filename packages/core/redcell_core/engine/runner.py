@@ -1014,12 +1014,15 @@ class LiveRunner(
 
     _INTERRUPT_MARK = "[interrupted by operator]"
 
-    async def _exec(self, command: str, on_output=None) -> ExecResult:
+    async def _exec(self, command: str, on_output=None, guard=None) -> ExecResult:
         held = await self._vpn_gate(command)
         if held is not None:
             if on_output:
                 await on_output(held.output + "\r\n")
             return held
+        refused = await guard() if guard is not None else None
+        if refused:
+            return ExecResult(exit_code=1, output=f"[REDCELL] {refused}")
         task = asyncio.create_task(self.backend.run(command, on_output=on_output))
         self._cmd_tasks.add(task)
         try:
