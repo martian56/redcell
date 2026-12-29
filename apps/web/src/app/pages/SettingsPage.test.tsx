@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('@/features/hooks', () => ({
   useSettings: () => ({ data: h.settings }),
-  useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'] }] }),
+  useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'], needsKey: true }] }),
   useProviderKeys: () => ({ data: h.keys }),
   useCapabilities: () => ({ data: undefined }),
   useNgrokStatus: () => ({ data: { configured: h.ngrok } }),
@@ -156,5 +156,15 @@ describe('removing saved credentials', () => {
     });
     expect(call.mock.calls).toEqual([args]);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it('shows an unreadable provider key as unreadable instead of saved', () => {
+    h.keys = [{ providerId: 'openai', hasKey: false, unreadable: true }];
+    renderPage('/settings');
+    expect(screen.getByText('Key unreadable')).toBeInTheDocument();
+    expect(screen.queryByText('Key set')).not.toBeInTheDocument();
+    expect(screen.queryByText('No key')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 });
