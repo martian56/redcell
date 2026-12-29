@@ -110,7 +110,11 @@ export function Dropdown<T extends string>({
   }, [align, block, width]);
 
   useEffect(() => {
-    if (!open || disabled) return;
+    if (disabled) {
+      setOpen(false);
+      return;
+    }
+    if (!open) return;
     place();
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;

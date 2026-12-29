@@ -87,4 +87,23 @@ describe('Dropdown', () => {
     expect(trigger).toHaveFocus();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('stays closed when it is enabled again after being disabled while open', () => {
+    const menu = (disabled: boolean) => (
+      <Dropdown
+        disabled={disabled}
+        options={[{ value: 'a', label: 'Option A' }]}
+        onChange={() => undefined}
+        trigger={<span>Choose</span>}
+      />
+    );
+    const { rerender } = render(menu(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Choose' }));
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    rerender(menu(true));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    rerender(menu(false));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choose' })).toHaveAttribute('aria-expanded', 'false');
+  });
 });
