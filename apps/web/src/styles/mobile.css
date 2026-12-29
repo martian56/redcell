@@ -277,6 +277,22 @@
 }
 
 
+.rc-modal,
+.rc-modal-panel,
+.rc-modal-panel *,
+.overlay,
+.modal,
+.modal *,
+.mdrawer-backdrop,
+.mdrawer,
+.mdrawer-nav {
+  overscroll-behavior: contain;
+}
+:where(.rc-phone):has([aria-modal='true']) .body-normal,
+:where(.rc-phone):has([aria-modal='true']) .mws-body {
+  overflow: hidden;
+}
+
 :where(.rc-phone) .rc-modal {
   place-items: end center;
   padding: 0;

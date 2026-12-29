@@ -5,6 +5,27 @@ import { refreshApp } from '@/lib/refreshApp';
 const THRESHOLD = 70;
 const MAX = 110;
 const DAMP = 0.5;
+const OVERLAY_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [aria-modal="true"], [data-popover], .rc-modal, .overlay, .mdrawer-backdrop, .menu';
+
+function targetElement(target: EventTarget | null): Element | null {
+  if (target instanceof Element) return target;
+  if (target instanceof Node) return target.parentElement;
+  return null;
+}
+
+function insideOverlay(target: Element | null): boolean {
+  return !!target?.closest(OVERLAY_SELECTOR);
+}
+
+function hasScrolledAncestor(target: Element | null, boundary: HTMLElement): boolean {
+  let node = target;
+  while (node && node !== boundary) {
+    if (node instanceof HTMLElement && node.scrollTop > 0) return true;
+    node = node.parentElement;
+  }
+  return false;
+}
 
 export function PullToRefresh({ className, children }: { className?: string; children: ReactNode }) {
   const isMobile = useIsMobile();
@@ -26,12 +47,23 @@ export function PullToRefresh({ className, children }: { className?: string; chi
 
     const onStart = (e: TouchEvent) => {
       const t = e.touches[0];
-      startY.current = t && el.scrollTop <= 0 && !refreshingRef.current ? t.clientY : null;
+      const target = targetElement(e.target);
+      if (
+        !t ||
+        el.scrollTop > 0 ||
+        refreshingRef.current ||
+        insideOverlay(target) ||
+        hasScrolledAncestor(target, el)
+      ) {
+        startY.current = null;
+        return;
+      }
+      startY.current = t.clientY;
     };
     const onMove = (e: TouchEvent) => {
       const t = e.touches[0];
       if (startY.current === null || !t) return;
-      if (el.scrollTop > 0) {
+      if (el.scrollTop > 0 || hasScrolledAncestor(targetElement(e.target), el)) {
         startY.current = null;
         setDist(0);
         return;
