@@ -137,10 +137,10 @@ export function ProxyPanel() {
                 className="cursor-pointer border-b border-border hover:bg-panel2"
               >
                 <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="#">
-                  <span className="inline-flex items-center gap-1.5">
+                  <span className="phone:inline-flex phone:items-center">
                     {p.id}
                     {p.findingId && (
-                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" title="Bound to finding" />
+                      <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent" title="Bound to finding" />
                     )}
                   </span>
                 </td>

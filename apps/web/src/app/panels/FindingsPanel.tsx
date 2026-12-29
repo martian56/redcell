@@ -307,7 +307,7 @@ export function FindingsPanel() {
                 <td className={cn('px-3 py-2 text-text panel-card-stack', dismissed && 'line-through')} data-label="Title">{f.title}</td>
                 <td className="px-3 py-2 font-mono text-faint panel-card-stack" data-label="Location">{f.location}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-label="Status">
-                  <span className="inline-flex items-center gap-2 phone:flex-wrap phone:justify-end">
+                  <span className="phone:inline-flex phone:flex-wrap phone:items-center phone:justify-end phone:gap-2">
                     {f.status === 'verified' ? (
                       <span className="font-mono text-[11px] font-bold text-live">verified</span>
                     ) : dismissed ? (
@@ -316,12 +316,12 @@ export function FindingsPanel() {
                       <span className="font-mono text-[11px] text-faint">{f.status}</span>
                     )}
                     {isDup.has(f.id) && (
-                      <span className="rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint">
+                      <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint phone:ml-0">
                         dup
                       </span>
                     )}
                     {f.evidenceRequest && (
-                      <span className="rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink">
+                      <span className="ml-2 rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink phone:ml-0">
                         evidence
                       </span>
                     )}
