@@ -5,6 +5,7 @@ describe('phaseLabel', () => {
   it('names the phases of a code review for reading code', () => {
     expect(phaseLabel('Reconnaissance', 'code')).toBe('Mapping');
     expect(phaseLabel('Exploitation', 'code')).toBe('Review');
+    expect(phaseLabel('Post-Exploitation', 'code')).toBe('Review');
     expect(phaseLabel('Reporting', 'code')).toBe('Reporting');
   });
 

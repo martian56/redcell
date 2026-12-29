@@ -51,7 +51,7 @@ class Kind:
     def _worded(self, tool: dict[str, Any]) -> dict[str, Any]:
         name = tool["function"]["name"]
         if name == "set_phase" and self.phase_names:
-            shown = [label for _, label in self.phase_names]
+            shown = list(dict.fromkeys(label for _, label in self.phase_names))
             tool = deepcopy(tool)
             tool["function"]["description"] = (
                 "Update the phase shown on the operator's console. Phases only move forward "

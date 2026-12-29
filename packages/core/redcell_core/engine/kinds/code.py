@@ -26,7 +26,10 @@ CODE = Kind(
     seeds_hosts=False,
     mounts_source=True,
     exploits=False,
-    phase_names=(("Reconnaissance", "Mapping"), ("Exploitation", "Review"), ("Reporting", "Reporting")),
+    phase_names=(
+        ("Reconnaissance", "Mapping"), ("Exploitation", "Review"), ("Post-Exploitation", "Review"),
+        ("Reporting", "Reporting"),
+    ),
     agent_examples=("code-review", "auth-review", "secrets-review", "dependency-review"),
     sections=(
         orchestrator("code_role", (
