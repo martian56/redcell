@@ -1,7 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { MobileDrawer } from './MobileDrawer';
 
@@ -109,5 +111,54 @@ describe('MobileDrawer', () => {
     } finally {
       style.remove();
     }
+  });
+
+  it('traps Tab and Shift+Tab inside the drawer and returns focus to the opener on close', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <MemoryRouter>
+          <button type="button" onClick={() => setOpen(true)}>
+            Menu trigger
+          </button>
+          <MobileDrawer
+            open={open}
+            onClose={() => setOpen(false)}
+            onUpdate={() => undefined}
+            onToggleTheme={() => undefined}
+            onSignOut={() => undefined}
+          />
+          <button type="button">Page behind</button>
+        </MemoryRouter>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Menu trigger' });
+    await user.click(trigger);
+
+    const drawer = screen.getByRole('dialog', { name: 'Menu' });
+    expect(drawer).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Sign out' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Page behind' })).not.toHaveFocus();
+
+    await user.tab();
+    const firstLink = drawer.querySelector('a[href]') as HTMLElement;
+    expect(firstLink).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    const backdrop = screen.getByRole('dialog', { name: 'Menu' }).parentElement as HTMLElement;
+    const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    fireEvent(backdrop, mousedown);
+    expect(mousedown.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 });
