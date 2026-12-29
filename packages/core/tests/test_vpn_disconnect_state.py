@@ -650,3 +650,84 @@ async def test_sessions_repo_get_for_update_locks_row():
     sql = str(stmt.compile(dialect=postgresql.dialect()))
     assert "FOR UPDATE" in sql
     assert stmt.get_execution_options().get("populate_existing") is True
+
+
+async def _cancel(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize("fail_updates", [0, 1])
+async def test_operator_disconnect_cancelled_during_teardown_still_saves_the_state(monkeypatch, fail_updates):
+    db = _FakeDb({"ses-c": {"status": "connected", "kept": False, "profile_id": "vpn-1"}})
+    db.install(monkeypatch)
+    db.fail_updates = fail_updates
+    monkeypatch.setattr(keeper_mod, "DISCONNECT_RETRY_INTERVAL", 60.0)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+    stopping, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_disconnect():
+        stopping.set()
+        await finish.wait()
+
+    tunnel = _Tunnel(disconnect_fn=slow_disconnect)
+    runner = _Runner("ses-c", "run-1", tunnel)
+    try:
+        operator = asyncio.create_task(runner._vpn_operator_disconnect())
+        await stopping.wait()
+        await _cancel(operator)
+
+        assert await runner._hand_over_vpn() is False
+        cleanup = asyncio.create_task(runner._disconnect_vpn())
+        await asyncio.sleep(0.02)
+        assert not cleanup.done()
+        finish.set()
+        await asyncio.wait_for(cleanup, timeout=1.0)
+
+        assert tunnel.disconnected == 1
+        assert await keeper.flush_pending_disconnects_once() == fail_updates
+        assert db.rows["ses-c"].vpn_state["status"] == "disconnected"
+        assert [text for _, _, text in runner.events] == ["VPN disconnected: the operator disconnected it"]
+    finally:
+        if keeper._pending_task is not None:
+            keeper._pending_task.cancel()
+
+
+async def test_operator_disconnect_cancelled_during_the_save_still_saves_the_state(monkeypatch):
+    db = _FakeDb({"ses-cs": {"status": "connected", "kept": False, "profile_id": "vpn-1"}})
+    db.install(monkeypatch)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+    saving, finish = asyncio.Event(), asyncio.Event()
+    update = keeper_mod.sessions_repo.update
+
+    async def slow_update(s, sid, data):
+        saving.set()
+        await finish.wait()
+        return await update(s, sid, data)
+
+    monkeypatch.setattr(keeper_mod.sessions_repo, "update", slow_update)
+    runner = _Runner("ses-cs", "run-1", _Tunnel())
+    operator = asyncio.create_task(runner._vpn_operator_disconnect())
+    await saving.wait()
+    await _cancel(operator)
+    finish.set()
+    await asyncio.wait_for(runner._disconnect_vpn(), timeout=1.0)
+
+    assert db.rows["ses-cs"].vpn_state["status"] == "disconnected"
+
+
+async def test_a_second_operator_disconnect_does_not_post_the_notice_twice(monkeypatch):
+    db = _FakeDb({"ses-2x": {"status": "connected", "kept": False, "profile_id": "vpn-1"}})
+    db.install(monkeypatch)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+    tunnel = _Tunnel()
+    runner = _Runner("ses-2x", "run-1", tunnel)
+
+    await asyncio.gather(runner._vpn_operator_disconnect(), runner._vpn_operator_disconnect())
+
+    assert tunnel.disconnected == 1
+    assert len(runner.messages) == 1

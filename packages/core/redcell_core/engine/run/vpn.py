@@ -36,6 +36,7 @@ class VpnMixin:
     _vpn_missing: str | None = None
     _vpn_skipped = False
     _vpn_operator_off = False
+    _vpn_teardown: asyncio.Task | None = None
 
     def _vpn_tasks(self) -> list[asyncio.Task]:
         tasks = getattr(self, "_vpn_shell_tasks", None)
@@ -135,7 +136,7 @@ class VpnMixin:
         return True
 
     async def _vpn_operator_disconnect(self) -> None:
-        if self._vpn is None:
+        if self._vpn is None or self._vpn_operator_off:
             return
         self._vpn_operator_off = True
         await self._disconnect_vpn("the operator disconnected it")
@@ -300,8 +301,14 @@ class VpnMixin:
                 "the tunnel. Wait for it to reconnect or ask the operator to reconnect it."))
 
     async def _disconnect_vpn(self, reason: str = "the run ended") -> None:
-        if self._vpn is None:
-            return
+        task = self._vpn_teardown
+        if task is None or task.done():
+            if self._vpn is None:
+                return
+            task = self._vpn_teardown = asyncio.create_task(self._teardown_vpn(reason))
+        await asyncio.shield(task)
+
+    async def _teardown_vpn(self, reason: str) -> None:
         self._vpn_stop_event().set()
         self._vpn_event().clear()
         async with self._vpn_lock():
