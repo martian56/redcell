@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime as dt
 import json
 from dataclasses import dataclass, field
 from typing import Any
@@ -14,22 +15,78 @@ from ..repositories import vpn_profiles as vpn_repo
 from .vpn import VpnError, VpnTunnel
 
 WATCH_INTERVAL = 15.0
+DISCONNECT_RETRY_INTERVAL = 5.0
 RECONNECT_BACKOFF = (5.0, 15.0, 30.0)
 
 _log = get_logger("engine.vpn")
 
 
-async def persist_vpn_state(session_id: str, run_id: str | None, state: dict[str, Any]) -> None:
-    state = {**state, "run_id": run_id, "updated_at": ids.now_iso()}
+def _parse_iso(value: Any) -> dt.datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=dt.UTC)
+    return parsed
+
+
+def _is_newer_state(current: dict[str, Any], cutoff: str, run_id: str | None) -> bool:
+    current_dt = _parse_iso(current.get("updated_at"))
+    cutoff_dt = _parse_iso(cutoff)
+    if current_dt is not None and cutoff_dt is not None:
+        if current_dt > cutoff_dt:
+            return True
+        if current_dt < cutoff_dt:
+            return False
+        current_run = current.get("run_id")
+        return bool(run_id and current_run and current_run != run_id)
+    current_updated = current.get("updated_at")
+    return isinstance(current_updated, str) and current_updated > cutoff
+
+
+async def persist_vpn_state(
+    session_id: str,
+    run_id: str | None,
+    state: dict[str, Any],
+    *,
+    only_if_not_newer_than: str | None = None,
+) -> bool:
+    payload = {**state, "run_id": run_id, "updated_at": ids.now_iso()}
     try:
         async with session_scope() as s:
-            await sessions_repo.update(s, session_id, {"vpn_state": state})
-            if state.get("profile_id") and state.get("status") in ("connected", "failed"):
-                await vpn_repo.record_status(s, state["profile_id"], status=state["status"],
-                                             error=state.get("error"), tunnel_ip=state.get("tunnel_ip"),
-                                             routes=state.get("routes") or None)
+            if only_if_not_newer_than is not None:
+                row = await sessions_repo.get(s, session_id)
+                if row is None:
+                    return True
+                current = row.vpn_state or {}
+                if current.get("status") == "disconnected" and not current.get("kept"):
+                    return True
+                if _is_newer_state(current, only_if_not_newer_than, run_id):
+                    return True
+            await sessions_repo.update(s, session_id, {"vpn_state": payload})
+            if payload.get("profile_id") and payload.get("status") in ("connected", "failed"):
+                await vpn_repo.record_status(
+                    s,
+                    payload["profile_id"],
+                    status=payload["status"],
+                    error=payload.get("error"),
+                    tunnel_ip=payload.get("tunnel_ip"),
+                    routes=payload.get("routes") or None,
+                )
+        return True
     except Exception:
         _log.exception("could not save the VPN state for session %s", session_id)
+        return False
+
+
+@dataclass
+class PendingDisconnect:
+    run_id: str | None
+    state: dict[str, Any]
+    disconnected_at: str
 
 
 @dataclass
@@ -40,6 +97,7 @@ class KeptVpn:
     tunnel: VpnTunnel
     tasks: list[asyncio.Task] = field(default_factory=list)
     watcher: asyncio.Task | None = None
+    stopping: asyncio.Event = field(default_factory=asyncio.Event)
 
     def open_tasks(self) -> list[asyncio.Task]:
         return [t for t in self.tasks if not t.done()]
@@ -51,6 +109,8 @@ class VpnKeeper:
         self._kept: dict[str, KeptVpn] = {}
         self._control: asyncio.Task | None = None
         self._locks: dict[str, asyncio.Lock] = {}
+        self._pending_disconnects: dict[str, PendingDisconnect] = {}
+        self._pending_task: asyncio.Task | None = None
 
     def kept_session_ids(self) -> set[str]:
         return set(self._kept)
@@ -61,14 +121,75 @@ class VpnKeeper:
     def _lock(self, session_id: str) -> asyncio.Lock:
         return self._locks.setdefault(session_id, asyncio.Lock())
 
+    def clear_pending_disconnect(self, session_id: str) -> None:
+        self._pending_disconnects.pop(session_id, None)
+
+    def queue_disconnect_save(
+        self,
+        session_id: str,
+        run_id: str | None,
+        state: dict[str, Any],
+        *,
+        disconnected_at: str | None = None,
+    ) -> None:
+        if session_id in self._kept:
+            return
+        when = disconnected_at or ids.now_iso()
+        self._pending_disconnects[session_id] = PendingDisconnect(
+            run_id=run_id,
+            state={**state, "status": "disconnected", "kept": False},
+            disconnected_at=when,
+        )
+        self._ensure_pending_task()
+
+    def _ensure_pending_task(self) -> None:
+        if self._pending_task is None or self._pending_task.done():
+            self._pending_task = asyncio.create_task(self._flush_pending_disconnects())
+
+    async def flush_pending_disconnects_once(self) -> int:
+        cleared = 0
+        for session_id, pending in list(self._pending_disconnects.items()):
+            async with self._lock(session_id):
+                if self._pending_disconnects.get(session_id) is not pending:
+                    continue
+                if session_id in self._kept:
+                    self._pending_disconnects.pop(session_id, None)
+                    continue
+                saved = await persist_vpn_state(
+                    session_id,
+                    pending.run_id,
+                    pending.state,
+                    only_if_not_newer_than=pending.disconnected_at,
+                )
+                if saved and self._pending_disconnects.get(session_id) is pending:
+                    self._pending_disconnects.pop(session_id, None)
+                    cleared += 1
+        return cleared
+
+    async def _flush_pending_disconnects(self) -> None:
+        try:
+            while self._pending_disconnects:
+                await asyncio.sleep(DISCONNECT_RETRY_INTERVAL)
+                await self.flush_pending_disconnects_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            _log.exception("VPN disconnect state retry loop stopped")
+        finally:
+            if self._pending_task is asyncio.current_task():
+                self._pending_task = None
+
     async def keep(self, kept: KeptVpn) -> None:
+        self.clear_pending_disconnect(kept.session_id)
         old = self._kept.pop(kept.session_id, None)
         if old is not None and old is not kept:
             await self._teardown(old, "replaced by a newer tunnel")
-        self._kept[kept.session_id] = kept
+        async with self._lock(kept.session_id):
+            self.clear_pending_disconnect(kept.session_id)
+            self._kept[kept.session_id] = kept
+            await self._save(kept)
         kept.watcher = asyncio.create_task(self._watch(kept))
         self._ensure_control()
-        await self._save(kept)
         n = len(kept.open_tasks())
         await self._event(kept, "net", f"VPN kept up after the run: {n} shell or listener "
                                        f"{'is' if n == 1 else 'are'} still open on {kept.tunnel.tunnel_ip}. "
@@ -76,9 +197,11 @@ class VpnKeeper:
 
     def take(self, session_id: str) -> KeptVpn | None:
         kept = self._kept.pop(session_id, None)
-        if kept is not None and kept.watcher is not None:
-            kept.watcher.cancel()
-            kept.watcher = None
+        if kept is not None:
+            kept.stopping.set()
+            if kept.watcher is not None:
+                kept.watcher.cancel()
+                kept.watcher = None
         return kept
 
     async def release(self, session_id: str, reason: str) -> bool:
@@ -101,6 +224,7 @@ class VpnKeeper:
         return True
 
     async def _teardown(self, kept: KeptVpn, reason: str) -> None:
+        kept.stopping.set()
         if kept.watcher is not None:
             kept.watcher.cancel()
             kept.watcher = None
@@ -111,21 +235,37 @@ class VpnKeeper:
                 await t
             except BaseException:
                 pass
-        try:
-            await kept.tunnel.disconnect()
-        except Exception:
-            _log.warning("could not stop the kept VPN for session %s", kept.session_id)
-        try:
-            await kept.backend.close()
-        except Exception:
-            _log.warning("could not close the kept container for session %s", kept.session_id)
-        state = kept.tunnel.state()
-        state["status"] = "disconnected"
-        state["kept"] = False
-        await persist_vpn_state(kept.session_id, kept.run_id, state)
+        async with self._lock(kept.session_id):
+            disconnected_at = ids.now_iso()
+            try:
+                await kept.tunnel.disconnect()
+            except Exception:
+                _log.warning("could not stop the kept VPN for session %s", kept.session_id)
+            try:
+                await kept.backend.close()
+            except Exception:
+                _log.warning("could not close the kept container for session %s", kept.session_id)
+            if kept.session_id not in self._kept:
+                state = kept.tunnel.state()
+                state["status"] = "disconnected"
+                state["kept"] = False
+                saved = await persist_vpn_state(
+                    kept.session_id,
+                    kept.run_id,
+                    state,
+                    only_if_not_newer_than=disconnected_at,
+                )
+                if not saved:
+                    self.queue_disconnect_save(
+                        kept.session_id,
+                        kept.run_id,
+                        state,
+                        disconnected_at=disconnected_at,
+                    )
         await self._event(kept, "net", f"VPN disconnected: {reason}")
 
     async def _save(self, kept: KeptVpn) -> None:
+        self.clear_pending_disconnect(kept.session_id)
         await persist_vpn_state(kept.session_id, kept.run_id, {**kept.tunnel.state(), "kept": True})
 
     async def _event(self, kept: KeptVpn, typ: str, text: str) -> None:
@@ -157,14 +297,24 @@ class VpnKeeper:
 
     async def _recover(self, kept: KeptVpn, reason: str, attempts: int) -> None:
         async with self._lock(kept.session_id):
+            if kept.stopping.is_set() or self._kept.get(kept.session_id) is not kept:
+                return
             kept.tunnel.status = "reconnecting"
             kept.tunnel.error = reason
             await self._save(kept)
             await self._event(kept, "steer", f"VPN tunnel dropped ({reason}); reconnecting")
             last = reason
             for attempt in range(attempts):
+                if kept.stopping.is_set() or self._kept.get(kept.session_id) is not kept:
+                    return
                 if attempt:
-                    await asyncio.sleep(RECONNECT_BACKOFF[attempt - 1])
+                    try:
+                        await asyncio.wait_for(kept.stopping.wait(), timeout=RECONNECT_BACKOFF[attempt - 1])
+                        return
+                    except TimeoutError:
+                        pass
+                    if kept.stopping.is_set() or self._kept.get(kept.session_id) is not kept:
+                        return
                 try:
                     await kept.tunnel.reconnect()
                 except VpnError as exc:
@@ -173,8 +323,12 @@ class VpnKeeper:
                 except Exception as exc:
                     last = f"reconnect failed: {exc}"
                     continue
+                if kept.stopping.is_set() or self._kept.get(kept.session_id) is not kept:
+                    return
                 await self._save(kept)
                 await self._event(kept, "net", f"VPN reconnected: tunnel address {kept.tunnel.tunnel_ip}")
+                return
+            if kept.stopping.is_set() or self._kept.get(kept.session_id) is not kept:
                 return
             kept.tunnel.status = "failed"
             kept.tunnel.error = last
