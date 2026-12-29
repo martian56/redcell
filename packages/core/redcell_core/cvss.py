@@ -93,6 +93,42 @@ def _clamp(value: float) -> float:
     return round(max(0.0, min(10.0, value)), 1)
 
 
+def validate_severity(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid severity: {raw}")
+    value = raw.strip().lower()
+    if value not in SEVERITIES:
+        raise ValueError(f"invalid severity: {raw}")
+    return value
+
+
+def validate_cvss(raw: Any) -> float:
+    if isinstance(raw, bool) or raw is None:
+        raise ValueError("cvss must be a number between 0.0 and 10.0")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("cvss must be a number between 0.0 and 10.0") from exc
+    if not math.isfinite(value):
+        raise ValueError("cvss must be a finite number between 0.0 and 10.0")
+    if value < 0.0 or value > 10.0:
+        raise ValueError("cvss must be between 0.0 and 10.0")
+    return round(value, 1)
+
+
+def normalize_vector(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("cvss_vector must be a valid CVSS v3.0 or v3.1 vector")
+    text = raw.strip().upper()
+    if not text:
+        return None
+    if parse_vector(text) is None:
+        raise ValueError(f"invalid cvss_vector: {raw}")
+    return text
+
+
 def _severity(raw: Any) -> str:
     value = str(raw or "").strip().lower()
     if value == "none":

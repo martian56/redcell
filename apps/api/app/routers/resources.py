@@ -33,6 +33,7 @@ from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import files as files_repo
+from redcell_core.repositories import finding_history as finding_history_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
@@ -61,6 +62,7 @@ from redcell_core.schemas import (
     ContextCompaction,
     CoverageHostEntry,
     CoverageStats,
+    CreateFindingInput,
     CreateRunInput,
     CreateSessionInput,
     Decision,
@@ -68,6 +70,7 @@ from redcell_core.schemas import (
     EvidenceEntry,
     ExecutionSettings,
     Finding,
+    FindingHistoryEntry,
     Host,
     IntelEntity,
     IntelGraph,
@@ -89,7 +92,9 @@ from redcell_core.schemas import (
     SetFindingStatusInput,
     Shell,
     ShellWriteInput,
+    UpdateFindingInput,
     UpdateSessionInput,
+    User,
 )
 from redcell_core.security import current_user
 from redcell_core.shell_output import pick_buffer
@@ -616,6 +621,24 @@ async def list_findings(sid: str, s: AsyncSession = Depends(db), p: ListParams =
     return [Finding.model_validate(f) for f in rows]
 
 
+@router.post("/sessions/{sid}/findings", response_model=Finding)
+async def create_finding(
+    sid: str,
+    body: CreateFindingInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    await _get_session(s, sid)
+    data = body.model_dump()
+    data["session_id"] = sid
+    data["run_id"] = None
+    try:
+        row = await findings_repo.create(s, data, actor=user.username)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Finding.model_validate(row)
+
+
 @router.get("/findings/{fid}", response_model=Finding)
 async def get_finding(fid: str, s: AsyncSession = Depends(db)) -> Finding:
     row = await findings_repo.get(s, fid)
@@ -624,19 +647,52 @@ async def get_finding(fid: str, s: AsyncSession = Depends(db)) -> Finding:
     return Finding.model_validate(row)
 
 
+@router.patch("/findings/{fid}", response_model=Finding)
+async def update_finding(
+    fid: str,
+    body: UpdateFindingInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    changes = {k: getattr(body, k) for k in body.model_fields_set}
+    try:
+        row = await findings_repo.update(s, fid, changes, actor=user.username)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if row is None:
+        raise HTTPException(404, "finding not found")
+    return Finding.model_validate(row)
+
+
+@router.get("/findings/{fid}/history", response_model=list[FindingHistoryEntry])
+async def finding_history(fid: str, s: AsyncSession = Depends(db)) -> list[FindingHistoryEntry]:
+    if await findings_repo.get(s, fid) is None:
+        raise HTTPException(404, "finding not found")
+    rows = await finding_history_repo.list_for_finding(s, fid)
+    return [FindingHistoryEntry.model_validate(r) for r in rows]
+
+
 @router.post("/findings/{fid}/verify", response_model=Finding)
-async def verify_finding(fid: str, s: AsyncSession = Depends(db)) -> Finding:
-    row = await findings_repo.verify(s, fid)
+async def verify_finding(
+    fid: str,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    row = await findings_repo.verify(s, fid, actor=user.username)
     if row is None:
         raise HTTPException(404, "finding not found")
     return Finding.model_validate(row)
 
 
 @router.post("/findings/{fid}/status", response_model=Finding)
-async def set_finding_status(fid: str, body: SetFindingStatusInput,
-                             s: AsyncSession = Depends(db)) -> Finding:
+async def set_finding_status(
+    fid: str,
+    body: SetFindingStatusInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
     try:
-        row = await findings_repo.set_status(s, fid, body.status)
+        row = await findings_repo.set_status(s, fid, body.status, actor=user.username)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if row is None:
@@ -645,9 +701,13 @@ async def set_finding_status(fid: str, body: SetFindingStatusInput,
 
 
 @router.post("/findings/{fid}/merge", response_model=Finding)
-async def merge_findings(fid: str, body: MergeFindingsInput,
-                         s: AsyncSession = Depends(db)) -> Finding:
-    row = await findings_repo.merge(s, fid, body.duplicate_ids)
+async def merge_findings(
+    fid: str,
+    body: MergeFindingsInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    row = await findings_repo.merge(s, fid, body.duplicate_ids, actor=user.username)
     if row is None:
         raise HTTPException(404, "finding not found")
     return Finding.model_validate(row)

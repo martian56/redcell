@@ -161,6 +161,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     findings: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/findings${qs(params)}`),
       get: (id) => req(`/findings/${id}`),
+      create: (sessionId, input) => req(`/sessions/${sessionId}/findings`, json(input)),
+      update: (id, input) => req(`/findings/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+      history: (id) => req(`/findings/${id}/history`),
       verify: (id) => req(`/findings/${id}/verify`, { method: 'POST' }),
       setStatus: (id, status) => req(`/findings/${id}/status`, json({ status })),
       merge: (primaryId, duplicateIds) => req(`/findings/${primaryId}/merge`, json({ duplicateIds })),

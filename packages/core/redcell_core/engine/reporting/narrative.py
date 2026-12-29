@@ -58,6 +58,7 @@ def _finding_brief(f) -> dict:
     return {
         "id": f.id, "title": f.title, "severity": f.severity, "cvss": f.cvss,
         "cvss_vector": getattr(f, "cvss_vector", None), "cwe": f.cwe, "location": f.location, "status": f.status,
+        "description": (getattr(f, "description", None) or "")[:800],
         "existing_remediation": (f.remediation or "")[:400], "evidence": tail,
     }
 
@@ -106,12 +107,16 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
     if llm is None:
         return _fallback(session, findings)
     subset = findings[:max_findings]
+    status_counts: dict[str, int] = {}
+    for f in findings:
+        status_counts[f.status] = status_counts.get(f.status, 0) + 1
     payload = {
         "session": {"name": session.name, "client": session.client,
                     "scope": session.scope or [], "targets": session.targets or [],
                     "roe": session.roe or "", "kind": session.kind},
         "counts": {sev: sum(1 for f in findings if f.severity == sev)
                    for sev in ("critical", "high", "medium", "low", "info")},
+        "counts_by_status": status_counts,
         "findings": [_finding_brief(f) for f in subset],
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts[:40]],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot[:40]],

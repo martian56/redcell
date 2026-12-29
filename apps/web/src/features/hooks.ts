@@ -5,7 +5,7 @@ import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
@@ -296,13 +296,53 @@ export function useCoverageHosts(sessionId: string | null) {
   });
 }
 
+export function useFindingHistory(findingId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['finding-history', findingId],
+    queryFn: () => api.findings.history(findingId as string),
+    enabled: !!findingId,
+  });
+}
+
+export function useCreateFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, input }: { sessionId: string; input: CreateFindingInput }) =>
+      api.findings.create(sessionId, input),
+    onSuccess: (created, vars) => {
+      void qc.invalidateQueries({ queryKey: ['findings', vars.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', created.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['session', vars.sessionId] });
+    },
+  });
+}
+
+export function useUpdateFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateFindingInput }) =>
+      api.findings.update(id, input),
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ['findings', updated.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', updated.id] });
+    },
+  });
+}
+
 export function useSetFindingStatus() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: FindingStatus }) =>
       api.findings.setStatus(id, status),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: (_updated, vars) => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', vars.id] });
+    },
   });
 }
 
@@ -312,7 +352,10 @@ export function useMergeFindings() {
   return useMutation({
     mutationFn: ({ primaryId, duplicateIds }: { primaryId: string; duplicateIds: string[] }) =>
       api.findings.merge(primaryId, duplicateIds),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      void qc.invalidateQueries({ queryKey: ['finding-history'] });
+    },
   });
 }
 

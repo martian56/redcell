@@ -4,6 +4,7 @@ exporter, and a smoke test of the PDF builder. All pure, no DB or infra."""
 from types import SimpleNamespace
 
 import pytest
+from redcell_core.engine.reporting import narrative as narrative_mod
 from redcell_core.engine.reporting import pdf as pdf_mod
 from redcell_core.engine.reporting.generate import build_json_export, select_report_findings
 from redcell_core.engine.reporting.pdf import build_pdf
@@ -200,3 +201,98 @@ def test_pdf_cover_drops_a_missing_client_and_contents_does_not_list_itself(monk
 
     assert "Client" not in [text for text, _ in shown]
     assert dict(shown)["Contents"] not in ("H1", "H2")
+
+
+# ---- issue #608: description, fixed, and accepted_risk reporting support ----
+
+def test_select_report_findings_keeps_fixed_and_accepted_risk():
+    findings = [
+        SimpleNamespace(id="a", status="verified"),
+        SimpleNamespace(id="b", status="dismissed"),
+        SimpleNamespace(id="c", status="candidate"),
+        SimpleNamespace(id="d", status="fixed"),
+        SimpleNamespace(id="e", status="accepted_risk"),
+    ]
+    assert [f.id for f in select_report_findings(findings)] == ["a", "c", "d", "e"]
+
+
+def test_json_export_includes_description_and_distinct_status_counts():
+    findings = [
+        SimpleNamespace(
+            id="f-1", title="Fixed SQLi", severity="high", cvss=8.0,
+            location="/a", cwe="CWE-89", status="fixed",
+            description="Patched parameterized query.",
+            remediation="Done.", evidence_request=None, evidence_response=None,
+        ),
+        SimpleNamespace(
+            id="f-2", title="Accepted Banner", severity="low", cvss=2.0,
+            location="/b", cwe=None, status="accepted_risk",
+            description=None,
+            remediation=None, evidence_request=None, evidence_response=None,
+        ),
+    ]
+    export = build_json_export(
+        report_ref="R", title="T", kind="network", generated_at="2026-12-29T00:00:00Z",
+        session=_session(), findings=findings, hosts=[], loot=[], intel_entities=[], narrative={},
+    )
+    by_id = {f["id"]: f for f in export["findings"]}
+    assert by_id["f-1"]["status"] == "fixed"
+    assert by_id["f-1"]["description"] == "Patched parameterized query."
+    assert by_id["f-2"]["status"] == "accepted_risk"
+    assert by_id["f-2"]["description"] is None
+    assert export["counts"]["byStatus"] == {"fixed": 1, "accepted_risk": 1}
+
+
+def test_sarif_preserves_new_statuses_and_description():
+    findings = [
+        _finding(id="f-fixed", status="fixed", description="Patched in v2.1."),
+        _finding(id="f-acc", status="accepted_risk"),
+    ]
+    results = {r["properties"]["findingId"]: r for r in build_sarif(findings)["runs"][0]["results"]}
+    assert results["f-fixed"]["properties"]["status"] == "fixed"
+    assert results["f-fixed"]["properties"]["description"] == "Patched in v2.1."
+    assert results["f-acc"]["properties"]["status"] == "accepted_risk"
+    assert "description" not in results["f-acc"]["properties"]
+
+
+def test_pdf_renders_description_and_readable_statuses(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    findings = [
+        SimpleNamespace(
+            id="f-1", title="Fixed XSS", severity="medium", cvss=5.4,
+            location="/search", cwe="CWE-79", status="fixed",
+            description="Reflected input <script>alert(1)</script> fixed.",
+            evidence_request=None, evidence_response=None, remediation="Encode output.",
+        ),
+        SimpleNamespace(
+            id="f-2", title="Accepted Info", severity="info", cvss=0.0,
+            location="/version", cwe=None, status="accepted_risk",
+            description=None,
+            evidence_request=None, evidence_response=None, remediation=None,
+        ),
+    ]
+    data = build_pdf(_base_ctx(findings, _narrative(with_findings=False)))
+    assert data[:5] == b"%PDF-"
+    assert "Description" in shown
+    assert "Reflected input <script>alert(1)</script> fixed." in shown
+    assert "Fixed" in shown
+    assert "Accepted Risk" in shown
+
+
+def test_narrative_brief_includes_description_and_handles_missing():
+    f_with = _finding(id="f-1", status="fixed", description="Detailed description.", remediation=None,
+                      evidence_request=None, evidence_response=None)
+    f_without = _finding(id="f-2", status="accepted_risk", remediation=None,
+                         evidence_request=None, evidence_response=None)
+    brief_with = narrative_mod._finding_brief(f_with)
+    brief_without = narrative_mod._finding_brief(f_without)
+    assert brief_with["description"] == "Detailed description."
+    assert brief_with["status"] == "fixed"
+    assert brief_without["description"] == ""
+    assert brief_without["status"] == "accepted_risk"
+    sess = _session()
+    sess.kind = "network"
+    fallback = narrative_mod._fallback(sess, [f_with, f_without])
+    assert "f-1" in fallback["findings"] and "f-2" in fallback["findings"]

@@ -46,6 +46,28 @@ SEV = {
     "info": colors.HexColor("#5b6675"),
 }
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+_STATUS_LABELS = {
+    "candidate": "Candidate",
+    "verified": "Verified",
+    "inconclusive": "Inconclusive",
+    "fixed": "Fixed",
+    "accepted_risk": "Accepted Risk",
+    "dismissed": "Dismissed",
+}
+
+
+def _status_label(status: str | None) -> str:
+    raw = (status or "").strip()
+    if not raw:
+        return "-"
+    return _STATUS_LABELS.get(raw, raw.replace("_", " ").title())
+
+
+def _status_style(st: dict, status: str | None):
+    raw = (status or "").strip()
+    if raw in ("verified", "fixed", "accepted_risk", "dismissed"):
+        return st[raw]
+    return st["small"]
 
 
 def _styles():
@@ -65,6 +87,12 @@ def _styles():
                                 textColor=MUTED),
         "verified": ParagraphStyle("rc_verified", fontName="Helvetica-Bold", fontSize=8.5,
                                    leading=12, textColor=colors.HexColor("#1a7f4b")),
+        "fixed": ParagraphStyle("rc_fixed", fontName="Helvetica-Bold", fontSize=8.5,
+                                leading=12, textColor=colors.HexColor("#2f6f9f")),
+        "accepted_risk": ParagraphStyle("rc_accepted_risk", fontName="Helvetica-Bold", fontSize=8.5,
+                                        leading=12, textColor=colors.HexColor("#8a5a00")),
+        "dismissed": ParagraphStyle("rc_dismissed", fontName="Helvetica", fontSize=8.5,
+                                    leading=12, textColor=MUTED),
         "meta": ParagraphStyle("rc_meta", fontName="Helvetica", fontSize=9, leading=13, textColor=INK),
         "mono": ParagraphStyle("rc_mono", fontName="Courier", fontSize=8, leading=11, textColor=INK),
         "label": ParagraphStyle("rc_label", fontName="Helvetica-Bold", fontSize=8, leading=11,
@@ -238,15 +266,14 @@ def _findings_index(st, findings) -> Table:
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
     ]
     for f in findings:
-        verified = f.status == "verified"
         rows.append([
             _p(f.id.replace("finding-", "")[:8], st["small"]),
             _p(f.title, st["meta"]),
             _Bar(f.severity, SEV.get(f.severity, MUTED), width=22 * mm),
             _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"]),
-            _p("verified" if verified else f.status, st["verified"] if verified else st["small"]),
+            _p(_status_label(f.status), _status_style(st, f.status)),
         ])
-    t = Table(rows, colWidths=[21 * mm, None, 26 * mm, 14 * mm, 20 * mm], repeatRows=1)
+    t = Table(rows, colWidths=[21 * mm, None, 26 * mm, 14 * mm, 24 * mm], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
 
@@ -283,7 +310,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None) -> lis
         spans.append(len(meta))
         meta.append([_p("CVSS Vector", st["label"]), _p(vector, st["mono"]), blank, blank])
     meta.append([_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
-                 _p("Status", st["label"]), _p(f.status, st["meta"])])
+                 _p("Status", st["label"]), _p(_status_label(f.status), _status_style(st, f.status))])
     spans.append(len(meta))
     meta.append([_p("Location", st["label"]), _p(f.location or "-", st["meta"]), blank, blank])
     mt = Table(meta, colWidths=[22 * mm, None, 18 * mm, 26 * mm])
@@ -296,9 +323,15 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None) -> lis
         _p(f.title, st["h2"]),
         mt,
         Spacer(1, 3),
+    ]
+    description = (getattr(f, "description", None) or "").strip()
+    if description:
+        block.append(_p("Description", st["label"]))
+        block.append(_p(description, st["body"]))
+    block.extend([
         _p("Impact", st["label"]),
         _p(nf.get("impact") or "-", st["body"]),
-    ]
+    ])
     ev = (f.evidence_request or "") + (("\n\n" + f.evidence_response) if f.evidence_response else "")
     if ev.strip():
         block.append(_p("Evidence", st["label"]))

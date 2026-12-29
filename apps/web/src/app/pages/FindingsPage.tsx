@@ -1,6 +1,14 @@
-import { useMemo, useRef } from 'react';
-import type { Finding, Severity } from '@redcell/api-client';
+import { useMemo, useRef, useState } from 'react';
+import type { Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
+import { FindingFormDialog } from '@/features/FindingFormDialog';
+import { FindingHistory } from '@/features/FindingHistory';
+import {
+  FINDING_STATUSES,
+  findingStatusColor,
+  findingStatusLabel,
+} from '@/features/findingStatus';
+import { Select } from '@/components/ui/Dropdown';
 import { SEVERITIES, sevVar } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
@@ -18,7 +26,7 @@ const SEV_LABEL: Record<Severity, string> = {
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const shortId = (id: string) => id.replace(/^find-|^f-/, '').slice(0, 6);
 const SEV_FILTER = ['all', ...SEVERITIES] as const;
-const STATUS_FILTER = ['all', 'verified', 'candidate', 'dismissed'] as const;
+const STATUS_FILTER = ['all', ...FINDING_STATUSES] as const;
 
 export function FindingsPage() {
   const sessionsQuery = useSessions();
@@ -40,6 +48,7 @@ export function FindingsPage() {
   const setStatusM = useSetFindingStatus();
   const detailRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
+  const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const filtered = useMemo(() => {
     return (findings ?? [])
@@ -59,11 +68,16 @@ export function FindingsPage() {
     if (isMobile) requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
   };
 
-  const act = async (f: Finding, next: 'verified' | 'dismissed' | 'candidate') => {
+  const act = async (f: Finding, next: FindingStatus) => {
+    if (f.status === next) return;
     try {
       await setStatusM.mutateAsync({ id: f.id, status: next });
       toast(
-        next === 'verified' ? 'Finding verified' : next === 'dismissed' ? 'Finding dismissed' : 'Finding restored',
+        next === 'verified'
+          ? 'Finding verified'
+          : next === 'dismissed'
+            ? 'Finding dismissed'
+            : `Finding marked as ${findingStatusLabel(next)}`,
         next === 'dismissed' ? 'warning' : 'success',
       );
     } catch {
@@ -106,11 +120,18 @@ export function FindingsPage() {
           onChange={setStatus}
           options={[
             { value: 'all', label: 'All' },
-            { value: 'verified', label: 'Verified' },
-            { value: 'candidate', label: 'Candidate' },
-            { value: 'dismissed', label: 'Dismissed' },
+            ...FINDING_STATUSES.map((s) => ({ value: s, label: findingStatusLabel(s) })),
           ]}
         />
+        <button
+          type="button"
+          className="btn pri sm"
+          style={{ marginLeft: 'auto' }}
+          disabled={!sessionId}
+          onClick={() => setDialog({ mode: 'create' })}
+        >
+          New Finding
+        </button>
       </div>
       <div className="tri">
         <div className="card">
@@ -187,23 +208,43 @@ export function FindingsPage() {
                     <span
                       className="v"
                       style={{
-                        textTransform: 'capitalize',
-                        color: sel.status === 'verified' ? 'var(--ok)' : sel.status === 'dismissed' ? 'var(--tx-4)' : 'var(--tx-2)',
+                        color: findingStatusColor(sel.status),
                       }}
                     >
-                      {sel.status}
+                      {findingStatusLabel(sel.status)}
                     </span>
                   </div>
-                  {sel.remediation && (
-                    <p style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: '14px 0 4px' }}>
-                      {sel.remediation}
-                    </p>
+                  {sel.description && (
+                    <div style={{ margin: '12px 0 4px' }}>
+                      <div className="meta" style={{ textTransform: 'uppercase', fontSize: '10px', marginBottom: 4 }}>
+                        Description
+                      </div>
+                      <p style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: 0, whiteSpace: 'pre-wrap' }}>
+                        {sel.description}
+                      </p>
+                    </div>
                   )}
-                  <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+                  {sel.remediation && (
+                    <div style={{ margin: '12px 0 4px' }}>
+                      <div className="meta" style={{ textTransform: 'uppercase', fontSize: '10px', marginBottom: 4 }}>
+                        Remediation
+                      </div>
+                      <p style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: 0, whiteSpace: 'pre-wrap' }}>
+                        {sel.remediation}
+                      </p>
+                    </div>
+                  )}
+                  <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 14 }}>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => setDialog({ mode: 'edit', finding: sel })}
+                    >
+                      Edit
+                    </button>
                     <button type="button"
                       className="btn pri sm"
-                      style={{ flex: 1, justifyContent: 'center' }}
-                      disabled={setStatusM.isPending}
+                      disabled={setStatusM.isPending || sel.status === 'verified'}
                       onClick={() => void act(sel, 'verified')}
                     >
                       {sel.status === 'verified' ? 'Verified' : 'Verify'}
@@ -216,12 +257,37 @@ export function FindingsPage() {
                       {sel.status === 'dismissed' ? 'Restore' : 'Dismiss'}
                     </button>
                   </div>
+                  <div className="mt-2.5 flex items-center gap-2" role="group" aria-label="Change status">
+                    <span className="meta" style={{ fontSize: '11px' }}>Set status</span>
+                    <div className="min-w-0 flex-1">
+                      <Select
+                        value={sel.status}
+                        onChange={(next) => void act(sel, next)}
+                        disabled={setStatusM.isPending}
+                        className="!h-8 !py-0 !text-[12px]"
+                        options={FINDING_STATUSES.map((s) => ({
+                          value: s,
+                          label: findingStatusLabel(s),
+                        }))}
+                      />
+                    </div>
+                  </div>
+                  <FindingHistory findingId={sel.id} />
                 </>
               )}
             </div>
           </div>
         </div>
       </div>
+      <FindingFormDialog
+        open={dialog !== null}
+        onClose={() => setDialog(null)}
+        sessionId={sessionId || null}
+        finding={dialog?.mode === 'edit' ? dialog.finding : null}
+        onSaved={(saved) => {
+          if (dialog?.mode === 'create') setSelId(saved.id);
+        }}
+      />
     </div>
   );
 }

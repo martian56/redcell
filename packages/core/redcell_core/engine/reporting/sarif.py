@@ -147,6 +147,7 @@ def build_sarif(findings) -> dict:
         rule_id = rule_id_for(f)
         vector = getattr(f, "cvss_vector", None) or None
         references = list(getattr(f, "references", None) or [])
+        description = (getattr(f, "description", None) or "").strip() or None
         if rule_id not in rules:
             cwe_name = validate_cwe(f.cwe).name if rule_id.startswith("CWE-") else None
             rules[rule_id] = {
@@ -173,6 +174,8 @@ def build_sarif(findings) -> dict:
             props["cvssVector"] = vector
         if references:
             props["references"] = references
+        if description:
+            props["description"] = description
         results.append({
             "ruleId": rule_id,
             "level": _LEVEL.get(f.severity, "warning"),

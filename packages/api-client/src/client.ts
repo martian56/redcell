@@ -16,6 +16,7 @@ import type {
   Transcription,
   CoverageHostEntry,
   CoverageStats,
+  CreateFindingInput,
   CreateInterceptionRuleInput,
   CreateKnowledgeInput,
   CreateReportInput,
@@ -26,6 +27,7 @@ import type {
   EventMsg,
   FileMeta,
   Finding,
+  FindingHistoryEntry,
   FindingStatus,
   Host,
   InterceptionEvent,
@@ -62,6 +64,7 @@ import type {
   NoiseProfile,
   SetProviderKeyInput,
   SetupStatus,
+  UpdateFindingInput,
   UpdateKnowledgeInput,
   UpdateProxyInput,
   CreateVpnProfileInput,
@@ -233,6 +236,9 @@ export interface ApiClient {
   findings: {
     list(sessionId: string, params?: ListQuery): Promise<Finding[]>;
     get(id: string): Promise<Finding>;
+    create(sessionId: string, input: CreateFindingInput): Promise<Finding>;
+    update(id: string, input: UpdateFindingInput): Promise<Finding>;
+    history(id: string): Promise<FindingHistoryEntry[]>;
     verify(id: string): Promise<Finding>;
     setStatus(id: string, status: FindingStatus): Promise<Finding>;
     merge(primaryId: string, duplicateIds: string[]): Promise<Finding>;

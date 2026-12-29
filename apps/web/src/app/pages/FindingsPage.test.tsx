@@ -15,12 +15,23 @@ const h = vi.hoisted(() => {
     status: 'candidate',
     createdAt: '2026-12-01T00:00:00Z',
   });
-  const findings = [finding('find-1', 'SQL injection', 8.8), finding('find-2', 'Weak TLS', 7.1)] as Finding[];
+  const findings = [
+    finding('find-1', 'SQL injection', 8.8),
+    finding('find-2', 'Weak TLS', 7.1),
+    { ...finding('find-3', 'Missing HSTS', 3.7), severity: 'low', status: 'fixed' },
+    { ...finding('find-4', 'Server banner', 0.0), severity: 'info', status: 'accepted_risk' },
+  ] as Finding[];
   return {
     phone: false,
     api: {
-      sessions: { list: vi.fn(async () => [{ id: 's1', name: 'Lab', findingsCount: 2 }]) },
-      findings: { list: vi.fn(async () => findings), setStatus: vi.fn() },
+      sessions: { list: vi.fn(async () => [{ id: 's1', name: 'Lab', findingsCount: 4 }]) },
+      findings: {
+        list: vi.fn(async () => findings),
+        setStatus: vi.fn(async (id: string, status: string) => ({ ...findings[0], id, status })),
+        create: vi.fn(),
+        update: vi.fn(),
+        history: vi.fn(async () => []),
+      },
     },
   };
 });
@@ -78,5 +89,35 @@ describe('FindingsPage', () => {
     await nextFrame();
     expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('opens New Finding and Edit dialogs and displays Fixed and Accepted Risk labels', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: 'New Finding' }));
+    expect(await screen.findByRole('dialog', { name: 'New finding' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit finding' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('SQL injection');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click((await screen.findByText('Server banner')).closest('[role="button"]') as HTMLElement);
+    expect(document.querySelector('.detail')).toHaveTextContent('Accepted Risk');
+    fireEvent.click((await screen.findByText('Missing HSTS')).closest('[role="button"]') as HTMLElement);
+    expect(document.querySelector('.detail')).toHaveTextContent('Fixed');
+  });
+
+  it('filters by Fixed and Accepted Risk statuses', async () => {
+    await openPage();
+    const statusTrigger = screen.getByRole('button', { name: /Status:\s*All/i });
+    fireEvent.click(statusTrigger);
+    const menu = statusTrigger.parentElement?.querySelector('.menu') as HTMLElement;
+    const option = Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Accepted Risk');
+    expect(option).toBeTruthy();
+    fireEvent.click(option as HTMLButtonElement);
+    expect(screen.getAllByText('Server banner').length).toBeGreaterThanOrEqual(1);
+    expect(document.querySelector('.detail')).toHaveTextContent('Server banner');
+    expect(screen.queryByText('Weak TLS')).not.toBeInTheDocument();
   });
 });

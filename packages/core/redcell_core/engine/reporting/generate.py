@@ -70,7 +70,9 @@ def _findings_json(findings) -> list:
             "cvssVector": getattr(f, "cvss_vector", None),
             "references": list(getattr(f, "references", None) or []),
             **_finding_citation(f.cwe),
-            "location": f.location, "status": f.status, "remediation": f.remediation,
+            "location": f.location, "status": f.status,
+            "description": getattr(f, "description", None),
+            "remediation": f.remediation,
             "evidenceRequest": f.evidence_request, "evidenceResponse": f.evidence_response,
         })
     return out

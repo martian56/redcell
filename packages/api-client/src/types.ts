@@ -8,7 +8,7 @@ export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed'
 export type RunKind = 'engagement' | 'planning';
 export type SessionStatus = 'planning' | 'active' | 'archived';
 export type AgentStatus = 'running' | 'waiting' | 'done' | 'idle' | 'failed';
-export type FindingStatus = 'candidate' | 'verified' | 'dismissed' | 'inconclusive';
+export type FindingStatus = 'candidate' | 'verified' | 'dismissed' | 'inconclusive' | 'fixed' | 'accepted_risk';
 export type ShellKind = 'tool' | 'interactive' | 'reverse';
 export type ShellStatus = 'running' | 'idle' | 'closed';
 
@@ -266,23 +266,68 @@ export type RetestStatus = 'reproducible' | 'fixed' | 'inconclusive';
 export interface Finding {
   id: ID;
   sessionId: ID;
-  runId?: ID;
+  runId?: ID | null;
   title: string;
   severity: Severity;
   cvss: number;
   cvssVector?: string | null;
-  cwe?: string;
+  cwe?: string | null;
   references?: string[];
   location: string;
   status: FindingStatus;
+  description?: string | null;
   evidenceRequest?: string;
   evidenceResponse?: string;
-  remediation?: string;
+  remediation?: string | null;
   verificationMethod?: string;
   retestStatus?: RetestStatus | null;
   retestAt?: ISODate | null;
   retestEvidence?: string | null;
   decisionId?: string | null;
+  createdBy?: string | null;
+  updatedAt?: ISODate | null;
+  createdAt: ISODate;
+}
+
+export interface CreateFindingInput {
+  title: string;
+  severity: Severity;
+  cvss?: number | null;
+  cvssVector?: string | null;
+  cwe?: string | null;
+  references?: string[];
+  location?: string;
+  description?: string | null;
+  remediation?: string | null;
+  status?: FindingStatus;
+}
+
+export interface UpdateFindingInput {
+  title?: string;
+  severity?: Severity;
+  cvss?: number;
+  cvssVector?: string | null;
+  cwe?: string | null;
+  references?: string[];
+  location?: string;
+  description?: string | null;
+  remediation?: string | null;
+}
+
+export type FindingHistoryAction = 'created' | 'edited' | 'status_changed';
+
+export interface FindingFieldChange {
+  from: unknown;
+  to: unknown;
+}
+
+export interface FindingHistoryEntry {
+  id: ID;
+  findingId: ID;
+  sessionId: ID;
+  action: FindingHistoryAction;
+  actor: string;
+  changes: Record<string, FindingFieldChange>;
   createdAt: ISODate;
 }
 
