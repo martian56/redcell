@@ -21,7 +21,8 @@ def _known_hosts_path() -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             path.touch()
-        os.access(path, os.W_OK)
+        if not os.access(path, os.W_OK):
+            raise OSError(f"{path} is not writable")
         return path
     except OSError:
         fallback = Path(tempfile.gettempdir()) / "redcell_known_hosts"
