@@ -140,3 +140,19 @@ def test_a_branch_named_like_a_release_is_not_pinned(install):
     result = run("v2.0.0")
     assert result.returncode == 0, result.stderr
     assert state() == ("two", "")
+
+
+@needs_shell
+def test_a_branch_that_shares_its_name_with_a_tag_keeps_following_the_branch(install):
+    run, state, commit = install
+    run.git("tag", "v2.0.0")
+    run.git("checkout", "-b", "v2.0.0")
+    result = run("v2.0.0")
+    assert result.returncode == 0, result.stderr
+    assert state() == ("two", "")
+
+    for ref, message in ((None, "three"), ("v2.0.0", "four")):
+        commit(message)
+        result = run(ref)
+        assert result.returncode == 0, result.stderr
+        assert state() == (message, "")

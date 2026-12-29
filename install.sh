@@ -50,8 +50,12 @@ main() {
     if git -C "$dir" ls-remote --exit-code --heads origin "refs/heads/$ref" >/dev/null; then
       git -C "$dir" remote set-branches --add origin "$ref"
       git -C "$dir" fetch origin
-      git -C "$dir" checkout "$ref"
-      git -C "$dir" merge --ff-only "origin/$ref"
+      if git -C "$dir" show-ref --verify --quiet "refs/heads/$ref"; then
+        git -C "$dir" checkout "$ref" --
+      else
+        git -C "$dir" checkout -b "$ref" --track "refs/remotes/origin/$ref"
+      fi
+      git -C "$dir" merge --ff-only "refs/remotes/origin/$ref"
     else
       git -C "$dir" fetch origin "$ref"
       if [[ "$ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
