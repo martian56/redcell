@@ -9,8 +9,9 @@ const h = vi.hoisted(() => ({
   api: {
     interceptions: {
       listRules: vi.fn(async () => []),
-      listEvents: vi.fn(async () => []),
+      listEvents: vi.fn(async (): Promise<unknown[]> => []),
       createRule: vi.fn(),
+      decideEvent: vi.fn(),
     },
   },
 }));
@@ -44,6 +45,8 @@ async function submitRule() {
 beforeEach(() => {
   act(() => useToasts.setState({ toasts: [] }));
   h.api.interceptions.createRule.mockReset();
+  h.api.interceptions.decideEvent.mockReset();
+  h.api.interceptions.listEvents.mockReset().mockResolvedValue([]);
 });
 
 describe('InterceptionPanel add rule form', () => {
@@ -94,5 +97,83 @@ describe('InterceptionPanel add rule form', () => {
     await act(async () => save({ id: 'rule-1' }));
     await waitFor(() => expect(toolInput()).toHaveValue(''));
     expect(patternInput()).toHaveValue('nmap');
+  });
+});
+
+const COMMAND = `curl -s https://target.example/${'a'.repeat(200)} | tee out.txt\nrm -rf /tmp/work`;
+const pending = (id: string, args: Record<string, unknown>) => ({
+  id, runId: 'run-1', sessionId: 'ses-1', toolName: 'shell', arguments: args,
+  status: 'pending', createdAt: new Date().toISOString(),
+});
+
+function renderPending() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <InterceptionPanel />
+    </QueryClientProvider>,
+  );
+  return userEvent.setup();
+}
+
+describe('InterceptionPanel pending calls', () => {
+  it('shows every argument in full, with line breaks kept', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([
+      pending('ev-1', { command: COMMAND, timeout: 30, env: { MODE: 'fast' } }),
+    ]);
+    renderPending();
+
+    const command = await screen.findByText((_text, el) => el?.tagName === 'DD' && el.textContent === COMMAND);
+    expect(command).toHaveClass('whitespace-pre-wrap');
+    expect(command.closest('.truncate')).toBeNull();
+    expect(screen.getByText('timeout').nextSibling).toHaveTextContent('30');
+    expect(screen.getByText('env').nextSibling?.textContent).toBe('{\n  "MODE": "fast"\n}');
+  });
+
+  it('says so when a call has no arguments', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([pending('ev-1', {})]);
+    renderPending();
+    expect(await screen.findByText('none')).toBeInTheDocument();
+  });
+
+  it('locks only the decided call until the list is reloaded', async () => {
+    const first = pending('ev-1', { command: 'id' });
+    const second = pending('ev-2', { command: 'whoami' });
+    h.api.interceptions.listEvents.mockResolvedValue([first, second]);
+    let decided: (event: unknown) => void = () => undefined;
+    h.api.interceptions.decideEvent.mockReturnValue(new Promise((resolve) => { decided = resolve; }));
+    const user = renderPending();
+
+    const [approve, approveOther] = await screen.findAllByRole('button', { name: 'Approve' }) as [HTMLElement, HTMLElement];
+    const [deny] = screen.getAllByRole('button', { name: 'Deny' }) as [HTMLElement];
+    await user.click(approve);
+    await waitFor(() => expect(approve).toBeDisabled());
+    expect(approve).toHaveAttribute('aria-busy', 'true');
+    expect(deny).toBeDisabled();
+    expect(approveOther).toBeEnabled();
+    await user.click(deny);
+    expect(h.api.interceptions.decideEvent).toHaveBeenCalledTimes(1);
+    expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
+      'ses-1', 'ev-1', { status: 'approved', decidedBy: 'human' },
+    );
+
+    let reload: (events: unknown[]) => void = () => undefined;
+    h.api.interceptions.listEvents.mockReturnValue(new Promise((resolve) => { reload = resolve; }));
+    await act(async () => decided({ ...first, status: 'approved' }));
+    expect(approve).toBeDisabled();
+    await act(async () => reload([second]));
+    await waitFor(() => expect(screen.queryByText('id')).toBeNull());
+    expect(screen.getByText('whoami')).toBeInTheDocument();
+  });
+
+  it('shows the reason and allows another try when a decision fails', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([pending('ev-1', { command: 'id' })]);
+    h.api.interceptions.decideEvent.mockRejectedValue(new Error('500'));
+    const user = renderPending();
+
+    await user.click(await screen.findByRole('button', { name: 'Deny' }));
+    await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
+    expect(useToasts.getState().toasts[0]).toMatchObject({ title: 'The decision could not be sent.', tone: 'error' });
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
   });
 });

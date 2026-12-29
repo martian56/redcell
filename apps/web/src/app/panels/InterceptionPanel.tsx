@@ -11,7 +11,7 @@ import { timeAgo } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
-import type { InterceptionAction, InterceptionPatternType } from '@redcell/api-client';
+import type { InterceptionAction, InterceptionEvent, InterceptionPatternType } from '@redcell/api-client';
 
 type Tab = 'pending' | 'rules' | 'history';
 
@@ -31,9 +31,66 @@ const ACTION_TONE: Record<string, string> = {
   deny: 'var(--color-crit)',
 };
 
+function CallArguments({ args }: { args: Record<string, unknown> }) {
+  const entries = Object.entries(args);
+  if (entries.length === 0) return <span className="text-faint">none</span>;
+  return (
+    <dl className="flex flex-col gap-1.5">
+      {entries.map(([name, value]) => (
+        <div key={name}>
+          <dt className="text-[10px] text-faint">{name}</dt>
+          <dd className="whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
+            {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PendingRow({ sessionId, event }: { sessionId: string; event: InterceptionEvent }) {
+  const decide = useDecideInterceptionEvent();
+  const send = (status: 'approved' | 'denied') =>
+    decide.mutate({ sessionId, eventId: event.id, input: { status, decidedBy: 'human' } });
+
+  return (
+    <tr className="border-b border-border align-top hover:bg-panel2">
+      <td className="px-3 py-2 font-mono text-text">{event.toolName}</td>
+      <td className="min-w-[200px] px-3 py-2 font-mono text-[11px]">
+        <CallArguments args={event.arguments} />
+      </td>
+      <td className="px-3 py-2 font-mono text-[11px] text-faint">
+        {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
+      </td>
+      <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(event.createdAt)}</td>
+      <td className="px-3 py-2">
+        <span className="flex items-center gap-1.5">
+          <Button
+            variant="primary"
+            className="h-6 px-2 text-[10px]"
+            disabled={decide.isPending}
+            aria-busy={decide.isPending}
+            onClick={() => send('approved')}
+          >
+            Approve
+          </Button>
+          <Button
+            variant="danger"
+            className="h-6 px-2 text-[10px]"
+            disabled={decide.isPending}
+            aria-busy={decide.isPending}
+            onClick={() => send('denied')}
+          >
+            Deny
+          </Button>
+        </span>
+      </td>
+    </tr>
+  );
+}
+
 function PendingTab({ sessionId }: { sessionId: string }) {
   const { data, isLoading } = useInterceptionEvents(sessionId, 'pending');
-  const decide = useDecideInterceptionEvent();
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
@@ -50,44 +107,7 @@ function PendingTab({ sessionId }: { sessionId: string }) {
         </tr>
       </thead>
       <tbody>
-        {data.map((ev) => (
-          <tr key={ev.id} className="border-b border-border hover:bg-panel2">
-            <td className="px-3 py-2 font-mono text-text">{ev.toolName}</td>
-            <td className="max-w-[200px] truncate px-3 py-2 font-mono text-[11px] text-muted">
-              {JSON.stringify(ev.arguments).slice(0, 120)}
-            </td>
-            <td className="px-3 py-2 font-mono text-[11px] text-faint">
-              {ev.ruleId ? ev.ruleId.slice(0, 12) : 'supervised'}
-            </td>
-            <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(ev.createdAt)}</td>
-            <td className="px-3 py-2">
-              <span className="flex items-center gap-1.5">
-                <Button
-                  variant="primary"
-                  className="h-6 px-2 text-[10px]"
-                  onClick={() => decide.mutate({
-                    sessionId,
-                    eventId: ev.id,
-                    input: { status: 'approved', decidedBy: 'human' },
-                  })}
-                >
-                  Approve
-                </Button>
-                <Button
-                  variant="danger"
-                  className="h-6 px-2 text-[10px]"
-                  onClick={() => decide.mutate({
-                    sessionId,
-                    eventId: ev.id,
-                    input: { status: 'denied', decidedBy: 'human' },
-                  })}
-                >
-                  Deny
-                </Button>
-              </span>
-            </td>
-          </tr>
-        ))}
+        {data.map((ev) => <PendingRow key={ev.id} sessionId={sessionId} event={ev} />)}
       </tbody>
     </table>
   );

@@ -1150,9 +1150,8 @@ export function useDecideInterceptionEvent() {
       eventId: string;
       input: Parameters<typeof api.interceptions.decideEvent>[2];
     }) => api.interceptions.decideEvent(sessionId, eventId, input),
-    onSuccess: (_r, { sessionId }) => {
-      void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
-    },
+    onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-events', sessionId] }),
+    onError: (err) => toast(errorDetail(err) ?? 'The decision could not be sent.', 'error'),
   });
 }
 
