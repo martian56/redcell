@@ -17,6 +17,7 @@ import { fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { costUnknown } from '@/lib/modelMeta';
+import { phaseLabel } from '@/lib/phases';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
 import { VPN_WORD, VpnDetails, useSessionVpn } from './session/VpnDetails';
@@ -208,7 +209,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const canStop = status === 'running' || status === 'paused';
   const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
   const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
-  const pillTxt = shownStatus === 'running' ? (run?.phase ?? 'Live') : runStatusWord(shownStatus);
+  const pillTxt = shownStatus === 'running' ? (run ? phaseLabel(run.phase, session?.kind) : 'Live') : runStatusWord(shownStatus);
   const pauseLabel = `${isRunning ? 'Pause' : 'Resume'}${otherLive ? ' live run' : ''}`;
   const stopLabel = otherLive ? 'Stop live run' : 'Stop';
   const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
