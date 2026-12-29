@@ -9,6 +9,7 @@ from redcell_core.engine.reporting.generate import build_json_export, select_rep
 from redcell_core.engine.reporting.pdf import build_pdf
 from redcell_core.engine.reporting.sarif import build_sarif
 from redcell_core.engine.reporting.text import humanize
+from reportlab.lib.units import mm
 
 # ---- humanize: the style safety net (no em-dashes, smart quotes, ellipses) ----
 
@@ -148,6 +149,16 @@ def test_build_pdf_produces_a_valid_pdf():
     assert isinstance(data, bytes)
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+def test_findings_index_shows_the_whole_finding_id_on_one_line():
+    ids = ["RC-57d2e1ab", "RC-00000000", "RC-98765432"]
+    findings = [SimpleNamespace(id=i, title="t", severity="high", cvss=None, status="open") for i in ids]
+    table = pdf_mod._findings_index(pdf_mod._styles(), findings)
+    table.wrap(170 * mm, 250 * mm)
+    cells = [row[0][0] for row in table._cellvalues[1:]]
+    assert [c.getPlainText() for c in cells] == ids
+    assert all(len(c.blPara.lines) == 1 for c in cells)
 
 
 def test_build_pdf_with_no_findings_still_renders():
