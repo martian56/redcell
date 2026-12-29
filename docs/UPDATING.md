@@ -168,7 +168,7 @@ While a version is set, the update button downloads that same version again, res
 
 ### 0.23.0 and older
 
-The compose files of these releases always use `:latest`. To run one of them with its own compose file, check out its tag and write the version into that file:
+The compose files of these releases always use `:latest`. To run one of them with its own compose file, check out its tag and write the version into that file. Replace `0.23.0` with the version you are going back to in all three places:
 
 ```bash
 git fetch origin tag v0.23.0
