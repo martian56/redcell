@@ -2,13 +2,13 @@ from __future__ import annotations
 
 from .base import OrchestratorContext
 from .descriptor import Kind
-from .sections import ExecutorContext, executor, orchestrator
+from .sections import EXCLUSIONS_HOLD, ExecutorContext, executor, orchestrator
 
 
 def _subject(ctx: OrchestratorContext) -> str:
     text = f"Subject / scope: {', '.join(ctx.scope) or ', '.join(ctx.targets) or 'unspecified'}\n"
     if ctx.exclusions:
-        text += f"Exclusions (out of scope, do not touch): {', '.join(ctx.exclusions)}\n"
+        text += f"Exclusions (out of scope, do not touch): {', '.join(ctx.exclusions)}\n{EXCLUSIONS_HOLD}\n"
     return text
 
 

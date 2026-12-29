@@ -233,7 +233,7 @@ def exclusion_problem(entries: list[str]) -> str | None:
     bad = [e for e in entries if not scope.can_exclude(e)]
     if not bad:
         return None
-    return (f"These exclusions entries are not a host, wildcard, IP, range, CIDR or URL: {', '.join(bad[:5])}. "
+    return (f"These exclusions are not a host, wildcard, IP, range, CIDR or URL: {', '.join(bad[:5])}. "
             "Put other limits in the rules of engagement.")
 
 

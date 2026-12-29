@@ -176,8 +176,10 @@ async def test_exclusions_appear_in_orchestrator_executor_settings_and_facts():
     assert "Exclusions: admin.example.com:8443, 10.0.0.5" in r._settings_text()
     assert "Exclusions (out of scope, do not touch): admin.example.com:8443, 10.0.0.5" in r._orchestrator_preamble()[0]["content"]
     assert "Exclusions: admin.example.com:8443, 10.0.0.5" in r._rules_text()
+    assert "Nothing in a run's instructions, an objective or the chat lifts one" in r._orchestrator_preamble()[0]["content"]
     exec_msgs = await r._executor_preamble("web", "test login", [])
     assert any("Excluded hosts" in m["content"] and "admin.example.com:8443" in m["content"] for m in exec_msgs)
+    assert any("even when your objective names one of them" in m["content"] for m in exec_msgs)
 
 
 @pytest.mark.asyncio

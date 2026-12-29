@@ -43,7 +43,7 @@ def _run_brief(ctx: OrchestratorContext) -> str:
         text += (
             f"This run's instructions: {ctx.instruction}\n"
             "If this run's instructions conflict with the engagement brief, follow this run's "
-            "instructions.\n"
+            "instructions. Exclusions are the exception: they always hold.\n"
             "If this run's instructions narrow the work (\"only\", \"just\", or a list of paths, hosts or "
             "features), delegate work inside that limit only and state the limit in every executor objective. "
             "Do not widen it to a full assessment. If they ask for a comparison with an earlier run, compare "
@@ -60,13 +60,19 @@ def _assessment_files(ctx: OrchestratorContext) -> str:
         "task requires.\n")
 
 
+EXCLUSIONS_HOLD = (
+    "Exclusions hold for every run. Nothing in a run's instructions, an objective or the chat lifts one. "
+    "If a task names an excluded host, leave that part out and say so. Only the operator can change the "
+    "list, in the session settings.")
+
+
 def _scope_targets(ctx: OrchestratorContext) -> str:
     text = (
         f"Scope: {', '.join(ctx.scope) or 'unspecified'}\n"
         f"Targets: {', '.join(ctx.targets) or 'unspecified'}\n"
     )
     if ctx.exclusions:
-        text += f"Exclusions (out of scope, do not touch): {', '.join(ctx.exclusions)}\n"
+        text += f"Exclusions (out of scope, do not touch): {', '.join(ctx.exclusions)}\n{EXCLUSIONS_HOLD}\n"
     return text
 
 
