@@ -43,6 +43,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    """Destructive: drops finding_history and description/created_by/updated_at."""
     op.drop_index("ix_finding_history_finding_created", table_name="finding_history")
     op.drop_index("ix_finding_history_session_id", table_name="finding_history")
     op.drop_index("ix_finding_history_finding_id", table_name="finding_history")

@@ -329,3 +329,127 @@ async def test_narrative_fallback_distinguishes_fixed_and_unresolved_findings():
     from_failure = await narrative_mod.write_narrative(FailingLlm(), sess, [fixed_crit], [], [])
     assert "marked as fixed" in from_failure["executive_summary"]
     assert "marked as fixed" in from_failure["findings"]["f-fixed"]["remediation"]
+
+
+def test_reports_surface_reproducible_retest_conflict_on_fixed_finding(monkeypatch):
+    sess = _session()
+    sess.kind = "network"
+    f = SimpleNamespace(
+        id="f-repro", title="SQLi Repro", severity="critical", cvss=9.8,
+        location="/search", cwe="CWE-89", status="fixed",
+        retest_status="reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Still reproduces after patch.",
+        remediation="Parameterize the query.",
+        evidence_request=None, evidence_response=None,
+    )
+
+    brief = narrative_mod._finding_brief(f)
+    assert brief["retest_status"] == "reproducible"
+
+    fallback = narrative_mod._fallback(sess, [f])
+    assert "1 unresolved critical" in fallback["executive_summary"]
+    assert "still reproduced on retest" in fallback["executive_summary"]
+    assert "conflict requiring operator attention" in fallback["executive_summary"]
+    assert "still reproduced this issue" in fallback["findings"]["f-repro"]["remediation"]
+    assert "conflict requiring operator attention" in fallback["findings"]["f-repro"]["remediation"]
+
+    export = build_json_export(
+        report_ref="R", title="T", kind="network", generated_at="2026-12-29T12:00:00Z",
+        session=sess, findings=[f], hosts=[], loot=[], intel_entities=[], narrative=fallback,
+    )
+    assert export["findings"][0]["status"] == "fixed"
+    assert export["findings"][0]["retestStatus"] == "reproducible"
+    assert export["findings"][0]["retestAt"] == "2026-12-29T12:00:00Z"
+
+    sarif_props = build_sarif([f])["runs"][0]["results"][0]["properties"]
+    assert sarif_props["status"] == "fixed"
+    assert sarif_props["retestStatus"] == "reproducible"
+    assert sarif_props["retestAt"] == "2026-12-29T12:00:00Z"
+    assert sarif_props["retestConflict"] is True
+
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    data = build_pdf(_base_ctx([f], fallback, session=sess))
+    assert data[:5] == b"%PDF-"
+    assert "Retest" in shown
+    assert "Reproducible (conflicts with Fixed status)" in shown
+
+
+@pytest.mark.asyncio
+async def test_narrative_llm_prompt_distinguishes_status_and_retest_conflict(monkeypatch):
+    import json
+
+    sess = _session()
+    sess.id = "sess-1"
+    sess.kind = "network"
+    conflicted = SimpleNamespace(
+        id="f-repro", title="SQLi Repro", severity="critical", cvss=9.8,
+        location="/search", cwe="CWE-89", status="fixed",
+        retest_status="reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Still reproduces after patch.",
+        remediation="Parameterize the query.",
+        evidence_request=None, evidence_response=None,
+    )
+    resolved = SimpleNamespace(
+        id="f-fixed", title="Fixed XSS", severity="medium", cvss=5.4,
+        location="/profile", cwe="CWE-79", status="fixed",
+        retest_status="not_reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Verified patched.",
+        remediation="Encode output.",
+        evidence_request=None, evidence_response=None,
+    )
+    captured = {}
+
+    class FakeLlm:
+        cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+        async def complete(self, messages):
+            captured["messages"] = messages
+            return {
+                "content": json.dumps({
+                    "executive_summary": "Summary.",
+                    "overview": "Overview.",
+                    "methodology": "Methodology.",
+                    "posture": "Posture.",
+                    "recommendations": ["Review conflict."],
+                    "findings": {
+                        "f-repro": {"impact": "High.", "remediation": "Fix query."},
+                        "f-fixed": {"impact": "Resolved.", "remediation": "None required."},
+                    },
+                })
+            }
+
+    async def noop_book(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
+    await narrative_mod.write_narrative(FakeLlm(), sess, [conflicted, resolved], [], [])
+
+    system_prompt = captured["messages"][0]["content"]
+    assert "retest_status" in system_prompt
+    assert "conflict requiring operator attention" in system_prompt
+    assert "Never claim that all issues are resolved" in system_prompt
+    assert "Never change or misstate the operator's reported status" in system_prompt
+    assert "no reproducible retest result is resolved" in system_prompt
+
+    data_msg = captured["messages"][2]["content"]
+    payload = json.loads(data_msg.split("Engagement data:\n", 1)[1])
+    assert payload["counts_by_status"] == {"fixed": 2}
+    assert payload["resolution_summary"] == {
+        "fixed": 1,
+        "unresolved": 1,
+        "unresolved_critical": 1,
+        "unresolved_high": 0,
+        "fixed_with_reproducible_retest": 1,
+        "fixed_with_reproducible_retest_ids": ["f-repro"],
+    }
+    by_id = {item["id"]: item for item in payload["findings"]}
+    assert by_id["f-repro"]["status"] == "fixed"
+    assert by_id["f-repro"]["retest_status"] == "reproducible"
+    assert by_id["f-repro"]["retest_conflict"] is True
+    assert by_id["f-fixed"]["status"] == "fixed"
+    assert by_id["f-fixed"]["retest_status"] == "not_reproducible"
+    assert "retest_conflict" not in by_id["f-fixed"]
+    assert conflicted.status == "fixed"
+    assert resolved.status == "fixed"

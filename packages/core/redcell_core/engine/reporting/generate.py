@@ -71,6 +71,8 @@ def _findings_json(findings) -> list:
             "references": list(getattr(f, "references", None) or []),
             **_finding_citation(f.cwe),
             "location": f.location, "status": f.status,
+            "retestStatus": getattr(f, "retest_status", None),
+            "retestAt": getattr(f, "retest_at", None),
             "description": getattr(f, "description", None),
             "remediation": f.remediation,
             "evidenceRequest": f.evidence_request, "evidenceResponse": f.evidence_response,

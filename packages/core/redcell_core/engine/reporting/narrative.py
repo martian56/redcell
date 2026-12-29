@@ -32,7 +32,20 @@ _SYSTEM = (
     '  "findings": {"<finding_id>": {"impact": "business/technical impact in 1-3 sentences", '
     '"remediation": "concrete remediation steps in 1-4 sentences"}}\n'
     "}\n"
-    "Provide a findings entry for every finding id given. Keep each field tight."
+    "Provide a findings entry for every finding id given. Keep each field tight.\n\n"
+    "STATUS AND RETEST RULES:\n"
+    "- status is the operator's finding decision; retest_status is the latest automated retest result. "
+    "They are separate facts. Never change or misstate the operator's reported status.\n"
+    "- A finding with status 'fixed' and retest_status 'reproducible' (also marked with "
+    "retest_conflict: true and listed in resolution_summary.fixed_with_reproducible_retest_ids) "
+    "is a conflict requiring operator attention. Count it as unresolved, describe the conflict plainly, "
+    "and keep concrete remediation guidance for it.\n"
+    "- Never claim that all issues are resolved or fixed when any finding has status 'fixed' and "
+    "retest_status 'reproducible'.\n"
+    "- A finding with status 'fixed' and no reproducible retest result is resolved; do not recommend "
+    "new remediation for it.\n"
+    "- Keep 'accepted_risk' and 'dismissed' distinct from 'fixed'. Use resolution_summary and "
+    "counts_by_status so reported totals match the underlying data."
 )
 
 
@@ -53,14 +66,35 @@ _KIND_HINT = {
 }
 
 
+def _still_reproduces(f) -> bool:
+    return getattr(f, "retest_status", None) == "reproducible"
+
+
+def _is_retest_conflict(f) -> bool:
+    return f.status == "fixed" and _still_reproduces(f)
+
+
+def _resolution_groups(findings) -> tuple[list, list, list, int, int]:
+    fixed = [f for f in findings if f.status == "fixed" and not _still_reproduces(f)]
+    conflicts = [f for f in findings if _is_retest_conflict(f)]
+    unresolved = [f for f in findings if f.status != "dismissed" and (f.status != "fixed" or _still_reproduces(f))]
+    crit = sum(1 for f in unresolved if f.severity == "critical")
+    high = sum(1 for f in unresolved if f.severity == "high")
+    return fixed, conflicts, unresolved, crit, high
+
+
 def _finding_brief(f) -> dict:
     tail = ((f.evidence_response or f.evidence_request or "") or "")[:400]
-    return {
+    brief = {
         "id": f.id, "title": f.title, "severity": f.severity, "cvss": f.cvss,
         "cvss_vector": getattr(f, "cvss_vector", None), "cwe": f.cwe, "location": f.location, "status": f.status,
+        "retest_status": getattr(f, "retest_status", None),
         "description": (getattr(f, "description", None) or "")[:800],
         "existing_remediation": (f.remediation or "")[:400], "evidence": tail,
     }
+    if _is_retest_conflict(f):
+        brief["retest_conflict"] = True
+    return brief
 
 
 _FALLBACK_METHOD = {
@@ -82,10 +116,7 @@ _FALLBACK_METHOD = {
 def _fallback(session, findings) -> dict:
     """Deterministic prose when no LLM key is configured."""
     n = len(findings)
-    fixed = [f for f in findings if f.status == "fixed"]
-    unresolved = [f for f in findings if f.status not in ("fixed", "dismissed")]
-    crit = sum(1 for f in unresolved if f.severity == "critical")
-    high = sum(1 for f in unresolved if f.severity == "high")
+    fixed, conflicts, unresolved, crit, high = _resolution_groups(findings)
     if n > 0 and not unresolved and fixed:
         executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
@@ -97,6 +128,17 @@ def _fallback(session, findings) -> dict:
         ]
     else:
         status_note = f" ({len(fixed)} fixed, {len(unresolved)} unresolved)" if fixed else ""
+        retest_note = (
+            f" {len(conflicts)} finding marked as fixed still reproduced on retest, "
+            "a conflict requiring operator attention."
+            if len(conflicts) == 1
+            else (
+                f" {len(conflicts)} findings marked as fixed still reproduced on retest, "
+                "a conflict requiring operator attention."
+                if conflicts
+                else ""
+            )
+        )
         priority_note = (
             "Remediation of the unresolved high and critical items should be prioritized."
             if (crit or high)
@@ -105,7 +147,7 @@ def _fallback(session, findings) -> dict:
         executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
             f"The engagement identified {n} findings{status_note}, including {crit} unresolved critical "
-            f"and {high} unresolved high severity issues. {priority_note}"
+            f"and {high} unresolved high severity issues.{retest_note} {priority_note}"
         )
         recommendations = [
             humanize(
@@ -113,8 +155,12 @@ def _fallback(session, findings) -> dict:
                 if (crit or high)
                 else "Address unresolved findings according to business risk."
             ),
-            humanize("Re-test unresolved findings after fixes to confirm closure."),
         ]
+        if conflicts:
+            recommendations.append(
+                humanize("Review and resolve conflicts where findings marked as fixed still reproduced on retest.")
+            )
+        recommendations.append(humanize("Re-test unresolved findings after fixes to confirm closure."))
     return {
         "executive_summary": humanize(executive_summary),
         "overview": humanize(
@@ -128,9 +174,15 @@ def _fallback(session, findings) -> dict:
             f.id: {
                 "impact": humanize(f"See finding: {f.title}."),
                 "remediation": humanize(
-                    "No further remediation required; finding is marked as fixed."
-                    if f.status == "fixed"
-                    else (f.remediation or "Apply standard remediation for this issue class.")
+                    f"Marked as fixed, but a later retest still reproduced this issue "
+                    f"(conflict requiring operator attention). "
+                    f"{f.remediation or 'Apply standard remediation for this issue class.'}"
+                    if _is_retest_conflict(f)
+                    else (
+                        "No further remediation required; finding is marked as fixed."
+                        if f.status == "fixed"
+                        else (f.remediation or "Apply standard remediation for this issue class.")
+                    )
                 ),
             }
             for f in findings
@@ -145,6 +197,7 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
     status_counts: dict[str, int] = {}
     for f in findings:
         status_counts[f.status] = status_counts.get(f.status, 0) + 1
+    fixed, conflicts, unresolved, crit, high = _resolution_groups(findings)
     payload = {
         "session": {"name": session.name, "client": session.client,
                     "scope": session.scope or [], "targets": session.targets or [],
@@ -152,6 +205,14 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         "counts": {sev: sum(1 for f in findings if f.severity == sev)
                    for sev in ("critical", "high", "medium", "low", "info")},
         "counts_by_status": status_counts,
+        "resolution_summary": {
+            "fixed": len(fixed),
+            "unresolved": len(unresolved),
+            "unresolved_critical": crit,
+            "unresolved_high": high,
+            "fixed_with_reproducible_retest": len(conflicts),
+            "fixed_with_reproducible_retest_ids": [f.id for f in conflicts],
+        },
         "findings": [_finding_brief(f) for f in subset],
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts[:40]],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot[:40]],

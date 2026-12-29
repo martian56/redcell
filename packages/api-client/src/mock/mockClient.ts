@@ -91,6 +91,23 @@ const CVSS_PR_C: Record<string, number> = { N: 0.85, L: 0.68, H: 0.5 };
 const CVSS_UI: Record<string, number> = { N: 0.85, R: 0.62 };
 const CVSS_CIA: Record<string, number> = { H: 0.56, L: 0.22, N: 0.0 };
 const CVSS_BASE_KEYS = ['AV', 'AC', 'PR', 'UI', 'S', 'C', 'I', 'A'] as const;
+const CVSS_OPTIONAL_METRICS: Record<string, readonly string[]> = {
+  E: ['X', 'U', 'P', 'F', 'H'],
+  RL: ['X', 'O', 'T', 'W', 'U'],
+  RC: ['X', 'U', 'R', 'C'],
+  CR: ['X', 'L', 'M', 'H'],
+  IR: ['X', 'L', 'M', 'H'],
+  AR: ['X', 'L', 'M', 'H'],
+  MAV: ['X', 'N', 'A', 'L', 'P'],
+  MAC: ['X', 'L', 'H'],
+  MPR: ['X', 'N', 'L', 'H'],
+  MUI: ['X', 'N', 'R'],
+  MS: ['X', 'U', 'C'],
+  MC: ['X', 'N', 'L', 'H'],
+  MI: ['X', 'N', 'L', 'H'],
+  MA: ['X', 'N', 'L', 'H'],
+};
+const CVSS_BASE_KEY_SET = new Set<string>(CVSS_BASE_KEYS);
 
 function cvssRoundup(value: number): number {
   const whole = Math.round(value * 100000);
@@ -194,7 +211,14 @@ function normalizeFindingVector(raw: unknown): string | null {
   if (typeof raw !== 'string') throw unprocessable('cvssVector must be a valid CVSS v3.0 or v3.1 vector');
   const text = raw.trim().toUpperCase();
   if (!text) return null;
-  if (!parseCvssVector(text)) throw unprocessable(`invalid cvssVector: ${raw}`);
+  const metrics = parseCvssVector(text);
+  if (!metrics) throw unprocessable(`invalid cvssVector: ${raw}`);
+  for (const [key, val] of Object.entries(metrics)) {
+    if (CVSS_BASE_KEY_SET.has(key)) continue;
+    const allowed = CVSS_OPTIONAL_METRICS[key];
+    if (!allowed) throw unprocessable(`invalid cvssVector: unknown metric ${key}`);
+    if (!allowed.includes(val)) throw unprocessable(`invalid cvssVector: invalid value ${val} for ${key}`);
+  }
   return text;
 }
 
@@ -1395,6 +1419,11 @@ export function createMockClient(): ApiClient {
           createdAt: new Date().toISOString(),
         };
         db.findings.push(finding);
+        const session = db.sessions.find((s) => s.id === sessionId);
+        if (session) {
+          session.findingsCount += 1;
+          session.severityCounts[severity] = (session.severityCounts[severity] ?? 0) + 1;
+        }
         const changes: Record<string, FindingFieldChange> = {};
         for (const field of CREATED_FINDING_FIELDS) {
           const val = finding[field];
@@ -1453,7 +1482,15 @@ export function createMockClient(): ApiClient {
         if (Object.keys(changes).length === 0) {
           return structuredClone(finding);
         }
+        const oldSeverity = finding.severity;
         Object.assign(finding, processed, { updatedAt: new Date().toISOString() });
+        if (changes['severity']) {
+          const session = db.sessions.find((s) => s.id === finding.sessionId);
+          if (session) {
+            session.severityCounts[oldSeverity] = Math.max(0, (session.severityCounts[oldSeverity] ?? 0) - 1);
+            session.severityCounts[finding.severity] = (session.severityCounts[finding.severity] ?? 0) + 1;
+          }
+        }
         recordFindingHistory(finding, 'edited', currentActor, changes);
         return structuredClone(finding);
       },

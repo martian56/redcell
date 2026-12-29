@@ -268,4 +268,38 @@ describe('mock client findings parity', () => {
     });
     expect(custom.cwe).toBe('custom-label');
   });
+
+  it('validates optional CVSS metrics with parity to the backend', async () => {
+    const client = createMockClient();
+    const base = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H';
+    const valid = `${base}/E:P/RL:O/RC:C/CR:H/MAC:L/MI:H`;
+    const created = await client.findings.create('ses-acme', {
+      title: 'Optional metrics',
+      severity: 'critical',
+      cvssVector: valid.toLowerCase(),
+    });
+    expect(created.cvssVector).toBe(valid);
+
+    for (const bad of [`${base}/FOO:BAR`, `${base}/E:Z`, `${base}/RL:BAD`, `${base}/MAC:P`]) {
+      await expect(client.findings.update(created.id, { cvssVector: bad })).rejects.toThrow();
+    }
+  });
+
+  it('keeps mock session findingsCount and severityCounts accurate on create and severity edit', async () => {
+    const client = createMockClient();
+    const before = await client.sessions.get('ses-acme');
+    const created = await client.findings.create('ses-acme', {
+      title: 'Count check',
+      severity: 'medium',
+    });
+    const afterCreate = await client.sessions.get('ses-acme');
+    expect(afterCreate.findingsCount).toBe(before.findingsCount + 1);
+    expect(afterCreate.severityCounts.medium).toBe(before.severityCounts.medium + 1);
+
+    await client.findings.update(created.id, { severity: 'high' });
+    const afterEdit = await client.sessions.get('ses-acme');
+    expect(afterEdit.findingsCount).toBe(before.findingsCount + 1);
+    expect(afterEdit.severityCounts.medium).toBe(before.severityCounts.medium);
+    expect(afterEdit.severityCounts.high).toBe(before.severityCounts.high + 1);
+  });
 });

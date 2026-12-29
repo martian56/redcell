@@ -311,6 +311,13 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None) -> lis
         meta.append([_p("CVSS Vector", st["label"]), _p(vector, st["mono"]), blank, blank])
     meta.append([_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
                  _p("Status", st["label"]), _p(_status_label(f.status), _status_style(st, f.status))])
+    retest_status = getattr(f, "retest_status", None)
+    if retest_status:
+        retest_label = _status_label(retest_status)
+        if f.status == "fixed" and retest_status == "reproducible":
+            retest_label = "Reproducible (conflicts with Fixed status)"
+        spans.append(len(meta))
+        meta.append([_p("Retest", st["label"]), _p(retest_label, st["meta"]), blank, blank])
     spans.append(len(meta))
     meta.append([_p("Location", st["label"]), _p(f.location or "-", st["meta"]), blank, blank])
     mt = Table(meta, colWidths=[22 * mm, None, 18 * mm, 26 * mm])
