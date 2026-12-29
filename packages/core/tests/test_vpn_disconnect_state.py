@@ -2,11 +2,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+import pytest
 from redcell_core.engine import vpn_keeper as keeper_mod
 from redcell_core.engine.run import vpn as run_vpn
 from redcell_core.engine.run.vpn import VpnMixin
 from redcell_core.engine.vpn import VpnError
 from redcell_core.engine.vpn_keeper import KeptVpn, VpnKeeper, persist_vpn_state
+from redcell_core.repositories import sessions as sessions_repo
+from sqlalchemy.dialects import postgresql
 
 
 class _Bus:
@@ -29,6 +32,7 @@ class _FakeDb:
         }
         self.fail_updates = 0
         self.update_calls = 0
+        self.get_calls: list[tuple[str, bool]] = []
 
     def install(self, monkeypatch) -> None:
         db = self
@@ -37,7 +41,8 @@ class _FakeDb:
         async def fake_scope():
             yield object()
 
-        async def fake_get(s, sid):
+        async def fake_get(s, sid, *, for_update: bool = False):
+            db.get_calls.append((sid, for_update))
             return db.rows.get(sid)
 
         async def fake_update(s, sid, data):
@@ -522,3 +527,126 @@ async def test_disconnect_during_recover_health_check_prevents_reconnect(monkeyp
     assert runner._vpn is None
     assert not runner._vpn_event().is_set()
     assert db.rows["ses-after"].vpn_state["status"] == "disconnected"
+
+
+async def test_failed_replacement_connect_during_db_outage_preserves_disconnect_retry(monkeypatch):
+    db = _FakeDb({"ses-outage": {"status": "connected", "kept": False, "profile_id": "vpn-1", "tunnel_ip": "10.10.14.7"}})
+    db.install(monkeypatch)
+    monkeypatch.setattr(keeper_mod, "DISCONNECT_RETRY_INTERVAL", 60.0)
+
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+
+    runner1 = _Runner("ses-outage", "run-1", _Tunnel())
+    db.fail_updates = 3
+    try:
+        await runner1._disconnect_vpn("run 1 ended")
+        assert "ses-outage" in keeper._pending_disconnects
+        assert db.rows["ses-outage"].vpn_state["status"] == "connected"
+
+        class _FailingTunnel(_Tunnel):
+            def __init__(self, backend, spec):
+                super().__init__()
+                self.spec = spec
+                self.status = "disconnected"
+                self.notes = []
+
+            async def connect(self):
+                self.status = "failed"
+                self.error = "handshake timed out"
+                raise VpnError(self.error)
+
+        monkeypatch.setattr(run_vpn, "VpnTunnel", _FailingTunnel)
+        runner2 = _Runner("ses-outage", "run-2", _Tunnel())
+        runner2._vpn = None
+        runner2.backend.supports_vpn = True
+
+        with pytest.raises(VpnError, match="handshake timed out"):
+            await runner2._connect_vpn()
+
+        assert runner2._vpn is None
+        assert "ses-outage" in keeper._pending_disconnects
+        assert db.fail_updates == 0
+
+        cleared = await keeper.flush_pending_disconnects_once()
+        assert cleared == 1
+        assert not keeper._pending_disconnects
+        assert db.rows["ses-outage"].vpn_state["status"] == "disconnected"
+        assert db.rows["ses-outage"].vpn_state["kept"] is False
+    finally:
+        if keeper._pending_task is not None:
+            keeper._pending_task.cancel()
+
+
+async def test_successful_replacement_connect_during_db_outage_clears_disconnect_retry(monkeypatch):
+    db = _FakeDb({"ses-up": {"status": "connected", "kept": False, "profile_id": "vpn-1", "tunnel_ip": "10.10.14.7"}})
+    db.install(monkeypatch)
+    monkeypatch.setattr(keeper_mod, "DISCONNECT_RETRY_INTERVAL", 60.0)
+    monkeypatch.setattr(run_vpn, "WATCH_INTERVAL", 60.0)
+
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+
+    runner1 = _Runner("ses-up", "run-1", _Tunnel())
+    db.fail_updates = 3
+    runner2 = _Runner("ses-up", "run-2", _Tunnel())
+    runner2._vpn = None
+    runner2.backend.supports_vpn = True
+    try:
+        await runner1._disconnect_vpn("run 1 ended")
+        assert "ses-up" in keeper._pending_disconnects
+
+        class _ConnectingTunnel(_Tunnel):
+            def __init__(self, backend, spec):
+                super().__init__()
+                self.spec = spec
+                self.status = "disconnected"
+                self.notes = []
+
+            async def connect(self):
+                self.status = "connected"
+                self.tunnel_ip = "10.10.14.99"
+
+        monkeypatch.setattr(run_vpn, "VpnTunnel", _ConnectingTunnel)
+        await runner2._connect_vpn()
+
+        assert runner2._vpn is not None
+        assert "ses-up" not in keeper._pending_disconnects
+        cleared = await keeper.flush_pending_disconnects_once()
+        assert cleared == 0
+        assert db.rows["ses-up"].vpn_state["status"] == "connected"
+    finally:
+        for task in runner2._listener_tasks:
+            task.cancel()
+        if keeper._pending_task is not None:
+            keeper._pending_task.cancel()
+
+
+async def test_persist_vpn_state_locks_session_row_for_freshness_check(monkeypatch):
+    db = _FakeDb({"ses-lock-row": {"status": "connected", "kept": False, "updated_at": "2026-01-01T00:00:00+00:00"}})
+    db.install(monkeypatch)
+
+    saved = await persist_vpn_state(
+        "ses-lock-row",
+        "run-1",
+        {"status": "disconnected", "kept": False},
+        only_if_not_newer_than="2026-01-01T00:01:00+00:00",
+    )
+    assert saved is True
+    assert db.get_calls == [("ses-lock-row", True)]
+
+
+async def test_sessions_repo_get_for_update_locks_row():
+    captured = []
+
+    class _StubSession:
+        async def scalar(self, stmt):
+            captured.append(stmt)
+            return None
+
+    await sessions_repo.get(_StubSession(), "ses-lock-row", for_update=True)
+    assert len(captured) == 1
+    stmt = captured[0]
+    sql = str(stmt.compile(dialect=postgresql.dialect()))
+    assert "FOR UPDATE" in sql
+    assert stmt.get_execution_options().get("populate_existing") is True

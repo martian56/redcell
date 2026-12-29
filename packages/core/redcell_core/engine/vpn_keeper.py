@@ -58,7 +58,7 @@ async def persist_vpn_state(
     try:
         async with session_scope() as s:
             if only_if_not_newer_than is not None:
-                row = await sessions_repo.get(s, session_id)
+                row = await sessions_repo.get(s, session_id, for_update=True)
                 if row is None:
                     return True
                 current = row.vpn_state or {}

@@ -71,8 +71,10 @@ class VpnMixin:
 
     async def _save_vpn_state(self, state: dict[str, Any]) -> bool:
         if state.get("status") != "disconnected":
-            get_vpn_keeper().clear_pending_disconnect(self.session_id)
-            return await persist_vpn_state(self.session_id, self.run_id, {**state, "kept": False})
+            saved = await persist_vpn_state(self.session_id, self.run_id, {**state, "kept": False})
+            if saved:
+                get_vpn_keeper().clear_pending_disconnect(self.session_id)
+            return saved
         return await persist_vpn_state(
             self.session_id,
             self.run_id,
@@ -106,6 +108,7 @@ class VpnMixin:
         self._vpn = kept.tunnel
         self._vpn_tasks().extend(kept.open_tasks())
         self._vpn_event().set()
+        keeper.clear_pending_disconnect(self.session_id)
         await self._save_vpn_state(self._vpn.state())
         await self._event("vpn", "net", f"reusing the VPN tunnel kept from the previous run: tunnel address "
                                         f"{self._vpn.tunnel_ip}, {len(self._vpn_tasks())} shell or listener open")
@@ -176,6 +179,7 @@ class VpnMixin:
         self._vpn_stop_event().clear()
         self._vpn = tunnel
         self._vpn_event().set()
+        get_vpn_keeper().clear_pending_disconnect(self.session_id)
         await self._save_vpn_state(tunnel.state())
         await self._event("vpn", "net", self._vpn_connected_line())
         for note in tunnel.notes:
