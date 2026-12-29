@@ -103,6 +103,18 @@ describe('KnowledgePage origins', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
   });
 
+  it('lets the origin filter buttons wrap onto a second row instead of overflowing the control', async () => {
+    renderAt('/knowledge?tab=knowledge');
+    const group = await screen.findByRole('group', { name: 'Origin' });
+    expect(group).toHaveClass('seg', 'flex-wrap');
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'All',
+      'Learned from runs',
+      'Imported',
+      'Written by the operator',
+    ]);
+  });
+
   it('selects the entry named in the URL, even when the list does not hold it', async () => {
     const list = await h.client.memory.knowledge();
     vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue(list.slice(0, 1));

@@ -532,7 +532,7 @@ export function KnowledgePage() {
       )}
 
       {tab === 'knowledge' && (
-        <div className="seg" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
+        <div className="seg flex-wrap" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
           {ORIGIN_FILTERS.map((f) => (
             <button
               key={f.id}
