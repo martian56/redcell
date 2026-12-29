@@ -947,3 +947,48 @@ async def test_failed_engagement_save_leaves_mode_unchanged_and_retryable(monkey
         assert run_mode(rid) == FULL
     finally:
         clear_run_mode(rid)
+
+
+async def test_failed_engagement_save_and_event_still_returns_retryable(monkeypatch):
+    sid, rid = await _session_with_run("roe-save-event-fail")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        real_save = r1._save_engagement
+        save_calls = 0
+
+        async def flaky_save(detected, mode, reason):
+            nonlocal save_calls
+            save_calls += 1
+            if save_calls == 1:
+                raise RuntimeError("db down")
+            await real_save(detected, mode, reason)
+
+        async def broken_event(source, typ, text):
+            raise RuntimeError("event write failed")
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_save_engagement", flaky_save)
+        monkeypatch.setattr(r1, "_event", broken_event)
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+
+        failed = await r1._request_mode_change({"mode": FULL, "reason": "need active test"})
+        assert save_calls == 1
+        assert failed["approved"] is False
+        assert failed["mode"] == READ_ONLY
+        assert "error" in failed
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+
+        _capture(monkeypatch, r1)
+        retried = await r1._request_mode_change({"mode": FULL, "reason": "need active test"})
+        assert save_calls == 2
+        assert retried["approved"] is True
+        assert r1._engagement_mode == FULL
+        assert run_mode(rid) == FULL
+    finally:
+        clear_run_mode(rid)

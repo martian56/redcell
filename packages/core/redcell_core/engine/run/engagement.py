@@ -116,8 +116,12 @@ class EngagementMixin:
         except Exception:
             get_logger("engine.engagement").warning("could not store the engagement mode for run %s",
                                                     self.run_id, exc_info=True)
-            await self._event("orchestrator", "steer",
-                              f"engagement mode stays {current}: could not save the approval for {requested}")
+            try:
+                await self._event("orchestrator", "steer",
+                                  f"engagement mode stays {current}: could not save the approval for {requested}")
+            except Exception:
+                get_logger("engine.engagement").warning(
+                    "could not emit engagement save failure event for run %s", self.run_id, exc_info=True)
             return {"approved": False, "mode": current, "operator_reply": reply,
                     "error": f"could not persist engagement mode {requested}; try again"}
         self._detected_engagement_mode = baseline
