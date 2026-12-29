@@ -195,14 +195,57 @@ def _browser_owner_key(session_id: str) -> str:
     return f"browser_owner:{session_id}"
 
 
-async def set_browser_owner(session_id: str, owner: str) -> bool:
-    """Persist who holds the browser (operator/agent). Returns False on failure so
-    the caller does not report a successful take/release that was never stored."""
+def _browser_holder_key(session_id: str) -> str:
+    return f"browser_holder:{session_id}"
+
+
+def _browser_released_key(session_id: str, claim: str) -> str:
+    return f"browser_released:{session_id}:{claim}"
+
+
+_TAKE_BROWSER = """
+if ARGV[1] ~= '' and redis.call('exists', KEYS[3]) == 1 then
+  return redis.call('get', KEYS[1]) or 'agent'
+end
+redis.call('set', KEYS[1], 'operator', 'ex', ARGV[2])
+if ARGV[1] == '' then
+  redis.call('del', KEYS[2])
+else
+  redis.call('set', KEYS[2], ARGV[1], 'ex', ARGV[2])
+end
+return 'operator'
+"""
+
+_RELEASE_BROWSER = """
+if ARGV[1] ~= '' then
+  redis.call('set', KEYS[3], '1', 'ex', ARGV[2])
+end
+if ARGV[3] == '1' and redis.call('get', KEYS[2]) ~= ARGV[1] then
+  return redis.call('get', KEYS[1]) or 'agent'
+end
+redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
+redis.call('del', KEYS[2])
+return 'agent'
+"""
+
+
+async def set_browser_owner(
+    session_id: str, owner: str, claim: str | None = None, *, if_held: bool = False
+) -> str | None:
+    """Persist who holds the browser (operator/agent) and return the owner that is stored now,
+    or None on failure so the caller does not report a take/release that was never stored.
+
+    A claim names one take. Once a claim is released, a late take with it changes nothing.
+    With if_held, a release only applies while that claim holds the browser."""
+    script = _TAKE_BROWSER if owner == "operator" else _RELEASE_BROWSER
+    held_by = claim or ""
     try:
-        await _r.set(_browser_owner_key(session_id), owner, ex=86400)
-        return True
+        return await _r.eval(
+            script, 3, _browser_owner_key(session_id), _browser_holder_key(session_id),
+            _browser_released_key(session_id, held_by), held_by, 86400, "1" if if_held else "0",
+        )
     except Exception:
-        return False
+        return None
 
 
 async def get_browser_owner(session_id: str) -> str:

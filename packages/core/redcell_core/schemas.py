@@ -498,6 +498,8 @@ class CreateDraftSessionInput(Camel):
 
 class BrowserControlInput(Camel):
     owner: Literal["operator", "agent"]  # "operator" to take control, "agent" to release
+    claim: str | None = Field(default=None, min_length=1, max_length=64)
+    if_held: bool = False
 
 
 # ---- settings / providers ----

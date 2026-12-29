@@ -327,8 +327,12 @@ export interface ApiClient {
     subscribe(shellId: string, cb: (chunk: string) => void): Unsubscribe;
   };
   browser: {
-    start(sessionId: string): Promise<{ ok: boolean; detail?: string }>;
-    control(sessionId: string, owner: 'operator' | 'agent'): Promise<{ owner: string }>;
+    start(sessionId: string): Promise<{ ok: boolean; detail?: string; owner?: 'operator' | 'agent' }>;
+    control(
+      sessionId: string,
+      owner: 'operator' | 'agent',
+      options?: { claim?: string; ifHeld?: boolean },
+    ): Promise<{ owner: string }>;
     vncUrl(sessionId: string): string;
   };
   device: {
