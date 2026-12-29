@@ -385,6 +385,7 @@ export function withHidden(view: Node | null, hidden: HiddenTile[]): Node | null
 
 const STORAGE_KEY = 'redcell.workspace.v8';
 const SINGLE_LAYOUT_KEY = 'redcell.workspace.v7';
+let lastStorageRaw: string | null = null;
 
 function panelWindowSafeStorage(): Storage {
   const local = window.localStorage;
@@ -394,14 +395,23 @@ function panelWindowSafeStorage(): Storage {
     },
     key: (i: number) => local.key(i),
     clear: () => {
-      if (!isPanelWindow()) local.clear();
+      if (!isPanelWindow()) {
+        local.clear();
+        lastStorageRaw = null;
+      }
     },
     getItem: (k: string) => local.getItem(k) ?? (k === STORAGE_KEY ? local.getItem(SINGLE_LAYOUT_KEY) : null),
     setItem: (k: string, v: string) => {
-      if (!isPanelWindow()) local.setItem(k, v);
+      if (!isPanelWindow()) {
+        local.setItem(k, v);
+        if (k === STORAGE_KEY) lastStorageRaw = v;
+      }
     },
     removeItem: (k: string) => {
-      if (!isPanelWindow()) local.removeItem(k);
+      if (!isPanelWindow()) {
+        local.removeItem(k);
+        if (k === STORAGE_KEY) lastStorageRaw = null;
+      }
     },
   };
 }
@@ -545,7 +555,14 @@ function usablePart(persisted: unknown): Required<PersistedWorkspace> {
 function storedNow(): PersistedWorkspace | null {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? usablePart((JSON.parse(raw) as { state?: unknown }).state) : null;
+    if (raw === lastStorageRaw) return null;
+    if (!raw) {
+      lastStorageRaw = null;
+      return null;
+    }
+    const parsed = usablePart((JSON.parse(raw) as { state?: unknown }).state);
+    lastStorageRaw = raw;
+    return parsed;
   } catch {
     return null;
   }
@@ -623,6 +640,7 @@ export const useWorkspace = create<WorkspaceState>()(
         }),
       setLayout: (layout) =>
         set((s) => {
+          if (layout && getLeaves(layout).some((id) => !s.tiles[id])) return {};
           const next = hasDuplicateLeaves(layout) ? dedupeLeaves(layout) : layout;
           return {
             layout: next,
@@ -726,6 +744,7 @@ export const useWorkspace = create<WorkspaceState>()(
       migrate: (old, version) =>
         version === 0 ? { saved: {}, carried: old as Arrangement } : (old as PersistedWorkspace),
       merge: (persisted, current) => {
+        lastStorageRaw = window.localStorage.getItem(STORAGE_KEY);
         const { saved, carried, dropped } = usablePart(persisted);
         const own = current.sessionId != null ? savedFor(saved, current.sessionId) : undefined;
         const live = arrangementOf(own ?? current);

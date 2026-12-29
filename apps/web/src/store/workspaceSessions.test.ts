@@ -330,6 +330,43 @@ describe('session layouts across windows and tabs', () => {
       expect(panels()).toEqual(['chat']);
       expect(stored().saved.a).toMatchObject(oldLayout);
     });
+
+    it('preserves live edits after a failed localStorage save when storage recovers', () => {
+      visit('a');
+      const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementationOnce(() => {
+        throw new Error('quota exceeded');
+      });
+      expect(() => ws().revealPanel('findings')).toThrow('quota exceeded');
+      setItem.mockRestore();
+      ws().revealPanel('settings');
+      expect(panels()).toEqual(['chat', 'findings', 'settings']);
+      expect(stored().saved.a.tiles).toEqual(ws().tiles);
+    });
+
+    it('ignores a stale layout tree resize after another tab resets the session', async () => {
+      visit('a');
+      ws().revealPanel('findings');
+      const staleLayout = ws().layout;
+      const resetLayout = {
+        type: 'split' as const,
+        direction: 'row' as const,
+        children: ['reset-a', 'reset-b'] as [string, string],
+        splitPercentages: [50, 50] as [number, number],
+      };
+      const resetTiles = {
+        'reset-a': { panels: ['chat' as const], active: 'chat' as const },
+        'reset-b': { panels: ['plan' as const], active: 'plan' as const },
+      };
+      savedUnheard((state) => {
+        state.saved.a = { kind: 'network', layout: resetLayout, tiles: resetTiles, at: state.saved.a.at + 1 };
+      });
+      ws().setLayout(staleLayout);
+      expect(ws().layout).toEqual(resetLayout);
+      expect(ws().tiles).toEqual(resetTiles);
+      await reload();
+      ws().openSession('a');
+      expect(panels()).toEqual(['chat', 'plan']);
+    });
   });
 
   it('keeps the layout another tab saved for another session', () => {

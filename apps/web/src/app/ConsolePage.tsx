@@ -53,7 +53,11 @@ export function ConsolePage() {
   }, [id]);
 
   useEffect(() => {
-    if (!session || isFetching || isRefetchError) return;
+    if (!session) return;
+    if (isFetching || isRefetchError) {
+      if (seen.current?.id !== session.id) seen.current = { id: session.id, status: session.status };
+      return;
+    }
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
     if (session.status === 'planning') {

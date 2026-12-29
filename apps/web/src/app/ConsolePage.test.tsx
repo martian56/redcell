@@ -191,6 +191,18 @@ describe('ConsolePage layouts', () => {
     expect(useWorkspace.getState().kind).toBe('network');
   });
 
+  it('opens Activity when cached planning data finishes refreshing as active', () => {
+    put({ id: 'a', kind: 'network', status: 'planning' });
+    h.fetching = true;
+    const view = render(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    put({ id: 'a', kind: 'network', status: 'active' });
+    h.fetching = false;
+    view.rerender(tree());
+    expect(shown()).toBe('chat feed');
+    expect(useWorkspace.getState().kind).toBe('network');
+  });
+
   it('keeps a saved layout while an outdated planning status is refreshed', () => {
     useWorkspace.getState().openSession('a');
     useWorkspace.getState().adoptKind('network');
