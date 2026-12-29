@@ -285,21 +285,46 @@ describe('mock client findings parity', () => {
     }
   });
 
-  it('keeps mock session findingsCount and severityCounts accurate on create and severity edit', async () => {
+  it('derives mock session findingsCount and severityCounts from actual finding rows', async () => {
+    const expectedCounts = (rows: Finding[]) => {
+      const severityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+      for (const row of rows) severityCounts[row.severity] += 1;
+      return { findingsCount: rows.length, severityCounts };
+    };
+
     const client = createMockClient();
-    const before = await client.sessions.get('ses-acme');
+    const sessions = await client.sessions.list();
+
+    for (const sid of ['ses-acme', 'ses-globex']) {
+      const rows = await client.findings.list(sid);
+      const expected = expectedCounts(rows);
+      const fetched = await client.sessions.get(sid);
+      const listed = sessions.find((s) => s.id === sid);
+      expect(fetched.findingsCount).toBe(expected.findingsCount);
+      expect(fetched.severityCounts).toEqual(expected.severityCounts);
+      expect(listed?.findingsCount).toBe(expected.findingsCount);
+      expect(listed?.severityCounts).toEqual(expected.severityCounts);
+    }
+
     const created = await client.findings.create('ses-acme', {
       title: 'Count check',
-      severity: 'medium',
+      severity: 'high',
     });
+    const afterCreateRows = await client.findings.list('ses-acme');
+    const afterCreateExpected = expectedCounts(afterCreateRows);
     const afterCreate = await client.sessions.get('ses-acme');
-    expect(afterCreate.findingsCount).toBe(before.findingsCount + 1);
-    expect(afterCreate.severityCounts.medium).toBe(before.severityCounts.medium + 1);
+    expect(afterCreate.findingsCount).toBe(afterCreateExpected.findingsCount);
+    expect(afterCreate.severityCounts).toEqual(afterCreateExpected.severityCounts);
 
-    await client.findings.update(created.id, { severity: 'high' });
+    await client.findings.update(created.id, { severity: 'medium' });
+    const afterEditRows = await client.findings.list('ses-acme');
+    const afterEditExpected = expectedCounts(afterEditRows);
     const afterEdit = await client.sessions.get('ses-acme');
-    expect(afterEdit.findingsCount).toBe(before.findingsCount + 1);
-    expect(afterEdit.severityCounts.medium).toBe(before.severityCounts.medium);
-    expect(afterEdit.severityCounts.high).toBe(before.severityCounts.high + 1);
+    expect(afterEdit.findingsCount).toBe(afterEditExpected.findingsCount);
+    expect(afterEdit.severityCounts).toEqual(afterEditExpected.severityCounts);
+
+    const listedAfter = (await client.sessions.list()).find((s) => s.id === 'ses-acme');
+    expect(listedAfter?.findingsCount).toBe(afterEditExpected.findingsCount);
+    expect(listedAfter?.severityCounts).toEqual(afterEditExpected.severityCounts);
   });
 });

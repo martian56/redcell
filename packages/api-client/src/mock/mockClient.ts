@@ -858,6 +858,17 @@ export function createMockClient(): ApiClient {
     return found;
   };
 
+  const sessionView = (session: Session): Session => {
+    const severityCounts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+    let findingsCount = 0;
+    for (const f of db.findings) {
+      if (f.sessionId !== session.id) continue;
+      findingsCount += 1;
+      severityCounts[f.severity] = (severityCounts[f.severity] ?? 0) + 1;
+    }
+    return structuredClone({ ...session, findingsCount, severityCounts });
+  };
+
   const requireVpn = (id: string): VpnProfile => {
     const found = db.vpnProfiles.find((p) => p.id === id);
     if (!found) throw Object.assign(new Error('404 VPN profile not found'), { status: 404 });
@@ -1031,11 +1042,11 @@ export function createMockClient(): ApiClient {
     sessions: {
       async list() {
         await delay();
-        return structuredClone(db.sessions);
+        return db.sessions.map(sessionView);
       },
       async get(id) {
         await delay();
-        return structuredClone(requireSession(id));
+        return sessionView(requireSession(id));
       },
       async create(input) {
         await delay(200);
@@ -1068,7 +1079,7 @@ export function createMockClient(): ApiClient {
           severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
         };
         db.sessions.unshift(session);
-        return structuredClone(session);
+        return sessionView(session);
       },
       async createDraft(input) {
         await delay(200);
@@ -1109,7 +1120,7 @@ export function createMockClient(): ApiClient {
           db.chat.push({ id: nid('msg'), runId: run.id, role: 'operator', text, ts: now(), ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
           planReply(run.id, text);
         }
-        return structuredClone(session);
+        return sessionView(session);
       },
       async start(id) {
         await delay(200);
@@ -1119,7 +1130,8 @@ export function createMockClient(): ApiClient {
         }
         const problem = startProblem(session);
         if (problem) throw unprocessable(problem);
-        return structuredClone(beginRun(session));
+        const started = beginRun(session);
+        return { session: sessionView(started.session), run: structuredClone(started.run) };
       },
       async update(id, input) {
         await delay(100);
@@ -1142,7 +1154,7 @@ export function createMockClient(): ApiClient {
         if (servers !== undefined) {
           session.servers = [...session.servers.filter((x) => x.role === 'execution'), ...servers];
         }
-        return structuredClone(session);
+        return sessionView(session);
       },
       async remove(id) {
         await delay(100);
@@ -1156,7 +1168,7 @@ export function createMockClient(): ApiClient {
           throw new Error(`run ${runId} not found`);
         }
         session.activeRunId = runId;
-        return structuredClone(session);
+        return sessionView(session);
       },
     },
 
@@ -1419,11 +1431,6 @@ export function createMockClient(): ApiClient {
           createdAt: new Date().toISOString(),
         };
         db.findings.push(finding);
-        const session = db.sessions.find((s) => s.id === sessionId);
-        if (session) {
-          session.findingsCount += 1;
-          session.severityCounts[severity] = (session.severityCounts[severity] ?? 0) + 1;
-        }
         const changes: Record<string, FindingFieldChange> = {};
         for (const field of CREATED_FINDING_FIELDS) {
           const val = finding[field];
@@ -1482,15 +1489,7 @@ export function createMockClient(): ApiClient {
         if (Object.keys(changes).length === 0) {
           return structuredClone(finding);
         }
-        const oldSeverity = finding.severity;
         Object.assign(finding, processed, { updatedAt: new Date().toISOString() });
-        if (changes['severity']) {
-          const session = db.sessions.find((s) => s.id === finding.sessionId);
-          if (session) {
-            session.severityCounts[oldSeverity] = Math.max(0, (session.severityCounts[oldSeverity] ?? 0) - 1);
-            session.severityCounts[finding.severity] = (session.severityCounts[finding.severity] ?? 0) + 1;
-          }
-        }
         recordFindingHistory(finding, 'edited', currentActor, changes);
         return structuredClone(finding);
       },
@@ -2024,7 +2023,7 @@ export function createMockClient(): ApiClient {
           routes: [...profile.routes],
           updatedAt: now(),
         };
-        return structuredClone(session);
+        return sessionView(session);
       },
       async disconnect(sessionId) {
         await delay();
@@ -2039,7 +2038,7 @@ export function createMockClient(): ApiClient {
           profileId: session.vpnProfileId,
           updatedAt: now(),
         };
-        return structuredClone(session);
+        return sessionView(session);
       },
     },
 

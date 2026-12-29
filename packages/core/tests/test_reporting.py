@@ -394,7 +394,7 @@ async def test_narrative_llm_prompt_distinguishes_status_and_retest_conflict(mon
     resolved = SimpleNamespace(
         id="f-fixed", title="Fixed XSS", severity="medium", cvss=5.4,
         location="/profile", cwe="CWE-79", status="fixed",
-        retest_status="not_reproducible", retest_at="2026-12-29T12:00:00Z",
+        retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
         description="Verified patched.",
         remediation="Encode output.",
         evidence_request=None, evidence_response=None,
@@ -449,7 +449,108 @@ async def test_narrative_llm_prompt_distinguishes_status_and_retest_conflict(mon
     assert by_id["f-repro"]["retest_status"] == "reproducible"
     assert by_id["f-repro"]["retest_conflict"] is True
     assert by_id["f-fixed"]["status"] == "fixed"
-    assert by_id["f-fixed"]["retest_status"] == "not_reproducible"
+    assert by_id["f-fixed"]["retest_status"] == "fixed"
     assert "retest_conflict" not in by_id["f-fixed"]
     assert conflicted.status == "fixed"
     assert resolved.status == "fixed"
+
+
+@pytest.mark.asyncio
+async def test_narrative_missing_entries_use_status_aware_remediation(monkeypatch):
+    import json
+
+    sess = _session()
+    sess.id = "sess-1"
+    sess.kind = "network"
+    filler = [
+        SimpleNamespace(
+            id=f"f-pad-{i}", title=f"Filler {i}", severity="low", cvss=2.0,
+            location=f"/pad/{i}", cwe=None, status="verified",
+            retest_status=None, retest_at=None,
+            description=None, remediation="Fix filler.",
+            evidence_request=None, evidence_response=None,
+        )
+        for i in range(60)
+    ]
+    fixed_ok = SimpleNamespace(
+        id="f-fixed-ok", title="Fixed Header", severity="low", cvss=3.1,
+        location="/", cwe=None, status="fixed",
+        retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
+        description="Header added.", remediation="Add HSTS header.",
+        evidence_request=None, evidence_response=None,
+    )
+    fixed_conflict = SimpleNamespace(
+        id="f-fixed-conflict", title="Fixed SQLi Conflict", severity="critical", cvss=9.8,
+        location="/search", cwe="CWE-89", status="fixed",
+        retest_status="reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Still reproduces.", remediation="Parameterize query.",
+        evidence_request=None, evidence_response=None,
+    )
+    unresolved = SimpleNamespace(
+        id="f-open", title="Open CSRF", severity="medium", cvss=5.5,
+        location="/account", cwe="CWE-352", status="verified",
+        retest_status=None, retest_at=None,
+        description="No token.", remediation="Add CSRF token.",
+        evidence_request=None, evidence_response=None,
+    )
+    overflow_fixed = SimpleNamespace(
+        id="f-overflow-fixed", title="Overflow Fixed Issue", severity="medium", cvss=5.0,
+        location="/legacy", cwe=None, status="fixed",
+        retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
+        description="Patched.", remediation="Old remediation text.",
+        evidence_request=None, evidence_response=None,
+    )
+    captured = {}
+
+    class OmittingLlm:
+        cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+        async def complete(self, messages):
+            captured["messages"] = messages
+            return {
+                "content": json.dumps({
+                    "executive_summary": "Summary.",
+                    "overview": "Overview.",
+                    "methodology": "Methodology.",
+                    "posture": "Posture.",
+                    "recommendations": ["Review findings."],
+                    "findings": {},
+                })
+            }
+
+    async def noop_book(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
+    findings = [fixed_ok, fixed_conflict, unresolved, *filler, overflow_fixed]
+    result = await narrative_mod.write_narrative(OmittingLlm(), sess, findings, [], [])
+
+    payload = json.loads(captured["messages"][2]["content"].split("Engagement data:\n", 1)[1])
+    prompt_ids = {item["id"] for item in payload["findings"]}
+    assert len(prompt_ids) == 60
+    assert "f-overflow-fixed" not in prompt_ids
+
+    assert result["findings"]["f-fixed-ok"]["remediation"] == (
+        "No further remediation required; finding is marked as fixed."
+    )
+    assert result["findings"]["f-fixed-conflict"]["remediation"] == (
+        "Marked as fixed, but a later retest still reproduced this issue "
+        "(conflict requiring operator attention). Parameterize query."
+    )
+    assert result["findings"]["f-open"]["remediation"] == "Add CSRF token."
+    assert result["findings"]["f-overflow-fixed"]["remediation"] == (
+        "No further remediation required; finding is marked as fixed."
+    )
+
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    pdf_bytes = build_pdf(_base_ctx([fixed_ok, fixed_conflict, unresolved, overflow_fixed], result, session=sess))
+    assert pdf_bytes[:5] == b"%PDF-"
+    assert "No further remediation required; finding is marked as fixed." in shown
+    assert (
+        "Marked as fixed, but a later retest still reproduced this issue "
+        "(conflict requiring operator attention). Parameterize query."
+    ) in shown
+    assert "Add CSRF token." in shown
+    assert "Old remediation text." not in shown

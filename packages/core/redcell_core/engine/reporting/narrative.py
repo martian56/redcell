@@ -74,6 +74,18 @@ def _is_retest_conflict(f) -> bool:
     return f.status == "fixed" and _still_reproduces(f)
 
 
+def _default_remediation(f) -> str:
+    if _is_retest_conflict(f):
+        return humanize(
+            "Marked as fixed, but a later retest still reproduced this issue "
+            "(conflict requiring operator attention). "
+            f"{f.remediation or 'Apply standard remediation for this issue class.'}"
+        )
+    if f.status == "fixed":
+        return humanize("No further remediation required; finding is marked as fixed.")
+    return humanize(f.remediation or "Apply standard remediation for this issue class.")
+
+
 def _resolution_groups(findings) -> tuple[list, list, list, int, int]:
     fixed = [f for f in findings if f.status == "fixed" and not _still_reproduces(f)]
     conflicts = [f for f in findings if _is_retest_conflict(f)]
@@ -173,17 +185,7 @@ def _fallback(session, findings) -> dict:
         "findings": {
             f.id: {
                 "impact": humanize(f"See finding: {f.title}."),
-                "remediation": humanize(
-                    f"Marked as fixed, but a later retest still reproduced this issue "
-                    f"(conflict requiring operator attention). "
-                    f"{f.remediation or 'Apply standard remediation for this issue class.'}"
-                    if _is_retest_conflict(f)
-                    else (
-                        "No further remediation required; finding is marked as fixed."
-                        if f.status == "fixed"
-                        else (f.remediation or "Apply standard remediation for this issue class.")
-                    )
-                ),
+                "remediation": _default_remediation(f),
             }
             for f in findings
         },
@@ -251,6 +253,6 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
     for f in findings:
         data["findings"].setdefault(f.id, {
             "impact": humanize(f"Impact relates to: {f.title}."),
-            "remediation": humanize(f.remediation or "Apply standard remediation for this issue class."),
+            "remediation": _default_remediation(f),
         })
     return data
