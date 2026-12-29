@@ -1,10 +1,12 @@
 """Redis pub/sub bus for live events. If Redis is unreachable at connect(), falls
 back to an in-process pub/sub with an identical public API (single-node dev, tests).
-In live mode connect() retries first, the fallback is logged, and ping() reports it as down."""
+In live mode connect() retries first, logs the fallback, reports ping() as down,
+and keeps retrying Redis in the background until the shared bus is restored."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections import defaultdict
 from collections.abc import AsyncIterator
@@ -16,6 +18,9 @@ from .config import settings
 from .logs import get_logger
 
 _log = get_logger("bus")
+
+_MIN_RECONNECT_DELAY = 0.01
+_MAX_RECONNECT_DELAY = 30.0
 
 
 def events_channel(run_id: str) -> str:
@@ -128,14 +133,40 @@ class _MemoryBackend:
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
-    async def subscribe(self, channel: str, ready: asyncio.Event | None = None) -> AsyncIterator[str]:
+    async def subscribe(
+        self,
+        channel: str,
+        ready: asyncio.Event | None = None,
+        stop: asyncio.Event | None = None,
+    ) -> AsyncIterator[str]:
         q: asyncio.Queue[str] = asyncio.Queue()
         self._subs[channel].add(q)
         if ready is not None:
             ready.set()
         try:
-            while True:
-                yield await q.get()
+            if stop is None:
+                while True:
+                    yield await q.get()
+            while not stop.is_set():
+                get_task = asyncio.create_task(q.get())
+                stop_task = asyncio.create_task(stop.wait())
+                try:
+                    done, pending = await asyncio.wait(
+                        {get_task, stop_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                except BaseException:
+                    get_task.cancel()
+                    stop_task.cancel()
+                    await asyncio.gather(get_task, stop_task, return_exceptions=True)
+                    raise
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                if get_task in done:
+                    yield get_task.result()
+            while not q.empty():
+                yield q.get_nowait()
         finally:
             self._subs[channel].discard(q)
 
@@ -146,33 +177,97 @@ class Bus:
         self._redis: redis.Redis | None = None
         self._memory: _MemoryBackend | None = None
         self._fallback = False
+        self._closed = False
+        self._retry_task: asyncio.Task[None] | None = None
+        self._recovered: asyncio.Event | None = None
+
+    async def _dial_redis(self) -> redis.Redis:
+        client: redis.Redis | None = None
+        try:
+            client = redis.from_url(self._url, decode_responses=True)
+            await client.ping()
+            return client
+        except BaseException:
+            if client is not None:
+                with contextlib.suppress(Exception):
+                    await client.aclose()
+            raise
+
+    async def _stop_reconnect(self) -> None:
+        retry_task, self._retry_task = self._retry_task, None
+        if retry_task is not None and not retry_task.done():
+            retry_task.cancel()
+            await asyncio.gather(retry_task, return_exceptions=True)
+
+    async def _reconnect_loop(self) -> None:
+        delay = max(settings.redis_connect_delay, _MIN_RECONNECT_DELAY)
+        while not self._closed and self._fallback:
+            await asyncio.sleep(delay)
+            if self._closed or not self._fallback:
+                return
+            try:
+                client = await self._dial_redis()
+            except Exception as exc:
+                delay = min(delay * 2, _MAX_RECONNECT_DELAY)
+                _log.warning("redis still unavailable (%s); retrying in %.1fs", exc, delay)
+                continue
+            if self._closed or not self._fallback:
+                with contextlib.suppress(Exception):
+                    await client.aclose()
+                return
+            self._redis = client
+            self._memory = None
+            self._fallback = False
+            self._retry_task = None
+            if self._recovered is not None:
+                self._recovered.set()
+            _log.info("redis connection restored; switched from the in-memory bus to redis")
+            return
 
     async def connect(self) -> None:
+        await self._stop_reconnect()
+        old_client, self._redis = self._redis, None
+        if old_client is not None:
+            with contextlib.suppress(Exception):
+                await old_client.aclose()
+        old_recovered, self._recovered = self._recovered, asyncio.Event()
+        if old_recovered is not None:
+            old_recovered.set()
+        self._closed = False
         live = settings.run_mode == "live"
         attempts = max(1, settings.redis_connect_attempts) if live else 1
         for attempt in range(1, attempts + 1):
-            client = None
             try:
-                client = redis.from_url(self._url, decode_responses=True)
-                await client.ping()
+                client = await self._dial_redis()
             except Exception as exc:
-                if client is not None:
-                    await client.aclose()
                 if attempt < attempts:
                     _log.warning("redis unavailable (attempt %d/%d): %s", attempt, attempts, exc)
                     await asyncio.sleep(settings.redis_connect_delay)
                     continue
                 if live:
-                    _log.error("redis unavailable after %d attempts (%s): using the in-memory bus, "
-                               "which is not shared with other processes", attempts, exc)
+                    _log.error(
+                        "redis unavailable after %d attempts (%s): using the in-memory bus, "
+                        "which is not shared with other processes; retrying in background",
+                        attempts,
+                        exc,
+                    )
                 self._memory = _MemoryBackend()
                 self._fallback = live
+                if live:
+                    self._retry_task = asyncio.create_task(self._reconnect_loop())
                 return
             self._redis = client
+            self._memory = None
+            self._fallback = False
             return
 
     async def close(self) -> None:
+        self._closed = True
+        await self._stop_reconnect()
+        recovered, self._recovered = self._recovered, None
         client, self._redis, self._memory, self._fallback = self._redis, None, None, False
+        if recovered is not None:
+            recovered.set()
         if client is not None:
             await client.aclose()
 
@@ -276,6 +371,14 @@ class Bus:
         return ""
 
     async def subscribe(self, channel: str, ready: asyncio.Event | None = None) -> AsyncIterator[str]:
+        if self._redis is None and self._memory is None:
+            raise RuntimeError("bus not connected")
+        if self._memory is not None and self._fallback:
+            async for msg in self._memory.subscribe(channel, ready, stop=self._recovered):
+                yield msg
+            if self._redis is None:
+                return
+            ready = None
         if self._redis is not None:
             pubsub = self._redis.pubsub()
             await pubsub.subscribe(channel)
