@@ -786,3 +786,46 @@ async def test_an_older_pending_disconnect_does_not_replace_a_newer_one(monkeypa
         assert db.rows["ses-q"].vpn_state["run_id"] == "run-2"
     finally:
         keeper._pending_task.cancel()
+
+
+async def test_disconnect_retry_keeps_a_newer_run_that_connected_before_the_disconnect(monkeypatch):
+    db = _FakeDb({"ses-own": {"status": "connected", "run_id": "run-2", "updated_at": "2026-01-01T00:02:00+00:00"}})
+    db.install(monkeypatch)
+    monkeypatch.setattr(keeper_mod, "DISCONNECT_RETRY_INTERVAL", 60.0)
+    keeper = VpnKeeper(_Bus())
+    try:
+        keeper.queue_disconnect_save("ses-own", "run-1", {}, disconnected_at="2026-01-01T00:03:00+00:00",
+                                     connected_at="2026-01-01T00:01:00+00:00")
+        await keeper.flush_pending_disconnects_once()
+        assert not keeper._pending_disconnects
+        assert db.rows["ses-own"].vpn_state["status"] == "connected"
+        assert db.rows["ses-own"].vpn_state["run_id"] == "run-2"
+    finally:
+        keeper._pending_task.cancel()
+
+
+@pytest.mark.parametrize(("saved_at", "status"), [
+    ("2026-01-01T00:02:00+00:00", "connected"),
+    ("2026-01-01T00:00:00+00:00", "disconnected")])
+async def test_runner_disconnect_only_replaces_rows_older_than_its_own_tunnel(monkeypatch, saved_at, status):
+    db = _FakeDb({"ses-row": {"status": "connected", "run_id": "run-other", "updated_at": saved_at}})
+    db.install(monkeypatch)
+    runner = _Runner("ses-row", "run-1", _Tunnel())
+    runner._vpn_connected_at = "2026-01-01T00:01:00+00:00"
+    await runner._disconnect_vpn("the run ended")
+    assert db.rows["ses-row"].vpn_state["status"] == status
+
+
+async def test_keeper_teardown_keeps_the_row_of_a_run_that_connected_meanwhile(monkeypatch):
+    db = _FakeDb({"ses-kn": {"status": "connected", "run_id": "run-2", "updated_at": "2026-01-01T00:02:00+00:00"}})
+    db.install(monkeypatch)
+    keeper = VpnKeeper(_Bus())
+
+    async def noop_event(kept_obj, typ, text):
+        pass
+
+    monkeypatch.setattr(keeper, "_event", noop_event)
+    kept = KeptVpn(session_id="ses-kn", run_id="run-1", backend=_Backend(), tunnel=_Tunnel(),
+                   connected_at="2026-01-01T00:01:00+00:00")
+    await keeper._teardown(kept, "the operator disconnected it")
+    assert db.rows["ses-kn"].vpn_state["status"] == "connected"

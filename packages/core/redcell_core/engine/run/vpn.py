@@ -36,6 +36,7 @@ class VpnMixin:
     _vpn_missing: str | None = None
     _vpn_skipped = False
     _vpn_operator_off = False
+    _vpn_connected_at: str | None = None
     _vpn_teardown: asyncio.Task | None = None
 
     def _vpn_tasks(self) -> list[asyncio.Task]:
@@ -81,6 +82,7 @@ class VpnMixin:
             self.run_id,
             {**state, "kept": False},
             only_if_not_newer_than=state.get("updated_at"),
+            connected_at=self._vpn_connected_at,
         )
 
     async def _adopt_kept_vpn(self) -> bool:
@@ -107,6 +109,7 @@ class VpnMixin:
         self.backend = kept.backend
         self._vpn_stop_event().clear()
         self._vpn = kept.tunnel
+        self._vpn_connected_at = ids.now_iso()
         self._vpn_tasks().extend(kept.open_tasks())
         self._vpn_event().set()
         keeper.clear_pending_disconnect(self.session_id)
@@ -181,6 +184,7 @@ class VpnMixin:
             raise VpnError(tunnel.error) from exc
         self._vpn_stop_event().clear()
         self._vpn = tunnel
+        self._vpn_connected_at = ids.now_iso()
         self._vpn_event().set()
         get_vpn_keeper().clear_pending_disconnect(self.session_id)
         await self._save_vpn_state(tunnel.state())
@@ -336,6 +340,7 @@ class VpnMixin:
                     self.run_id,
                     {**state, "kept": False},
                     disconnected_at=disconnected_at,
+                    connected_at=self._vpn_connected_at,
                 )
         try:
             await self._event("vpn", "net", f"VPN disconnected: {reason}")

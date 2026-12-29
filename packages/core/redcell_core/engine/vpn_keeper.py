@@ -33,16 +33,20 @@ def _parse_iso(value: Any) -> dt.datetime | None:
     return parsed
 
 
-def _is_newer_state(current: dict[str, Any], cutoff: str, run_id: str | None) -> bool:
+def _is_newer_state(current: dict[str, Any], cutoff: str, run_id: str | None, connected_at: str | None) -> bool:
     current_dt = _parse_iso(current.get("updated_at"))
+    current_run = current.get("run_id")
+    other_run = bool(run_id and current_run and current_run != run_id)
+    connected_dt = _parse_iso(connected_at)
+    if other_run and current_dt is not None and connected_dt is not None and current_dt >= connected_dt:
+        return True
     cutoff_dt = _parse_iso(cutoff)
     if current_dt is not None and cutoff_dt is not None:
         if current_dt > cutoff_dt:
             return True
         if current_dt < cutoff_dt:
             return False
-        current_run = current.get("run_id")
-        return bool(run_id and current_run and current_run != run_id)
+        return other_run
     current_updated = current.get("updated_at")
     return isinstance(current_updated, str) and current_updated > cutoff
 
@@ -53,6 +57,7 @@ async def persist_vpn_state(
     state: dict[str, Any],
     *,
     only_if_not_newer_than: str | None = None,
+    connected_at: str | None = None,
 ) -> bool:
     payload = {**state, "run_id": run_id, "updated_at": ids.now_iso()}
     try:
@@ -64,7 +69,7 @@ async def persist_vpn_state(
                 current = row.vpn_state or {}
                 if current.get("status") == "disconnected" and not current.get("kept"):
                     return True
-                if _is_newer_state(current, only_if_not_newer_than, run_id):
+                if _is_newer_state(current, only_if_not_newer_than, run_id, connected_at):
                     return True
             await sessions_repo.update(s, session_id, {"vpn_state": payload})
             if payload.get("profile_id") and payload.get("status") in ("connected", "failed"):
@@ -87,6 +92,7 @@ class PendingDisconnect:
     run_id: str | None
     state: dict[str, Any]
     disconnected_at: str
+    connected_at: str | None = None
 
 
 @dataclass
@@ -98,6 +104,7 @@ class KeptVpn:
     tasks: list[asyncio.Task] = field(default_factory=list)
     watcher: asyncio.Task | None = None
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
+    connected_at: str = field(default_factory=lambda: ids.now_iso())
 
     def open_tasks(self) -> list[asyncio.Task]:
         return [t for t in self.tasks if not t.done()]
@@ -131,6 +138,7 @@ class VpnKeeper:
         state: dict[str, Any],
         *,
         disconnected_at: str | None = None,
+        connected_at: str | None = None,
     ) -> None:
         if session_id in self._kept:
             return
@@ -144,6 +152,7 @@ class VpnKeeper:
             run_id=run_id,
             state={**state, "status": "disconnected", "kept": False},
             disconnected_at=when,
+            connected_at=connected_at,
         )
         self._ensure_pending_task()
 
@@ -165,6 +174,7 @@ class VpnKeeper:
                     pending.run_id,
                     pending.state,
                     only_if_not_newer_than=pending.disconnected_at,
+                    connected_at=pending.connected_at,
                 )
                 if saved and self._pending_disconnects.get(session_id) is pending:
                     self._pending_disconnects.pop(session_id, None)
@@ -259,6 +269,7 @@ class VpnKeeper:
                     kept.run_id,
                     state,
                     only_if_not_newer_than=disconnected_at,
+                    connected_at=kept.connected_at,
                 )
                 if not saved:
                     self.queue_disconnect_save(
@@ -266,6 +277,7 @@ class VpnKeeper:
                         kept.run_id,
                         state,
                         disconnected_at=disconnected_at,
+                        connected_at=kept.connected_at,
                     )
         await self._event(kept, "net", f"VPN disconnected: {reason}")
 
