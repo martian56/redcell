@@ -77,6 +77,18 @@ def test_openrouter_models_use_the_synced_openrouter_prices():
     )
 
 
+def test_openrouter_models_use_nonzero_synced_prices(monkeypatch):
+    from redcell_core.engine import pricing
+
+    monkeypatch.setitem(
+        pricing.SYNCED,
+        "openrouter",
+        {**pricing.SYNCED.get("openrouter", {}), "meta/muse-ember": (0.1, 0.5)},
+    )
+    assert price_for("meta/muse-ember", "openrouter") == (0.1, 0.5)
+    assert estimate_cost("meta/muse-ember", 1_000_000, 1_000_000, provider="openrouter") == pytest.approx(0.6)
+
+
 @pytest.mark.parametrize("model", ["gpt-oss-120b", "openai/gpt-oss-120b", "glm-5.9", "llama-4"])
 def test_a_custom_endpoint_is_not_priced_by_model_family(model):
     assert price_for(model, "custom") is None
