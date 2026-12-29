@@ -854,6 +854,33 @@ async def test_act_updates_settings_on_approved_mode_raise(monkeypatch):
         clear_run_mode(rid)
 
 
+async def test_mode_raise_keeps_a_pending_settings_notice_in_the_checkpoint(monkeypatch):
+    r = _runner(READ_ONLY)
+    r.roe = "Read-only. Stay off /billing."
+    _capture(monkeypatch, r)
+    _record_decisions(monkeypatch, r)
+
+    async def allow(question, options):
+        return "Allow"
+
+    async def saved(detected, mode, reason):
+        return None
+
+    monkeypatch.setattr(r, "_ask_operator", allow)
+    monkeypatch.setattr(r, "_save_engagement", saved)
+    r._settings_changed = True
+    pending = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call-mode", "name": "request_mode_change",
+         "arguments": json.dumps({"mode": FULL, "reason": "need active test"})}]}
+
+    out = await r._act({"messages": [], "settings": "Rules of engagement: Read-only.", "pending": pending})
+
+    assert json.loads(out["messages"][-1]["content"])["approved"] is True
+    assert r._engagement_mode == FULL
+    assert out["settings"] == "Rules of engagement: Read-only."
+    assert r._settings_changed is True
+
+
 async def test_invalid_stored_engagement_falls_back_to_detection_and_drops_key():
     sid, rid = await _session_with_run("roe-invalid-stored")
     async with session_scope() as s:

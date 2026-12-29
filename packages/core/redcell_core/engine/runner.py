@@ -931,7 +931,7 @@ class LiveRunner(
         remaining = [n for n in attached if n.lower() not in carried]
         out: _State = {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
                        "used_reports": [*state["used_reports"], *self._take_used_reports()]}
-        if mode_raised:
+        if mode_raised and not self._settings_changed:
             out["settings"] = self._settings_text()
         return out
 
