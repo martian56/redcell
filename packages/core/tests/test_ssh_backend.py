@@ -2,7 +2,7 @@ import asyncio
 
 import asyncssh
 import pytest
-from redcell_core.engine import ssh
+from redcell_core.engine import execution, ssh
 from redcell_core.engine.execution import RemoteDockerBackend, SSHBackend
 
 
@@ -149,3 +149,14 @@ async def test_remote_run_survives_a_drop_during_the_setsid_check(sshd, monkeypa
     await backend.run("true")
     assert backend._conn is not first
     await backend.close()
+
+
+async def test_killing_a_job_gives_up_when_the_server_does_not_answer(monkeypatch):
+    backend = RemoteDockerBackend("127.0.0.1", "root")
+
+    async def never(cmd):
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(backend, "_sh", never)
+    monkeypatch.setattr(execution, "KILL_TIMEOUT", 0.05, raising=False)
+    await asyncio.wait_for(backend._kill_job("abc"), 2)

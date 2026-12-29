@@ -19,6 +19,7 @@ from ..config import settings
 from ..schemas import ExecutionSettings
 
 OnOutput = Callable[[str], Awaitable[None]]
+KILL_TIMEOUT = 10.0
 
 
 @dataclass
@@ -559,7 +560,7 @@ class RemoteDockerBackend(ExecutionBackend):
     async def _kill_job(self, tag: str) -> None:
         script = _kill_script(tag, bool(self._setsid))
         try:
-            await self._sh(f"docker exec {self.name} sh -c {_shq(script)}")
+            await asyncio.wait_for(self._sh(f"docker exec {self.name} sh -c {_shq(script)}"), KILL_TIMEOUT)
         except Exception:
             pass
 
