@@ -33,6 +33,9 @@ class _Keeper:
     def take(self, session_id):
         return self.kept
 
+    def clear_pending_disconnect(self, session_id):
+        pass
+
     async def discard(self, kept, reason):
         self.discarded.append(kept)
 
