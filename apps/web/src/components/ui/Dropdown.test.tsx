@@ -161,4 +161,44 @@ describe('Dropdown', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByLabelText('Next field')).toHaveFocus();
   });
+
+  it('closes when scrolling takes its trigger out of the viewport and follows it while it is visible', () => {
+    render(<Dropdown options={[{ value: 'a', label: 'First option' }]} onChange={() => {}} trigger={<span>Open menu</span>} />);
+    const trigger = screen.getByRole('button', { name: 'Open menu' });
+    const wrap = trigger.parentElement as HTMLElement;
+    const at = (top: number) =>
+      vi.spyOn(wrap, 'getBoundingClientRect').mockReturnValue({
+        top,
+        bottom: top + 28,
+        left: 10,
+        right: 110,
+        width: 100,
+        height: 28,
+        x: 10,
+        y: top,
+        toJSON: () => ({}),
+      });
+    fireEvent.click(trigger);
+    at(100);
+    fireEvent.scroll(document);
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    at(-100);
+    fireEvent.scroll(document);
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('moves focus to a remaining option when the focused one is removed, and closes when none is left', () => {
+    const options = [
+      { value: 'a', label: 'First option' },
+      { value: 'b', label: 'Second option' },
+    ];
+    const view = render(<Dropdown options={options} onChange={() => {}} trigger={<span>Open menu</span>} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+    expect(screen.getByRole('button', { name: 'First option' })).toHaveFocus();
+    view.rerender(<Dropdown options={options.slice(1)} onChange={() => {}} trigger={<span>Open menu</span>} />);
+    expect(screen.getByRole('button', { name: 'Second option' })).toHaveFocus();
+    view.rerender(<Dropdown options={[]} onChange={() => {}} trigger={<span>Open menu</span>} />);
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Open menu' })).toHaveFocus();
+  });
 });

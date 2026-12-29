@@ -129,6 +129,11 @@ export function Dropdown<T extends string>({
     };
     const onScroll = (e: Event) => {
       if (e.target instanceof Node && popRef.current?.contains(e.target)) return;
+      const r = ref.current?.getBoundingClientRect();
+      if (r && (r.bottom < 0 || r.top > window.innerHeight)) {
+        setOpen(false);
+        return;
+      }
       place();
     };
     document.addEventListener('mousedown', onDown);
@@ -149,6 +154,19 @@ export function Dropdown<T extends string>({
     const option = pop?.querySelector<HTMLElement>('[data-current]') ?? pop?.querySelector<HTMLElement>('button');
     option?.focus();
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const option = popRef.current?.querySelector<HTMLElement>('button');
+    if (option) {
+      option.focus();
+      return;
+    }
+    triggerRef.current?.focus();
+    setOpen(false);
+  }, [open, options]);
 
   const closeToTrigger = () => {
     triggerRef.current?.focus();
