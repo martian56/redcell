@@ -879,3 +879,37 @@ async def test_adoption_waits_for_an_operator_reconnect_of_the_kept_tunnel(monke
     finally:
         for task in runner._listener_tasks:
             task.cancel()
+
+
+async def test_a_failed_connected_save_is_retried_while_the_tunnel_is_up(monkeypatch):
+    db = _FakeDb({"ses-live": {"status": "disconnected", "kept": False}})
+    db.install(monkeypatch)
+    monkeypatch.setattr(run_vpn, "WATCH_INTERVAL", 0.01)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+
+    async def healthy():
+        return True, ""
+
+    class _ConnectingTunnel(_Tunnel):
+        def __init__(self, backend, spec):
+            super().__init__(healthy_fn=healthy)
+            self.notes = []
+
+        async def connect(self):
+            self.status = "connected"
+
+    monkeypatch.setattr(run_vpn, "VpnTunnel", _ConnectingTunnel)
+    runner = _Runner("ses-live", "run-1", _Tunnel())
+    runner._vpn = None
+    runner.backend.supports_vpn = True
+    db.fail_updates = 3
+    try:
+        await runner._connect_vpn()
+        assert db.rows["ses-live"].vpn_state["status"] == "disconnected"
+        await asyncio.sleep(0.2)
+        assert db.rows["ses-live"].vpn_state["status"] == "connected"
+        assert db.update_calls == 4
+    finally:
+        for task in runner._listener_tasks:
+            task.cancel()

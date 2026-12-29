@@ -36,6 +36,7 @@ class VpnMixin:
     _vpn_missing: str | None = None
     _vpn_skipped = False
     _vpn_operator_off = False
+    _vpn_state_unsaved = False
     _vpn_connected_at: str | None = None
     _vpn_teardown: asyncio.Task | None = None
 
@@ -74,6 +75,7 @@ class VpnMixin:
     async def _save_vpn_state(self, state: dict[str, Any]) -> bool:
         if state.get("status") != "disconnected":
             saved = await persist_vpn_state(self.session_id, self.run_id, {**state, "kept": False})
+            self._vpn_state_unsaved = not saved
             if saved:
                 get_vpn_keeper().clear_pending_disconnect(self.session_id)
             return saved
@@ -208,6 +210,10 @@ class VpnMixin:
             await asyncio.sleep(WATCH_INTERVAL)
             if self._vpn is None or self._vpn.status != "connected":
                 continue
+            if self._vpn_state_unsaved:
+                await self._retry_vpn_save()
+                if self._vpn is None:
+                    continue
             try:
                 ok, reason = await self._vpn.healthy()
             except asyncio.CancelledError:
@@ -216,6 +222,11 @@ class VpnMixin:
                 ok, reason = False, f"health check failed: {exc}"
             if not ok:
                 await self._vpn_recover(reason)
+
+    async def _retry_vpn_save(self) -> None:
+        async with self._vpn_lock():
+            if self._vpn_connected() and not self._vpn_stop_event().is_set():
+                await self._save_vpn_state(self._vpn.state())
 
     async def _vpn_recover(self, reason: str, manual: bool = False) -> dict[str, Any]:
         tunnel = self._vpn
