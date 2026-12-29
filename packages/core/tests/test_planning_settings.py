@@ -285,8 +285,12 @@ def test_exclusions_validate_and_appear_in_planner_tool_and_context():
     assert bracketed_v4_errors and "exclusions" in bracketed_v4_errors[0]
     assert len(placeholder_errors({"exclusions": ["none"]})) == 1
 
-    free, free_errors = validate({"kind": "general", "exclusions": ["payroll intranet"]}, BASE, CAT)
-    assert free_errors == [] and free["exclusions"] == ["payroll intranet"]
+    for kind in ("general", "osint", "network"):
+        for entry in ("payroll intranet", "[10.0.0.5]:8443", "10.0.0.9-1", "10.0.0.5/33"):
+            clean, errors = validate({"kind": kind, "exclusions": [entry]}, BASE, CAT)
+            assert clean == {} and "exclusions" in errors[0]
+        clean, errors = validate({"kind": kind, "exclusions": ["10.0.0.1-9", "payroll"]}, BASE, CAT)
+        assert errors == [] and clean["exclusions"] == ["10.0.0.1-9", "payroll"]
 
     text = prompt.context({**BASE, "exclusions": ["admin.example.com:8443"]}, CAT, Named(), Budget(5),
                           files=[], confirm_pending=False)

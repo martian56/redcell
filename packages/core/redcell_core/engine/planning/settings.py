@@ -25,6 +25,7 @@ from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
 from ...repositories import vpn_profiles as vpn_repo
 from ...schemas import LlmSettings
+from .. import scope
 from ..llm import KEYLESS_PROVIDERS, OLLAMA_URL, resolve_provider_credentials
 from ..run.support import source_problem as code_source_problem
 from ..source_folder import source_problem
@@ -227,6 +228,15 @@ def _looks_like_target(item: str) -> bool:
         return bool(_HOSTLIKE.match(item))
 
 
+def exclusion_problem(entries: list[str]) -> str | None:
+    """Why some exclusions could not be enforced, or None. Saving one anyway would show a limit nothing keeps."""
+    bad = [e for e in entries if not scope.can_exclude(e)]
+    if not bad:
+        return None
+    return (f"These exclusions entries are not a host, wildcard, IP, range, CIDR or URL: {', '.join(bad[:5])}. "
+            "Put other limits in the rules of engagement.")
+
+
 def _match_model(provider: str, model: str, catalog: Catalog) -> tuple[str, str] | None:
     if provider:
         return (provider, model) if provider in catalog.providers else None
@@ -283,7 +293,11 @@ def validate(changes: dict[str, Any], current: dict[str, Any], catalog: Catalog)
             entries = _entries(changes[key], key, errors)
             if entries is None:
                 continue
-            if kind == "network":
+            if key == "exclusions":
+                if problem := exclusion_problem(entries):
+                    errors.append(problem)
+                    continue
+            elif kind == "network":
                 bad = [e for e in entries if not _looks_like_target(e)]
                 if bad:
                     errors.append(f"These {key} entries are not a domain, wildcard, IP, CIDR or URL: "

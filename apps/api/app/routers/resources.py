@@ -187,11 +187,14 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
+    exclusions = [e.strip() for e in body.exclusions if e.strip()]
+    if problem := draft.exclusion_problem(exclusions):
+        raise HTTPException(422, problem)
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
         "name": body.name, "client": body.client, "kind": body.kind, "source": body.source,
-        "scope": body.scope, "targets": body.targets, "exclusions": body.exclusions,
+        "scope": body.scope, "targets": body.targets, "exclusions": exclusions,
         "roe": body.roe, "brief": body.brief,
         "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id or None,
         "vpn_profile_id": body.vpn_profile_id or None,
