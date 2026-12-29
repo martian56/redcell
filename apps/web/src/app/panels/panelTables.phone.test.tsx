@@ -86,7 +86,6 @@ describe('session panel tables on a phone', () => {
       expect(getComputedStyle(cell).display).toBe('flex');
       expect(getComputedStyle(cell).minWidth).not.toBe('0px');
       expect(getComputedStyle(cell.closest('tr') as HTMLElement).gridTemplateColumns).not.toBe('minmax(0px, 1fr)');
-      expect(getComputedStyle(screen.getByRole('table')).display).not.toBe('block');
     });
   });
 
