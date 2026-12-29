@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash
 # Fetches the repository (or updates an existing copy) and hands over to deploy.sh.
 # Optional environment: REDCELL_DIR, REDCELL_REF, and the REDCELL_DEPLOY_* answers deploy.sh reads.
-# REDCELL_REF is a branch, tag or commit. A release tag such as v1.2.3 also pins the images to 1.2.3.
+# REDCELL_REF is a branch, a tag or a full commit hash. A release tag such as v1.2.3 also pins the images to 1.2.3.
 set -euo pipefail
 
 main() {
