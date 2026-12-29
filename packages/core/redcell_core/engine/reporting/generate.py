@@ -229,11 +229,19 @@ async def generate_report(report_id: str) -> None:
                 "file_id": artifacts.get("pdf"), "summary": narrative.get("executive_summary"),
                 "error": None,
             })
+            if narrative.get("fallback"):
+                reason = narrative.get("fallback_reason") or "model narrative unavailable"
+                ready_body = (
+                    f"{title or 'Report'} is ready with boilerplate text ({reason}). "
+                    "Regenerate to try the model again."
+                )
+            else:
+                ready_body = f"{title} is ready to download." if title else "A report is ready."
             await notifications_repo.notify(
                 s,
                 kind="report_ready",
                 title="Report ready",
-                body=f"{title} is ready to download." if title else "A report is ready.",
+                body=ready_body,
                 link=f"reports?session={sid}&report={report_id}",
             )
     except Exception as exc:
