@@ -37,7 +37,7 @@ export function BrowserPanel() {
   const rfbRef = useRef<RFB | null>(null);
   const heldRef = useRef<Held | null>(null);
   const releaseRef = useRef<Release | null>(null);
-  const takingRef = useRef(false);
+  const pendingRef = useRef<Owner | null>(null);
   const changeRef = useRef(0);
   const sessionIdRef = useRef(sessionId);
   const attemptRef = useRef(0);
@@ -45,6 +45,13 @@ export function BrowserPanel() {
   const [detail, setDetail] = useState('');
   const [operator, setOperator] = useState(false);
   const [serverOwner, setServerOwner] = useState<Owner | null>(null);
+  const [pending, setPending] = useState<Owner | null>(null);
+  const [controlFailed, setControlFailed] = useState(false);
+
+  const markPending = useCallback((owner: Owner | null) => {
+    pendingRef.current = owner;
+    setPending(owner);
+  }, []);
 
   useEffect(() => {
     sessionIdRef.current = sessionId;
@@ -78,7 +85,8 @@ export function BrowserPanel() {
     teardown();
     const attempt = attemptRef.current;
     const change = ++changeRef.current;
-    takingRef.current = false;
+    markPending(null);
+    setControlFailed(false);
     // Ownership is per session: never carry the previous session's control state over.
     setOperator(false);
     setServerOwner(null);
@@ -124,7 +132,7 @@ export function BrowserPanel() {
       setStatus('error');
       setDetail('VNC connection failed');
     }
-  }, [sessionId, api, teardown]);
+  }, [sessionId, api, teardown, markPending]);
 
   useEffect(() => {
     void connect();
@@ -142,7 +150,7 @@ export function BrowserPanel() {
 
   const changeControl = async (owner: Owner) => {
     const take = owner === 'operator';
-    if (!sessionId || (take && takingRef.current)) return;
+    if (!sessionId || pendingRef.current === 'agent' || (take && pendingRef.current)) return;
     const target = sessionId;
     const attempt = attemptRef.current;
     const change = ++changeRef.current;
@@ -151,17 +159,22 @@ export function BrowserPanel() {
     }
     const held = heldRef.current;
     if (held && !take) held.releasing = true;
-    takingRef.current = take;
+    markPending(owner);
+    setControlFailed(false);
+    const isStale = () =>
+      sessionIdRef.current !== target || attemptRef.current !== attempt || changeRef.current !== change;
     try {
       const result = await api.browser.control(target, owner, held ? { claim: held.claim } : undefined);
-      if (sessionIdRef.current !== target || attemptRef.current !== attempt || changeRef.current !== change) return;
+      if (isStale()) return;
       const holds = result.owner === 'operator';
       if (!take && heldRef.current === held) heldRef.current = null;
       if (rfbRef.current) rfbRef.current.viewOnly = !(take && holds);
       setOperator(take && holds);
       setServerOwner(holds ? 'operator' : 'agent');
+    } catch {
+      if (!isStale()) setControlFailed(true);
     } finally {
-      if (changeRef.current === change) takingRef.current = false;
+      if (changeRef.current === change) markPending(null);
     }
   };
 
@@ -174,6 +187,7 @@ export function BrowserPanel() {
         <span className="min-w-0 truncate font-mono text-[10px] text-muted">
           {status}
           {operator ? ' · you have control' : serverOwner ? ` · ${serverOwner} has control` : ''}
+          {controlFailed ? ' · could not change control, try again' : ''}
           {detail ? ` · ${detail}` : ''}
         </span>
         <div className="ml-auto flex flex-none gap-2">
@@ -181,6 +195,8 @@ export function BrowserPanel() {
             <Button
               variant="subtle"
               className="h-6 flex-none px-2 text-[11px]"
+              disabled={pending !== null}
+              aria-busy={pending === 'operator'}
               onClick={() => void changeControl('operator')}
             >
               Take control
@@ -190,6 +206,8 @@ export function BrowserPanel() {
             <Button
               variant="subtle"
               className="h-6 flex-none px-2 text-[11px]"
+              disabled={pending === 'agent'}
+              aria-busy={pending === 'agent'}
               onClick={() => void changeControl('agent')}
             >
               Release control

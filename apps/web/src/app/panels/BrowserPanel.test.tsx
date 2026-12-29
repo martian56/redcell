@@ -276,4 +276,34 @@ describe('BrowserPanel', () => {
     expect(await screen.findByText(/agent has control/, undefined, { timeout: 3000 })).toBeInTheDocument();
     expect(h.control).toHaveBeenCalledTimes(3);
   });
+
+  it('sends one release however often it is clicked and holds the next take until it is stored', async () => {
+    let accept: (v: { owner: string }) => void = () => undefined;
+    h.start.mockImplementation(async () => ({ ok: true, owner: 'operator' }));
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    await screen.findByRole('button', { name: /take control/i });
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+    fireEvent.click(screen.getByRole('button', { name: /take control/i }));
+    expect(h.control).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /release control/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /take control/i })).toBeDisabled();
+    await act(async () => accept({ owner: 'agent' }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
+    await takeControl();
+    expect(h.control).toHaveBeenCalledTimes(2);
+  });
+
+  it('says when a release failed and lets it be sent again', async () => {
+    render(<BrowserPanel />);
+    await takeControl();
+    h.control.mockRejectedValueOnce(new Error('503'));
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+    expect(await screen.findByText(/you have control · could not change control, try again/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+    expect(await screen.findByText(/agent has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not change control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
 });
