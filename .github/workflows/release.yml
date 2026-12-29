@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   images:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
@@ -22,18 +22,58 @@ jobs:
             file: docker/api/Dockerfile
             context: .
             version_file: apps/api/pyproject.toml
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - app: api
+            file: docker/api/Dockerfile
+            context: .
+            version_file: apps/api/pyproject.toml
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - app: worker
             file: docker/worker/Dockerfile
             context: .
             version_file: apps/worker/pyproject.toml
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - app: worker
+            file: docker/worker/Dockerfile
+            context: .
+            version_file: apps/worker/pyproject.toml
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - app: web
             file: docker/web/Dockerfile
             context: .
             version_file: apps/web/package.json
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - app: web
+            file: docker/web/Dockerfile
+            context: .
+            version_file: apps/web/package.json
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
           - app: kali
             file: docker/kali/Dockerfile
             context: docker/kali
             version_file: docker/kali/VERSION
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - app: kali
+            file: docker/kali/Dockerfile
+            context: docker/kali
+            version_file: docker/kali/VERSION
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
     steps: &image-steps
       - uses: actions/checkout@v7.0.1
         with:
@@ -48,7 +88,7 @@ jobs:
 
       - name: Resolve version
         id: v
-        run: |
+        run: &resolve-version |
           case "${{ matrix.app }}" in
             web) ver=$(jq -r .version "${{ matrix.version_file }}") ;;
             kali|mobile) ver=$(tr -d '[:space:]' < "${{ matrix.version_file }}") ;;
@@ -61,12 +101,19 @@ jobs:
             echo "image=ghcr.io/$owner/redcell-${{ matrix.app }}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Skip if this version is already on GHCR
+      - name: Skip if this version is already on GHCR for both platforms
         id: gate
-        run: |
-          if docker manifest inspect "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" >/dev/null 2>&1; then
+        run: &check-gate |
+          inspect_json=$(docker buildx imagetools inspect --raw "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" 2>/dev/null || true)
+          has_amd64=0
+          has_arm64=0
+          if [ -n "$inspect_json" ]; then
+            has_amd64=$(printf '%s' "$inspect_json" | jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length' 2>/dev/null || echo 0)
+            has_arm64=$(printf '%s' "$inspect_json" | jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length' 2>/dev/null || echo 0)
+          fi
+          if [ "${has_amd64:-0}" -gt 0 ] && [ "${has_arm64:-0}" -gt 0 ]; then
             echo "publish=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} already published, skipping"
+            echo "::notice::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} already published for linux/amd64 and linux/arm64, skipping"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
@@ -75,9 +122,9 @@ jobs:
         if: steps.gate.outputs.publish == 'false' && (matrix.app == 'kali' || matrix.app == 'mobile')
         run: |
           label=$(docker buildx imagetools inspect "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" \
-            --format '{{ index .Image.Config.Labels "io.redcell.${{ matrix.app }}.version" }}')
+            --format '{{ with (index .Image "${{ matrix.platform }}") }}{{ index .Config.Labels "io.redcell.${{ matrix.app }}.version" }}{{ end }}')
           if [ "$label" != "${{ steps.v.outputs.version }}" ]; then
-            echo "::error::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} is on GHCR without its version label (found '$label'). Raise ${{ matrix.version_file }} so the image is published again."
+            echo "::error::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} (${{ matrix.platform }}) is on GHCR without its version label (found '$label'). Raise ${{ matrix.version_file }} so the image is published again."
             exit 1
           fi
 
@@ -92,25 +139,133 @@ jobs:
         if: steps.gate.outputs.publish == 'true'
         uses: docker/setup-buildx-action@v4
 
-      - name: Build and push
+      - name: Build and push by digest
+        id: build
         if: steps.gate.outputs.publish == 'true'
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
-          push: true
+          platforms: ${{ matrix.platform }}
           build-args: |
             VERSION=${{ steps.v.outputs.version }}
             ${{ matrix.app == 'mobile' && format('KALI_VERSION={0}', steps.v.outputs.kali) || '' }}
-          tags: |
-            ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
-            ${{ steps.v.outputs.image }}:latest
-          cache-from: type=gha,scope=${{ matrix.app }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.app }}
+          outputs: type=image,name=${{ steps.v.outputs.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.app }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.app }}-${{ matrix.arch }}
+
+      - name: Export digest
+        if: steps.gate.outputs.publish == 'true'
+        run: |
+          mkdir -p /tmp/digests
+          printf '%s\n' "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}.digest"
+
+      - name: Upload digest
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.app }}-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}.digest
+          if-no-files-found: error
+          retention-days: 1
+
+  merge-images:
+    needs: images
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: api
+            version_file: apps/api/pyproject.toml
+          - app: worker
+            version_file: apps/worker/pyproject.toml
+          - app: web
+            version_file: apps/web/package.json
+          - app: kali
+            version_file: docker/kali/VERSION
+    steps: &merge-steps
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve version
+        id: v
+        run: *resolve-version
+
+      - name: Skip if this version is already on GHCR for both platforms
+        id: gate
+        run: *check-gate
+
+      - name: Set up Buildx
+        if: steps.gate.outputs.publish == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Download digests
+        if: steps.gate.outputs.publish == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          path: /tmp/digests
+          pattern: digest-${{ matrix.app }}-*
+          merge-multiple: true
+
+      - name: Create multi-arch manifest
+        if: steps.gate.outputs.publish == 'true'
+        run: |
+          amd64=$(tr -d '[:space:]' < /tmp/digests/amd64.digest)
+          arm64=$(tr -d '[:space:]' < /tmp/digests/arm64.digest)
+          if [ -z "$amd64" ] || [ -z "$arm64" ]; then
+            echo "::error::Missing platform digest for ${{ matrix.app }} (amd64='$amd64', arm64='$arm64')"
+            exit 1
+          fi
+          docker buildx imagetools create \
+            -t "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" \
+            -t "${{ steps.v.outputs.image }}:latest" \
+            "${{ steps.v.outputs.image }}@${amd64}" \
+            "${{ steps.v.outputs.image }}@${arm64}"
+
+      - name: Inspect manifest
+        if: steps.gate.outputs.publish == 'true'
+        run: docker buildx imagetools inspect "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}"
 
   mobile:
-    needs: images
-    if: ${{ !cancelled() }}
+    needs: merge-images
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: mobile
+            file: docker/mobile/Dockerfile
+            context: docker/mobile
+            version_file: docker/mobile/VERSION
+            platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-latest
+          - app: mobile
+            file: docker/mobile/Dockerfile
+            context: docker/mobile
+            version_file: docker/mobile/VERSION
+            platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+    steps: *image-steps
+
+  merge-mobile:
+    needs: mobile
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -119,13 +274,11 @@ jobs:
       matrix:
         include:
           - app: mobile
-            file: docker/mobile/Dockerfile
-            context: docker/mobile
             version_file: docker/mobile/VERSION
-    steps: *image-steps
+    steps: *merge-steps
 
   release:
-    needs: [images, mobile]
+    needs: [merge-images, merge-mobile]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
