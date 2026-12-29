@@ -126,7 +126,7 @@ services:
         condition: service_completed_successfully
 
   init-secrets:
-    image: ghcr.io/martian56/redcell-api:latest
+    image: ghcr.io/martian56/redcell-api:${REDCELL_VERSION:-latest}
     entrypoint: ['sh', '-c']
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
@@ -165,7 +165,7 @@ services:
     restart: 'no'
 
   migrate:
-    image: ghcr.io/martian56/redcell-api:latest
+    image: ghcr.io/martian56/redcell-api:${REDCELL_VERSION:-latest}
     environment: *app-env
     command: ['sh', '-c', 'rc db upgrade && rc seed']
     restart: 'no'
@@ -180,7 +180,7 @@ services:
         condition: service_healthy
 
   api:
-    image: ghcr.io/martian56/redcell-api:latest
+    image: ghcr.io/martian56/redcell-api:${REDCELL_VERSION:-latest}
     restart: unless-stopped
     environment: *app-env
     volumes:
@@ -208,7 +208,7 @@ services:
         condition: service_completed_successfully
 
   worker:
-    image: ghcr.io/martian56/redcell-worker:latest
+    image: ghcr.io/martian56/redcell-worker:${REDCELL_VERSION:-latest}
     restart: unless-stopped
     environment: *app-env
     volumes:
@@ -236,7 +236,7 @@ services:
         condition: service_completed_successfully
 
   web:
-    image: ghcr.io/martian56/redcell-web:latest
+    image: ghcr.io/martian56/redcell-web:${REDCELL_VERSION:-latest}
     restart: unless-stopped
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:80/']
