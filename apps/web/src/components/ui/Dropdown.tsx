@@ -53,6 +53,17 @@ export function Select<T extends string>({
   );
 }
 
+function outOfView(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  if (r.bottom < 0 || r.top > window.innerHeight) return true;
+  for (let box = el.parentElement; box; box = box.parentElement) {
+    if (getComputedStyle(box).overflowY === 'visible') continue;
+    const c = box.getBoundingClientRect();
+    if (r.bottom < c.top || r.top > c.bottom) return true;
+  }
+  return false;
+}
+
 // Custom (non-native) dropdown matching the Steel theme.
 export function Dropdown<T extends string>({
   value,
@@ -76,6 +87,7 @@ export function Dropdown<T extends string>({
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const lastOption = useRef<HTMLElement | null>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<ListboxPos | null>(null);
 
@@ -129,8 +141,8 @@ export function Dropdown<T extends string>({
     };
     const onScroll = (e: Event) => {
       if (e.target instanceof Node && popRef.current?.contains(e.target)) return;
-      const r = ref.current?.getBoundingClientRect();
-      if (r && (r.bottom < 0 || r.top > window.innerHeight)) {
+      if (ref.current && outOfView(ref.current)) {
+        if (popRef.current?.contains(document.activeElement)) triggerRef.current?.focus({ preventScroll: true });
         setOpen(false);
         return;
       }
@@ -156,9 +168,14 @@ export function Dropdown<T extends string>({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lastOption.current = null;
+      return;
+    }
     const active = document.activeElement;
     if (active && active !== document.body) return;
+    if (!lastOption.current || lastOption.current.isConnected) return;
+    lastOption.current = null;
     const option = popRef.current?.querySelector<HTMLElement>('button');
     if (option) {
       option.focus();
@@ -204,6 +221,9 @@ export function Dropdown<T extends string>({
               role="listbox"
               data-popover=""
               onKeyDown={leaveOnTab}
+              onFocus={(e) => {
+                lastOption.current = e.target as HTMLElement;
+              }}
               style={{
                 position: 'fixed',
                 left: pos.left,

@@ -185,6 +185,51 @@ describe('Dropdown', () => {
     at(-100);
     fireEvent.scroll(document);
     expect(screen.queryByRole('listbox')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('closes when a scrolling list around it moves its trigger out of that list', () => {
+    render(
+      <div data-testid="list" style={{ overflowY: 'auto' }}>
+        <Dropdown options={[{ value: 'a', label: 'First option' }]} onChange={() => {}} trigger={<span>Open menu</span>} />
+      </div>,
+    );
+    const rect = (top: number, height: number) => ({
+      top,
+      bottom: top + height,
+      left: 0,
+      right: 300,
+      width: 300,
+      height,
+      x: 0,
+      y: top,
+      toJSON: () => ({}),
+    });
+    const trigger = screen.getByRole('button', { name: 'Open menu' });
+    const wrap = trigger.parentElement as HTMLElement;
+    vi.spyOn(screen.getByTestId('list'), 'getBoundingClientRect').mockReturnValue(rect(200, 300));
+    const at = (top: number) => vi.spyOn(wrap, 'getBoundingClientRect').mockReturnValue(rect(top, 28));
+    fireEvent.click(trigger);
+    at(250);
+    fireEvent.scroll(screen.getByTestId('list'));
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+    at(120);
+    fireEvent.scroll(screen.getByTestId('list'));
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+
+  it('leaves focus alone when the options are given again with nothing removed', () => {
+    const options = () => [
+      { value: 'a', label: 'First option' },
+      { value: 'b', label: 'Second option' },
+    ];
+    const view = render(<Dropdown options={options()} onChange={() => {}} trigger={<span>Open menu</span>} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+    (document.activeElement as HTMLElement).blur();
+    expect(document.body).toHaveFocus();
+    view.rerender(<Dropdown options={options()} onChange={() => {}} trigger={<span>Open menu</span>} />);
+    expect(document.body).toHaveFocus();
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
   });
 
   it('moves focus to a remaining option when the focused one is removed, and closes when none is left', () => {
