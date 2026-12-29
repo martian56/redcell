@@ -106,4 +106,59 @@ describe('Dropdown', () => {
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByRole('button', { name: 'Choose' })).toHaveAttribute('aria-expanded', 'false');
   });
+
+  function renderBetweenFields(value?: 'a' | 'b' | 'c') {
+    const onChange = vi.fn();
+    render(
+      <>
+        <Dropdown
+          value={value}
+          options={[
+            { value: 'a', label: 'Option A' },
+            { value: 'b', label: 'Option B' },
+            { value: 'c', label: 'Option C' },
+          ]}
+          onChange={onChange}
+          trigger={<span>Choose</span>}
+        />
+        <input aria-label="Next field" />
+      </>,
+    );
+    return { onChange, trigger: screen.getByRole('button', { name: 'Choose' }) };
+  }
+
+  it('opens, moves and selects from the keyboard, then returns focus to the trigger', async () => {
+    const user = userEvent.setup();
+    const { onChange, trigger } = renderBetweenFields();
+    await user.tab();
+    expect(trigger).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('button', { name: 'Option A' })).toHaveFocus();
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledWith('b');
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('focuses the selected option and goes back to the trigger when Tab leaves the list', async () => {
+    const user = userEvent.setup();
+    const { trigger } = renderBetweenFields('c');
+    await user.click(trigger);
+    expect(screen.getByRole('button', { name: 'Option C' })).toHaveFocus();
+    await user.tab();
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(trigger).toHaveFocus();
+    await user.tab();
+    expect(screen.getByLabelText('Next field')).toHaveFocus();
+  });
+
+  it('leaves focus on the field that was clicked outside the list', async () => {
+    const user = userEvent.setup();
+    renderBetweenFields();
+    await user.click(screen.getByRole('button', { name: 'Choose' }));
+    await user.click(screen.getByLabelText('Next field'));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    expect(screen.getByLabelText('Next field')).toHaveFocus();
+  });
 });

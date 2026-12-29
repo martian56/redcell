@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/cn';
 
@@ -143,6 +143,26 @@ export function Dropdown<T extends string>({
     };
   }, [open, disabled, place]);
 
+  useEffect(() => {
+    if (!open) return;
+    const pop = popRef.current;
+    const option = pop?.querySelector<HTMLElement>('[data-current]') ?? pop?.querySelector<HTMLElement>('button');
+    option?.focus();
+  }, [open]);
+
+  const closeToTrigger = () => {
+    triggerRef.current?.focus();
+    setOpen(false);
+  };
+
+  const leaveOnTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab') return;
+    const stops = e.currentTarget.querySelectorAll('button');
+    if (e.target !== (e.shiftKey ? stops[0] : stops[stops.length - 1])) return;
+    e.preventDefault();
+    closeToTrigger();
+  };
+
   return (
     <div ref={ref} className={cn('relative', block && 'w-full')}>
       <button
@@ -165,6 +185,7 @@ export function Dropdown<T extends string>({
               ref={popRef}
               role="listbox"
               data-popover=""
+              onKeyDown={leaveOnTab}
               style={{
                 position: 'fixed',
                 left: pos.left,
@@ -180,9 +201,10 @@ export function Dropdown<T extends string>({
                 <button
                   type="button"
                   key={o.value}
+                  data-current={o.value === value ? '' : undefined}
                   onClick={() => {
+                    closeToTrigger();
                     onChange(o.value);
-                    setOpen(false);
                   }}
                   className={cn(
                     'flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-xs',
