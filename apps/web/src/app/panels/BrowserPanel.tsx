@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import RFB from '@novnc/novnc';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
+import { onBeforeSignOut } from '@/lib/beforeSignOut';
 import { Button, Empty } from '@/components/ui/primitives';
 
 type Owner = 'operator' | 'agent';
@@ -141,7 +142,12 @@ export function BrowserPanel() {
     };
     window.addEventListener('pagehide', teardown);
     window.addEventListener('pageshow', onPageShow);
+    const forgetSignOut = onBeforeSignOut(() => {
+      teardown();
+      return releaseRef.current?.recovered;
+    });
     return () => {
+      forgetSignOut();
       window.removeEventListener('pagehide', teardown);
       window.removeEventListener('pageshow', onPageShow);
       teardown();

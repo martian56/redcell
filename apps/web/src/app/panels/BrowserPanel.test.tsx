@@ -54,6 +54,7 @@ vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: { activeSessionId: string }) => unknown) => sel({ activeSessionId: h.sessionId }),
 }));
 
+import { runBeforeSignOut } from '@/lib/beforeSignOut';
 import { BrowserPanel } from './BrowserPanel';
 
 describe('BrowserPanel', () => {
@@ -305,5 +306,12 @@ describe('BrowserPanel', () => {
     expect(await screen.findByText(/agent has control/)).toBeInTheDocument();
     expect(screen.queryByText(/could not change control/)).toBeNull();
     expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('gives control back before the operator is signed out', async () => {
+    render(<BrowserPanel />);
+    await takeControl();
+    await act(async () => runBeforeSignOut());
+    expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim(), ifHeld: true });
   });
 });
