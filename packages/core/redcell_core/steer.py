@@ -194,6 +194,9 @@ async def awaiting_many(run_ids: list[str]) -> dict[str, dict]:
     return out
 
 
+_BROWSER_TTL = 86400
+
+
 def _browser_owner_key(session_id: str) -> str:
     return f"browser_owner:{session_id}"
 
@@ -202,13 +205,26 @@ def _browser_holder_key(session_id: str) -> str:
     return f"browser_holder:{session_id}"
 
 
+def _browser_holder_login_key(session_id: str) -> str:
+    return f"browser_holder_login:{session_id}"
+
+
 def _browser_released_key(session_id: str, claim: str) -> str:
     return f"browser_released:{session_id}:{claim}"
 
 
+def _browser_login_sessions_key(login_id: str) -> str:
+    return f"browser_login_sessions:{login_id}"
+
+
+def _browser_login_ended_key(login_id: str) -> str:
+    return f"browser_login_ended:{login_id}"
+
+
 _TAKE_BROWSER = """
-if ARGV[1] ~= '' and redis.call('exists', KEYS[3]) == 1 then
-  return redis.call('get', KEYS[1]) or 'agent'
+if (ARGV[1] ~= '' and redis.call('exists', KEYS[3]) == 1)
+   or (ARGV[4] ~= '' and redis.call('exists', KEYS[6]) == 1) then
+  return {redis.call('get', KEYS[1]) or 'agent', redis.call('get', KEYS[2]) or ''}
 end
 redis.call('set', KEYS[1], 'operator', 'ex', ARGV[2])
 if ARGV[1] == '' then
@@ -216,7 +232,14 @@ if ARGV[1] == '' then
 else
   redis.call('set', KEYS[2], ARGV[1], 'ex', ARGV[2])
 end
-return 'operator'
+if ARGV[4] == '' then
+  redis.call('del', KEYS[4])
+else
+  redis.call('set', KEYS[4], ARGV[4], 'ex', ARGV[2])
+  redis.call('sadd', KEYS[5], ARGV[5])
+  redis.call('expire', KEYS[5], ARGV[2])
+end
+return {'operator', ARGV[1]}
 """
 
 _RELEASE_BROWSER = """
@@ -224,31 +247,84 @@ if ARGV[1] ~= '' then
   redis.call('set', KEYS[3], '1', 'ex', ARGV[2])
 end
 if ARGV[3] == '1' and redis.call('get', KEYS[2]) ~= ARGV[1] then
-  return redis.call('get', KEYS[1]) or 'agent'
+  return {redis.call('get', KEYS[1]) or 'agent', redis.call('get', KEYS[2]) or ''}
 end
 redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
 redis.call('del', KEYS[2])
-return 'agent'
+redis.call('del', KEYS[4])
+return {'agent', ''}
+"""
+
+_RELEASE_BROWSER_FOR_LOGIN = """
+if redis.call('get', KEYS[3]) ~= ARGV[1] then
+  return 0
+end
+redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
+redis.call('del', KEYS[2])
+redis.call('del', KEYS[3])
+return 1
 """
 
 
-async def set_browser_owner(
-    session_id: str, owner: str, claim: str | None = None, *, if_held: bool = False
-) -> str | None:
-    """Persist who holds the browser (operator/agent) and return the owner that is stored now,
+async def set_browser_state(
+    session_id: str,
+    owner: str,
+    claim: str | None = None,
+    *,
+    if_held: bool = False,
+    login_id: str | None = None,
+) -> tuple[str, str | None] | None:
+    """Persist who holds the browser (operator/agent) and return the stored (owner, claim),
     or None on failure so the caller does not report a take/release that was never stored.
 
-    A claim names one take. Once a claim is released, a late take with it changes nothing.
-    With if_held, a release only applies while that claim holds the browser."""
+    A claim names one take. Once a claim is released or its login ended, a late take with it
+    changes nothing. With if_held, a release only applies while that claim holds the browser."""
     script = _TAKE_BROWSER if owner == "operator" else _RELEASE_BROWSER
     held_by = claim or ""
+    login = login_id or ""
     try:
-        return await _r.eval(
-            script, 3, _browser_owner_key(session_id), _browser_holder_key(session_id),
-            _browser_released_key(session_id, held_by), held_by, 86400, "1" if if_held else "0",
+        result = await _r.eval(
+            script,
+            6,
+            _browser_owner_key(session_id),
+            _browser_holder_key(session_id),
+            _browser_released_key(session_id, held_by),
+            _browser_holder_login_key(session_id),
+            _browser_login_sessions_key(login),
+            _browser_login_ended_key(login),
+            held_by,
+            _BROWSER_TTL,
+            "1" if if_held else "0",
+            login,
+            session_id,
         )
     except Exception:
         return None
+    if not isinstance(result, (list, tuple)) or len(result) < 2:
+        return None
+    stored_owner = str(result[0] or "agent")
+    stored_claim = str(result[1]) if result[1] else None
+    return stored_owner, stored_claim
+
+
+async def set_browser_owner(
+    session_id: str,
+    owner: str,
+    claim: str | None = None,
+    *,
+    if_held: bool = False,
+    login_id: str | None = None,
+) -> str | None:
+    state = await set_browser_state(session_id, owner, claim, if_held=if_held, login_id=login_id)
+    return state[0] if state is not None else None
+
+
+async def get_browser_state(session_id: str) -> tuple[str, str | None]:
+    try:
+        owner, holder = await _r.mget([_browser_owner_key(session_id), _browser_holder_key(session_id)])
+        return (owner or "agent", holder or None)
+    except Exception:
+        return ("agent", None)
 
 
 async def get_browser_owner(session_id: str) -> str:
@@ -256,6 +332,38 @@ async def get_browser_owner(session_id: str) -> str:
         return (await _r.get(_browser_owner_key(session_id))) or "agent"
     except Exception:
         return "agent"
+
+
+async def release_browser_for_login(login_id: str) -> list[str]:
+    if not login_id:
+        return []
+    ended_ttl = max(_BROWSER_TTL, settings.jwt_ttl_hours * 3600)
+    sessions_key = _browser_login_sessions_key(login_id)
+    try:
+        await _r.set(_browser_login_ended_key(login_id), "1", ex=ended_ttl)
+        session_ids = list(await _r.smembers(sessions_key) or ())
+    except Exception:
+        return []
+    released: list[str] = []
+    for sid in session_ids:
+        try:
+            changed = await _r.eval(
+                _RELEASE_BROWSER_FOR_LOGIN,
+                3,
+                _browser_owner_key(sid),
+                _browser_holder_key(sid),
+                _browser_holder_login_key(sid),
+                login_id,
+                _BROWSER_TTL,
+            )
+        except Exception:
+            continue
+        if changed:
+            released.append(sid)
+    if session_ids:
+        with contextlib.suppress(Exception):
+            await _r.delete(sessions_key)
+    return released
 
 
 def _compact_key(run_id: str) -> str:

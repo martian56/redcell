@@ -1,6 +1,6 @@
 // In-memory implementation of ApiClient with simulated latency and timer-driven event streams.
 
-import type { ApiClient, Unsubscribe } from '../client';
+import type { ApiClient, BrowserOwnerState, Unsubscribe } from '../client';
 import type {
   AttachmentKind,
   AvailableModel,
@@ -557,6 +557,15 @@ export function createMockClient(): ApiClient {
   const browserOwners = new Map<string, 'operator' | 'agent'>();
   const browserHolders = new Map<string, string>();
   const releasedBrowserClaims = new Set<string>();
+  const browserSubs = new Map<string, Set<(state: BrowserOwnerState) => void>>();
+  const browserState = (sessionId: string): BrowserOwnerState => ({
+    owner: browserOwners.get(sessionId) ?? 'agent',
+    claim: browserHolders.get(sessionId) ?? null,
+  });
+  const emitBrowserOwner = (sessionId: string) => {
+    const state = browserState(sessionId);
+    browserSubs.get(sessionId)?.forEach((cb) => cb({ ...state }));
+  };
   const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
   const helperStatus = (main?: { runId?: string; provider?: string; model?: string }): HelperStatus[] => {
     const run = main?.runId ? db.runs.find((r) => r.id === main.runId) : undefined;
@@ -795,6 +804,14 @@ export function createMockClient(): ApiClient {
       },
       async logout() {
         await delay();
+        for (const [sessionId, owner] of browserOwners.entries()) {
+          if (owner !== 'operator') continue;
+          const holder = browserHolders.get(sessionId);
+          if (holder) releasedBrowserClaims.add(`${sessionId}:${holder}`);
+          browserOwners.set(sessionId, 'agent');
+          browserHolders.delete(sessionId);
+          emitBrowserOwner(sessionId);
+        }
       },
     },
 
@@ -1829,7 +1846,21 @@ export function createMockClient(): ApiClient {
           browserHolders.delete(sessionId);
         }
         browserOwners.set(sessionId, owner);
+        emitBrowserOwner(sessionId);
         return { owner };
+      },
+      subscribe(sessionId, cb) {
+        const subs = browserSubs.get(sessionId) ?? new Set();
+        subs.add(cb);
+        browserSubs.set(sessionId, subs);
+        const timer = setTimeout(() => {
+          if (subs.has(cb)) cb(browserState(sessionId));
+        }, 0);
+        return () => {
+          clearTimeout(timer);
+          subs.delete(cb);
+          if (subs.size === 0) browserSubs.delete(sessionId);
+        };
       },
       vncUrl(sessionId) {
         return `ws://mock/api/v1/ws/browser/${sessionId}`;

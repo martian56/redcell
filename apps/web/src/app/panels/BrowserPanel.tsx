@@ -6,8 +6,15 @@ import { onBeforeSignOut } from '@/lib/beforeSignOut';
 import { Button, Empty } from '@/components/ui/primitives';
 
 type Owner = 'operator' | 'agent';
-type Held = { sessionId: string; claim: string; releasing: boolean };
-type Release = { sessionId: string; stored: Promise<boolean>; recovered: Promise<string | null> };
+type Held = {
+  sessionId: string;
+  claim: string;
+  releasing: boolean;
+  active: boolean;
+  seen: boolean;
+  superseded: boolean;
+};
+type Release = { sessionId: string; stored: Promise<boolean>; done: Promise<string | null> };
 type Status = 'idle' | 'starting' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 const RELEASE_RETRY_MS = [1000, 3000, 10000];
@@ -15,12 +22,16 @@ const RELEASE_RETRY_MS = [1000, 3000, 10000];
 const newClaim = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
+const isUnauthorized = (err: unknown) =>
+  typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 401;
+
 async function retryRelease(first: Promise<{ owner: string }>, release: () => Promise<{ owner: string }>) {
   let attempt = first;
   for (const delay of RELEASE_RETRY_MS) {
     try {
       return (await attempt).owner;
-    } catch {
+    } catch (err) {
+      if (isUnauthorized(err)) return null;
       await new Promise((resolve) => setTimeout(resolve, delay));
       attempt = release();
     }
@@ -58,34 +69,42 @@ export function BrowserPanel() {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  const teardown = useCallback(() => {
-    attemptRef.current += 1;
-    const held = heldRef.current;
-    heldRef.current = null;
-    if (held) {
-      const release = () => api.browser.control(held.sessionId, 'agent', { claim: held.claim, ifHeld: true });
-      const first = release();
-      const stored = first.then(
-        () => true,
-        () => false,
-      );
-      const recovered = retryRelease(first, release);
-      const entry = { sessionId: held.sessionId, stored, recovered };
-      releaseRef.current = entry;
-      void recovered.then(() => {
-        if (releaseRef.current === entry) releaseRef.current = null;
-      });
-    }
-    const rfb = rfbRef.current;
-    rfbRef.current = null;
-    rfb?.disconnect();
-  }, [api]);
+  const teardown = useCallback(
+    (retry = true) => {
+      attemptRef.current += 1;
+      const held = heldRef.current;
+      heldRef.current = null;
+      if (held?.active) {
+        const release = () => api.browser.control(held.sessionId, 'agent', { claim: held.claim, ifHeld: true });
+        const first = release();
+        const stored = first.then(
+          () => true,
+          () => false,
+        );
+        const done = retry
+          ? retryRelease(first, release)
+          : first.then(
+              (result) => result.owner,
+              () => null,
+            );
+        const entry = { sessionId: held.sessionId, stored, done };
+        releaseRef.current = entry;
+        void done.then(() => {
+          if (releaseRef.current === entry) releaseRef.current = null;
+        });
+      }
+      const rfb = rfbRef.current;
+      rfbRef.current = null;
+      rfb?.disconnect();
+    },
+    [api],
+  );
 
   const connect = useCallback(async () => {
     if (!sessionId || !screenRef.current) return;
     teardown();
     const attempt = attemptRef.current;
-    const change = ++changeRef.current;
+    changeRef.current += 1;
     markPending(null);
     setControlFailed(false);
     // Ownership is per session: never carry the previous session's control state over.
@@ -94,20 +113,15 @@ export function BrowserPanel() {
     setDetail('');
     setStatus('starting');
     const release = releaseRef.current;
-    let recovered: Promise<string | null> | null = null;
     if (release?.sessionId === sessionId) {
-      if (!(await release.stored)) recovered = release.recovered;
+      await release.stored;
       if (attempt !== attemptRef.current) return;
     }
     const started = await api.browser
       .start(sessionId)
       .catch(() => ({ ok: false, detail: 'could not reach the API', owner: undefined }));
     if (attempt !== attemptRef.current || sessionId !== sessionIdRef.current) return;
-    setServerOwner(started.owner ?? null);
-    void recovered?.then((owner) => {
-      if (!owner || attempt !== attemptRef.current || change !== changeRef.current) return;
-      setServerOwner(owner === 'operator' ? 'operator' : 'agent');
-    });
+    if (started.owner) setServerOwner((current) => current ?? started.owner ?? null);
     const screen = screenRef.current;
     if (!screen) return;
     if (!started.ok) {
@@ -136,19 +150,40 @@ export function BrowserPanel() {
   }, [sessionId, api, teardown, markPending]);
 
   useEffect(() => {
+    if (!sessionId) return;
+    return api.browser.subscribe(sessionId, ({ owner, claim }) => {
+      if (sessionIdRef.current !== sessionId) return;
+      const held = heldRef.current;
+      const isMine = owner === 'operator' && !!held && !held.releasing && claim === held.claim;
+      if (isMine) {
+        held.active = true;
+        held.seen = true;
+        held.superseded = false;
+      } else if (held && !held.releasing && (held.seen || pendingRef.current !== 'operator')) {
+        held.active = false;
+        if (held.seen) held.superseded = true;
+      }
+      if (rfbRef.current) rfbRef.current.viewOnly = !isMine;
+      setOperator(isMine);
+      setServerOwner(owner);
+    });
+  }, [sessionId, api]);
+
+  useEffect(() => {
     void connect();
+    const onPageHide = () => teardown();
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void connect();
     };
-    window.addEventListener('pagehide', teardown);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
     const forgetSignOut = onBeforeSignOut(() => {
-      teardown();
-      return releaseRef.current?.recovered;
+      teardown(false);
+      return releaseRef.current?.stored;
     });
     return () => {
       forgetSignOut();
-      window.removeEventListener('pagehide', teardown);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
       teardown();
     };
@@ -160,10 +195,17 @@ export function BrowserPanel() {
     const target = sessionId;
     const attempt = attemptRef.current;
     const change = ++changeRef.current;
-    if (take && (!heldRef.current || heldRef.current.releasing)) {
-      heldRef.current = { sessionId: target, claim: newClaim(), releasing: false };
+    if (take && (!heldRef.current || heldRef.current.releasing || !heldRef.current.active)) {
+      heldRef.current = {
+        sessionId: target,
+        claim: newClaim(),
+        releasing: false,
+        active: true,
+        seen: false,
+        superseded: false,
+      };
     }
-    const held = heldRef.current;
+    const held = heldRef.current?.active ? heldRef.current : null;
     if (held && !take) held.releasing = true;
     markPending(owner);
     setControlFailed(false);
@@ -171,13 +213,14 @@ export function BrowserPanel() {
       sessionIdRef.current !== target || attemptRef.current !== attempt || changeRef.current !== change;
     try {
       const result = await api.browser.control(target, owner, held ? { claim: held.claim } : undefined);
-      if (isStale()) return;
+      if (isStale() || (take && held?.superseded)) return;
       const holds = result.owner === 'operator';
-      if (!take && heldRef.current === held) heldRef.current = null;
+      if ((!take || !holds) && heldRef.current === held) heldRef.current = null;
       if (rfbRef.current) rfbRef.current.viewOnly = !(take && holds);
       setOperator(take && holds);
       setServerOwner(holds ? 'operator' : 'agent');
     } catch {
+      if (held && !take && heldRef.current === held) held.releasing = false;
       if (!isStale()) setControlFailed(true);
     } finally {
       if (changeRef.current === change) markPending(null);

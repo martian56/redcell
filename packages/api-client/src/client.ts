@@ -93,6 +93,11 @@ import type {
 
 export type Unsubscribe = () => void;
 
+export interface BrowserOwnerState {
+  owner: 'operator' | 'agent';
+  claim?: string | null;
+}
+
 export interface CreateSessionInput {
   name: string;
   client: string;
@@ -335,6 +340,7 @@ export interface ApiClient {
       owner: 'operator' | 'agent',
       options?: { claim?: string; ifHeld?: boolean },
     ): Promise<{ owner: string }>;
+    subscribe(sessionId: string, cb: (state: BrowserOwnerState) => void): Unsubscribe;
     vncUrl(sessionId: string): string;
   };
   device: {

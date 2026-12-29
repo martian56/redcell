@@ -2,11 +2,21 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+import contextlib
+
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Response
+from redcell_core import steer
+from redcell_core.bus import browser_channel, bus
 from redcell_core.config import settings
 from redcell_core.repositories import users as users_repo
 from redcell_core.schemas import FirstRun, LoginInput, User
-from redcell_core.security import clear_cookie, current_user, issue_cookie, verify_password
+from redcell_core.security import (
+    clear_cookie,
+    current_user,
+    issue_cookie,
+    login_id_from_token,
+    verify_password,
+)
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db
@@ -36,6 +46,14 @@ async def me(user: User = Depends(current_user)) -> User:
 
 
 @router.post("/auth/logout")
-async def logout(response: Response) -> dict[str, bool]:
+async def logout(
+    response: Response,
+    rc_session: str | None = Cookie(default=None),
+) -> dict[str, bool]:
+    login_id = login_id_from_token(rc_session, allow_expired=True)
+    if login_id:
+        for sid in await steer.release_browser_for_login(login_id):
+            with contextlib.suppress(Exception):
+                await bus.publish_json(browser_channel(sid), {"owner": "agent", "claim": None})
     clear_cookie(response)
     return {"ok": True}

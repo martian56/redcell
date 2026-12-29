@@ -263,6 +263,27 @@ describe('browser', () => {
     expect(res.owner).toBe('operator');
     expect(client.browser.vncUrl('ses-1')).toContain('/ws/browser/');
   });
+
+  it('publishes owner changes and releases control on logout', async () => {
+    const seen: Array<{ owner: 'operator' | 'agent'; claim?: string | null }> = [];
+    const unsub = client.browser.subscribe('ses-1', (state) => seen.push(state));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual([{ owner: 'agent', claim: null }]);
+
+    await client.browser.control('ses-1', 'operator', { claim: 'a' });
+    await client.browser.control('ses-1', 'operator', { claim: 'b' });
+    await client.auth.logout();
+    unsub();
+
+    expect(seen).toEqual([
+      { owner: 'agent', claim: null },
+      { owner: 'operator', claim: 'a' },
+      { owner: 'operator', claim: 'b' },
+      { owner: 'agent', claim: null },
+    ]);
+    expect((await client.browser.start('ses-1')).owner).toBe('agent');
+    expect((await client.browser.control('ses-1', 'operator', { claim: 'b' })).owner).toBe('agent');
+  });
 });
 
 describe('vpn profiles', () => {
