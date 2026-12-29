@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
-import { useDeleteSession, useUpdateSession } from '@/features/hooks';
+import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
 import { runPath, sessionPath } from '../useConsoleRun';
@@ -56,8 +56,12 @@ function SessionCells({
   const dot = waiting ? 'waiting' : s.status === 'active' ? 'live' : 'done';
   const update = useUpdateSession();
   const remove = useDeleteSession();
+  const { data: settings, isPending: settingsPending } = useSettings();
   const archived = s.status === 'archived';
   const planning = s.status === 'planning';
+  const usingDefault = !s.model;
+  const model = s.model || settings?.llm.model || null;
+  const provider = s.model ? s.provider : settings?.llm.provider;
   return (
     <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
       <td>
@@ -90,8 +94,22 @@ function SessionCells({
         {s.targets.length || '-'}
       </td>
       <td data-label="Model">
-        <span className="model">{s.model ?? '-'}</span>
-        {s.model ? <ModelFactsLine provider={s.provider} model={s.model} className="block" /> : null}
+        <div className="phone:text-right">
+          {model ? (
+            <>
+              <span className="model">{model}</span>
+              {usingDefault ? (
+                <>
+                  {' '}
+                  <span className="text-[11px] text-faint">(default)</span>
+                </>
+              ) : null}
+              <ModelFactsLine provider={provider} model={model} className="block" />
+            </>
+          ) : usingDefault && settingsPending ? null : (
+            <span className="model">-</span>
+          )}
+        </div>
       </td>
       <td className="tright meta" data-label="Last active">
         {timeAgo(s.createdAt)}

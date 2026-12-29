@@ -85,17 +85,17 @@ function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelPro
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={keepTabInside}
       >
-        <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <div className="rc-modal-head flex items-center gap-2 border-b border-border px-4 py-3">
           <h2 id={titleId} className="min-w-0 truncate text-sm font-bold">{title}</h2>
           <button type="button" className="-my-3 -mr-3 ml-auto shrink-0 p-3 text-faint -outline-offset-2 hover:text-text" onClick={onClose} aria-label="Close">
             <Icon name="close" size={16} />
           </button>
         </div>
-        <div ref={bodyRef} className="p-4">
+        <div ref={bodyRef} className="rc-modal-body p-4">
           {children}
         </div>
         {footer ? (
-          <div className="flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>
+          <div className="rc-modal-foot flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>
         ) : null}
       </div>
     </div>
