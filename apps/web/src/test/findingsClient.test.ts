@@ -163,7 +163,10 @@ describe('mock client findings parity', () => {
     const client = createMockClient();
     const f = await client.findings.create('ses-acme', { title: 'Valid', severity: 'low' });
 
-    await expect(client.findings.create('ses-nope', { title: 'X', severity: 'low' })).rejects.toThrow();
+    await expect(client.findings.create('ses-nope', { title: 'X', severity: 'low' })).rejects.toMatchObject({
+      status: 404,
+      detail: 'session not found',
+    });
     await expect(client.findings.create('ses-acme', { title: '   ', severity: 'low' })).rejects.toThrow();
     await expect(client.findings.update(f.id, { title: '' })).rejects.toThrow();
     await expect(client.findings.update(f.id, { cvss: -0.1 })).rejects.toThrow();
@@ -218,6 +221,20 @@ describe('mock client findings parity', () => {
       cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N',
     });
     expect(updated.cvss).toBe(6.4);
+
+    const hist = await client.findings.history(f.id);
+    expect(hist[0]?.action).toBe('created');
+    expect(hist[0]?.changes['cvss_vector']).toEqual({
+      from: null,
+      to: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
+    });
+    expect('cvssVector' in (hist[0]?.changes ?? {})).toBe(false);
+    expect(hist[1]?.action).toBe('edited');
+    expect(hist[1]?.changes['cvss_vector']).toEqual({
+      from: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
+      to: 'CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:C/C:L/I:L/A:N',
+    });
+    expect('cvssVector' in (hist[1]?.changes ?? {})).toBe(false);
   });
 
   it('includes seeded description, fixed, and accepted_risk fixtures', async () => {

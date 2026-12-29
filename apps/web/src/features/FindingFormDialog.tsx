@@ -1,9 +1,10 @@
 import { useId, useState, type FormEvent } from 'react';
-import type {
-  CreateFindingInput,
-  Finding,
-  Severity,
-  UpdateFindingInput,
+import {
+  roundHalfEvenOneDecimal,
+  type CreateFindingInput,
+  type Finding,
+  type Severity,
+  type UpdateFindingInput,
 } from '@redcell/api-client';
 import { Dialog } from '@/components/ui/Dialog';
 import { Select } from '@/components/ui/Dropdown';
@@ -102,7 +103,7 @@ function parseCvssInput(raw: string, required: boolean): { value?: number; error
   if (!Number.isFinite(num) || num < 0 || num > 10) {
     return { error: 'Enter a CVSS score from 0.0 to 10.0.' };
   }
-  return { value: Math.round(num * 10) / 10 };
+  return { value: roundHalfEvenOneDecimal(num) };
 }
 
 function buildUpdatePayload(finding: Finding, values: FormValues, cvssValue?: number): UpdateFindingInput {

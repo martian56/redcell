@@ -15,3 +15,4 @@ export { createApiClient } from './factory';
 export type { ApiConfig, ApiMode } from './factory';
 export { createMockClient } from './mock/mockClient';
 export { createHttpClient } from './http/httpClient';
+export { roundHalfEvenOneDecimal } from './cvss';

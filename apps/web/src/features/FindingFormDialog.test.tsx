@@ -173,4 +173,29 @@ describe('FindingFormDialog', () => {
       expect(spy).toHaveBeenCalledWith({ queryKey: ['session', 'ses-1'] });
     });
   });
+
+  it.each([
+    ['8.25', 8.2],
+    ['8.35', 8.3],
+    ['7.25', 7.2],
+    ['5.44', 5.4],
+    ['5.46', 5.5],
+    ['0.0', 0],
+    ['10.0', 10],
+  ])('rounds CVSS %s to %s using half-to-even parity', async (raw, expected) => {
+    h.api.findings.create.mockReset();
+    h.api.findings.create.mockResolvedValueOnce({ ...sample, id: 'RC-round', cvss: expected });
+    show({ open: true, onClose: vi.fn(), sessionId: 'ses-1' });
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: `CVSS ${raw}` } });
+    fireEvent.change(screen.getByLabelText('CVSS score'), { target: { value: raw } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create finding' }));
+
+    await waitFor(() =>
+      expect(h.api.findings.create).toHaveBeenCalledWith(
+        'ses-1',
+        expect.objectContaining({ cvss: expected }),
+      ),
+    );
+  });
 });

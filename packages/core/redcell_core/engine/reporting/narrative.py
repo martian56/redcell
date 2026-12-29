@@ -4,6 +4,7 @@ all output is humanized (see text.py)."""
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from ..usage import book_session_call
@@ -86,6 +87,38 @@ def _default_remediation(f) -> str:
     return humanize(f.remediation or "Apply standard remediation for this issue class.")
 
 
+def _conflict_note(conflicts: list) -> str:
+    if not conflicts:
+        return ""
+    noun = "finding" if len(conflicts) == 1 else "findings"
+    return (
+        f"{len(conflicts)} {noun} marked as fixed still reproduced on retest, "
+        "a conflict requiring operator attention."
+    )
+
+
+def _mentions_retest_conflict(text: str) -> bool:
+    low = text.lower()
+    if re.search(r"\bno\s+(?:retest\s+)?conflicts?\b", low) or re.search(r"\bnot\s+reproduc", low):
+        return False
+    return (
+        "retest" in low
+        and "reproduc" in low
+        and ("conflict" in low or "operator attention" in low or "operator review" in low)
+    )
+
+
+def _ensure_conflict_disclosure(summary: Any, conflicts: list) -> str:
+    note = humanize(_conflict_note(conflicts))
+    text = summary.strip() if isinstance(summary, str) else ""
+    if not text:
+        return note
+    if _mentions_retest_conflict(text):
+        return text
+    sep = " " if text.endswith((".", "!", "?")) else ". "
+    return f"{text}{sep}{note}"
+
+
 def _resolution_groups(findings) -> tuple[list, list, list, int, int]:
     fixed = [f for f in findings if f.status == "fixed" and not _still_reproduces(f)]
     conflicts = [f for f in findings if _is_retest_conflict(f)]
@@ -140,17 +173,7 @@ def _fallback(session, findings) -> dict:
         ]
     else:
         status_note = f" ({len(fixed)} fixed, {len(unresolved)} unresolved)" if fixed else ""
-        retest_note = (
-            f" {len(conflicts)} finding marked as fixed still reproduced on retest, "
-            "a conflict requiring operator attention."
-            if len(conflicts) == 1
-            else (
-                f" {len(conflicts)} findings marked as fixed still reproduced on retest, "
-                "a conflict requiring operator attention."
-                if conflicts
-                else ""
-            )
-        )
+        retest_note = f" {_conflict_note(conflicts)}" if conflicts else ""
         priority_note = (
             "Remediation of the unresolved high and critical items should be prioritized."
             if (crit or high)
@@ -237,6 +260,8 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         data = json.loads(content)
     except Exception:
         return _fallback(session, findings)
+    if not isinstance(data, dict):
+        return _fallback(session, findings)
 
     def h(v: Any) -> Any:
         if isinstance(v, str):
@@ -248,11 +273,19 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         return v
 
     data = h(data)
+    if conflicts:
+        data["executive_summary"] = _ensure_conflict_disclosure(data.get("executive_summary"), conflicts)
     # Guarantee every finding has an entry.
     data.setdefault("findings", {})
     for f in findings:
-        data["findings"].setdefault(f.id, {
-            "impact": humanize(f"Impact relates to: {f.title}."),
-            "remediation": _default_remediation(f),
-        })
+        entry = data["findings"].get(f.id)
+        if not isinstance(entry, dict):
+            entry = {}
+            data["findings"][f.id] = entry
+        imp = entry.get("impact")
+        if not isinstance(imp, str) or not imp.strip():
+            entry["impact"] = humanize(f"Impact relates to: {f.title}.")
+        rem = entry.get("remediation")
+        if _is_retest_conflict(f) or not isinstance(rem, str) or not rem.strip():
+            entry["remediation"] = _default_remediation(f)
     return data

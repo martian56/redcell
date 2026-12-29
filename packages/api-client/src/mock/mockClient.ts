@@ -42,6 +42,7 @@ import type {
   VpnProfile,
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
+import { roundHalfEvenOneDecimal } from '../cvss';
 import { makeFixtures, shellLines } from './fixtures';
 import { createContextMock } from './mockContext';
 import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
@@ -182,18 +183,6 @@ function validateFindingSeverity(raw: unknown): Severity {
   const value = raw.trim().toLowerCase() as Severity;
   if (!FINDING_SEVERITIES.includes(value)) throw unprocessable(`invalid severity: ${raw}`);
   return value;
-}
-
-function roundHalfEvenOneDecimal(value: number): number {
-  const [intPart = '0', frac = '0'] = value.toFixed(20).split('.');
-  const tenth = Number(frac[0] ?? '0');
-  const base = Number(intPart) * 10 + tenth;
-  const rest = frac.slice(1);
-  if (!rest) return base / 10;
-  const half = `5${'0'.repeat(rest.length - 1)}`;
-  if (rest > half) return (base + 1) / 10;
-  if (rest < half) return base / 10;
-  return (base % 2 === 0 ? base : base + 1) / 10;
 }
 
 function validateFindingCvss(raw: unknown): number {
@@ -825,19 +814,25 @@ export function createMockClient(): ApiClient {
   const findingHistory: FindingHistoryEntry[] = [];
   let currentActor = 'admin';
 
+  const AUDIT_FIELD_KEYS: Record<string, string> = { cvssVector: 'cvss_vector' };
+
   const recordFindingHistory = (
     finding: Finding,
     action: FindingHistoryAction,
     actor: string,
     changes: Record<string, FindingFieldChange>,
   ) => {
+    const normalizedChanges: Record<string, FindingFieldChange> = {};
+    for (const [key, value] of Object.entries(changes)) {
+      normalizedChanges[AUDIT_FIELD_KEYS[key] ?? key] = structuredClone(value);
+    }
     findingHistory.push({
       id: nid('fh'),
       findingId: finding.id,
       sessionId: finding.sessionId,
       action,
       actor,
-      changes: structuredClone(changes),
+      changes: normalizedChanges,
       createdAt: new Date().toISOString(),
     });
   };
@@ -854,7 +849,7 @@ export function createMockClient(): ApiClient {
 
   const requireSession = (id: string): Session => {
     const found = db.sessions.find((e) => e.id === id);
-    if (!found) throw new Error(`session ${id} not found`);
+    if (!found) throw notFound('session not found');
     return found;
   };
 

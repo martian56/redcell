@@ -554,3 +554,229 @@ async def test_narrative_missing_entries_use_status_aware_remediation(monkeypatc
     ) in shown
     assert "Add CSRF token." in shown
     assert "Old remediation text." not in shown
+
+
+@pytest.mark.asyncio
+async def test_narrative_fills_blank_remediation_and_enforces_retest_conflict(monkeypatch):
+    import json
+
+    sess = _session()
+    sess.id = "sess-1"
+    sess.kind = "network"
+    fixed_missing = SimpleNamespace(
+        id="f-fixed-missing", title="Fixed Missing Rem", severity="low", cvss=3.1,
+        location="/a", cwe=None, status="fixed",
+        retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
+        description=None, remediation="Old fix.",
+        evidence_request=None, evidence_response=None,
+    )
+    fixed_empty = SimpleNamespace(
+        id="f-fixed-empty", title="Fixed Empty Rem", severity="low", cvss=3.1,
+        location="/b", cwe=None, status="fixed",
+        retest_status=None, retest_at=None,
+        description=None, remediation="Old fix.",
+        evidence_request=None, evidence_response=None,
+    )
+    open_missing = SimpleNamespace(
+        id="f-open-missing", title="Open Missing Rem", severity="medium", cvss=5.5,
+        location="/c", cwe=None, status="verified",
+        retest_status=None, retest_at=None,
+        description=None, remediation="Apply patch.",
+        evidence_request=None, evidence_response=None,
+    )
+    non_conflict_custom = SimpleNamespace(
+        id="f-custom", title="Custom LLM Rem", severity="medium", cvss=5.0,
+        location="/d", cwe=None, status="verified",
+        retest_status=None, retest_at=None,
+        description=None, remediation="Original remediation.",
+        evidence_request=None, evidence_response=None,
+    )
+    conflicted = SimpleNamespace(
+        id="f-conflict", title="Fixed Conflict", severity="critical", cvss=9.8,
+        location="/e", cwe="CWE-89", status="fixed",
+        retest_status="reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Still vulnerable.", remediation="Parameterize the query.",
+        evidence_request=None, evidence_response=None,
+    )
+
+    class PartialLlm:
+        cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+        async def complete(self, _messages):
+            return {
+                "content": json.dumps({
+                    "executive_summary": "Summary.",
+                    "overview": "Overview.",
+                    "methodology": "Methodology.",
+                    "posture": "Posture.",
+                    "recommendations": ["Review conflict."],
+                    "findings": {
+                        "f-fixed-missing": {"impact": "Low impact."},
+                        "f-fixed-empty": {"impact": "Low impact.", "remediation": ""},
+                        "f-open-missing": {"impact": "Medium impact.", "remediation": None},
+                        "f-custom": {"impact": "Medium impact.", "remediation": "Rotate keys and add MFA."},
+                        "f-conflict": {
+                            "impact": "Critical database exposure.",
+                            "remediation": "No further remediation required; issue is fixed.",
+                        },
+                    },
+                })
+            }
+
+    async def noop_book(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
+    result = await narrative_mod.write_narrative(
+        PartialLlm(),
+        sess,
+        [fixed_missing, fixed_empty, open_missing, non_conflict_custom, conflicted],
+        [],
+        [],
+    )
+
+    assert result["findings"]["f-fixed-missing"]["remediation"] == (
+        "No further remediation required; finding is marked as fixed."
+    )
+    assert result["findings"]["f-fixed-empty"]["remediation"] == (
+        "No further remediation required; finding is marked as fixed."
+    )
+    assert result["findings"]["f-open-missing"]["remediation"] == "Apply patch."
+    assert result["findings"]["f-custom"]["remediation"] == "Rotate keys and add MFA."
+    assert result["findings"]["f-conflict"]["impact"] == "Critical database exposure."
+    assert result["findings"]["f-conflict"]["remediation"] == (
+        "Marked as fixed, but a later retest still reproduced this issue "
+        "(conflict requiring operator attention). Parameterize the query."
+    )
+    assert "1 finding marked as fixed still reproduced on retest" in result["executive_summary"]
+
+
+@pytest.mark.asyncio
+async def test_narrative_executive_summary_discloses_retest_conflict(monkeypatch):
+    import json
+
+    sess = _session()
+    sess.id = "sess-1"
+    sess.kind = "network"
+    conflict_one = SimpleNamespace(
+        id="f-c1", title="SQLi Conflict", severity="critical", cvss=9.8,
+        location="/search", cwe="CWE-89", status="fixed",
+        retest_status="reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Still vulnerable.", remediation="Parameterize.",
+        evidence_request=None, evidence_response=None,
+    )
+    conflict_two = SimpleNamespace(
+        id="f-c2", title="XSS Conflict", severity="high", cvss=7.5,
+        location="/comment", cwe="CWE-79", status="fixed",
+        retest_status="reproducible", retest_at="2026-12-29T12:00:00Z",
+        description="Still reflects.", remediation="Encode output.",
+        evidence_request=None, evidence_response=None,
+    )
+
+    def make_llm(summary: str):
+        class SummaryLlm:
+            cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+            async def complete(self, _messages):
+                return {
+                    "content": json.dumps({
+                        "executive_summary": summary,
+                        "overview": "Overview.",
+                        "methodology": "Methodology.",
+                        "posture": "Posture.",
+                        "recommendations": [],
+                        "findings": {},
+                    })
+                }
+        return SummaryLlm()
+
+    async def noop_book(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
+
+    # 1. LLM falsely claims everything is resolved -> summary preserved + conflict appended.
+    false_all_clear = await narrative_mod.write_narrative(
+        make_llm("All findings are resolved and fixed."),
+        sess, [conflict_one], [], [],
+    )
+    assert false_all_clear["executive_summary"] == (
+        "All findings are resolved and fixed. "
+        "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    )
+    assert conflict_one.status == "fixed"
+
+    # 2. LLM already discloses the conflict -> no duplicate warning.
+    disclosed = (
+        "One issue remains unresolved. "
+        "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    )
+    already_noted = await narrative_mod.write_narrative(make_llm(disclosed), sess, [conflict_one], [], [])
+    assert already_noted["executive_summary"] == disclosed
+
+    # 3. Trailing "no other conflicts" does not trigger a duplicate warning.
+    with_no_other = f"{disclosed} There are no other conflicts."
+    no_dup = await narrative_mod.write_narrative(make_llm(with_no_other), sess, [conflict_one], [], [])
+    assert no_dup["executive_summary"] == with_no_other
+
+    # 4. Denial wording ("no conflicts" / "not reproducible") still gets the deterministic warning.
+    denial = "All findings are fixed, with no conflicts and nothing reproducible on retest."
+    corrected_denial = await narrative_mod.write_narrative(make_llm(denial), sess, [conflict_one], [], [])
+    assert corrected_denial["executive_summary"].endswith(
+        "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    )
+
+    # 5. Multiple conflicts use plural wording.
+    plural = await narrative_mod.write_narrative(
+        make_llm("Engagement complete"),
+        sess, [conflict_one, conflict_two], [], [],
+    )
+    assert plural["executive_summary"] == (
+        "Engagement complete. "
+        "2 findings marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    )
+
+
+@pytest.mark.asyncio
+async def test_narrative_falls_back_on_non_dict_json_responses(monkeypatch):
+    import json
+
+    sess = _session()
+    sess.id = "sess-1"
+    sess.kind = "network"
+    finding = _finding(
+        id="f-1", title="Open XSS", severity="medium", status="verified",
+        remediation="Encode output.", evidence_request=None, evidence_response=None,
+    )
+
+    def make_llm(content: str):
+        class StaticLlm:
+            cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+            async def complete(self, _messages):
+                return {"content": content}
+        return StaticLlm()
+
+    async def noop_book(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
+    expected_fallback = narrative_mod._fallback(sess, [finding])
+
+    for raw in ("[]", "null", json.dumps("plain text")):
+        result = await narrative_mod.write_narrative(make_llm(raw), sess, [finding], [], [])
+        assert result == expected_fallback
+
+    valid = json.dumps({
+        "executive_summary": "Valid summary.",
+        "overview": "Valid overview.",
+        "methodology": "Valid methodology.",
+        "posture": "Valid posture.",
+        "recommendations": ["Encode output."],
+        "findings": {
+            "f-1": {"impact": "Session hijack.", "remediation": "Escape HTML."},
+        },
+    })
+    ok = await narrative_mod.write_narrative(make_llm(valid), sess, [finding], [], [])
+    assert ok["executive_summary"] == "Valid summary."
+    assert ok["findings"]["f-1"] == {"impact": "Session hijack.", "remediation": "Escape HTML."}
