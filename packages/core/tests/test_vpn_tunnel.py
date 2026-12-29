@@ -125,6 +125,8 @@ class FakeContainer:
             out = "ADDR 10.10.14.7/23\n" if self.iface else ""
             if "openvpn.pid" in script:
                 out += "ALIVE\n" if self.alive else ""
+                if self.ovpn_log is not None:
+                    out += f"@@LOG\n{self.ovpn_log}"
             else:
                 out += f"HS {self.wg_hs}\nNOW {self.now}\n"
             return ExecResult(0, out)
@@ -1330,3 +1332,31 @@ async def test_openvpn_static_trailing_comments_and_dnssec_yes_runtime():
     await t_replace.connect()
     assert t_replace.dns == ["10.1.0.53"]
     assert not any("requiring DNSSEC" in n for n in t_replace.notes)
+
+
+async def test_openvpn_persist_tun_reconnect_log_is_reported_unhealthy():
+    c = FakeContainer(ovpn_log=OVPN_LOG_OK)
+    t = _tunnel(c, _ovpn_spec())
+    await t.connect()
+    assert await t.healthy() == (True, "")
+
+    c.ovpn_log = (
+        OVPN_LOG_OK
+        + "2026-12-19 10:05:00 [htb] Inactivity timeout (--ping-restart), restarting\n"
+        + "2026-12-19 10:05:00 SIGUSR1[soft,ping-restart] received, process restarting\n"
+    )
+    ok, reason = await t.healthy()
+    assert not ok and "reconnecting" in reason
+
+    c.ovpn_log = c.ovpn_log + "2026-12-19 10:05:10 Initialization Sequence Completed\n"
+    assert await t.healthy() == (True, "")
+
+    c.ovpn_log = "2026-12-19 10:10:00 Restart pause, 5 second(s)\n" * 40
+    ok, reason = await t.healthy()
+    assert not ok and "reconnecting" in reason
+
+    c.ovpn_log = (
+        "2026-12-19 10:00:01 Connection reset, restarting\n"
+        + OVPN_LOG_OK
+    )
+    assert await t.healthy() == (True, "")
