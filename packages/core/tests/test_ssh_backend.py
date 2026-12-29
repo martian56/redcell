@@ -1,0 +1,110 @@
+import asyncio
+
+import asyncssh
+import pytest
+from redcell_core.engine import ssh
+from redcell_core.engine.execution import RemoteDockerBackend, SSHBackend
+
+
+class _Sshd:
+    """A real SSH server that runs each command with the local shell."""
+
+    def __init__(self, key):
+        self.key = key
+        self.port = 0
+        self.server = None
+        self.conns = []
+
+    async def start(self):
+        sshd = self
+
+        class Auth(asyncssh.SSHServer):
+            def connection_made(self, conn):
+                sshd.conns.append(conn)
+
+            def begin_auth(self, username):
+                return False
+
+        async def handle(process):
+            proc = await asyncio.create_subprocess_shell(
+                process.command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            out, _ = await proc.communicate()
+            process.stdout.write(out)
+            process.exit(proc.returncode)
+
+        self.server = await asyncssh.listen(
+            "127.0.0.1", self.port, server_factory=Auth, server_host_keys=[self.key],
+            process_factory=handle, encoding=None)
+        self.port = self.server.sockets[0].getsockname()[1]
+
+    async def stop(self):
+        self.server.close()
+        for conn in self.conns:
+            conn.abort()
+        self.conns.clear()
+        await self.server.wait_closed()
+
+
+@pytest.fixture
+async def sshd(tmp_path, monkeypatch):
+    monkeypatch.setenv("REDCELL_KNOWN_HOSTS", str(tmp_path / "known_hosts"))
+    server = _Sshd(asyncssh.generate_private_key("ssh-ed25519"))
+    await server.start()
+    real = ssh.connect
+
+    async def connect(host, **kwargs):
+        return await real(host, port=server.port, **kwargs)
+
+    monkeypatch.setattr(ssh, "connect", connect)
+    yield server
+    await server.stop()
+
+
+async def _until_closed(backend):
+    for _ in range(100):
+        if backend._conn.is_closed():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the client never noticed the dropped connection")
+
+
+async def test_ssh_backend_reconnects_after_the_connection_dropped(sshd):
+    backend = SSHBackend("127.0.0.1", "root")
+    assert (await backend.run("echo one")).output == "one\n"
+    await sshd.stop()
+    await _until_closed(backend)
+    await sshd.start()
+    result = await backend.run("echo two")
+    assert (result.exit_code, result.output) == (0, "two\n")
+    await backend.close()
+
+
+async def test_remote_docker_backend_reconnects_after_the_connection_dropped(sshd):
+    backend = RemoteDockerBackend("127.0.0.1", "root")
+    assert await backend._sh("echo one") == (0, "one\n")
+    await sshd.stop()
+    await _until_closed(backend)
+    await sshd.start()
+    assert await backend._sh("echo two") == (0, "two\n")
+    await backend.close()
+
+
+async def test_connecting_is_retried_while_the_server_is_down(sshd, monkeypatch):
+    monkeypatch.setattr(ssh, "RETRY_DELAY", 0.2, raising=False)
+    await sshd.stop()
+    backend = SSHBackend("127.0.0.1", "root")
+    pending = asyncio.create_task(backend.run("echo late"))
+    await asyncio.sleep(0.1)
+    await sshd.start()
+    assert (await pending).output == "late\n"
+    await backend.close()
+
+
+async def test_output_that_is_not_utf8_is_kept_with_replacement_characters(sshd):
+    backend = SSHBackend("127.0.0.1", "root")
+    result = await backend.run("printf 'ok \\377 end\\n'")
+    assert (result.exit_code, result.output) == (0, "ok \ufffd end\n")
+    remote = RemoteDockerBackend("127.0.0.1", "root")
+    assert await remote._sh("printf 'ok \\377 end\\n'") == (0, "ok \ufffd end\n")
+    await backend.close()
+    await remote.close()

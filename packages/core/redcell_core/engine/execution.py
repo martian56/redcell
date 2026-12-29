@@ -333,22 +333,24 @@ class SSHBackend(ExecutionBackend):
         prefix = " ".join(f"{k}={_shq(v)}" for k, v in self.proxy_env.items())
         return f"env {prefix} sh -c {_shq(command)}"
 
-    async def start(self, on_status: OnOutput | None = None) -> None:
+    async def connection(self):
         from . import ssh
 
-        self._conn = await ssh.connect(self.host, username=self.user, password=self.password,
-                                       private_key=self.private_key)
+        self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
+                                         private_key=self.private_key)
+        return self._conn
+
+    async def start(self, on_status: OnOutput | None = None) -> None:
+        await self.connection()
 
     async def run(self, command: str, on_output: OnOutput | None = None) -> ExecResult:
         import asyncssh  # lazy
 
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
+        conn = await self.connection()
         # Merge stderr into stdout with asyncssh.STDOUT. Passing a bare `1` makes
         # asyncssh treat it as a LOCAL fd to wrap, which throws "[WinError 6] The
         # handle is invalid" on Windows and breaks every SSH command.
-        proc = await self._conn.create_process(self._wrap(command), stderr=asyncssh.STDOUT)
+        proc = await conn.create_process(self._wrap(command), stderr=asyncssh.STDOUT, errors="replace")
         chunks: list[str] = []
         try:
             async for line in proc.stdout:
@@ -365,12 +367,10 @@ class SSHBackend(ExecutionBackend):
             raise
 
     async def stage_file(self, path: str, data: bytes) -> None:
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
+        conn = await self.connection()
         directory = path.rsplit("/", 1)[0] or "/"
         inner = f"mkdir -p {_shq(directory)}; cat > {_shq(path)}"
-        proc = await self._conn.create_process(f"sh -c {_shq(inner)}", encoding=None)
+        proc = await conn.create_process(f"sh -c {_shq(inner)}", encoding=None)
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
@@ -378,17 +378,13 @@ class SSHBackend(ExecutionBackend):
             raise RuntimeError(f"stage_file failed ({result.exit_status})")
 
     async def file_exists(self, path: str) -> bool:
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
-        result = await self._conn.run(f"test -f {_shq(path)}", check=False)
+        conn = await self.connection()
+        result = await conn.run(f"test -f {_shq(path)}", check=False)
         return result.exit_status == 0
 
     async def read_file(self, path: str) -> bytes | None:
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
-        proc = await self._conn.create_process(f"cat {_shq(path)}", encoding=None)
+        conn = await self.connection()
+        proc = await conn.create_process(f"cat {_shq(path)}", encoding=None)
         data = await proc.stdout.read()
         result = await proc.wait()
         if result.exit_status not in (0, None):
@@ -428,15 +424,15 @@ class RemoteDockerBackend(ExecutionBackend):
         self._setsid: bool | None = None
 
     async def connection(self):
-        if self._conn is None:
-            from . import ssh
-            self._conn = await ssh.connect(self.host, username=self.user, password=self.password,
-                                           private_key=self.private_key)
+        from . import ssh
+
+        self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
+                                         private_key=self.private_key)
         return self._conn
 
     async def _sh(self, cmd: str) -> tuple[int, str]:
         conn = await self.connection()
-        r = await conn.run(cmd, check=False)
+        r = await conn.run(cmd, check=False, errors="replace")
         return (r.exit_status or 0), ((r.stdout or "") + (r.stderr or ""))
 
     async def _install_docker(self, on_status: OnOutput | None) -> None:
@@ -539,7 +535,7 @@ class RemoteDockerBackend(ExecutionBackend):
             full = f"docker exec {envs}{self.name} setsid -w sh -c {_shq(inner)}"
         else:
             full = f"docker exec {envs}{self.name} sh -c {_shq(inner)}"
-        proc = await conn.create_process(full, stderr=asyncssh.STDOUT)
+        proc = await conn.create_process(full, stderr=asyncssh.STDOUT, errors="replace")
         chunks: list[str] = []
         try:
             async for line in proc.stdout:

@@ -7,6 +7,7 @@ contact is rejected instead of silently trusted."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import tempfile
 from pathlib import Path
@@ -58,7 +59,8 @@ async def connect(host: str, *, username: str | None = None, password: str | Non
             private_key = secret
         else:
             password = secret
-    opts: dict = {"username": username or "root", "port": port}
+    opts: dict = {"username": username or "root", "port": port, "keepalive_interval": 30,
+                  "keepalive_count_max": 3}
     if private_key:
         opts["client_keys"] = [asyncssh.import_private_key(private_key)]
     elif password:
@@ -72,3 +74,20 @@ async def connect(host: str, *, username: str | None = None, password: str | Non
             raise
         await _learn(path, host, port)
         return await asyncssh.connect(host, known_hosts=str(path), **opts)
+
+
+RETRY_DELAY = 1.0
+
+
+async def reconnect(conn, host: str, *, attempts: int = 3, **kwargs):
+    """Return conn while it is open, otherwise a fresh connection. Network errors are
+    retried with a growing pause; a rejected key or login is raised at once."""
+    if conn is not None and not conn.is_closed():
+        return conn
+    for attempt in range(attempts):
+        try:
+            return await connect(host, **kwargs)
+        except (OSError, asyncssh.ConnectionLost):
+            if attempt == attempts - 1:
+                raise
+            await asyncio.sleep(RETRY_DELAY * 2**attempt)
