@@ -218,6 +218,7 @@ async def test_a_restart_without_a_saved_conversation_starts_from_the_last_compa
     first = json.dumps(r.llm.seen[0])
     assert "brute forcing /admin" in first and cw.FACTS_HEADER in first and "Carry on from where" in first
 
+
 class _Saver(MemorySaver):
     def __init__(self):
         super().__init__()
