@@ -191,4 +191,64 @@ describe('PullToRefresh', () => {
       style.remove();
     }
   });
+
+  it('clears pull distance when a second touch lands inside an overlay or scrolled child', () => {
+    const { container } = render(
+      <PullToRefresh className="body-normal">
+        <p>page</p>
+        <div className="menu">
+          <p>menu item</p>
+        </div>
+        <div data-testid="scroller">
+          <p>row</p>
+        </div>
+      </PullToRefresh>,
+    );
+    const ptr = container.querySelector('.ptr') as HTMLElement;
+    const page = screen.getByText('page');
+    const menuItem = screen.getByText('menu item');
+    const scroller = screen.getByTestId('scroller');
+    Object.defineProperty(scroller, 'scrollTop', { value: 40, configurable: true });
+    const row = screen.getByText('row');
+
+    fireEvent.touchStart(page, { touches: [{ clientY: 0 }] });
+    fireEvent.touchMove(page, { touches: [{ clientY: 100 }] });
+    expect(ptr.style.height).toBe('50px');
+    fireEvent.touchStart(menuItem, { touches: [{ clientY: 100 }, { clientY: 20 }] });
+    fireEvent.touchEnd(menuItem);
+    fireEvent.touchEnd(page);
+    expect(ptr.style.height).toBe('0px');
+    expect(refreshApp).not.toHaveBeenCalled();
+
+    fireEvent.touchStart(page, { touches: [{ clientY: 0 }] });
+    fireEvent.touchMove(page, { touches: [{ clientY: 200 }] });
+    expect(ptr.style.height).toBe('100px');
+    fireEvent.touchStart(row, { touches: [{ clientY: 200 }, { clientY: 10 }] });
+    fireEvent.touchEnd(row);
+    fireEvent.touchEnd(page);
+    expect(ptr.style.height).toBe('0px');
+
+    fireEvent.touchStart(page, { touches: [{ clientY: 50 }] });
+    fireEvent.touchEnd(page);
+    expect(refreshApp).not.toHaveBeenCalled();
+    expect(ptr.style.height).toBe('0px');
+  });
+
+  it('keeps the busy indicator visible when touched during an active refresh', () => {
+    const { container } = render(
+      <PullToRefresh className="body-normal">
+        <p>page</p>
+        <div className="menu">
+          <p>menu item</p>
+        </div>
+      </PullToRefresh>,
+    );
+    const ptr = container.querySelector('.ptr') as HTMLElement;
+    pull(screen.getByText('page'), 200);
+    expect(refreshApp).toHaveBeenCalledTimes(1);
+    expect(ptr.style.height).toBe('70px');
+
+    fireEvent.touchStart(screen.getByText('menu item'), { touches: [{ clientY: 20 }] });
+    expect(ptr.style.height).toBe('70px');
+  });
 });

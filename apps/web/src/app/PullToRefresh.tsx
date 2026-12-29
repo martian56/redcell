@@ -56,6 +56,7 @@ export function PullToRefresh({ className, children }: { className?: string; chi
         hasScrolledAncestor(target, el)
       ) {
         startY.current = null;
+        if (!refreshingRef.current) setDist(0);
         return;
       }
       startY.current = t.clientY;
