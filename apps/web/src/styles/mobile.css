@@ -286,12 +286,26 @@
   padding: 0;
 }
 :where(.rc-phone) .rc-modal-panel {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 100% !important;
   max-height: 92vh;
-  overflow-y: auto;
+  max-height: 92dvh;
+  overflow: hidden;
   border-radius: var(--radius) var(--radius) 0 0;
   padding-bottom: var(--rc-safe-bottom);
+}
+:where(.rc-phone) .rc-modal-head {
+  flex: none;
+}
+:where(.rc-phone) .rc-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+:where(.rc-phone) .rc-modal-foot {
+  flex: none;
 }
 :where(.rc-phone) .overlay {
   padding: 0;

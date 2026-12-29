@@ -5,6 +5,7 @@ import type { Session } from '@redcell/api-client';
 vi.mock('@/features/hooks', () => ({
   useUpdateSession: () => ({ mutate: vi.fn() }),
   useDeleteSession: () => ({ mutate: vi.fn() }),
+  useSettings: () => ({ data: undefined, isPending: false }),
 }));
 vi.mock('@/features/ModelFacts', () => ({ ModelFactsLine: () => null }));
 
