@@ -182,6 +182,8 @@ class PlanningRunner(LiveRunner):
         try:
             await self._load()
         except InvalidToken as exc:
+            if not await self._has_new_input():
+                return
             _log.warning("planning turn could not read stored credentials for run %s", self.run_id)
             await _post_planning_error(self.bus, self.run_id, _unreadable_key_message(exc))
             return
@@ -196,6 +198,19 @@ class PlanningRunner(LiveRunner):
             except Exception:
                 _log.warning("could not mark the planner idle for run %s", self.run_id)
             await self._close_probe()
+
+    async def _has_new_input(self) -> bool:
+        async with session_scope() as s:
+            run = await runs_repo.get(s, self.run_id)
+            state = dict(run.planner or {})
+            seen = set(state.get("seen") or [])
+            if any(m.role == "operator" and m.id not in seen for m in await chat_repo.list_for_run(s, self.run_id)):
+                return True
+            before = state.get("snapshot")
+            if not before:
+                return False
+            session = await sessions_repo.get(s, self.session_id)
+            return bool(draft.changed_fields(before, await draft.snapshot(s, session)))
 
     async def compact_saved(self) -> bool:
         self._opens_run = False
