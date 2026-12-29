@@ -233,7 +233,8 @@ function EngagementDialog({ memory, sessions, onClose }: {
           tabIndex={0}
           role="region"
           aria-label="Full summary"
-          style={{ maxHeight: '60vh', overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
+          className="max-h-[60vh] overflow-y-auto phone:max-h-none phone:overflow-visible"
+          style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
         >
           {memory.summary}
         </div>
