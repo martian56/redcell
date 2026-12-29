@@ -7,10 +7,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import secrets
 import time
 import uuid
+from collections.abc import AsyncIterator
 
 import redis.asyncio as redis
 
@@ -311,6 +314,11 @@ async def compacting(run_id: str) -> bool:
         return False
 
 
+PLANNING_LOCK_TTL = 60
+PLANNING_LOCK_RENEW = 20
+_EXPIRE_IF_SAME = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
+
+
 def _planning_lock_key(run_id: str) -> str:
     return f"planning-lock:{run_id}"
 
@@ -319,18 +327,52 @@ def _planning_dirty_key(run_id: str) -> str:
     return f"planning-dirty:{run_id}"
 
 
-async def acquire_planning(run_id: str) -> bool:
+async def acquire_planning(run_id: str) -> str | None:
+    """The owner token of the planning lock, or None when another turn holds it."""
+    token = uuid.uuid4().hex
     try:
-        return bool(await _r.set(_planning_lock_key(run_id), "1", nx=True, ex=900))
+        return token if await _r.set(_planning_lock_key(run_id), token, nx=True, ex=PLANNING_LOCK_TTL) else None
     except Exception:
-        return True
+        return token
 
 
-async def release_planning(run_id: str) -> None:
+@contextlib.asynccontextmanager
+async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
+    """Renew the planning lock while the block runs, so a turn that dies lets go of it within the TTL."""
+    async def renew() -> None:
+        while True:
+            await asyncio.sleep(PLANNING_LOCK_RENEW)
+            try:
+                await _r.eval(_EXPIRE_IF_SAME, 1, _planning_lock_key(run_id), token, PLANNING_LOCK_TTL)
+            except Exception:
+                pass
+
+    task = asyncio.create_task(renew())
     try:
-        await _r.delete(_planning_lock_key(run_id))
+        yield
+    finally:
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
+async def release_planning(run_id: str, token: str) -> None:
+    try:
+        await _r.eval(_CLEAR_IF_SAME, 1, _planning_lock_key(run_id), token)
     except Exception:
         pass
+
+
+async def clear_planning_locks() -> list[str]:
+    """Drop every planning lock, for a worker that has just started and so holds none. Returns their run ids."""
+    prefix = _planning_lock_key("")
+    try:
+        keys = [key async for key in _r.scan_iter(match=f"{prefix}*")]
+        if keys:
+            await _r.delete(*keys)
+        return [key.removeprefix(prefix) for key in keys]
+    except Exception:
+        return []
 
 
 async def mark_planning_dirty(run_id: str) -> None:

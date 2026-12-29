@@ -4,9 +4,20 @@ import asyncio
 import contextlib
 
 import pytest
+import redis.asyncio as redis
+from redcell_core import steer
+from redcell_core.config import settings
 from redcell_core.engine import live
 from worker import settings as worker_settings
 from worker import tasks
+
+
+@pytest.fixture(autouse=True)
+async def _fresh_redis(monkeypatch):
+    client = redis.from_url(settings.redis_url, decode_responses=True)
+    monkeypatch.setattr(steer, "_r", client)
+    yield
+    await client.aclose()
 
 
 @pytest.fixture
@@ -33,9 +44,11 @@ def steps(monkeypatch):
 class Queue:
     def __init__(self):
         self.jobs = []
+        self.args = []
 
     async def enqueue_job(self, function, *args, **kwargs):
         self.jobs.append((function, kwargs))
+        self.args.append(args)
 
 
 @contextlib.asynccontextmanager
@@ -61,3 +74,11 @@ async def test_a_worker_watches_for_lost_runs_from_the_start(steps):
         assert [function for function, _ in ctx["redis"].jobs] == ["resume_running"]
     assert watcher.cancelled()
     assert steps == ["connect", "ensure_buckets", "reconcile_live_connections", "mark_buffered_shells_dirty"]
+
+
+async def test_a_worker_clears_planning_locks_and_asks_for_those_turns_again(steps):
+    await steer._r.set("planning-lock:run-dead-worker", "owner", ex=900)
+    async with _started() as ctx:
+        assert ("plan_turn", ("run-dead-worker",)) in [
+            (function, args) for (function, _), args in zip(ctx["redis"].jobs, ctx["redis"].args, strict=True)]
+        assert not await steer._r.exists("planning-lock:run-dead-worker")

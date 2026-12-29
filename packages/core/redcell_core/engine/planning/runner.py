@@ -572,39 +572,44 @@ class PlanningRunner(LiveRunner):
 async def run_planning_turn(bus: Bus, run_id: str) -> None:
     """Run planning turns for a session until no operator input is waiting. Concurrent jobs for the
     same run hand their work to the one holding the lock instead of answering twice."""
-    if not await steer.acquire_planning(run_id):
-        await steer.mark_planning_dirty(run_id)
+    await steer.mark_planning_dirty(run_id)
+    token = await steer.acquire_planning(run_id)
+    if token is None:
         return
     try:
-        while True:
-            await steer.clear_planning_dirty(run_id)
-            try:
-                await PlanningRunner(bus, run_id).turn()
-            except Exception as exc:
-                _log.exception("planning turn failed for run %s", run_id)
-                text = (
-                    _unreadable_key_message(exc)
-                    if isinstance(exc, InvalidToken)
-                    else "The planning turn failed before it finished. Press Try again to send your message again."
-                )
+        async with steer.keeping_planning(run_id, token):
+            while True:
+                await steer.clear_planning_dirty(run_id)
                 try:
-                    await _post_planning_error(bus, run_id, text)
-                except Exception:
-                    _log.warning("could not post planning turn failure to chat for run %s", run_id)
-            if not await steer.planning_dirty(run_id):
-                break
+                    await PlanningRunner(bus, run_id).turn()
+                except Exception as exc:
+                    _log.exception("planning turn failed for run %s", run_id)
+                    text = (
+                        _unreadable_key_message(exc)
+                        if isinstance(exc, InvalidToken)
+                        else "The planning turn failed before it finished. Press Try again to send your message again."
+                    )
+                    try:
+                        await _post_planning_error(bus, run_id, text)
+                    except Exception:
+                        _log.warning("could not post planning turn failure to chat for run %s", run_id)
+                if not await steer.planning_dirty(run_id):
+                    break
     finally:
-        await steer.release_planning(run_id)
-
+        await steer.release_planning(run_id, token)
+    if await steer.planning_dirty(run_id):
+        await run_planning_turn(bus, run_id)
 
 
 async def compact_planning(bus: Bus, run_id: str) -> None:
     """Compact the planning chat now. A turn that is already running takes the request itself."""
-    if not await steer.acquire_planning(run_id):
+    token = await steer.acquire_planning(run_id)
+    if token is None:
         return
     try:
-        await PlanningRunner(bus, run_id).compact_saved()
+        async with steer.keeping_planning(run_id, token):
+            await PlanningRunner(bus, run_id).compact_saved()
     finally:
-        await steer.release_planning(run_id)
+        await steer.release_planning(run_id, token)
     if await steer.planning_dirty(run_id):
         await run_planning_turn(bus, run_id)
