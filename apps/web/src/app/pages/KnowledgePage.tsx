@@ -233,7 +233,8 @@ function EngagementDialog({ memory, sessions, onClose }: {
           tabIndex={0}
           role="region"
           aria-label="Full summary"
-          style={{ maxHeight: '60vh', overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
+          className="max-h-[60vh] overflow-y-auto phone:max-h-none phone:overflow-visible"
+          style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
         >
           {memory.summary}
         </div>
@@ -532,7 +533,7 @@ export function KnowledgePage() {
       )}
 
       {tab === 'knowledge' && (
-        <div className="seg" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
+        <div className="seg flex-wrap" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
           {ORIGIN_FILTERS.map((f) => (
             <button
               key={f.id}

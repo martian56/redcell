@@ -12,12 +12,12 @@ const h = vi.hoisted(() => {
   const pause = { mutate: vi.fn(), isPending: false };
   const resume = { mutate: vi.fn(), isPending: false };
   const stop = { mutate: vi.fn(), isPending: false };
-  return { runs, pause, resume, stop };
+  return { runs, pause, resume, stop, kind: 'general' };
 });
 
 vi.mock('@/features/hooks', () => ({
   useSession: () => ({
-    data: { id: 'ses-1', name: 'Acme', client: '', kind: 'general', status: 'active', activeRunId: 'run-2', servers: [] },
+    data: { id: 'ses-1', name: 'Acme', client: '', kind: h.kind, status: 'active', activeRunId: 'run-2', servers: [] },
   }),
   useRuns: () => ({ data: h.runs }),
   useRun: (id: string | null) => ({ data: h.runs.find((r) => r.id === id) }),
@@ -51,7 +51,21 @@ describe('ConsoleHeader run selection', () => {
     h.resume.mutate.mockClear();
     h.stop.mutate.mockClear();
   });
-  afterEach(() => useUI.setState({ activeRunId: null }));
+  afterEach(() => {
+    h.kind = 'general';
+    useUI.setState({ activeRunId: null });
+  });
+
+  it('shows the phase in words that fit the session type', () => {
+    useUI.setState({ activeRunId: 'run-2' });
+    const { unmount } = renderHeader();
+    expect(screen.getByText('Exploitation')).toBeInTheDocument();
+    unmount();
+    h.kind = 'code';
+    renderHeader();
+    expect(screen.getByText('Review')).toBeInTheDocument();
+    expect(screen.queryByText('Exploitation')).toBeNull();
+  });
 
   it('shows the run picked in the URL while the live run keeps the controls', () => {
     useUI.setState({ activeRunId: 'run-1' });

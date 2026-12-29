@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { useState, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Combobox } from './Combobox';
 import { Dialog } from './Dialog';
+
+const mobileCss = readFileSync(path.resolve(import.meta.dirname, '../../styles/mobile.css'), 'utf8');
 
 function Opener({ children }: { children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -138,5 +142,67 @@ describe('Dialog', () => {
     expect(search).toHaveFocus();
     await user.tab();
     expect(screen.getByRole('button', { name: 'alpha' })).toHaveFocus();
+  });
+
+  it('keeps header and footer fixed while only the body scrolls on a phone', () => {
+    const style = document.createElement('style');
+    style.textContent = mobileCss;
+    document.head.appendChild(style);
+    document.documentElement.classList.add('rc-phone');
+    try {
+      render(
+        <Dialog
+          open
+          onClose={() => undefined}
+          title="Add plugin"
+          footer={
+            <>
+              <button type="button">Cancel</button>
+              <button type="button">Install</button>
+            </>
+          }
+        >
+          <div>List content</div>
+        </Dialog>,
+      );
+
+      const panel = screen.getByRole('dialog', { name: 'Add plugin' });
+      const head = panel.querySelector('.rc-modal-head') as HTMLElement;
+      const body = panel.querySelector('.rc-modal-body') as HTMLElement;
+      const foot = panel.querySelector('.rc-modal-foot') as HTMLElement;
+
+      expect(head).not.toBeNull();
+      expect(body).not.toBeNull();
+      expect(foot).not.toBeNull();
+
+      expect(head).toContainElement(screen.getByRole('heading', { name: 'Add plugin' }));
+      expect(head).toContainElement(screen.getByRole('button', { name: 'Close' }));
+      expect(body).toContainElement(screen.getByText('List content'));
+      expect(foot).toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+      expect(foot).toContainElement(screen.getByRole('button', { name: 'Install' }));
+      expect(body).not.toContainElement(screen.getByRole('button', { name: 'Cancel' }));
+
+      const panelStyle = getComputedStyle(panel);
+      expect(panelStyle.display).toBe('flex');
+      expect(panelStyle.flexDirection).toBe('column');
+      expect(panelStyle.overflow).toBe('hidden');
+      expect(mobileCss).toMatch(/:where\(\.rc-phone\)\s+\.rc-modal-panel\s*\{[^}]*max-height:\s*92dvh/s);
+
+      expect(getComputedStyle(head).flexShrink).toBe('0');
+      expect(getComputedStyle(foot).flexShrink).toBe('0');
+
+      const bodyStyle = getComputedStyle(body);
+      expect(bodyStyle.flexGrow).toBe('1');
+      expect(bodyStyle.flexShrink).toBe('1');
+      expect(bodyStyle.minHeight).toBe('0px');
+      expect(bodyStyle.overflowY).toBe('auto');
+
+      document.documentElement.classList.remove('rc-phone');
+      expect(getComputedStyle(panel).display).not.toBe('flex');
+      expect(getComputedStyle(body).overflowY).not.toBe('auto');
+    } finally {
+      document.documentElement.classList.remove('rc-phone');
+      style.remove();
+    }
   });
 });

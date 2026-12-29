@@ -53,7 +53,10 @@ function Loading({ children }: { children: ReactNode }) {
 
 function SkillText({ text }: { text: string }) {
   return (
-    <pre className="mono overflow-auto whitespace-pre-wrap break-words" style={{ maxHeight: '55vh', margin: 0, fontSize: 12 }}>
+    <pre
+      className="mono max-h-[55vh] overflow-auto whitespace-pre-wrap break-words phone:max-h-none phone:overflow-visible"
+      style={{ margin: 0, fontSize: 12 }}
+    >
       {text}
     </pre>
   );
@@ -197,7 +200,7 @@ function PluginPicker({ data, onPick, onFollow }: {
       ) : null}
       {!data.entry && elsewhere.length ? (
         <Section title="Other plugins">
-          <div className="overflow-y-auto" style={{ maxHeight: '40vh' }}>
+          <div className="max-h-[40vh] overflow-y-auto phone:max-h-none phone:overflow-visible">
             {elsewhere.map((e) => (
               <div
                 key={e.name}
@@ -374,7 +377,7 @@ function AddPluginDialog({ onClose }: { onClose: () => void }) {
                   {all ? 'Clear all' : 'Select all'}
                 </button>
               </div>
-              <div className="overflow-y-auto" style={{ maxHeight: '45vh' }}>
+              <div className="max-h-[45vh] overflow-y-auto phone:max-h-none phone:overflow-visible">
                 <SkillChoices skills={data.skills} chosen={chosen} onToggle={toggle} onOpen={(s) => setOpen(s.path)} />
               </div>
             </>
@@ -565,7 +568,7 @@ function UpdateReview({ data, onClose }: { data: PluginUpdateResult; onClose: ()
         </>
       }
     >
-      <div className="flex flex-col gap-4 overflow-y-auto" style={{ maxHeight: '60vh' }}>
+      <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto phone:max-h-none phone:overflow-visible">
         <div className="meta">
           {newCommit
             ? `Commit ${shortCommit(data.currentCommit)} to ${shortCommit(data.commit)}${data.version ? `, version ${data.version}` : ''}.`
