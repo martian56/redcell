@@ -225,7 +225,7 @@
     "deepseek/deepseek-v4-pro": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 393216},
     "deepseek/deepseek-v4-pro-0813": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 393216},
     "deepseek/deepseek-v4.1-flash": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 943718},
-    "deepseek/deepseek-v4.1-flash-1214": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 943718},
+    "deepseek/deepseek-v4.1-flash-1214": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 393216},
     "deepseek/deepseek-v4.1-flash-1214:tee": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 65536},
     "google/gemini-3.1-flash-lite": {"input": ["text", "image", "file", "audio", "video"], "output": ["text"], "context": 1048576, "max_output": 65536},
     "google/gemini-3.1-pro-preview": {"input": ["text", "image", "file", "audio", "video"], "output": ["text"], "context": 1048576, "max_output": 65536},
