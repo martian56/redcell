@@ -33,7 +33,7 @@ const ACTION_TONE: Record<string, string> = {
 
 function argumentText(value: unknown): string {
   if (typeof value !== 'string') return JSON.stringify(value, null, 2);
-  if (value.trim() === '') return `"${value}"`;
+  if (value.trim() === '' || value.startsWith('"')) return `"${value}"`;
   try {
     const parsed: unknown = JSON.parse(value);
     const isPlainText = typeof parsed === 'object' && parsed !== null && JSON.stringify(parsed, null, 2) !== value;

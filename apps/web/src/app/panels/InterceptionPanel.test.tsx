@@ -146,6 +146,18 @@ describe('InterceptionPanel pending calls', () => {
     expect(await shown('plain')).toBe('whoami');
   });
 
+  it('keeps quotes that are part of the text apart from the quotes it adds', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([
+      pending('ev-1', { once: '"echo hello"', twice: '""echo hello""', open: '"echo' }),
+    ]);
+    renderPending();
+
+    const shown = async (name: string) => (await screen.findByText(name)).nextSibling?.textContent;
+    expect(await shown('once')).toBe('""echo hello""');
+    expect(await shown('twice')).toBe('"""echo hello"""');
+    expect(await shown('open')).toBe('""echo"');
+  });
+
   it('says so when a call has no arguments', async () => {
     h.api.interceptions.listEvents.mockResolvedValue([pending('ev-1', {})]);
     renderPending();
