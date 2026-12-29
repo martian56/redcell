@@ -77,7 +77,7 @@ export function SessionSettingsPanel() {
           {isMobile && session.vpnProfileId ? <VpnSection session={session} /> : null}
           {!planning ? (
             <p className="mb-4 text-[12px] text-faint">
-              Changes apply to the next run. Name, client and interception mode apply right away.
+              Changes apply to the next run. Name, client, exclusions and interception mode apply right away.
             </p>
           ) : null}
           <SessionSettingsForm
@@ -119,7 +119,14 @@ export function SessionSettingsPanel() {
             Save
           </button>
           {dirty ? (
-            <button type="button" className="btn ghost" onClick={() => setValues(saved)}>
+            <button
+              type="button"
+              className="btn ghost"
+              onClick={() => {
+                setError(null);
+                setValues(saved);
+              }}
+            >
               Discard
             </button>
           ) : null}
