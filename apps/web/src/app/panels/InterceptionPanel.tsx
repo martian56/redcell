@@ -11,7 +11,7 @@ import { timeAgo } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
-import type { InterceptionAction, InterceptionPatternType } from '@redcell/api-client';
+import type { InterceptionAction, InterceptionEvent, InterceptionPatternType } from '@redcell/api-client';
 
 type Tab = 'pending' | 'rules' | 'history';
 
@@ -31,9 +31,77 @@ const ACTION_TONE: Record<string, string> = {
   deny: 'var(--color-crit)',
 };
 
+function argumentText(value: unknown): string {
+  if (typeof value !== 'string') return JSON.stringify(value, null, 2);
+  if (value.trim() === '' || value.startsWith('"')) return `"${value}"`;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const isPlainText = typeof parsed === 'object' && parsed !== null && JSON.stringify(parsed, null, 2) !== value;
+    return isPlainText ? value : `"${value}"`;
+  } catch {
+    return value;
+  }
+}
+
+function CallArguments({ args }: { args: Record<string, unknown> }) {
+  const entries = Object.entries(args);
+  if (entries.length === 0) return <span className="text-faint">none</span>;
+  return (
+    <dl className="flex flex-col gap-1.5">
+      {entries.map(([name, value]) => (
+        <div key={name}>
+          <dt className="text-[10px] text-faint">{name}</dt>
+          <dd className="whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
+            {argumentText(value)}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PendingRow({ sessionId, event }: { sessionId: string; event: InterceptionEvent }) {
+  const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
+  const send = (status: 'approved' | 'denied') => decide.mutate({ status, decidedBy: 'human' });
+
+  return (
+    <tr className="border-b border-border align-top hover:bg-panel2">
+      <td className="px-3 py-2 font-mono text-text" data-label="Tool">{event.toolName}</td>
+      <td className="min-w-[200px] px-3 py-2 font-mono text-[11px] panel-card-stack panel-card-val" data-label="Arguments">
+        <CallArguments args={event.arguments} />
+      </td>
+      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Rule">
+        {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
+      </td>
+      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(event.createdAt)}</td>
+      <td className="px-3 py-2 panel-card-actions">
+        <span className="flex items-center gap-1.5">
+          <Button
+            variant="primary"
+            className="h-6 px-2 text-[10px]"
+            disabled={isDeciding}
+            aria-busy={isDeciding}
+            onClick={() => send('approved')}
+          >
+            Approve
+          </Button>
+          <Button
+            variant="danger"
+            className="h-6 px-2 text-[10px]"
+            disabled={isDeciding}
+            aria-busy={isDeciding}
+            onClick={() => send('denied')}
+          >
+            Deny
+          </Button>
+        </span>
+      </td>
+    </tr>
+  );
+}
+
 function PendingTab({ sessionId }: { sessionId: string }) {
   const { data, isLoading } = useInterceptionEvents(sessionId, 'pending');
-  const decide = useDecideInterceptionEvent();
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
@@ -50,44 +118,7 @@ function PendingTab({ sessionId }: { sessionId: string }) {
         </tr>
       </thead>
       <tbody>
-        {data.map((ev) => (
-          <tr key={ev.id} className="border-b border-border hover:bg-panel2">
-            <td className="px-3 py-2 font-mono text-text" data-label="Tool">{ev.toolName}</td>
-            <td className="max-w-[200px] truncate px-3 py-2 font-mono text-[11px] text-muted panel-card-stack panel-card-val" data-label="Arguments">
-              {JSON.stringify(ev.arguments).slice(0, 120)}
-            </td>
-            <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Rule">
-              {ev.ruleId ? ev.ruleId.slice(0, 12) : 'supervised'}
-            </td>
-            <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(ev.createdAt)}</td>
-            <td className="px-3 py-2 panel-card-actions">
-              <span className="flex items-center gap-1.5">
-                <Button
-                  variant="primary"
-                  className="h-6 px-2 text-[10px]"
-                  onClick={() => decide.mutate({
-                    sessionId,
-                    eventId: ev.id,
-                    input: { status: 'approved', decidedBy: 'human' },
-                  })}
-                >
-                  Approve
-                </Button>
-                <Button
-                  variant="danger"
-                  className="h-6 px-2 text-[10px]"
-                  onClick={() => decide.mutate({
-                    sessionId,
-                    eventId: ev.id,
-                    input: { status: 'denied', decidedBy: 'human' },
-                  })}
-                >
-                  Deny
-                </Button>
-              </span>
-            </td>
-          </tr>
-        ))}
+        {data.map((ev) => <PendingRow key={ev.id} sessionId={sessionId} event={ev} />)}
       </tbody>
     </table>
   );
