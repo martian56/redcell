@@ -45,6 +45,8 @@ curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh |
 
 To run it without questions, set the answers in the environment: `REDCELL_DEPLOY_MODE` (`ip`, `domain` or `proxy`), `REDCELL_DOMAIN` for the two domain modes, `REDCELL_ACCEPT_HTTP=1` to accept plain HTTP in `ip` mode, and `REDCELL_INSTALL_DOCKER=1` to install Docker without asking.
 
+To install a certain release and stay on it, add `REDCELL_REF=vX.Y.Z`. See [Staying on a version](UPDATING.md#staying-on-a-version).
+
 ## Deployment modes
 
 `deploy.sh` offers three ways to reach REDCELL. Each writes a matching set of values to `.env`; nothing else needs editing.
