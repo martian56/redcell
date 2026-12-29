@@ -60,11 +60,11 @@ main() {
       git -C "$dir" fetch origin "$ref"
       if [[ "$ref" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
         version="${BASH_REMATCH[1]}"
-        # Check before the checkout, so a refusal leaves the previous one in place.
-        if ! git -C "$dir" grep -q 'REDCELL_VERSION' FETCH_HEAD -- docker-compose.yml; then
-          say "$ref cannot be pinned: its docker-compose.yml always uses the newest images. See Rolling back in docs/UPDATING.md."
-          exit 1
-        fi
+      fi
+      # Check before the checkout, so a refusal leaves the previous one in place.
+      if ! git -C "$dir" grep -q 'REDCELL_VERSION' FETCH_HEAD -- docker-compose.yml; then
+        say "$ref cannot be pinned: its docker-compose.yml always uses the newest images. See Rolling back in docs/UPDATING.md."
+        exit 1
       fi
       git -C "$dir" checkout --detach FETCH_HEAD
     fi
@@ -76,6 +76,10 @@ main() {
       checkout_ref
     elif git -C "$dir" symbolic-ref -q HEAD >/dev/null; then
       git -C "$dir" pull --ff-only
+    elif grep -qE 'redcell-(api|worker|web):latest' "$dir/docker-compose.yml"; then
+      say "$dir is on an older tag or commit whose docker-compose.yml always uses the newest images, and those may not start with it."
+      say "Nothing was changed. Set REDCELL_REF=main to go back to the newest release, or see Rolling back in docs/UPDATING.md on main to stay on the old one."
+      exit 1
     else
       say "$dir is on a tag or commit, so it stays there. Set REDCELL_REF=main to go back to the newest release."
     fi

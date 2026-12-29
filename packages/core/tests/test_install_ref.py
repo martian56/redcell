@@ -74,6 +74,7 @@ def install(tmp_path):
     git("tag", "v1.0.0")
     commit("two")
     run.git = git
+    run.copy = copy
     return run, state, commit
 
 
@@ -156,3 +157,38 @@ def test_a_branch_that_shares_its_name_with_a_tag_keeps_following_the_branch(ins
         result = run(ref)
         assert result.returncode == 0, result.stderr
         assert state() == (message, "")
+
+
+@needs_shell
+def test_an_old_checkout_that_runs_the_newest_images_is_not_deployed(install):
+    run, state, _ = install
+    assert run().returncode == 0
+    run.git("-C", run.copy, "fetch", "origin", "tag", "v0.9.0")
+    run.git("-C", run.copy, "checkout", "v0.9.0")
+    before = (run.copy / ".env").read_text()
+
+    result = run()
+    assert result.returncode == 1
+    assert "REDCELL_REF=main" in result.stdout
+    assert "Pulling images" not in result.stdout
+    assert (run.copy / ".env").read_text() == before
+
+    compose = run.copy / "docker-compose.yml"
+    compose.write_text(compose.read_text().replace(":latest", ":0.9.0"))
+    result = run()
+    assert result.returncode == 0, result.stderr
+    assert "Pulling images" in result.stdout
+    assert state() == ("old", None)
+
+
+@needs_shell
+def test_a_commit_can_be_installed_unless_its_compose_file_only_runs_the_newest_images(install):
+    run, state, _ = install
+    result = run(run.git("rev-parse", "v1.0.0"))
+    assert result.returncode == 0, result.stderr
+    assert state() == ("one", "")
+
+    result = run(run.git("rev-parse", "v0.9.0"))
+    assert result.returncode == 1
+    assert "cannot be pinned" in result.stdout
+    assert state() == ("one", "")
