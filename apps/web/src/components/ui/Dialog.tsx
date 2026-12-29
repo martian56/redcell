@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 
 const FOCUSABLE =
@@ -69,7 +70,7 @@ function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelPro
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       className="rc-modal fixed inset-0 z-[90] grid place-items-center bg-[var(--overlay)] p-4"
       onMouseDown={onClose}
@@ -98,6 +99,7 @@ function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelPro
           <div className="rc-modal-foot flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

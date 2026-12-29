@@ -580,6 +580,7 @@ export interface ProviderCatalogEntry {
 export interface ProviderKeyStatus {
   providerId: string;
   hasKey: boolean;
+  unreadable?: boolean;
   apiBase?: string | null;
 }
 

@@ -12,6 +12,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
+from cryptography.fernet import InvalidToken
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ... import model_ids
@@ -79,7 +80,10 @@ async def load_catalog(s: AsyncSession) -> Catalog:
     for p in await providers_repo.list_all(s):
         if p.needs_key and p.id not in KEYLESS_PROVIDERS:
             continue
-        key, saved = await creds_repo.get_secret(s, p.id)
+        try:
+            key, saved = await creds_repo.get_secret(s, p.id)
+        except InvalidToken:
+            key, saved = "", await creds_repo.get_api_base(s, p.id)
         if not saved and p.id != base.provider:
             not_set_up.add(p.id)
         endpoint = keyless_endpoint(p, key, saved, base)

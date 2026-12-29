@@ -29,9 +29,16 @@ class _Tunnel:
 class _Keeper:
     def __init__(self, kept):
         self.kept, self.discarded = kept, []
+        self.lock = asyncio.Lock()
 
     def take(self, session_id):
         return self.kept
+
+    def session_lock(self, session_id):
+        return self.lock
+
+    def clear_pending_disconnect(self, session_id):
+        pass
 
     async def discard(self, kept, reason):
         self.discarded.append(kept)

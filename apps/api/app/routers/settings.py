@@ -82,8 +82,7 @@ async def providers(s: AsyncSession = Depends(db)) -> list[ProviderCatalogEntry]
 # ---- per-provider API keys (Fernet-encrypted at rest) ----
 @router.get("/provider-keys", response_model=list[ProviderKeyStatus])
 async def list_provider_keys(s: AsyncSession = Depends(db)) -> list[ProviderKeyStatus]:
-    return [ProviderKeyStatus(provider_id=x["provider_id"], has_key=x["has_key"], api_base=x["api_base"])
-            for x in await creds_repo.list_status(s)]
+    return [ProviderKeyStatus(**x) for x in await creds_repo.list_status(s)]
 
 
 @router.post("/provider-keys", response_model=ProviderKeyStatus)
@@ -91,7 +90,7 @@ async def set_provider_key(body: ProviderKeyInput, s: AsyncSession = Depends(db)
     before = await _embedding_state(s)
     row = await creds_repo.set_key(s, body.provider_id, body.api_key, body.api_base)
     await _index_if_changed(s, before)
-    return ProviderKeyStatus(provider_id=row.provider_id, has_key=bool(row.api_key_enc), api_base=row.api_base)
+    return ProviderKeyStatus(**creds_repo.status_of(row))
 
 
 @router.delete("/provider-keys/{provider_id}", status_code=204)

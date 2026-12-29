@@ -31,6 +31,7 @@ from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..repositories import skills as skills_repo
 from ..repositories import vpn_profiles as vpn_repo
+from ..repositories.provider_credentials import UnreadableCredentialError
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
 from . import context_window, media, pivot
@@ -63,7 +64,7 @@ from .run.decisions import _decision_outcome as _decision_outcome
 from .run.decisions import _decision_summary as _decision_summary
 from .run.decisions import _decision_text as _decision_text
 from .run.decisions import _is_block_text as _is_block_text
-from .run.engagement import EngagementMixin
+from .run.engagement import ENGAGEMENT_KEY, EngagementMixin
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
@@ -214,6 +215,7 @@ class LiveRunner(
         self._hinted_panels: set[str] = set()
         self._engagement_mode = FULL
         self._engagement_reason = ""
+        self._detected_engagement_mode: str | None = None
         self._blocked_actions = 0
         self._last_chat_text: str | None = None
         self._reported_caught_shells: set[str] = set()
@@ -437,7 +439,12 @@ class LiveRunner(
         return info.summary()
 
     async def _report_setup_failure(self, exc: Exception) -> str:
-        if isinstance(exc, InvalidToken):
+        if isinstance(exc, UnreadableCredentialError):
+            reason = (
+                f"the saved key for {exc.provider_id} could not be decrypted. "
+                "Check that REDCELL_SECRET_KEY has not changed, or enter the key again in Settings"
+            )
+        elif isinstance(exc, InvalidToken):
             reason = ("a stored key or password could not be decrypted. Check that REDCELL_SECRET_KEY has not "
                       "changed, or save the provider key, server and VPN credentials again")
         elif isinstance(exc, SQLAlchemyError):
@@ -501,7 +508,11 @@ class LiveRunner(
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)
             self._objective_stored = planner.get("objective") if isinstance(planner, dict) else None
-            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe, self.brief))
+            detected = detect_engagement_mode(self.instruction, self.roe, self.brief)
+            has_engagement = isinstance(planner, dict) and ENGAGEMENT_KEY in planner
+            stored_engagement = planner.get(ENGAGEMENT_KEY) if has_engagement else None
+            if not self._restore_engagement(detected, stored_engagement) and has_engagement:
+                await runs_repo.drop_planner_key(s, self.run_id, ENGAGEMENT_KEY)
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
@@ -531,7 +542,14 @@ class LiveRunner(
             for fb in base.fallbacks:
                 if (fb.provider, fb.model) == (provider, model):
                     continue
-                fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                try:
+                    fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                except InvalidToken:
+                    get_logger("engine.runner").warning(
+                        "skipping fallback %s/%s for run %s: stored key could not be decrypted",
+                        fb.provider, fb.model, self.run_id,
+                    )
+                    continue
                 if not has_usable_credentials(fb.provider, fb_key, fb_base):
                     continue
                 fallback_cfgs.append(LlmSettings(
@@ -878,6 +896,7 @@ class LiveRunner(
             return {**state, "messages": state["messages"] + [nudge]}
         messages = state["messages"]
         done = False
+        mode_raised = False
         thought = str(msg.get("content") or "").strip()
         attached = list(state.get("operator_playbooks") or [])
         carried: set[str] = set()
@@ -915,14 +934,19 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
+            if name == "request_mode_change" and result.get("approved"):
+                mode_raised = True
             if name == "finish" and not result.get("finish_deferred") and not result.get("error"):
                 done = True
                 self._end_reason = None
             if name == "objective_met" and result.get("ok"):
                 done = True
         remaining = [n for n in attached if n.lower() not in carried]
-        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
-                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
+        out: _State = {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
+                       "used_reports": [*state["used_reports"], *self._take_used_reports()]}
+        if mode_raised and not self._settings_changed:
+            out["settings"] = self._settings_text()
+        return out
 
     async def _dispatch(self, name: str, args: dict[str, Any],
                         operator_playbooks: list[str] | None = None) -> dict[str, Any]:

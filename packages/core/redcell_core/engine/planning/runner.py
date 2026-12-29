@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from cryptography.fernet import InvalidToken
+
 from ... import steer
 from ...bus import Bus, chat_channel
 from ...config import settings
@@ -19,6 +21,7 @@ from ...repositories import runs as runs_repo
 from ...repositories import servers as servers_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
+from ...repositories.provider_credentials import UnreadableCredentialError
 from ...schemas import ExecutionSettings, LlmSettings
 from .. import context_window, media
 from ..execution import build_backend
@@ -68,6 +71,39 @@ def _edit_line(before: dict[str, Any], after: dict[str, Any], keys: list[str]) -
         return str(v) if v not in (None, "") else "empty"
     changes = "; ".join(f"{k}: {show(after.get(k))} (was {show(before.get(k))})" for k in keys)
     return f"[Operator changed the settings] {changes}"
+
+
+def _unreadable_key_message(exc: InvalidToken) -> str:
+    if isinstance(exc, UnreadableCredentialError):
+        return (
+            f"The saved key for {exc.provider_id} can no longer be read. "
+            "Enter it again in Settings, or pick another model in Session settings, then press Try again."
+        )
+    return (
+        "The saved login of a server, proxy or VPN in this session can no longer be read. "
+        "Save it again on the Servers, Proxies or VPN page, or pick another one in Session settings, "
+        "then press Try again."
+    )
+
+
+async def _post_planning_error(bus: Bus, run_id: str, text: str) -> None:
+    async with session_scope() as s:
+        run = await runs_repo.get(s, run_id)
+        if run is None or run.kind != runs_repo.PLANNING or run.status != PLANNING_STATUS:
+            return
+        msg = await chat_repo.create(s, run_id, "assistant", text, card={"type": "retry"})
+        payload = {
+            "id": msg.id,
+            "runId": run_id,
+            "role": "assistant",
+            "text": text,
+            "options": None,
+            "attachments": None,
+            "priority": False,
+            "card": {"type": "retry"},
+            "ts": msg.ts,
+        }
+    await bus.publish_json(chat_channel(run_id), payload)
 
 
 class PlanningRunner(LiveRunner):
@@ -142,14 +178,22 @@ class PlanningRunner(LiveRunner):
         if not await self._sync_model():
             return
         self.backend = _NOT_STARTED
-        await self._load()
+        try:
+            await self._load()
+        except InvalidToken as exc:
+            _log.warning("planning turn could not read stored credentials for run %s", self.run_id)
+            await _post_planning_error(self.bus, self.run_id, _unreadable_key_message(exc))
+            return
         self.backend = None
         self._browser = None
         await self._set_agent("running")
         try:
             await self._turn()
         finally:
-            await self._set_agent("idle")
+            try:
+                await self._set_agent("idle")
+            except Exception:
+                _log.warning("could not mark the planner idle for run %s", self.run_id)
             await self._close_probe()
 
     async def compact_saved(self) -> bool:
@@ -515,8 +559,17 @@ async def run_planning_turn(bus: Bus, run_id: str) -> None:
             await steer.clear_planning_dirty(run_id)
             try:
                 await PlanningRunner(bus, run_id).turn()
-            except Exception:
+            except Exception as exc:
                 _log.exception("planning turn failed for run %s", run_id)
+                text = (
+                    _unreadable_key_message(exc)
+                    if isinstance(exc, InvalidToken)
+                    else "The planning turn failed before it finished. Press Try again to send your message again."
+                )
+                try:
+                    await _post_planning_error(bus, run_id, text)
+                except Exception:
+                    _log.warning("could not post planning turn failure to chat for run %s", run_id)
             if not await steer.planning_dirty(run_id):
                 break
     finally:
