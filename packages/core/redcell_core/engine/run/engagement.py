@@ -110,15 +110,20 @@ class EngagementMixin:
             return {"approved": False, "mode": current, "operator_reply": reply,
                     "note": "the operator did not approve; stay inside the current mode"}
         baseline = getattr(self, "_detected_engagement_mode", None) or current
-        self._detected_engagement_mode = baseline
-        self._engagement_mode = requested
-        self._engagement_reason = f"raised from {current} by the operator during the run"
-        engagement.set_run_mode(self.run_id, requested)
+        raised_reason = f"raised from {current} by the operator during the run"
         try:
-            await self._save_engagement(baseline, requested, self._engagement_reason)
+            await self._save_engagement(baseline, requested, raised_reason)
         except Exception:
             get_logger("engine.engagement").warning("could not store the engagement mode for run %s",
                                                     self.run_id, exc_info=True)
+            await self._event("orchestrator", "steer",
+                              f"engagement mode stays {current}: could not save the approval for {requested}")
+            return {"approved": False, "mode": current, "operator_reply": reply,
+                    "error": f"could not persist engagement mode {requested}; try again"}
+        self._detected_engagement_mode = baseline
+        self._engagement_mode = requested
+        self._engagement_reason = raised_reason
+        engagement.set_run_mode(self.run_id, requested)
         await self._event("orchestrator", "steer",
                           f"engagement mode raised from {current} to {requested} by the operator")
         out: dict[str, Any] = {"approved": True, "mode": requested, "operator_reply": reply}

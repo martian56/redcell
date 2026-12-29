@@ -876,3 +876,74 @@ async def test_invalid_stored_engagement_falls_back_to_detection_and_drops_key()
             assert run.planner["objective"]["mode"] == "full"
     finally:
         clear_run_mode(rid)
+
+
+async def test_failed_engagement_save_leaves_mode_unchanged_and_retryable(monkeypatch):
+    sid, rid = await _session_with_run("roe-save-retry")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        seen = _capture(monkeypatch, r1)
+        _record_decisions(monkeypatch, r1)
+        initial_settings = r1._settings_text()
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+
+        real_save = r1._save_engagement
+        attempts = 0
+
+        async def flaky_save(detected, mode, reason):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("db down")
+            await real_save(detected, mode, reason)
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_save_engagement", flaky_save)
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+
+        pending = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "call-mode-retry",
+                "name": "request_mode_change",
+                "arguments": json.dumps({"mode": FULL, "reason": "need active test"}),
+            }],
+        }
+
+        failed = await r1._act({"messages": [], "settings": initial_settings, "pending": pending})
+        failed_payload = json.loads(failed["messages"][-1]["content"])
+        assert attempts == 1
+        assert failed_payload["approved"] is False
+        assert failed_payload["mode"] == READ_ONLY
+        assert "error" in failed_payload
+        assert failed["settings"] == initial_settings
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+        assert any("could not save the approval for full" in text for _, typ, text in seen if typ == "steer")
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert "engagement" not in (run.planner or {})
+
+        retried = await r1._request_mode_change({"mode": FULL, "reason": "need active test"})
+        assert attempts == 2
+        assert retried["approved"] is True
+        assert r1._engagement_mode == FULL
+        assert run_mode(rid) == FULL
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert run.planner["engagement"]["mode"] == FULL
+
+        clear_run_mode(rid)
+        r2 = _loaded_runner(rid)
+        await r2._load()
+        assert r2._engagement_mode == FULL
+        assert run_mode(rid) == FULL
+    finally:
+        clear_run_mode(rid)
