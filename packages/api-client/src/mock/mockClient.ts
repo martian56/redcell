@@ -167,6 +167,18 @@ function validateFindingSeverity(raw: unknown): Severity {
   return value;
 }
 
+function roundHalfEvenOneDecimal(value: number): number {
+  const [intPart = '0', frac = '0'] = value.toFixed(20).split('.');
+  const tenth = Number(frac[0] ?? '0');
+  const base = Number(intPart) * 10 + tenth;
+  const rest = frac.slice(1);
+  if (!rest) return base / 10;
+  const half = `5${'0'.repeat(rest.length - 1)}`;
+  if (rest > half) return (base + 1) / 10;
+  if (rest < half) return base / 10;
+  return (base % 2 === 0 ? base : base + 1) / 10;
+}
+
 function validateFindingCvss(raw: unknown): number {
   if (typeof raw === 'boolean' || raw === null || raw === undefined || raw === '') {
     throw unprocessable('cvss must be a number between 0.0 and 10.0');
@@ -174,7 +186,7 @@ function validateFindingCvss(raw: unknown): number {
   const value = Number(raw);
   if (!Number.isFinite(value)) throw unprocessable('cvss must be a finite number between 0.0 and 10.0');
   if (value < 0.0 || value > 10.0) throw unprocessable('cvss must be between 0.0 and 10.0');
-  return Math.round(value * 10) / 10;
+  return roundHalfEvenOneDecimal(value);
 }
 
 function normalizeFindingVector(raw: unknown): string | null {
@@ -196,8 +208,12 @@ function normalizeFindingCwe(raw: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   const text = String(raw).trim();
   if (!text) return null;
-  const match = /^(?:cwe[-\s]*)?(\d+)$/i.exec(text);
-  return match ? `CWE-${Number(match[1])}` : text;
+  const deduped = text.replace(/^CWE-CWE-/i, 'CWE-');
+  const prefixed = /^CWE-(\d+)(?:$|\s*[:(,]|\s)/i.exec(deduped);
+  if (prefixed?.[1]) return `CWE-${prefixed[1]}`;
+  const bare = /^(\d+)$/.exec(deduped);
+  if (bare?.[1]) return `CWE-${bare[1]}`;
+  return text;
 }
 
 function normalizeFindingReferences(raw: unknown): string[] {

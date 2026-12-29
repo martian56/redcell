@@ -227,4 +227,45 @@ describe('mock client findings parity', () => {
     expect(findings.some((f) => f.status === 'fixed')).toBe(true);
     expect(findings.some((f) => f.status === 'accepted_risk')).toBe(true);
   });
+
+  it('rounds halfway CVSS values with half-to-even parity to the backend', async () => {
+    const client = createMockClient();
+    const created = await client.findings.create('ses-acme', {
+      title: 'Rounding check',
+      severity: 'high',
+      cvss: 8.25,
+    });
+    expect(created.cvss).toBe(8.2);
+
+    const cases: Array<[number, number]> = [
+      [0.05, 0.1],
+      [0.15, 0.1],
+      [1.15, 1.1],
+      [8.35, 8.3],
+      [9.45, 9.4],
+      [9.95, 9.9],
+    ];
+    for (const [input, expected] of cases) {
+      const updated = await client.findings.update(created.id, { cvss: input });
+      expect(updated.cvss).toBe(expected);
+    }
+  });
+
+  it('normalizes CWE strings with parity to the backend', async () => {
+    const client = createMockClient();
+    for (const raw of ['CWE-89', '89', 'CWE-89: SQL injection', 'CWE-CWE-89']) {
+      const f = await client.findings.create('ses-acme', {
+        title: `CWE test ${raw}`,
+        severity: 'high',
+        cwe: raw,
+      });
+      expect(f.cwe).toBe('CWE-89');
+    }
+    const custom = await client.findings.create('ses-acme', {
+      title: 'Custom CWE',
+      severity: 'low',
+      cwe: 'custom-label',
+    });
+    expect(custom.cwe).toBe('custom-label');
+  });
 });

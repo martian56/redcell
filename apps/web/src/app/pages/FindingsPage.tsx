@@ -285,7 +285,11 @@ export function FindingsPage() {
         sessionId={sessionId || null}
         finding={dialog?.mode === 'edit' ? dialog.finding : null}
         onSaved={(saved) => {
-          if (dialog?.mode === 'create') setSelId(saved.id);
+          if (dialog?.mode === 'create') {
+            if (sev !== 'all' && sev !== saved.severity) setSev('all', 'replace');
+            if (status !== 'all' && status !== saved.status) setStatus('all', 'replace');
+            setSelId(saved.id);
+          }
         }}
       />
     </div>

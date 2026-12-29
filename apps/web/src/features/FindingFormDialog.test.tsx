@@ -131,4 +131,46 @@ describe('FindingFormDialog', () => {
     rejectFn(Object.assign(new Error('422 Unprocessable Entity'), { status: 422, detail: 'Bad CVSS value' }));
     expect(await screen.findByText('Bad CVSS value')).toBeInTheDocument();
   });
+
+  it('omits untouched description and remediation even when they have surrounding whitespace', async () => {
+    const onClose = vi.fn();
+    const spaced: Finding = {
+      ...sample,
+      description: '  Keep spacing\n',
+      remediation: 'Keep trailing newline\n',
+    };
+    h.api.findings.update.mockResolvedValueOnce({ ...spaced, title: 'Renamed' });
+    show({ open: true, onClose, sessionId: 'ses-1', finding: spaced });
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() =>
+      expect(h.api.findings.update).toHaveBeenCalledWith('RC-1', {
+        title: 'Renamed',
+      }),
+    );
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it('invalidates session caches after updating a finding', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const spy = vi.spyOn(qc, 'invalidateQueries');
+    h.api.findings.update.mockResolvedValueOnce({ ...sample, severity: 'critical' });
+    render(
+      <QueryClientProvider client={qc}>
+        <FindingFormDialog open onClose={vi.fn()} sessionId="ses-1" finding={sample} />
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Escalated SQLi' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['findings', 'ses-1'] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['finding-history', 'RC-1'] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['sessions'] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ['session', 'ses-1'] });
+    });
+  });
 });

@@ -82,24 +82,59 @@ _FALLBACK_METHOD = {
 def _fallback(session, findings) -> dict:
     """Deterministic prose when no LLM key is configured."""
     n = len(findings)
-    crit = sum(1 for f in findings if f.severity == "critical")
-    high = sum(1 for f in findings if f.severity == "high")
-    return {
-        "executive_summary": humanize(
+    fixed = [f for f in findings if f.status == "fixed"]
+    unresolved = [f for f in findings if f.status not in ("fixed", "dismissed")]
+    crit = sum(1 for f in unresolved if f.severity == "critical")
+    high = sum(1 for f in unresolved if f.severity == "high")
+    if n > 0 and not unresolved and fixed:
+        executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
-            f"The engagement identified {n} findings, including {crit} critical and {high} high severity "
-            f"issues. Remediation of the high and critical items should be prioritized."),
+            f"All {len(fixed)} recorded findings are marked as fixed, with no unresolved issues remaining."
+        )
+        recommendations = [
+            humanize("No outstanding remediation is required for the findings marked as fixed."),
+            humanize("Keep regression checks in place to prevent these issues from returning."),
+        ]
+    else:
+        status_note = f" ({len(fixed)} fixed, {len(unresolved)} unresolved)" if fixed else ""
+        priority_note = (
+            "Remediation of the unresolved high and critical items should be prioritized."
+            if (crit or high)
+            else "Review the unresolved findings below."
+        )
+        executive_summary = (
+            f"This report covers the security assessment of {session.name} for {session.client}. "
+            f"The engagement identified {n} findings{status_note}, including {crit} unresolved critical "
+            f"and {high} unresolved high severity issues. {priority_note}"
+        )
+        recommendations = [
+            humanize(
+                "Prioritize remediation of unresolved critical and high severity findings."
+                if (crit or high)
+                else "Address unresolved findings according to business risk."
+            ),
+            humanize("Re-test unresolved findings after fixes to confirm closure."),
+        ]
+    return {
+        "executive_summary": humanize(executive_summary),
         "overview": humanize(
             "The team enumerated the in-scope targets, mapped the attack surface, and validated "
             "exploitable conditions. Findings below are recorded with evidence and remediation guidance."),
         "methodology": humanize(_FALLBACK_METHOD.get(session.kind or "network", _FALLBACK_METHOD["network"])),
         "posture": humanize(
-            "Overall posture reflects the severity distribution of the findings recorded in this report."),
-        "recommendations": [humanize("Prioritize remediation of critical and high severity findings."),
-                            humanize("Re-test after fixes to confirm closure.")],
-        "findings": {f.id: {"impact": humanize(f"See finding: {f.title}."),
-                            "remediation": humanize(f.remediation or "Apply standard remediation for this issue class.")}
-                     for f in findings},
+            "Overall posture reflects the severity and resolution status of the findings recorded in this report."),
+        "recommendations": recommendations,
+        "findings": {
+            f.id: {
+                "impact": humanize(f"See finding: {f.title}."),
+                "remediation": humanize(
+                    "No further remediation required; finding is marked as fixed."
+                    if f.status == "fixed"
+                    else (f.remediation or "Apply standard remediation for this issue class.")
+                ),
+            }
+            for f in findings
+        },
     }
 
 

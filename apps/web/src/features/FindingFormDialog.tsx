@@ -111,8 +111,8 @@ function buildUpdatePayload(finding: Finding, values: FormValues, cvssValue?: nu
   const location = values.location.trim();
   const cvssVector = values.cvssVector.trim() || null;
   const cwe = values.cwe.trim() || null;
-  const description = values.description.trim() || null;
-  const remediation = values.remediation.trim() || null;
+  const initialDescription = finding.description ?? '';
+  const initialRemediation = finding.remediation ?? '';
 
   if (title !== finding.title) input.title = title;
   if (values.severity !== finding.severity) input.severity = values.severity;
@@ -120,8 +120,8 @@ function buildUpdatePayload(finding: Finding, values: FormValues, cvssValue?: nu
   if (cvssVector !== (finding.cvssVector ?? null)) input.cvssVector = cvssVector;
   if (cwe !== (finding.cwe ?? null)) input.cwe = cwe;
   if (location !== finding.location) input.location = location;
-  if (description !== (finding.description ?? null)) input.description = description;
-  if (remediation !== (finding.remediation ?? null)) input.remediation = remediation;
+  if (values.description !== initialDescription) input.description = values.description.trim() || null;
+  if (values.remediation !== initialRemediation) input.remediation = values.remediation.trim() || null;
   return input;
 }
 

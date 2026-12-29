@@ -19,6 +19,7 @@ from .models import (
     ChatMessage,
     File,
     Finding,
+    FindingHistory,
     Host,
     Listener,
     Loot,
@@ -214,7 +215,7 @@ async def demo() -> None:
             s.add(px)
 
 
-_ALL_MODELS = [ProxyEntry, AgentEdge, Agent, Finding, Host, Loot, ChatMessage, Shell, Listener,
+_ALL_MODELS = [ProxyEntry, AgentEdge, Agent, FindingHistory, Finding, Host, Loot, ChatMessage, Shell, Listener,
                Report, File, Run, Session, Server, Proxy, Provider, ProviderCredential,
                AppSettings, User]
 

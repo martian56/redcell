@@ -296,3 +296,36 @@ def test_narrative_brief_includes_description_and_handles_missing():
     sess.kind = "network"
     fallback = narrative_mod._fallback(sess, [f_with, f_without])
     assert "f-1" in fallback["findings"] and "f-2" in fallback["findings"]
+
+
+@pytest.mark.asyncio
+async def test_narrative_fallback_distinguishes_fixed_and_unresolved_findings():
+    sess = _session()
+    sess.kind = "network"
+    fixed_crit = _finding(
+        id="f-fixed", title="Fixed SQLi", severity="critical", status="fixed",
+        remediation="Parameterize queries.", evidence_request=None, evidence_response=None,
+    )
+    open_med = _finding(
+        id="f-open", title="Open CSRF", severity="medium", status="verified",
+        remediation="Add CSRF token.", evidence_request=None, evidence_response=None,
+    )
+
+    only_fixed = narrative_mod._fallback(sess, [fixed_crit])
+    assert "marked as fixed" in only_fixed["executive_summary"]
+    assert "No outstanding remediation" in only_fixed["recommendations"][0]
+    assert "marked as fixed" in only_fixed["findings"]["f-fixed"]["remediation"]
+
+    mixed = narrative_mod._fallback(sess, [fixed_crit, open_med])
+    assert "1 fixed, 1 unresolved" in mixed["executive_summary"]
+    assert "0 unresolved critical" in mixed["executive_summary"]
+    assert "marked as fixed" in mixed["findings"]["f-fixed"]["remediation"]
+    assert mixed["findings"]["f-open"]["remediation"] == "Add CSRF token."
+
+    class FailingLlm:
+        async def complete(self, _messages):
+            raise RuntimeError("provider unavailable")
+
+    from_failure = await narrative_mod.write_narrative(FailingLlm(), sess, [fixed_crit], [], [])
+    assert "marked as fixed" in from_failure["executive_summary"]
+    assert "marked as fixed" in from_failure["findings"]["f-fixed"]["remediation"]

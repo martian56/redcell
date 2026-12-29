@@ -49,12 +49,19 @@ def test_cvss_and_severity_validators():
     assert cvss_utils.validate_cvss(10.0) == 10.0
     assert cvss_utils.validate_cvss(7.54) == 7.5
     assert cvss_utils.validate_severity("HIGH") == "high"
-    for bad in (-0.1, 10.1, float("nan"), float("inf"), float("-inf"), True, False, None, "abc"):
+    for bad in (-0.1, 10.1, 10**400, float("nan"), float("inf"), float("-inf"), True, False, None, "abc"):
         with pytest.raises(ValueError):
             cvss_utils.validate_cvss(bad)
     for bad_sev in ("urgent", "blocker", "", None, 123):
         with pytest.raises(ValueError):
             cvss_utils.validate_severity(bad_sev)
+
+    base = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    valid_opt = f"{base}/E:P/RL:O/RC:C/CR:H/MAC:L/MI:H"
+    assert cvss_utils.normalize_vector(valid_opt.lower()) == valid_opt
+    for bad_vec in (f"{base}/FOO:BAR", f"{base}/E:Z", f"{base}/RL:BAD", f"{base}/MAC:P"):
+        with pytest.raises(ValueError):
+            cvss_utils.normalize_vector(bad_vec)
 
 
 def test_schemas_camel_case_and_partial_update_validation():
@@ -330,6 +337,31 @@ async def test_merge_records_audit_history_when_actor_provided():
         assert hist[0].action == "status_changed"
         assert hist[0].actor == "alice"
         assert hist[0].changes == {"status": {"from": "candidate", "to": "dismissed"}}
+
+
+@pytest.mark.asyncio
+async def test_merge_locks_duplicates_and_records_current_status(monkeypatch):
+    async with session_scope() as s:
+        sess = await _session(s)
+        primary = await findings_repo.create(
+            s, {"session_id": sess.id, "title": "XSS", "severity": "medium", "location": "/x"}
+        )
+        dup = await findings_repo.create(
+            s, {"session_id": sess.id, "title": "XSS dup", "severity": "medium", "location": "/x", "status": "fixed"}
+        )
+        locked: list[str] = []
+        real_lock = findings_repo.lock
+
+        async def spy_lock(session, fid):
+            locked.append(fid)
+            return await real_lock(session, fid)
+
+        monkeypatch.setattr(findings_repo, "lock", spy_lock)
+        await findings_repo.merge(s, primary.id, [dup.id, dup.id], actor="alice")
+        assert locked == [dup.id]
+        hist = await history_repo.list_for_finding(s, dup.id)
+        assert len(hist) == 1
+        assert hist[0].changes == {"status": {"from": "fixed", "to": "dismissed"}}
 
 
 @pytest.mark.asyncio

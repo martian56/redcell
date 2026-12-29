@@ -329,6 +329,8 @@ export function useUpdateFinding() {
     onSuccess: (updated) => {
       void qc.invalidateQueries({ queryKey: ['findings', updated.sessionId] });
       void qc.invalidateQueries({ queryKey: ['finding-history', updated.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['session', updated.sessionId] });
     },
   });
 }

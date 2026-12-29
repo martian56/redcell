@@ -16,6 +16,22 @@ _PR_CHANGED = {"N": 0.85, "L": 0.68, "H": 0.5}
 _UI = {"N": 0.85, "R": 0.62}
 _CIA = {"H": 0.56, "L": 0.22, "N": 0.0}
 _BASE = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
+_OPTIONAL_METRICS: dict[str, tuple[str, ...]] = {
+    "E": ("X", "U", "P", "F", "H"),
+    "RL": ("X", "O", "T", "W", "U"),
+    "RC": ("X", "U", "R", "C"),
+    "CR": ("X", "L", "M", "H"),
+    "IR": ("X", "L", "M", "H"),
+    "AR": ("X", "L", "M", "H"),
+    "MAV": ("X", "N", "A", "L", "P"),
+    "MAC": ("X", "L", "H"),
+    "MPR": ("X", "N", "L", "H"),
+    "MUI": ("X", "N", "R"),
+    "MS": ("X", "U", "C"),
+    "MC": ("X", "N", "L", "H"),
+    "MI": ("X", "N", "L", "H"),
+    "MA": ("X", "N", "L", "H"),
+}
 _VERSIONS = ("CVSS:3.0", "CVSS:3.1")
 
 
@@ -107,7 +123,7 @@ def validate_cvss(raw: Any) -> float:
         raise ValueError("cvss must be a number between 0.0 and 10.0")
     try:
         value = float(raw)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("cvss must be a number between 0.0 and 10.0") from exc
     if not math.isfinite(value):
         raise ValueError("cvss must be a finite number between 0.0 and 10.0")
@@ -124,8 +140,17 @@ def normalize_vector(raw: Any) -> str | None:
     text = raw.strip().upper()
     if not text:
         return None
-    if parse_vector(text) is None:
+    metrics = parse_vector(text)
+    if metrics is None:
         raise ValueError(f"invalid cvss_vector: {raw}")
+    for key, val in metrics.items():
+        if key in _BASE:
+            continue
+        allowed = _OPTIONAL_METRICS.get(key)
+        if allowed is None:
+            raise ValueError(f"invalid cvss_vector: unknown metric {key}")
+        if val not in allowed:
+            raise ValueError(f"invalid cvss_vector: invalid value {val} for {key}")
     return text
 
 

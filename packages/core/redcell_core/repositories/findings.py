@@ -469,10 +469,10 @@ async def merge(
     if primary is None:
         return None
     changed: list[tuple[Finding, str]] = []
-    for dup_id in duplicate_ids:
+    for dup_id in sorted(dict.fromkeys(duplicate_ids)):
         if dup_id == primary_id:
             continue
-        dup = await s.get(Finding, dup_id)
+        dup = await lock(s, dup_id)
         if dup is not None and dup.session_id == primary.session_id and dup.status != "dismissed":
             changed.append((dup, dup.status))
             dup.status = "dismissed"

@@ -15,6 +15,8 @@ import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives'
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 function formatBytes(n: number): string {
@@ -214,7 +216,14 @@ export function FindingsPanel() {
 
   const move = (e: React.MouseEvent, id: string, status: FindingStatus) => {
     e.stopPropagation();
-    setStatus.mutate({ id, status });
+    setStatus.mutate(
+      { id, status },
+      {
+        onError: (err) => {
+          toast(errorDetail(err) ?? 'Could not update the finding', 'error');
+        },
+      },
+    );
   };
 
   const askMerge = (kept: Finding, duplicates: Finding[]) =>
@@ -486,7 +495,14 @@ export function FindingsPanel() {
         sessionId={engId}
         finding={dialog?.mode === 'edit' ? dialog.finding : null}
         onSaved={(saved) => {
-          if (dialog?.mode === 'create') select({ type: 'finding', id: saved.id });
+          if (dialog?.mode === 'create') {
+            if (sev && sev !== saved.severity) setSev('');
+            if (statusFilter && statusFilter !== saved.status) setStatusFilter('');
+            if (q && !`${saved.title} ${saved.location} ${saved.id}`.toLowerCase().includes(q.toLowerCase())) {
+              setQ('');
+            }
+            select({ type: 'finding', id: saved.id });
+          }
         }}
       />
     </div>
