@@ -99,12 +99,12 @@ function FindingFilesSection({ sessionId, findingId }: { sessionId: string; find
         <a
           key={f.id}
           href={api.files.downloadUrl(f.id)}
-          className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-elev"
+          className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-elev phone:min-h-[var(--rc-tap-min)]"
           data-tip={f.filename}
         >
           <span className="min-w-0 flex-1 truncate font-mono text-text">{f.filename}</span>
-          <span className="font-mono text-[10px] uppercase text-faint">{f.source}</span>
-          <span className="font-mono text-[10px] text-faint">{formatBytes(f.size)}</span>
+          <span className="flex-none font-mono text-[10px] uppercase text-faint">{f.source}</span>
+          <span className="flex-none font-mono text-[10px] text-faint">{formatBytes(f.size)}</span>
         </a>
       ))}
     </div>
@@ -128,40 +128,40 @@ function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingI
           <button
             type="button"
             onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-elev"
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-elev phone:min-h-[var(--rc-tap-min)]"
           >
-            <span className="font-mono text-muted">{e.method}</span>
+            <span className="flex-none font-mono text-muted">{e.method}</span>
             <span className="min-w-0 flex-1 truncate font-mono text-faint">{e.url}</span>
-            <span className="font-mono text-faint">{e.status || ''}</span>
+            <span className="flex-none font-mono text-faint">{e.status || ''}</span>
           </button>
           {expandedId === e.id && (
-            <div className="ml-2 mt-1 grid grid-cols-2 gap-3 rounded border border-border bg-bg p-2">
+            <div className="ml-2 mt-1 grid grid-cols-2 gap-3 rounded border border-border bg-bg p-2 phone:ml-0 phone:grid-cols-1">
               {e.requestHeaders && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Req Headers</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.requestHeaders}</pre>
                 </div>
               )}
               {e.requestBody && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Req Body</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.requestBody}</pre>
                 </div>
               )}
               {e.responseHeaders && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Resp Headers</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.responseHeaders}</pre>
                 </div>
               )}
               {e.responseBody && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Resp Body</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.responseBody}</pre>
                 </div>
               )}
               {!e.requestHeaders && !e.requestBody && !e.responseHeaders && !e.responseBody && (
-                <div className="col-span-2 text-xs text-faint">No detailed traffic data.</div>
+                <div className="col-span-2 text-xs text-faint phone:col-span-1">No detailed traffic data.</div>
               )}
             </div>
           )}
@@ -275,7 +275,7 @@ export function FindingsPanel() {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-      <table className="w-full border-collapse text-xs">
+      <table className="w-full border-collapse text-xs tbl-cards panel-cards">
         <thead>
           <tr>
             <th className={th}>ID</th>
@@ -302,30 +302,32 @@ export function FindingsPanel() {
                     dismissed && 'opacity-50',
                   )}
                 >
-                <td className="px-3 py-2 font-mono text-[11px] text-faint">{f.id}</td>
-                <td className="px-3 py-2"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
-                <td className={cn('px-3 py-2 text-text', dismissed && 'line-through')}>{f.title}</td>
-                <td className="px-3 py-2 font-mono text-faint">{f.location}</td>
-                <td className="px-3 py-2 whitespace-nowrap">
-                  {f.status === 'verified' ? (
-                    <span className="font-mono text-[11px] font-bold text-live">verified</span>
-                  ) : dismissed ? (
-                    <span className="font-mono text-[11px] text-faint">dismissed</span>
-                  ) : (
-                    <span className="font-mono text-[11px] text-faint">{f.status}</span>
-                  )}
-                  {isDup.has(f.id) && (
-                    <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint">
-                      dup
-                    </span>
-                  )}
-                  {f.evidenceRequest && (
-                    <span className="ml-2 rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink">
-                      evidence
-                    </span>
-                  )}
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="ID">{f.id}</td>
+                <td className="px-3 py-2" data-label="Severity"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
+                <td className={cn('px-3 py-2 text-text panel-card-stack', dismissed && 'line-through')} data-label="Title">{f.title}</td>
+                <td className="px-3 py-2 font-mono text-faint panel-card-stack" data-label="Location">{f.location}</td>
+                <td className="px-3 py-2 whitespace-nowrap" data-label="Status">
+                  <span className="inline-flex items-center gap-2 phone:flex-wrap phone:justify-end">
+                    {f.status === 'verified' ? (
+                      <span className="font-mono text-[11px] font-bold text-live">verified</span>
+                    ) : dismissed ? (
+                      <span className="font-mono text-[11px] text-faint">dismissed</span>
+                    ) : (
+                      <span className="font-mono text-[11px] text-faint">{f.status}</span>
+                    )}
+                    {isDup.has(f.id) && (
+                      <span className="rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint">
+                        dup
+                      </span>
+                    )}
+                    {f.evidenceRequest && (
+                      <span className="rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink">
+                        evidence
+                      </span>
+                    )}
+                  </span>
                 </td>
-                <td className="px-3 py-2 whitespace-nowrap">
+                <td className="px-3 py-2 whitespace-nowrap" data-label="Retest">
                   {f.retestStatus === 'reproducible' && (
                     <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-400">
                       Reproducible
@@ -342,7 +344,7 @@ export function FindingsPanel() {
                     </span>
                   )}
                 </td>
-                <td className="px-3 py-2 text-right whitespace-nowrap">
+                <td className="px-3 py-2 text-right whitespace-nowrap panel-card-actions">
                   <div className="flex justify-end gap-1">
                     {!dismissed && engId && (
                       <Button
@@ -392,9 +394,9 @@ export function FindingsPanel() {
                 </td>
               </tr>
               {active && engId && (
-                <tr>
+                <tr className="panel-card-detail">
                   <td colSpan={7} className="border-b border-border bg-panel2 p-0">
-                    <div className="max-w-full overflow-hidden px-4 py-3">
+                    <div className="max-w-full overflow-hidden px-4 py-3 phone:px-3">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint">
                           {f.id}
@@ -405,7 +407,7 @@ export function FindingsPanel() {
                             e.stopPropagation();
                             select(null);
                           }}
-                          className="rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint hover:bg-elev hover:text-text"
+                          className="rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint hover:bg-elev hover:text-text phone:min-h-[var(--rc-tap-min)]"
                         >
                           Collapse <Icon name="close" size={11} className="ml-1 inline" />
                         </button>

@@ -95,7 +95,7 @@ export function Dropdown<T extends string>({
         <div
           role="listbox"
           style={block ? { left: 0, right: 0 } : { width, [align]: 0 }}
-          className="absolute top-[calc(100%+4px)] z-50 max-h-72 overflow-auto rounded-[var(--radius)] border border-border2 bg-panel2 p-1 shadow-[var(--shadow)]"
+          className="absolute top-[calc(100%+4px)] z-50 max-h-72 overflow-auto rounded-[var(--radius)] border border-border2 bg-panel2 p-1 shadow-[var(--shadow)] phone:max-w-[calc(100vw-32px)]"
         >
           {options.map((o) => (
             <button type="button"
