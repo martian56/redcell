@@ -152,5 +152,13 @@ describe('MobileDrawer', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeNull();
     expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    const backdrop = screen.getByRole('dialog', { name: 'Menu' }).parentElement as HTMLElement;
+    const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    fireEvent(backdrop, mousedown);
+    expect(mousedown.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 });

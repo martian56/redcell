@@ -105,7 +105,15 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="overlay on" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="overlay on"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <div
         ref={panelRef}
         className="modal palette"

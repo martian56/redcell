@@ -83,5 +83,13 @@ describe('CommandPalette', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
     expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    const backdrop = screen.getByRole('dialog', { name: 'Command palette' }).parentElement as HTMLElement;
+    const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    fireEvent(backdrop, mousedown);
+    expect(mousedown.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 });

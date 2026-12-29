@@ -53,7 +53,15 @@ function MobileDrawerPanel({
   }, [onClose]);
 
   return (
-    <div className="mdrawer-backdrop" onMouseDown={onClose}>
+    <div
+      className="mdrawer-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <aside
         ref={panelRef}
         className="mdrawer"
