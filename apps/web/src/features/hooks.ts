@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, NotificationFeed, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
@@ -1141,18 +1141,23 @@ export function useInterceptionEvents(sessionId: string | null, status?: string)
   });
 }
 
-export function useDecideInterceptionEvent() {
+export function useDecideInterceptionEvent(sessionId: string, eventId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ sessionId, eventId, input }: {
-      sessionId: string;
-      eventId: string;
-      input: Parameters<typeof api.interceptions.decideEvent>[2];
-    }) => api.interceptions.decideEvent(sessionId, eventId, input),
-    onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-events', sessionId] }),
+  const mutationKey = ['decide-interception', sessionId, eventId];
+  const decide = useMutation({
+    mutationKey,
+    mutationFn: (input: Parameters<typeof api.interceptions.decideEvent>[2]) =>
+      api.interceptions.decideEvent(sessionId, eventId, input),
+    onSuccess: async () => {
+      const pending = ['interception-events', sessionId, 'pending'];
+      await qc.cancelQueries({ queryKey: pending });
+      qc.setQueryData<InterceptionEvent[]>(pending, (events) => events?.filter((e) => e.id !== eventId));
+      void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
+    },
     onError: (err) => toast(errorDetail(err) ?? 'The decision could not be sent.', 'error'),
   });
+  return { decide, isDeciding: useIsMutating({ mutationKey }) > 0 };
 }
 
 export function useEngagementMemories(sessionId?: string) {

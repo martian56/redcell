@@ -130,13 +130,28 @@ describe('InterceptionPanel pending calls', () => {
     expect(screen.getByText('env').nextSibling?.textContent).toBe('{\n  "MODE": "fast"\n}');
   });
 
+  it('tells text apart from the number or value it looks like', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([
+      pending('ev-1', { text: 'false', flag: false, port: '80', blank: '', body: '{"a": 1}', plain: 'whoami' }),
+    ]);
+    renderPending();
+
+    const shown = async (name: string) => (await screen.findByText(name)).nextSibling?.textContent;
+    expect(await shown('text')).toBe('"false"');
+    expect(await shown('flag')).toBe('false');
+    expect(await shown('port')).toBe('"80"');
+    expect(await shown('blank')).toBe('""');
+    expect(await shown('body')).toBe('{"a": 1}');
+    expect(await shown('plain')).toBe('whoami');
+  });
+
   it('says so when a call has no arguments', async () => {
     h.api.interceptions.listEvents.mockResolvedValue([pending('ev-1', {})]);
     renderPending();
     expect(await screen.findByText('none')).toBeInTheDocument();
   });
 
-  it('locks only the decided call until the list is reloaded', async () => {
+  it('locks only the decided call, and removes it even if the list cannot be reloaded', async () => {
     const first = pending('ev-1', { command: 'id' });
     const second = pending('ev-2', { command: 'whoami' });
     h.api.interceptions.listEvents.mockResolvedValue([first, second]);
@@ -157,13 +172,28 @@ describe('InterceptionPanel pending calls', () => {
       'ses-1', 'ev-1', { status: 'approved', decidedBy: 'human' },
     );
 
-    let reload: (events: unknown[]) => void = () => undefined;
-    h.api.interceptions.listEvents.mockReturnValue(new Promise((resolve) => { reload = resolve; }));
+    h.api.interceptions.listEvents.mockRejectedValue(new Error('500'));
     await act(async () => decided({ ...first, status: 'approved' }));
-    expect(approve).toBeDisabled();
-    await act(async () => reload([second]));
     await waitFor(() => expect(screen.queryByText('id')).toBeNull());
     expect(screen.getByText('whoami')).toBeInTheDocument();
+  });
+
+  it('keeps a call locked when the tab is left and opened again', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([pending('ev-1', { command: 'id' })]);
+    let decided: (event: unknown) => void = () => undefined;
+    h.api.interceptions.decideEvent.mockReturnValue(new Promise((resolve) => { decided = resolve; }));
+    const user = renderPending();
+
+    await user.click(await screen.findByRole('button', { name: 'Approve' }));
+    await user.click(screen.getByRole('button', { name: 'Rules' }));
+    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Rules' }));
+    h.api.interceptions.listEvents.mockResolvedValue([]);
+    await act(async () => decided({ id: 'ev-1' }));
+    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
   });
 
   it('shows the reason and allows another try when a decision fails', async () => {

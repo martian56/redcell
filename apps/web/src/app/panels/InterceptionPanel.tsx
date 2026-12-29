@@ -31,6 +31,18 @@ const ACTION_TONE: Record<string, string> = {
   deny: 'var(--color-crit)',
 };
 
+function argumentText(value: unknown): string {
+  if (typeof value !== 'string') return JSON.stringify(value, null, 2);
+  if (value.trim() === '') return JSON.stringify(value);
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const isPlainText = typeof parsed === 'object' && parsed !== null && JSON.stringify(parsed, null, 2) !== value;
+    return isPlainText ? value : JSON.stringify(value);
+  } catch {
+    return value;
+  }
+}
+
 function CallArguments({ args }: { args: Record<string, unknown> }) {
   const entries = Object.entries(args);
   if (entries.length === 0) return <span className="text-faint">none</span>;
@@ -40,7 +52,7 @@ function CallArguments({ args }: { args: Record<string, unknown> }) {
         <div key={name}>
           <dt className="text-[10px] text-faint">{name}</dt>
           <dd className="whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
-            {typeof value === 'string' ? value : JSON.stringify(value, null, 2)}
+            {argumentText(value)}
           </dd>
         </div>
       ))}
@@ -49,9 +61,8 @@ function CallArguments({ args }: { args: Record<string, unknown> }) {
 }
 
 function PendingRow({ sessionId, event }: { sessionId: string; event: InterceptionEvent }) {
-  const decide = useDecideInterceptionEvent();
-  const send = (status: 'approved' | 'denied') =>
-    decide.mutate({ sessionId, eventId: event.id, input: { status, decidedBy: 'human' } });
+  const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
+  const send = (status: 'approved' | 'denied') => decide.mutate({ status, decidedBy: 'human' });
 
   return (
     <tr className="border-b border-border align-top hover:bg-panel2">
@@ -68,8 +79,8 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
           <Button
             variant="primary"
             className="h-6 px-2 text-[10px]"
-            disabled={decide.isPending}
-            aria-busy={decide.isPending}
+            disabled={isDeciding}
+            aria-busy={isDeciding}
             onClick={() => send('approved')}
           >
             Approve
@@ -77,8 +88,8 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
           <Button
             variant="danger"
             className="h-6 px-2 text-[10px]"
-            disabled={decide.isPending}
-            aria-busy={decide.isPending}
+            disabled={isDeciding}
+            aria-busy={isDeciding}
             onClick={() => send('denied')}
           >
             Deny
