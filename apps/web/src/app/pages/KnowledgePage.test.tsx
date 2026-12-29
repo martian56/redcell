@@ -323,5 +323,12 @@ describe('KnowledgePage paging', () => {
         '/sessions/ses-initech?run=run-initech-1',
       );
     });
+
+    it('drops its inner fixed scroll limit on phones', async () => {
+      const { dialog } = await openSummary();
+      const region = within(dialog).getByRole('region', { name: 'Full summary' });
+      expect(region).toHaveClass('max-h-[60vh]', 'overflow-y-auto', 'phone:max-h-none', 'phone:overflow-visible');
+      expect(region.style.maxHeight).toBe('');
+    });
   });
 });
