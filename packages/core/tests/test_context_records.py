@@ -218,6 +218,27 @@ async def test_a_restart_without_a_saved_conversation_starts_from_the_last_compa
     first = json.dumps(r.llm.seen[0])
     assert "brute forcing /admin" in first and cw.FACTS_HEADER in first and "Carry on from where" in first
 
+class _Saver(MemorySaver):
+    def __init__(self):
+        super().__init__()
+        self.pruned = []
+
+    async def aprune(self, thread_ids, *, strategy="keep_latest"):
+        self.pruned.append(list(thread_ids))
+
+
+async def test_each_plan_step_prunes_the_saved_checkpoints(monkeypatch):
+    saver = _Saver()
+
+    async def checkpointer():
+        return saver
+
+    monkeypatch.setattr(checkpoint, "get_checkpointer", checkpointer)
+    _, rid = await _run()
+    r = await _live(rid, _Llm(_call("finish", summary="done")))
+    await r._orchestrate()
+    assert saver.pruned and all(ids == [rid] for ids in saver.pruned)
+
 
 async def test_an_idle_run_is_compacted_in_its_saved_conversation(monkeypatch):
     _, rid = await _run(status="completed")

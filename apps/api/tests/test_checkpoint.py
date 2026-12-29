@@ -1,6 +1,10 @@
 import asyncio
+import uuid
+from typing import TypedDict
 
+import pytest
 import redcell_core.engine.checkpoint as cp
+from langgraph.graph import END, StateGraph
 from redcell_core.config import settings
 
 
@@ -48,3 +52,68 @@ def test_postgres_checkpointer_initializes():
             cp._saver = None
 
     asyncio.run(run())
+
+
+@pytest.fixture
+async def saver():
+    prev = settings.checkpoint_enabled
+    settings.checkpoint_enabled = True
+    cp._saver = None
+    saver = await cp.get_checkpointer()
+    yield saver
+    settings.checkpoint_enabled = prev
+    await saver.conn.close()
+    cp._saver = None
+
+
+class _State(TypedDict):
+    messages: list
+    steps: int
+
+
+async def _step(state: _State) -> _State:
+    return {"messages": state["messages"] + ["x" * 500], "steps": state["steps"] + 1}
+
+
+async def _run_thread(saver, thread: str, steps: int):
+    graph = StateGraph(_State)
+    graph.add_node("step", _step)
+    graph.set_entry_point("step")
+    graph.add_conditional_edges("step", lambda s: END if s["steps"] >= steps else "step", {END: END, "step": "step"})
+    app = graph.compile(checkpointer=saver)
+    config = {"configurable": {"thread_id": thread}}
+    await app.ainvoke({"messages": [], "steps": 0}, config=config, durability="sync")
+    return app, config
+
+
+async def _rows(saver, thread: str) -> dict[str, int]:
+    out = {}
+    async with saver.conn.connection() as conn:
+        for table in ("checkpoints", "checkpoint_blobs", "checkpoint_writes"):
+            cur = await conn.execute(f"select count(*) as n from {table} where thread_id = %s", (thread,))
+            out[table] = (await cur.fetchone())["n"]
+    return out
+
+
+async def test_prune_keeps_only_the_newest_checkpoint_of_a_run(saver):
+    thread = f"run-{uuid.uuid4().hex}"
+    app, config = await _run_thread(saver, thread, 6)
+    before = await _rows(saver, thread)
+    assert before["checkpoints"] >= 6
+
+    await cp.prune(thread)
+
+    after = await _rows(saver, thread)
+    assert after["checkpoints"] == 1 and after["checkpoint_blobs"] < before["checkpoint_blobs"]
+    assert len((await app.aget_state(config)).values["messages"]) == 6
+
+
+async def test_forget_deletes_every_checkpoint_of_a_run_and_only_that_run(saver):
+    gone, kept = f"run-{uuid.uuid4().hex}", f"run-{uuid.uuid4().hex}"
+    await _run_thread(saver, gone, 3)
+    await _run_thread(saver, kept, 3)
+
+    await cp.forget([gone])
+
+    assert set((await _rows(saver, gone)).values()) == {0}
+    assert (await _rows(saver, kept))["checkpoints"] >= 3

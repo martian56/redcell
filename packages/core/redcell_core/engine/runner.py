@@ -34,7 +34,7 @@ from ..repositories import vpn_profiles as vpn_repo
 from ..repositories.provider_credentials import UnreadableCredentialError
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
-from . import context_window, media, pivot
+from . import checkpoint, context_window, media, pivot
 from .browser import BrowserManager
 from .engagement import FULL, clear_run_mode, detect_engagement_mode
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
@@ -809,6 +809,7 @@ class LiveRunner(
         return "\n".join(lines)
 
     async def _plan(self, state: _State) -> _State:
+        await checkpoint.prune(self.run_id)
         state = await self._settle(state)
         await self._gate()
         if await self._stopped():

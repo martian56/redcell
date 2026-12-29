@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 
 from ..config import settings
+from ..logs import get_logger
 
 _saver = None
 _lock = asyncio.Lock()
@@ -62,3 +63,21 @@ async def get_checkpointer():
             raise
         _saver = saver
         return _saver
+
+
+async def prune(run_id: str) -> None:
+    """Drop all but the newest checkpoint of a run. Each one holds a full copy of the conversation."""
+    try:
+        saver = await get_checkpointer()
+        if saver is not None:
+            await saver.aprune([run_id])
+    except Exception:
+        get_logger("engine.checkpoint").warning("could not prune the checkpoints of run %s", run_id, exc_info=True)
+
+
+async def forget(run_ids: list[str]) -> None:
+    """Delete every checkpoint of the given runs."""
+    saver = await get_checkpointer()
+    if saver is not None:
+        for run_id in run_ids:
+            await saver.adelete_thread(run_id)
