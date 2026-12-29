@@ -190,7 +190,10 @@ class PlanningRunner(LiveRunner):
         try:
             await self._turn()
         finally:
-            await self._set_agent("idle")
+            try:
+                await self._set_agent("idle")
+            except Exception:
+                _log.warning("could not mark the planner idle for run %s", self.run_id)
             await self._close_probe()
 
     async def compact_saved(self) -> bool:
@@ -561,7 +564,7 @@ async def run_planning_turn(bus: Bus, run_id: str) -> None:
                 text = (
                     _unreadable_key_message(exc)
                     if isinstance(exc, InvalidToken)
-                    else "The planning turn failed before a reply could be generated. Press Try again to send your message again."
+                    else "The planning turn failed before it finished. Press Try again to send your message again."
                 )
                 try:
                     await _post_planning_error(bus, run_id, text)

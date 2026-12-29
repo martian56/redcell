@@ -474,3 +474,27 @@ async def test_unreadable_key_posts_nothing_once_the_run_has_started(monkeypatch
 
     create.assert_not_awaited()
     assert bus.published == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn_error", [None, RuntimeError("turn broke")])
+async def test_failed_idle_update_does_not_replace_the_outcome_of_the_turn(monkeypatch, turn_error):
+    r = planning_runner_mod.PlanningRunner(_Bus(), "run-plan-5")
+    close = AsyncMock()
+
+    async def set_agent(status):
+        if status == "idle":
+            raise OSError("database went away")
+
+    monkeypatch.setattr(r, "_sync_model", AsyncMock(return_value=True))
+    monkeypatch.setattr(r, "_load", AsyncMock())
+    monkeypatch.setattr(r, "_set_agent", set_agent)
+    monkeypatch.setattr(r, "_turn", AsyncMock(side_effect=turn_error))
+    monkeypatch.setattr(r, "_close_probe", close)
+
+    if turn_error is None:
+        await r.turn()
+    else:
+        with pytest.raises(RuntimeError, match="turn broke"):
+            await r.turn()
+    close.assert_awaited_once()
