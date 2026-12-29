@@ -160,3 +160,18 @@ async def test_killing_a_job_gives_up_when_the_server_does_not_answer(monkeypatc
     monkeypatch.setattr(backend, "_sh", never)
     monkeypatch.setattr(execution, "KILL_TIMEOUT", 0.05, raising=False)
     await asyncio.wait_for(backend._kill_job("abc"), 2)
+
+
+async def test_a_connection_attempt_that_hangs_is_given_up(monkeypatch):
+    calls = []
+
+    async def hang(host, **kwargs):
+        calls.append(host)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(ssh, "connect", hang)
+    monkeypatch.setattr(ssh, "CONNECT_TIMEOUT", 0.05, raising=False)
+    monkeypatch.setattr(ssh, "RETRY_DELAY", 0.01)
+    with pytest.raises(TimeoutError, match="no SSH connection to 203.0.113.9"):
+        await asyncio.wait_for(ssh.reconnect(None, "203.0.113.9"), 2)
+    assert len(calls) == 3

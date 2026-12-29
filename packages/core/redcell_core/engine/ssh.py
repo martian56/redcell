@@ -77,6 +77,14 @@ async def connect(host: str, *, username: str | None = None, password: str | Non
 
 
 RETRY_DELAY = 1.0
+CONNECT_TIMEOUT = 30.0
+
+
+async def _connect_in_time(host: str, **kwargs):
+    try:
+        return await asyncio.wait_for(connect(host, **kwargs), CONNECT_TIMEOUT)
+    except TimeoutError as exc:
+        raise TimeoutError(str(exc) or f"no SSH connection to {host} after {CONNECT_TIMEOUT:g} seconds") from exc
 
 
 async def reconnect(conn, host: str, *, attempts: int = 3, **kwargs):
@@ -86,7 +94,7 @@ async def reconnect(conn, host: str, *, attempts: int = 3, **kwargs):
         return conn
     for attempt in range(attempts):
         try:
-            return await connect(host, **kwargs)
+            return await _connect_in_time(host, **kwargs)
         except (OSError, asyncssh.ConnectionLost):
             if attempt == attempts - 1:
                 raise
