@@ -672,8 +672,15 @@ async def test_narrative_executive_summary_discloses_retest_conflict(monkeypatch
         description="Still reflects.", remediation="Encode output.",
         evidence_request=None, evidence_response=None,
     )
+    fixed_clean = SimpleNamespace(
+        id="f-ok", title="Fixed Header", severity="low", cvss=3.1,
+        location="/", cwe=None, status="fixed",
+        retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
+        description="Patched.", remediation="Keep HSTS enabled.",
+        evidence_request=None, evidence_response=None,
+    )
 
-    def make_llm(summary: str):
+    def make_llm(summary: str, posture: str = "Posture.", recommendations: list[str] | None = None):
         class SummaryLlm:
             cfg = SimpleNamespace(provider="fake", model="fake-1")
 
@@ -683,8 +690,8 @@ async def test_narrative_executive_summary_discloses_retest_conflict(monkeypatch
                         "executive_summary": summary,
                         "overview": "Overview.",
                         "methodology": "Methodology.",
-                        "posture": "Posture.",
-                        "recommendations": [],
+                        "posture": posture,
+                        "recommendations": [] if recommendations is None else recommendations,
                         "findings": {},
                     })
                 }
@@ -695,46 +702,106 @@ async def test_narrative_executive_summary_discloses_retest_conflict(monkeypatch
 
     monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
 
-    # 1. LLM falsely claims everything is resolved -> summary preserved + conflict appended.
-    false_all_clear = await narrative_mod.write_narrative(
-        make_llm("All findings are resolved and fixed."),
-        sess, [conflict_one], [], [],
+    one_note = "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    two_note = "2 findings marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    one_posture = (
+        "Security posture is not clear because 1 finding marked as fixed "
+        "still reproduced on retest, requiring operator attention."
     )
-    assert false_all_clear["executive_summary"] == (
-        "All findings are resolved and fixed. "
-        "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    one_rec = (
+        "Review and resolve the 1 finding marked as fixed that still "
+        "reproduced on retest; operator attention is required."
     )
+
+    # 1. Explicit denial text is stripped and replaced with deterministic disclosure.
+    denial = "Retest found no reproducible issues requiring operator attention. All findings are fixed."
+    from_denial = await narrative_mod.write_narrative(make_llm(denial), sess, [conflict_one], [], [])
+    assert from_denial["executive_summary"] == one_note
+    assert "no reproducible" not in from_denial["executive_summary"].lower()
+    assert "all findings are fixed" not in from_denial["executive_summary"].lower()
     assert conflict_one.status == "fixed"
 
-    # 2. LLM already discloses the conflict -> no duplicate warning.
-    disclosed = (
-        "One issue remains unresolved. "
-        "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
-    )
+    # 2. Existing exact deterministic conflict note is preserved without duplication.
+    disclosed = f"One issue remains unresolved. {one_note}"
     already_noted = await narrative_mod.write_narrative(make_llm(disclosed), sess, [conflict_one], [], [])
     assert already_noted["executive_summary"] == disclosed
+    assert already_noted["executive_summary"].count(one_note) == 1
 
-    # 3. Trailing "no other conflicts" does not trigger a duplicate warning.
-    with_no_other = f"{disclosed} There are no other conflicts."
-    no_dup = await narrative_mod.write_narrative(make_llm(with_no_other), sess, [conflict_one], [], [])
-    assert no_dup["executive_summary"] == with_no_other
-
-    # 4. Denial wording ("no conflicts" / "not reproducible") still gets the deterministic warning.
-    denial = "All findings are fixed, with no conflicts and nothing reproducible on retest."
-    corrected_denial = await narrative_mod.write_narrative(make_llm(denial), sess, [conflict_one], [], [])
-    assert corrected_denial["executive_summary"].endswith(
-        "1 finding marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    # 3. Neutral useful prose is preserved and the deterministic note is appended.
+    neutral = await narrative_mod.write_narrative(
+        make_llm("Testing covered login and search APIs"),
+        sess, [conflict_one], [], [],
     )
+    assert neutral["executive_summary"] == f"Testing covered login and search APIs. {one_note}"
 
-    # 5. Multiple conflicts use plural wording.
+    # 4. Multiple conflicting findings use plural wording.
     plural = await narrative_mod.write_narrative(
         make_llm("Engagement complete"),
         sess, [conflict_one, conflict_two], [], [],
     )
-    assert plural["executive_summary"] == (
-        "Engagement complete. "
-        "2 findings marked as fixed still reproduced on retest, a conflict requiring operator attention."
+    assert plural["executive_summary"] == f"Engagement complete. {two_note}"
+
+    # 5. False all-clear summary, posture, and recommendations are stripped and replaced.
+    all_clear = await narrative_mod.write_narrative(
+        make_llm(
+            "All findings are resolved and fixed. No further action is required.",
+            posture="Security posture is all-clear with zero open vulnerabilities.",
+            recommendations=[
+                "No further remediation is required.",
+                "All findings are fixed.",
+            ],
+        ),
+        sess, [conflict_one], [], [],
     )
+    assert all_clear["executive_summary"] == one_note
+    assert all_clear["posture"] == one_posture
+    assert all_clear["recommendations"] == [one_rec]
+    assert conflict_one.status == "fixed"
+
+    # 6. Mixed useful and contradictory content keeps useful parts and removes contradictions.
+    mixed = await narrative_mod.write_narrative(
+        make_llm(
+            "Testing covered the public API. All findings are resolved.",
+            posture="Authentication controls carry elevated risk. Overall posture is strong.",
+            recommendations=[
+                "No action is needed. Rotate database credentials.",
+                "Monitor login anomaly alerts.",
+            ],
+        ),
+        sess, [conflict_one], [], [],
+    )
+    assert mixed["executive_summary"] == f"Testing covered the public API. {one_note}"
+    assert mixed["posture"] == f"Authentication controls carry elevated risk. {one_posture}"
+    assert mixed["recommendations"] == [
+        one_rec,
+        "Rotate database credentials.",
+        "Monitor login anomaly alerts.",
+    ]
+
+    # 7. PDF displays the corrected executive_summary, posture, and recommendations.
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    pdf_bytes = build_pdf(_base_ctx([conflict_one], all_clear, session=sess))
+    assert pdf_bytes[:5] == b"%PDF-"
+    assert one_note in shown
+    assert one_posture in shown
+    assert f"1. {one_rec}" in shown
+    assert all("all-clear" not in t.lower() for t in shown)
+    assert all("no further remediation is required" not in t.lower() for t in shown)
+
+    # 8. No-conflict behavior remains completely unchanged.
+    no_conflict = await narrative_mod.write_narrative(
+        make_llm(
+            "All findings are fixed.",
+            posture="Overall security posture is clean.",
+            recommendations=["No further remediation is required."],
+        ),
+        sess, [fixed_clean], [], [],
+    )
+    assert no_conflict["executive_summary"] == "All findings are fixed."
+    assert no_conflict["posture"] == "Overall security posture is clean."
+    assert no_conflict["recommendations"] == ["No further remediation is required."]
 
 
 @pytest.mark.asyncio

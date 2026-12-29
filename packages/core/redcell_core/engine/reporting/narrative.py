@@ -87,6 +87,42 @@ def _default_remediation(f) -> str:
     return humanize(f.remediation or "Apply standard remediation for this issue class.")
 
 
+_SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
+
+_CONTRADICTORY_CLAIM = re.compile(
+    r"\b(?:"
+    r"(?:all|every)(?:\s+\d+)?\s+(?:recorded\s+)?(?:findings?|issues?|vulnerabilities|items?)\s+"
+    r"(?:are|were|have\s+been)\s+(?:marked\s+as\s+)?(?:resolved|fixed|remediated|closed|addressed|patched)"
+    r"|(?:everything|all\s+risks?)\s+(?:is|are|has\s+been|have\s+been)\s+"
+    r"(?:resolved|fixed|remediated|closed|addressed|patched)"
+    r"|no\s+(?:further|additional|outstanding|remaining|pending)\s+"
+    r"(?:action|remediation|work|fixes?|steps?|attention)"
+    r"|no\s+(?:action|remediation)\s+(?:is\s+)?(?:required|needed|necessary)"
+    r"|no\s+(?:unresolved|open|remaining|active|outstanding|reproducible)\s+"
+    r"(?:findings?|issues?|vulnerabilities|items?|risks?)"
+    r"|no\s+(?:findings?|issues?|vulnerabilities|items?|risks?)\s+remain"
+    r"|zero\s+(?:unresolved|open|remaining|reproducible)\s+"
+    r"(?:findings?|issues?|vulnerabilities|items?|risks?)"
+    r"|retest\s+(?:found|showed|confirmed|detected)\s+no\s+reproducible"
+    r"|no\s+(?:retest\s+)?conflicts?"
+    r"|not\s+reproduc\w*"
+    r"|nothing\s+(?:left\s+)?to\s+(?:fix|remediate|address|resolve)"
+    r"|remediation\s+(?:is|appears|looks)\s+complete"
+    r"|all[- ]clear"
+    r"|clean\s+bill\s+of\s+health"
+    r"|(?:clean|all[- ]clear|strong|healthy|fully\s+(?:remediated|resolved|secure|patched))\s+"
+    r"(?:security\s+)?posture"
+    r"|(?:(?:overall|current|security|risk)\s+)?posture\s+(?:is|remains|looks|appears)\s+"
+    r"(?:all[- ]clear|clean|strong|healthy|low[- ]risk|minimal|satisfactory|good|"
+    r"fully\s+(?:remediated|resolved|secure|patched)|free\s+of\s+(?:issues?|vulnerabilities|risks?))"
+    r"|(?:environment|application|system|engagement)\s+(?:is|looks|appears)\s+"
+    r"(?:clean|fully\s+(?:remediated|resolved|secure|patched)|"
+    r"free\s+of\s+(?:known\s+)?(?:issues?|vulnerabilities|risks?))"
+    r")\b",
+    re.I,
+)
+
+
 def _conflict_note(conflicts: list) -> str:
     if not conflicts:
         return ""
@@ -97,26 +133,77 @@ def _conflict_note(conflicts: list) -> str:
     )
 
 
-def _mentions_retest_conflict(text: str) -> bool:
-    low = text.lower()
-    if re.search(r"\bno\s+(?:retest\s+)?conflicts?\b", low) or re.search(r"\bnot\s+reproduc", low):
-        return False
+def _posture_conflict_note(conflicts: list) -> str:
+    if not conflicts:
+        return ""
+    noun = "finding" if len(conflicts) == 1 else "findings"
     return (
-        "retest" in low
-        and "reproduc" in low
-        and ("conflict" in low or "operator attention" in low or "operator review" in low)
+        f"Security posture is not clear because {len(conflicts)} {noun} marked as fixed "
+        "still reproduced on retest, requiring operator attention."
     )
 
 
-def _ensure_conflict_disclosure(summary: Any, conflicts: list) -> str:
-    note = humanize(_conflict_note(conflicts))
+def _conflict_rec(conflicts: list) -> str:
+    if not conflicts:
+        return ""
+    noun = "finding" if len(conflicts) == 1 else "findings"
+    return (
+        f"Review and resolve the {len(conflicts)} {noun} marked as fixed that still "
+        "reproduced on retest; operator attention is required."
+    )
+
+
+def _mentions_retest_conflict(text: str, note: str) -> bool:
+    return bool(note) and note.lower() in text.lower()
+
+
+def _strip_contradictory_sentences(text: str, note: str) -> list[str]:
+    paragraphs: list[str] = []
+    for raw_para in re.split(r"\n\s*\n", text):
+        kept: list[str] = []
+        for sentence in _SENTENCE_SPLIT.split(raw_para.strip()):
+            s = sentence.strip()
+            if not s:
+                continue
+            if s != note and _CONTRADICTORY_CLAIM.search(s):
+                continue
+            kept.append(s)
+        if kept:
+            paragraphs.append(" ".join(kept))
+    return paragraphs
+
+
+def _ensure_conflict_disclosure(summary: Any, conflicts: list, *, note: str | None = None) -> str:
+    exact = humanize(note if note is not None else _conflict_note(conflicts))
     text = summary.strip() if isinstance(summary, str) else ""
     if not text:
-        return note
-    if _mentions_retest_conflict(text):
-        return text
-    sep = " " if text.endswith((".", "!", "?")) else ". "
-    return f"{text}{sep}{note}"
+        return exact
+    paragraphs = _strip_contradictory_sentences(text, exact)
+    if not paragraphs:
+        return exact
+    joined = "\n\n".join(paragraphs)
+    if _mentions_retest_conflict(joined, exact):
+        return joined
+    sep = " " if joined.endswith((".", "!", "?")) else ". "
+    return f"{joined}{sep}{exact}"
+
+
+def _enforce_conflict_recommendations(raw: Any, conflicts: list) -> list[str]:
+    exact = humanize(_conflict_rec(conflicts))
+    items = raw if isinstance(raw, list) else []
+    kept: list[str] = []
+    for item in items:
+        if not isinstance(item, str):
+            continue
+        cleaned = _strip_contradictory_sentences(item, exact)
+        if not cleaned:
+            continue
+        text = " ".join(cleaned)
+        if text not in kept:
+            kept.append(text)
+    if not any(_mentions_retest_conflict(item, exact) for item in kept):
+        kept.insert(0, exact)
+    return kept
 
 
 def _resolution_groups(findings) -> tuple[list, list, list, int, int]:
@@ -192,18 +279,20 @@ def _fallback(session, findings) -> dict:
             ),
         ]
         if conflicts:
-            recommendations.append(
-                humanize("Review and resolve conflicts where findings marked as fixed still reproduced on retest.")
-            )
+            recommendations.append(humanize(_conflict_rec(conflicts)))
         recommendations.append(humanize("Re-test unresolved findings after fixes to confirm closure."))
+    posture_text = humanize(
+        "Overall posture reflects the severity and resolution status of the findings recorded in this report."
+    )
+    if conflicts:
+        posture_text = f"{posture_text} {humanize(_posture_conflict_note(conflicts))}"
     return {
         "executive_summary": humanize(executive_summary),
         "overview": humanize(
             "The team enumerated the in-scope targets, mapped the attack surface, and validated "
             "exploitable conditions. Findings below are recorded with evidence and remediation guidance."),
         "methodology": humanize(_FALLBACK_METHOD.get(session.kind or "network", _FALLBACK_METHOD["network"])),
-        "posture": humanize(
-            "Overall posture reflects the severity and resolution status of the findings recorded in this report."),
+        "posture": posture_text,
         "recommendations": recommendations,
         "findings": {
             f.id: {
@@ -275,6 +364,10 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
     data = h(data)
     if conflicts:
         data["executive_summary"] = _ensure_conflict_disclosure(data.get("executive_summary"), conflicts)
+        data["posture"] = _ensure_conflict_disclosure(
+            data.get("posture"), conflicts, note=_posture_conflict_note(conflicts),
+        )
+        data["recommendations"] = _enforce_conflict_recommendations(data.get("recommendations"), conflicts)
     # Guarantee every finding has an entry.
     data.setdefault("findings", {})
     for f in findings:
