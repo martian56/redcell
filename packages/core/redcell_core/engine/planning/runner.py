@@ -80,8 +80,9 @@ def _unreadable_key_message(exc: InvalidToken) -> str:
             "Enter it again in Settings, or pick another model in Session settings, then press Try again."
         )
     return (
-        "A saved key or password can no longer be read. "
-        "Enter it again in Settings, then press Try again."
+        "The saved login of a server, proxy or VPN in this session can no longer be read. "
+        "Save it again on the Servers, Proxies or VPN page, or pick another one in Session settings, "
+        "then press Try again."
     )
 
 

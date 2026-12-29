@@ -445,3 +445,9 @@ async def test_run_planning_turn_posts_retry_message_on_unexpected_exception(mon
     assert "unexpected failure" not in posted[0][1]
     assert posted[0][2] == {"type": "retry"}
     assert len(bus.published) == 1
+
+
+def test_unreadable_server_proxy_or_vpn_secret_names_the_page_to_fix_it_on():
+    text = planning_runner_mod._unreadable_key_message(InvalidToken())
+    assert "on the Servers, Proxies or VPN page" in text
+    assert "in Settings" not in text
