@@ -727,7 +727,10 @@ async def test_a_second_operator_disconnect_does_not_post_the_notice_twice(monke
     tunnel = _Tunnel()
     runner = _Runner("ses-2x", "run-1", tunnel)
 
-    await asyncio.gather(runner._vpn_operator_disconnect(), runner._vpn_operator_disconnect())
+    async with runner._vpn_lock():
+        clicks = [asyncio.create_task(runner._vpn_operator_disconnect()) for _ in range(2)]
+        await asyncio.sleep(0.02)
+    await asyncio.gather(*clicks)
 
     assert tunnel.disconnected == 1
     assert len(runner.messages) == 1
@@ -763,6 +766,36 @@ async def test_run_ending_while_an_operator_disconnect_waits_does_not_keep_the_t
         assert shell.cancelled()
         assert tunnel.disconnected == 1
         assert db.rows["ses-off"].vpn_state["status"] == "disconnected"
+    finally:
+        shell.cancel()
+        for kept in list(keeper._kept.values()):
+            keeper.take(kept.session_id)
+        if keeper._control is not None:
+            keeper._control.cancel()
+
+
+async def test_run_ending_right_after_an_operator_disconnect_does_not_keep_the_tunnel(monkeypatch):
+    db = _FakeDb({"ses-tk": {"status": "connected", "kept": False, "profile_id": "vpn-1"}})
+    db.install(monkeypatch)
+    keeper = VpnKeeper(_Bus())
+    monkeypatch.setattr(run_vpn, "get_vpn_keeper", lambda: keeper)
+    tunnel = _Tunnel()
+    runner = _Runner("ses-tk", "run-1", tunnel)
+    shell = asyncio.create_task(asyncio.sleep(3600))
+    runner._vpn_tasks().append(shell)
+    operator = asyncio.create_task(runner._vpn_operator_disconnect())
+    await asyncio.sleep(0)
+    assert runner._vpn_operator_off and runner._vpn is tunnel
+    operator.cancel()
+    try:
+        assert await runner._hand_over_vpn() is False
+        await asyncio.wait_for(runner._disconnect_vpn(), timeout=1.0)
+        await asyncio.gather(operator, shell, return_exceptions=True)
+
+        assert not keeper.kept_session_ids()
+        assert shell.cancelled()
+        assert tunnel.disconnected == 1
+        assert db.rows["ses-tk"].vpn_state["status"] == "disconnected"
     finally:
         shell.cancel()
         for kept in list(keeper._kept.values()):
