@@ -108,3 +108,29 @@ async def test_output_that_is_not_utf8_is_kept_with_replacement_characters(sshd)
     assert await remote._sh("printf 'ok \\377 end\\n'") == (0, "ok \ufffd end\n")
     await backend.close()
     await remote.close()
+
+
+@pytest.mark.parametrize("backend_cls", [SSHBackend, RemoteDockerBackend])
+async def test_overlapping_calls_share_one_new_connection(sshd, backend_cls):
+    backend = backend_cls("127.0.0.1", "root")
+    await backend.connection()
+    await sshd.stop()
+    await _until_closed(backend)
+    await sshd.start()
+    conns = await asyncio.gather(*(backend.connection() for _ in range(5)))
+    assert len({id(conn) for conn in conns}) == 1
+    assert len(sshd.conns) == 1
+    await backend.close()
+
+
+async def test_a_changed_host_key_is_refused_when_reconnecting(sshd):
+    backend = SSHBackend("127.0.0.1", "root")
+    await backend.connection()
+    await sshd.stop()
+    await _until_closed(backend)
+    sshd.key = asyncssh.generate_private_key("ssh-ed25519")
+    await sshd.start()
+    with pytest.raises(asyncssh.HostKeyNotVerifiable):
+        await backend.connection()
+    assert len(sshd.conns) == 1
+    await backend.close()

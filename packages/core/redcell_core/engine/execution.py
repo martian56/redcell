@@ -326,6 +326,7 @@ class SSHBackend(ExecutionBackend):
         self.private_key = private_key
         self.proxy_env = proxy_env or {}
         self._conn = None
+        self._conn_lock = asyncio.Lock()
 
     def _wrap(self, command: str) -> str:
         if not self.proxy_env:
@@ -336,9 +337,10 @@ class SSHBackend(ExecutionBackend):
     async def connection(self):
         from . import ssh
 
-        self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
-                                         private_key=self.private_key)
-        return self._conn
+        async with self._conn_lock:
+            self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
+                                             private_key=self.private_key)
+            return self._conn
 
     async def start(self, on_status: OnOutput | None = None) -> None:
         await self.connection()
@@ -421,14 +423,16 @@ class RemoteDockerBackend(ExecutionBackend):
         self.mounts = mounts or []
         self.vpn = vpn
         self._conn = None
+        self._conn_lock = asyncio.Lock()
         self._setsid: bool | None = None
 
     async def connection(self):
         from . import ssh
 
-        self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
-                                         private_key=self.private_key)
-        return self._conn
+        async with self._conn_lock:
+            self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
+                                             private_key=self.private_key)
+            return self._conn
 
     async def _sh(self, cmd: str) -> tuple[int, str]:
         conn = await self.connection()
