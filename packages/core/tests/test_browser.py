@@ -431,6 +431,42 @@ def test_read_view_trims_text_further_when_links_and_inputs_are_large():
     assert parsed["inputs"] == inputs
 
 
+def test_read_view_keeps_a_good_part_of_a_long_cyrillic_text():
+    links = [{"text": "Вход", "href": "/login"}]
+    text = "Привет мир " * 550
+    res = bmod.read_view({"ok": True, "url": "https://app.test/", "title": "Сайт", "text": text,
+                          "links": links, "inputs": []})
+    size = len(json.dumps(res))
+    assert bmod.READ_RESULT_CHARS - 10 < size <= bmod.READ_RESULT_CHARS
+    assert len(res["text"]) > 1000 and text.startswith(res["text"])
+    assert res["text_truncated"] is True and res["links"] == links
+
+
+def test_read_view_caps_one_very_long_link_and_keeps_the_rest():
+    links = [{"text": "Logo", "href": "data:image/png;base64," + "A" * 50000},
+             {"text": "Admin", "href": "/admin"}, {"text": "Login", "href": "/login"}]
+    inputs = [{"name": "n" * 9000, "type": "text", "id": "i" * 9000}, {"name": "q", "type": "text", "id": None}]
+    res = bmod.read_view({"ok": True, "url": "https://app.test/", "title": "App", "text": "z" * 3000,
+                          "links": links, "inputs": inputs})
+    assert len(json.dumps(res)) <= bmod.READ_RESULT_CHARS
+    assert res["links"][0]["href"] == links[0]["href"][:bmod.NETWORK_URL_CHARS]
+    assert res["links"][1:] == links[1:]
+    assert [len(res["inputs"][0][k]) for k in ("name", "id")] == [bmod.NETWORK_URL_CHARS] * 2
+    assert res["inputs"][1] == inputs[1]
+    assert res["text"] == "z" * 3000 and res["text_truncated"] is False
+
+
+def test_read_view_keeps_some_text_links_and_inputs_when_all_are_long():
+    links = [{"text": "Ссылка" * 13, "href": f"/{i}/" + "a" * 5000} for i in range(40)]
+    inputs = [{"name": "n" * 5000, "type": "text", "id": "i" * 5000} for _ in range(40)]
+    res = bmod.read_view({"ok": True, "url": "https://app.test/" + "p" * 5000, "title": "т" * 5000,
+                          "text": "w" * 6000, "links": links, "inputs": inputs})
+    assert len(json.dumps(res)) <= bmod.READ_RESULT_CHARS
+    assert len(res["text"]) >= bmod.READ_TEXT_MIN_CHARS - 2
+    assert res["links"] and res["inputs"]
+    assert res["links_truncated"] is True and res["inputs_truncated"] is True
+
+
 def test_read_view_keeps_short_page_unchanged():
     res = bmod.read_view({
         "ok": True,

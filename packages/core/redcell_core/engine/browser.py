@@ -29,6 +29,8 @@ EVAL_RESULT_CHARS = 4000
 EVAL_WALL_SECONDS = 25.0
 READ_TEXT_CHARS = 4000
 READ_RESULT_CHARS = 8000
+READ_TEXT_MIN_CHARS = 800
+READ_PAGE_URL_CHARS = 1000
 NETWORK_MAX_ENTRIES = 100
 NETWORK_RESULT_CHARS = 16000
 NETWORK_URL_CHARS = 300
@@ -191,34 +193,46 @@ def storage_view(res: dict[str, Any]) -> dict[str, Any]:
             "local_storage": local, "session_storage": session, "flagged": flagged}
 
 
+def _read_rows(rows: list[Any] | None) -> list[dict[str, Any]]:
+    return [{k: v[:NETWORK_URL_CHARS] if isinstance(v, str) else v for k, v in row.items()}
+            for row in rows or [] if isinstance(row, dict)]
+
+
+def _json_prefix(text: str, budget: int) -> str:
+    if len(json.dumps(text)) <= budget:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(json.dumps(text[:mid])) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low]
+
+
 def read_view(res: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(res, dict) or not res.get("ok"):
         return res
     raw_text = str(res.get("text") or "")
-    links = list(res.get("links") or [])
-    inputs = list(res.get("inputs") or [])
     text = raw_text[:READ_TEXT_CHARS]
     out: dict[str, Any] = {
         "ok": True,
-        "url": res.get("url"),
-        "title": res.get("title"),
-        "links": links,
-        "inputs": inputs,
-        "text": text,
+        "url": str(res.get("url") or "")[:READ_PAGE_URL_CHARS],
+        "title": str(res.get("title") or "")[:NETWORK_URL_CHARS],
+        "links": _read_rows(res.get("links")),
+        "inputs": _read_rows(res.get("inputs")),
+        "text": "",
         "text_length": len(raw_text),
-        "text_truncated": len(raw_text) > len(text),
+        "text_truncated": False,
     }
-    while len(json.dumps(out)) > READ_RESULT_CHARS and out["text"]:
-        excess = len(json.dumps(out)) - READ_RESULT_CHARS
-        keep = max(0, len(out["text"]) - max(excess, 64))
-        out["text"] = out["text"][:keep]
-        out["text_truncated"] = True
-    while len(json.dumps(out)) > READ_RESULT_CHARS and out["links"]:
-        out["links"].pop()
-        out["links_truncated"] = True
-    while len(json.dumps(out)) > READ_RESULT_CHARS and out["inputs"]:
-        out["inputs"].pop()
-        out["inputs_truncated"] = True
+    reserved = min(len(json.dumps(text)), READ_TEXT_MIN_CHARS)
+    while len(json.dumps(out)) + reserved > READ_RESULT_CHARS and (out["links"] or out["inputs"]):
+        longest = max(("links", "inputs"), key=lambda k: len(json.dumps(out[k])))
+        out[longest].pop()
+        out[f"{longest}_truncated"] = True
+    out["text"] = _json_prefix(text, READ_RESULT_CHARS - len(json.dumps(out)) + len(json.dumps("")))
+    out["text_truncated"] = len(raw_text) > len(out["text"])
     return out
 
 
