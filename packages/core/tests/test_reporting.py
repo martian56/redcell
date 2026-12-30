@@ -1123,17 +1123,19 @@ def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
         evidence_response=samples["cyrillic"],
         remediation=samples["extended_latin"],
     )
+    session = _session()
+    session.name = samples["cyrillic"]
     ctx = _base_ctx(
         [finding],
         _narrative(),
-        engagement_name=samples["cyrillic"],
+        session=session,
         operator_fields={"finding-1": {"title"}},
     )
     data = build_pdf(ctx)
     assert data[:5] == b"%PDF-"
 
     styles = pdf_mod._styles()
-    for style_key in ("title", "body", "mono", "evidence"):
+    for style_key in ("title", "body", "covervalue", "mono", "evidence"):
         font = pdfmetrics.getFont(styles[style_key].fontName)
         char_widths = getattr(getattr(font, "face", None), "charWidths", None)
         assert isinstance(char_widths, dict), f"{style_key} font {font.fontName} is not a TrueType font"
