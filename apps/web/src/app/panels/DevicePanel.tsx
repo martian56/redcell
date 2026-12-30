@@ -127,6 +127,7 @@ export function DevicePanel() {
         onKeyDown={onKey}
       >
         <img
+          key={sessionId}
           ref={imgRef}
           alt="Android device screen"
           className="max-h-full max-w-full object-contain"
