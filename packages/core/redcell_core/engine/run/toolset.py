@@ -79,6 +79,8 @@ class ToolsetMixin:
                 if not scope.is_excluded(h, exclusions)]
         for host in subs[:100]:
             await self._record_host({"host": host, "source": "subfinder"})
+        if (failed := _scan_failure("subfinder", res)):
+            return {**failed, "partial_subdomains": len(subs)} if subs else failed
         return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}
 
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
