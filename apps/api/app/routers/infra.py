@@ -125,9 +125,10 @@ async def test_server(sid: str, s: AsyncSession = Depends(db)) -> ServerTestResu
 
 @router.delete("/servers/{sid}", status_code=204)
 async def remove_server(sid: str, s: AsyncSession = Depends(db)) -> None:
-    _refuse_while_used(await servers_repo.sessions_using(s, sid), "server")
-    if not await servers_repo.delete(s, sid):
+    if await servers_repo.get(s, sid) is None:
         raise HTTPException(404, "server not found")
+    _refuse_while_used(await servers_repo.sessions_using(s, sid), "server")
+    await servers_repo.delete(s, sid)
 
 
 # ---- proxies ----
@@ -210,6 +211,7 @@ async def test_proxy(pid: str, s: AsyncSession = Depends(db)) -> ProxyTestResult
 
 @router.delete("/proxies/{pid}", status_code=204)
 async def remove_proxy(pid: str, s: AsyncSession = Depends(db)) -> None:
-    _refuse_while_used(await proxies_repo.sessions_using(s, pid), "proxy")
-    if not await proxies_repo.delete(s, pid):
+    if await proxies_repo.get(s, pid) is None:
         raise HTTPException(404, "proxy not found")
+    _refuse_while_used(await proxies_repo.sessions_using(s, pid), "proxy")
+    await proxies_repo.delete(s, pid)
