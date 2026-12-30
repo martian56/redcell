@@ -1,5 +1,5 @@
 import { StrictMode, act } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 
 vi.mock('@novnc/novnc', () => ({
@@ -36,17 +36,45 @@ vi.mock('@novnc/novnc', () => ({
 
 // vi.hoisted so the spies exist before vi.mock's factory runs (it is hoisted above imports).
 const h = vi.hoisted(() => {
+  type OwnerEvent = { owner: 'operator' | 'agent'; claim?: string | null; rev?: number };
+  const listeners = new Map<string, Set<(event: OwnerEvent) => void>>();
+  const emit = (sessionId: string, event: OwnerEvent) => {
+    listeners.get(sessionId)?.forEach((cb) => cb(event));
+  };
   const start = vi.fn(async (_id: string): Promise<{ ok: boolean; owner?: string }> => ({ ok: true }));
-  const control = vi.fn(async (_id: string, owner: string, _options?: { claim?: string; ifHeld?: boolean }) => ({ owner }));
+  const defaultControl = async (
+    id: string,
+    owner: string,
+    options?: { claim?: string; ifHeld?: boolean },
+  ): Promise<{ owner: string; claim?: string | null; rev?: number }> => {
+    if (owner === 'operator' || owner === 'agent') {
+      emit(id, { owner, claim: owner === 'operator' ? (options?.claim ?? null) : null });
+    }
+    return { owner };
+  };
+  const control = vi.fn(defaultControl);
+  const subscribe = vi.fn((sessionId: string, cb: (event: OwnerEvent) => void) => {
+    const subs = listeners.get(sessionId) ?? new Set();
+    subs.add(cb);
+    listeners.set(sessionId, subs);
+    return () => {
+      subs.delete(cb);
+      if (subs.size === 0) listeners.delete(sessionId);
+    };
+  });
   return {
     start,
     control,
+    defaultControl,
+    subscribe,
+    listeners,
+    emit,
     sessionId: 'ses-1',
     instances: [] as { state: string; viewOnly: boolean; serverClosed: () => void }[],
     disconnects: 0,
     errors: [] as string[],
     autoConnect: true,
-    apiObj: { browser: { start, control, vncUrl: (id: string) => `ws://x/api/v1/ws/browser/${id}` } },
+    apiObj: { browser: { start, control, subscribe, vncUrl: (id: string) => `ws://x/api/v1/ws/browser/${id}` } },
   };
 });
 vi.mock('@/lib/api', () => ({ useApi: () => h.apiObj }));
@@ -63,10 +91,17 @@ describe('BrowserPanel', () => {
     h.disconnects = 0;
     h.errors.length = 0;
     h.autoConnect = true;
+    h.listeners.clear();
     h.start.mockReset();
     h.start.mockImplementation(async () => ({ ok: true }));
-    h.control.mockClear();
+    h.control.mockReset();
+    h.control.mockImplementation(h.defaultControl);
+    h.subscribe.mockClear();
     h.sessionId = 'ses-1';
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   const takenClaim = () => h.control.mock.calls[0]?.[2]?.claim;
@@ -313,5 +348,184 @@ describe('BrowserPanel', () => {
     await takeControl();
     await act(async () => runBeforeSignOut());
     expect(h.control).toHaveBeenLastCalledWith('ses-1', 'agent', { claim: takenClaim(), ifHeld: true });
+  });
+
+  it('updates the label, buttons and input state when another window takes and releases control', async () => {
+    const { unmount } = render(<BrowserPanel />);
+    await takeControl();
+    expect(h.instances[0]?.viewOnly).toBe(false);
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window' }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/you have control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+    expect(screen.getByRole('button', { name: /take control/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /release control/i })).toBeInTheDocument();
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+    expect(screen.getByRole('button', { name: /take control/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /release control/i })).toBeNull();
+
+    unmount();
+    expect(h.control).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops control and locks input when the agent or another window releases it directly', async () => {
+    render(<BrowserPanel />);
+    await takeControl();
+    const firstClaim = takenClaim();
+    expect(h.instances[0]?.viewOnly).toBe(false);
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+    expect(screen.queryByRole('button', { name: /release control/i })).toBeNull();
+
+    await takeControl();
+    expect(h.instances[0]?.viewOnly).toBe(false);
+    expect(h.control.mock.calls[1]?.[2]?.claim).not.toBe(firstClaim);
+  });
+
+  it('does not let a late release retry overwrite a newer owner', async () => {
+    render(<BrowserPanel />);
+    await takeControl();
+    vi.useFakeTimers();
+    try {
+      let finishRetry: (v: { owner: string }) => void = () => undefined;
+      h.start.mockImplementation(async () => ({ ok: true, owner: 'operator' }));
+      h.control
+        .mockRejectedValueOnce(new Error('503'))
+        .mockImplementationOnce(() => new Promise((resolve) => (finishRetry = resolve)));
+
+      act(() => h.instances[0]?.serverClosed());
+      fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+      await act(async () => undefined);
+      expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+
+      await vi.advanceTimersByTimeAsync(1000);
+      await act(async () => finishRetry({ owner: 'agent' }));
+      expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+      expect(screen.queryByText(/agent has control/)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not keep retrying a failed release after sign-out or a 401', async () => {
+    const first = render(<BrowserPanel />);
+    await takeControl();
+    vi.useFakeTimers();
+    try {
+      h.control.mockRejectedValueOnce(new Error('503'));
+      await act(async () => runBeforeSignOut());
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.control).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+      first.unmount();
+    }
+
+    h.control.mockClear();
+    const second = render(<BrowserPanel />);
+    await takeControl();
+    vi.useFakeTimers();
+    try {
+      h.control.mockRejectedValueOnce(Object.assign(new Error('401'), { status: 401 }));
+      second.unmount();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(h.control).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ignores a late take response after another window already took over on the live stream', async () => {
+    let accept: (v: { owner: string }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+    const claim = takenClaim();
+
+    act(() => {
+      h.emit('ses-1', { owner: 'operator', claim });
+      h.emit('ses-1', { owner: 'operator', claim: 'other-window' });
+    });
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+
+    await act(async () => accept({ owner: 'operator' }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/you have control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('does not re-enable input when an unconfirmed take resolves after another window took over', async () => {
+    let accept: (v: { owner: string; claim?: string | null; rev?: number }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window' }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+
+    await act(async () => accept({ owner: 'operator' }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/you have control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('does not let a mismatched claim response grant control', async () => {
+    let accept: (v: { owner: string; claim?: string | null; rev?: number }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+
+    await act(async () => accept({ owner: 'operator', claim: 'other-window', rev: 2 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/you have control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it.each([
+    { label: 'with stale rev', releaseResult: { owner: 'agent', claim: null, rev: 2 } },
+    { label: 'without rev', releaseResult: { owner: 'agent' } },
+  ])('does not let a delayed manual release response $label overwrite a newer stream operator frame', async ({ releaseResult }) => {
+    render(<BrowserPanel />);
+    await takeControl();
+    act(() => h.emit('ses-1', { owner: 'operator', claim: takenClaim(), rev: 1 }));
+
+    let acceptRelease: (v: { owner: string; claim?: string | null; rev?: number }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (acceptRelease = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window', rev: 3 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+
+    await act(async () => acceptRelease(releaseResult));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/agent has control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('ignores out-of-order stream events with stale rev values', async () => {
+    render(<BrowserPanel />);
+    await screen.findByRole('button', { name: /take control/i });
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 0 }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window', rev: 3 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 2 }));
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 3 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/agent has control/)).toBeNull();
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 4 }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
   });
 });

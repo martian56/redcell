@@ -6,8 +6,15 @@ import { onBeforeSignOut } from '@/lib/beforeSignOut';
 import { Button, Empty } from '@/components/ui/primitives';
 
 type Owner = 'operator' | 'agent';
-type Held = { sessionId: string; claim: string; releasing: boolean };
-type Release = { sessionId: string; stored: Promise<boolean>; recovered: Promise<string | null> };
+type Held = {
+  sessionId: string;
+  claim: string;
+  releasing: boolean;
+  active: boolean;
+  seen: boolean;
+  superseded: boolean;
+};
+type Release = { sessionId: string; stored: Promise<boolean>; done: Promise<string | null> };
 type Status = 'idle' | 'starting' | 'connecting' | 'connected' | 'disconnected' | 'error';
 
 const RELEASE_RETRY_MS = [1000, 3000, 10000];
@@ -15,12 +22,16 @@ const RELEASE_RETRY_MS = [1000, 3000, 10000];
 const newClaim = () =>
   Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
+const isUnauthorized = (err: unknown) =>
+  typeof err === 'object' && err !== null && (err as { status?: unknown }).status === 401;
+
 async function retryRelease(first: Promise<{ owner: string }>, release: () => Promise<{ owner: string }>) {
   let attempt = first;
   for (const delay of RELEASE_RETRY_MS) {
     try {
       return (await attempt).owner;
-    } catch {
+    } catch (err) {
+      if (isUnauthorized(err)) return null;
       await new Promise((resolve) => setTimeout(resolve, delay));
       attempt = release();
     }
@@ -40,6 +51,8 @@ export function BrowserPanel() {
   const releaseRef = useRef<Release | null>(null);
   const pendingRef = useRef<Owner | null>(null);
   const changeRef = useRef(0);
+  const lastStreamRevRef = useRef(-1);
+  const streamSeqRef = useRef(0);
   const sessionIdRef = useRef(sessionId);
   const attemptRef = useRef(0);
   const [status, setStatus] = useState<Status>('idle');
@@ -58,34 +71,42 @@ export function BrowserPanel() {
     sessionIdRef.current = sessionId;
   }, [sessionId]);
 
-  const teardown = useCallback(() => {
-    attemptRef.current += 1;
-    const held = heldRef.current;
-    heldRef.current = null;
-    if (held) {
-      const release = () => api.browser.control(held.sessionId, 'agent', { claim: held.claim, ifHeld: true });
-      const first = release();
-      const stored = first.then(
-        () => true,
-        () => false,
-      );
-      const recovered = retryRelease(first, release);
-      const entry = { sessionId: held.sessionId, stored, recovered };
-      releaseRef.current = entry;
-      void recovered.then(() => {
-        if (releaseRef.current === entry) releaseRef.current = null;
-      });
-    }
-    const rfb = rfbRef.current;
-    rfbRef.current = null;
-    rfb?.disconnect();
-  }, [api]);
+  const teardown = useCallback(
+    (retry = true) => {
+      attemptRef.current += 1;
+      const held = heldRef.current;
+      heldRef.current = null;
+      if (held?.active) {
+        const release = () => api.browser.control(held.sessionId, 'agent', { claim: held.claim, ifHeld: true });
+        const first = release();
+        const stored = first.then(
+          () => true,
+          () => false,
+        );
+        const done = retry
+          ? retryRelease(first, release)
+          : first.then(
+              (result) => result.owner,
+              () => null,
+            );
+        const entry = { sessionId: held.sessionId, stored, done };
+        releaseRef.current = entry;
+        void done.then(() => {
+          if (releaseRef.current === entry) releaseRef.current = null;
+        });
+      }
+      const rfb = rfbRef.current;
+      rfbRef.current = null;
+      rfb?.disconnect();
+    },
+    [api],
+  );
 
   const connect = useCallback(async () => {
     if (!sessionId || !screenRef.current) return;
     teardown();
     const attempt = attemptRef.current;
-    const change = ++changeRef.current;
+    changeRef.current += 1;
     markPending(null);
     setControlFailed(false);
     // Ownership is per session: never carry the previous session's control state over.
@@ -94,20 +115,15 @@ export function BrowserPanel() {
     setDetail('');
     setStatus('starting');
     const release = releaseRef.current;
-    let recovered: Promise<string | null> | null = null;
     if (release?.sessionId === sessionId) {
-      if (!(await release.stored)) recovered = release.recovered;
+      await release.stored;
       if (attempt !== attemptRef.current) return;
     }
     const started = await api.browser
       .start(sessionId)
       .catch(() => ({ ok: false, detail: 'could not reach the API', owner: undefined }));
     if (attempt !== attemptRef.current || sessionId !== sessionIdRef.current) return;
-    setServerOwner(started.owner ?? null);
-    void recovered?.then((owner) => {
-      if (!owner || attempt !== attemptRef.current || change !== changeRef.current) return;
-      setServerOwner(owner === 'operator' ? 'operator' : 'agent');
-    });
+    if (started.owner) setServerOwner((current) => current ?? started.owner ?? null);
     const screen = screenRef.current;
     if (!screen) return;
     if (!started.ok) {
@@ -136,19 +152,52 @@ export function BrowserPanel() {
   }, [sessionId, api, teardown, markPending]);
 
   useEffect(() => {
+    if (!sessionId) return;
+    lastStreamRevRef.current = -1;
+    streamSeqRef.current = 0;
+    return api.browser.subscribe(sessionId, ({ owner, claim, rev }) => {
+      if (sessionIdRef.current !== sessionId) return;
+      if (rev !== undefined) {
+        if (rev <= lastStreamRevRef.current) return;
+        lastStreamRevRef.current = rev;
+      }
+      streamSeqRef.current += 1;
+      const held = heldRef.current;
+      const isMine = owner === 'operator' && !!held && !held.releasing && claim === held.claim;
+      if (isMine) {
+        held.active = true;
+        held.seen = true;
+        held.superseded = false;
+      } else if (held && !held.releasing) {
+        if (owner === 'operator' && claim && claim !== held.claim) {
+          held.active = false;
+          held.superseded = true;
+        } else if (held.seen || pendingRef.current !== 'operator') {
+          held.active = false;
+          if (held.seen) held.superseded = true;
+        }
+      }
+      if (rfbRef.current) rfbRef.current.viewOnly = !isMine;
+      setOperator(isMine);
+      setServerOwner(owner);
+    });
+  }, [sessionId, api]);
+
+  useEffect(() => {
     void connect();
+    const onPageHide = () => teardown();
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void connect();
     };
-    window.addEventListener('pagehide', teardown);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('pageshow', onPageShow);
     const forgetSignOut = onBeforeSignOut(() => {
-      teardown();
-      return releaseRef.current?.recovered;
+      teardown(false);
+      return releaseRef.current?.stored;
     });
     return () => {
       forgetSignOut();
-      window.removeEventListener('pagehide', teardown);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
       teardown();
     };
@@ -160,11 +209,19 @@ export function BrowserPanel() {
     const target = sessionId;
     const attempt = attemptRef.current;
     const change = ++changeRef.current;
-    if (take && (!heldRef.current || heldRef.current.releasing)) {
-      heldRef.current = { sessionId: target, claim: newClaim(), releasing: false };
+    if (take && (!heldRef.current || heldRef.current.releasing || !heldRef.current.active)) {
+      heldRef.current = {
+        sessionId: target,
+        claim: newClaim(),
+        releasing: false,
+        active: true,
+        seen: false,
+        superseded: false,
+      };
     }
-    const held = heldRef.current;
+    const held = heldRef.current?.active ? heldRef.current : null;
     if (held && !take) held.releasing = true;
+    const streamSeqAtStart = streamSeqRef.current;
     markPending(owner);
     setControlFailed(false);
     const isStale = () =>
@@ -172,12 +229,34 @@ export function BrowserPanel() {
     try {
       const result = await api.browser.control(target, owner, held ? { claim: held.claim } : undefined);
       if (isStale()) return;
-      const holds = result.owner === 'operator';
-      if (!take && heldRef.current === held) heldRef.current = null;
-      if (rfbRef.current) rfbRef.current.viewOnly = !(take && holds);
-      setOperator(take && holds);
-      setServerOwner(holds ? 'operator' : 'agent');
+      if (
+        (result.rev !== undefined && result.rev < lastStreamRevRef.current) ||
+        (result.rev === undefined &&
+          ((streamSeqRef.current !== streamSeqAtStart && (take ? Boolean(held?.superseded) : true)) ||
+            (take && Boolean(held?.superseded))))
+      ) {
+        if (!take && heldRef.current === held) heldRef.current = null;
+        return;
+      }
+      if (result.rev !== undefined && result.rev > lastStreamRevRef.current) {
+        lastStreamRevRef.current = result.rev;
+      }
+      const serverIsOperator = result.owner === 'operator';
+      const holds =
+        take &&
+        serverIsOperator &&
+        (result.claim === undefined || !held || result.claim === held.claim);
+      if (holds && held && heldRef.current === held) {
+        held.active = true;
+        held.superseded = false;
+      } else if ((!take || !holds) && heldRef.current === held) {
+        heldRef.current = null;
+      }
+      if (rfbRef.current) rfbRef.current.viewOnly = !holds;
+      setOperator(holds);
+      setServerOwner(serverIsOperator ? 'operator' : 'agent');
     } catch {
+      if (held && !take && heldRef.current === held) held.releasing = false;
       if (!isStale()) setControlFailed(true);
     } finally {
       if (changeRef.current === change) markPending(null);

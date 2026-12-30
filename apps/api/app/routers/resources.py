@@ -92,7 +92,7 @@ from redcell_core.schemas import (
     ShellWriteInput,
     UpdateSessionInput,
 )
-from redcell_core.security import current_user
+from redcell_core.security import current_login_id, current_user
 from redcell_core.shell_output import pick_buffer
 from redcell_core.signing import signed
 from redcell_core.storage import storage
@@ -544,14 +544,22 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
 
 
 @router.post("/sessions/{sid}/browser/control")
-async def browser_control(sid: str, body: BrowserControlInput, s: AsyncSession = Depends(db)) -> dict[str, str]:
+async def browser_control(
+    sid: str,
+    body: BrowserControlInput,
+    login_id: str | None = Depends(current_login_id),
+    s: AsyncSession = Depends(db),
+) -> dict[str, str | int | None]:
     await _get_session(s, sid)
-    owner = await steer.set_browser_owner(sid, body.owner, body.claim, if_held=body.if_held)
-    if owner is None:
+    state = await steer.set_browser_state_with_rev(
+        sid, body.owner, body.claim, if_held=body.if_held, login_id=login_id,
+    )
+    if state is None:
         raise HTTPException(503, "could not persist browser control; retry")
+    owner, claim, rev = state
     # Publish only after the durable write succeeds (live update; the worker reads the durable value authoritatively).
-    await bus.publish_json(browser_channel(sid), {"owner": owner})
-    return {"owner": owner}
+    await bus.publish_json(browser_channel(sid), {"owner": owner, "claim": claim, "rev": rev})
+    return {"owner": owner, "claim": claim, "rev": rev}
 
 
 # ---- agents ----
