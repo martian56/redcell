@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 
 import pytest
 from redcell_core.engine import governor as gov_mod
@@ -46,6 +47,30 @@ def test_acquire_consumes_burst_then_waits_and_isolates_hosts(monkeypatch):
     waited = asyncio.run(gov.acquire("a.example"))
     assert waited == PROFILES["quiet"]["delay"]
     assert sleeps == [PROFILES["quiet"]["delay"]]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_acquires_to_one_host_are_spread_out():
+    gov = NoiseGovernor("quiet")
+    gov.base_delay = 0.1
+    gov.burst = 1
+    start = time.monotonic()
+    done: list[float] = []
+
+    async def go(host: str) -> float:
+        waited = await gov.acquire(host)
+        done.append(time.monotonic() - start)
+        return waited
+
+    waits = await asyncio.gather(*(go("h") for _ in range(5)))
+    assert sorted(waits) == pytest.approx([0.0, 0.1, 0.2, 0.3, 0.4], abs=0.02)
+    assert sorted(done) == pytest.approx([0.0, 0.1, 0.2, 0.3, 0.4], abs=0.05)
+
+    other = asyncio.create_task(gov.acquire("other"))
+    held = asyncio.create_task(gov.acquire("h"))
+    assert await other == 0.0
+    assert not held.done()
+    await held
 
 
 def test_acquire_refills_tokens_over_time(monkeypatch):
