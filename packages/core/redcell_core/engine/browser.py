@@ -172,9 +172,26 @@ def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
         if reasons:
             row["looks_sensitive"] = reasons
         items.append(row)
+    items.sort(key=lambda row: "looks_sensitive" not in row)
     out: dict[str, Any] = {"count": int(store.get("count") or len(items)), "items": items}
     if store.get("error"):
         out["error"] = str(store["error"])[:200]
+    return out
+
+
+def _fit_storage(out: dict[str, Any], limit: int) -> dict[str, Any]:
+    views = (out["local_storage"], out["session_storage"])
+    while len(json.dumps(out)) > limit:
+        filled = [view for view in views if view["items"]]
+        if filled:
+            view = max(filled, key=lambda v: ("looks_sensitive" not in v["items"][-1], len(json.dumps(v["items"]))))
+            view["items"].pop()
+            view["omitted"] = view.get("omitted", 0) + 1
+        elif out["flagged"]:
+            out["flagged"].pop()
+            out["flagged_omitted"] = out.get("flagged_omitted", 0) + 1
+        else:
+            break
     return out
 
 
@@ -184,8 +201,10 @@ def storage_view(res: dict[str, Any]) -> dict[str, Any]:
     local, session = _store_view(res.get("local")), _store_view(res.get("session"))
     flagged = [f"{label}:{row['key']}" for label, view in (("localStorage", local), ("sessionStorage", session))
                for row in view["items"] if row.get("looks_sensitive")]
-    return {"ok": True, "url": res.get("url"), "origin": res.get("origin") or page_origin(str(res.get("url") or "")),
-            "local_storage": local, "session_storage": session, "flagged": flagged}
+    url = str(res.get("url") or "")
+    out = {"ok": True, "url": url[:NETWORK_URL_CHARS], "origin": res.get("origin") or page_origin(url),
+           "flagged": flagged, "local_storage": local, "session_storage": session}
+    return _fit_storage(out, result_limit("browser_storage"))
 
 
 def eval_view(res: dict[str, Any]) -> dict[str, Any]:
