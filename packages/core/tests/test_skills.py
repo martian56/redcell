@@ -355,7 +355,7 @@ def test_render_gives_each_skill_an_equal_share():
     assert rendered.endswith("closing step")
 
 
-def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog):
+def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog, monkeypatch):
     import logging
 
     from redcell_core.skills.loader import SESSION_KINDS
@@ -367,12 +367,13 @@ def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog):
         "---\nname: web-demo\ndescription: Demo playbook.\nkinds: [web]\n---\n\nCheck the app.\n",
         encoding="utf-8",
     )
+    monkeypatch.setattr(logging.getLogger("redcell"), "propagate", True)
     with caplog.at_level(logging.WARNING, logger="redcell.skills.loader"):
         loaded = load_skills(extra_dir=tmp_path)
     assert any(s.name == "web-demo" for s in loaded)
     warning = "\n".join(r.getMessage() for r in caplog.records)
     assert str(skill_file) in warning
-    assert "web" in warning
+    assert "unknown kinds: web" in warning
     for kind in SESSION_KINDS:
         assert kind in warning
 
