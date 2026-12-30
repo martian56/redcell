@@ -133,7 +133,7 @@ export function ProxyPanel() {
             value={status}
             onChange={setStatus}
             placeholder="Status"
-            className="!h-7 !py-0 !text-[11px]"
+            className="!h-7 !py-0 !text-[11px] phone:!h-auto phone:min-h-[var(--rc-tap-min)]"
             options={STATUS_OPTIONS}
           />
         </div>
