@@ -1252,4 +1252,37 @@ describe('inline approvals in chat', () => {
       Element.prototype.scrollIntoView = orig;
     }
   });
+
+  it('waits for fresh data before giving up on an approval that is not in the cached list', async () => {
+    const scrollIntoView = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const key = ['interception-events', 'ses-1', 'pending'];
+    try {
+      const view = renderPanel();
+      await waitFor(() => expect(qc.getQueryData(key)).toEqual([]));
+      let answer: (events: unknown[]) => void = () => undefined;
+      h.api.interceptions.listEvents.mockImplementation(
+        () => new Promise((resolve) => { answer = resolve as typeof answer; }) as never,
+      );
+      h.ui.approvalFocus = { eventId: 'ie-1', n: 21 };
+      view.rerender(panel());
+      expect(h.ui.approvalHandled).not.toHaveBeenCalled();
+
+      await act(async () => answer([pendingApproval]));
+      await waitFor(() => expect(h.ui.approvalHandled).toHaveBeenCalledWith(21));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
+      expect(document.querySelector('[data-approval-id="ie-1"]')).toHaveClass('q-flash');
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it('drops the focus request once fresh data shows the call is already decided', async () => {
+    const view = renderPanel();
+    await waitFor(() => expect(qc.getQueryData(['interception-events', 'ses-1', 'pending'])).toEqual([]));
+    h.ui.approvalFocus = { eventId: 'ie-gone', n: 22 };
+    view.rerender(panel());
+    await waitFor(() => expect(h.ui.approvalHandled).toHaveBeenCalledWith(22));
+  });
 });

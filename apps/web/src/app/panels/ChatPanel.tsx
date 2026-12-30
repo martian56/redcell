@@ -575,10 +575,11 @@ export function ChatPanel() {
   const { start: startRun, pending: starting } = useStartRun(sessionId);
   const addAssessment = useAssessmentUpload(sessionId ?? '');
   const planning = session?.status === 'planning' && run?.kind === 'planning';
-  const { data: pendingInterceptions, isFetched: interceptionsFetched } = useInterceptionEvents(
-    !planning ? sessionId : null,
-    'pending',
-  );
+  const {
+    data: pendingInterceptions,
+    dataUpdatedAt: interceptionsUpdatedAt,
+    refetch: refetchInterceptions,
+  } = useInterceptionEvents(!planning ? sessionId : null, 'pending');
   const pendingApprovals = useMemo(
     () =>
       (pendingInterceptions ?? [])
@@ -699,13 +700,23 @@ export function ChatPanel() {
   }, [flash]);
 
   const focusedApprovalFor = useRef(0);
+  const approvalCheck = useRef({ n: 0, since: 0 });
   const [approvalFlash, setApprovalFlash] = useState<string | null>(null);
   useEffect(() => {
     if (!approvalFocus || focusedApprovalFor.current === approvalFocus.n || !scrollerEl) return;
     const target = scrollerEl.querySelector<HTMLElement>(
       `[data-approval-id="${CSS.escape(approvalFocus.eventId)}"]`,
     );
-    if (!target && !interceptionsFetched) return;
+    if (!target) {
+      if (planning || !sessionId) return;
+      if (approvalCheck.current.n !== approvalFocus.n) {
+        approvalCheck.current = { n: approvalFocus.n, since: interceptionsUpdatedAt };
+        void refetchInterceptions();
+        return;
+      }
+      if (interceptionsUpdatedAt <= approvalCheck.current.since) return;
+      if (pendingInterceptions?.some((ev) => ev.id === approvalFocus.eventId)) return;
+    }
     focusedApprovalFor.current = approvalFocus.n;
     approvalHandled?.(approvalFocus.n);
     if (!target) return;
@@ -714,7 +725,19 @@ export function ChatPanel() {
     setAtBottom(false);
     target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
     setApprovalFlash(approvalFocus.eventId);
-  }, [approvalFocus, approvalHandled, interceptionsFetched, scrollerEl, runId, revealN, pendingApprovals.length]);
+  }, [
+    approvalFocus,
+    approvalHandled,
+    interceptionsUpdatedAt,
+    pendingApprovals,
+    pendingInterceptions,
+    planning,
+    refetchInterceptions,
+    revealN,
+    runId,
+    scrollerEl,
+    sessionId,
+  ]);
   useEffect(() => {
     if (!approvalFlash) return;
     const t = setTimeout(() => setApprovalFlash(null), 2400);
