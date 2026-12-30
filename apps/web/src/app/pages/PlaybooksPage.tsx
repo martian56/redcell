@@ -461,6 +461,7 @@ function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
           className="input"
           style={{ width: 240 }}
           aria-label="Filter playbooks"
+          data-unsaved={false}
           placeholder="Filter playbooks"
           value={query}
           onChange={(e) => setQuery(e.target.value)}

@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import type { Agent, AgentGraph, EventMsg, Finding, RunContext } from '@redcell/api-client';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
+import { trackLink } from '@/lib/liveLink';
 import { parseChatCompaction, type ChatCompaction } from '@/lib/compaction';
 import { toast } from '@/components/ui/toast';
 import { isActive } from './agents';
@@ -34,11 +35,20 @@ export function useRunContext(runId: string | null) {
   useLiveUsage(runId);
   useEffect(() => {
     if (!runId) return;
-    return api.events.subscribe(runId, (e) => {
-      if (e.type !== 'compaction') return;
+    const refresh = () => {
       void qc.invalidateQueries({ queryKey: ['context', runId] });
-      void qc.invalidateQueries({ queryKey: ['compactions', runId] });
-    });
+      return qc.invalidateQueries({ queryKey: ['compactions', runId] }, { throwOnError: true });
+    };
+    const link = trackLink(`context:${runId}`, refresh);
+    const unsub = api.events.subscribe(
+      runId,
+      (e) => e.type === 'compaction' && void refresh().catch(() => undefined),
+      link.report,
+    );
+    return () => {
+      unsub();
+      link.release();
+    };
   }, [api, qc, runId]);
   return useQuery({
     queryKey: ['context', runId],
@@ -88,14 +98,14 @@ export function useCompactionNotes(sessionId: string | null, runId: string | nul
     };
     setNotes([]);
     if (!sessionId) return;
-    const unsub = runId ? api.events.subscribe(runId, (e) => add([e])) : undefined;
-    api.events
-      .sessionHistory(sessionId, { type: 'compaction', limit: 500 })
-      .then(add)
-      .catch(() => undefined);
+    const load = () => api.events.sessionHistory(sessionId, { type: 'compaction', limit: 500 }).then(add);
+    const link = trackLink(`compactions:${runId}`, load);
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), link.report) : undefined;
+    load().catch(() => undefined);
     return () => {
       active = false;
       unsub?.();
+      link.release();
     };
   }, [api, sessionId, runId]);
   return notes;
