@@ -238,6 +238,12 @@
   text-align: center;
   border-bottom: none;
 }
+:where(.rc-phone) .tbl-cards .row-actions button {
+  min-width: var(--rc-tap-min);
+  min-height: var(--rc-tap-min);
+  padding: 0 12px;
+  font-size: 12px;
+}
 
 
 :where(.rc-phone) .mnav {
