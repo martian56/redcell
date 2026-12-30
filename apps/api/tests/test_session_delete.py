@@ -1,11 +1,15 @@
 import httpx
+import pytest
 from app.main import app
 from botocore.exceptions import ClientError
+from langgraph.checkpoint.base import empty_checkpoint
 from redcell_core import seed
 from redcell_core.config import settings
 from redcell_core.db import session_scope
+from redcell_core.engine import checkpoint
 from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import reports as reports_repo
+from redcell_core.repositories import runs as runs_repo
 from redcell_core.storage import storage
 
 ADMIN = {"username": "admin", "password": "admin"}
@@ -241,3 +245,50 @@ async def test_an_object_already_removed_is_not_deleted_again_for_its_second_row
 async def test_deleting_an_unknown_session_is_a_404():
     c = await _client()
     assert (await c.delete("/api/v1/sessions/ses_missing")).status_code == 404
+
+
+async def test_deleting_a_session_removes_the_saved_conversation_of_its_runs(monkeypatch):
+    monkeypatch.setattr(checkpoint, "_saver", None)
+    monkeypatch.setattr(settings, "checkpoint_enabled", True)
+    saver = await checkpoint.get_checkpointer()
+    monkeypatch.setattr(settings, "checkpoint_enabled", False)
+    c = await _client()
+    sid = await _session(c, "delete me")
+    other = await _session(c, "keep me")
+    threads = {}
+    async with session_scope() as s:
+        for session_id in (sid, other):
+            run = await runs_repo.create(s, {"session_id": session_id, "name": "run", "status": "completed",
+                                             "model": "m", "provider": "p", "kind": "engagement"})
+            threads[session_id] = {"configurable": {"thread_id": run.id, "checkpoint_ns": ""}}
+    for config in threads.values():
+        await saver.aput(config, empty_checkpoint(), {}, {})
+        assert await saver.aget_tuple(config) is not None
+
+    try:
+        assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+        assert await saver.aget_tuple(threads[sid]) is None
+        assert await saver.aget_tuple(threads[other]) is not None
+        assert (await c.delete(f"/api/v1/sessions/{other}")).status_code == 204
+    finally:
+        await saver.conn.close()
+
+
+async def test_a_failed_checkpoint_cleanup_keeps_the_session_and_can_be_retried(monkeypatch):
+    c = await _client()
+    sid = await _session(c, "retry me")
+    fid = await _upload(c, sid, "a.txt", b"a")
+    forget = checkpoint.forget
+
+    async def broken(s, run_ids):
+        raise RuntimeError("the database is busy")
+
+    monkeypatch.setattr(checkpoint, "forget", broken)
+    with pytest.raises(RuntimeError):
+        await c.delete(f"/api/v1/sessions/{sid}")
+    assert (await c.get(f"/api/v1/sessions/{sid}")).status_code == 200
+    async with session_scope() as s:
+        assert await files_repo.get(s, fid) is None
+
+    monkeypatch.setattr(checkpoint, "forget", forget)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
