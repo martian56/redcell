@@ -58,15 +58,12 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         references = normalize_references(info.get("reference"))
         if references:
             finding["references"] = references
-        remediation = info.get("remediation")
-        template_id = obj.get("template-id")
-        notes = []
+        remediation = str(info.get("remediation") or "").strip()
         if remediation:
-            notes.append(str(remediation))
+            finding["remediation"] = remediation
+        template_id = obj.get("template-id")
         if template_id:
-            notes.append(f"Flagged by nuclei template `{template_id}`.")
-        if notes:
-            finding["remediation"] = " ".join(notes)
+            finding["evidence"] = f"Flagged by nuclei template `{template_id}`."
         findings.append(finding)
     return findings
 
