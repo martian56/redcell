@@ -198,7 +198,7 @@ export function FindingsPage() {
                     <span className="k">Location</span>
                     <span className="v flex items-center gap-1.5">
                       <span className="mono min-w-0">{sel.location}</span>
-                      <CopyButton key={sel.id} text={sel.location} label="Copy location" />
+                      <CopyButton key={`${sel.id} ${sel.location}`} text={sel.location} label="Copy location" />
                     </span>
                   </div>
                   {sel.cwe && (

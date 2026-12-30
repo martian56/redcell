@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
@@ -115,6 +115,24 @@ describe('FindingsPage', () => {
       expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
       expect(writeText).toHaveBeenCalledExactlyOnceWith(long);
       expect(h.toast).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the copy icon when the location changes', async () => {
+      const finding = (await h.api.findings.list())[0]!;
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Copy location' }));
+      await screen.findByRole('button', { name: 'Copied' });
+      h.api.findings.list.mockResolvedValueOnce([{ ...finding, location: '10.0.0.6' }]);
+      await act(() => qc.invalidateQueries());
+      expect(await screen.findByRole('button', { name: 'Copy location' }, { timeout: 500 })).toBeInTheDocument();
+      expect(screen.getAllByText('10.0.0.6').length).toBeGreaterThan(0);
     });
 
     it('says so when the browser refuses', async () => {
