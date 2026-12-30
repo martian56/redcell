@@ -223,6 +223,9 @@ jobs:
   merge-images:
     needs: images
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-merge-${{ matrix.app }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write
@@ -327,6 +330,9 @@ jobs:
   merge-mobile:
     needs: mobile
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-merge-${{ matrix.app }}
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write

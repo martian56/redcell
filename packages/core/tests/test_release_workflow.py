@@ -217,6 +217,12 @@ def test_only_the_promotion_job_writes_latest_and_it_runs_after_every_manifest()
     assert "promote-latest" in jobs["release"]["needs"]
 
 
+def test_overlapping_releases_write_a_version_tag_one_after_the_other():
+    jobs = _workflow("release.yml")["jobs"]
+    for job in ("merge-images", "merge-mobile"):
+        assert jobs[job]["concurrency"] == {"group": "release-merge-${{ matrix.app }}", "cancel-in-progress": False}
+
+
 def test_only_one_release_moves_latest_at_a_time():
     concurrency = _workflow("release.yml")["jobs"]["promote-latest"]["concurrency"]
     assert concurrency == {"group": "release-promote-latest", "cancel-in-progress": False}
