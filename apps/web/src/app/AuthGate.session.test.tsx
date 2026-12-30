@@ -66,7 +66,7 @@ describe('AuthGate session check', () => {
     expect(me).toHaveBeenCalledTimes(2);
     expect(useSession.getState().authed).toBe(true);
     expect(screen.getByRole('status').textContent).toMatch(/could not reach the server/i);
-    expect(screen.getByRole('button', { name: /try now/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /try now/i })).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(retryDelayMs(1));

@@ -110,7 +110,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
               <p role="status" className="text-[13px] text-muted">
                 Could not reach the server. Still trying to connect…
               </p>
-              <Button variant="default" onClick={() => retryNowRef.current?.()}>
+              <Button className="phone:min-h-[var(--rc-tap-min)]" onClick={() => retryNowRef.current?.()}>
                 Try now
               </Button>
             </>
