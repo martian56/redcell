@@ -156,6 +156,8 @@ jobs:
           build-args: |
             VERSION=${{ steps.v.outputs.version }}
             ${{ matrix.app == 'mobile' && format('KALI_VERSION={0}', steps.v.outputs.kali) || '' }}
+          labels: |
+            io.redcell.${{ matrix.app }}.version=${{ steps.v.outputs.version }}
           tags: |
             ${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}
           cache-from: type=gha,scope=${{ matrix.app }}
@@ -200,7 +202,19 @@ jobs:
 
       - name: Promote version tags to :latest
         run: |
-          owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          latest_version() {
+            local image
+            if ! image=$(docker buildx imagetools inspect "$1:latest" --format '{{ json .Image }}' 2>"$RUNNER_TEMP/inspect.err"); then
+              if grep -qF "$1:latest: not found" "$RUNNER_TEMP/inspect.err"; then
+                return 0
+              fi
+              cat "$RUNNER_TEMP/inspect.err" >&2
+              return 1
+            fi
+            jq -r --arg label "$2" '[.. | objects | .[$label]? // empty] | first // ""' <<<"$image"
+          }
+
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
           api=$(grep -m1 -E '^version' apps/api/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
           worker=$(grep -m1 -E '^version' apps/worker/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
           web=$(jq -r .version apps/web/package.json)
@@ -210,6 +224,11 @@ jobs:
             app="${pair%%:*}"
             ver="${pair#*:}"
             img="ghcr.io/$owner/redcell-$app"
+            current=$(latest_version "$img" "io.redcell.$app.version")
+            if [ -n "$current" ] && [ "$(printf '%s\n' "$current" "$ver" | sort -V | tail -n1)" != "$ver" ]; then
+              echo "::notice::$img:latest is already at $current, not moving it back to $ver"
+              continue
+            fi
             echo "Promoting $img:$ver -> $img:latest"
             docker buildx imagetools create -t "$img:latest" "$img:$ver"
           done
