@@ -11,7 +11,14 @@ import sys
 import time
 from collections import deque
 
-from rc_browser_exclusions import ExclusionGuard
+from rc_browser_exclusions import (
+    ExclusionGuard,
+    ExclusionProxy,
+    ExclusionsUnreadable,
+    excluded_request_host,
+    resolve_host,
+    uses_upstream_proxy,
+)
 
 CDP = "http://localhost:9222"
 NETLOG_FILE = "/tmp/rc-netlog.json"
@@ -117,6 +124,28 @@ def _agent_page(ctx):
     return ctx.pages[0] if ctx.pages else None
 
 
+async def _leave_excluded_pages(browser, exclusions):
+    for ctx in browser.contexts:
+        for page in ctx.pages:
+            if any(excluded_request_host(frame.url, exclusions) for frame in page.frames):
+                try:
+                    await page.goto("about:blank", timeout=5000)
+                except Exception:
+                    await page.close()
+
+
+async def _apply_changes(browser, guard, proxy, applied):
+    try:
+        exclusions = guard.store.current()
+    except ExclusionsUnreadable:
+        proxy.close_excluded()
+        return None
+    if exclusions != applied:
+        proxy.close_excluded()
+        await _leave_excluded_pages(browser, exclusions)
+    return exclusions
+
+
 async def main():
     from playwright.async_api import async_playwright
 
@@ -126,8 +155,12 @@ async def main():
         async with async_playwright() as pw:
             browser = await pw.chromium.connect_over_cdp(CDP)
             browser_cdp = await browser.new_browser_cdp_session()
-            guard = ExclusionGuard(browser_cdp, on_blocked=log.mark_excluded)
+            guard = ExclusionGuard(browser_cdp, on_blocked=log.mark_excluded,
+                                   resolve=None if uses_upstream_proxy() else resolve_host)
+            proxy = ExclusionProxy(guard.store, guard.blocked)
+            listener = await proxy.start()
             await guard.start()
+            applied = None
 
             ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
 
@@ -146,8 +179,9 @@ async def main():
             ctx.on("response", log.response)
             ctx.on("requestfinished", lambda r: asyncio.ensure_future(log.finished(r)))
             ctx.on("requestfailed", log.failed)
-            while browser.is_connected():
+            while browser.is_connected() and listener.is_serving():
                 log.flush()
+                applied = await _apply_changes(browser, guard, proxy, applied)
                 await asyncio.sleep(FLUSH_SECONDS)
     finally:
         if guard is not None:

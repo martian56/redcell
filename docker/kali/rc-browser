@@ -94,6 +94,24 @@ def _blocked_navigation(entries):
     return None
 
 
+def _refused_page(page, entries, error=""):
+    if "ERR_BLOCKED_BY_CLIENT" in error or "ERR_SOCKS_CONNECTION" in error or _on_error_page(page):
+        return entries[0] if entries else None
+    return None
+
+
+def _on_error_page(page):
+    return str(page.url or "").startswith("chrome-error://")
+
+
+def _explain(error):
+    if "ERR_SOCKS_CONNECTION_HOST_UNREACHABLE" in error:
+        return f"the host name did not resolve ({error})"
+    if "ERR_SOCKS_CONNECTION_FAILED" in error:
+        return f"the connection was refused or timed out ({error})"
+    return error
+
+
 def _blocked_subresource_hosts(entries):
     hosts = []
     seen = set()
@@ -109,7 +127,7 @@ def _blocked_subresource_hosts(entries):
 
 def _clear_error_page(page):
     try:
-        if str(page.url or "").startswith("chrome-error://"):
+        if _on_error_page(page):
             page.goto("about:blank", wait_until="domcontentloaded", timeout=5000)
     except Exception:
         pass
@@ -153,7 +171,7 @@ def _with_navigation(page, act):
             act()
         except Exception as exc:
             hits = _blocked_since(since_seq)
-            nav_hit = _blocked_navigation(hits) or (hits[0] if hits and "ERR_BLOCKED_BY_CLIENT" in str(exc) else None)
+            nav_hit = _blocked_navigation(hits) or _refused_page(page, hits, str(exc))
             if nav_hit is not None:
                 _clear_error_page(page)
                 return {**blocked_error(nav_hit), "url": page.url}
@@ -168,7 +186,7 @@ def _with_navigation(page, act):
     finally:
         page.remove_listener("response", on_response)
     hits = _blocked_since(since_seq)
-    nav_hit = _blocked_navigation(hits)
+    nav_hit = _blocked_navigation(hits) or _refused_page(page, hits)
     if nav_hit is not None:
         _clear_error_page(page)
         return {**blocked_error(nav_hit), "url": page.url}
@@ -277,13 +295,13 @@ def _open(page, url, exclusions):
         resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
     except Exception as exc:
         hits = _blocked_since(since_seq)
-        nav_hit = _blocked_navigation(hits) or (hits[0] if hits and "ERR_BLOCKED_BY_CLIENT" in str(exc) else None)
+        nav_hit = _blocked_navigation(hits) or _refused_page(page, hits, str(exc))
         if nav_hit is not None:
             _clear_error_page(page)
             return {**blocked_error(nav_hit), "url": page.url}
         raise
     hits = _blocked_since(since_seq)
-    nav_hit = _blocked_navigation(hits)
+    nav_hit = _blocked_navigation(hits) or _refused_page(page, hits)
     if nav_hit is not None:
         _clear_error_page(page)
         return {**blocked_error(nav_hit), "url": page.url}
@@ -303,7 +321,7 @@ def _run(action, argv):
         _out(_set_exclusions(argv))
         return
     exclusions = read_exclusions()
-    if action in ("open", "click", "type", "eval") and exclusions and not _guard_alive():
+    if not _guard_alive():
         _out({"ok": False, "error": "browser exclusion guard is not running; restart the browser and retry"})
         return
     from playwright.sync_api import sync_playwright
@@ -374,7 +392,7 @@ def main(argv):
     try:
         _run(argv[0], argv[1:])
     except Exception as exc:
-        _out({"ok": False, "error": (str(exc) or type(exc).__name__)[:300]})
+        _out({"ok": False, "error": _explain(str(exc) or type(exc).__name__)[:300]})
 
 
 if __name__ == "__main__":

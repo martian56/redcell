@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import asyncio
 import importlib.machinery
 import importlib.util
@@ -129,7 +130,6 @@ def test_exclusion_store_reloads_atomic_updates_without_restart(tmp_path):
     mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
     excl_file = str(tmp_path / "exclusions.json")
     store = mod.ExclusionStore(excl_file)
-    assert store.current() == []
 
     mod.write_exclusions([" admin.example.com ", "", "10.0.0.5"], excl_file)
     assert store.current() == ["admin.example.com", "10.0.0.5"]
@@ -499,3 +499,181 @@ async def test_api_start_browser_syncs_exclusions_before_starting(monkeypatch):
     assert len(calls) == 2
     assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-12345678", "rc-browser", "exclusions")
     assert calls[1] == ("docker", "exec", "redcell-exec-ses-12345678", "rc-browserd", "start")
+
+
+SHARED_MATCHER = (
+    "_as_ip", "_strict_ip", "_octet_values", "_Range", "_address_range", "_entry_range", "_bracketed_ipv6",
+    "target_host", "_canonical_ip", "_loose_ip", "_canonical_ranges", "_interval_intersects_octets",
+    "_ranges_intersect", "_range_overlaps", "is_excluded", "_BRACKETED_RE", "_OCTET_PIECE", "_OCTET",
+    "_OCTET_RANGE_RE", "_ANY_OCTET", "_MAPPED_FIRST", "_MAPPED_LAST",
+)
+
+
+def _definitions(path: Path) -> dict[str, str]:
+    found = {}
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign):
+            found[node.targets[0].id] = ast.dump(node)
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            if ast.get_docstring(node):
+                node.body = node.body[1:]
+            found[node.name] = ast.dump(node)
+    return found
+
+
+def test_kali_matcher_is_the_same_code_as_the_core_matcher():
+    core = _definitions(Path(scope.__file__))
+    kali = _definitions(KALI_DIR / "rc_browser_exclusions.py")
+    assert [name for name in SHARED_MATCHER if core[name] != kali[name]] == []
+
+
+@pytest.mark.parametrize("content", [None, "", "not json", "[]", "{}", '{"exclusions": "a.test"}', '{"exclusions": [1]}'])
+async def test_guard_blocks_everything_when_the_list_cannot_be_read(tmp_path, content):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = tmp_path / "exclusions.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    with pytest.raises(mod.ExclusionsUnreadable):
+        mod.read_exclusions(str(path))
+    blocked = str(tmp_path / "blocked.json")
+    guard = mod.ExclusionGuard(_FakeCdp(), exclusions_path=str(path), blocked_path=blocked,
+                               ready_path=str(tmp_path / "ready"))
+    assert await guard.handle_paused({"requestId": "r", "request": {"url": "https://app.test/"},
+                                      "resourceType": "Document"}) is False
+    assert guard.cdp.sent[-1][0] == "Fetch.failRequest"
+    entry = mod.read_blocked_state(blocked)[1][-1]
+    assert "could not be read" in mod.blocked_error(entry)["error"]
+
+
+async def test_guard_blocks_an_allowed_name_that_resolves_to_an_excluded_address(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path, blocked = str(tmp_path / "exclusions.json"), str(tmp_path / "blocked.json")
+    mod.write_exclusions(["10.0.0.0/24"], path)
+
+    async def resolve(host):
+        return {"alias.test": ["192.0.2.1", "10.0.0.5"]}.get(host, ["192.0.2.1"])
+
+    guard = mod.ExclusionGuard(_FakeCdp(), exclusions_path=path, blocked_path=blocked,
+                               ready_path=str(tmp_path / "ready"), resolve=resolve)
+    assert await guard.handle_paused({"requestId": "a", "request": {"url": "https://app.test/"}}) is True
+    assert await guard.handle_paused({"requestId": "b", "request": {"url": "https://alias.test/"}}) is False
+    assert mod.read_blocked_state(blocked)[1][-1]["host"] == "alias.test (10.0.0.5)"
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.data = b""
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        self.data += data
+
+    async def drain(self) -> None:
+        return None
+
+    def can_write_eof(self) -> bool:
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _socks_client(host: str, port: int = 443):
+    reader = asyncio.StreamReader()
+    name = host.encode()
+    reader.feed_data(b"\x05\x01\x00" + b"\x05\x01\x00\x03" + bytes([len(name)]) + name + port.to_bytes(2, "big"))
+    return reader, _Writer()
+
+
+def _proxy(mod, tmp_path, exclusions, addresses):
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions(exclusions, path)
+    dialled: list[tuple[str, int]] = []
+    upstream = (asyncio.StreamReader(), _Writer())
+
+    async def resolve(host):
+        if host not in addresses:
+            raise OSError("not found")
+        return addresses[host]
+
+    async def connect(address, port):
+        dialled.append((address, port))
+        return upstream
+
+    proxy = mod.ExclusionProxy(mod.ExclusionStore(path), mod.BlockedLog(str(tmp_path / "blocked.json")),
+                               resolve=resolve, connect=connect)
+    return proxy, dialled, upstream, path
+
+
+@pytest.mark.parametrize("host, exclusions, code", [
+    ("admin.test", ["admin.test"], 2),
+    ("sub.internal", ["*.internal"], 2),
+    ("167772165", ["10.0.0.5"], 2),
+    ("alias.test", ["10.0.0.0/24"], 2),
+    ("missing.test", ["admin.test"], 4),
+])
+async def test_proxy_never_connects_to_a_refused_host(tmp_path, host, exclusions, code):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, dialled, _, _ = _proxy(mod, tmp_path, exclusions, {"alias.test": ["192.0.2.1", "10.0.0.5"]})
+    reader, writer = _socks_client(host)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05" + bytes([code])
+    assert dialled == [] and writer.closed
+
+
+async def test_proxy_refuses_everything_when_the_list_cannot_be_read(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, dialled, _, path = _proxy(mod, tmp_path, [], {"app.test": ["192.0.2.1"]})
+    Path(path).unlink()
+    reader, writer = _socks_client("app.test")
+    await proxy.handle(reader, writer)
+    assert writer.data[3] == 2 and dialled == []
+
+
+async def test_proxy_relays_allowed_hosts_and_cuts_them_when_they_become_excluded(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, dialled, upstream, path = _proxy(mod, tmp_path, ["admin.test"], {"app.test": ["192.0.2.1"]})
+    reader, writer = _socks_client("app.test")
+    reader.feed_data(b"hello")
+    upstream[0].feed_data(b"world")
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    assert dialled == [("192.0.2.1", 443)]
+    assert upstream[1].data == b"hello" and writer.data.endswith(b"world")
+    proxy.close_excluded()
+    assert not task.done() and proxy.tunnels
+    mod.write_exclusions(["admin.test", "192.0.2.0/24"], path)
+    proxy.close_excluded()
+    await asyncio.wait_for(task, 2)
+    assert writer.closed and upstream[1].closed and proxy.tunnels == {}
+
+
+async def test_browser_starts_with_every_connection_sent_through_the_guard():
+    script = (KALI_DIR / "rc-browserd").read_text(encoding="utf-8")
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    assert f"PROXY_PORT={mod.PROXY_PORT}" in script
+    assert "--proxy-bypass-list=<-loopback>" in script
+    assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in script
+
+
+async def test_newly_excluded_pages_are_left(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    netlog = _load_kali_module("rc_browser_netlog", "rc-browser-netlog")
+    path = str(tmp_path / "exclusions.json")
+    left: list[str] = []
+
+    def page(url):
+        async def goto(to, **_kw):
+            left.append(f"{url} {to}")
+        return SimpleNamespace(frames=[SimpleNamespace(url=url)], goto=goto)
+
+    browser = SimpleNamespace(contexts=[SimpleNamespace(pages=[page("https://a.test/"), page("https://b.test/")])])
+    guard = SimpleNamespace(store=mod.ExclusionStore(path))
+    proxy = SimpleNamespace(close_excluded=lambda: None)
+    mod.write_exclusions([], path)
+    applied = await netlog._apply_changes(browser, guard, proxy, None)
+    assert left == []
+    mod.write_exclusions(["b.test"], path)
+    await netlog._apply_changes(browser, guard, proxy, applied)
+    assert left == ["https://b.test/ about:blank"]

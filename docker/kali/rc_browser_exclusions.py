@@ -5,10 +5,11 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import tempfile
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -17,6 +18,12 @@ EXCLUSIONS_FILE = "/tmp/rc-browser-exclusions.json"
 GUARD_READY_FILE = "/tmp/rc-browser-guard.ready"
 BLOCKED_FILE = "/tmp/rc-browser-blocked.json"
 BLOCKED_BUFFER = 200
+PROXY_HOST = "127.0.0.1"
+PROXY_PORT = 9223
+CONNECT_SECONDS = 10
+ADDRESS_TTL_SECONDS = 5
+UNREADABLE = "the exclusion list could not be read, so every browser request is blocked until it is set again"
+PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy")
 
 _NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
@@ -26,6 +33,11 @@ _OCTET_RANGE_RE = re.compile(rf"(?:{_OCTET}\.){{3}}{_OCTET}")
 _ANY_OCTET = frozenset(range(256))
 _MAPPED_FIRST = ipaddress.IPv6Address("::ffff:0.0.0.0")
 _MAPPED_LAST = ipaddress.IPv6Address("::ffff:255.255.255.255")
+
+
+class ExclusionsUnreadable(Exception):
+    def __init__(self) -> None:
+        super().__init__(UNREADABLE)
 
 
 @dataclass(frozen=True)
@@ -324,16 +336,12 @@ def write_exclusions(exclusions: list[str] | None, path: str = EXCLUSIONS_FILE) 
 def read_exclusions(path: str = EXCLUSIONS_FILE) -> list[str]:
     try:
         with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-    except FileNotFoundError:
-        return []
-    except Exception:
-        return []
-    if isinstance(data, dict):
-        data = data.get("exclusions", [])
-    if not isinstance(data, list):
-        return []
-    return normalize_exclusions(data)
+            entries = json.load(fh)["exclusions"]
+    except Exception as exc:
+        raise ExclusionsUnreadable from exc
+    if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+        raise ExclusionsUnreadable
+    return normalize_exclusions(entries)
 
 
 class ExclusionStore:
@@ -345,25 +353,35 @@ class ExclusionStore:
     def current(self) -> list[str]:
         try:
             st = os.stat(self.path)
-        except FileNotFoundError:
+        except OSError as exc:
             self._key = None
-            self._exclusions = []
-            return self._exclusions
-        except OSError:
-            return self._exclusions
+            raise ExclusionsUnreadable from exc
         key = (st.st_mtime_ns, st.st_ino, st.st_size)
         if key != self._key:
-            try:
-                with open(self.path, encoding="utf-8") as fh:
-                    data = json.load(fh)
-                if isinstance(data, dict):
-                    data = data.get("exclusions", [])
-                if isinstance(data, list):
-                    self._exclusions = normalize_exclusions(data)
-                    self._key = key
-            except Exception:
-                pass
+            self._key = None
+            self._exclusions = read_exclusions(self.path)
+            self._key = key
         return self._exclusions
+
+
+def uses_upstream_proxy() -> bool:
+    return any(os.environ.get(name) or os.environ.get(name.upper()) for name in PROXY_VARIABLES)
+
+
+async def resolve_host(host: str) -> list[str]:
+    ip = _loose_ip(host)
+    if ip is not None:
+        return [str(ip)]
+    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(info[4][0]).split("%", 1)[0] for info in infos))
+
+
+def _names_addresses(exclusions: list[str]) -> bool:
+    return any(_entry_range(e) is not None or _loose_ip(target_host(e)) is not None for e in exclusions)
+
+
+def excluded_address(addresses: list[str], exclusions: list[str]) -> str | None:
+    return next((ip for ip in addresses if is_excluded(ip, exclusions)), None)
 
 
 def read_blocked_state(path: str = BLOCKED_FILE) -> tuple[int, list[dict[str, Any]]]:
@@ -397,6 +415,7 @@ class BlockedLog:
         resource_type: str = "",
         frame_id: str = "",
         is_navigation: bool = False,
+        unreadable: bool = False,
     ) -> dict[str, Any]:
         self.seq += 1
         entry = {
@@ -407,6 +426,7 @@ class BlockedLog:
             "resource_type": resource_type,
             "frame_id": frame_id,
             "is_navigation": bool(is_navigation),
+            **({"unreadable": True} if unreadable else {}),
         }
         self.entries.append(entry)
         _atomic_write_text(self.path, json.dumps({"seq": self.seq, "entries": list(self.entries)}))
@@ -416,6 +436,8 @@ class BlockedLog:
 def blocked_error(entry: dict[str, Any]) -> dict[str, Any]:
     host = str(entry.get("host") or "")
     url = str(entry.get("url") or "")
+    if entry.get("unreadable"):
+        return {"ok": False, "error": UNREADABLE}
     return {
         "ok": False,
         "blocked_exclusion": True,
@@ -434,13 +456,16 @@ class ExclusionGuard:
         blocked_path: str = BLOCKED_FILE,
         ready_path: str = GUARD_READY_FILE,
         on_blocked: Callable[[dict[str, Any]], None] | None = None,
+        resolve: Callable[[str], Awaitable[list[str]]] | None = None,
     ) -> None:
         self.cdp = cdp
         self.store = ExclusionStore(exclusions_path)
         self.blocked = BlockedLog(blocked_path)
         self.ready_path = ready_path
         self.on_blocked = on_blocked
+        self.resolve = resolve
         self.top_level_targets: set[str] = set()
+        self._addresses: dict[str, tuple[float, list[str]]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
 
     def _on_target_event(self, params: dict[str, Any]) -> None:
@@ -479,6 +504,33 @@ class ExclusionGuard:
         await self.cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
         _atomic_write_text(self.ready_path, f"{os.getpid()}\n")
 
+    async def _lookup(self, host: str) -> list[str]:
+        now = time.monotonic()
+        cached = self._addresses.get(host)
+        if cached is not None and now - cached[0] < ADDRESS_TTL_SECONDS:
+            return cached[1]
+        try:
+            found = await self.resolve(host) if self.resolve is not None else []
+        except (OSError, UnicodeError):
+            found = []
+        if len(self._addresses) > BLOCKED_BUFFER:
+            self._addresses.clear()
+        self._addresses[host] = (now, found)
+        return found
+
+    async def _excluded_host(self, url: str) -> str | None:
+        exclusions = self.store.current()
+        host = excluded_request_host(url, exclusions)
+        if host is not None:
+            return host
+        if self.resolve is None or not _names_addresses(exclusions):
+            return None
+        name = target_host(url) if url.split("://", 1)[0].lower() in _NETWORK_SCHEMES else ""
+        if not name:
+            return None
+        address = excluded_address(await self._lookup(name), exclusions)
+        return f"{name} ({address})" if address is not None else None
+
     async def handle_paused(self, params: dict[str, Any]) -> bool:
         request_id = params.get("requestId")
         if not request_id:
@@ -487,7 +539,12 @@ class ExclusionGuard:
         url = str(request.get("url") or "")
         resource_type = str(params.get("resourceType") or "")
         frame_id = str(params.get("frameId") or "")
-        host = excluded_request_host(url, self.store.current())
+        unreadable = False
+        try:
+            host = await self._excluded_host(url)
+        except ExclusionsUnreadable:
+            unreadable = True
+            host = target_host(url) or url[:200]
         if host is not None:
             is_navigation = resource_type == "Document" and (
                 not frame_id or not self.top_level_targets or frame_id in self.top_level_targets
@@ -499,6 +556,7 @@ class ExclusionGuard:
                 resource_type=resource_type,
                 frame_id=frame_id,
                 is_navigation=is_navigation,
+                unreadable=unreadable,
             )
             if self.on_blocked is not None:
                 try:
@@ -524,3 +582,122 @@ class ExclusionGuard:
             os.unlink(self.ready_path)
         except OSError:
             pass
+
+
+class ExclusionProxy:
+    """Loopback SOCKS5 server that Chromium sends every connection through. It covers what request
+    interception does not see: WebSockets, preconnects and names that resolve to an excluded address."""
+
+    def __init__(
+        self,
+        store: ExclusionStore,
+        blocked: BlockedLog,
+        *,
+        resolve: Callable[[str], Awaitable[list[str]]] = resolve_host,
+        connect: Callable[..., Awaitable[tuple[Any, Any]]] = asyncio.open_connection,
+    ) -> None:
+        self.store = store
+        self.blocked = blocked
+        self.resolve = resolve
+        self.connect = connect
+        self.tunnels: dict[asyncio.Task[Any], tuple[str, str]] = {}
+
+    async def start(self, host: str = PROXY_HOST, port: int = PROXY_PORT) -> Any:
+        return await asyncio.start_server(self.handle, host, port)
+
+    def _refuse_reason(self, host: str, addresses: list[str]) -> tuple[str, bool] | None:
+        try:
+            exclusions = self.store.current()
+        except ExclusionsUnreadable:
+            return host, True
+        if is_excluded(host, exclusions):
+            return host, False
+        address = excluded_address(addresses, exclusions)
+        return (f"{host} ({address})", False) if address is not None else None
+
+    def close_excluded(self) -> None:
+        for task, (host, address) in list(self.tunnels.items()):
+            if self._refuse_reason(host, [address]) is not None:
+                task.cancel()
+
+    async def handle(self, reader: Any, writer: Any) -> None:
+        upstream = None
+        try:
+            target = await asyncio.wait_for(self._read_target(reader, writer), CONNECT_SECONDS)
+            if target is None:
+                return
+            host, port = target
+            code, address, streams = await self._connect(host, port)
+            writer.write(bytes([5, code, 0, 1, 0, 0, 0, 0, 0, 0]))
+            await writer.drain()
+            if streams is None:
+                return
+            up_reader, upstream = streams
+            await self._relay(host, address, (reader, writer), (up_reader, upstream))
+        except (OSError, EOFError, TimeoutError):
+            pass
+        finally:
+            for stream in (writer, upstream):
+                if stream is not None:
+                    stream.close()
+
+    async def _read_target(self, reader: Any, writer: Any) -> tuple[str, int] | None:
+        version, count = await reader.readexactly(2)
+        methods = await reader.readexactly(count)
+        if version != 5 or 0 not in methods:
+            return None
+        writer.write(b"\x05\x00")
+        await writer.drain()
+        version, command, _, kind = await reader.readexactly(4)
+        if version != 5 or command != 1:
+            return None
+        if kind == 3:
+            host = (await reader.readexactly((await reader.readexactly(1))[0])).decode("ascii")
+        elif kind in (1, 4):
+            host = str(ipaddress.ip_address(await reader.readexactly(4 if kind == 1 else 16)))
+        else:
+            return None
+        return host.strip("[]"), int.from_bytes(await reader.readexactly(2), "big")
+
+    async def _connect(self, host: str, port: int) -> tuple[int, str, tuple[Any, Any] | None]:
+        refused = self._refuse_reason(host, [])
+        if refused is None:
+            try:
+                addresses = await self.resolve(host)
+            except (OSError, UnicodeError):
+                return 4, "", None
+            refused = self._refuse_reason(host, addresses)
+        if refused is not None:
+            label, unreadable = refused
+            self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
+            return 2, "", None
+        for address in addresses:
+            try:
+                return 0, address, await asyncio.wait_for(self.connect(address, port), CONNECT_SECONDS)
+            except (OSError, TimeoutError):
+                continue
+        return 5, "", None
+
+    async def _relay(self, host: str, address: str, client: tuple[Any, Any], server: tuple[Any, Any]) -> None:
+        async def pump(source: Any, sink: Any) -> None:
+            while data := await source.read(65536):
+                sink.write(data)
+                await sink.drain()
+            if sink.can_write_eof():
+                sink.write_eof()
+
+        async def both() -> None:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(pump(client[0], server[1]))
+                group.create_task(pump(server[0], client[1]))
+
+        task = asyncio.create_task(both())
+        self.tunnels[task] = (host, address)
+        self.close_excluded()
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()
+            self.tunnels.pop(task, None)
+        if not task.cancelled():
+            task.exception()
