@@ -543,6 +543,27 @@ def test_parsers_return_compact_facts():
     assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]
 
 
+def test_parse_whois_keeps_ripe_org_name_and_inetnum():
+    ripe = gate.parse_whois(
+        "inetnum: 193.0.0.0 - 193.0.7.255\n"
+        "netname: RIPE-NCC\n"
+        "org: ORG-RIEN1-RIPE\n"
+        "country: NL\n"
+        "organisation: RIPE NCC\n"
+        "org-name: RIPE NCC\n"
+        "admin-c: ADMIN-1\n"
+    )
+    assert ripe["summary"] == [
+        "inetnum: 193.0.0.0 - 193.0.7.255",
+        "netname: RIPE-NCC",
+        "org: ORG-RIEN1-RIPE",
+        "country: NL",
+        "org-name: RIPE NCC",
+    ]
+    arin = gate.parse_whois("OrgName: Example Org\nNetRange: 192.0.2.0 - 192.0.2.255\n")
+    assert arin["summary"] == ["OrgName: Example Org", "NetRange: 192.0.2.0 - 192.0.2.255"]
+
+
 def test_parse_http_reports_curl_errors_in_error_field():
     failed = gate.parse_http("curl: (6) Could not resolve host: shop.example.com\n\n== body\n")
     assert failed["status"] == ""
