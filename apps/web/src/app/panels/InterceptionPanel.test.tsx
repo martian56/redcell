@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({
@@ -32,7 +33,9 @@ async function submitRule() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <InterceptionPanel />
+      <MemoryRouter>
+        <InterceptionPanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   await user.click(screen.getByRole('button', { name: 'Rules' }));
@@ -110,7 +113,9 @@ function renderPending() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <InterceptionPanel />
+      <MemoryRouter>
+        <InterceptionPanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   return userEvent.setup();

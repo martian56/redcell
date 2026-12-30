@@ -8,9 +8,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
@@ -101,6 +103,9 @@ if redis.call('STRLEN', KEYS[1]) > max then
 end
 redis.call('SADD', KEYS[2], ARGV[3])
 if fresh then redis.call('SADD', KEYS[3], ARGV[3]) end
+redis.call('SET', KEYS[4], ARGV[4], 'NX')
+local pos = string.format('%.0f', redis.call('INCRBY', KEYS[4], #ARGV[1]))
+redis.call('PUBLISH', ARGV[5], string.char(0) .. pos .. string.char(0) .. ARGV[1])
 """
 
 _SHELL_WITH_HISTORY = _UTF8_TRIM + """
@@ -121,7 +126,7 @@ if seen then
   clears, sent = tonumber(c), tonumber(n)
 end
 if clears < tonumber(ARGV[5]) then
-  redis.call('DEL', KEYS[1])
+  redis.call('DEL', KEYS[1], KEYS[5])
   redis.call('SREM', KEYS[2], sid)
   redis.call('SREM', KEYS[3], sid)
   sent = 0
@@ -131,6 +136,8 @@ local fresh = not existed or redis.call('SISMEMBER', KEYS[3], sid) == 1
 local buf = redis.call('GET', KEYS[1]) or ''
 local unsent = math.min(tonumber(ARGV[4]) - sent, #pending)
 if unsent > 0 then buf = buf .. string.sub(pending, #pending - unsent + 1) end
+local pos = math.max(tonumber(redis.call('GET', KEYS[5]) or '0') + math.max(unsent, 0), tonumber(ARGV[10]))
+if pos > 0 then redis.call('SET', KEYS[5], string.format('%.0f', pos)) end
 if fresh and ARGV[7] == '1' then
   buf = ARGV[6] .. buf
   redis.call('SREM', KEYS[3], sid)
@@ -142,6 +149,26 @@ if ARGV[8] == '1' then redis.call('SADD', KEYS[2], sid) end
 redis.call('HSET', KEYS[4], sid, ARGV[5] .. ':' .. ARGV[4])
 redis.call('EXPIRE', KEYS[4], ARGV[9])
 """
+
+
+def _is_shell_output(channel: str) -> bool:
+    return channel.startswith("shell:")
+
+
+def _first_position() -> int:
+    return int(time.time() * (1 << 20))
+
+
+def _pack_chunk(text: str, end: int) -> str:
+    return f"\x00{end}\x00{text}"
+
+
+def _unpack_chunk(raw: str) -> tuple[str, int | None]:
+    if raw.startswith("\x00"):
+        end, sep, text = raw[1:].partition("\x00")
+        if sep and end.isdecimal():
+            return text, int(end)
+    return raw, None
 
 
 @dataclass
@@ -182,13 +209,14 @@ class _MemoryBackend:
     def __init__(self) -> None:
         self._subs: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
         self._shellbufs: dict[str, str] = {}
+        self._shellpos: dict[str, int] = {}
         self._dirty: set[str] = set()
         self._fresh: set[str] = set()
         self._logs: dict[str, _ShellLog] = defaultdict(_ShellLog)
         self._move_id = uuid.uuid4().hex
 
     async def publish(self, channel: str, message: str) -> None:
-        if channel.startswith("shell:") and not channel.startswith("shellin:"):
+        if _is_shell_output(channel):
             sid = channel[6:]
             if sid not in self._shellbufs:
                 self._fresh.add(sid)
@@ -196,7 +224,11 @@ class _MemoryBackend:
             self._dirty.add(sid)
             log = self._logs[sid]
             log.pending = trim_shell_buffer(log.pending + message)
-            log.total += len(message.encode("utf-8"))
+            size = len(message.encode("utf-8"))
+            log.total += size
+            end = self._shellpos.get(sid, _first_position()) + size
+            self._shellpos[sid] = end
+            message = _pack_chunk(message, end)
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
@@ -315,11 +347,12 @@ class Bus:
                 log = mem._logs.get(sid) or _ShellLog()
                 pipe.eval(
                     _SHELL_MOVE,
-                    4,
+                    5,
                     f"shellbuf:{sid}",
                     SHELL_DIRTY_KEY,
                     SHELL_FRESH_KEY,
                     f"shellmoved:{mem._move_id}",
+                    f"shellpos:{sid}",
                     sid,
                     SHELL_BUFFER_MAX,
                     log.pending,
@@ -329,6 +362,7 @@ class Bus:
                     "0" if log.history is None else "1",
                     "1" if sid in mem._dirty else "0",
                     _MOVED_TTL_SECONDS,
+                    mem._shellpos.get(sid, 0),
                 )
             await pipe.execute()
 
@@ -465,14 +499,16 @@ class Bus:
         return self._memory is not None and not self._fallback
 
     async def publish(self, channel: str, message: str) -> None:
-        if channel.startswith("shell:"):
+        if _is_shell_output(channel):
             await self._shells_settled()
         if self._redis is not None:
-            if channel.startswith("shell:") and not channel.startswith("shellin:"):
-                key = f"shellbuf:{channel[6:]}"
-                await self._redis.eval(_SHELL_APPEND_TRIM, 3, key, SHELL_DIRTY_KEY, SHELL_FRESH_KEY,
-                                       message, SHELL_BUFFER_MAX, channel[6:])
-            await self._redis.publish(channel, message)
+            if _is_shell_output(channel):
+                sid = channel[6:]
+                await self._redis.eval(_SHELL_APPEND_TRIM, 4, f"shellbuf:{sid}", SHELL_DIRTY_KEY,
+                                       SHELL_FRESH_KEY, f"shellpos:{sid}",
+                                       message, SHELL_BUFFER_MAX, sid, _first_position(), channel)
+            else:
+                await self._redis.publish(channel, message)
         elif self._memory is not None:
             await self._memory.publish(channel, message)
         else:
@@ -488,16 +524,27 @@ class Bus:
             return self._memory._shellbufs.get(shell_id, "")
         return ""
 
+    async def shell_snapshot(self, shell_id: str) -> tuple[str, int | None]:
+        if self._redis is not None:
+            text, end = await self._redis.mget(f"shellbuf:{shell_id}", f"shellpos:{shell_id}")
+        elif self._memory is not None:
+            text = self._memory._shellbufs.get(shell_id)
+            end = self._memory._shellpos.get(shell_id)
+        else:
+            text = end = None
+        return text or "", int(end) if text and end is not None else None
+
     async def clear_shell_buffer(self, shell_id: str) -> None:
         await self._shells_settled()
         if self._redis is not None:
             async with self._redis.pipeline(transaction=True) as pipe:
-                pipe.delete(f"shellbuf:{shell_id}")
+                pipe.delete(f"shellbuf:{shell_id}", f"shellpos:{shell_id}")
                 pipe.srem(SHELL_DIRTY_KEY, shell_id)
                 pipe.srem(SHELL_FRESH_KEY, shell_id)
                 await pipe.execute()
         elif self._memory is not None:
             self._memory._shellbufs.pop(shell_id, None)
+            self._memory._shellpos.pop(shell_id, None)
             self._memory._dirty.discard(shell_id)
             self._memory._fresh.discard(shell_id)
             self._memory._logs[shell_id] = _ShellLog(clears=self._memory._logs[shell_id].clears + 1)
@@ -557,6 +604,19 @@ class Bus:
         return ""
 
     async def subscribe(self, channel: str, ready: asyncio.Event | None = None) -> AsyncIterator[str]:
+        shell_output = _is_shell_output(channel)
+        async with aclosing(self._listen(channel, ready)) as messages:
+            async for raw in messages:
+                yield _unpack_chunk(raw)[0] if shell_output else raw
+
+    async def subscribe_shell(
+        self, shell_id: str, ready: asyncio.Event | None = None,
+    ) -> AsyncIterator[tuple[str, int | None]]:
+        async with aclosing(self._listen(shell_channel(shell_id), ready)) as messages:
+            async for raw in messages:
+                yield _unpack_chunk(raw)
+
+    async def _listen(self, channel: str, ready: asyncio.Event | None) -> AsyncIterator[str]:
         if self._redis is None and self._memory is None:
             raise RuntimeError("bus not connected")
         pubsub: Any | None = None
@@ -585,11 +645,13 @@ class Bus:
                     with contextlib.suppress(Exception):
                         await pubsub.aclose()
                     raise
-            if ready is not None:
-                ready.set()
             try:
                 async for msg in pubsub.listen():
-                    if msg is not None and msg.get("type") == "message":
+                    if msg is None:
+                        continue
+                    if msg.get("type") == "subscribe" and ready is not None:
+                        ready.set()
+                    elif msg.get("type") == "message":
                         yield msg["data"]
             finally:
                 try:

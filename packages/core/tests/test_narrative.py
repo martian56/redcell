@@ -80,6 +80,25 @@ def booked(monkeypatch):
     return calls
 
 
+def test_the_model_gets_the_most_severe_findings_when_a_session_has_more_than_it_can_take(booked):
+    findings = []
+    for fid, severity, cvss in [*((f"info-{i}", "info", 0.0) for i in range(58)),
+                                ("high-7", "high", 7.0), ("high-9", "high", 9.0), ("crit", "critical", None)]:
+        finding = _finding(fid)
+        finding.severity, finding.cvss = severity, cvss
+        findings.append(finding)
+    llm = _FakeLlm([json.dumps({"executive_summary": "Summary.", "findings": {}})])
+
+    asyncio.run(nar_mod.write_narrative(llm, _session(), findings, [], []))
+
+    payload = json.loads(llm.calls[0][-1]["content"].removeprefix("Engagement data:\n"))
+    ids = [f["id"] for f in payload["findings"]]
+    assert len(ids) == 60
+    assert ids[:3] == ["crit", "high-9", "high-7"]
+    assert ids[3:] == [f"info-{i}" for i in range(57)]
+    assert payload["counts"] == {"critical": 1, "high": 2, "medium": 0, "low": 0, "info": 58}
+
+
 def _write(llm):
     return asyncio.run(nar_mod.write_narrative(llm, _session(), [_finding()], [], []))
 

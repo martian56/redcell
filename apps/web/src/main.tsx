@@ -4,6 +4,7 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from '@/lib/query';
 import { ApiProvider } from '@/lib/api';
 import { App } from '@/App';
+import { appUpdateOptions, trackUnsavedInput } from '@/lib/appUpdate';
 import { applyStoredTheme } from '@/lib/theme';
 import { watchPhoneClass } from '@/lib/useIsMobile';
 import { registerSW } from 'virtual:pwa-register';
@@ -17,17 +18,7 @@ import '@/styles/mobile.css';
 applyStoredTheme();
 watchPhoneClass();
 
-const updateSW = registerSW({
-  immediate: true,
-  onRegisteredSW(_swUrl, registration) {
-    if (registration) {
-      setInterval(() => void registration.update(), 60_000);
-    }
-  },
-  onNeedRefresh() {
-    void updateSW(true);
-  },
-});
+registerSW(appUpdateOptions(trackUnsavedInput()));
 
 const el = document.getElementById('root');
 if (!el) throw new Error('#root not found');
