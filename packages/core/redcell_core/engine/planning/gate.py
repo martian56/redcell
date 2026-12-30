@@ -1150,8 +1150,8 @@ def parse_dns(output: str) -> dict[str, Any]:
 
 
 def parse_whois(output: str) -> dict[str, Any]:
-    keep = re.compile(r"^\s*(registrar|registrant (?:organization|country)|org(?:name|anization)?|netname|"
-                      r"country|creation date|created|registry expiry date|name server|cidr|netrange|"
+    keep = re.compile(r"^\s*(registrar|registrant (?:organization|country)|org(?:-?name|anization)?|netname|"
+                      r"country|creation date|created|registry expiry date|name server|cidr|netrange|inet6?num|"
                       r"\"(?:name|handle|startAddress|endAddress|country)\")\s*[:=]", re.I)
     lines = [ln.strip()[:200] for ln in (output or "").splitlines() if keep.match(ln)]
     return {"summary": lines[:30] or [(output or "").strip()[:800]]}
@@ -1174,8 +1174,7 @@ def parse_http(output: str) -> dict[str, Any]:
     text = output or ""
     head, _, body = text.partition("\n== body\n")
     blocks = [b for b in re.split(r"\r?\n\r?\n", head.strip()) if b.strip().upper().startswith("HTTP/")]
-    last = blocks[-1] if blocks else head
-    lines = last.splitlines()
+    lines = blocks[-1].splitlines() if blocks else []
     status = lines[0].strip() if lines else ""
     wanted = ("server", "x-powered-by", "location", "content-type", "set-cookie", "strict-transport-security",
               "content-security-policy", "x-frame-options", "via", "x-generator", "x-aspnet-version")
@@ -1203,7 +1202,7 @@ def parse_http(output: str) -> dict[str, Any]:
     if title:
         out["title"] = re.sub(r"\s+", " ", title.group(1)).strip()[:200]
     if not status:
-        out["error"] = text.strip()[:400]
+        out["error"] = (head.strip() or text.strip())[:400]
     return out
 
 
