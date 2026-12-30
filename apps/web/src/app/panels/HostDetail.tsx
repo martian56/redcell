@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, type ReactNode } from 'react';
 import type { Host } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
 import { timeAgo } from '@/lib/format';
+import { onActivate } from '@/lib/onActivate';
 import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
 import { useCoverageHosts, useFindings, useLoot } from '@/features/hooks';
+import { findingStatusLabel } from '@/features/findingStatus';
 import { coverageForHost, findingsForHost, lootForHost } from '@/features/hostMatch';
 import { SeverityTag } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
@@ -26,15 +28,6 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
       <dd className="min-w-0 text-xs text-muted">{children}</dd>
     </>
   );
-}
-
-function onActivate(fn: () => void) {
-  return (e: KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      fn();
-    }
-  };
 }
 
 export function HostDetail({ host, sessionId, onBack }: { host: Host; sessionId: string | null; onBack: () => void }) {
@@ -176,7 +169,7 @@ export function HostDetail({ host, sessionId, onBack }: { host: Host; sessionId:
                       <div className="truncate font-mono text-[11px] text-faint">{f.location}</div>
                     </td>
                     <td className={cn('px-3 py-2 font-mono text-[11px]', f.status === 'verified' ? 'font-bold text-live' : 'text-faint')}>
-                      {f.status}
+                      {findingStatusLabel(f.status)}
                     </td>
                   </tr>
                 );

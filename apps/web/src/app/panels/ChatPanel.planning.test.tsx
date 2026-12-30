@@ -51,12 +51,12 @@ function box() {
 }
 
 describe('planning in the session chat', () => {
-  it('shows the planning divider, one editable card and older cards as a line', async () => {
+  it('shows the planning divider and only the latest settings card', async () => {
     renderPanel();
     const card = await latestCard();
     expect(screen.getByText(/^Planning, /)).toBeInTheDocument();
     expect(document.querySelectorAll('[data-card="settings"]')).toHaveLength(1);
-    expect(screen.getByText(/^Settings: Lame \(Hack The Box\), Network, 10\.10\.10\.3, VPN/)).toBeInTheDocument();
+    expect(screen.queryByText(/^Settings: /)).toBeNull();
     expect(within(card).getByText('Noise profile')).toHaveClass('text-accent');
     expect(within(card).getByText('Rules of engagement')).toHaveClass('text-accent');
     expect(within(card).getByText('Name')).toHaveClass('text-faint');
@@ -65,6 +65,19 @@ describe('planning in the session chat', () => {
     expect(within(card).getByRole('button', { name: 'Keep planning' })).toBeInTheDocument();
     expect(box()).toHaveAttribute('placeholder', 'Reply to the planner...');
     expect(screen.queryByRole('button', { name: 'Priority message' })).toBeNull();
+  });
+
+  it('leaves one settings line with the edited values once the run has started', async () => {
+    const view = renderPanel();
+    await latestCard();
+    await h.client.sessions.update('ses-lame', { name: 'Lame again' });
+    const { run } = await h.client.sessions.start('ses-lame');
+    h.ui.activeRunId = run.id;
+    view.unmount();
+    renderPanel();
+    expect(await screen.findByText(/^Settings: Lame again, Network, 10\.10\.10\.3, VPN/)).toBeInTheDocument();
+    expect(screen.getAllByText(/^Settings: /)).toHaveLength(1);
+    expect(document.querySelector('[data-card="settings"]')).toBeNull();
   });
 
   it('writes a field edited in the card to the draft right away', async () => {

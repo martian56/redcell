@@ -9,6 +9,7 @@ Backends stream output line by line through an async callback."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import tempfile
 import uuid
@@ -134,6 +135,15 @@ class SimBackend(ExecutionBackend):
         return ExecResult(exit_code=0, output=body)
 
 
+def _out_of_space(output: str) -> bool:
+    return "no space left on device" in output.lower()
+
+
+def _no_space_message(image: str, where: str) -> str:
+    return (f"not enough free disk space on {where} to download {image}. "
+            "Free some space or use a larger disk, then start the run again.")
+
+
 class LocalDockerBackend(ExecutionBackend):
     kind = "local-docker"
 
@@ -193,7 +203,10 @@ class LocalDockerBackend(ExecutionBackend):
         out = await proc.stdout.read()
         await proc.wait()
         if proc.returncode != 0:
-            lines = out.decode(errors="replace").strip().splitlines()
+            text = out.decode(errors="replace").strip()
+            if _out_of_space(text):
+                raise RuntimeError(_no_space_message(self.image, "the REDCELL server"))
+            lines = text.splitlines()
             raise RuntimeError(f"docker pull {self.image} failed: {lines[-1] if lines else 'unknown error'}")
 
     async def run(self, command: str, on_output: OnOutput | None = None) -> ExecResult:
@@ -491,8 +504,11 @@ class RemoteDockerBackend(ExecutionBackend):
             return
         if on_status:
             await on_status(f"pulling {self.image} on the remote...")
-        if (await self._sh(f"docker pull {self.image}"))[0] == 0:
+        code, out = await self._sh(f"docker pull {self.image}")
+        if code == 0:
             return
+        if _out_of_space(out):
+            raise RuntimeError(_no_space_message(self.image, self.host))
         # Not in a registry (e.g. a locally-built redcell/kali). Transfer the
         # local image to the remote once via `docker save | ssh docker load`.
         if not await self._local_image_present():
@@ -527,9 +543,15 @@ class RemoteDockerBackend(ExecutionBackend):
                 remote.stdin.write(chunk)
                 await remote.stdin.drain()
             remote.stdin.write_eof()
-        finally:
-            await local.wait()
-            await remote.wait()
+        except BaseException:
+            with contextlib.suppress(ProcessLookupError):
+                local.kill()
+            remote.close()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(local.communicate(), timeout=10)
+            raise
+        await local.wait()
+        await remote.wait()
 
     async def ensure(self, on_status: OnOutput | None = None) -> None:
         await self.connection()
@@ -687,6 +709,8 @@ class _RedroidProvision:
         if on_status:
             await on_status(f"pulling {self.redroid_image} on {self._host_label}...")
         code, out = await self._host_sh(f"docker pull {self.redroid_image}")
+        if code != 0 and _out_of_space(out):
+            raise RuntimeError(_no_space_message(self.redroid_image, self._host_label))
         if code != 0:
             raise RuntimeError(f"can't pull {self.redroid_image} on {self._host_label}: {out.strip()[-200:]}")
 

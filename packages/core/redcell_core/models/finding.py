@@ -26,4 +26,7 @@ class Finding(Base):
     retest_at: Mapped[str | None] = mapped_column(String, nullable=True)
     retest_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     decision_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    updated_at: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[str] = mapped_column(String)

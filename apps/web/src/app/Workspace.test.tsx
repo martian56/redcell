@@ -22,7 +22,7 @@ vi.mock('@/features/hooks', () => ({
   useRuns: () => ({ data: undefined }),
   useElapsed: () => 0,
   useModelFacts: () => undefined,
-  useRunControls: () => ({ pause: idle, resume: idle, stop: idle }),
+  useRunControls: () => ({ pause: idle, resume: idle, stop: idle, stopping: [] }),
   useCoverageStats: () => ({ data: undefined }),
   useEngagementMemories: () => ({ data: undefined }),
   useStartSession: () => ({ mutateAsync: async () => undefined, isPending: false }),
@@ -332,4 +332,10 @@ describe('Workspace pop out', () => {
     expect(screen.queryByLabelText(/pending approvals/)).toBeNull();
     sessionData.current = undefined;
   });
+});
+
+it('names the add and close buttons of a panel header', () => {
+  render(<Workspace />);
+  expect(screen.getAllByRole('button', { name: 'Add a tab to this panel' }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole('button', { name: 'Close panel' }).length).toBeGreaterThan(0);
 });

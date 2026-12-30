@@ -10,6 +10,7 @@ from urllib.parse import quote
 from ...cwe import normalize_cwe_id, validate_cwe
 
 _LEVEL = {"critical": "error", "high": "error", "medium": "warning", "low": "note", "info": "note"}
+_LEVEL_ORDER = ("note", "warning", "error")
 
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
@@ -145,15 +146,19 @@ def build_sarif(findings) -> dict:
     results = []
     for f in findings:
         rule_id = rule_id_for(f)
+        level = _LEVEL.get(f.severity, "warning")
         vector = getattr(f, "cvss_vector", None) or None
         references = list(getattr(f, "references", None) or [])
+        description = (getattr(f, "description", None) or "").strip() or None
+        retest_status = getattr(f, "retest_status", None) or None
+        retest_at = getattr(f, "retest_at", None) or None
         if rule_id not in rules:
             cwe_name = validate_cwe(f.cwe).name if rule_id.startswith("CWE-") else None
             rules[rule_id] = {
                 "id": rule_id,
                 "name": (cwe_name or f.title or rule_id)[:120],
                 "shortDescription": {"text": cwe_name or f.title},
-                "defaultConfiguration": {"level": _LEVEL.get(f.severity, "warning")},
+                "defaultConfiguration": {"level": level},
                 "properties": {"security-severity": str(f.cvss or 0.0), "cwe": normalize_cwe_id(f.cwe) or ""},
             }
             if cwe_name:
@@ -161,6 +166,8 @@ def build_sarif(findings) -> dict:
         rule = rules[rule_id]
         if (f.cvss or 0.0) > float(rule["properties"]["security-severity"]):
             rule["properties"]["security-severity"] = str(f.cvss)
+        config = rule["defaultConfiguration"]
+        config["level"] = max(config["level"], level, key=_LEVEL_ORDER.index)
         if references:
             rule.setdefault("helpUri", references[0])
             known = rule["properties"].setdefault("references", [])
@@ -173,9 +180,17 @@ def build_sarif(findings) -> dict:
             props["cvssVector"] = vector
         if references:
             props["references"] = references
+        if description:
+            props["description"] = description
+        if retest_status:
+            props["retestStatus"] = retest_status
+            if f.status == "fixed" and retest_status == "reproducible":
+                props["retestConflict"] = True
+        if retest_at:
+            props["retestAt"] = retest_at
         results.append({
             "ruleId": rule_id,
-            "level": _LEVEL.get(f.severity, "warning"),
+            "level": level,
             "message": {"text": f"{f.title} ({f.severity}, CVSS {f.cvss})"},
             "locations": _locations(f.location),
             "properties": props,

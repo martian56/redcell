@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -15,12 +17,23 @@ const h = vi.hoisted(() => {
     status: 'candidate',
     createdAt: '2026-12-01T00:00:00Z',
   });
-  const findings = [finding('find-1', 'SQL injection', 8.8), finding('find-2', 'Weak TLS', 7.1)] as Finding[];
+  const findings = [
+    finding('find-1', 'SQL injection', 8.8),
+    finding('find-2', 'Weak TLS', 7.1),
+    { ...finding('find-3', 'Missing HSTS', 3.7), severity: 'low', status: 'fixed' },
+    { ...finding('find-4', 'Server banner', 0.0), severity: 'info', status: 'accepted_risk' },
+  ] as Finding[];
   return {
     phone: false,
     api: {
-      sessions: { list: vi.fn(async () => [{ id: 's1', name: 'Lab', findingsCount: 2 }]) },
-      findings: { list: vi.fn(async () => findings), setStatus: vi.fn() },
+      sessions: { list: vi.fn(async () => [{ id: 's1', name: 'Lab', findingsCount: 4 }]) },
+      findings: {
+        list: vi.fn(async () => findings),
+        setStatus: vi.fn(async (id: string, status: string) => ({ ...findings[0], id, status })),
+        create: vi.fn(),
+        update: vi.fn(),
+        history: vi.fn(async () => []),
+      },
     },
   };
 });
@@ -78,5 +91,115 @@ describe('FindingsPage', () => {
     await nextFrame();
     expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('opens New Finding and Edit dialogs and displays Fixed and Accepted Risk labels', async () => {
+    await openPage();
+    fireEvent.click(screen.getByRole('button', { name: 'New Finding' }));
+    expect(await screen.findByRole('dialog', { name: 'New finding' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(await screen.findByRole('dialog', { name: 'Edit finding' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('SQL injection');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    fireEvent.click((await screen.findByText('Server banner')).closest('[role="button"]') as HTMLElement);
+    expect(document.querySelector('.detail')).toHaveTextContent('Accepted Risk');
+    fireEvent.click((await screen.findByText('Missing HSTS')).closest('[role="button"]') as HTMLElement);
+    expect(document.querySelector('.detail')).toHaveTextContent('Fixed');
+  });
+
+  it('filters by Fixed and Accepted Risk statuses', async () => {
+    await openPage();
+    const statusTrigger = screen.getByRole('button', { name: /Status:\s*All/i });
+    fireEvent.click(statusTrigger);
+    const menu = statusTrigger.parentElement?.querySelector('.menu') as HTMLElement;
+    const option = Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Accepted Risk');
+    expect(option).toBeTruthy();
+    fireEvent.click(option as HTMLButtonElement);
+    expect(screen.getAllByText('Server banner').length).toBeGreaterThanOrEqual(1);
+    expect(document.querySelector('.detail')).toHaveTextContent('Server banner');
+    expect(screen.queryByText('Weak TLS')).not.toBeInTheDocument();
+  });
+
+  it('clears incompatible status filter so a newly created finding is visible', async () => {
+    const newFinding: Finding = {
+      id: 'find-new',
+      sessionId: 's1',
+      runId: null,
+      title: 'Freshly created finding',
+      severity: 'medium',
+      cvss: 5.5,
+      location: '/fresh',
+      status: 'candidate',
+      createdAt: '2026-12-29T00:00:00Z',
+    };
+    const items: Finding[] = [
+      { ...newFinding, id: 'find-1', title: 'SQL injection', severity: 'high', cvss: 8.8 },
+      { ...newFinding, id: 'find-2', title: 'Weak TLS', severity: 'high', cvss: 7.1 },
+      { ...newFinding, id: 'find-4', title: 'Server banner', severity: 'info', cvss: 0.0, status: 'accepted_risk' },
+    ];
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [...items]);
+    h.api.findings.create.mockImplementationOnce(async () => {
+      items.push(newFinding);
+      return newFinding;
+    });
+
+    try {
+      await openPage();
+      const statusTrigger = screen.getByRole('button', { name: /Status:\s*All/i });
+      fireEvent.click(statusTrigger);
+      const menu = statusTrigger.parentElement?.querySelector('.menu') as HTMLElement;
+      const option = Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Accepted Risk');
+      fireEvent.click(option as HTMLButtonElement);
+      expect(screen.queryByText('SQL injection')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: 'New Finding' }));
+      fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Freshly created finding' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Create finding' }));
+
+      expect((await screen.findAllByText('Freshly created finding')).length).toBeGreaterThanOrEqual(1);
+      expect(document.querySelector('.detail')).toHaveTextContent('Freshly created finding');
+      expect(screen.getByRole('button', { name: /Status:\s*All/i })).toBeInTheDocument();
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it('keeps long locations wrapped inside the detail panel with a gap', async () => {
+    const longLocation = 'http://localhost:8081/vulnerabilities/sqli_blind/ - parameter: id';
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [
+      {
+        id: 'find-long',
+        sessionId: 's1',
+        title: 'Blind SQL injection',
+        severity: 'high',
+        cvss: 8.8,
+        location: longLocation,
+        status: 'candidate',
+        createdAt: '2026-12-29T00:00:00Z',
+      } as Finding,
+    ]);
+
+    try {
+      await openPage().catch(() => undefined);
+      expect((await screen.findAllByText(longLocation)).length).toBeGreaterThanOrEqual(1);
+      const detail = document.querySelector('.detail');
+      expect(detail).not.toBeNull();
+      const kvRows = Array.from(detail?.querySelectorAll('.kv') ?? []);
+      const locationRow = kvRows.find((row) => row.querySelector('.k')?.textContent?.trim() === 'Location');
+      expect(locationRow).toBeDefined();
+      expect(locationRow?.querySelector('.v')).toHaveTextContent(longLocation);
+
+      const css = readFileSync(resolve(__dirname, '../../styles/design.css'), 'utf8');
+      expect(css).toMatch(/\.kv\s*\{[^}]*gap:\s*12px/s);
+      expect(css).toMatch(/\.kv\s+\.k\s*\{[^}]*flex-shrink:\s*0/s);
+      expect(css).toMatch(/\.kv\s+\.v\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/s);
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
   });
 });

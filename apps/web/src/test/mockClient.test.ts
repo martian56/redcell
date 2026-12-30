@@ -14,6 +14,16 @@ describe('sessions', () => {
     expect(sessions.length).toBeGreaterThan(0);
   });
 
+  it('never reports activity older than the runs and messages of a session', async () => {
+    for (const session of await client.sessions.list()) {
+      const runs = await client.runs.list(session.id);
+      const messages = (await Promise.all(runs.map((run) => client.chat.history(run.id)))).flat();
+      const times = [session.createdAt, ...runs.map((run) => run.startedAt), ...messages.map((m) => m.ts)];
+      const newest = Math.max(...times.map((at) => Date.parse(at)));
+      expect(Date.parse(session.lastActiveAt ?? session.createdAt), session.name).toBeGreaterThanOrEqual(newest);
+    }
+  });
+
   it('creates a session and makes it retrievable', async () => {
     const created = await client.sessions.create({
       name: 'Acme test',
@@ -29,6 +39,17 @@ describe('sessions', () => {
 
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
+  });
+
+  it('takes the run status from the highest id when runs start together', async () => {
+    const finished = await client.runs.get('run-initech-1');
+    const clock = vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(finished.startedAt);
+    const tied = await client.runs.create('ses-initech', {});
+    clock.mockRestore();
+    await client.runs.stop(tied.id);
+    expect(tied.startedAt).toBe(finished.startedAt);
+    expect(finished.id > tied.id).toBe(true);
+    expect((await client.sessions.get('ses-initech')).runStatus).toBe('completed');
   });
 
   it('stores exclusions on create, updates them and clears them to empty', async () => {

@@ -8,6 +8,7 @@ from ...bus import shell_channel, shell_input_channel
 from ...config import settings
 from ...db import session_scope
 from ...repositories import listeners as listeners_repo
+from ...repositories import runs as runs_repo
 from ...repositories import secrets as secrets_repo
 from ...repositories import shells as shells_repo
 from ...shell_output import persist as persist_shell_output
@@ -61,7 +62,6 @@ class ReverseShellMixin:
                     await self._event("listener", "steer",
                                       f"ngrok tunnel failed, using direct callback: {exc}")
         await self._event("listener", "net", f"listener {bind} ({status}); reverse-shell callback -> {callback}")
-        await self._advance_phase("Post-Exploitation")
         self._listener_callbacks[port] = {"listener_id": lid, "callback": callback,
                                           "status": status, "bind": bind}
         return {"listenerId": lid, "bind": bind, "status": status, "callback": callback,
@@ -71,7 +71,8 @@ class ReverseShellMixin:
         async with session_scope() as s:
             await listeners_repo.set_status(s, listener_id, "listening")
             where = self._listener_where()
-            shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "reverse",
+            shell = await shells_repo.create(s, {"id": shells_repo.id_for_listener(listener_id),
+                                                 "session_id": self.session_id, "kind": "reverse",
                                                  "label": f"revsh :{port} @ {where}",
                                                  "status": "running", "host": where, "pty": True})
             shell_id = shell.id
@@ -81,6 +82,11 @@ class ReverseShellMixin:
             self._vpn_tasks().append(task)
         else:
             self._listener_tasks.append(task)
+
+    async def _close_remote_listener(self, listener_id: str, shell_id: str) -> None:
+        async with session_scope() as s:
+            await shells_repo.set_status(s, shell_id, "closed")
+            await listeners_repo.set_status(s, listener_id, "closed")
 
     async def _remote_listener_bridge(self, port: int, listener_id: str, shell_id: str) -> None:
         try:
@@ -93,10 +99,12 @@ class ReverseShellMixin:
                 from ..execution import _shq
                 cmd = f"docker exec -i {self.backend.name} python3 -c {_shq(inner)} {int(port)}"
                 proc = await conn.create_process(cmd, encoding=None)
+        except asyncio.CancelledError:
+            await self._close_remote_listener(listener_id, shell_id)
+            raise
         except Exception as exc:
+            await self._close_remote_listener(listener_id, shell_id)
             await self._event("listener", "steer", f"remote listener failed: {exc}")
-            async with session_scope() as s:
-                await shells_repo.set_status(s, shell_id, "closed")
             return
 
         async def pump_out() -> None:
@@ -141,13 +149,16 @@ class ReverseShellMixin:
                             lst = await listeners_repo.get(s, listener_id)
                             if lst:
                                 lst.sessions_count += 1
+                            run = await runs_repo.get(s, self.run_id)
+                            live = run is not None and run.status in runs_repo.LIVE_STATUSES
                         from .. import caught
                         caught.record(self.session_id, shell_id, remote)
                         await self._event("listener", "net",
                                           f"caught reverse shell {shell_id} from {remote} on "
                                           f"{self._listener_where()}:{port}")
                         await self._hint_panel("terminals", "the agent caught a reverse shell")
-                        await self._advance_phase("Post-Exploitation")
+                        if live:
+                            await self._advance_phase("Post-Exploitation")
 
         out_t = asyncio.create_task(pump_out())
         in_t = asyncio.create_task(pump_in())
@@ -167,3 +178,4 @@ class ReverseShellMixin:
             async with session_scope() as s:
                 await persist_shell_output(self.bus, s, shell_id)
                 await shells_repo.set_status(s, shell_id, "closed")
+                await listeners_repo.set_status(s, listener_id, "closed")

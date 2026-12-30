@@ -28,8 +28,19 @@ x-app-env: &app-env
   REDCELL_KNOWN_HOSTS: /var/lib/redcell/known_hosts
   REDCELL_DEFAULT_PLUGINS: ${REDCELL_DEFAULT_PLUGINS-martian56/redcell-skills}
   REDCELL_GITHUB_TOKEN: ${REDCELL_GITHUB_TOKEN:-}
+  REDCELL_UPLOAD_MAX_MB: ${REDCELL_UPLOAD_MAX_MB:-100}
   REDCELL_EMBED_IDLE_SECONDS: ${REDCELL_EMBED_IDLE_SECONDS:-300}
   REDCELL_EMBED_MIN_FREE_MB: ${REDCELL_EMBED_MIN_FREE_MB:-200}
+  REDCELL_WORKER_MAX_JOBS: ${REDCELL_WORKER_MAX_JOBS:-10}
+  REDCELL_JWT_TTL_HOURS: ${REDCELL_JWT_TTL_HOURS:-168}
+  REDCELL_RATE_LIMIT_ENABLED: ${REDCELL_RATE_LIMIT_ENABLED:-true}
+  REDCELL_LLM_NUM_RETRIES: ${REDCELL_LLM_NUM_RETRIES:-2}
+  REDCELL_LLM_TIMEOUT_SECONDS: ${REDCELL_LLM_TIMEOUT_SECONDS:-120}
+  REDCELL_PLANNING_FOOTPRINT_CALLS: ${REDCELL_PLANNING_FOOTPRINT_CALLS:-20}
+  REDCELL_PLANNING_COST_CAP_USD: ${REDCELL_PLANNING_COST_CAP_USD:-0.5}
+  REDCELL_LOG_LEVEL: ${REDCELL_LOG_LEVEL:-INFO}
+  REDCELL_LOG_FORMAT: ${REDCELL_LOG_FORMAT:-text}
+  REDCELL_SKILLS_DIR: ${REDCELL_SKILLS_DIR:+/skills}
   REDCELL_CALLBACK_HOST: ${REDCELL_CALLBACK_HOST:-host.docker.internal}
   REDCELL_CALLBACK_PORT_MIN: ${REDCELL_CALLBACK_PORT_MIN:-4444}
   REDCELL_CALLBACK_PORT_MAX: ${REDCELL_CALLBACK_PORT_MAX:-4464}
@@ -130,6 +141,7 @@ services:
     entrypoint: ['sh', '-c']
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      REDCELL_ADMIN_PASSWORD: ${REDCELL_ADMIN_PASSWORD:-}
     command:
       - |
         set -e
@@ -154,11 +166,15 @@ services:
         python -c 'import json,sys; ak,sk=open(sys.argv[1]).read().strip(),open(sys.argv[2]).read().strip(); print(json.dumps({"identities":[{"name":"redcell","credentials":[{"accessKey":ak,"secretKey":sk}],"actions":["Admin","Read","Write","List","Tagging"]}]}))' "$$d/s3_access_key" "$$d/s3_secret_key" > "$$d/s3.json.tmp" && mv "$$d/s3.json.tmp" "$$d/s3.json"
         if [ ! -s "$$d/admin_password" ]; then
           umask 077; python -c 'import secrets; print(secrets.token_urlsafe(18))' > "$$d/admin_password"
-          echo "=================================================================="
-          echo " REDCELL first run: generated an admin password:"
-          echo "     $$(cat "$$d/admin_password")"
-          echo " Stored in the redcell_secrets volume. Log in and change it."
-          echo "=================================================================="
+          if [ -n "$$(printf '%s' "$$REDCELL_ADMIN_PASSWORD" | tr -d '[:space:]')" ]; then
+            echo " REDCELL first run: using the password from REDCELL_ADMIN_PASSWORD."
+          else
+            echo "=================================================================="
+            echo " REDCELL first run: generated an admin password:"
+            echo "     $$(cat "$$d/admin_password")"
+            echo " Stored in the redcell_secrets volume. Log in and change it."
+            echo "=================================================================="
+          fi
         fi
     volumes:
       - redcell_secrets:/run/redcell
@@ -187,6 +203,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - redcell_secrets:/run/redcell:ro
       - redcell_data:/var/lib/redcell
+      - ${REDCELL_SKILLS_DIR:-redcell_skills}:/skills:ro
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     healthcheck:
@@ -215,6 +232,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - redcell_secrets:/run/redcell:ro
       - redcell_data:/var/lib/redcell
+      - ${REDCELL_SKILLS_DIR:-redcell_skills}:/skills:ro
     extra_hosts:
       - 'host.docker.internal:host-gateway'
     healthcheck:
@@ -274,5 +292,6 @@ volumes:
   redcell_data: {}
   redcell_seaweed: {}
   redcell_secrets: {}
+  redcell_skills: {}
   caddy_data: {}
   caddy_config: {}

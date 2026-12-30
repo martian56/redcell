@@ -16,6 +16,7 @@ import type {
   Transcription,
   CoverageHostEntry,
   CoverageStats,
+  CreateFindingInput,
   CreateInterceptionRuleInput,
   CreateKnowledgeInput,
   CreateReportInput,
@@ -26,6 +27,7 @@ import type {
   EventMsg,
   FileMeta,
   Finding,
+  FindingHistoryEntry,
   FindingStatus,
   Host,
   InterceptionEvent,
@@ -62,6 +64,7 @@ import type {
   NoiseProfile,
   SetProviderKeyInput,
   SetupStatus,
+  UpdateFindingInput,
   UpdateKnowledgeInput,
   UpdateProxyInput,
   CreateVpnProfileInput,
@@ -92,6 +95,8 @@ import type {
 } from './types';
 
 export type Unsubscribe = () => void;
+
+export type LinkListener = (up: boolean) => void;
 
 export interface BrowserOwnerState {
   owner: 'operator' | 'agent';
@@ -234,11 +239,14 @@ export interface ApiClient {
   agents: {
     graph(runId: string): Promise<AgentGraph>;
     get(id: string): Promise<Agent>;
-    subscribe(runId: string, cb: (usage: AgentUsage) => void): Unsubscribe;
+    subscribe(runId: string, cb: (usage: AgentUsage) => void, onLink?: LinkListener): Unsubscribe;
   };
   findings: {
     list(sessionId: string, params?: ListQuery): Promise<Finding[]>;
     get(id: string): Promise<Finding>;
+    create(sessionId: string, input: CreateFindingInput): Promise<Finding>;
+    update(id: string, input: UpdateFindingInput): Promise<Finding>;
+    history(id: string): Promise<FindingHistoryEntry[]>;
     verify(id: string): Promise<Finding>;
     setStatus(id: string, status: FindingStatus): Promise<Finding>;
     merge(primaryId: string, duplicateIds: string[]): Promise<Finding>;
@@ -324,15 +332,15 @@ export interface ApiClient {
     send(runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage>;
     transcribe(runId: string, fileId: string): Promise<Transcription>;
     speech(messageId: string): Promise<Blob>;
-    subscribe(runId: string, cb: (m: ChatMessage) => void): Unsubscribe;
+    subscribe(runId: string, cb: (m: ChatMessage) => void, onLink?: LinkListener): Unsubscribe;
   };
   events: {
     history(runId: string, params?: ListQuery): Promise<EventMsg[]>;
     sessionHistory(sessionId: string, params?: ListQuery): Promise<EventMsg[]>;
-    subscribe(runId: string, cb: (e: EventMsg) => void): Unsubscribe;
+    subscribe(runId: string, cb: (e: EventMsg) => void, onLink?: LinkListener): Unsubscribe;
   };
   shellIO: {
-    subscribe(shellId: string, cb: (chunk: string) => void): Unsubscribe;
+    subscribe(shellId: string, cb: (chunk: string, end?: number) => void, onLink?: LinkListener): Unsubscribe;
   };
   browser: {
     start(sessionId: string): Promise<{ ok: boolean; detail?: string; owner?: 'operator' | 'agent' }>;

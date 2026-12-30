@@ -1,0 +1,716 @@
+from __future__ import annotations
+
+import ast
+import asyncio
+import importlib.machinery
+import importlib.util
+import json
+import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from redcell_core.engine import scope
+from redcell_core.engine.browser import BrowserManager
+from redcell_core.engine.kinds import get_kind
+from redcell_core.engine.run import gating
+from redcell_core.engine.runner import LiveRunner
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KALI_DIR = REPO_ROOT / "docker" / "kali"
+
+
+def _load_kali_module(name: str, filename: str):
+    path = KALI_DIR / filename
+    if not path.exists():
+        pytest.fail(f"missing Kali browser helper module: {path}")
+    if str(KALI_DIR) not in sys.path:
+        sys.path.insert(0, str(KALI_DIR))
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class _Res:
+    def __init__(self, output: str = '{"ok": true}') -> None:
+        self.output = output
+
+
+class _FakeBackend:
+    def __init__(self, responses=None) -> None:
+        self.commands: list[str] = []
+        self._responses = list(responses) if responses is not None else None
+
+    async def run(self, cmd: str, **_kw):
+        self.commands.append(cmd)
+        if self._responses is not None and self._responses:
+            nxt = self._responses.pop(0)
+            return _Res(nxt(cmd) if callable(nxt) else nxt)
+        return _Res('{"ok": true}')
+
+
+class _FakeCdp:
+    def __init__(self, targets: list[dict] | None = None) -> None:
+        self.sent: list[tuple[str, dict]] = []
+        self.handlers: dict[str, list] = {}
+        self.targets = targets if targets is not None else [{"targetId": "MAIN", "type": "page"}]
+        self.on_send = None
+
+    def on(self, event: str, fn) -> None:
+        self.handlers.setdefault(event, []).append(fn)
+
+    async def send(self, method: str, params: dict | None = None) -> dict:
+        payload = dict(params or {})
+        self.sent.append((method, payload))
+        if self.on_send is not None:
+            self.on_send(method, payload)
+        if method == "Target.getTargets":
+            return {"targetInfos": list(self.targets)}
+        return {}
+
+    async def emit(self, event: str, params: dict) -> None:
+        for fn in list(self.handlers.get(event, [])):
+            res = fn(params)
+            if asyncio.iscoroutine(res):
+                await res
+
+
+@pytest.mark.parametrize("url, exclusions, expected", [
+    ("https://admin.example.com/login", ["admin.example.com"], True),
+    ("https://ADMIN.EXAMPLE.COM.:8443/login", ["admin.example.com"], True),
+    ("https://admin.example.com:9443/login", ["http://admin.example.com:8443"], True),
+    ("https://sub.admin.example.com/a", ["admin.example.com"], True),
+    ("https://api.internal/v1", ["*.internal"], True),
+    ("https://internal/v1", ["*.internal"], True),
+    ("https://app.example.com/", ["admin.example.com"], False),
+    ("http://10.0.0.5:8080/x", ["10.0.0.5"], True),
+    ("http://10.5/", ["10.0.0.5"], True),
+    ("http://0x0a.0.0.5/", ["10.0.0.5"], True),
+    ("http://012.0.0.5/", ["10.0.0.5"], True),
+    ("http://167772165/", ["10.0.0.5"], True),
+    ("http://[::ffff:10.0.0.5]/", ["10.0.0.5"], True),
+    ("http://10.0.0.42/", ["10.0.0.0/24"], True),
+    ("http://10.0.1.1/", ["10.0.0.0/24"], False),
+    ("http://10.0.0.5/", ["10.0.0.0/255.255.255.0"], True),
+    ("http://10.0.0.7/", ["10.0.0.1-10.0.0.9"], True),
+    ("http://10.0.0.10/", ["10.0.0.1-10.0.0.9"], False),
+    ("http://10.1.128.1/", ["10.0-1.0-128.1"], True),
+    ("http://10.0.99.5/", ["10.0.*.1,5"], True),
+    ("http://[2001:db8::42]:8080/", ["2001:db8::/32"], True),
+    ("http://allowed.example.com@admin.example.com/", ["admin.example.com"], True),
+    ("ws://admin.example.com/socket", ["admin.example.com"], True),
+    ("wss://sub.admin.example.com/socket", ["admin.example.com"], True),
+])
+def test_kali_matcher_matches_core_is_excluded(url, exclusions, expected):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    assert scope.is_excluded(url, exclusions) is expected
+    assert mod.is_excluded(url, exclusions) is expected
+    assert (mod.excluded_request_host(url, exclusions) is not None) is expected
+
+
+@pytest.mark.parametrize("url", [
+    "about:blank",
+    "data:text/html,<h1>hi</h1>",
+    "blob:https://admin.example.com/1234",
+    "chrome://settings",
+    "chrome-extension://abc/page.html",
+    "file:///tmp/test.html",
+])
+def test_non_network_browser_urls_are_never_blocked(url):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    assert mod.excluded_request_host(url, ["about", "data", "blob", "chrome", "file", "admin.example.com"]) is None
+
+
+def test_exclusion_store_reloads_atomic_updates_without_restart(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    excl_file = str(tmp_path / "exclusions.json")
+    store = mod.ExclusionStore(excl_file)
+
+    mod.write_exclusions([" admin.example.com ", "", "10.0.0.5"], excl_file)
+    assert store.current() == ["admin.example.com", "10.0.0.5"]
+
+    mod.write_exclusions(["other.example.com"], excl_file)
+    assert store.current() == ["other.example.com"]
+
+    mod.write_exclusions([], excl_file)
+    assert store.current() == []
+
+
+async def test_exclusion_guard_aborts_redirects_subresources_and_dynamic_updates(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    excl_file = str(tmp_path / "exclusions.json")
+    blocked_file = str(tmp_path / "blocked.json")
+    ready_file = str(tmp_path / "guard.ready")
+
+    mod.write_exclusions(["admin.example.com:8443"], excl_file)
+    cdp = _FakeCdp(targets=[{"targetId": "MAIN", "type": "page"}])
+    recorded_before_fail: list[int] = []
+
+    def check_order(method: str, _params: dict):
+        if method == "Fetch.failRequest":
+            seq, entries = mod.read_blocked_state(blocked_file)
+            recorded_before_fail.append(len(entries) if seq else 0)
+
+    cdp.on_send = check_order
+    guard = mod.ExclusionGuard(
+        cdp,
+        exclusions_path=excl_file,
+        blocked_path=blocked_file,
+        ready_path=ready_file,
+    )
+    await guard.start()
+
+    assert Path(ready_file).exists()
+    assert ("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}) in cdp.sent
+
+    # Allowed request continues.
+    await guard.handle_paused({
+        "requestId": "r1",
+        "request": {"url": "https://app.example.com/home"},
+        "frameId": "MAIN",
+        "resourceType": "Document",
+    })
+    assert ("Fetch.continueRequest", {"requestId": "r1"}) in cdp.sent
+
+    # Server-side redirect to excluded host is aborted before leaving browser.
+    await guard.handle_paused({
+        "requestId": "r2",
+        "redirectedRequestId": "r1",
+        "request": {"url": "https://admin.example.com/sso"},
+        "frameId": "MAIN",
+        "resourceType": "Document",
+    })
+    assert ("Fetch.failRequest", {"requestId": "r2", "errorReason": "BlockedByClient"}) in cdp.sent
+    assert recorded_before_fail[-1] >= 1
+
+    # Excluded subresources (image, script, child iframe) are aborted as non-navigation hits.
+    await guard.handle_paused({
+        "requestId": "r3",
+        "request": {"url": "https://admin.example.com/pixel.png"},
+        "frameId": "MAIN",
+        "resourceType": "Image",
+    })
+    await guard.handle_paused({
+        "requestId": "r4",
+        "request": {"url": "https://admin.example.com/embed"},
+        "frameId": "CHILD_IFRAME",
+        "resourceType": "Document",
+    })
+    assert ("Fetch.failRequest", {"requestId": "r3", "errorReason": "BlockedByClient"}) in cdp.sent
+    assert ("Fetch.failRequest", {"requestId": "r4", "errorReason": "BlockedByClient"}) in cdp.sent
+
+    seq, entries = mod.read_blocked_state(blocked_file)
+    assert seq == 3
+    assert [e["is_navigation"] for e in entries] == [True, False, False]
+    assert entries[0]["host"] == "admin.example.com"
+
+    # Mid-run exclusion update takes effect immediately without restarting the guard.
+    await guard.handle_paused({
+        "requestId": "r5",
+        "request": {"url": "https://billing.example.com/pay"},
+        "frameId": "MAIN",
+        "resourceType": "Document",
+    })
+    assert ("Fetch.continueRequest", {"requestId": "r5"}) in cdp.sent
+
+    mod.write_exclusions(["admin.example.com:8443", "billing.example.com"], excl_file)
+    await guard.handle_paused({
+        "requestId": "r6",
+        "request": {"url": "https://billing.example.com/pay"},
+        "frameId": "MAIN",
+        "resourceType": "Document",
+    })
+    assert ("Fetch.failRequest", {"requestId": "r6", "errorReason": "BlockedByClient"}) in cdp.sent
+
+    guard.cleanup()
+    assert not Path(ready_file).exists()
+
+
+async def test_browser_manager_syncs_exclusions_before_start_and_updates_without_restart():
+    be = _FakeBackend()
+    mgr = BrowserManager(be, "ses-1", exclusions=["admin.example.com"])
+
+    await mgr.open("https://app.example.com/")
+    excl_idx = next(i for i, c in enumerate(be.commands) if c.startswith("rc-browser exclusions "))
+    start_idx = next(i for i, c in enumerate(be.commands) if c == "rc-browserd start")
+    open_idx = next(i for i, c in enumerate(be.commands) if c.startswith("rc-browser open "))
+    assert excl_idx < start_idx < open_idx
+
+    # Calling sync_exclusions with unchanged list is a no-op.
+    before_count = len(be.commands)
+    await mgr.sync_exclusions(["admin.example.com"])
+    assert len(be.commands) == before_count
+
+    # Updating exclusions mid-run syncs without restarting rc-browserd.
+    await mgr.sync_exclusions(["admin.example.com", "10.0.0.5"])
+    assert be.commands.count("rc-browserd start") == 1
+    assert be.commands.count("rc-browserd stop") == 0
+    assert be.commands[-1].startswith("rc-browser exclusions ")
+    assert "10.0.0.5" in be.commands[-1]
+
+
+async def test_browser_manager_fails_closed_when_image_lacks_exclusions_support():
+    be = _FakeBackend(responses=['{"ok": false, "error": "unknown action exclusions"}'])
+    mgr = BrowserManager(be, "ses-1", exclusions=["admin.example.com"])
+    out = await mgr.open("https://app.example.com/")
+    assert out["ok"] is False
+    assert "redcell-kali" in out["error"]
+    assert not any(c.startswith("rc-browser open ") for c in be.commands)
+
+
+async def test_dispatch_browser_syncs_mid_run_exclusions_and_reports_request_block(monkeypatch):
+    session = SimpleNamespace(exclusions=["admin.example.com"])
+
+    @asynccontextmanager
+    async def no_db():
+        yield None
+
+    async def get(_s, _sid):
+        return session
+
+    async def owner(_sid):
+        return "agent"
+
+    monkeypatch.setattr(gating, "session_scope", no_db)
+    monkeypatch.setattr(gating.sessions_repo, "get", get)
+    monkeypatch.setattr("redcell_core.engine.run.browser_mobile.steer.get_browser_owner", owner)
+
+    be = _FakeBackend(responses=[
+        '{"ok": true, "exclusions": ["admin.example.com"]}',
+        'ready',
+        json.dumps({
+            "ok": False,
+            "blocked_exclusion": True,
+            "excluded_host": "admin.example.com",
+            "excluded_url": "https://admin.example.com/sso",
+            "error": "request blocked: admin.example.com is excluded (https://admin.example.com/sso); do not touch excluded hosts",
+        }),
+        '{"ok": true, "exclusions": ["admin.example.com", "billing.example.com"]}',
+        '{"ok": true, "url": "https://app.example.com/"}',
+    ])
+    r = LiveRunner(bus=None, run_id="run-1")
+    r.session_id = "ses-1"
+    r.kind = "web"
+    r._kindspec = get_kind("web")
+    r._browser = BrowserManager(be, "ses-1", exclusions=["admin.example.com"])
+    events: list[str] = []
+
+    async def event(_source, _kind, text):
+        events.append(text)
+
+    async def hint(*_args):
+        return None
+
+    r._event = event
+    r._hint_panel = hint
+
+    res = await r._dispatch_browser("browser_click", {"selector": "a.sso"})
+    assert res["ok"] is False
+    assert "admin.example.com" in res["error"]
+    assert "excluded" in res["error"]
+    assert any("admin.example.com" in e for e in events)
+    assert not any("about:blank" in c for c in be.commands)
+
+    # Mid-run DB update is synced automatically on the next browser call without restarting rc-browserd.
+    session.exclusions = ["admin.example.com", "billing.example.com"]
+    ok_res = await r._dispatch_browser("browser_read", {})
+    assert ok_res["ok"] is True
+    assert be.commands.count("rc-browserd start") == 1
+    assert any("billing.example.com" in c for c in be.commands if c.startswith("rc-browser exclusions "))
+
+
+async def test_watch_browser_control_pushes_live_exclusion_updates(monkeypatch):
+    async def owner(_sid):
+        return "agent"
+
+    monkeypatch.setattr("redcell_core.engine.run.browser_mobile.steer.get_browser_owner", owner)
+
+    class _Bus:
+        async def subscribe(self, _channel):
+            yield json.dumps({"exclusions": ["billing.example.com"]})
+
+    be = _FakeBackend()
+    r = LiveRunner(bus=_Bus(), run_id="run-1")
+    r.session_id = "ses-1"
+    r._browser = BrowserManager(be, "ses-1")
+    r._browser._started = True
+
+    async def event(*_args):
+        return None
+
+    r._event = event
+    await r._watch_browser_control()
+    assert r.exclusions == ["billing.example.com"]
+    assert any("billing.example.com" in c for c in be.commands if c.startswith("rc-browser exclusions "))
+
+
+async def test_browser_manager_revives_dead_guard_and_retries():
+    be = _FakeBackend(responses=[
+        '{"ok": true, "exclusions": ["admin.example.com"]}',
+        'ready',
+        '{"ok": false, "error": "browser exclusion guard is not running; restart the browser and retry"}',
+        'already running',
+        '{"ok": true, "url": "https://app.example.com/", "title": "App"}',
+    ])
+    mgr = BrowserManager(be, "ses-1", exclusions=["admin.example.com"])
+    out = await mgr.open("https://app.example.com/")
+    assert out["ok"] is True
+    assert be.commands.count("rc-browserd start") == 2
+
+
+async def test_browser_manager_clears_exclusions_mid_run():
+    be = _FakeBackend()
+    mgr = BrowserManager(be, "ses-1", exclusions=["admin.example.com"])
+    await mgr.open("https://app.example.com/")
+    await mgr.sync_exclusions([])
+    assert be.commands[-1] == "rc-browser exclusions '[]'"
+
+
+def test_rc_browser_exclusions_action_and_blocked_navigation_handling(tmp_path, monkeypatch, capsys):
+    ex_mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    br_mod = _load_kali_module("rc_browser_helper", "rc-browser")
+    excl_file = str(tmp_path / "exclusions.json")
+    blocked_file = str(tmp_path / "blocked.json")
+
+    monkeypatch.setattr(br_mod, "write_exclusions", lambda items: ex_mod.write_exclusions(items, excl_file))
+    monkeypatch.setattr(br_mod, "read_exclusions", lambda: ex_mod.read_exclusions(excl_file))
+    monkeypatch.setattr(br_mod, "read_blocked_state", lambda: ex_mod.read_blocked_state(blocked_file))
+
+    br_mod._run("exclusions", ['["admin.example.com", "10.0.0.5"]'])
+    res = json.loads(capsys.readouterr().out.strip())
+    assert res == {"ok": True, "exclusions": ["admin.example.com", "10.0.0.5"]}
+    assert ex_mod.read_exclusions(excl_file) == ["admin.example.com", "10.0.0.5"]
+
+    br_mod._run("exclusions", ["not-json"])
+    bad = json.loads(capsys.readouterr().out.strip())
+    assert bad["ok"] is False and "invalid exclusions JSON" in bad["error"]
+
+    # Fail closed when exclusions are set and guard is down.
+    monkeypatch.setattr(br_mod, "_guard_alive", lambda: False)
+    br_mod._run("open", ["https://app.example.com/"])
+    down = json.loads(capsys.readouterr().out.strip())
+    assert down["ok"] is False and "exclusion guard is not running" in down["error"]
+
+    # Redirect aborted with ERR_BLOCKED_BY_CLIENT returns clear error naming excluded host.
+    blocked_log = ex_mod.BlockedLog(blocked_file)
+
+    class _FakePage:
+        def __init__(self):
+            self.url = "https://app.example.com/"
+            self.main_frame = object()
+            self.goto_calls: list[str] = []
+
+        def on(self, _ev, _fn):
+            pass
+
+        def remove_listener(self, _ev, _fn):
+            pass
+
+        def wait_for_timeout(self, _ms):
+            pass
+
+        def goto(self, url, **_kw):
+            self.goto_calls.append(url)
+            if url == "about:blank":
+                self.url = "about:blank"
+                return None
+            blocked_log.record(
+                url="https://admin.example.com/sso",
+                host="admin.example.com",
+                resource_type="Document",
+                frame_id="MAIN",
+                is_navigation=True,
+            )
+            self.url = "chrome-error://chromewebdata/"
+            raise RuntimeError("Page.goto: net::ERR_BLOCKED_BY_CLIENT at https://admin.example.com/sso")
+
+        def title(self):
+            return "App"
+
+    page = _FakePage()
+    open_out = br_mod._open(page, "https://app.example.com/redir", ["admin.example.com"])
+    assert open_out["ok"] is False
+    assert open_out["blocked_exclusion"] is True
+    assert open_out["excluded_host"] == "admin.example.com"
+    assert "admin.example.com" in open_out["error"]
+    assert page.url == "about:blank"
+
+    # Click navigating to excluded host without raising still reports blocked_exclusion.
+    def _click_excluded():
+        blocked_log.record(
+            url="https://admin.example.com/settings",
+            host="admin.example.com",
+            resource_type="Document",
+            frame_id="MAIN",
+            is_navigation=True,
+        )
+
+    click_out = br_mod._with_navigation(page, _click_excluded)
+    assert click_out["ok"] is False
+    assert click_out["blocked_exclusion"] is True
+    assert click_out["excluded_host"] == "admin.example.com"
+
+    # Click triggering only a blocked subresource keeps ok=True and reports blocked_excluded_hosts.
+    def _click_subresource():
+        blocked_log.record(
+            url="https://admin.example.com/pixel.png",
+            host="admin.example.com",
+            resource_type="Image",
+            frame_id="MAIN",
+            is_navigation=False,
+        )
+
+    sub_out = br_mod._with_navigation(page, _click_subresource)
+    assert sub_out["ok"] is True
+    assert sub_out["blocked_excluded_hosts"] == ["admin.example.com"]
+
+
+async def test_api_start_browser_syncs_exclusions_before_starting(monkeypatch):
+    from app.routers import resources
+
+    calls: list[tuple[str, ...]] = []
+    long_exclusions = [f"host-{i:02d}.excluded.example.com" for i in range(15)]
+
+    class _Proc:
+        def __init__(self, out: bytes, code: int = 0):
+            self._out = out
+            self.returncode = code
+
+        async def communicate(self):
+            return self._out, b""
+
+    async def fake_exec(*args, **_kw):
+        calls.append(args)
+        if "exclusions" in args:
+            payload = json.dumps({"ok": True, "exclusions": long_exclusions}).encode()
+            assert len(payload) > 200
+            return _Proc(payload + b"\n", 0)
+        return _Proc(b"ready\n", 0)
+
+    monkeypatch.setattr(resources.asyncio, "create_subprocess_exec", fake_exec)
+    session = SimpleNamespace(id="ses-1234567890ab", server_id=None, exclusions=long_exclusions)
+    res = await resources._start_browser(session)
+    assert res["ok"] is True
+    assert len(calls) == 2
+    assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-12345678", "rc-browser", "exclusions")
+    assert calls[1] == ("docker", "exec", "redcell-exec-ses-12345678", "rc-browserd", "start")
+
+
+SHARED_MATCHER = (
+    "_as_ip", "_strict_ip", "_octet_values", "_Range", "_address_range", "_entry_range", "_bracketed_ipv6",
+    "target_host", "_canonical_ip", "_loose_ip", "_canonical_ranges", "_interval_intersects_octets",
+    "_ranges_intersect", "_range_overlaps", "is_excluded", "_BRACKETED_RE", "_OCTET_PIECE", "_OCTET",
+    "_OCTET_RANGE_RE", "_ANY_OCTET", "_MAPPED_FIRST", "_MAPPED_LAST",
+)
+
+
+def _definitions(path: Path) -> dict[str, str]:
+    found = {}
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign):
+            found[node.targets[0].id] = ast.dump(node)
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+            if ast.get_docstring(node):
+                node.body = node.body[1:]
+            found[node.name] = ast.dump(node)
+    return found
+
+
+def test_kali_matcher_is_the_same_code_as_the_core_matcher():
+    core = _definitions(Path(scope.__file__))
+    kali = _definitions(KALI_DIR / "rc_browser_exclusions.py")
+    assert [name for name in SHARED_MATCHER if core[name] != kali[name]] == []
+
+
+@pytest.mark.parametrize("content", [None, "", "not json", "[]", "{}", '{"exclusions": "a.test"}', '{"exclusions": [1]}'])
+async def test_guard_blocks_everything_when_the_list_cannot_be_read(tmp_path, content):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = tmp_path / "exclusions.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    with pytest.raises(mod.ExclusionsUnreadable):
+        mod.read_exclusions(str(path))
+    blocked = str(tmp_path / "blocked.json")
+    guard = mod.ExclusionGuard(_FakeCdp(), exclusions_path=str(path), blocked_path=blocked,
+                               ready_path=str(tmp_path / "ready"))
+    assert await guard.handle_paused({"requestId": "r", "request": {"url": "https://app.test/"},
+                                      "resourceType": "Document"}) is False
+    assert guard.cdp.sent[-1][0] == "Fetch.failRequest"
+    entry = mod.read_blocked_state(blocked)[1][-1]
+    assert "could not be read" in mod.blocked_error(entry)["error"]
+
+
+async def test_guard_blocks_an_allowed_name_that_resolves_to_an_excluded_address(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path, blocked = str(tmp_path / "exclusions.json"), str(tmp_path / "blocked.json")
+    mod.write_exclusions(["10.0.0.0/24"], path)
+
+    async def resolve(host):
+        return {"alias.test": ["192.0.2.1", "10.0.0.5"]}.get(host, ["192.0.2.1"])
+
+    guard = mod.ExclusionGuard(_FakeCdp(), exclusions_path=path, blocked_path=blocked,
+                               ready_path=str(tmp_path / "ready"), resolve=resolve)
+    assert await guard.handle_paused({"requestId": "a", "request": {"url": "https://app.test/"}}) is True
+    assert await guard.handle_paused({"requestId": "b", "request": {"url": "https://alias.test/"}}) is False
+    assert mod.read_blocked_state(blocked)[1][-1]["host"] == "alias.test (10.0.0.5)"
+
+
+class _Writer:
+    def __init__(self) -> None:
+        self.data = b""
+        self.closed = False
+
+    def write(self, data: bytes) -> None:
+        self.data += data
+
+    async def drain(self) -> None:
+        return None
+
+    def can_write_eof(self) -> bool:
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _socks_client(host: str, port: int = 443):
+    reader = asyncio.StreamReader()
+    name = host.encode()
+    reader.feed_data(b"\x05\x01\x00" + b"\x05\x01\x00\x03" + bytes([len(name)]) + name + port.to_bytes(2, "big"))
+    return reader, _Writer()
+
+
+def _proxy(mod, tmp_path, exclusions, addresses):
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions(exclusions, path)
+    dialled: list[tuple[str, int]] = []
+    upstream = (asyncio.StreamReader(), _Writer())
+
+    async def resolve(host):
+        if host not in addresses:
+            raise OSError("not found")
+        return addresses[host]
+
+    async def connect(address, port):
+        dialled.append((address, port))
+        return upstream
+
+    proxy = mod.ExclusionProxy(mod.ExclusionStore(path), mod.BlockedLog(str(tmp_path / "blocked.json")),
+                               resolve=resolve, connect=connect)
+    return proxy, dialled, upstream, path
+
+
+@pytest.mark.parametrize("host, exclusions, code", [
+    ("admin.test", ["admin.test"], 2),
+    ("sub.internal", ["*.internal"], 2),
+    ("167772165", ["10.0.0.5"], 2),
+    ("alias.test", ["10.0.0.0/24"], 2),
+    ("missing.test", ["admin.test"], 4),
+])
+async def test_proxy_never_connects_to_a_refused_host(tmp_path, host, exclusions, code):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, dialled, _, _ = _proxy(mod, tmp_path, exclusions, {"alias.test": ["192.0.2.1", "10.0.0.5"]})
+    reader, writer = _socks_client(host)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05" + bytes([code])
+    assert dialled == [] and writer.closed
+
+
+async def test_proxy_refuses_everything_when_the_list_cannot_be_read(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, dialled, _, path = _proxy(mod, tmp_path, [], {"app.test": ["192.0.2.1"]})
+    Path(path).unlink()
+    reader, writer = _socks_client("app.test")
+    await proxy.handle(reader, writer)
+    assert writer.data[3] == 2 and dialled == []
+
+
+async def test_proxy_relays_allowed_hosts_and_cuts_them_when_they_become_excluded(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, dialled, upstream, path = _proxy(mod, tmp_path, ["admin.test"], {"app.test": ["192.0.2.1"]})
+    reader, writer = _socks_client("app.test")
+    reader.feed_data(b"hello")
+    upstream[0].feed_data(b"world")
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    assert dialled == [("192.0.2.1", 443)]
+    assert upstream[1].data == b"hello" and writer.data.endswith(b"world")
+    proxy.close_excluded()
+    assert not task.done() and proxy.tunnels
+    mod.write_exclusions(["admin.test", "192.0.2.0/24"], path)
+    proxy.close_excluded()
+    await asyncio.wait_for(task, 2)
+    assert writer.closed and upstream[1].closed and proxy.tunnels == {}
+
+
+async def test_browser_starts_with_every_connection_sent_through_the_guard():
+    script = (KALI_DIR / "rc-browserd").read_text(encoding="utf-8")
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    assert f"PROXY_PORT={mod.PROXY_PORT}" in script
+    assert "--proxy-bypass-list=<-loopback>" in script
+    assert "--webrtc-ip-handling-policy=disable_non_proxied_udp" in script
+
+
+async def test_newly_excluded_pages_are_left(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    netlog = _load_kali_module("rc_browser_netlog", "rc-browser-netlog")
+    path = str(tmp_path / "exclusions.json")
+    left: list[str] = []
+
+    def page(url):
+        async def goto(to, **_kw):
+            left.append(f"{url} {to}")
+        return SimpleNamespace(frames=[SimpleNamespace(url=url)], goto=goto)
+
+    browser = SimpleNamespace(contexts=[SimpleNamespace(pages=[page("https://a.test/"), page("https://b.test/")])])
+    guard = SimpleNamespace(store=mod.ExclusionStore(path))
+    proxy = SimpleNamespace(close_excluded=lambda: None)
+    mod.write_exclusions([], path)
+    applied = await netlog._apply_changes(browser, guard, proxy, None)
+    assert left == []
+    mod.write_exclusions(["b.test"], path)
+    await netlog._apply_changes(browser, guard, proxy, applied)
+    assert left == ["https://b.test/ about:blank"]
+
+
+async def test_browser_manager_explains_an_old_image_that_has_no_running_browser():
+    be = _FakeBackend(responses=['{"ok": false, "error": "BrowserType.connect_over_cdp: connect ECONNREFUSED"}'])
+    out = await BrowserManager(be, "ses-1", exclusions=["admin.test"]).open("https://app.test/")
+    assert out["ok"] is False and "pull the latest redcell-kali image" in out["error"]
+    assert len(be.commands) == 1
+
+
+async def test_browser_manager_still_opens_on_an_old_image_without_exclusions():
+    be = _FakeBackend(responses=['{"ok": false, "error": "unknown action exclusions"}', "ready",
+                                 '{"ok": true, "url": "https://app.test/"}'])
+    assert (await BrowserManager(be, "ses-1").open("https://app.test/"))["ok"] is True
+
+
+async def test_browser_manager_sets_the_list_again_when_the_helper_cannot_read_it():
+    be = _FakeBackend(responses=[
+        '{"ok": true}', "ready",
+        '{"ok": false, "error": "the exclusion list could not be read, so every browser request is blocked"}',
+        '{"ok": true}', '{"ok": true, "url": "https://app.test/"}'])
+    out = await BrowserManager(be, "ses-1", exclusions=["admin.test"]).open("https://app.test/")
+    assert out["ok"] is True
+    assert [c.split()[1] for c in be.commands] == ["exclusions", "start", "open", "exclusions", "open"]
+
+
+async def test_browser_manager_reports_a_browser_that_did_not_start():
+    class _Failing(_FakeBackend):
+        async def run(self, cmd: str, **kw):
+            res = await super().run(cmd, **kw)
+            if cmd == "rc-browserd start":
+                return SimpleNamespace(exit_code=1, output="browser request guard failed to start")
+            return res
+
+    be = _Failing()
+    out = await BrowserManager(be, "ses-1").open("https://app.test/")
+    assert out["ok"] is False and "guard failed to start" in out["error"]
+    assert not any(c.startswith("rc-browser open") for c in be.commands)

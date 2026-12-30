@@ -341,7 +341,7 @@
     "qwen/qwen4-35b-a3b:tee": {"input": ["text", "image", "video"], "output": ["text"], "context": 1048576, "max_output": 235929},
     "qwen/qwen4-max": {"input": ["text", "image", "video"], "output": ["text"], "context": 1000000, "max_output": 131072},
     "tencent/hy4": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 65536},
-    "tencent/hy4-flash": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 471859},
+    "tencent/hy4-flash": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 943718},
     "tencent/hy4.1-flash": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 65536},
     "tencent/hy4.1-flash:tee": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 65536},
     "x-ai/grok-4.20": {"input": ["text", "image", "file"], "output": ["text"], "context": 2000000, "max_output": 1800000},

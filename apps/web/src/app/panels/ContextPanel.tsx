@@ -4,9 +4,10 @@ import { useAgentGraph, useFindings, useSession } from '@/features/hooks';
 import { useLiveUsage } from '@/features/contextHooks';
 import { isActive } from '@/features/agents';
 import { useNow } from '@/lib/useNow';
-import { Button, Empty, Pill, SeverityTag } from '@/components/ui/primitives';
+import { Empty, Pill, SeverityTag } from '@/components/ui/primitives';
 import type { Finding } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
+import { findingStatusColor, findingStatusLabel } from '@/features/findingStatus';
 import { AgentWatch } from './agents/AgentWatch';
 
 const NOISE_LABELS: Record<string, string> = {
@@ -93,11 +94,32 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <SeverityTag sev={finding.severity} cvss={finding.cvss} />
-        {finding.status === 'verified' ? <Pill tone="live"><span className="inline-flex items-center gap-1"><Icon name="check" size={11} />verified</span></Pill> : <Pill>{finding.status}</Pill>}
+        {finding.status === 'verified' ? (
+          <Pill tone="live">
+            <span className="inline-flex items-center gap-1">
+              <Icon name="check" size={11} />
+              {findingStatusLabel(finding.status)}
+            </span>
+          </Pill>
+        ) : (
+          <Pill
+            className={finding.status === 'dismissed' ? 'opacity-60 line-through' : undefined}
+          >
+            <span style={{ color: findingStatusColor(finding.status) }}>
+              {findingStatusLabel(finding.status)}
+            </span>
+          </Pill>
+        )}
         {finding.cwe ? <Pill>{finding.cwe}</Pill> : null}
       </div>
       <h2 className="text-sm font-bold leading-snug">{finding.title}</h2>
       <div className="font-mono text-[11px] text-muted">{finding.location}</div>
+      {finding.description ? (
+        <div>
+          <Label>Description</Label>
+          <p className="whitespace-pre-wrap text-xs text-muted">{finding.description}</p>
+        </div>
+      ) : null}
       {finding.evidenceRequest ? (
         <div>
           <Label>Evidence · request</Label>
@@ -144,10 +166,6 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
           {finding.retestEvidence && <Code>{finding.retestEvidence}</Code>}
         </div>
       ) : null}
-      <div className="flex flex-wrap gap-2 pt-1">
-        <Button variant="primary">Add to report</Button>
-        <Button>Open in proxy</Button>
-      </div>
     </div>
   );
 }

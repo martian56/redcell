@@ -8,7 +8,7 @@ export type RunStatus = 'queued' | 'running' | 'paused' | 'completed' | 'failed'
 export type RunKind = 'engagement' | 'planning';
 export type SessionStatus = 'planning' | 'active' | 'archived';
 export type AgentStatus = 'running' | 'waiting' | 'done' | 'idle' | 'failed';
-export type FindingStatus = 'candidate' | 'verified' | 'dismissed' | 'inconclusive';
+export type FindingStatus = 'candidate' | 'verified' | 'dismissed' | 'inconclusive' | 'fixed' | 'accepted_risk';
 export type ShellKind = 'tool' | 'interactive' | 'reverse';
 export type ShellStatus = 'running' | 'idle' | 'closed';
 
@@ -65,6 +65,8 @@ export interface Session {
   roe?: string;
   brief?: string;
   createdAt: ISODate;
+  /** Latest run start, activity entry or chat message; the creation time before any run. */
+  lastActiveAt?: ISODate | null;
   activeRunId?: ID;
   /** Saved server where runs execute (undefined = local). */
   serverId?: ID;
@@ -81,6 +83,8 @@ export interface Session {
   severityCounts: Record<Severity, number>;
   /** Servers attached to this session by role. */
   servers: SessionServer[];
+  /** Status of the live run, or of the newest run when none is live. Empty before the first run. */
+  runStatus?: RunStatus | null;
   waitingRunId?: ID | null;
   waitingForOperator?: OperatorWait | null;
 }
@@ -273,23 +277,68 @@ export type RetestStatus = 'reproducible' | 'fixed' | 'inconclusive';
 export interface Finding {
   id: ID;
   sessionId: ID;
-  runId?: ID;
+  runId?: ID | null;
   title: string;
   severity: Severity;
   cvss: number;
   cvssVector?: string | null;
-  cwe?: string;
+  cwe?: string | null;
   references?: string[];
   location: string;
   status: FindingStatus;
+  description?: string | null;
   evidenceRequest?: string;
   evidenceResponse?: string;
-  remediation?: string;
+  remediation?: string | null;
   verificationMethod?: string;
   retestStatus?: RetestStatus | null;
   retestAt?: ISODate | null;
   retestEvidence?: string | null;
   decisionId?: string | null;
+  createdBy?: string | null;
+  updatedAt?: ISODate | null;
+  createdAt: ISODate;
+}
+
+export interface CreateFindingInput {
+  title: string;
+  severity: Severity;
+  cvss?: number | null;
+  cvssVector?: string | null;
+  cwe?: string | null;
+  references?: string[];
+  location?: string;
+  description?: string | null;
+  remediation?: string | null;
+  status?: FindingStatus;
+}
+
+export interface UpdateFindingInput {
+  title?: string;
+  severity?: Severity;
+  cvss?: number;
+  cvssVector?: string | null;
+  cwe?: string | null;
+  references?: string[];
+  location?: string;
+  description?: string | null;
+  remediation?: string | null;
+}
+
+export type FindingHistoryAction = 'created' | 'edited' | 'status_changed';
+
+export interface FindingFieldChange {
+  from: unknown;
+  to: unknown;
+}
+
+export interface FindingHistoryEntry {
+  id: ID;
+  findingId: ID;
+  sessionId: ID;
+  action: FindingHistoryAction;
+  actor: string;
+  changes: Record<string, FindingFieldChange>;
   createdAt: ISODate;
 }
 
@@ -304,6 +353,7 @@ export interface Shell {
   remoteAddr?: string;
   pty: boolean;
   buffer: string;
+  bufferEnd?: number | null;
 }
 
 export interface Listener {
