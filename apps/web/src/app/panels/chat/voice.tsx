@@ -76,6 +76,12 @@ export function useVoiceMessage({
     request.current += 1;
   }, [sessionId, runId]);
 
+  useEffect(() => () => {
+    if (recorder.current?.state !== 'recording') return;
+    cancelled.current = true;
+    recorder.current.stop();
+  }, [sessionId]);
+
   const finish = useCallback(async () => {
     const take = kept.current;
     if (!take || !sessionId || !runId) return;

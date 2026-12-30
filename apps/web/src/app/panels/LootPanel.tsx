@@ -6,18 +6,14 @@ import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
+import { copyText } from '@/lib/clipboard';
 import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
 
 const LOOT_KINDS = ['credential', 'token', 'hash', 'file'];
 
 async function copyValue(value: string) {
   if (!value) return;
-  try {
-    await navigator.clipboard.writeText(value);
-    toast('Copied to clipboard', 'success');
-  } catch {
-    toast('Could not copy to clipboard', 'error');
-  }
+  if (await copyText(value)) toast('Copied to clipboard', 'success');
 }
 
 const th =

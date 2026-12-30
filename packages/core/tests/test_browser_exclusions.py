@@ -21,6 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 KALI_DIR = REPO_ROOT / "docker" / "kali"
 
 
+PROXY_WITH_LOGIN = "http://" + ":".join(("alice", "supersecret")) + "@proxy.local:8080"
+
+
 def _load_kali_module(name: str, filename: str):
     path = KALI_DIR / filename
     if not path.exists():
@@ -714,3 +717,619 @@ async def test_browser_manager_reports_a_browser_that_did_not_start():
     out = await BrowserManager(be, "ses-1").open("https://app.test/")
     assert out["ok"] is False and "guard failed to start" in out["error"]
     assert not any(c.startswith("rc-browser open") for c in be.commands)
+
+
+def test_upstream_proxy_from_env_parses_schemes_creds_and_no_proxy():
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    assert mod.upstream_proxy_from_env({}) is None
+    http_p = mod.upstream_proxy_from_env({
+        "HTTP_PROXY": "http://op%40team:p%3Ass@proxy.local:8080",
+        "NO_PROXY": "localhost, .internal.test, 10.0.0.0/8",
+    })
+    assert http_p is not None
+    assert (http_p.scheme, http_p.host, http_p.port) == ("http", "proxy.local", 8080)
+    assert (http_p.username, http_p.password) == ("op@team", "p:ss")
+    assert http_p.bypasses("localhost") is True
+    assert http_p.bypasses("api.internal.test") is True
+    assert http_p.bypasses("internal.test") is True
+    assert http_p.bypasses("10.2.3.4") is True
+    assert http_p.bypasses("192.0.2.1") is False
+    assert http_p.bypasses("app.test") is False
+
+    # Lowercase all_proxy takes precedence over uppercase HTTP_PROXY.
+    socks_p = mod.upstream_proxy_from_env({
+        "HTTP_PROXY": "http://ignored:8080",
+        "all_proxy": "socks5h://socks.local",
+        "no_proxy": "*",
+    })
+    assert socks_p is not None
+    assert (socks_p.scheme, socks_p.host, socks_p.port) == ("socks5h", "socks.local", 1080)
+    assert socks_p.bypasses("anything.test") is True
+
+    https_p = mod.upstream_proxy_from_env({"https_proxy": "https://tls-proxy.local"})
+    assert https_p is not None
+    assert (https_p.scheme, https_p.host, https_p.port) == ("https", "tls-proxy.local", 443)
+
+    bare_p = mod.upstream_proxy_from_env({"http_proxy": "proxy.local:3128"})
+    assert bare_p is not None
+    assert (bare_p.scheme, bare_p.host, bare_p.port) == ("http", "proxy.local", 3128)
+
+    with pytest.raises(ValueError, match="unsupported upstream proxy scheme"):
+        mod.upstream_proxy_from_env({"http_proxy": "ftp://proxy.local:21"})
+
+
+@pytest.mark.parametrize("host, exclusions, code", [
+    ("admin.test", ["admin.test"], 2),
+    ("sub.internal", ["*.internal"], 2),
+    ("167772165", ["10.0.0.5"], 2),
+    ("alias.test", ["10.0.0.0/24"], 2),
+])
+async def test_proxy_with_upstream_refuses_excluded_host_and_resolved_ip_before_dialling(tmp_path, host, exclusions, code):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    blocked_path = str(tmp_path / "blocked.json")
+    mod.write_exclusions(exclusions, path)
+    dialled: list[tuple[str, int, dict]] = []
+
+    async def resolve(name):
+        return {"alias.test": ["192.0.2.1", "10.0.0.5"]}.get(name, ["192.0.2.1"])
+
+    async def connect(address, port, **kw):
+        dialled.append((address, port, kw))
+        return asyncio.StreamReader(), _Writer()
+
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(blocked_path),
+        resolve=resolve,
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client(host)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05" + bytes([code])
+    assert dialled == [] and writer.closed
+    assert mod.read_blocked_state(blocked_path)[1][-1]["resource_type"] == "Connection"
+
+
+async def test_proxy_with_upstream_refuses_everything_when_list_unreadable(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions([], path)
+    Path(path).unlink()
+    dialled: list[tuple[str, int]] = []
+
+    async def connect(address, port, **_kw):
+        dialled.append((address, port))
+        return asyncio.StreamReader(), _Writer()
+
+    upstream = mod.UpstreamProxy(scheme="socks5", host="egress.local", port=1080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=lambda _h: asyncio.sleep(0, result=["192.0.2.1"]),
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("app.test")
+    await proxy.handle(reader, writer)
+    assert writer.data[3] == 2 and dialled == []
+
+
+@pytest.mark.parametrize("scheme, username, password, expect_ssl", [
+    ("http", None, None, False),
+    ("http", "alice", "s3cr3t", False),
+    ("https", "bob", "pw", True),
+])
+async def test_proxy_chains_http_and_https_connect_upstream(tmp_path, scheme, username, password, expect_ssl):
+    import base64
+
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions(["admin.test"], path)
+    dialled: list[tuple[str, int, dict]] = []
+    up_reader = asyncio.StreamReader()
+    up_writer = _Writer()
+    up_reader.feed_data(b"HTTP/1.1 200 Connection Established\r\n\r\nworld")
+
+    async def resolve(_host):
+        return ["192.0.2.10"]
+
+    async def connect(address, port, **kw):
+        dialled.append((address, port, kw))
+        return up_reader, up_writer
+
+    upstream = mod.UpstreamProxy(scheme=scheme, host="egress.local", port=8443, username=username, password=password)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=resolve,
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("app.test", 443)
+    reader.feed_data(b"hello")
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+    assert dialled == [("egress.local", 8443, {"ssl": True} if expect_ssl else {})]
+    assert up_writer.data.startswith(b"CONNECT app.test:443 HTTP/1.1\r\nHost: app.test:443\r\n")
+    if username is not None:
+        token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
+        assert f"Proxy-Authorization: Basic {token}\r\n".encode() in up_writer.data
+    else:
+        assert b"Proxy-Authorization:" not in up_writer.data
+    assert up_writer.data.endswith(b"\r\n\r\nhello")
+    assert writer.data[:4] == b"\x05\x00\x05\x00"
+    assert writer.data.endswith(b"world")
+
+    mod.write_exclusions(["admin.test", "192.0.2.0/24"], path)
+    proxy.close_excluded()
+    await asyncio.wait_for(task, 2)
+    assert writer.closed and up_writer.closed and proxy.tunnels == {}
+
+
+async def test_proxy_http_connect_failure_returns_socks_error_and_closes_upstream(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions([], path)
+    up_reader = asyncio.StreamReader()
+    up_writer = _Writer()
+    up_reader.feed_data(b"HTTP/1.1 407 Proxy Auth Required\r\n\r\n")
+
+    async def connect(_address, _port, **_kw):
+        return up_reader, up_writer
+
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=lambda _h: asyncio.sleep(0, result=["192.0.2.10"]),
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("app.test", 443)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05\x05"
+    assert up_writer.closed and writer.closed
+
+
+@pytest.mark.parametrize("username, password, reply_method, auth_reply", [
+    (None, None, b"\x05\x00", b""),
+    ("u", "p", b"\x05\x02", b"\x01\x00"),
+])
+async def test_proxy_chains_socks5_upstream_with_and_without_auth(tmp_path, username, password, reply_method, auth_reply):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions([], path)
+    up_reader = asyncio.StreamReader()
+    up_writer = _Writer()
+    up_reader.feed_data(reply_method + auth_reply + b"\x05\x00\x00\x01\x7f\x00\x00\x01\x04\x38world")
+    dialled: list[tuple[str, int]] = []
+
+    async def connect(address, port, **_kw):
+        dialled.append((address, port))
+        return up_reader, up_writer
+
+    upstream = mod.UpstreamProxy(scheme="socks5", host="socks.local", port=1080, username=username, password=password)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=lambda _h: asyncio.sleep(0, result=["192.0.2.20"]),
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("app.test", 443)
+    reader.feed_data(b"hello")
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(50):
+        await asyncio.sleep(0)
+
+    assert dialled == [("socks.local", 1080)]
+    if username is None:
+        assert up_writer.data.startswith(b"\x05\x01\x00\x05\x01\x00\x03\x08app.test\x01\xbb")
+    else:
+        assert up_writer.data.startswith(b"\x05\x02\x00\x02\x01\x01u\x01p\x05\x01\x00\x03\x08app.test\x01\xbb")
+    assert up_writer.data.endswith(b"hello")
+    assert writer.data[:4] == b"\x05\x00\x05\x00"
+    assert writer.data.endswith(b"world")
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+async def test_proxy_socks5_auth_failure_closes_upstream(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions([], path)
+    up_reader = asyncio.StreamReader()
+    up_writer = _Writer()
+    up_reader.feed_data(b"\x05\x02\x01\x01")
+
+    async def connect(_address, _port, **_kw):
+        return up_reader, up_writer
+
+    upstream = mod.UpstreamProxy(scheme="socks5", host="socks.local", port=1080, username="u", password="bad")
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=lambda _h: asyncio.sleep(0, result=["192.0.2.20"]),
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("app.test", 443)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05\x05"
+    assert up_writer.closed and writer.closed
+
+
+async def test_proxy_bypasses_upstream_for_no_proxy_and_forwards_unresolvable_internal_host(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions(["admin.internal"], path)
+    dialled: list[tuple[str, int]] = []
+    sent: list[_Writer] = []
+
+    async def resolve(host):
+        if host == "local.direct":
+            return ["127.0.0.1"]
+        raise OSError("not in local dns")
+
+    async def connect(address, port, **_kw):
+        dialled.append((address, port))
+        r = asyncio.StreamReader()
+        w = _Writer()
+        sent.append(w)
+        if address == "egress.local":
+            r.feed_data(b"HTTP/1.1 200 OK\r\n\r\n")
+        return r, w
+
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080, no_proxy=("local.direct",))
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=resolve,
+        connect=connect,
+        upstream=upstream,
+    )
+
+    # Bypassed host connects directly, not through egress.local.
+    r1, w1 = _socks_client("local.direct", 8000)
+    t1 = asyncio.create_task(proxy.handle(r1, w1))
+    for _ in range(30):
+        await asyncio.sleep(0)
+    assert dialled == [("127.0.0.1", 8000)]
+    t1.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await t1
+
+    # Internal-only host that fails local DNS is forwarded by hostname through the upstream proxy.
+    r2, w2 = _socks_client("internal.corp", 443)
+    t2 = asyncio.create_task(proxy.handle(r2, w2))
+    for _ in range(30):
+        await asyncio.sleep(0)
+    assert dialled[-1] == ("egress.local", 8080)
+    assert sent[-1].data.startswith(b"CONNECT internal.corp:443 HTTP/1.1\r\n")
+
+    # Updating exclusions to exclude internal.corp cuts the active tunnel even without a recorded IP.
+    mod.write_exclusions(["admin.internal", "internal.corp"], path)
+    proxy.close_excluded()
+    await asyncio.wait_for(t2, 2)
+    assert w2.closed and sent[-1].closed and proxy.tunnels == {}
+
+
+async def test_proxy_with_upstream_refuses_unresolvable_host_when_address_exclusions_apply(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    blocked_path = str(tmp_path / "blocked.json")
+    mod.write_exclusions(["10.0.0.0/24"], path)
+    dialled: list[tuple[str, int]] = []
+
+    async def resolve(_host):
+        raise OSError("not in local dns")
+
+    async def connect(address, port, **_kw):
+        dialled.append((address, port))
+        return asyncio.StreamReader(), _Writer()
+
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(blocked_path),
+        resolve=resolve,
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("internal.corp", 443)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05\x02"
+    assert dialled == [] and writer.closed
+    assert mod.read_blocked_state(blocked_path)[1][-1]["host"] == "internal.corp"
+
+
+async def test_proxy_http_connect_rejects_crlf_in_target_host(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions([], path)
+    up_writer = _Writer()
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        upstream=upstream,
+    )
+    with pytest.raises(OSError, match="invalid target host"):
+        await proxy._handshake_http_connect(
+            asyncio.StreamReader(),
+            up_writer,
+            upstream,
+            "evil.test\r\nX-Injected: 1",
+            443,
+        )
+    assert up_writer.data == b""
+
+
+async def test_browserd_always_routes_chromium_through_guard_and_netlog_chains_upstream():
+    browserd = (KALI_DIR / "rc-browserd").read_text(encoding="utf-8")
+    netlog = (KALI_DIR / "rc-browser-netlog").read_text(encoding="utf-8")
+    assert '"--proxy-server=socks5://127.0.0.1:${PROXY_PORT}"' in browserd
+    assert "env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY" in browserd
+    assert 'if [ -z "${http_proxy}' not in browserd
+    assert "curl --noproxy '*'" in browserd
+    assert "upstream=upstream_proxy_from_env()" in netlog
+    assert "resolve=resolve_host" in netlog
+
+
+async def test_api_browser_start_passes_session_proxy_env_and_scrubs_creds(monkeypatch):
+    from app.routers import resources
+
+    calls: list[tuple[str, ...]] = []
+
+    class _Proc:
+        def __init__(self, out: bytes, code: int = 0):
+            self._out = out
+            self.returncode = code
+
+        async def communicate(self):
+            return self._out, b""
+
+    async def fake_exec(*args, **_kw):
+        calls.append(args)
+        if "exclusions" in args:
+            return _Proc(json.dumps({"ok": True, "exclusions": ["admin.test"]}).encode() + b"\n", 0)
+        return _Proc(f"failed via {PROXY_WITH_LOGIN}\n".encode(), 1)
+
+    fake_session = SimpleNamespace(
+        id="ses-999999999999",
+        server_id=None,
+        exclusions=["admin.test"],
+        proxy_id="prx-1",
+    )
+    fake_proxy = SimpleNamespace(url="proxy.local:8080", kind="http", username="alice")
+
+    async def fake_get_session(_s, _sid):
+        return fake_session
+
+    async def fake_get_proxy(_s, _pid):
+        return fake_proxy
+
+    async def fake_get_secret(_s, _pid):
+        return "supersecret"
+
+    async def fake_owner(_sid):
+        return "agent"
+
+    monkeypatch.setattr(resources.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(resources, "_get_session", fake_get_session)
+    monkeypatch.setattr(resources.proxies_repo, "get", fake_get_proxy)
+    monkeypatch.setattr(resources.proxies_repo, "get_secret", fake_get_secret)
+    monkeypatch.setattr(resources.steer, "get_browser_owner", fake_owner)
+
+    res = await resources.browser_start("ses-999999999999", s=SimpleNamespace())
+    assert res["ok"] is False
+    assert "supersecret" not in str(res["detail"])
+    assert "proxy.local:8080" in str(res["detail"])
+    assert len(calls) == 2
+    assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-99999999", "rc-browser", "exclusions")
+    assert f"http_proxy={PROXY_WITH_LOGIN}" in calls[1]
+    assert f"https_proxy={PROXY_WITH_LOGIN}" in calls[1]
+    assert f"all_proxy={PROXY_WITH_LOGIN}" in calls[1]
+    assert "NO_PROXY=localhost,127.0.0.1,::1" in calls[1]
+    assert calls[1][-3:] == ("redcell-exec-ses-99999999", "rc-browserd", "start")
+
+
+def _upstream_proxy(mod, tmp_path, exclusions, answers, reply=b"HTTP/1.1 200 OK\r\n\r\n", **upstream):
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions(exclusions, path)
+    seen = SimpleNamespace(path=path, resolved=[], dialled=[], writers=[])
+
+    async def resolve(host):
+        seen.resolved.append(host)
+        if host not in answers:
+            raise OSError("not in local dns")
+        return answers[host]
+
+    async def connect(address, port, **_kw):
+        seen.dialled.append((address, port))
+        reader = asyncio.StreamReader()
+        reader.feed_data(reply)
+        seen.writers.append(_Writer())
+        return reader, seen.writers[-1]
+
+    settings = {"scheme": "http", "host": "egress.local", "port": 8080, "no_proxy": ("localhost", "127.0.0.1", "::1")}
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=resolve,
+        connect=connect,
+        upstream=mod.UpstreamProxy(**{**settings, **upstream}),
+    )
+    return proxy, seen
+
+
+async def _open_tunnel(proxy, host, port=443):
+    reader, writer = _socks_client(host, port)
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    return task, writer
+
+
+async def _drop_tunnel(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize("exclusions", [[], ["10.0.0.0/24"]])
+async def test_target_that_also_resolves_to_loopback_is_never_dialled_directly(tmp_path, exclusions):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, exclusions, {"app.test": ["192.0.2.1", "127.0.0.1"]})
+    task, writer = await _open_tunnel(proxy, "app.test")
+    assert writer.data[3] == 0
+    assert seen.dialled == [("egress.local", 8080)]
+    await _drop_tunnel(task)
+
+
+@pytest.mark.parametrize("added, closed", [
+    ("10.0.0.5", True),
+    ("10.0.0.0/8", True),
+    ("10.0.0.1-10.0.0.9", True),
+    ("other.test", False),
+])
+async def test_tunnel_opened_by_name_closes_when_an_address_is_excluded_later(tmp_path, added, closed):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["admin.test"], {})
+    task, writer = await _open_tunnel(proxy, "internal.corp")
+    assert writer.data[3] == 0 and len(proxy.tunnels) == 1
+    mod.write_exclusions(["admin.test", added], seen.path)
+    proxy.close_excluded()
+    if closed:
+        await asyncio.wait_for(task, 2)
+        assert writer.closed and seen.writers[0].closed and proxy.tunnels == {}
+    else:
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not task.done() and len(proxy.tunnels) == 1
+        await _drop_tunnel(task)
+
+
+async def test_upstream_gets_the_name_and_nothing_is_resolved_without_address_exclusions(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["admin.test", "*.internal"], {"app.test": ["192.0.2.1"]})
+    task, _ = await _open_tunnel(proxy, "app.test")
+    assert seen.resolved == []
+    assert seen.writers[0].data.startswith(b"CONNECT app.test:443 HTTP/1.1\r\n")
+    await _drop_tunnel(task)
+
+
+async def test_upstream_gets_the_checked_address_when_address_exclusions_apply(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["10.0.0.0/24"], {"app.test": ["192.0.2.1"]})
+    task, _ = await _open_tunnel(proxy, "app.test")
+    assert seen.resolved == ["app.test"]
+    assert seen.writers[0].data.startswith(b"CONNECT 192.0.2.1:443 HTTP/1.1\r\n")
+    assert list(proxy.tunnels.values()) == [("app.test", "192.0.2.1")]
+    await _drop_tunnel(task)
+
+
+async def test_no_proxy_host_is_resolved_and_dialled_directly(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, [], {"localhost": ["127.0.0.1"]})
+    task, _ = await _open_tunnel(proxy, "localhost", 8000)
+    assert seen.dialled == [("127.0.0.1", 8000)]
+    await _drop_tunnel(task)
+
+
+@pytest.mark.parametrize("scheme, reply, reason", [
+    ("http", b"HTTP/1.1 407 Proxy Auth Required\r\n\r\n", "status 407"),
+    ("http", b"HTTP/1.1 403 Forbidden\r\n\r\n", "status 403"),
+    ("socks5", b"\x05\x02\x01\x01", "rejected credentials"),
+])
+async def test_upstream_failure_is_printed_without_credentials(tmp_path, capsys, scheme, reply, reason):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, _ = _upstream_proxy(mod, tmp_path, [], {}, reply, scheme=scheme, username="alice", password="s3cr3t")
+    task, writer = await _open_tunnel(proxy, "app.test")
+    await asyncio.wait_for(task, 2)
+    err = capsys.readouterr().err
+    assert writer.data[3] == 5
+    assert reason in err and "app.test:443" in err and "egress.local:8080" in err
+    assert "alice" not in err and "s3cr3t" not in err
+
+
+@pytest.mark.parametrize("scheme", ["http", "socks5"])
+@pytest.mark.parametrize("host", ["evil.test\r\nX-Injected: 1", "admin.test\x00.evil.test", "user@admin.test", ""])
+async def test_malformed_socks_host_is_dropped_before_the_upstream_is_contacted(tmp_path, scheme, host):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["admin.test"], {}, scheme=scheme)
+    reader, writer = _socks_client(host)
+    await asyncio.wait_for(proxy.handle(reader, writer), 2)
+    assert writer.data == b"\x05\x00" and writer.closed
+    assert seen.dialled == [] and seen.resolved == []
+
+
+async def test_api_browser_start_refuses_when_the_session_proxy_is_gone(monkeypatch):
+    from app.routers import resources
+
+    calls: list[tuple[str, ...]] = []
+
+    async def fake_exec(*args, **_kw):
+        calls.append(args)
+        raise AssertionError("docker must not run")
+
+    async def fake_get_session(_s, _sid):
+        return SimpleNamespace(id="ses-999999999999", server_id=None, exclusions=[], proxy_id="prx-gone")
+
+    async def no_proxy(_s, _pid):
+        return None
+
+    async def fake_owner(_sid):
+        return "agent"
+
+    monkeypatch.setattr(resources.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(resources, "_get_session", fake_get_session)
+    monkeypatch.setattr(resources.proxies_repo, "get", no_proxy)
+    monkeypatch.setattr(resources.steer, "get_browser_owner", fake_owner)
+
+    res = await resources.browser_start("ses-999999999999", s=SimpleNamespace())
+    assert res["ok"] is False and res["owner"] == "agent"
+    assert "proxy picked for this session no longer exists" in str(res["detail"])
+    assert calls == []
+
+
+@pytest.mark.parametrize("scheme, partial, added", [
+    ("http", b"", "app.test"),
+    ("socks5", b"", "app.test"),
+    ("socks5", b"\x05\x02", "10.0.0.0/8"),
+])
+async def test_pending_upstream_attempt_is_dropped_when_it_becomes_excluded(tmp_path, scheme, partial, added):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, [], {}, partial, scheme=scheme, username="u", password="p")
+    task, writer = await _open_tunnel(proxy, "app.test")
+    assert len(seen.writers) == 1 and writer.data == b"\x05\x00"
+    mod.write_exclusions([added], seen.path)
+    proxy.close_excluded()
+    await asyncio.wait_for(task, 2)
+    assert writer.data[2:4] == b"\x05\x02" and writer.closed
+    assert seen.writers[0].closed and proxy.tunnels == {}
+
+
+@pytest.mark.parametrize("through_proxy", [True, False])
+async def test_next_address_is_not_tried_after_the_host_becomes_excluded(tmp_path, through_proxy):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["10.0.0.0/24"], {"app.test": ["192.0.2.1", "192.0.2.2"]})
+    if not through_proxy:
+        proxy.upstream = None
+    dialled: list[str] = []
+
+    async def connect(address, _port, **_kw):
+        dialled.append(address)
+        mod.write_exclusions(["app.test"], seen.path)
+        raise OSError("connection refused")
+
+    proxy.connect = connect
+    reader, writer = _socks_client("app.test")
+    await asyncio.wait_for(proxy.handle(reader, writer), 2)
+    assert len(dialled) == 1 and writer.data[3] == 2

@@ -5,7 +5,7 @@ import { useLiveUsage } from '@/features/contextHooks';
 import { isActive } from '@/features/agents';
 import { useNow } from '@/lib/useNow';
 import { Empty, Pill, SeverityTag } from '@/components/ui/primitives';
-import type { Finding } from '@redcell/api-client';
+import type { Finding, Severity } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
 import { findingStatusColor, findingStatusLabel } from '@/features/findingStatus';
 import { AgentWatch } from './agents/AgentWatch';
@@ -21,6 +21,8 @@ const NOISE_TONES: Record<string, 'live' | undefined> = {
   balanced: undefined,
   aggressive: 'live',
 };
+
+const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 export function ContextPanel() {
   const engId = useUI((s) => s.activeSessionId);
@@ -48,7 +50,9 @@ export function ContextPanel() {
 
   const finding =
     (selection?.type === 'finding' && findings?.find((f) => f.id === selection.id)) ||
-    findings?.find((f) => f.severity === 'critical') ||
+    findings
+      ?.filter((f) => f.status !== 'dismissed' && f.status !== 'fixed')
+      .sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || b.cvss - a.cvss)[0] ||
     findings?.[0];
 
   if (!finding) {
