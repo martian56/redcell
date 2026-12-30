@@ -103,6 +103,18 @@ describe('KnowledgePage origins', () => {
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
   });
 
+  it('lets the origin filter buttons wrap onto a second row instead of overflowing the control', async () => {
+    renderAt('/knowledge?tab=knowledge');
+    const group = await screen.findByRole('group', { name: 'Origin' });
+    expect(group).toHaveClass('seg', 'flex-wrap');
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
+      'All',
+      'Learned from runs',
+      'Imported',
+      'Written by the operator',
+    ]);
+  });
+
   it('selects the entry named in the URL, even when the list does not hold it', async () => {
     const list = await h.client.memory.knowledge();
     vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue(list.slice(0, 1));
@@ -120,9 +132,11 @@ describe('KnowledgePage origins', () => {
     renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain('Failed to delete entry'));
     expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge&entry=ke-4');
     fireEvent.click(within(screen.getByText(/^Ask for a test account/).closest('tr')!).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
     expect(remove).toHaveBeenCalledTimes(2);
   });
@@ -145,6 +159,7 @@ describe('KnowledgePage origins', () => {
     );
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
     fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(h.client.memory.deleteKnowledge).toHaveBeenCalled());
     fireEvent.click(screen.getByText('Leave'));
     expect(screen.getByTestId('path')).toHaveTextContent('/sessions');
@@ -177,6 +192,7 @@ describe('KnowledgePage origins', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update' }));
     const edited = (await screen.findByText('Ask for two accounts.', { selector: 'button' })).closest('tr')!;
     fireEvent.click(within(edited).getByRole('button', { name: 'Delete' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText('Ask for two accounts.')).toBeNull());
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?tab=knowledge'));
   });
@@ -318,6 +334,13 @@ describe('KnowledgePage paging', () => {
         'href',
         '/sessions/ses-initech?run=run-initech-1',
       );
+    });
+
+    it('drops its inner fixed scroll limit on phones', async () => {
+      const { dialog } = await openSummary();
+      const region = within(dialog).getByRole('region', { name: 'Full summary' });
+      expect(region).toHaveClass('max-h-[60vh]', 'overflow-y-auto', 'phone:max-h-none', 'phone:overflow-visible');
+      expect(region.style.maxHeight).toBe('');
     });
   });
 });

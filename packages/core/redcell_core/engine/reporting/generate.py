@@ -12,6 +12,7 @@ from ...config import settings
 from ...cwe import validate_cwe
 from ...db import session_scope
 from ...repositories import files as files_repo
+from ...repositories import finding_history as finding_history_repo
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...repositories import ids
@@ -29,7 +30,7 @@ from ...schemas import LlmSettings, ReportSettings
 from ...storage import storage
 from ..run.plan import open_tasks
 from .footholds import open_footholds
-from .narrative import write_narrative
+from .narrative import BAD_OUTPUT, MODEL_ERROR, NO_MODEL, write_narrative
 from .pdf import build_pdf
 from .sarif import build_sarif
 
@@ -71,7 +72,11 @@ def _findings_json(findings) -> list:
             "cvssVector": getattr(f, "cvss_vector", None),
             "references": list(getattr(f, "references", None) or []),
             **_finding_citation(f.cwe),
-            "location": f.location, "status": f.status, "remediation": f.remediation,
+            "location": f.location, "status": f.status,
+            "retestStatus": getattr(f, "retest_status", None),
+            "retestAt": getattr(f, "retest_at", None),
+            "description": getattr(f, "description", None),
+            "remediation": f.remediation,
             "evidenceRequest": f.evidence_request, "evidenceResponse": f.evidence_response,
         })
     return out
@@ -97,6 +102,26 @@ def cut_short_runs(runs) -> list:
             for r in runs if r.status == "stopped" and r.failure_reason]
 
 
+_FALLBACK_NOTICE = {
+    NO_MODEL: ("no model with a working API key is set up for this session",
+               "Add a key in Settings, then generate the report again."),
+    BAD_OUTPUT: ("the model's answer could not be used, even after a second try",
+                 "Generate the report again, or pick another model in Session settings first."),
+    MODEL_ERROR: ("the call to the model failed",
+                  "Fix the problem or pick another model in Session settings, then generate the report again."),
+}
+
+
+def report_ready_body(title: str | None, narrative: dict) -> str:
+    if not narrative.get("fallback"):
+        return f"{title} is ready to download." if title else "A report is ready."
+    cause, advice = _FALLBACK_NOTICE[narrative["fallback_reason"]]
+    if detail := narrative.get("fallback_detail"):
+        cause += f" ({detail.rstrip('.')})"
+    return (f"{title or 'A report'} is ready, but its summary and advice are standard text because {cause}. "
+            f"{advice}")
+
+
 def build_json_export(*, report_ref, title, kind, generated_at, session, findings, hosts, loot,
                       intel_entities, narrative, left_on_target=None, cut_short=None) -> dict:
     return {
@@ -106,7 +131,8 @@ def build_json_export(*, report_ref, title, kind, generated_at, session, finding
         "scope": session.scope or [], "targets": session.targets or [],
         "counts": {"findings": len(findings), "hosts": len(hosts), "loot": len(loot),
                    "intel": len(intel_entities), **_finding_counts(findings)},
-        "narrative": narrative, "findings": _findings_json(findings),
+        "narrative": {k: v for k, v in narrative.items() if k not in ("fallback_reason", "fallback_detail")},
+        "findings": _findings_json(findings),
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot],
         "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
@@ -152,6 +178,7 @@ async def generate_report(report_id: str) -> None:
                 return
             session = await sessions_repo.get(s, report.session_id)
             findings = select_report_findings(await findings_repo.list_for_session(s, report.session_id))
+            operator_fields = await finding_history_repo.operator_fields_by_finding(s, report.session_id)
             evidence_map = {}
             image_files = {}
             for f in findings:
@@ -185,7 +212,8 @@ async def generate_report(report_id: str) -> None:
                                         api_base=api_base,
                                         reasoning_effort=base.reasoning_effort))
 
-        narrative = await write_narrative(llm, session, findings, hosts, loot, left_on_target=left_on_target)
+        narrative = await write_narrative(llm, session, findings, hosts, loot, operator_fields=operator_fields,
+                                          left_on_target=left_on_target)
         evidence_images = await _load_evidence_images(image_files) if "pdf" in formats else {}
         generated_at = ids.now_iso()
         report_ref = "RC-" + report_id.replace("rep-", "")[:8].upper()
@@ -200,7 +228,7 @@ async def generate_report(report_id: str) -> None:
                     "findings": findings, "hosts": hosts, "loot": loot, "narrative": narrative,
                     "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
                     "evidence_images": evidence_images, "left_on_target": left_on_target,
-                    "cut_short": cut_short,
+                    "cut_short": cut_short, "operator_fields": operator_fields,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":
@@ -235,7 +263,7 @@ async def generate_report(report_id: str) -> None:
                 s,
                 kind="report_ready",
                 title="Report ready",
-                body=f"{title} is ready to download." if title else "A report is ready.",
+                body=report_ready_body(title, narrative),
                 link=f"reports?session={sid}&report={report_id}",
             )
     except Exception as exc:

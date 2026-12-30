@@ -3,22 +3,67 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from typing import Any
 
+from ... import steer
 from ...bus import interception_channel
 from ...db import session_scope
+from ...logs import get_logger
 from ...repositories import hosts as hosts_repo
+from ...repositories import ids as repo_ids
 from ...repositories import interceptions as interceptions_repo
+from ...repositories import notifications as notifications_repo
+from ...repositories import runs as runs_repo
 from ...repositories import sessions as sessions_repo
+from ...signing import nonce_if_valid
 from .. import scope
+
+NON_ACTION_TOOLS = frozenset({
+    "update_plan",
+    "set_phase",
+    "await_executors",
+    "record_finding",
+    "record_loot",
+    "record_host",
+    "record_entity",
+    "list_skills",
+    "list_shells",
+    "message_operator",
+    "ask_operator",
+    "run_facts",
+    "request_mode_change",
+    "objective_met",
+    "finish",
+    "report",
+    "read_playbook",
+})
+
+
+def _approval_summary(tool_name: str, arguments: dict[str, Any]) -> str:
+    for key in ("command", "url", "target", "module", "domain", "path", "action", "port"):
+        val = arguments.get(key)
+        if val is not None and str(val).strip():
+            snippet = " ".join(str(val).split())[:120]
+            return f"{tool_name}: {snippet}"
+    return tool_name
 
 _IP_RE = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$|^[0-9a-fA-F:]+$")
 
 
 def _is_ip(value: str) -> bool:
     return bool(_IP_RE.match(value))
+
+
+def _prefix_matches(arguments: dict[str, Any], pattern: str) -> bool:
+    if not pattern:
+        return False
+    return any(
+        isinstance(v, str) and (v.startswith(pattern) or v.lstrip().startswith(pattern))
+        for v in arguments.values()
+    )
 
 
 _RATE_LIMIT_RE = re.compile(r"\b(429|503)\b")
@@ -81,13 +126,37 @@ class GatingMixin:
                 hosts.add(host)
         return hosts
 
+    async def _current_exclusions(self) -> list[str]:
+        """The session's exclusions as saved now, so one added while the run is going counts at once."""
+        session_id = getattr(self, "session_id", "")
+        if session_id:
+            async with session_scope() as s:
+                session = await sessions_repo.get(s, session_id)
+            if session is not None:
+                self.exclusions = list(session.exclusions or [])
+        return getattr(self, "exclusions", None) or []
+
+    async def _exclusion_block(self, text: str) -> dict[str, Any] | None:
+        exclusions = await self._current_exclusions()
+        excluded = scope.excluded_in_command(text, exclusions)
+        if not excluded:
+            return None
+        await self._event("orchestrator", "steer", f"blocked excluded command target: {', '.join(excluded)}")
+        return {"error": f"blocked: this targets excluded host(s) {', '.join(excluded)} "
+                         f"(exclusions: {', '.join(exclusions)}); do not touch excluded hosts, and leave them "
+                         "out of any range"}
+
     async def _command_scope_block(self, command: str) -> dict[str, Any] | None:
         """Scope-gate a free-form command for offensive kinds. Passive kinds
         (osint/code/mobile) legitimately reach third-party sources, so they are
         never gated here; tool/infra download hosts and loopback are allowed.
-        When the deterministic check flags potential violations, an LLM judge
-        decides whether the command targets them offensively or just uses them
-        as third-party recon tools."""
+        Explicit exclusions always block deterministically before any bypass or
+        LLM scope judge. When the deterministic check flags potential violations,
+        an LLM judge decides whether the command targets them offensively or just
+        uses them as third-party recon tools."""
+        if (blocked := await self._exclusion_block(command)):
+            return blocked
+        exclusions = self.exclusions
         if not self._kindspec.exploits or not self.scope:
             return None
         suspects = []
@@ -100,7 +169,7 @@ class GatingMixin:
                 continue
             if hl in self._INFRA_HOSTS or hl.endswith(".ngrok.io"):
                 continue
-            if not scope.in_scope(host, self.scope):
+            if not scope.in_scope(host, self.scope, exclusions):
                 suspects.append(host)
         if not suspects:
             return None
@@ -120,7 +189,12 @@ class GatingMixin:
                          f"(scope: {', '.join(self.scope)}); target an in-scope host or ask the operator to widen scope"}
 
     async def _scope_block(self, target: str) -> dict[str, Any] | None:
-        if scope.in_scope(target, self.scope):
+        exclusions = await self._current_exclusions()
+        if scope.is_excluded(target, exclusions) or scope.excluded_in_command(target, exclusions):
+            await self._event("orchestrator", "steer", f"blocked excluded target: {target}")
+            return {"error": f"target {target!r} is excluded ({', '.join(exclusions)}); "
+                             "do not touch excluded hosts, and leave them out of any range"}
+        if scope.in_scope(target, self.scope, exclusions):
             return None
         await self._event("orchestrator", "steer", f"blocked out-of-scope target: {target}")
         return {"error": f"target {target!r} is out of scope ({', '.join(self.scope) or 'unset'}); "
@@ -143,16 +217,17 @@ class GatingMixin:
     async def _intercept_tool(self, tool_name: str, arguments: dict[str, Any],
                               agent_id: str | None = None) -> dict[str, Any] | None:
         import re as _re
-        if self._interception_mode == "autonomous":
-            return None
-        async with session_scope() as s:
-            session = await sessions_repo.get(s, self.session_id)
-            mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
+        mode = getattr(self, "_interception_mode", "autonomous") or "autonomous"
+        if getattr(self, "session_id", None):
+            async with session_scope() as s:
+                session = await sessions_repo.get(s, self.session_id)
+            if session is not None:
+                mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
         self._interception_mode = mode
         if mode == "autonomous":
             return None
         matched_rule = None
-        if mode == "rules":
+        if mode in ("rules", "supervised"):
             async with session_scope() as s:
                 rules = await interceptions_repo.list_rules(s, self.session_id)
             for rule in rules:
@@ -162,7 +237,7 @@ class GatingMixin:
                 if rule.pattern_type == "literal" and rule.pattern in target:
                     matched_rule = rule
                     break
-                if rule.pattern_type == "prefix" and target.startswith(rule.pattern):
+                if rule.pattern_type == "prefix" and _prefix_matches(arguments, rule.pattern):
                     matched_rule = rule
                     break
                 if rule.pattern_type == "regex":
@@ -172,49 +247,157 @@ class GatingMixin:
                             break
                     except _re.error:
                         continue
-            if matched_rule is None:
-                return None
-            if matched_rule.action == "allow":
-                return None
-            if matched_rule.action == "deny":
+            if matched_rule is not None and matched_rule.action == "deny":
                 return {"error": f"tool call '{tool_name}' denied by interception rule"}
-        async with session_scope() as s:
-            event = await interceptions_repo.create_event(s, {
-                "run_id": self.run_id,
-                "session_id": self.session_id,
-                "agent_id": agent_id,
-                "tool_name": tool_name,
-                "arguments": arguments,
-                "rule_id": matched_rule.id if matched_rule else None,
-                "status": "pending",
-            })
-            event_id = event.id
-        await self._event("orchestrator", "steer",
-                          f"awaiting operator approval for {tool_name}")
-        from ... import events as events_bus
-        await events_bus.emit(self.bus, self.run_id, "interception", "pending",
-                              json.dumps({"eventId": event_id, "toolName": tool_name}))
-        try:
-            decision = await asyncio.wait_for(
-                self._await_interception_decision(event_id),
-                timeout=self._interception_timeout,
-            )
-        except TimeoutError:
-            async with session_scope() as s:
-                await interceptions_repo.decide_event(s, event_id, "approved", "timeout")
-            await self._event("orchestrator", "steer",
-                              f"interception timeout for {tool_name}; auto-approving")
+            if matched_rule is None or matched_rule.action == "allow":
+                if mode == "rules" or tool_name in NON_ACTION_TOOLS:
+                    return None
+                matched_rule = None
+        approved_tools = self.__dict__.setdefault("_approved_tools_for_run", set())
+        if tool_name in approved_tools or await steer.is_tool_approved_for_run(self.run_id, tool_name):
+            approved_tools.add(tool_name)
             return None
+        event_id = repo_ids.new_id("ie")
+        ready = asyncio.Event()
+        wait_task = asyncio.ensure_future(self._await_interception_decision(event_id, ready=ready))
+        stop_task = asyncio.ensure_future(self._wait_interception_stop())
+        created = False
+        try:
+            await self._begin_approval_wait()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(ready.wait(), timeout=10)
+            async with session_scope() as s:
+                event = await interceptions_repo.create_event(s, {
+                    "id": event_id,
+                    "run_id": self.run_id,
+                    "session_id": self.session_id,
+                    "agent_id": agent_id,
+                    "tool_name": tool_name,
+                    "arguments": arguments,
+                    "rule_id": matched_rule.id if matched_rule else None,
+                    "status": "pending",
+                })
+                event_id = event.id
+            created = True
+            if await steer.is_tool_approved_for_run(self.run_id, tool_name):
+                async with session_scope() as s:
+                    row = await interceptions_repo.decide_event(s, event_id, "approved", "human", only_pending=True)
+                if row is not None and row.status == "denied":
+                    return {"error": f"tool call '{tool_name}' denied by operator"}
+                approved_tools.add(tool_name)
+                return None
+            await self._event("orchestrator", "steer",
+                              f"awaiting operator approval for {tool_name}")
+            from ... import events as events_bus
+            await events_bus.emit(self.bus, self.run_id, "interception", "pending",
+                                  json.dumps({"eventId": event_id, "toolName": tool_name}))
+            await self._notify_approval(tool_name, arguments, event_id)
+            done, _ = await asyncio.wait(
+                {wait_task, stop_task},
+                timeout=self._interception_timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if wait_task in done:
+                decision = wait_task.result()
+            elif stop_task in done:
+                async with session_scope() as s:
+                    await interceptions_repo.decide_event(s, event_id, "denied", "system", only_pending=True)
+                return {"error": f"tool call '{tool_name}' cancelled because the run stopped"}
+            else:
+                async with session_scope() as s:
+                    row = await interceptions_repo.decide_event(
+                        s, event_id, "approved", "timeout", only_pending=True)
+                if row is not None and row.status == "denied":
+                    return {"error": f"tool call '{tool_name}' denied by operator"}
+                await self._event("orchestrator", "steer",
+                                  f"interception timeout for {tool_name}; auto-approving")
+                return None
+        except asyncio.CancelledError:
+            if created:
+                with contextlib.suppress(Exception):
+                    async with session_scope() as s:
+                        await interceptions_repo.decide_event(s, event_id, "denied", "system", only_pending=True)
+            raise
+        finally:
+            for task in (wait_task, stop_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(wait_task, stop_task, return_exceptions=True)
+            await self._end_approval_wait()
+        approved_events = self.__dict__.setdefault("_approved_run_events", set())
+        if decision == "approved" and event_id in approved_events:
+            approved_events.discard(event_id)
+            approved_tools.add(tool_name)
         if decision == "denied":
             return {"error": f"tool call '{tool_name}' denied by operator"}
         return None
 
-    async def _await_interception_decision(self, event_id: str) -> str:
-        async for payload in self.bus.subscribe(interception_channel(event_id)):
+    async def _begin_approval_wait(self) -> None:
+        self.__dict__["_approval_wait_count"] = self.__dict__.get("_approval_wait_count", 0) + 1
+        await self._sync_approval_timer()
+
+    async def _end_approval_wait(self) -> None:
+        self.__dict__["_approval_wait_count"] = max(0, self.__dict__.get("_approval_wait_count", 1) - 1)
+        await self._sync_approval_timer()
+
+    async def _sync_approval_timer(self) -> None:
+        async with self.__dict__.setdefault("_approval_timer_lock", asyncio.Lock()):
+            waiting = self.__dict__.get("_approval_wait_count", 0) > 0
+            if self.__dict__.get("_approval_timer_paused", False) == waiting:
+                return
+            self.__dict__["_approval_timer_paused"] = None
+            try:
+                async with session_scope() as s:
+                    if waiting:
+                        await runs_repo.pause_timer(s, self.run_id)
+                    else:
+                        await runs_repo.resume_timer(s, self.run_id)
+                self.__dict__["_approval_timer_paused"] = waiting
+            except Exception:
+                get_logger("engine.gating").warning("could not %s timer for approval in run %s",
+                                                    "pause" if waiting else "resume", self.run_id, exc_info=True)
+
+    async def _notify_approval(self, tool_name: str, arguments: dict[str, Any], event_id: str) -> None:
+        session_id = getattr(self, "session_id", None)
+        try:
+            async with session_scope() as s:
+                session = await sessions_repo.get(s, session_id) if session_id else None
+                name = session.name if session else "A run"
+                link = (f"sessions/{session_id}?run={self.run_id}&approve={event_id}" if session_id else None)
+                summary = _approval_summary(tool_name, arguments)
+                await notifications_repo.notify(
+                    s,
+                    kind="operator_approval",
+                    title="A run is waiting for approval",
+                    body=f"{name}: {summary}"[:180],
+                    link=link,
+                )
+        except Exception:
+            get_logger("engine.gating").warning("could not notify about approval in run %s",
+                                                self.run_id, exc_info=True)
+
+    async def _wait_interception_stop(self) -> None:
+        while not getattr(self, "_stop_requested", False):
+            await asyncio.sleep(0.05)
+
+    def _subscribe_interception_ready(self, channel: str, ready: asyncio.Event | None):
+        if ready is None:
+            return self.bus.subscribe(channel)
+        try:
+            return self.bus.subscribe(channel, ready=ready)
+        except TypeError:
+            ready.set()
+            return self.bus.subscribe(channel)
+
+    async def _await_interception_decision(self, event_id: str, ready: asyncio.Event | None = None) -> str:
+        channel = interception_channel(event_id)
+        async for payload in self._subscribe_interception_ready(channel, ready):
             try:
                 data = json.loads(payload)
             except json.JSONDecodeError:
                 continue
-            if data.get("status") in ("approved", "denied"):
+            if nonce_if_valid(channel, data) and data.get("status") in ("approved", "denied"):
+                if data["status"] == "approved" and data.get("approveToolForRun"):
+                    self.__dict__.setdefault("_approved_run_events", set()).add(event_id)
                 return data["status"]
         return "approved"

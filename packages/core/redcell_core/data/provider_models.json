@@ -68,6 +68,7 @@
     "deepseek-v4-pro"
   ],
   "moonshot": [
+    "kimi-k3.2-flash",
     "kimi-k3.1-pro-highspeed",
     "kimi-k3.1-pro",
     "kimi-k3"

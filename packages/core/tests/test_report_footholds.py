@@ -121,12 +121,11 @@ def test_the_cover_date_names_its_zone(monkeypatch):
 
 @pytest.mark.parametrize("severities,text", [
     ([], "The engagement recorded no findings."),
-    (["critical", "high"], "The engagement identified 2 findings, including 1 critical severity issue and 1 high "
-                           "severity issue. Fix the critical and high severity issues first."),
-    (["high"], "The engagement identified 1 finding, including 1 high severity issue. "
-               "Fix the critical and high severity issues first."),
-    (["critical", "critical", "low"], "The engagement identified 3 findings, including 2 critical severity issues. "
-                                      "Fix the critical and high severity issues first."),
+    (["critical", "high"], "The engagement identified 2 findings, including 1 unresolved critical severity issue "
+                           "and 1 unresolved high severity issue."),
+    (["high"], "The engagement identified 1 finding, including 1 unresolved high severity issue."),
+    (["critical", "critical", "low"], "The engagement identified 3 findings, including 2 unresolved critical "
+                                      "severity issues."),
     (["low"], "The engagement identified 1 finding, none of them critical or high severity."),
 ])
 def test_counts_read_well(severities, text):

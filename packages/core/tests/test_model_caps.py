@@ -181,7 +181,8 @@ def test_the_listed_snapshot_keeps_its_own_price():
     from redcell_core import model_caps
     from redcell_core.engine import pricing
 
-    assert pricing.price_for("deepseek/deepseek-v4.1-flash-1214", "openrouter") == (0.02, 0.1)
+    listed = pricing.SYNCED["openrouter"]["deepseek/deepseek-v4.1-flash-1214"]
+    assert pricing.price_for("deepseek/deepseek-v4.1-flash-1214", "openrouter") == listed
     assert model_caps.caps("openrouter", "deepseek/deepseek-v4.1-flash-1214").context == 1048576
 
 

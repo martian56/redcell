@@ -88,7 +88,7 @@ class Simulator:
             async with session_scope() as s:
                 run = await runs_repo.get(s, run_id)
                 status = run.status if run else "stopped"
-            if status in ("stopped", "completed") or run is None:
+            if status in ("stopped", "failed", "completed") or run is None:
                 return
             if status == "paused":
                 await asyncio.sleep(self.tick_sec)
@@ -114,7 +114,7 @@ class Simulator:
     async def _book_call(self, run_id: str) -> None:
         used, reply, cost = random.randint(3_000, 20_000), random.randint(200, 2_000), random.uniform(0.004, 0.03)
         async with session_scope() as s:
-            await runs_repo.set_meters(s, run_id, used + reply, cost, int(self.tick_sec),
+            await runs_repo.set_meters(s, run_id, used + reply, cost, 0,
                                        input_delta=used, output_delta=reply)
             run = await runs_repo.get(s, run_id)
             agent = await self._root(s, run_id)

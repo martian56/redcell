@@ -29,6 +29,7 @@ from redcell_core.schemas import (
     StartSessionOutput,
 )
 from redcell_core.security import current_user
+from redcell_core.signing import signed
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -48,11 +49,13 @@ async def _default_model(s: AsyncSession) -> tuple[str, str]:
 
 
 async def _publish(row) -> None:
-    await bus.publish_json(chat_channel(row.run_id), {
+    channel = chat_channel(row.run_id)
+    payload = {
         "id": row.id, "runId": row.run_id, "role": row.role, "text": row.text, "options": row.options,
         "attachments": row.attachments, "priority": row.priority, "playbooks": row.playbooks,
         "card": row.card, "ts": row.ts,
-    })
+    }
+    await bus.publish_json(channel, signed(channel, payload) if row.role == "operator" else payload)
 
 
 @router.post("/sessions/draft", response_model=Session,
@@ -62,7 +65,7 @@ async def create_draft(body: CreateDraftSessionInput, s: AsyncSession = Depends(
     provider, model = await _default_model(s)
     row = await sessions_repo.create(s, {
         "name": provisional_name(text) if text else "New session", "client": "", "kind": "general",
-        "scope": [], "targets": [], "status": PLANNING, "noise_profile": "balanced",
+        "scope": [], "targets": [], "exclusions": [], "status": PLANNING, "noise_profile": "balanced",
         "interception_mode": "autonomous",
     })
     run = await runs_repo.create(s, {

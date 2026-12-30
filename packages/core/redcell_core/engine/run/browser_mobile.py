@@ -32,13 +32,26 @@ class BrowserMobileMixin:
         # Authoritative ownership: read the durable value before every action, so a
         # take/release is honored even if the live subscription missed it.
         self._browser.set_owner(await steer.get_browser_owner(self.session_id))
+        exclusions = await self._current_exclusions()
+        sync_exclusions = getattr(self._browser, "sync_exclusions", None)
+        if sync_exclusions is not None:
+            sync_res = await sync_exclusions(exclusions)
+            if sync_res is not None and not sync_res.get("ok") and exclusions:
+                err = str(sync_res.get("error") or "failed to apply browser exclusions")
+                await self._event("orchestrator", "steer", f"blocked {name}: {err}")
+                return {"ok": False, "error": err}
         if name == "browser_open":
-            return await self._browser.open(args.get("url", ""))
+            url = str(args.get("url", ""))
+            if scope.is_excluded(url, exclusions):
+                await self._event("orchestrator", "steer", f"blocked browser_open on excluded URL: {url[:200]}")
+                return {"ok": False, "error": f"browser_open refused: {url[:200]!r} is excluded "
+                                              f"({', '.join(exclusions)}); do not touch excluded hosts"}
+            return await self._leave_excluded(await self._browser.open(url))
         if name == "browser_click":
-            return await self._browser.click(args.get("selector", ""))
+            return await self._leave_excluded(await self._browser.click(args.get("selector", "")))
         if name == "browser_type":
-            return await self._browser.type(args.get("selector", ""), args.get("text", ""),
-                                            bool(args.get("submit")))
+            return await self._leave_excluded(await self._browser.type(
+                args.get("selector", ""), args.get("text", ""), bool(args.get("submit"))))
         if name == "browser_read":
             return await self._browser.read()
         if name == "browser_cookies":
@@ -61,6 +74,8 @@ class BrowserMobileMixin:
             url = str(loc.get("url") or "")
             if (blocked := await self._eval_gate(url)) is not None:
                 return blocked
+            if (blocked := await self._exclusion_block(expression)) is not None:
+                return {"ok": False, **blocked}
             return await self._browser.evaluate(expression, page_origin(url))
         if name == "browser_screenshot":
             res = await self._browser.screenshot()
@@ -79,6 +94,21 @@ class BrowserMobileMixin:
             return res
         return {"error": f"unknown browser tool {name}"}
 
+    async def _leave_excluded(self, res: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(res, dict) and res.get("blocked_exclusion"):
+            target = str(res.get("excluded_url") or res.get("excluded_host") or "")
+            await self._event("orchestrator", "steer", f"blocked browser request to excluded host: {target[:200]}")
+            return res
+        exclusions = await self._current_exclusions()
+        visited = [res.get("url"), *(hop.get("url") for hop in res.get("redirects") or [])]
+        excluded = next((str(u) for u in visited if u and scope.is_excluded(str(u), exclusions)), None)
+        if excluded is None:
+            return res
+        await self._browser.open("about:blank")
+        await self._event("orchestrator", "steer", f"left an excluded page the browser was sent to: {excluded[:200]}")
+        return {"ok": False, "error": f"the browser was sent to {excluded[:200]!r}, which is excluded "
+                                      f"({', '.join(exclusions)}); the page was closed. Do not follow that path again"}
+
     async def _eval_gate(self, url: str) -> dict[str, Any] | None:
         if getattr(self, "_engagement_mode", "full") == "read_only":
             return {"ok": False, "error": await self._engagement_refuse(
@@ -86,7 +116,12 @@ class BrowserMobileMixin:
         if not page_origin(url):
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is not an "
                                           "http(s) page; browser_open an in-scope URL first"}
-        if not scope.in_scope(url, self.scope):
+        exclusions = await self._current_exclusions()
+        if scope.is_excluded(url, exclusions):
+            await self._event("orchestrator", "steer", f"blocked browser_eval on excluded page: {url[:200]}")
+            return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is excluded "
+                                          f"({', '.join(exclusions)}); scripts do not run on excluded hosts"}
+        if not scope.in_scope(url, self.scope, exclusions):
             await self._event("orchestrator", "steer", f"blocked browser_eval on out-of-scope page: {url[:200]}")
             return {"ok": False, "error": f"browser_eval refused: the current page {url[:200]!r} is outside the "
                                           f"session scope ({', '.join(self.scope)}); scripts only run on "
@@ -103,6 +138,9 @@ class BrowserMobileMixin:
         pkg = str(args.get("package") or "")
         command = str(args.get("command") or "")
         timeout = max(1, min(int(args.get("timeout") or 30), 300))
+        sent = {"shell": command, "frida_run": str(args.get("script") or "")}.get(action)
+        if sent and (blocked := await self._exclusion_block(sent)):
+            return {"ok": False, **blocked}
 
         async def run(cmd: str) -> tuple[int, str]:
             res = await self.backend.run(cmd)
@@ -110,8 +148,7 @@ class BrowserMobileMixin:
 
         if action == "install":
             code, out = await run(
-                "apk=$(ls /root/assessment/*.apk /root/assessment/*.aab 2>/dev/null | head -1); "
-                "[ -n \"$apk\" ] || { echo 'no APK/AAB staged in /root/assessment'; exit 2; }; "
+                f"{mobkit.pick_apk('/root/assessment')}; "
                 f"{mobkit.connect()}; adb -s {mobkit.DEVICE_SERIAL} install -r -g \"$apk\" 2>&1")
             return {"ok": code == 0, "output": out[-2000:]}
         if action in ("packages", "launch", "shell", "input", "frida_ps"):
@@ -167,13 +204,13 @@ class BrowserMobileMixin:
             path = f"/tmp/hook_{ids.new_id('fr')}.js"
             await self.backend.stage_file(path, script.encode())
             code, out = await run(f"{mobkit.connect()}; {mobkit.frida_run_script(pkg, path, timeout)} 2>&1")
-            return {"ok": code == 0, "output": out[-3000:]}
+            return {"ok": code == 0, "timed_out": code == 124, "output": out[-3000:]}
         if action == "ssl_unpin":
             if not pkg:
                 return {"ok": False, "error": "ssl_unpin needs a package"}
             code, out = await run(
                 f"{mobkit.connect()}; {mobkit.objection_startup(pkg, mobkit.SSL_UNPIN_STARTUP, timeout)} 2>&1")
-            return {"ok": code == 0, "output": out[-3000:]}
+            return {"ok": mobkit.objection_exit_ok(code), "timed_out": code == 124, "output": out[-3000:]}
         return {"ok": False, "error": f"unknown mobile action: {action}"}
 
     async def _watch_browser_control(self) -> None:
@@ -190,6 +227,14 @@ class BrowserMobileMixin:
                     continue
                 if self._browser is not None and "owner" in data:
                     self._browser.set_owner(data["owner"])
+                if "exclusions" in data and isinstance(data["exclusions"], list):
+                    self.exclusions = list(data["exclusions"])
+                    sync_exclusions = getattr(self._browser, "sync_exclusions", None)
+                    if sync_exclusions is not None:
+                        try:
+                            await sync_exclusions(self.exclusions)
+                        except Exception:
+                            pass
         except asyncio.CancelledError:
             raise
         except Exception as exc:

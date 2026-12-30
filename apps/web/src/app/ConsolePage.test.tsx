@@ -257,6 +257,39 @@ describe('ConsolePage layouts', () => {
     expect(shown()).toContain('proxy');
   });
 
+  it('keeps the planning layout until the refresh has shown the real kind', () => {
+    put({ id: 'a', kind: 'network', status: 'planning' });
+    const view = render(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    put({ id: 'a', kind: 'network', status: 'active' });
+    h.fetching = true;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    expect(shown()).toBe('chat');
+    put({ id: 'a', kind: 'osint', status: 'active' });
+    h.fetching = false;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('osint');
+    expect(shown()).toBe('chat feed');
+  });
+
+  it('keeps the planning layout when refreshing a run that began fails', () => {
+    put({ id: 'a', kind: 'network', status: 'planning' });
+    const view = render(tree());
+    put({ id: 'a', kind: 'network', status: 'active' });
+    h.fetching = true;
+    view.rerender(tree());
+    h.fetching = false;
+    h.failed = true;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('planning');
+    expect(shown()).toBe('chat');
+    h.failed = false;
+    view.rerender(tree());
+    expect(useWorkspace.getState().kind).toBe('network');
+    expect(shown()).toBe('chat feed');
+  });
+
   it('uses the layout of the new kind when the session kind is changed', () => {
     const view = render(tree());
     put({ id: 'a', kind: 'osint', status: 'active' });

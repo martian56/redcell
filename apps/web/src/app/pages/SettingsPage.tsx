@@ -14,6 +14,7 @@ import {
   useSettings,
 } from '@/features/hooks';
 import { Spinner } from '@/components/ui/primitives';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Combobox } from '@/components/ui/Combobox';
@@ -47,7 +48,7 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
   {
     key: 'operatorQuestions',
     label: 'Run waiting for you',
-    desc: 'When a run asks you a question and waits for the answer.',
+    desc: 'When a run asks you a question or waits for your approval.',
   },
   { key: 'runFinished', label: 'Run finished', desc: 'When a run completes.' },
   { key: 'runFailed', label: 'Run failed or stopped', desc: 'When a run fails or is stopped.' },
@@ -76,6 +77,7 @@ export function SettingsPage() {
   const { data: ngrok } = useNgrokStatus();
   const setNgrok = useSetNgrokToken();
   const clearNgrok = useClearNgrokToken();
+  const [confirm, confirmDialog] = useConfirm();
   const autoOpenPanels = useUI((s) => s.autoOpenPanels);
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
 
@@ -126,7 +128,7 @@ export function SettingsPage() {
     }
   };
 
-  const keyedIds = new Set((keys ?? []).filter((k) => k.hasKey).map((k) => k.providerId));
+  const keyByProvider = new Map((keys ?? []).map((k) => [k.providerId, k]));
   const provider = providers.find((p) => p.id === draft.llm.provider);
   const models = provider?.models ?? [];
 
@@ -150,6 +152,14 @@ export function SettingsPage() {
       toast('Could not remove the ngrok token', 'error');
     }
   };
+
+  const askRemoveNgrok = () =>
+    confirm({
+      title: 'Remove ngrok token',
+      body: 'Remove the saved ngrok token? To use ngrok again you have to enter the token again.',
+      action: 'Remove',
+      run: () => void removeNgrok(),
+    });
 
   const saveKey = async () => {
     if (!keyFor || !keyInput.trim() || !keys) return;
@@ -260,11 +270,13 @@ export function SettingsPage() {
                 </div>
                 <div className="card-b">
                   {providers.map((p) => {
-                    const has = keyedIds.has(p.id);
+                    const status = keyByProvider.get(p.id);
+                    const has = !!status?.hasKey;
+                    const unreadable = !!status?.unreadable;
                     return (
                       <div className="prow" key={p.id}>
                         <span className="plogo">{p.label[0]}</span>
-                        <div style={{ flex: 1 }}>
+                        <div className="min-w-0 flex-1">
                           <div className="pn">{p.label}</div>
                           <div className="pm">
                             {p.models.length
@@ -280,6 +292,14 @@ export function SettingsPage() {
                             <span className="hd ok" />
                             Key set
                           </span>
+                        ) : unreadable ? (
+                          <span
+                            className="badge bad"
+                            data-tip="The saved key can no longer be read. Enter it again."
+                          >
+                            <span className="hd bad" />
+                            Key unreadable
+                          </span>
                         ) : p.needsKey ? (
                           <span className="badge off">
                             <span className="hd un" />
@@ -288,7 +308,7 @@ export function SettingsPage() {
                         ) : (
                           <span className="badge off">Keyless</span>
                         )}
-                        {p.needsKey && (
+                        {(p.needsKey || unreadable) && (
                           <button type="button"
                             className="btn sm"
                             disabled={!keys}
@@ -297,18 +317,24 @@ export function SettingsPage() {
                               setKeyInput('');
                             }}
                           >
-                            {has ? 'Replace' : 'Add key'}
+                            {has || unreadable ? 'Replace' : 'Add key'}
                           </button>
                         )}
-                        {has && (
+                        {(has || unreadable) && (
                           <button type="button"
                             className="btn sm danger"
                             disabled={removeKey.isPending}
                             onClick={() =>
-                              void removeKey
-                                .mutateAsync(p.id)
-                                .then(() => toast(`Key removed for ${p.label}`, 'success'))
-                                .catch(() => toast(`Could not remove the key for ${p.label}`, 'error'))
+                              confirm({
+                                title: 'Remove API key',
+                                body: `Remove the saved key for ${p.label}? To use its models again you have to enter the key again.`,
+                                action: 'Remove',
+                                run: () =>
+                                  void removeKey
+                                    .mutateAsync(p.id)
+                                    .then(() => toast(`Key removed for ${p.label}`, 'success'))
+                                    .catch(() => toast(`Could not remove the key for ${p.label}`, 'error')),
+                              })
                             }
                           >
                             Remove
@@ -510,7 +536,7 @@ export function SettingsPage() {
                     </span>
                   )}
                   {ngrok?.configured && (
-                    <button type="button" className="btn sm danger" disabled={clearNgrok.isPending} onClick={() => void removeNgrok()}>
+                    <button type="button" className="btn sm danger" disabled={clearNgrok.isPending} onClick={askRemoveNgrok}>
                       Remove
                     </button>
                   )}
@@ -535,6 +561,7 @@ export function SettingsPage() {
         </div>
       </div>
 
+      {confirmDialog}
       <Dialog
         open={!!keyFor}
         onClose={() => setKeyFor(null)}

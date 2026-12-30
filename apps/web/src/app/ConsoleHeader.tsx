@@ -5,14 +5,10 @@ import {
   useElapsed,
   useEngagementMemories,
   useModelFacts,
-  useDisconnectVpn,
-  useReconnectVpn,
   useRun,
   useRunControls,
   useRuns,
   useSession,
-  useSessionVpnWatch,
-  useVpnProfile,
 } from '@/features/hooks';
 import { PANEL_LABELS, SWAPPABLE, panelsFor, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { openPanelWindow } from '@/lib/popout';
@@ -21,23 +17,15 @@ import { fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { costUnknown } from '@/lib/modelMeta';
+import { phaseLabel } from '@/lib/phases';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
+import { VPN_WORD, VpnDetails, useSessionVpn } from './session/VpnDetails';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
 import { liveRunOf } from './useConsoleRun';
-import { useJumpToQuestion } from './useJumpToQuestion';
+import { useJumpToApproval, useJumpToQuestion } from './useJumpToQuestion';
 import { Icon } from '@/components/ui/Icon';
-import { toast } from '@/components/ui/toast';
-import { errorDetail } from '@/lib/errors';
-import type { OperatorWait, Session, VpnTunnelStatus } from '@redcell/api-client';
-
-const VPN_WORD: Record<VpnTunnelStatus, string> = {
-  connecting: 'Connecting',
-  connected: 'Connected',
-  reconnecting: 'Reconnecting',
-  failed: 'Failed',
-  disconnected: 'Off',
-};
+import type { OperatorWait, Session } from '@redcell/api-client';
 
 function useDismiss(open: boolean, close: () => void, ref: RefObject<HTMLElement | null>) {
   useEffect(() => {
@@ -60,44 +48,18 @@ function useDismiss(open: boolean, close: () => void, ref: RefObject<HTMLElement
 export function VpnStatus({ session, live }: { session: Session; live: boolean }) {
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
-  const { data: watched } = useSessionVpnWatch(session.id, live);
-  const { data: profile } = useVpnProfile(session.vpnProfileId ?? null);
-  const reconnect = useReconnectVpn();
-  const disconnect = useDisconnectVpn();
+  const vpn = useSessionVpn(session, live);
   const close = useCallback(() => setOpen(false), []);
   useDismiss(open, close, wrapRef);
 
-  const state = (watched ?? session).vpnState;
-  const current = state && state.profileId === session.vpnProfileId ? state : undefined;
-  const kept = !!current?.kept;
-  const active = (live || kept) && !!current && current.status !== 'disconnected';
-  const status: VpnTunnelStatus = active && current ? current.status : 'disconnected';
-  const name = profile?.name ?? 'VPN';
+  const { status, name, tunnelIp } = vpn;
   const dot = status === 'connected' ? 'ok' : status === 'failed' ? 'bad' : 'un';
   const summary =
-    status === 'connected' && current?.tunnelIp
-      ? current.tunnelIp
+    status === 'connected' && tunnelIp
+      ? tunnelIp
       : status === 'disconnected'
         ? `${name} not connected`
         : `${name} ${VPN_WORD[status].toLowerCase()}`;
-  const rows: [string, string][] = [
-    ['Profile', name],
-    ['Status', VPN_WORD[status]],
-    ...(active && current?.interface ? ([['Interface', current.interface]] as [string, string][]) : []),
-    ...(active && current?.tunnelIp ? ([['Tunnel IP', current.tunnelIp]] as [string, string][]) : []),
-    ...(active && current?.routes?.length ? ([['Routes', current.routes.join(', ')]] as [string, string][]) : []),
-  ];
-  const lastError = current?.status === 'failed' ? current.error : undefined;
-
-  const run = async (action: 'reconnect' | 'disconnect') => {
-    const m = action === 'reconnect' ? reconnect : disconnect;
-    try {
-      await m.mutateAsync(session.id);
-      toast(action === 'reconnect' ? 'Reconnecting the VPN' : 'Disconnecting the VPN', 'success');
-    } catch (err) {
-      toast(errorDetail(err) ?? `Could not ${action} the VPN`, 'error');
-    }
-  };
 
   return (
     <span className="menu-wrap mobile-hide" ref={wrapRef}>
@@ -119,60 +81,33 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
         aria-label="VPN status"
         style={{ display: open ? 'block' : 'none', width: 270, padding: '8px 12px' }}
       >
-        <dl className="m-0 flex flex-col gap-1.5 text-[12.5px]">
-          {rows.map(([k, v]) => (
-            <div key={k} className="flex items-baseline justify-between gap-4">
-              <dt className="text-faint">{k}</dt>
-              <dd className="m-0 truncate text-right text-text tab">{v}</dd>
-            </div>
-          ))}
-        </dl>
-        {lastError ? <p className="mt-2 mb-0 text-[11.5px] text-crit">{lastError}</p> : null}
-        {kept && active ? (
-          <p className="mt-2 mb-0 text-[11.5px] text-faint">
-            Kept up after the run while shells or listeners are open on the tunnel.
-          </p>
-        ) : null}
-        {!live && !kept ? (
-          <p className="mt-2 mb-0 text-[11.5px] text-faint">The VPN connects when a run starts.</p>
-        ) : null}
-        <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
-          <button
-            type="button"
-            className="btn sm"
-            style={{ flex: 1, justifyContent: 'center' }}
-            disabled={!(live || kept) || reconnect.isPending}
-            onClick={() => void run('reconnect')}
-          >
-            Reconnect
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            style={{ flex: 1, justifyContent: 'center' }}
-            disabled={!active || disconnect.isPending}
-            onClick={() => void run('disconnect')}
-          >
-            Disconnect
-          </button>
-        </div>
+        <VpnDetails sessionId={session.id} live={live} vpn={vpn} />
       </div>
     </span>
   );
 }
 
 export function WaitingPill({ wait, onOpen }: { wait: OperatorWait; onOpen: () => void }) {
+  const approval = wait.kind === 'approval';
   const asked = wait.askedAt ? `Asked ${timeAgo(wait.askedAt)}. ` : '';
+  const tip = approval
+    ? `${wait.toolName ? `Approve ${wait.toolName}. ` : ''}${asked}Open the approval in Chat`
+    : `${asked}Open the question in Chat`;
+  const aria = approval
+    ? 'The run is waiting for your approval. Open the approval in Chat'
+    : 'The run is waiting for your answer. Open the question in Chat';
   return (
     <button
       type="button"
       className="pill waiting"
-      data-tip={`${asked}Open the question in Chat`}
-      aria-label="The run is waiting for your answer. Open the question in Chat"
+      data-tip={tip}
+      aria-label={aria}
       onClick={onOpen}
     >
       <span className="d" />
-      Waiting for you
+      <span>
+        Waiting<span className="mobile-hide">{approval ? ' for approval' : ' for you'}</span>
+      </span>
     </button>
   );
 }
@@ -252,7 +187,17 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const cost = noCost ? 'cost unknown' : `$${(run?.costUsd ?? 0).toFixed(2)}`;
   const controls = useRunControls();
   const jumpToQuestion = useJumpToQuestion();
+  const jumpToApproval = useJumpToApproval();
   const wait = controlRun && !planning ? (controlRun.waitingForOperator ?? null) : null;
+  const waitKind = wait?.kind ?? null;
+  useEffect(() => {
+    if (!wait) return;
+    const prev = document.title;
+    document.title = waitKind === 'approval' ? 'Waiting for approval - REDCELL' : 'Waiting for you - REDCELL';
+    return () => {
+      document.title = prev;
+    };
+  }, [wait, waitKind]);
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
   const popped = useWorkspace((s) => s.popped);
@@ -281,7 +226,9 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const canStop = status === 'running' || status === 'paused';
   const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
   const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
-  const pillTxt = shownStatus === 'running' ? (run?.phase ?? 'Live') : runStatusWord(shownStatus);
+  const pillTxt = shownStatus === 'running' ? (run ? phaseLabel(run.phase, session?.kind) : 'Live') : runStatusWord(shownStatus);
+  const pauseLabel = `${isRunning ? 'Pause' : 'Resume'}${otherLive ? ' live run' : ''}`;
+  const stopLabel = otherLive ? 'Stop live run' : 'Stop';
   const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
 
   return (
@@ -302,7 +249,16 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           {pillTxt}
         </span>
       )}
-      {wait && <WaitingPill wait={wait} onOpen={() => jumpToQuestion(wait.messageId, controlRunId)} />}
+      {wait && (
+        <WaitingPill
+          wait={wait}
+          onOpen={() =>
+            wait.kind === 'approval'
+              ? jumpToApproval(wait.eventId, controlRunId)
+              : jumpToQuestion(wait.messageId, controlRunId)
+          }
+        />
+      )}
       <div className="grow" />
       {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (
@@ -327,12 +283,14 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         <button type="button"
           className="btn"
           data-tip={liveTip}
+          aria-label={pauseLabel}
           disabled={busy || (!isRunning && !canResume) || !controlRunId}
           onClick={() =>
             controlRunId && (isRunning ? controls.pause.mutate(controlRunId) : controls.resume.mutate(controlRunId))
           }
         >
-          {isRunning ? (otherLive ? 'Pause live run' : 'Pause') : otherLive ? 'Resume live run' : 'Resume'}
+          <Icon name={isRunning ? 'pause' : 'play'} className="btn-phone-icon" />
+          <span className="mobile-hide">{pauseLabel}</span>
         </button>
       )}
       {controlRun && canStop && (
@@ -340,10 +298,12 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           type="button"
           className="btn danger"
           data-tip={liveTip}
+          aria-label={stopLabel}
           disabled={busy || !canStop || !controlRunId}
           onClick={() => controlRunId && controls.stop.mutate(controlRunId)}
         >
-          {otherLive ? 'Stop live run' : 'Stop'}
+          <Icon name="stop" className="btn-phone-icon" />
+          <span className="mobile-hide">{stopLabel}</span>
         </button>
       )}
       {planning ? (

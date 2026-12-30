@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, NotificationFeed, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
@@ -147,20 +147,23 @@ export function useRun(id: string | null) {
 }
 
 export function useElapsed(run: Run | undefined): number {
-  const active = run?.status === 'running';
-  const startMs = run?.startedAt ? new Date(run.startedAt).getTime() : 0;
+  const sinceMs = run?.activeSince ? new Date(run.activeSince).getTime() : 0;
+  const approvalWait = run?.waitingForOperator?.kind === 'approval' ? run.waitingForOperator : null;
+  const frozenAt = approvalWait?.askedAt ? new Date(approvalWait.askedAt).getTime() : Number.NaN;
+  const pausedForApproval = !!approvalWait;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!active || !startMs) return;
+    if (!sinceMs || pausedForApproval) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [active, startMs]);
+  }, [sinceMs, pausedForApproval]);
 
   if (!run) return 0;
-  if (!active) return run.elapsedSec;
-  return Math.max(0, Math.floor((now - startMs) / 1000));
+  if (!sinceMs) return run.elapsedSec;
+  const endMs = pausedForApproval && !Number.isNaN(frozenAt) ? frozenAt : now;
+  return run.elapsedSec + Math.max(0, Math.floor((endMs - sinceMs) / 1000));
 }
 
 // Panels poll while open to track a live run without a per-entity websocket.
@@ -297,13 +300,55 @@ export function useCoverageHosts(sessionId: string | null) {
   });
 }
 
+export function useFindingHistory(findingId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['finding-history', findingId],
+    queryFn: () => api.findings.history(findingId as string),
+    enabled: !!findingId,
+  });
+}
+
+export function useCreateFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, input }: { sessionId: string; input: CreateFindingInput }) =>
+      api.findings.create(sessionId, input),
+    onSuccess: (created, vars) => {
+      void qc.invalidateQueries({ queryKey: ['findings', vars.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', created.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['session', vars.sessionId] });
+    },
+  });
+}
+
+export function useUpdateFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateFindingInput }) =>
+      api.findings.update(id, input),
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ['findings', updated.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', updated.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['session', updated.sessionId] });
+    },
+  });
+}
+
 export function useSetFindingStatus() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: FindingStatus }) =>
       api.findings.setStatus(id, status),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: (_updated, vars) => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', vars.id] });
+    },
   });
 }
 
@@ -313,7 +358,10 @@ export function useMergeFindings() {
   return useMutation({
     mutationFn: ({ primaryId, duplicateIds }: { primaryId: string; duplicateIds: string[] }) =>
       api.findings.merge(primaryId, duplicateIds),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      void qc.invalidateQueries({ queryKey: ['finding-history'] });
+    },
   });
 }
 
@@ -628,17 +676,18 @@ export function useRemoveProxy() {
   });
 }
 
-export function useVpnProfiles() {
+export function useVpnProfiles(refetchInterval?: number) {
   const api = useApi();
-  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list() });
+  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list(), refetchInterval });
 }
 
-export function useVpnProfile(id: string | null) {
+export function useVpnProfile(id: string | null, refetchInterval?: number) {
   const api = useApi();
   return useQuery({
     queryKey: ['vpn-profile', id],
     queryFn: () => api.vpn.get(id as string),
     enabled: !!id,
+    refetchInterval,
   });
 }
 
@@ -992,6 +1041,7 @@ export function useCheckReleases() {
       void qc.invalidateQueries({ queryKey: ['system', 'version'] });
       void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
       void qc.invalidateQueries({ queryKey: ['system', 'kali'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'mobile'] });
       void qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -1021,6 +1071,11 @@ export function useUpdateHistory() {
 export function useKaliInfo() {
   const api = useApi();
   return useQuery({ queryKey: ['system', 'kali'], queryFn: () => api.system.kali() });
+}
+
+export function useMobileInfo() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'mobile'], queryFn: () => api.system.mobile() });
 }
 
 export function useFiles(sessionId: string | null) {
@@ -1127,27 +1182,56 @@ export function useDeleteInterceptionRule() {
 
 export function useInterceptionEvents(sessionId: string | null, status?: string) {
   const api = useApi();
+  const available = typeof api?.interceptions?.listEvents === 'function';
   return useQuery({
     queryKey: ['interception-events', sessionId, status],
     queryFn: () => api.interceptions.listEvents(sessionId as string, status ? { status } : undefined),
-    enabled: !!sessionId,
+    enabled: !!sessionId && available,
     refetchInterval: 2500,
   });
 }
 
-export function useDecideInterceptionEvent() {
+export function usePendingApprovalCount(sessionId: string | null): number {
+  const { data } = useInterceptionEvents(sessionId, 'pending');
+  return data?.length ?? 0;
+}
+
+export function useDecideInterceptionEvent(sessionId: string, eventId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ sessionId, eventId, input }: {
-      sessionId: string;
-      eventId: string;
-      input: Parameters<typeof api.interceptions.decideEvent>[2];
-    }) => api.interceptions.decideEvent(sessionId, eventId, input),
-    onSuccess: (_r, { sessionId }) => {
+  const mutationKey = ['decide-interception', sessionId, eventId];
+  const decide = useMutation({
+    mutationKey,
+    mutationFn: (input: Parameters<typeof api.interceptions.decideEvent>[2]) =>
+      api.interceptions.decideEvent(sessionId, eventId, input),
+    onSuccess: async (decided, input) => {
+      const pending = ['interception-events', sessionId, 'pending'];
+      await qc.cancelQueries({ queryKey: pending });
+      qc.setQueryData<InterceptionEvent[]>(pending, (events) =>
+        events?.filter((e) => {
+          if (e.id === eventId) return false;
+          if (
+            input.approveToolForRun &&
+            input.status === 'approved' &&
+            decided &&
+            e.runId === decided.runId &&
+            e.toolName === decided.toolName
+          ) {
+            return false;
+          }
+          return true;
+        }),
+      );
       void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['run'] });
+      void qc.invalidateQueries({ queryKey: ['runs', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+      void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
     },
+    onError: (err) => toast(errorDetail(err) ?? 'The decision could not be sent.', 'error'),
   });
+  return { decide, isDeciding: useIsMutating({ mutationKey }) > 0 };
 }
 
 export function useEngagementMemories(sessionId?: string) {

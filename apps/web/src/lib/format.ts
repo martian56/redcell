@@ -58,8 +58,8 @@ export function shortDate(iso: string): string {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short', year: sameYear ? undefined : 'numeric' });
 }
 
-export function timeAgo(iso: string): string {
-  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+export function timeAgo(iso: string, now = Date.now()): string {
+  const diff = (now - new Date(iso).getTime()) / 1000;
   if (diff < 1) return 'just now';
   if (diff < 60) return `${Math.floor(diff)}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;

@@ -3,7 +3,9 @@ name: redcell
 x-app-env: &app-env
   REDCELL_RUN_MODE: ${REDCELL_RUN_MODE:-live}
   REDCELL_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-redcell}:${POSTGRES_PASSWORD:-redcell}@postgres:5432/${POSTGRES_DB:-redcell}
+  REDCELL_DATABASE_PASSWORD_FILE: /run/redcell/postgres_password
   REDCELL_REDIS_URL: redis://redis:6379/0
+  REDCELL_REDIS_PASSWORD_FILE: /run/redcell/redis_password
   REDCELL_REDIS_CONNECT_ATTEMPTS: ${REDCELL_REDIS_CONNECT_ATTEMPTS:-5}
   REDCELL_REDIS_CONNECT_DELAY: ${REDCELL_REDIS_CONNECT_DELAY:-1.0}
   REDCELL_S3_ENDPOINT: http://seaweedfs:8333
@@ -42,24 +44,66 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-redcell}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-redcell}
+      POSTGRES_PASSWORD_FILE: /run/redcell/postgres_password
       POSTGRES_DB: ${POSTGRES_DB:-redcell}
     volumes:
       - redcell_pg:/var/lib/postgresql/data
+      - redcell_pg_socket:/var/run/postgresql
+      - redcell_secrets:/run/redcell:ro
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-redcell}']
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-redcell}']
       interval: 5s
       timeout: 3s
       retries: 10
+    depends_on:
+      init-secrets:
+        condition: service_completed_successfully
+
+  postgres-password:
+    image: pgvector/pgvector:pg16
+    entrypoint: ['sh', '-c']
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-redcell}
+      POSTGRES_DB: ${POSTGRES_DB:-redcell}
+    command:
+      - |
+        set -e
+        test -s /run/redcell/postgres_password
+        psql -X -q -w -v ON_ERROR_STOP=1 -h /var/run/postgresql -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" <<'SQL'
+        \set password `cat /run/redcell/postgres_password`
+        ALTER ROLE CURRENT_USER PASSWORD :'password';
+        SQL
+        echo "The database password matches the redcell_secrets volume."
+    volumes:
+      - redcell_pg_socket:/var/run/postgresql
+      - redcell_secrets:/run/redcell:ro
+    restart: 'no'
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    entrypoint: ['sh', '-c']
+    command:
+      - |
+        set -e
+        test -s /run/redcell/redis_password
+        password="$$(cat /run/redcell/redis_password)"
+        exec docker-entrypoint.sh redis-server - <<CONFIG
+        requirepass $$password
+        CONFIG
+    volumes:
+      - redcell_secrets:/run/redcell:ro
     healthcheck:
-      test: ['CMD', 'redis-cli', 'ping']
+      test: ['CMD-SHELL', 'REDISCLI_AUTH="$$(cat /run/redcell/redis_password)" redis-cli ping | grep -q PONG']
       interval: 5s
       timeout: 3s
       retries: 10
+    depends_on:
+      init-secrets:
+        condition: service_completed_successfully
 
   seaweedfs:
     image: chrislusf/seaweedfs:3.97
@@ -82,8 +126,10 @@ services:
         condition: service_completed_successfully
 
   init-secrets:
-    image: ghcr.io/martian56/redcell-api:latest
+    image: ghcr.io/martian56/redcell-api:${REDCELL_VERSION:-latest}
     entrypoint: ['sh', '-c']
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
     command:
       - |
         set -e
@@ -94,6 +140,17 @@ services:
         [ -s "$$d/s3_access_key" ] || (umask 077; python -c 'import secrets; print("redcell" + secrets.token_hex(8))' > "$$d/s3_access_key")
         [ -s "$$d/s3_secret_key" ] || (umask 077; python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$$d/s3_secret_key")
         umask 077
+        if [ -n "$$POSTGRES_PASSWORD" ] && [ "$$POSTGRES_PASSWORD" != redcell ]; then
+          printf '%s\n' "$$POSTGRES_PASSWORD" > "$$d/postgres_password.tmp"
+          mv "$$d/postgres_password.tmp" "$$d/postgres_password"
+        elif [ ! -s "$$d/postgres_password" ]; then
+          python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$$d/postgres_password.tmp"
+          mv "$$d/postgres_password.tmp" "$$d/postgres_password"
+        fi
+        if [ ! -s "$$d/redis_password" ]; then
+          python -c 'import secrets; print(secrets.token_urlsafe(32))' > "$$d/redis_password.tmp"
+          mv "$$d/redis_password.tmp" "$$d/redis_password"
+        fi
         python -c 'import json,sys; ak,sk=open(sys.argv[1]).read().strip(),open(sys.argv[2]).read().strip(); print(json.dumps({"identities":[{"name":"redcell","credentials":[{"accessKey":ak,"secretKey":sk}],"actions":["Admin","Read","Write","List","Tagging"]}]}))' "$$d/s3_access_key" "$$d/s3_secret_key" > "$$d/s3.json.tmp" && mv "$$d/s3.json.tmp" "$$d/s3.json"
         if [ ! -s "$$d/admin_password" ]; then
           umask 077; python -c 'import secrets; print(secrets.token_urlsafe(18))' > "$$d/admin_password"
@@ -108,7 +165,7 @@ services:
     restart: 'no'
 
   migrate:
-    image: ghcr.io/martian56/redcell-api:latest
+    image: ghcr.io/martian56/redcell-api:${REDCELL_VERSION:-latest}
     environment: *app-env
     command: ['sh', '-c', 'rc db upgrade && rc seed']
     restart: 'no'
@@ -117,13 +174,13 @@ services:
     depends_on:
       init-secrets:
         condition: service_completed_successfully
-      postgres:
-        condition: service_healthy
+      postgres-password:
+        condition: service_completed_successfully
       seaweedfs:
         condition: service_healthy
 
   api:
-    image: ghcr.io/martian56/redcell-api:latest
+    image: ghcr.io/martian56/redcell-api:${REDCELL_VERSION:-latest}
     restart: unless-stopped
     environment: *app-env
     volumes:
@@ -141,6 +198,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-password:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       seaweedfs:
@@ -149,7 +208,7 @@ services:
         condition: service_completed_successfully
 
   worker:
-    image: ghcr.io/martian56/redcell-worker:latest
+    image: ghcr.io/martian56/redcell-worker:${REDCELL_VERSION:-latest}
     restart: unless-stopped
     environment: *app-env
     volumes:
@@ -167,6 +226,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      postgres-password:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       seaweedfs:
@@ -175,7 +236,7 @@ services:
         condition: service_completed_successfully
 
   web:
-    image: ghcr.io/martian56/redcell-web:latest
+    image: ghcr.io/martian56/redcell-web:${REDCELL_VERSION:-latest}
     restart: unless-stopped
     healthcheck:
       test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:80/']
@@ -196,6 +257,7 @@ services:
       - '443:443/udp'
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-private_ranges}
     volumes:
       - ./docker/caddy/${CADDYFILE:-Caddyfile}:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
@@ -208,6 +270,7 @@ services:
 
 volumes:
   redcell_pg: {}
+  redcell_pg_socket: {}
   redcell_data: {}
   redcell_seaweed: {}
   redcell_secrets: {}
