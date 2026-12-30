@@ -8,12 +8,28 @@ const h = vi.hoisted(() => {
   const written: string[] = [];
   const link: { cb?: (chunk: string, end?: number) => void; onLink?: (up: boolean) => void } = {};
   const list = vi.fn(async (_sessionId: string): Promise<unknown[]> => []);
-  return { handlers, terms, write, invalidate, written, link, list };
+  const bufferLines: { text: string; isWrapped?: boolean }[] = [];
+  return { handlers, terms, write, invalidate, written, link, list, bufferLines };
 });
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     options: Record<string, unknown>;
+    buffer = {
+      active: {
+        get length() {
+          return h.bufferLines.length;
+        },
+        getLine(i: number) {
+          const row = h.bufferLines[i];
+          if (!row) return undefined;
+          return {
+            isWrapped: Boolean(row.isWrapped),
+            translateToString: (trimRight = false) => (trimRight ? row.text.replace(/\s+$/, '') : row.text),
+          };
+        },
+      },
+    };
     constructor(opts: Record<string, unknown>) {
       this.options = { ...opts };
       h.terms.push(this);
@@ -53,7 +69,7 @@ vi.mock('@/lib/query', () => ({
   },
 }));
 
-import { acquireTerminal, disposeTerminal, notYetIn, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
+import { acquireTerminal, disposeTerminal, notYetIn, readTerminalText, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
 
 beforeEach(() => {
   disposeTerminal('sh-1');
@@ -66,6 +82,7 @@ beforeEach(() => {
   h.written.length = 0;
   h.list.mockReset();
   h.list.mockImplementation(async () => []);
+  h.bufferLines.length = 0;
 });
 
 describe('setTerminalInput', () => {
@@ -408,5 +425,24 @@ describe('output with stream positions', () => {
     await vi.advanceTimersByTimeAsync(1000);
     vi.useRealTimers();
     expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+});
+
+describe('readTerminalText', () => {
+  it('returns empty string when no terminal is registered', () => {
+    expect(readTerminalText('missing')).toBe('');
+  });
+
+  it('joins wrapped lines, preserves scrollback, and trims trailing blank lines', () => {
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
+    h.bufferLines.push(
+      { text: 'scrollback line   ' },
+      { text: 'very long ' },
+      { text: 'wrapped output   ', isWrapped: true },
+      { text: 'last line' },
+      { text: '   ' },
+      { text: '' },
+    );
+    expect(readTerminalText('sh-1')).toBe('scrollback line\nvery long wrapped output\nlast line');
   });
 });

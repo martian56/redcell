@@ -289,3 +289,23 @@ export function reapTerminals(keep: Iterable<string>): void {
     if (!alive.has(id)) disposeTerminal(id, { keepInput: true });
   }
 }
+
+export function readTerminalText(shellId: string): string {
+  const entry = registry.get(shellId);
+  if (!entry) return '';
+  const buf = entry.term.buffer.active;
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i += 1) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    const nextWrapped = Boolean(buf.getLine(i + 1)?.isWrapped);
+    const text = line.translateToString(!nextWrapped);
+    if (line.isWrapped && lines.length > 0) {
+      lines[lines.length - 1] += text;
+    } else {
+      lines.push(text);
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines.join('\n');
+}
