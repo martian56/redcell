@@ -145,12 +145,64 @@ def test_build_pdf_produces_a_valid_pdf():
         remediation="Use parameterized queries.")
     ctx = _base_ctx(
         [finding], _narrative(),
-        hosts=[SimpleNamespace(host="acme.test", ip="203.0.113.5", tech=["nginx"], source="target")],
+        hosts=[SimpleNamespace(host="acme.test", ip="203.0.113.5", tech=["nginx"], source="target",
+                               ports=[{"port": 80, "service": "http"}])],
         loot=[SimpleNamespace(kind="credential", label="admin", value="s3cret", source="dump")])
     data = build_pdf(ctx)
     assert isinstance(data, bytes)
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+def _hosts():
+    return [
+        SimpleNamespace(host="a.b", ip="1.1.1.1", tech=[], source="nmap", ports=[
+            {"port": 443, "service": "https", "version": "nginx 1.18.0"}, {"port": 22, "service": "ssh"}]),
+        SimpleNamespace(host="c.d", ip=None, tech=["Kong"], source="target", ports=[]),
+        SimpleNamespace(host="e.f", ip="2.2.2.2", tech=[], source="", ports=[{"port": n} for n in range(1, 31)]),
+    ]
+
+
+def test_pdf_attack_surface_lists_the_open_ports_of_each_host(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+
+    data = build_pdf(_base_ctx([], _narrative(with_findings=False), hosts=_hosts()))
+
+    assert data[:5] == b"%PDF-"
+    assert "Ports" in shown
+    assert "443 https (nginx 1.18.0)\n22 ssh" in shown
+    assert shown.count("-") >= 1
+    many = next(t for t in shown if t.startswith("1\n2\n3\n"))
+    assert many.count("\n") == 20 and many.endswith("20\nand 10 more")
+    assert "21" not in many.split("\n")
+
+
+@pytest.mark.parametrize("version", ["Apache httpd 2.4.41 OpenSSL " * 3, "W" * 85, "banner\n" * 40])
+def test_pdf_builds_when_twenty_ports_have_long_versions(version):
+    ports = [{"port": 60000 + n, "service": "http", "version": version} for n in range(20)]
+    host = SimpleNamespace(host="a.b", ip="1.1.1.1", tech=[], source="nmap", ports=ports)
+
+    lines = pdf_mod._ports_text(ports).split("\n")
+
+    assert len(lines) == 20
+    assert all(len(line) <= 45 and line.endswith("...") for line in lines)
+    assert build_pdf(_base_ctx([], _narrative(with_findings=False), hosts=[host]))[:5] == b"%PDF-"
+
+
+def test_ports_text_keeps_port_zero_and_skips_empty_values():
+    ports = [{"port": 0, "service": "http"}, {"port": 22, "service": ""}, {"port": 80, "service": None}]
+    assert pdf_mod._ports_text(ports) == "0 http\n22\n80"
+
+
+def test_json_export_lists_the_ports_of_each_host():
+    export = build_json_export(report_ref="R", title="T", kind="network", generated_at="t", session=_session(),
+                               findings=[], hosts=_hosts(), loot=[], intel_entities=[], narrative={})
+    assert export["hosts"][0] == {"host": "a.b", "ip": "1.1.1.1", "tech": [], "ports": [
+        {"port": 443, "service": "https", "version": "nginx 1.18.0"}, {"port": 22, "service": "ssh"}]}
+    assert export["hosts"][1]["ports"] == []
+    assert len(export["hosts"][2]["ports"]) == 30
 
 
 def test_findings_index_shows_the_whole_finding_id_on_one_line():
@@ -167,6 +219,26 @@ def test_build_pdf_with_no_findings_still_renders():
     data = build_pdf(_base_ctx([], _narrative(with_findings=False)))
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+@pytest.mark.parametrize("count, cover", [
+    (2, "host000.example.com, host001.example.com"),
+    (5, "host000.example.com, host001.example.com, host002.example.com, host003.example.com, host004.example.com"),
+    (300, "host000.example.com, host001.example.com, host002.example.com, host003.example.com, "
+          "host004.example.com and 295 more"),
+])
+def test_pdf_cover_lists_a_few_targets_and_the_scope_lists_them_all(monkeypatch, count, cover):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    session = _session()
+    session.targets = [f"host{i:03d}.example.com" for i in range(count)]
+
+    data = build_pdf(_base_ctx([], _narrative(with_findings=False), session=session))
+
+    assert data[:5] == b"%PDF-"
+    assert cover in shown
+    assert "Targets: " + ", ".join(session.targets) in shown
 
 
 def test_pdf_and_json_name_the_runs_that_were_cut_short(monkeypatch):
@@ -550,7 +622,7 @@ async def test_narrative_missing_entries_use_status_aware_remediation(monkeypatc
         evidence_request=None, evidence_response=None,
     )
     overflow_fixed = SimpleNamespace(
-        id="f-overflow-fixed", title="Overflow Fixed Issue", severity="medium", cvss=5.0,
+        id="f-overflow-fixed", title="Overflow Fixed Issue", severity="low", cvss=1.0,
         location="/legacy", cwe=None, status="fixed",
         retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
         description="Patched.", remediation="Old remediation text.",
