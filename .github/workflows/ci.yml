@@ -151,12 +151,15 @@ jobs:
 
       - name: Check whether image files changed
         id: diff
+        env:
+          WATCH: ${{ matrix.watch }}
         run: |
-          if git diff --name-only "origin/${{ github.base_ref }}...HEAD" | grep -qE '${{ matrix.watch }}'; then
+          files=$(git diff --name-only "origin/$GITHUB_BASE_REF...HEAD")
+          if grep -qE "$WATCH" <<<"$files"; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No changes under ${{ matrix.watch }}, skipping docker build"
+            echo "::notice::No changes under $WATCH, skipping docker build"
           fi
 
       - name: Set up Buildx

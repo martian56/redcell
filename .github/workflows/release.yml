@@ -19,16 +19,16 @@ jobs:
       - name: Refuse manual release off main
         if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
         run: |
-          echo "::error::workflow_dispatch releases must run from main (got ${{ github.ref }})."
+          echo "::error::workflow_dispatch releases must run from main (got $GITHUB_REF)."
           exit 1
 
       - name: Wait for green CI on this commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha="${{ github.sha }}"
+          sha="$GITHUB_SHA"
           for i in $(seq 1 60); do
-            runs=$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100")
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100")
             state=$(printf '%s' "$runs" | jq -r '
               .workflow_runs as $all
               | ($all | map(select(.event == "push"))) as $push
