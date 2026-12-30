@@ -461,6 +461,16 @@ describe('output with stream positions', () => {
     expect(h.written.join('')).toBe('one\ntwo\nthree\n');
   });
 
+  it('keeps held output of a third stream that starts at a lower position', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('three\n', 50, 's3');
+    answers[0]!([{ id: 'sh-1', buffer: 'one\ntwo\n', bufferEnd: 108, bufferStream: 's2' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
   it('fills in missed output when a new stream starts after a failed refill', async () => {
     vi.useFakeTimers();
     h.list.mockRejectedValueOnce(new Error('503'));

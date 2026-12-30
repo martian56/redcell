@@ -127,9 +127,7 @@ function countBefore(saved: Output, chunks: Output[], known?: string): number {
   if (!saved.stream || saved.stream === known) return 0;
   const first = chunks.findIndex((chunk) => chunk.stream === saved.stream);
   if (first >= 0) return first;
-  const newer = chunks.findIndex(
-    (chunk) => !chunk.stream || (chunk.stream !== known && (chunk.end ?? 0) > (saved.end ?? 0)),
-  );
+  const newer = chunks.findIndex((chunk) => chunk.stream !== known);
   return newer < 0 ? chunks.length : newer;
 }
 
