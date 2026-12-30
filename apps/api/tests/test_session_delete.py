@@ -1,3 +1,5 @@
+import asyncio
+
 import httpx
 import pytest
 from app.main import app
@@ -292,3 +294,42 @@ async def test_a_failed_checkpoint_cleanup_keeps_the_session_and_can_be_retried(
 
     monkeypatch.setattr(checkpoint, "forget", forget)
     assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+
+
+@pytest.mark.parametrize("status", ["queued", "running", "paused"])
+async def test_a_session_with_a_live_run_is_kept_with_its_files(status):
+    c = await _client()
+    sid = await _session(c, "busy")
+    fid = await _upload(c, sid, "scope.txt", b"scope")
+    async with session_scope() as s:
+        run = await runs_repo.create(s, {"session_id": sid, "name": "r", "status": status, "model": "m"})
+        rid = run.id
+
+    refused = await c.delete(f"/api/v1/sessions/{sid}")
+
+    assert refused.status_code == 409 and "run in progress" in refused.json()["detail"]
+    assert (await c.get(f"/api/v1/sessions/{sid}")).status_code == 200
+    assert (await c.get(f"/api/v1/files/{fid}")).content == b"scope"
+    assert (await c.get(f"/api/v1/runs/{rid}")).json()["status"] == status
+    async with session_scope() as s:
+        await runs_repo.set_status(s, rid, "stopped")
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+
+
+async def test_a_run_cannot_start_while_its_session_is_being_deleted(monkeypatch):
+    c = await _client()
+    sid = await _session(c, "race")
+    await _upload(c, sid, "scope.txt", b"scope")
+    started = []
+    remove = storage.delete
+
+    async def slow(bucket, key):
+        if not started:
+            started.append(asyncio.create_task(c.post(f"/api/v1/sessions/{sid}/runs", json={"instruction": "go"})))
+            await asyncio.sleep(0.5)
+            assert not started[0].done()
+        await remove(bucket, key)
+
+    monkeypatch.setattr(storage, "delete", slow)
+    assert (await c.delete(f"/api/v1/sessions/{sid}")).status_code == 204
+    assert (await started[0]).status_code == 404

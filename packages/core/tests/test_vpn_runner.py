@@ -421,7 +421,7 @@ async def test_a_proxy_and_a_vpn_together_or_a_missing_profile_stop_the_run():
         r._vpn_missing = None
         await r._load_vpn(s, Ses(), None)
         assert "no longer exists" in r._vpn_missing
-        r.kind = "mobile"
+        Ses.kind = "mobile"
         await r._load_vpn(s, Ses(), None)
         assert "mobile" in r._vpn_missing
 
