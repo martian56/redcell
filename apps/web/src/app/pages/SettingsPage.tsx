@@ -62,6 +62,15 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
   { key: 'updates', label: 'New releases', desc: 'Once for each new REDCELL version.' },
 ];
 
+function followUntouched<T>(before: T, edited: T, next: T): T {
+  if (next && typeof next === 'object' && !Array.isArray(next) && before && edited) {
+    return Object.fromEntries(
+      Object.entries(next).map(([k, v]) => [k, followUntouched(before[k as keyof T], edited[k as keyof T], v as T[keyof T])]),
+    ) as T;
+  }
+  return JSON.stringify(edited) === JSON.stringify(before) ? next : edited;
+}
+
 export function SettingsPage() {
   const settingsQuery = useSettings();
   const { data: initial } = settingsQuery;
@@ -89,10 +98,11 @@ export function SettingsPage() {
   const [ngrokInput, setNgrokInput] = useState('');
 
   useEffect(() => {
-    if (!initial || draft) return;
-    setDraft(structuredClone(initial));
+    if (!initial) return;
+    setDraft((d) => (d && saved ? followUntouched(saved, d, initial) : structuredClone(initial)));
     setSaved(structuredClone(initial));
-  }, [initial, draft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial]);
 
   if (loadFailed(settingsQuery) || loadFailed(providersQuery)) {
     const retry = () => Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);

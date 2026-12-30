@@ -83,6 +83,34 @@ describe('SettingsPage default model', () => {
   });
 });
 
+describe('SettingsPage settings changed elsewhere', () => {
+  it('follows the new values in untouched fields and keeps edits', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    save.mockClear();
+    const original = h.settings;
+    const view = renderPage('/settings?tab=execution');
+    fireEvent.click(screen.getByRole('switch', { name: 'Learn from runs' }));
+    h.settings = {
+      ...original,
+      llm: { ...original.llm, model: 'newer-model' },
+      execution: { ...original.execution, dockerImage: 'newer-image' },
+    };
+    view.rerender(
+      <MemoryRouter initialEntries={['/settings?tab=execution']}>
+        <SettingsPage />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save).toHaveBeenCalledWith({
+      ...h.settings,
+      execution: { ...h.settings.execution, learnFromRuns: false },
+    });
+    h.settings = original;
+    save.mockRestore();
+  });
+});
+
 describe('SettingsPage tabs', () => {
   it('opens Providers when the URL names no tab or an unknown one', () => {
     const { unmount } = renderPage();
