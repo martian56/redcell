@@ -197,9 +197,10 @@ def components(layout: Format, files: Collection[str], manifest: dict, entry: En
         found += [Component("rule", path, _file_name(path, path[:path.rindex("rules/") + 5]))
                   for path in sorted(_loose_rules(files))]
     if layout.context:
-        context = inner_path(manifest.get("contextFileName") or layout.context)
-        if context and context in files:
-            found.append(Component("context", context))
+        contexts = [path for path in _paths(manifest.get("contextFileName") or layout.context) if path in files]
+        # The first one is named after the plugin, so the others need a name of their own.
+        found += [Component("context", path, _file_name(f"./{path}", ".") if index else "")
+                  for index, path in enumerate(contexts)]
     if not found:
         whole_repository = entry is not None and entry.root == ""
         found = [Component("skill", path) for path in sorted(files)
