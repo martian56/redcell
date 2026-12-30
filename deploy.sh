@@ -13,6 +13,12 @@ set -euo pipefail
 #   REDCELL_INSTALL_DOCKER 1 to install Docker without asking
 #   REDCELL_DEPLOY_VERSION image version to pin, such as 1.2.3; empty removes the pin
 
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  echo "Deploys REDCELL with Docker behind a Caddy reverse proxy. Usage: ./deploy.sh"
+  sed -n '/^# Answers can be given up front/,/^$/s/^# \{0,1\}//p' "$0"
+  exit 0
+fi
+
 cd "$(dirname "$0")"
 ENV_FILE=".env"
 DISK_GB_FIRST_RUN=20
