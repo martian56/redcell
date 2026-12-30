@@ -4,7 +4,7 @@ import re
 from typing import Literal, NamedTuple
 
 from sqlalchemy import Text, and_, case, cast, func, literal, literal_column, or_, select, update
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..embedding_scores import Embedding, limits
@@ -243,7 +243,8 @@ def _keyword_score(table, text_column, terms: list[str]):
     doc = func.to_tsvector(english, text_column + " " + cast(table.tags, Text))
     hits = sum(case((doc.op("@@")(func.plainto_tsquery(english, term)), 1), else_=0) for term in terms)
     tags = [*terms, *(f"{a}-{b}" for a, b in zip(terms, terms[1:], strict=False))]
-    return hits + case((table.tags.has_any(cast(tags, ARRAY(Text))), 2), else_=0)
+    lowered = cast(func.lower(cast(table.tags, Text)), JSONB)
+    return hits + case((lowered.has_any(cast(tags, ARRAY(Text))), 2), else_=0)
 
 
 async def match_knowledge(
