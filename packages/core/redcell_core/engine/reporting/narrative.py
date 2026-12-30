@@ -242,6 +242,19 @@ def _finding_brief(f) -> dict:
     return brief
 
 
+_FALLBACK_OVERVIEW = {
+    "network": "The team enumerated the in-scope targets, mapped the attack surface, and validated "
+               "exploitable conditions. Findings below are recorded with evidence and remediation guidance.",
+    "general": "The team examined the in-scope targets and recorded the issues it found. Findings below are "
+               "recorded with evidence and remediation guidance.",
+    "code": "The team reviewed the in-scope source code for security weaknesses. Findings below are recorded "
+            "with evidence and remediation guidance.",
+    "mobile": "The team reviewed the in-scope mobile application for security weaknesses. Findings below are "
+              "recorded with evidence and remediation guidance.",
+    "osint": "The team collected public information about the in-scope subject and recorded the exposure it "
+             "found. Findings below are recorded with evidence and remediation guidance.",
+}
+
 _FALLBACK_METHOD = {
     "network": "Testing followed a standard methodology covering reconnaissance, surface mapping, "
                "exploitation, and post-exploitation, aligned with PTES and the OWASP Web Security "
@@ -323,9 +336,7 @@ def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
         posture_text = f"{posture_text} {humanize(_posture_conflict_note(conflicts))}"
     return {
         "executive_summary": humanize(executive_summary),
-        "overview": humanize(
-            "The team enumerated the in-scope targets, mapped the attack surface, and validated "
-            "exploitable conditions. Findings below are recorded with evidence and remediation guidance."),
+        "overview": humanize(_FALLBACK_OVERVIEW.get(session.kind or "network", _FALLBACK_OVERVIEW["network"])),
         "methodology": humanize(_FALLBACK_METHOD.get(session.kind or "network", _FALLBACK_METHOD["network"])),
         "posture": posture_text,
         "recommendations": recommendations,
@@ -462,6 +473,11 @@ async def _write_narrative(llm, session, findings, hosts, loot, max_findings: in
         return v
 
     data = h(data)
+    standard = _fallback(session, findings, reason=BAD_OUTPUT)
+    for section in ("overview", "methodology", "posture"):
+        text = data.get(section)
+        if not isinstance(text, str) or not text.strip():
+            data[section] = standard[section]
     if conflicts:
         data["executive_summary"] = _ensure_conflict_disclosure(data.get("executive_summary"), conflicts)
         data["posture"] = _ensure_conflict_disclosure(
