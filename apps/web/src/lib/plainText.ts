@@ -1,27 +1,51 @@
-const FENCE = /^\s*(```|~~~)[^`]*$/;
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const TABLE_RULE = /^[\s|:-]+$/;
-const CODE_SPAN = /(`[^`]+`)/;
-const LINK = /!?\[([^[\]]*)\]\((?:https?:|mailto:|\/|#)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)/g;
+const CODE_SPAN = /`[^`]+`/g;
+const CODE_OR_LINK =
+  /`[^`]+`|!?\[((?:[^[\]`]|`[^`]+`)*)\]\((?:https?:|mailto:|attachment:|\/|#)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"]*")?\)/g;
 const BOLD = /(?<![\w/])\*\*([^\s*][^*]*)\*\*(?![\w/])/g;
+const STAR = /(?<![\w/*])\*([^\s*.](?:[^*]*[^\s*])?)\*(?![\w/*])/g;
+const UNDERSCORE = /(?<![\w/])_([^\s_](?:[^_]*[^\s_])?)_(?![\w/])/g;
+const STRIKE = /~~([^\s~][^~]*)~~/g;
+const HELD = /\uE000(\d+)\uE000/g;
+
+function plainInline(text: string): string {
+  const code: string[] = [];
+  const hold = (span: string) => `\uE000${code.push(span.slice(1, -1)) - 1}\uE000`;
+  return text
+    .replace(CODE_OR_LINK, (whole: string, label?: string) =>
+      label === undefined ? hold(whole) : label.replace(CODE_SPAN, hold),
+    )
+    .replace(BOLD, '$1')
+    .replace(STAR, '$1')
+    .replace(UNDERSCORE, '$1')
+    .replace(STRIKE, '$1')
+    .replace(HELD, (whole: string, index: string) => code[Number(index)] ?? whole);
+}
 
 function plainLine(line: string): string {
   if (TABLE_RULE.test(line) && line.includes('---')) return '';
   const row = line.trim();
   const cells = row.length > 1 && row.startsWith('|') && row.endsWith('|');
-  return (cells ? row.slice(1, -1).replaceAll('|', ',') : row.replace(/^(#{1,6}|>)\s+/, ''))
-    .split(CODE_SPAN)
-    .map((part, i) => (i % 2 ? part.slice(1, -1) : part.replace(LINK, '$1').replace(BOLD, '$1')))
-    .join('');
+  return plainInline(
+    cells
+      ? row.slice(1, -1).replace(/(?<!\\)\|/g, ',').replaceAll('\\|', '|')
+      : row.replace(/^(#{1,6}|>)\s+/, ''),
+  );
 }
 
 export function plainText(markdown: string): string {
-  let inCode = false;
+  let fence = '';
   const lines = markdown.split('\n').map((line) => {
-    if (FENCE.test(line)) {
-      inCode = !inCode;
+    const [, mark = '', rest = ''] = FENCE.exec(line) ?? [];
+    if (fence) {
+      if (!mark.startsWith(fence) || rest.trim()) return line;
+      fence = '';
       return '';
     }
-    return inCode ? line : plainLine(line);
+    if (!mark || (mark.startsWith('`') && rest.includes('`'))) return plainLine(line);
+    fence = mark;
+    return '';
   });
   return lines.join(' ').replace(/\s+/g, ' ').trim();
 }
