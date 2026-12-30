@@ -5,6 +5,7 @@ import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { AreaChart } from '@/components/ui/AreaChart';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, sessionHref } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -52,7 +53,7 @@ export function OverviewPage() {
     ? RECOMMENDED.filter((r) => !r.satisfied(setup) && !setup.dismissed.includes(r.key))
     : [];
 
-  const activeCount = list.filter((s) => s.status === 'active').length;
+  const activeCount = list.filter((s) => sessionGroup(s) === 'active').length;
   const totalFindings = list.reduce((a, s) => a + s.findingsCount, 0);
   const sevTotals = SEVERITIES.reduce(
     (acc, sev) => {
@@ -145,7 +146,7 @@ export function OverviewPage() {
           <div className="vrow">
             <span className="v">{list.length}</span>
           </div>
-          <span className="delta flat">{list.filter((s) => s.status === 'archived').length} archived</span>
+          <span className="delta flat">{list.filter((s) => sessionGroup(s) === 'archived').length} archived</span>
         </div>
       </div>
 

@@ -41,6 +41,17 @@ describe('sessions', () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
 
+  it('takes the run status from the highest id when runs start together', async () => {
+    const finished = await client.runs.get('run-initech-1');
+    const clock = vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(finished.startedAt);
+    const tied = await client.runs.create('ses-initech', {});
+    clock.mockRestore();
+    await client.runs.stop(tied.id);
+    expect(tied.startedAt).toBe(finished.startedAt);
+    expect(finished.id > tied.id).toBe(true);
+    expect((await client.sessions.get('ses-initech')).runStatus).toBe('completed');
+  });
+
   it('stores exclusions on create, updates them and clears them to empty', async () => {
     const empty = await client.sessions.create({
       name: 'No exclusions',
