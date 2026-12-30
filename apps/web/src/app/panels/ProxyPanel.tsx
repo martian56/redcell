@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
-import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
+import { filterProxyEntries, NO_STATUS, OTHER_METHOD, PROXY_METHODS, PROXY_STATUS_BUCKETS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
@@ -87,6 +87,12 @@ const METHOD_OPTIONS = [
   { value: OTHER_METHOD, label: 'Other' },
 ];
 
+const STATUS_OPTIONS = [
+  { value: '', label: 'All statuses' },
+  ...PROXY_STATUS_BUCKETS.map((s) => ({ value: s, label: s })),
+  { value: NO_STATUS, label: 'No status' },
+];
+
 export function ProxyPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const query = useProxy(engId);
@@ -94,8 +100,9 @@ export function ProxyPanel() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [q, setQ] = useUrlState('proxyQuery', { default: '', debounce: 250 });
   const [method, setMethod] = useUrlState('proxyMethod', { default: '', parse: oneOf(METHOD_OPTIONS.map((o) => o.value)), history: 'replace' });
+  const [status, setStatus] = useUrlState('proxyStatus', { default: '', parse: oneOf(STATUS_OPTIONS.map((o) => o.value)), history: 'replace' });
 
-  const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
+  const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q, status), [data, method, q, status]);
 
   if (loadFailed(query)) return <LoadError what="the traffic" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -103,22 +110,31 @@ export function ProxyPanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           data-unsaved={false}
           placeholder="Filter by URL..."
           aria-label="Filter by URL"
-          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
+          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
         />
-        <div className="w-28 flex-none">
+        <div className="w-28 flex-none phone:flex-1">
           <Select
             value={method}
             onChange={setMethod}
             placeholder="Method"
             className="!h-7 !py-0 !text-[11px]"
             options={METHOD_OPTIONS}
+          />
+        </div>
+        <div className="w-28 flex-none phone:flex-1">
+          <Select
+            value={status}
+            onChange={setStatus}
+            placeholder="Status"
+            className="!h-7 !py-0 !text-[11px]"
+            options={STATUS_OPTIONS}
           />
         </div>
       </div>
