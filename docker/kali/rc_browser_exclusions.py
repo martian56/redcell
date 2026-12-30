@@ -703,11 +703,17 @@ class ExclusionProxy:
         address = excluded_address(addresses, exclusions)
         return (f"{host} ({address})", False) if address is not None else None
 
+    def _needs_address(self, host: str) -> bool:
+        try:
+            return _loose_ip(host) is not None or _names_addresses(self.store.current())
+        except ExclusionsUnreadable:
+            return True
+
     def close_excluded(self) -> None:
         for task, (host, address) in list(self.tunnels.items()):
             if self._refuse_reason(host, [address] if address else []) is not None:
                 task.cancel()
-            elif not address and _names_addresses(self.store.current()):
+            elif not address and self._needs_address(host):
                 task.cancel()
 
     async def handle(self, reader: Any, writer: Any) -> None:
@@ -750,32 +756,25 @@ class ExclusionProxy:
         return host.strip("[]"), int.from_bytes(await reader.readexactly(2), "big")
 
     async def _connect(self, host: str, port: int) -> tuple[int, str, tuple[Any, Any] | None]:
-        refused = self._refuse_reason(host, [])
+        direct = self.upstream is None or self.upstream.bypasses(host)
         addresses: list[str] = []
-        if refused is None:
+        refused = self._refuse_reason(host, [])
+        if refused is None and (direct or self._needs_address(host)):
             try:
                 addresses = await self.resolve(host)
             except (OSError, UnicodeError):
-                if self.upstream is None or self.upstream.bypasses(host):
-                    return 4, "", None
-                try:
-                    exclusions = self.store.current()
-                except ExclusionsUnreadable:
-                    refused = (host, True)
-                else:
-                    if _names_addresses(exclusions):
-                        # Cannot verify IP/CIDR/range exclusions without a resolved address.
-                        refused = (host, False)
-                    else:
-                        # Internal-only hosts may only resolve on the egress proxy side.
-                        addresses = []
-            else:
+                addresses = []
+            if addresses:
                 refused = self._refuse_reason(host, addresses)
+            elif direct:
+                return 4, "", None
+            else:
+                refused = (host, False)
         if refused is not None:
             label, unreadable = refused
             self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
             return 2, "", None
-        if self.upstream is None or self.upstream.bypasses(host):
+        if direct:
             for address in addresses:
                 try:
                     return 0, address, await asyncio.wait_for(self.connect(address, port), CONNECT_SECONDS)

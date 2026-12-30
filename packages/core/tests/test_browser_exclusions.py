@@ -852,7 +852,7 @@ async def test_proxy_chains_http_and_https_connect_upstream(tmp_path, scheme, us
         await asyncio.sleep(0)
 
     assert dialled == [("egress.local", 8443, {"ssl": True} if expect_ssl else {})]
-    assert up_writer.data.startswith(b"CONNECT 192.0.2.10:443 HTTP/1.1\r\nHost: 192.0.2.10:443\r\n")
+    assert up_writer.data.startswith(b"CONNECT app.test:443 HTTP/1.1\r\nHost: app.test:443\r\n")
     if username is not None:
         token = base64.b64encode(f"{username}:{password}".encode()).decode("ascii")
         assert f"Proxy-Authorization: Basic {token}\r\n".encode() in up_writer.data
@@ -862,7 +862,6 @@ async def test_proxy_chains_http_and_https_connect_upstream(tmp_path, scheme, us
     assert writer.data[:4] == b"\x05\x00\x05\x00"
     assert writer.data.endswith(b"world")
 
-    # Cutting tunnels when the resolved address becomes excluded still works behind a proxy.
     mod.write_exclusions(["admin.test", "192.0.2.0/24"], path)
     proxy.close_excluded()
     await asyncio.wait_for(task, 2)
@@ -927,9 +926,9 @@ async def test_proxy_chains_socks5_upstream_with_and_without_auth(tmp_path, user
 
     assert dialled == [("socks.local", 1080)]
     if username is None:
-        assert up_writer.data.startswith(b"\x05\x01\x00\x05\x01\x00\x01")
+        assert up_writer.data.startswith(b"\x05\x01\x00\x05\x01\x00\x03\x08app.test\x01\xbb")
     else:
-        assert up_writer.data.startswith(b"\x05\x02\x00\x02\x01\x01u\x01p\x05\x01\x00\x01")
+        assert up_writer.data.startswith(b"\x05\x02\x00\x02\x01\x01u\x01p\x05\x01\x00\x03\x08app.test\x01\xbb")
     assert up_writer.data.endswith(b"hello")
     assert writer.data[:4] == b"\x05\x00\x05\x00"
     assert writer.data.endswith(b"world")
@@ -1213,3 +1212,30 @@ async def test_tunnel_opened_by_name_closes_when_an_address_is_excluded_later(tm
             await asyncio.sleep(0)
         assert not task.done() and len(proxy.tunnels) == 1
         await _drop_tunnel(task)
+
+
+async def test_upstream_gets_the_name_and_nothing_is_resolved_without_address_exclusions(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["admin.test", "*.internal"], {"app.test": ["192.0.2.1"]})
+    task, _ = await _open_tunnel(proxy, "app.test")
+    assert seen.resolved == []
+    assert seen.writers[0].data.startswith(b"CONNECT app.test:443 HTTP/1.1\r\n")
+    await _drop_tunnel(task)
+
+
+async def test_upstream_gets_the_checked_address_when_address_exclusions_apply(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["10.0.0.0/24"], {"app.test": ["192.0.2.1"]})
+    task, _ = await _open_tunnel(proxy, "app.test")
+    assert seen.resolved == ["app.test"]
+    assert seen.writers[0].data.startswith(b"CONNECT 192.0.2.1:443 HTTP/1.1\r\n")
+    assert list(proxy.tunnels.values()) == [("app.test", "192.0.2.1")]
+    await _drop_tunnel(task)
+
+
+async def test_no_proxy_host_is_resolved_and_dialled_directly(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, [], {"localhost": ["127.0.0.1"]})
+    task, _ = await _open_tunnel(proxy, "localhost", 8000)
+    assert seen.dialled == [("127.0.0.1", 8000)]
+    await _drop_tunnel(task)
