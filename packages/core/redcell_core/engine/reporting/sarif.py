@@ -15,7 +15,7 @@ _LEVEL_ORDER = ("note", "warning", "error")
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
-_WEB_LINK = re.compile(r"https?://\S+", re.I)
+_WEB_LINK = re.compile(r"https?://[^\s/?#]\S*", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
 _SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
 _LINE_MARK = (

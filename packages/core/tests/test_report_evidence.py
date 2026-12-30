@@ -276,7 +276,7 @@ def test_sarif_carries_vector_and_references():
 
 
 def test_sarif_help_link_is_the_first_reference_that_is_a_url():
-    refs = ["RFC 6265 section 5.3", "https://example.com is the vendor", "https://example.com/advisory"]
+    refs = ["RFC 6265 section 5.3", "https://example.com is the vendor", "https:///advisory", "https://example.com/advisory"]
     run = _run([_finding(cwe=None, title="Weak cookie", references=refs)])
     rule = run["tool"]["driver"]["rules"][0]
     assert rule["helpUri"] == "https://example.com/advisory"
