@@ -182,6 +182,9 @@ jobs:
     name: Move :latest tags
     needs: [images, mobile]
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-promote-latest
+      cancel-in-progress: false
     permissions:
       contents: read
       packages: write

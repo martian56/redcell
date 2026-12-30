@@ -192,6 +192,11 @@ def test_every_release_job_waits_for_ci():
     assert not any("cancelled()" in str(jobs[job].get("if", "")) for job in jobs)
 
 
+def test_only_one_release_moves_latest_at_a_time():
+    concurrency = _workflow("release.yml")["jobs"]["promote-latest"]["concurrency"]
+    assert concurrency == {"group": "release-promote-latest", "cancel-in-progress": False}
+
+
 def test_main_ci_runs_do_not_share_a_concurrency_group():
     concurrency = _workflow("ci.yml")["concurrency"]
     assert concurrency["group"] == "ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"
