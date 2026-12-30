@@ -1,6 +1,7 @@
 """Cost resolution: OpenRouter real cost first, then LiteLLM, then the table."""
 
 import litellm
+import pytest
 from redcell_core.engine.llm import LlmClient, _usage, _usage_cost
 from redcell_core.engine.pricing import estimate_cost, price_for
 from redcell_core.schemas import LlmSettings
@@ -67,5 +68,33 @@ def test_cost_prefers_the_synced_provider_price(monkeypatch):
 
 
 def test_openrouter_models_use_the_synced_openrouter_prices():
-    assert price_for("meta/muse-ember", "openrouter") == (0.1, 0.5)
-    assert estimate_cost("meta/muse-ember", 1_000_000, 1_000_000, provider="openrouter") == 0.6
+    from redcell_core.engine import pricing
+
+    expected = pricing.SYNCED["openrouter"]["meta/muse-ember"]
+    assert price_for("meta/muse-ember", "openrouter") == expected
+    assert estimate_cost("meta/muse-ember", 1_000_000, 2_000_000, provider="openrouter") == pytest.approx(
+        expected[0] + 2 * expected[1]
+    )
+
+
+def test_openrouter_models_use_nonzero_synced_prices(monkeypatch):
+    from redcell_core.engine import pricing
+
+    monkeypatch.setitem(
+        pricing.SYNCED,
+        "openrouter",
+        {**pricing.SYNCED.get("openrouter", {}), "meta/muse-ember": (0.2, 0.9)},
+    )
+    assert price_for("meta/muse-ember", "openrouter") == (0.2, 0.9)
+    assert estimate_cost("meta/muse-ember", 1_000_000, 2_000_000, provider="openrouter") == pytest.approx(2.0)
+
+
+@pytest.mark.parametrize("model", ["gpt-oss-120b", "openai/gpt-oss-120b", "glm-5.9", "llama-4"])
+def test_a_custom_endpoint_is_not_priced_by_model_family(model):
+    assert price_for(model, "custom") is None
+    assert estimate_cost(model, 1_000_000, 1_000_000, provider="custom") == 0.0
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5", "anthropic/claude-opus-5", "claude-opus-5-20260101"])
+def test_a_custom_endpoint_keeps_the_price_of_a_listed_model(model):
+    assert price_for(model, "custom") == (5.0, 25.0)

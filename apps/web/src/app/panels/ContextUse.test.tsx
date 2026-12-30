@@ -90,6 +90,22 @@ describe('the context meter', () => {
     show(<ChatPanel />);
     expect(await meter()).toHaveAccessibleName('Context: 48K tokens');
   });
+
+  it('says when it compacts and that the cost is unknown for a model outside the catalog', async () => {
+    const context = h.client.runs.context.bind(h.client.runs);
+    vi.spyOn(h.client.runs, 'context').mockImplementation(async (id) => {
+      const found = await context(id);
+      return { ...found, agent: found.agent && { ...found.agent, model: 'vendor/text-model', costUsd: 0 } };
+    });
+    useUI.setState({ activeRunId: 'run-globex-1', activeSessionId: 'ses-globex' });
+    show(<ChatPanel />);
+    fireEvent.click(await meter());
+    const box = screen.getByRole('dialog', { name: 'Context' });
+    expect(within(box).getByText('48K tokens')).toBeInTheDocument();
+    expect(within(box).getByText(/^Compacts by itself at 102K/)).toBeInTheDocument();
+    expect(await within(box).findByText('Unknown')).toBeInTheDocument();
+    expect(box).not.toHaveTextContent('$0.00');
+  });
 });
 
 describe('compactions in the chat', () => {

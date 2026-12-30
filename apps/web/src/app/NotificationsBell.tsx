@@ -11,6 +11,8 @@ import { timeAgo } from '@/lib/format';
 import { Icon } from '@/components/ui/Icon';
 
 const WIDTH = 320;
+const GAP = 6;
+const MARGIN = 8;
 
 function KindIcon({ kind }: { kind: NotificationKind }) {
   switch (kind) {
@@ -31,6 +33,7 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
         <Icon name="reports" />
       );
     case 'operator_question':
+    case 'operator_approval':
       return (
         <Icon name="user" />
       );
@@ -69,7 +72,7 @@ export function NotificationRow({
   );
 }
 
-export function NotificationsBell() {
+export function NotificationsBell({ below = false }: { below?: boolean }) {
   const { data: feed } = useNotifications();
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
@@ -80,16 +83,21 @@ export function NotificationsBell() {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
   const open = pos !== null;
 
   const place = useCallback(() => {
     const el = wrapRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    const left = Math.max(8, Math.min(r.left, window.innerWidth - WIDTH - 8));
-    setPos({ left, bottom: window.innerHeight - r.top + 6 });
-  }, []);
+    const left = Math.max(MARGIN, Math.min(r.left, window.innerWidth - WIDTH - MARGIN));
+    const room = (below ? window.innerHeight - r.bottom : r.top) - GAP - MARGIN;
+    setPos(
+      below
+        ? { left, top: r.bottom + GAP, maxHeight: room }
+        : { left, bottom: window.innerHeight - r.top + GAP, maxHeight: room },
+    );
+  }, [below]);
   const close = useCallback(() => setPos(null), []);
 
   useEffect(() => {
@@ -124,6 +132,7 @@ export function NotificationsBell() {
         type="button"
         className={`ntf-btn${open ? ' on' : ''}`}
         aria-label={unread ? `${unread} unread notifications` : 'Notifications'}
+        aria-haspopup="dialog"
         aria-expanded={open}
         data-tip={unread ? `${unread} unread` : 'Notifications'}
         onClick={() => (open ? close() : place())}
@@ -138,7 +147,7 @@ export function NotificationsBell() {
               role="dialog"
               aria-label="Notifications"
               className="ntf-panel"
-              style={{ position: 'fixed', left: pos.left, bottom: pos.bottom, width: WIDTH }}
+              style={{ position: 'fixed', ...pos, width: WIDTH }}
             >
               <div className="ntf-head">
                 <span className="ntf-title">Notifications</span>

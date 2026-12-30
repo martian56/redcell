@@ -88,4 +88,29 @@ describe('Helper models settings', () => {
     };
     expect(helperNote(status, false)).toBe('claude-opus-5-5 handles this itself, so no helper is needed.');
   });
+
+  it('takes a typed model id for a provider that is set up', async () => {
+    const onChange = renderCard();
+    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
+    await waitFor(() => expect(within(images).getByText('Automatic (gpt-5.6)')).toBeInTheDocument());
+    fireEvent.click(within(images).getByText('Automatic (gpt-5.6)'));
+    fireEvent.change(await screen.findByPlaceholderText('Search models…'), { target: { value: 'text-model' } });
+    const offers = await screen.findAllByRole('button', { name: /Use "text-model"/ });
+    const openai = offers.find((o) => o.textContent?.includes('OpenAI'))!;
+    expect(openai).toHaveTextContent('Not in the catalog. Price and context size are unknown.');
+    fireEvent.click(openai);
+    expect(onChange).toHaveBeenCalledWith({ see_image: { provider: 'openai', model: 'text-model' } });
+  });
+
+  it('marks Save as working while the settings are being saved', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <HelperModels helpers={{}} onChange={vi.fn()} saving onSave={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const save = await screen.findByRole('button', { name: 'Save' });
+    expect(save).toHaveAttribute('aria-busy', 'true');
+    expect(save).toBeDisabled();
+  });
 });

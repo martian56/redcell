@@ -338,4 +338,32 @@ describe('plugins on the playbooks page', () => {
     expect(within(row).getByText('Plugin: lab-skills')).toBeInTheDocument();
     expect(within(row).getByRole('switch')).toBeDisabled();
   });
+
+  it('drops fixed inner scroll areas on phones across plugin dialogs', async () => {
+    const first = renderAt('/playbooks?tab=plugins&add=1&source=acme%2Flab-skills');
+    const previewCheckbox = await screen.findByRole('checkbox', { name: 'graphql-notes' });
+    const previewList = previewCheckbox.closest('.overflow-y-auto') as HTMLElement;
+    expect(previewList).toHaveClass('max-h-[45vh]', 'overflow-y-auto', 'phone:max-h-none', 'phone:overflow-visible');
+    expect(previewList.style.maxHeight).toBe('');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Read graphql-notes' }));
+    const skillPre = (await screen.findByText(/<!-- raw graphql-notes -->/)).closest('pre') as HTMLElement;
+    expect(skillPre).toHaveClass('max-h-[55vh]', 'overflow-auto', 'phone:max-h-none', 'phone:overflow-visible');
+    expect(skillPre.style.maxHeight).toBe('');
+    first.unmount();
+
+    h.api.plugins.preview.mockResolvedValueOnce(h.market);
+    const second = renderAt('/playbooks?tab=plugins&add=1&source=acme%2Fmarket');
+    const otherButton = await screen.findByRole('button', { name: 'Preview other/far@v2, folder kits/far' });
+    const otherList = otherButton.closest('.overflow-y-auto') as HTMLElement;
+    expect(otherList).toHaveClass('max-h-[40vh]', 'overflow-y-auto', 'phone:max-h-none', 'phone:overflow-visible');
+    expect(otherList.style.maxHeight).toBe('');
+    second.unmount();
+
+    renderAt('/playbooks?tab=plugins&update=plg-1');
+    const removedItem = await screen.findByText('gone-notes');
+    const updateList = removedItem.closest('.overflow-y-auto') as HTMLElement;
+    expect(updateList).toHaveClass('max-h-[60vh]', 'overflow-y-auto', 'phone:max-h-none', 'phone:overflow-visible');
+    expect(updateList.style.maxHeight).toBe('');
+  });
 });

@@ -4,8 +4,10 @@ only on an operator yes, run_facts, refused reverse shells and the closing summa
 import asyncio
 import json
 
+from langgraph.checkpoint.memory import MemorySaver
 from redcell_core import events as events_mod
 from redcell_core.db import session_scope
+from redcell_core.engine import checkpoint
 from redcell_core.engine import runner as runner_mod
 from redcell_core.engine.engagement import FULL, NO_EXPLOIT, READ_ONLY, EngagementMode, clear_run_mode, run_mode
 from redcell_core.engine.listeners import ListenerManager
@@ -14,6 +16,7 @@ from redcell_core.engine.tools import ORCHESTRATOR_TOOLS
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import ids
 from redcell_core.repositories import listeners as listeners_repo
+from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import shells as shells_repo
@@ -119,6 +122,13 @@ async def test_executor_preamble_carries_constraints_only_when_restricted(monkey
     assert "Do not exploit the login." in block
     assert "say so in your report" in block
     assert msgs[-1]["content"].endswith("Start.")
+
+
+async def test_executors_are_told_the_limits_of_the_run_instruction(monkeypatch):
+    msgs = await _preamble(monkeypatch, _runner(FULL, "Look only at /src/csrf."))
+    assert any("instructions for the whole run: Look only at /src/csrf." in m["content"] for m in msgs)
+    msgs = await _preamble(monkeypatch, _runner(FULL))
+    assert all("instructions for the whole run" not in m["content"] for m in msgs)
 
 
 def _record_decisions(monkeypatch, r: LiveRunner):
@@ -295,7 +305,7 @@ async def test_access_reminder_follows_executor_reports(monkeypatch):
         monkeypatch.setattr(r, "_event", noop)
         monkeypatch.setattr(r, "_stall_nudge", noop)
         monkeypatch.setattr(r, "_complete", fake_complete)
-        monkeypatch.setattr(runner_mod.steer, "drain_steer", no_steer)
+        monkeypatch.setattr(runner_mod.steer, "read_steer", no_steer)
         r._executor_reports = [{"agent": "web", "report": {"summary": "caught a reverse shell as www-data"}}]
         await r._plan({"messages": [], "steps": 0})
         texts = [m["content"] for m in captured["messages"]]
@@ -587,3 +597,425 @@ async def test_restricted_delegate_context_does_not_push_credential_reuse(monkey
         assert ("Credential reuse" in ctx) is reuse
         assert ("does not allow using them" in ctx) is not reuse
         clear_run_mode(r.run_id)
+
+
+def _loaded_runner(rid: str, bus: object | None = None) -> LiveRunner:
+    r = LiveRunner(bus or object(), rid)
+    r.llm = object()
+    r.backend = object()
+    return r
+
+
+class _SummaryLlm:
+    async def complete(self, messages, tools=None, tool_choice="auto"):
+        return {"role": "assistant", "content": "3. In progress: checking /admin.",
+                "input_tokens": 500, "output_tokens": 50, "usage_tokens": 550, "cost": 0.01}
+
+
+def _long_history(turns: int = 60) -> list[dict]:
+    out: list[dict] = [{"role": "system", "content": "You are the orchestrator."},
+                       {"role": "user", "content": "Begin."}]
+    for i in range(turns):
+        out += [
+            {"role": "assistant", "content": f"step {i}", "tool_calls": [
+                {"id": f"c{i}", "type": "function", "function": {"name": "delegate", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": f"c{i}", "name": "delegate",
+             "content": f"result {i} " + "x" * 1500},
+        ]
+    return out
+
+
+async def test_restart_keeps_raised_engagement_mode(monkeypatch):
+    sid, rid = await _session_with_run("roe-restart")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+        await runs_repo.merge_planner(s, rid, {"objective": {"mode": "full", "text": "", "source": "heuristic"}})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+
+        _capture(monkeypatch, r1)
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+        res = await r1._request_mode_change({"mode": NO_EXPLOIT, "reason": "need one proof"})
+        assert res["approved"] is True
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert run.planner["engagement"] == {
+            "detected": READ_ONLY,
+            "mode": NO_EXPLOIT,
+            "reason": "raised from read_only by the operator during the run",
+        }
+        assert run.planner["objective"]["mode"] == "full"
+
+        clear_run_mode(rid)
+        r2 = _loaded_runner(rid)
+        await r2._load()
+        assert r2._engagement_mode == NO_EXPLOIT
+        assert r2._engagement_reason == "raised from read_only by the operator during the run"
+        assert run_mode(rid) == NO_EXPLOIT
+        assert "raised from read_only by the operator during the run" in r2._engagement_constraints("orchestrator")
+
+        _capture(monkeypatch, r2)
+        monkeypatch.setattr(r2, "_ask_operator", allow)
+        res2 = await r2._request_mode_change({"mode": FULL, "reason": "operator wants a shell"})
+        assert res2["approved"] is True
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert run.planner["engagement"] == {
+            "detected": READ_ONLY,
+            "mode": FULL,
+            "reason": "raised from no_exploit by the operator during the run",
+        }
+
+        clear_run_mode(rid)
+        r3 = _loaded_runner(rid)
+        await r3._load()
+        assert r3._engagement_mode == FULL
+        assert r3._engagement_reason == "raised from no_exploit by the operator during the run"
+        assert run_mode(rid) == FULL
+        assert r3._engagement_constraints("orchestrator") == ""
+        assert all("HARD CONSTRAINTS" not in m["content"] for m in r3._orchestrator_preamble())
+        assert "request_mode_change" not in {t["function"]["name"] for t in r3._orchestrator_tools(ORCHESTRATOR_TOOLS)}
+    finally:
+        clear_run_mode(rid)
+
+
+async def test_offline_compaction_builds_prompt_with_raised_mode(monkeypatch):
+    sid, rid = await _session_with_run("roe-compact-saved")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+        await loot_repo.create(s, {"session_id": sid, "kind": "credential", "label": "admin",
+                                   "value": "admin:s3cret-pw", "source": "config.php"})
+    saver = MemorySaver()
+
+    async def get_saver():
+        return saver
+
+    async def take_compact(run_id):
+        return {"focus": ""}
+
+    monkeypatch.setattr(checkpoint, "get_checkpointer", get_saver)
+    monkeypatch.setattr(runner_mod.steer, "take_compact", take_compact)
+    try:
+        r1 = _loaded_runner(rid, bus=_Bus())
+        await r1._load()
+        _capture(monkeypatch, r1)
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+        assert (await r1._request_mode_change({"mode": FULL, "reason": "operator wants full test"}))["approved"] is True
+
+        config = {"configurable": {"thread_id": rid}}
+        app, _ = await r1._compile()
+        await app.aupdate_state(config, {"messages": _long_history(60), "steps": 60, "done": False}, as_node="plan")
+
+        clear_run_mode(rid)
+        compactor = LiveRunner(_Bus(), rid)
+        compactor.llm = _SummaryLlm()
+        compactor._windows = {("", ""): 20_000}
+        assert await compactor.compact_saved() is True
+        assert compactor._engagement_mode == FULL
+        assert "request_mode_change" not in {
+            t["function"]["name"] for t in compactor._orchestrator_tools(ORCHESTRATOR_TOOLS)
+        }
+
+        saved = (await app.aget_state(config)).values
+        assert saved["settings"] == ""
+        facts_msg = next(m["content"] for m in saved["messages"] if "Engagement mode:" in str(m.get("content")))
+        assert "Engagement mode: full" in facts_msg
+        assert "Engagement mode: read_only" not in facts_msg
+        assert "s3cret-pw" in facts_msg
+        assert "not usable in this engagement mode" not in facts_msg
+
+        resumed = _loaded_runner(rid)
+        await resumed._load()
+        settings_text = resumed._settings_text()
+        assert "Engagement mode: full" in settings_text
+        assert "HARD CONSTRAINTS" not in settings_text
+    finally:
+        clear_run_mode(rid)
+
+
+async def test_rules_edit_while_paused_drops_raised_engagement_mode(monkeypatch):
+    sid, rid = await _session_with_run("roe-edit-paused")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+        await runs_repo.merge_planner(s, rid, {"objective": {"mode": "full", "text": "", "source": "heuristic"}})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        _capture(monkeypatch, r1)
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+        assert (await r1._request_mode_change({"mode": FULL, "reason": "need exploitation"}))["approved"] is True
+
+        async with session_scope() as s:
+            await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data. Stay off /billing."})
+        clear_run_mode(rid)
+        same_mode = _loaded_runner(rid)
+        await same_mode._load()
+        assert same_mode._engagement_mode == FULL
+
+        async with session_scope() as s:
+            await sessions_repo.update(s, sid, {"roe": "Do not exploit any vulnerabilities."})
+        clear_run_mode(rid)
+        edited = _loaded_runner(rid)
+        await edited._load()
+        assert edited._engagement_mode == NO_EXPLOIT
+        assert run_mode(rid) == NO_EXPLOIT
+        assert "Do not exploit" in edited._engagement_reason
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert "engagement" not in (run.planner or {})
+        assert run.planner["objective"]["mode"] == "full"
+
+        async with session_scope() as s:
+            await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+        clear_run_mode(rid)
+        reverted = _loaded_runner(rid)
+        await reverted._load()
+        assert reverted._engagement_mode == READ_ONLY
+
+        _capture(monkeypatch, reverted)
+        monkeypatch.setattr(reverted, "_ask_operator", allow)
+        assert (await reverted._request_mode_change({"mode": NO_EXPLOIT, "reason": "one proof"}))["approved"] is True
+        async with session_scope() as s:
+            await sessions_repo.update(s, sid, {"roe": None})
+        clear_run_mode(rid)
+        unrestricted = _loaded_runner(rid)
+        await unrestricted._load()
+        assert unrestricted._engagement_mode == FULL
+        assert unrestricted._engagement_reason == ""
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert "engagement" not in (run.planner or {})
+    finally:
+        clear_run_mode(rid)
+
+
+async def test_act_updates_settings_on_approved_mode_raise(monkeypatch):
+    sid, rid = await _session_with_run("roe-act-settings")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        _capture(monkeypatch, r1)
+        _record_decisions(monkeypatch, r1)
+        initial_settings = r1._settings_text()
+        assert "Engagement mode: read_only" in initial_settings
+        assert "HARD CONSTRAINTS" in initial_settings
+
+        pending = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "call-mode",
+                "name": "request_mode_change",
+                "arguments": json.dumps({"mode": FULL, "reason": "need active test"}),
+            }],
+        }
+
+        async def deny(question, options):
+            return "Keep the current mode"
+
+        monkeypatch.setattr(r1, "_ask_operator", deny)
+        denied = await r1._act({"messages": [], "settings": initial_settings, "pending": pending})
+        assert denied["settings"] == initial_settings
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert "engagement" not in (run.planner or {})
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+        raised = await r1._act({"messages": [], "settings": initial_settings, "pending": pending})
+        assert raised["settings"] == r1._settings_text()
+        assert "Engagement mode: full" in raised["settings"]
+        assert "HARD CONSTRAINTS" not in raised["settings"]
+
+        clear_run_mode(rid)
+        r2 = _loaded_runner(rid)
+        await r2._load()
+        assert r2._settings_text() == raised["settings"]
+    finally:
+        clear_run_mode(rid)
+
+
+async def test_mode_raise_keeps_a_pending_settings_notice_in_the_checkpoint(monkeypatch):
+    r = _runner(READ_ONLY)
+    r.roe = "Read-only. Stay off /billing."
+    _capture(monkeypatch, r)
+    _record_decisions(monkeypatch, r)
+
+    async def allow(question, options):
+        return "Allow"
+
+    async def saved(detected, mode, reason):
+        return None
+
+    monkeypatch.setattr(r, "_ask_operator", allow)
+    monkeypatch.setattr(r, "_save_engagement", saved)
+    r._settings_changed = True
+    pending = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call-mode", "name": "request_mode_change",
+         "arguments": json.dumps({"mode": FULL, "reason": "need active test"})}]}
+
+    out = await r._act({"messages": [], "settings": "Rules of engagement: Read-only.", "pending": pending})
+
+    assert json.loads(out["messages"][-1]["content"])["approved"] is True
+    assert r._engagement_mode == FULL
+    assert out["settings"] == "Rules of engagement: Read-only."
+    assert r._settings_changed is True
+
+
+async def test_invalid_stored_engagement_falls_back_to_detection_and_drops_key():
+    sid, rid = await _session_with_run("roe-invalid-stored")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+    try:
+        for bad in ({"detected": READ_ONLY, "mode": "bogus"}, {"detected": READ_ONLY, "mode": READ_ONLY}, "corrupt"):
+            async with session_scope() as s:
+                await runs_repo.merge_planner(s, rid, {
+                    "objective": {"mode": "full", "text": "", "source": "heuristic"},
+                    "engagement": bad,
+                })
+            clear_run_mode(rid)
+            r = _loaded_runner(rid)
+            await r._load()
+            assert r._engagement_mode == READ_ONLY
+            assert run_mode(rid) == READ_ONLY
+            async with session_scope() as s:
+                run = await runs_repo.get(s, rid)
+            assert "engagement" not in (run.planner or {})
+            assert run.planner["objective"]["mode"] == "full"
+    finally:
+        clear_run_mode(rid)
+
+
+async def test_failed_engagement_save_leaves_mode_unchanged_and_retryable(monkeypatch):
+    sid, rid = await _session_with_run("roe-save-retry")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        seen = _capture(monkeypatch, r1)
+        _record_decisions(monkeypatch, r1)
+        initial_settings = r1._settings_text()
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+
+        real_save = r1._save_engagement
+        attempts = 0
+
+        async def flaky_save(detected, mode, reason):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("db down")
+            await real_save(detected, mode, reason)
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_save_engagement", flaky_save)
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+
+        pending = {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{
+                "id": "call-mode-retry",
+                "name": "request_mode_change",
+                "arguments": json.dumps({"mode": FULL, "reason": "need active test"}),
+            }],
+        }
+
+        failed = await r1._act({"messages": [], "settings": initial_settings, "pending": pending})
+        failed_payload = json.loads(failed["messages"][-1]["content"])
+        assert attempts == 1
+        assert failed_payload["approved"] is False
+        assert failed_payload["mode"] == READ_ONLY
+        assert "error" in failed_payload
+        assert failed["settings"] == initial_settings
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+        assert any("could not save the approval for full" in text for _, typ, text in seen if typ == "steer")
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert "engagement" not in (run.planner or {})
+
+        retried = await r1._request_mode_change({"mode": FULL, "reason": "need active test"})
+        assert attempts == 2
+        assert retried["approved"] is True
+        assert r1._engagement_mode == FULL
+        assert run_mode(rid) == FULL
+        async with session_scope() as s:
+            run = await runs_repo.get(s, rid)
+        assert run.planner["engagement"]["mode"] == FULL
+
+        clear_run_mode(rid)
+        r2 = _loaded_runner(rid)
+        await r2._load()
+        assert r2._engagement_mode == FULL
+        assert run_mode(rid) == FULL
+    finally:
+        clear_run_mode(rid)
+
+
+async def test_failed_engagement_save_and_event_still_returns_retryable(monkeypatch):
+    sid, rid = await _session_with_run("roe-save-event-fail")
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"roe": "Read-only: do not change data."})
+    try:
+        r1 = _loaded_runner(rid)
+        await r1._load()
+        real_save = r1._save_engagement
+        save_calls = 0
+
+        async def flaky_save(detected, mode, reason):
+            nonlocal save_calls
+            save_calls += 1
+            if save_calls == 1:
+                raise RuntimeError("db down")
+            await real_save(detected, mode, reason)
+
+        async def broken_event(source, typ, text):
+            raise RuntimeError("event write failed")
+
+        async def allow(question, options):
+            return "Allow"
+
+        monkeypatch.setattr(r1, "_save_engagement", flaky_save)
+        monkeypatch.setattr(r1, "_event", broken_event)
+        monkeypatch.setattr(r1, "_ask_operator", allow)
+
+        failed = await r1._request_mode_change({"mode": FULL, "reason": "need active test"})
+        assert save_calls == 1
+        assert failed["approved"] is False
+        assert failed["mode"] == READ_ONLY
+        assert "error" in failed
+        assert r1._engagement_mode == READ_ONLY
+        assert run_mode(rid) == READ_ONLY
+
+        _capture(monkeypatch, r1)
+        retried = await r1._request_mode_change({"mode": FULL, "reason": "need active test"})
+        assert save_calls == 2
+        assert retried["approved"] is True
+        assert r1._engagement_mode == FULL
+        assert run_mode(rid) == FULL
+    finally:
+        clear_run_mode(rid)

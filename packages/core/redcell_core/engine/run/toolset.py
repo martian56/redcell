@@ -11,11 +11,15 @@ from ...config import settings
 from ...db import session_scope
 from ...repositories import listeners as listeners_repo
 from ...repositories import shells as shells_repo
-from .. import msf, nmap, pivot, webscan
+from .. import msf, nmap, pivot, scope, webscan
 
 _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: ask the orchestrator to "
                 "call start_listener with a port first (it returns the callback address), then delegate "
                 "again with that listener_port in the objective and rerun this tool with it.")
+
+
+_FAILURE_OUTPUT = 1500
+_OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
 
 
 def _as_int(value: Any) -> int | None:
@@ -23,6 +27,20 @@ def _as_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _scan_failure(tool: str, res: Any, problem: str | None = None) -> dict[str, Any] | None:
+    """The error for a scan that did not finish. Nothing found by such a scan means nothing."""
+    code = getattr(res, "exit_code", 0) or 0
+    if not code and not problem:
+        return None
+    if code == 127:
+        reason = f"{tool} is not installed in this image"
+    else:
+        reason = f"{tool} exited with code {code}" if code else problem
+    out = {"error": f"The scan failed: {reason}. The target was not checked, so do not treat it as clean."}
+    tail = (getattr(res, "output", "") or "").strip()[-_FAILURE_OUTPUT:]
+    return {**out, "output": tail} if tail else out
 
 
 class ToolsetMixin:
@@ -50,10 +68,14 @@ class ToolsetMixin:
         domain = str(args.get("domain", "")).strip()
         if not domain:
             return {"error": "domain required"}
+        exclusions = await self._current_exclusions()
+        if scope.is_excluded(domain, exclusions):
+            return await self._scope_block(domain)
         res = await self._exec(osint_tools.build_subfinder_command(domain))
         if self._was_interrupted(res):
             return {"interrupted": True}
-        subs = osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+        subs = [h for h in osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+                if not scope.is_excluded(h, exclusions)]
         for host in subs[:100]:
             await self._record_host({"host": host, "source": "subfinder"})
         return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}
@@ -93,7 +115,8 @@ class ToolsetMixin:
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
-        hosts = nmap.parse_nmap_xml(getattr(res, "output", "") or "")
+        output = getattr(res, "output", "") or ""
+        hosts = nmap.parse_nmap_xml(output)
         for h in hosts:
             await self._record_host({
                 "host": (h["hostnames"][0] if h["hostnames"] else h["ip"]) or target,
@@ -102,6 +125,8 @@ class ToolsetMixin:
                           for p in h["ports"]],
                 "source": "pivot" if pivoting else "nmap",
             })
+        if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
+            return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
         summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20]}
                    for h in hosts[:20]]
@@ -120,6 +145,8 @@ class ToolsetMixin:
         findings = webscan.parse_nuclei_jsonl(getattr(res, "output", "") or "", target=target)
         for f in findings:
             await self._record_finding(f)
+        if (failed := _scan_failure("nuclei", res)):
+            return {**failed, "partial_findings": [f["title"] for f in findings[:20]]} if findings else failed
         return {"ok": True, "findings": len(findings), "titles": [f["title"] for f in findings[:20]]}
 
     async def _run_web_discover(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -133,7 +160,11 @@ class ToolsetMixin:
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
-        results = webscan.parse_ffuf_json(getattr(res, "output", "") or "")
+        output = getattr(res, "output", "") or ""
+        problem = None if webscan.has_ffuf_report(output) else "ffuf wrote no readable report"
+        if (failed := _scan_failure("ffuf", res, problem)):
+            return failed
+        results = webscan.parse_ffuf_json(output)
         return {"ok": True, "found": len(results), "results": results[:50]}
 
     @staticmethod
@@ -167,6 +198,10 @@ class ToolsetMixin:
             for tok in str(rhosts).replace(",", " ").split():
                 if (blocked := await self._scope_block(tok)):
                     return blocked
+        hosts = [str(v) for k, v in options.items()
+                 if "HOST" in str(k).upper() and str(k).upper() not in _OWN_HOST_OPTIONS]
+        if (blocked := await self._exclusion_block(" ".join(hosts))):
+            return blocked
         listener_port = _as_int(args.get("listener_port"))
         use_listener = bool(args.get("use_listener")) or listener_port is not None
         if not use_listener:

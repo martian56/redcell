@@ -21,7 +21,7 @@ MOBILE = Kind(
     id="mobile",
     label="Mobile",
     orchestrator_sections=(
-        "mobile_role", "objective", "mobile_staged", "run_brief", "header_end",
+        "mobile_role", "objective", "rules_of_engagement", "mobile_staged", "run_brief", "header_end",
         "mobile_static_review", "mobile_dynamic_review", "mobile_recording",
         "operator_comms", "task_plan", "finish_review", "plain_text",
     ),

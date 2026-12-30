@@ -475,6 +475,55 @@
   opacity: 0.5;
   pointer-events: none;
 }
+.btn:active,
+.iconbtn:active {
+  background: var(--bg-active);
+  color: var(--tx);
+  transform: scale(0.97);
+}
+.iconbtn:active {
+  transform: scale(0.92);
+}
+.btn.pri:active {
+  background: var(--acc);
+  color: var(--acc-fg);
+  filter: brightness(0.92);
+}
+.btn.danger:active {
+  background: color-mix(in srgb, var(--dead) 20%, transparent);
+  color: var(--dead);
+}
+.btn[aria-busy='true'] {
+  position: relative;
+  opacity: 1;
+  color: transparent;
+  pointer-events: none;
+}
+.btn[aria-busy='true']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--tx-2) 30%, transparent);
+  border-top-color: var(--tx-2);
+  animation: btn-busy 0.7s linear infinite;
+}
+.btn.pri[aria-busy='true']::after {
+  border-color: color-mix(in srgb, var(--acc-fg) 35%, transparent);
+  border-top-color: var(--acc-fg);
+}
+.btn.danger[aria-busy='true']::after {
+  border-color: color-mix(in srgb, var(--dead) 30%, transparent);
+  border-top-color: var(--dead);
+}
+@keyframes btn-busy {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .chip {
   display: inline-flex;
   align-items: center;
@@ -626,6 +675,8 @@
 }
 .ntf-panel {
   z-index: 120;
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--line);
   background: var(--bg);
   border-radius: 10px;
@@ -635,6 +686,7 @@
   animation: rc-menu-in 0.12s ease-out;
 }
 .ntf-head {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -657,6 +709,7 @@
   opacity: 0.4;
 }
 .ntf-list {
+  min-height: 0;
   max-height: 300px;
   overflow-y: auto;
   border-top: 1px solid var(--line-soft);
@@ -703,7 +756,8 @@
 .ntf-ic.finding {
   color: var(--high);
 }
-.ntf-ic.operator_question {
+.ntf-ic.operator_question,
+.ntf-ic.operator_approval {
   color: var(--high);
 }
 .ntf-b {
@@ -741,6 +795,7 @@
   background: var(--acc);
 }
 .ntf-foot {
+  flex: none;
   display: block;
   width: 100%;
   padding: 9px 12px;
@@ -961,6 +1016,8 @@
 .badge {
   display: inline-flex;
   align-items: center;
+  flex: none;
+  white-space: nowrap;
   gap: 5px;
   height: 20px;
   padding: 0 8px;
@@ -1791,7 +1848,9 @@ svg.chart {
     background-color 0.14s ease,
     color 0.14s ease,
     border-color 0.14s ease,
-    filter 0.14s ease;
+    filter 0.14s ease,
+    opacity 0.14s ease,
+    transform 0.12s ease;
 }
 .tbl tr.row td {
   transition: background-color 0.12s ease;
@@ -1822,6 +1881,13 @@ svg.chart {
   .iconbtn,
   .menu-item {
     transition: none !important;
+    animation: none !important;
+  }
+  .btn:active,
+  .iconbtn:active {
+    transform: none;
+  }
+  .btn[aria-busy='true']::after {
     animation: none !important;
   }
 }
@@ -1857,6 +1923,9 @@ svg.chart {
   border-bottom-color: var(--acc);
 }
 .ptab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--tx-3);
   font-weight: 500;
   font-size: 12px;
@@ -1865,6 +1934,76 @@ svg.chart {
   cursor: pointer;
   padding: 0;
   transition: color 0.14s ease;
+}
+.ptab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--high) 45%, transparent);
+  background: color-mix(in srgb, var(--high) 18%, transparent);
+  color: var(--high);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.mws-tab .ptab-badge {
+  margin-left: 6px;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards {
+  display: block;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards thead {
+  display: none;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody {
+  display: flex;
+  flex-direction: column;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 10px 12px;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td {
+  padding: 0;
+  min-width: 0;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='Tool'] {
+  grid-column: 1;
+  grid-row: 1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='Rule'] {
+  grid-column: 2;
+  grid-row: 1;
+  white-space: nowrap;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='When'] {
+  grid-column: 3;
+  grid-row: 1;
+  white-space: nowrap;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='Arguments'] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg-2);
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td.panel-card-actions {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  padding-top: 2px;
 }
 .ptab:hover .ptab-label,
 .ptab.on .ptab-label {
@@ -2277,4 +2416,36 @@ svg.chart {
 .head .btn {
   flex: none;
   white-space: nowrap;
+}
+
+.start-mark-line {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: start-mark-draw 0.7s cubic-bezier(0.4, 0, 0.2, 1) 0.1s forwards;
+}
+.start-mark-cell {
+  opacity: 0;
+  transform-origin: 16px 16px;
+  transform: scale(0.4);
+  animation: start-mark-cell 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.3) 0.72s forwards;
+}
+@keyframes start-mark-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes start-mark-cell {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .start-mark-line,
+  .start-mark-cell {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+    transform: none;
+  }
 }

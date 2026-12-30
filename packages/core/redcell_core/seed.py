@@ -19,6 +19,7 @@ from .models import (
     ChatMessage,
     File,
     Finding,
+    FindingHistory,
     Host,
     Listener,
     Loot,
@@ -96,10 +97,10 @@ async def demo() -> None:
                       created_at=_mins_ago(20160)))
 
         s.add(Run(id="run-acme-1", session_id="ses-acme", name="Full web assessment", status="running",
-                  phase="Exploitation", started_at=_mins_ago(73), elapsed_sec=73 * 60, tokens=4_810_000,
+                  phase="Exploitation", started_at=_mins_ago(73), elapsed_sec=73 * 60, active_since=_mins_ago(0), tokens=4_810_000,
                   cost_usd=6.2, model="kimi-k3", budget_tokens=20_000_000))
         s.add(Run(id="run-globex-1", session_id="ses-globex", name="Internal sweep", status="running",
-                  phase="Reconnaissance", started_at=_mins_ago(22), elapsed_sec=22 * 60, tokens=900_000,
+                  phase="Reconnaissance", started_at=_mins_ago(22), elapsed_sec=22 * 60, active_since=_mins_ago(0), tokens=900_000,
                   cost_usd=1.1, model="deepseek-v4-pro"))
 
         for a in [
@@ -214,7 +215,7 @@ async def demo() -> None:
             s.add(px)
 
 
-_ALL_MODELS = [ProxyEntry, AgentEdge, Agent, Finding, Host, Loot, ChatMessage, Shell, Listener,
+_ALL_MODELS = [ProxyEntry, AgentEdge, Agent, FindingHistory, Finding, Host, Loot, ChatMessage, Shell, Listener,
                Report, File, Run, Session, Server, Proxy, Provider, ProviderCredential,
                AppSettings, User]
 

@@ -1,0 +1,88 @@
+import { act } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+const h = vi.hoisted(() => ({
+  sessionId: 'ses-1',
+  apiObj: { device: { screenUrl: (id: string) => `ws://x/api/v1/ws/device/${id}` } },
+}));
+vi.mock('@/lib/api', () => ({ useApi: () => h.apiObj }));
+vi.mock('@/store/ui', () => ({
+  useUI: (sel: (s: { activeSessionId: string }) => unknown) => sel({ activeSessionId: h.sessionId }),
+}));
+
+import { DevicePanel } from './DevicePanel';
+
+class FakeSocket {
+  static OPEN = 1;
+  static all: FakeSocket[] = [];
+  readyState = 1;
+  sent: string[] = [];
+  onopen?: () => void;
+  onclose?: () => void;
+  onerror?: () => void;
+  constructor(readonly url: string) {
+    FakeSocket.all.push(this);
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
+  close() {
+    this.readyState = 3;
+  }
+}
+
+const socket = (index: number) => {
+  const found = FakeSocket.all[index];
+  if (!found) throw new Error(`no socket ${index}`);
+  return found;
+};
+
+describe('DevicePanel', () => {
+  beforeEach(() => {
+    h.sessionId = 'ses-1';
+    FakeSocket.all = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const typeKey = () => fireEvent.keyDown(screen.getByAltText('Android device screen'), { key: 'a' });
+
+  it('sends no input to the next session until control is taken there', () => {
+    const { rerender } = render(<DevicePanel />);
+    act(() => socket(0).onopen?.());
+    fireEvent.click(screen.getByRole('button', { name: /take control/i }));
+    typeKey();
+    expect(socket(0).sent).toHaveLength(1);
+
+    h.sessionId = 'ses-2';
+    rerender(<DevicePanel />);
+    act(() => socket(1).onopen?.());
+    typeKey();
+    expect(socket(1).url).toContain('ses-2');
+    expect(socket(1).sent).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: /take control/i }));
+    typeKey();
+    expect(socket(1).sent).toHaveLength(1);
+  });
+
+  it('ignores the old socket closing after the next one is live', () => {
+    const { rerender } = render(<DevicePanel />);
+    act(() => socket(0).onopen?.());
+    h.sessionId = 'ses-2';
+    rerender(<DevicePanel />);
+    act(() => socket(1).onopen?.());
+    act(() => {
+      socket(0).onerror?.();
+      socket(0).onclose?.();
+    });
+    expect(screen.getByText('live')).toBeInTheDocument();
+  });
+
+  it('still reports its own socket closing', () => {
+    render(<DevicePanel />);
+    act(() => socket(0).onopen?.());
+    act(() => socket(0).onclose?.());
+    expect(screen.getByText(/device not up yet/)).toBeInTheDocument();
+  });
+});

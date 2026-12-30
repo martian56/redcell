@@ -458,13 +458,16 @@ class _Conn:
         self.commands = []
         self.procs = []
 
-    async def run(self, cmd, check=False):
+    def is_closed(self):
+        return False
+
+    async def run(self, cmd, check=False, errors=None):
         self.commands.append(cmd)
         if "docker image inspect" in cmd or "command -v docker" in cmd:
             return _SSHResult(0)
         return _SSHResult(0, "")
 
-    async def create_process(self, cmd, encoding=None, stderr=None):
+    async def create_process(self, cmd, encoding=None, stderr=None, errors=None):
         self.commands.append(cmd)
         p = _Proc()
         self.procs.append(p)

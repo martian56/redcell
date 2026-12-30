@@ -1,4 +1,4 @@
-FROM python:3.12-slim-bookworm AS embedding-model
+FROM python:3.15-slim-bookworm AS embedding-model
 COPY packages/core/redcell_core/embed_model.py /embed_model.py
 RUN python /embed_model.py /opt/redcell/embed \
     && cp /usr/share/common-licenses/Apache-2.0 /opt/redcell/embed/all-MiniLM-L6-v2-int8/LICENSE
@@ -23,6 +23,7 @@ COPY --from=embedding-model /opt/redcell/embed /opt/redcell/embed
 COPY packages/core ./packages/core
 COPY apps/api ./apps/api
 COPY docker/kali/VERSION ./docker/kali/VERSION
+COPY docker/mobile/VERSION ./docker/mobile/VERSION
 RUN uv sync --frozen --group live
 
 ENV PATH="/app/.venv/bin:$PATH" \

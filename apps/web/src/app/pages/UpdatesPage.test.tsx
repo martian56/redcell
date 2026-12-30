@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -162,6 +164,26 @@ describe('UpdatesPage', () => {
     expect(screen.getByText(/Can't locate revision/)).toBeInTheDocument();
   });
 
+  it('shows a skipped file refresh without calling the update failed', async () => {
+    vi.spyOn(h.client.system, 'updateStatus').mockResolvedValue({
+      current: '0.3.3',
+      update: running({
+        status: 'succeeded',
+        finishedAt: new Date().toISOString(),
+        steps: [
+          { key: 'files', label: 'Refresh the install files', state: 'skipped' },
+          ...running().steps.map((s) => ({ ...s, state: 'done' as const })),
+        ],
+      }),
+    });
+    renderPage();
+    expect(await screen.findByRole('heading', { name: 'Updated to v0.3.3' })).toBeInTheDocument();
+    const step = screen.getByText('Refresh the install files').closest('.updstep') as HTMLElement;
+    expect(within(step).getByText('Skipped')).toBeInTheDocument();
+    expect(screen.getAllByText('Skipped')).toHaveLength(1);
+    expect(screen.getByText(/used the files already on the server/)).toBeInTheDocument();
+  });
+
   it('does not announce an earlier finished update as the result of a new one', async () => {
     const earlier = running({ id: 'upd-0000000e', status: 'failed', error: 'old failure', finishedAt: new Date().toISOString() });
     const fresh = running({ id: 'upd-0000000f' });
@@ -241,11 +263,60 @@ describe('UpdatesPage', () => {
     expect(within(kali).getByText('1.4.0')).toBeInTheDocument();
   });
 
+  it('shows the mobile image and how to pull the version this release expects', async () => {
+    const info = await h.client.system.mobile();
+    vi.spyOn(h.client.system, 'mobile').mockResolvedValue({ ...info, expected: '1.2.0', differs: true });
+    renderPage();
+    const mobile = (await screen.findByRole('heading', { name: 'Mobile image' })).closest('.card') as HTMLElement;
+    expect(await within(mobile).findByText('ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+    expect(within(mobile).getByText('Different version')).toBeInTheDocument();
+    expect(within(mobile).getByText('1.1.0')).toBeInTheDocument();
+    expect(within(mobile).getByText('1.2.0')).toBeInTheDocument();
+    expect(
+      await within(mobile).findByText('docker pull ghcr.io/martian56/redcell-mobile:latest', {}, { timeout: 4000 }),
+    ).toBeInTheDocument();
+  });
+
+  it('keeps the image cards on the page while they load', async () => {
+    vi.spyOn(h.client.system, 'kali').mockReturnValue(new Promise(() => {}));
+    vi.spyOn(h.client.system, 'mobile').mockReturnValue(new Promise(() => {}));
+    renderPage();
+    for (const name of ['Kali image', 'Mobile image']) {
+      const card = (await screen.findByRole('heading', { name })).closest('.card') as HTMLElement;
+      expect(within(card).getByText('Loading…')).toBeInTheDocument();
+    }
+  });
+
+  it('says when an image could not be checked and tries again', async () => {
+    const info = await h.client.system.mobile();
+    vi.spyOn(h.client.system, 'mobile').mockRejectedValueOnce(new Error('offline')).mockResolvedValue(info);
+    renderPage();
+    const mobile = (await screen.findByRole('heading', { name: 'Mobile image' })).closest('.card') as HTMLElement;
+    expect(await within(mobile).findByText(/the mobile image status/)).toBeInTheDocument();
+    fireEvent.click(within(mobile).getByRole('button'));
+    expect(await within(mobile).findByText('ghcr.io/martian56/redcell-mobile:latest')).toBeInTheDocument();
+  });
+
   it('checks for releases on demand', async () => {
     const checkReleases = vi.spyOn(h.client.system, 'checkReleases');
     renderPage();
     fireEvent.click(await screen.findByRole('button', { name: 'Check now' }));
     await waitFor(() => expect(checkReleases).toHaveBeenCalledOnce());
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('v0.3.3 is available', 'success'));
+  });
+
+  it('keeps the Heads up check badge on one line without shrinking', async () => {
+    renderPage();
+    const badges = await screen.findAllByText('Heads up');
+    expect(badges.length).toBeGreaterThan(0);
+    for (const badge of badges) {
+      expect(badge).toHaveClass('badge', 'warn');
+      expect(badge.closest('.formrow')).not.toBeNull();
+    }
+
+    const css = readFileSync(resolve(import.meta.dirname, '../../styles/design.css'), 'utf8');
+    const badgeRule = css.match(/\.badge\s*\{([^}]*)\}/)?.[1] ?? '';
+    expect(badgeRule).toMatch(/\bflex:\s*none\b|\bflex-shrink:\s*0\b/);
+    expect(badgeRule).toMatch(/\bwhite-space:\s*nowrap\b/);
   });
 });

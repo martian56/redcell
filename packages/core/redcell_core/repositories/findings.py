@@ -5,7 +5,9 @@ import re
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .. import cvss as cvss_utils
 from ..models import Agent, Decision, Finding
+from . import finding_history as finding_history_repo
 from . import ids
 
 _HOST_ALIASES = {"localhost", "127.0.0.1", "::1", "[::1]"}
@@ -36,8 +38,45 @@ def canonical_location(loc: str | None) -> str:
 
 # Triage states an operator can set. "candidate" is the default an agent records
 # under; "verified" is confirmed; "dismissed" is a false positive or duplicate
-# and is excluded from generated reports.
-VALID_STATUSES = ("candidate", "verified", "dismissed", "inconclusive")
+# and is excluded from generated reports. "fixed" and "accepted_risk" remain
+# distinct from "dismissed".
+VALID_STATUSES = ("candidate", "verified", "dismissed", "inconclusive", "fixed", "accepted_risk")
+
+EDITABLE_FIELDS = (
+    "title",
+    "severity",
+    "cvss",
+    "cvss_vector",
+    "cwe",
+    "references",
+    "location",
+    "description",
+    "remediation",
+)
+
+_CREATED_FIELDS = (*EDITABLE_FIELDS, "status")
+
+
+def validate_title(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("title must not be empty")
+    return value.strip()
+
+
+def _validate_optional_text(field: str, value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"{field} must be a string")
+    return value
+
+
+def diff_changes(before: dict[str, object], after: dict[str, object]) -> dict[str, dict[str, object]]:
+    return {
+        k: {"from": before[k], "to": after[k]}
+        for k in after
+        if before.get(k) != after[k]
+    }
 
 
 async def list_for_session(
@@ -196,29 +235,160 @@ def normalize_references(value) -> list[str]:
     return out[:MAX_REFERENCES]
 
 
-async def create(s: AsyncSession, data: dict) -> Finding:
+async def create(s: AsyncSession, data: dict, *, actor: str | None = None) -> Finding:
     from ..cwe import normalize_cwe_id
 
+    clean_actor = finding_history_repo.clean_actor(actor) if actor is not None else None
+
     # Normalize CWE citation if present
-    processed_data = {}
+    processed_data: dict = {}
     for k, v in data.items():
-        if k not in ("id", "created_at"):
-            if k == "cwe" and v is not None:
-                normalized = normalize_cwe_id(v)
-                # Store normalized form if parseable, its string form otherwise
-                processed_data[k] = normalized if normalized else str(v)
-            elif k == "references":
-                processed_data[k] = normalize_references(v)
-            elif k == "cvss_vector":
-                processed_data[k] = (str(v).strip() or None) if v else None
+        if k in ("id", "created_at"):
+            continue
+        if k == "cwe" and v is not None:
+            text = str(v).strip()
+            if not text:
+                processed_data[k] = None
             else:
-                processed_data[k] = v
+                normalized = normalize_cwe_id(text)
+                # Store normalized form if parseable, its string form otherwise
+                processed_data[k] = normalized if normalized else text
+        elif k == "references":
+            processed_data[k] = normalize_references(v)
+        elif k == "cvss_vector":
+            if clean_actor is not None:
+                processed_data[k] = cvss_utils.normalize_vector(v)
+            else:
+                processed_data[k] = (str(v).strip() or None) if v else None
+        else:
+            processed_data[k] = v
+
+    if clean_actor is not None:
+        processed_data["title"] = validate_title(processed_data.get("title"))
+        processed_data["severity"] = cvss_utils.validate_severity(processed_data.get("severity"))
+        status = processed_data.get("status", "candidate")
+        if status not in VALID_STATUSES:
+            raise ValueError(f"invalid status: {status}")
+        processed_data["status"] = status
+        vec = processed_data.get("cvss_vector")
+        raw_cvss = processed_data.get("cvss")
+        if raw_cvss is not None:
+            validated_cvss = cvss_utils.validate_cvss(raw_cvss)
+        else:
+            validated_cvss = None
+        if vec is not None:
+            computed = cvss_utils.base_score(vec)
+            processed_data["cvss"] = computed if computed is not None else 0.0
+        elif validated_cvss is not None:
+            processed_data["cvss"] = validated_cvss
+        else:
+            processed_data["cvss"] = cvss_utils.DEFAULT_SCORE[processed_data["severity"]]
+        loc = processed_data.get("location", "")
+        if not isinstance(loc, str):
+            raise ValueError("location must be a string")
+        processed_data["location"] = loc.strip()
+        if "description" in processed_data:
+            processed_data["description"] = _validate_optional_text("description", processed_data["description"])
+        if "remediation" in processed_data:
+            processed_data["remediation"] = _validate_optional_text("remediation", processed_data["remediation"])
+        processed_data["created_by"] = clean_actor
 
     row = Finding(
         id=data.get("id") or ids.new_id("RC"), created_at=data.get("created_at") or ids.now_iso(), **processed_data
     )
     s.add(row)
     await s.flush()
+
+    if clean_actor is not None:
+        changes = {
+            field: {"from": None, "to": getattr(row, field)}
+            for field in _CREATED_FIELDS
+            if getattr(row, field) is not None and getattr(row, field) != []
+        }
+        await finding_history_repo.insert(
+            s,
+            finding_id=row.id,
+            session_id=row.session_id,
+            action="created",
+            actor=clean_actor,
+            changes=changes,
+        )
+    return row
+
+
+async def update(s: AsyncSession, fid: str, data: dict, *, actor: str) -> Finding | None:
+    """Apply a partial update to an existing finding and append an audit record
+    when at least one field actually changes. Returns None if the finding is
+    missing. Raises ValueError for invalid values or non-editable fields."""
+    from ..cwe import normalize_cwe_id
+
+    clean_actor = finding_history_repo.clean_actor(actor)
+    unexpected = set(data) - set(EDITABLE_FIELDS)
+    if unexpected:
+        raise ValueError(f"fields cannot be edited: {', '.join(sorted(unexpected))}")
+
+    row = await lock(s, fid)
+    if row is None:
+        return None
+
+    processed: dict[str, object] = {}
+    if "title" in data:
+        processed["title"] = validate_title(data["title"])
+    if "severity" in data:
+        processed["severity"] = cvss_utils.validate_severity(data["severity"])
+    if "cvss" in data:
+        processed["cvss"] = cvss_utils.validate_cvss(data["cvss"])
+    if "cvss_vector" in data:
+        vec = cvss_utils.normalize_vector(data["cvss_vector"])
+        processed["cvss_vector"] = vec
+        if vec is not None:
+            computed = cvss_utils.base_score(vec)
+            if computed is not None:
+                processed["cvss"] = computed
+    elif "cvss" in processed:
+        scored = cvss_utils.base_score(row.cvss_vector)
+        if scored is not None and processed["cvss"] != scored:
+            raise ValueError("the score comes from the CVSS vector, so change or clear the vector to set another score")
+    if "cwe" in data:
+        raw_cwe = data["cwe"]
+        if raw_cwe is None:
+            processed["cwe"] = None
+        else:
+            text = str(raw_cwe).strip()
+            if not text:
+                processed["cwe"] = None
+            else:
+                normalized = normalize_cwe_id(text)
+                processed["cwe"] = normalized if normalized else text
+    if "references" in data:
+        processed["references"] = normalize_references(data["references"])
+    if "location" in data:
+        loc = data["location"]
+        if not isinstance(loc, str):
+            raise ValueError("location must be a string")
+        processed["location"] = loc.strip()
+    if "description" in data:
+        processed["description"] = _validate_optional_text("description", data["description"])
+    if "remediation" in data:
+        processed["remediation"] = _validate_optional_text("remediation", data["remediation"])
+
+    before = {k: getattr(row, k) for k in processed}
+    changes = diff_changes(before, processed)
+    if not changes:
+        return row
+
+    for k, v in processed.items():
+        setattr(row, k, v)
+    row.updated_at = ids.now_iso()
+    await s.flush()
+    await finding_history_repo.insert(
+        s,
+        finding_id=row.id,
+        session_id=row.session_id,
+        action="edited",
+        actor=clean_actor,
+        changes=changes,
+    )
     return row
 
 
@@ -241,20 +411,35 @@ async def exists(s: AsyncSession, session_id: str, title: str, location: str) ->
     return (await s.scalar(q)) is not None
 
 
-async def set_status(s: AsyncSession, fid: str, status: str) -> Finding | None:
+async def set_status(s: AsyncSession, fid: str, status: str, *, actor: str | None = None) -> Finding | None:
     """Set a finding's triage status. Returns None if the finding is missing.
-    Raises ValueError on an unknown status."""
+    Raises ValueError on an unknown status. When actor is provided and the
+    status changes, updates updated_at and records a status_changed audit entry."""
     if status not in VALID_STATUSES:
         raise ValueError(f"invalid status: {status}")
-    row = await s.get(Finding, fid)
-    if row:
+    clean_actor = finding_history_repo.clean_actor(actor) if actor is not None else None
+    row = await lock(s, fid)
+    if row and row.status != status:
+        old_status = row.status
         row.status = status
-        await s.flush()
+        if clean_actor is not None:
+            row.updated_at = ids.now_iso()
+            await s.flush()
+            await finding_history_repo.insert(
+                s,
+                finding_id=row.id,
+                session_id=row.session_id,
+                action="status_changed",
+                actor=clean_actor,
+                changes={"status": {"from": old_status, "to": status}},
+            )
+        else:
+            await s.flush()
     return row
 
 
-async def verify(s: AsyncSession, fid: str) -> Finding | None:
-    return await set_status(s, fid, "verified")
+async def verify(s: AsyncSession, fid: str, *, actor: str | None = None) -> Finding | None:
+    return await set_status(s, fid, "verified", actor=actor)
 
 
 VALID_RETEST_STATUSES = ("reproducible", "fixed", "inconclusive")
@@ -272,21 +457,42 @@ async def set_retest(s: AsyncSession, fid: str, status: str, evidence: str) -> F
     return row
 
 
-async def merge(s: AsyncSession, primary_id: str, duplicate_ids: list[str]) -> Finding | None:
+async def merge(
+    s: AsyncSession,
+    primary_id: str,
+    duplicate_ids: list[str],
+    *,
+    actor: str | None = None,
+) -> Finding | None:
     """Fold duplicates into a primary finding by dismissing them. The primary is
     kept as the canonical record. Only duplicates in the primary's session are
     touched, and the primary itself is never dismissed. Returns the primary, or
     None if it is missing."""
+    clean_actor = finding_history_repo.clean_actor(actor) if actor is not None else None
     primary = await s.get(Finding, primary_id)
     if primary is None:
         return None
-    for dup_id in duplicate_ids:
+    changed: list[tuple[Finding, str]] = []
+    for dup_id in sorted(dict.fromkeys(duplicate_ids)):
         if dup_id == primary_id:
             continue
-        dup = await s.get(Finding, dup_id)
-        if dup is not None and dup.session_id == primary.session_id:
+        dup = await lock(s, dup_id)
+        if dup is not None and dup.session_id == primary.session_id and dup.status != "dismissed":
+            changed.append((dup, dup.status))
             dup.status = "dismissed"
+            if clean_actor is not None:
+                dup.updated_at = ids.now_iso()
     await s.flush()
+    if clean_actor is not None:
+        for dup, old_status in changed:
+            await finding_history_repo.insert(
+                s,
+                finding_id=dup.id,
+                session_id=dup.session_id,
+                action="status_changed",
+                actor=clean_actor,
+                changes={"status": {"from": old_status, "to": "dismissed"}},
+            )
     return primary
 
 
