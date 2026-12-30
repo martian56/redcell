@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -43,6 +45,7 @@ import { FindingsPage } from './FindingsPage';
 
 const original = Element.prototype.scrollIntoView;
 const scrollIntoView = vi.fn();
+const designCss = readFileSync(path.resolve(import.meta.dirname, '../../styles/design.css'), 'utf8');
 
 async function openPage() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -166,7 +169,7 @@ describe('FindingsPage', () => {
     }
   });
 
-  it('renders a long location value in its own detail row', async () => {
+  it('keeps a long location value wrapped and separated from its label', async () => {
     const longLocation = 'http://localhost:8081/vulnerabilities/sqli_blind/ - parameter: id';
     const items: Finding[] = [
       {
@@ -183,6 +186,9 @@ describe('FindingsPage', () => {
     ];
     const origList = h.api.findings.list.getMockImplementation();
     h.api.findings.list.mockImplementation(async () => items);
+    const style = document.createElement('style');
+    style.textContent = designCss;
+    document.head.appendChild(style);
 
     try {
       const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -196,12 +202,25 @@ describe('FindingsPage', () => {
 
       await screen.findAllByText('Blind SQL injection');
       const rows = Array.from(document.querySelectorAll('.detail .kv'));
-      const locationRow = rows.find((row) => row.querySelector('.k')?.textContent?.trim() === 'Location');
+      const locationRow = rows.find((row) => row.querySelector('.k')?.textContent?.trim() === 'Location') as HTMLElement;
       expect(locationRow).toBeTruthy();
-      expect(locationRow?.querySelector('.k')).toHaveTextContent('Location');
-      expect(locationRow?.querySelector('.v')).toHaveTextContent(longLocation);
-      expect(locationRow?.querySelector('.v')).toHaveClass('mono');
+      const label = locationRow.querySelector('.k') as HTMLElement;
+      const value = locationRow.querySelector('.v') as HTMLElement;
+
+      expect(label).toHaveTextContent('Location');
+      expect(value).toHaveTextContent(longLocation);
+      expect(value).toHaveClass('mono');
+
+      const rowStyle = getComputedStyle(locationRow);
+      const labelStyle = getComputedStyle(label);
+      const valueStyle = getComputedStyle(value);
+      expect(rowStyle.display).toBe('flex');
+      expect(rowStyle.gap).toBe('12px');
+      expect(labelStyle.flexShrink).toBe('0');
+      expect(valueStyle.minWidth).toBe('0px');
+      expect(valueStyle.overflowWrap).toBe('anywhere');
     } finally {
+      style.remove();
       if (origList) h.api.findings.list.mockImplementation(origList);
     }
   });
