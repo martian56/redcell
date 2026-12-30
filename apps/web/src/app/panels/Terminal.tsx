@@ -3,12 +3,14 @@ import { acquireTerminal, setTerminalInput } from '@/lib/terminals';
 
 export function Terminal({
   shellId,
+  sessionId,
   prompt = 'operator@kali',
   buffer,
   bufferEnd,
   closed = false,
 }: {
   shellId: string;
+  sessionId: string;
   prompt?: string;
   buffer?: string;
   bufferEnd?: number | null;
@@ -21,7 +23,7 @@ export function Terminal({
   useEffect(() => {
     const host = ref.current;
     if (!host) return;
-    const { el, fit } = acquireTerminal(shellId, prompt, savedRef.current);
+    const { el, fit } = acquireTerminal(shellId, sessionId, prompt, savedRef.current);
     host.appendChild(el);
 
     const refit = () => {
@@ -36,7 +38,7 @@ export function Terminal({
       ro.disconnect();
       if (el.parentNode === host) host.removeChild(el);
     };
-  }, [shellId, prompt]);
+  }, [shellId, sessionId, prompt]);
 
   useEffect(() => {
     setTerminalInput(shellId, !closed);

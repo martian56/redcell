@@ -50,7 +50,6 @@ vi.mock('@/lib/api', () => ({
 vi.mock('@/lib/query', () => ({
   queryClient: {
     invalidateQueries: h.invalidate,
-    getQueriesData: () => [[['shells', 'ses-1'], [{ id: 'sh-1', sessionId: 'ses-1' }]]],
   },
 }));
 
@@ -71,13 +70,13 @@ beforeEach(() => {
 
 describe('setTerminalInput', () => {
   it('sends typed input while the shell is usable', () => {
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[0]?.('id\r');
     expect(h.write).toHaveBeenCalledWith('sh-1', 'id\r');
   });
 
   it('stops input and write calls once the shell is closed', () => {
-    acquireTerminal('sh-1', 'root@target', { text: 'old output' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'old output' });
     setTerminalInput('sh-1', false);
 
     expect(h.handlers).toHaveLength(1);
@@ -87,9 +86,9 @@ describe('setTerminalInput', () => {
   });
 
   it('keeps the same terminal instance when the shell closes', () => {
-    const first = acquireTerminal('sh-1', 'root@target', { text: 'old output' });
+    const first = acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'old output' });
     setTerminalInput('sh-1', false);
-    expect(acquireTerminal('sh-1', 'root@target')).toBe(first);
+    expect(acquireTerminal('sh-1', 'ses-1', 'root@target')).toBe(first);
     expect(h.terms).toHaveLength(1);
   });
 });
@@ -112,7 +111,7 @@ describe('terminal input ordering', () => {
 
   it('sends fast typing in order, one request at a time', async () => {
     const { release } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     for (const ch of 'echo abcdef') h.handlers[0]?.(ch);
 
     expect(h.write.mock.calls).toEqual([['sh-1', 'e']]);
@@ -126,8 +125,8 @@ describe('terminal input ordering', () => {
 
   it('keeps a separate queue for each shell', async () => {
     const { release } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
-    acquireTerminal('sh-2', 'root@other');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
+    acquireTerminal('sh-2', 'ses-1', 'root@other');
     h.handlers[0]?.('a');
     h.handlers[1]?.('x');
     h.handlers[0]?.('b');
@@ -147,7 +146,7 @@ describe('terminal input ordering', () => {
 
   it('keeps later input in order after a failed request', async () => {
     const { fail } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[0]?.('a');
     h.handlers[0]?.('b');
     h.handlers[0]?.('c');
@@ -163,7 +162,7 @@ describe('terminal input ordering', () => {
 
   it('refreshes shells on a 409 and drops input the closed shell cannot take', async () => {
     const { fail } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[0]?.('a');
     h.handlers[0]?.('b');
 
@@ -175,7 +174,7 @@ describe('terminal input ordering', () => {
 
   it('keeps flushing typed input after the terminal of a live shell is reaped', async () => {
     const { release } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[0]?.('a');
     h.handlers[0]?.('b');
     reapTerminals([]);
@@ -195,11 +194,11 @@ describe('terminal input ordering', () => {
 
   it('reuses the in-flight sender when a reaped terminal is recreated', async () => {
     const { release } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[0]?.('a');
     reapTerminals([]);
 
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[1]?.('b');
     expect(h.write.mock.calls).toEqual([['sh-1', 'a']]);
 
@@ -215,7 +214,7 @@ describe('terminal input ordering', () => {
   });
 
   it('forgets an idle sender once its terminal is reaped', () => {
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     expect(shellInputsInUse()).toEqual(['sh-1']);
     reapTerminals([]);
     expect(shellInputsInUse()).toEqual([]);
@@ -223,7 +222,7 @@ describe('terminal input ordering', () => {
 
   it('drops queued input when the terminal is disposed', async () => {
     const { release } = holdWrites();
-    acquireTerminal('sh-1', 'root@target');
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.handlers[0]?.('a');
     h.handlers[0]?.('b');
     disposeTerminal('sh-1');
@@ -240,7 +239,7 @@ describe('after a dropped connection', () => {
   it('fills in the output that was missed without repeating any', async () => {
     let answer: (shells: unknown[]) => void = () => undefined;
     h.list.mockImplementation(() => new Promise((r) => (answer = r)));
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n' });
     h.link.onLink?.(false);
     h.link.onLink?.(true);
     h.link.cb?.('three\n');
@@ -256,7 +255,7 @@ describe('after a dropped connection', () => {
 
   it('keeps the screen and the new output when the saved output cannot be loaded', async () => {
     h.list.mockRejectedValue(new Error('500'));
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n' });
     h.link.onLink?.(true);
     h.link.cb?.('two\n');
     await settle();
@@ -266,7 +265,7 @@ describe('after a dropped connection', () => {
   it('tries again when the saved output could not be loaded', async () => {
     vi.useFakeTimers();
     h.list.mockRejectedValueOnce(new Error('503'));
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n' });
     h.link.onLink?.(true);
     h.link.cb?.('three\n');
     await vi.advanceTimersByTimeAsync(0);
@@ -279,7 +278,7 @@ describe('after a dropped connection', () => {
   it('does not hold new output back when the request hangs', async () => {
     vi.useFakeTimers();
     h.list.mockImplementation(() => new Promise(() => undefined));
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n' });
     h.link.onLink?.(true);
     h.link.cb?.('two\n');
     await vi.advanceTimersByTimeAsync(10_000);
@@ -290,7 +289,7 @@ describe('after a dropped connection', () => {
   it('uses the newest saved output when the connection drops again during a refill', async () => {
     const answers: ((shells: unknown[]) => void)[] = [];
     h.list.mockImplementation(() => new Promise((r) => answers.push(r)));
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n' });
     h.link.onLink?.(true);
     h.link.onLink?.(false);
     h.link.onLink?.(true);
@@ -305,7 +304,7 @@ describe('after a dropped connection', () => {
     const early = 'early\n';
     const recent = Array.from({ length: 900 }, (_, i) => `line ${i}\n`).join('');
     h.list.mockResolvedValue([{ id: 'sh-1', buffer: `${recent}missed\n` }]);
-    acquireTerminal('sh-1', 'root@target', { text: early + recent });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: early + recent });
     h.link.onLink?.(true);
     await settle();
     expect(h.written.join('')).toBe(`${early}${recent}missed\n`);
@@ -334,7 +333,7 @@ describe('output with stream positions', () => {
 
   it('keeps a line that repeats right after the saved output was read', async () => {
     const answers = holdLists();
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n', end: 104 });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104 });
     h.link.onLink?.(true);
     h.link.cb?.('one\n', 108);
     answers[0]!([{ id: 'sh-1', buffer: 'one\n', bufferEnd: 104 }]);
@@ -344,7 +343,7 @@ describe('output with stream positions', () => {
 
   it('skips a chunk that arrives after the saved output already had it', async () => {
     h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'one\ntwo\n', bufferEnd: 108 }]);
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n', end: 104 });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104 });
     h.link.onLink?.(true);
     await settle();
     h.link.cb?.('two\n', 108);
@@ -354,7 +353,7 @@ describe('output with stream positions', () => {
 
   it('fills in output produced before the first connection', async () => {
     h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'first\n', bufferEnd: 106 }]);
-    acquireTerminal('sh-1', 'root@target', { text: '' });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: '' });
     h.link.onLink?.(true);
     await settle();
     h.link.cb?.('second\n', 113);
@@ -363,7 +362,7 @@ describe('output with stream positions', () => {
 
   it('counts positions in bytes', async () => {
     h.list.mockResolvedValue([{ id: 'sh-1', buffer: '\u00e9\u00e9\u20ac', bufferEnd: 107 }]);
-    acquireTerminal('sh-1', 'root@target', { text: '\u00e9', end: 102 });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: '\u00e9', end: 102 });
     h.link.onLink?.(true);
     await settle();
     expect(h.written.join('')).toBe('\u00e9\u00e9\u20ac');
@@ -371,16 +370,36 @@ describe('output with stream positions', () => {
 
   it('keeps the screen when the saved output starts after it', async () => {
     h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'late\n', bufferEnd: 900 }]);
-    acquireTerminal('sh-1', 'root@target', { text: 'early\n', end: 106 });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'early\n', end: 106 });
     h.link.onLink?.(true);
     await settle();
     expect(h.written.join('')).toBe('early\nlate\n');
   });
 
+  it('does not repeat output whose position moved ahead', async () => {
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'before-during', bufferEnd: 2_000_013 }]);
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'during', end: 1_000_006 });
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe('before-during');
+    h.link.cb?.('-after', 2_000_019);
+    expect(h.written.join('')).toBe('before-during-after');
+  });
+
+  it('adds only the missed part of long output whose position moved ahead', async () => {
+    const early = 'early\n';
+    const recent = Array.from({ length: 900 }, (_, i) => `line ${i}\n`).join('');
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: `${recent}missed\n`, bufferEnd: 2_000_000 }]);
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: early + recent, end: 1_000_000 });
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe(`${early}${recent}missed\n`);
+  });
+
   it('puts missed output in order when an earlier refill failed', async () => {
     vi.useFakeTimers();
     h.list.mockRejectedValueOnce(new Error('503'));
-    acquireTerminal('sh-1', 'root@target', { text: 'one\n', end: 104 });
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104 });
     h.link.onLink?.(true);
     h.link.cb?.('three\n', 114);
     await vi.advanceTimersByTimeAsync(0);

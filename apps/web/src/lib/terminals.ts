@@ -1,7 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
-import type { Shell } from '@redcell/api-client';
 import { errorStatus } from '@/lib/errors';
 import { trackLink } from '@/lib/liveLink';
 import { queryClient } from '@/lib/query';
@@ -83,11 +82,8 @@ const THEME = {
 
 type Output = { text: string; end?: number };
 
-async function savedOutput(shellId: string): Promise<Output> {
-  const cached = queryClient.getQueriesData<Shell[]>({ queryKey: ['shells'] });
-  const shell = cached.flatMap(([, list]) => list ?? []).find((s) => s.id === shellId);
-  if (!shell) return { text: '' };
-  const fresh = await apiClient.shells.list(shell.sessionId);
+async function savedOutput(shellId: string, sessionId: string): Promise<Output> {
+  const fresh = await apiClient.shells.list(sessionId);
   const found = fresh.find((s) => s.id === shellId);
   return { text: found?.buffer ?? '', end: found?.bufferEnd ?? undefined };
 }
@@ -130,7 +126,12 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-export function acquireTerminal(shellId: string, prompt: string, saved?: Output): TerminalEntry {
+export function acquireTerminal(
+  shellId: string,
+  sessionId: string,
+  prompt: string,
+  saved?: Output,
+): TerminalEntry {
   const existing = registry.get(shellId);
   if (existing) return existing;
 
@@ -183,10 +184,12 @@ export function acquireTerminal(shellId: string, prompt: string, saved?: Output)
 
   const restore = ({ text, end }: Output) => {
     if (!text) return;
+    const missed = end !== undefined && position !== undefined ? end - position : undefined;
+    const moved = missed !== undefined && missed > byteLength(text) && shown !== '' && text.includes(shown);
     if (gap) {
       repaint(text);
-    } else if (end !== undefined && position !== undefined) {
-      print(lastBytes(text, end - position));
+    } else if (missed !== undefined && !moved) {
+      print(lastBytes(text, missed));
     } else {
       const at = trimmed ? text.lastIndexOf(shown) : text.startsWith(shown) ? 0 : -1;
       if (at < 0) repaint(text);
@@ -204,7 +207,7 @@ export function acquireTerminal(shellId: string, prompt: string, saved?: Output)
     behind = true;
     let fresh: Output | null = null;
     try {
-      fresh = await withTimeout(savedOutput(shellId), REFILL_LIMIT_MS);
+      fresh = await withTimeout(savedOutput(shellId, sessionId), REFILL_LIMIT_MS);
     } finally {
       if (!disposed && mine === refills) {
         const live = held;
