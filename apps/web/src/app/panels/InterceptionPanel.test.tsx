@@ -24,7 +24,7 @@ vi.mock('@/store/ui', () => ({
 
 import { InterceptionPanel } from './InterceptionPanel';
 
-const patternInput = () => screen.getByPlaceholderText('e.g. nmap, rm -rf, *.sql');
+const patternInput = () => screen.getByPlaceholderText('e.g. nmap, rm -rf, .sql');
 const toolInput = () => screen.getByPlaceholderText('any');
 const addButton = () => screen.getByRole('button', { name: '+ Add rule' });
 
