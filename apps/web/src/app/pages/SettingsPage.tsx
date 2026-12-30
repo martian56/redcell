@@ -534,18 +534,18 @@ export function SettingsPage() {
                     <div className="ft">Browser notifications</div>
                     <div className="fd">
                       {notifPerm === 'granted'
-                        ? 'On — browser alerts are enabled when a run waits for your answer.'
+                        ? 'On. You get an alert when a run waits for your answer and this tab is in the background.'
                         : notifPerm === 'denied'
-                          ? 'Blocked by this browser — allow notifications in your browser site settings.'
+                          ? 'Blocked by this browser. Allow notifications for this site in the browser settings.'
                           : notifPerm === 'unsupported'
                             ? 'Not supported in this browser.'
-                            : 'Off — click to allow browser alerts when a run waits for your answer.'}
+                            : 'Off. Turn them on to get an alert when a run waits for your answer and this tab is in the background.'}
                     </div>
                   </div>
                   {notifPerm === 'default' ? (
                     <button
                       type="button"
-                      className="btn"
+                      className="btn phone:min-h-[var(--rc-tap-min)]!"
                       onClick={() => {
                         void requestNotifyPermission().then((next) => setNotifPerm(next));
                       }}

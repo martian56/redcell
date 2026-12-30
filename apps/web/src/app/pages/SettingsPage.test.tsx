@@ -230,7 +230,7 @@ describe('SettingsPage browser notifications', () => {
     try {
       renderPage('/settings?tab=notifications');
       const btn = screen.getByRole('button', { name: 'Enable browser notifications' });
-      expect(btn).toBeInTheDocument();
+      expect(btn).toHaveClass('phone:min-h-[var(--rc-tap-min)]!');
       await act(async () => {
         fireEvent.click(btn);
       });
