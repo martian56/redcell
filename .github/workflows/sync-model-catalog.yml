@@ -20,25 +20,46 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
         with:
           python-version: '3.12'
+          enable-cache: true
 
       - name: Refresh catalog
         id: sync
         shell: bash
         run: |
-          python scripts/sync_openrouter_catalog.py | tee sync.log
-          python scripts/sync_provider_catalog.py | tee -a sync.log
+          uv run --no-project python scripts/sync_openrouter_catalog.py | tee sync.log
+          uv run --no-project python scripts/sync_provider_catalog.py | tee -a sync.log
           {
             echo "summary<<EOF"
             cat sync.log
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      - name: Start Postgres for catalog tests
+        run: |
+          docker compose -f docker-compose.dev.yml up -d postgres
+          for i in $(seq 1 60); do
+            if docker compose -f docker-compose.dev.yml exec -T postgres pg_isready -U redcell -q; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "postgres did not become ready"
+          docker compose -f docker-compose.dev.yml ps
+          exit 1
+
+      - name: Test refreshed catalog
+        run: |
+          uv sync --frozen
+          uv run pytest -q packages/core/tests/test_model_caps.py packages/core/tests/test_helper_models.py packages/core/tests/test_sync_catalog.py packages/core/tests/test_sync_provider_catalog.py
+
       - name: Open PR on change
         uses: peter-evans/create-pull-request@v8
         with:
+          token: ${{ secrets.MODEL_CATALOG_PR_TOKEN || github.token }}
           branch: chore/model-catalog-sync
           base: main
           commit-message: 'chore(catalog): sync provider models'

@@ -125,6 +125,8 @@ class FakeContainer:
             out = "ADDR 10.10.14.7/23\n" if self.iface else ""
             if "openvpn.pid" in script:
                 out += "ALIVE\n" if self.alive else ""
+                if self.ovpn_log is not None:
+                    out += f"@@LOG\n{self.ovpn_log}"
             else:
                 out += f"HS {self.wg_hs}\nNOW {self.now}\n"
             return ExecResult(0, out)
@@ -317,6 +319,21 @@ async def test_wireguard_handshake_timeout_fails_and_tears_down():
         await t.connect()
     assert "did not complete a handshake with vpn.example:51820 within 4 seconds" in str(exc.value)
     assert any("wg-quick down" in s for s in c.scripts[-1:])
+
+
+async def test_wireguard_stop_removes_policy_rules_after_conf_is_deleted():
+    c = FakeContainer(mode="wg")
+    t = _tunnel(c, _wg_spec())
+    await t.connect()
+    assert any(s.startswith("rm -f /run/rcvpn/client.ovpn /run/rcvpn/auth /run/rcvpn/rcwg0.conf") for s in c.scripts)
+    await t.stop()
+    stop_cmd = c.scripts[-1]
+    assert "wg-quick down /run/rcvpn/rcwg0.conf" in stop_cmd
+    assert "wg show rcwg0 fwmark" in stop_cmd
+    assert "ip -4 rule del table '51820'" in stop_cmd
+    assert "ip -4 route flush table '51820'" in stop_cmd
+    assert "ip -4 rule del table main suppress_prefixlength 0" in stop_cmd
+    assert "ip link del rcwg0" in stop_cmd
 
 
 async def test_wireguard_interface_failure_reports_the_reason():
@@ -1330,3 +1347,31 @@ async def test_openvpn_static_trailing_comments_and_dnssec_yes_runtime():
     await t_replace.connect()
     assert t_replace.dns == ["10.1.0.53"]
     assert not any("requiring DNSSEC" in n for n in t_replace.notes)
+
+
+async def test_openvpn_persist_tun_reconnect_log_is_reported_unhealthy():
+    c = FakeContainer(ovpn_log=OVPN_LOG_OK)
+    t = _tunnel(c, _ovpn_spec())
+    await t.connect()
+    assert await t.healthy() == (True, "")
+
+    c.ovpn_log = (
+        OVPN_LOG_OK
+        + "2026-12-19 10:05:00 [htb] Inactivity timeout (--ping-restart), restarting\n"
+        + "2026-12-19 10:05:00 SIGUSR1[soft,ping-restart] received, process restarting\n"
+    )
+    ok, reason = await t.healthy()
+    assert not ok and "reconnecting" in reason
+
+    c.ovpn_log = c.ovpn_log + "2026-12-19 10:05:10 Initialization Sequence Completed\n"
+    assert await t.healthy() == (True, "")
+
+    c.ovpn_log = "2026-12-19 10:10:00 Restart pause, 5 second(s)\n" * 40
+    ok, reason = await t.healthy()
+    assert not ok and "reconnecting" in reason
+
+    c.ovpn_log = (
+        "2026-12-19 10:00:01 Connection reset, restarting\n"
+        + OVPN_LOG_OK
+    )
+    assert await t.healthy() == (True, "")

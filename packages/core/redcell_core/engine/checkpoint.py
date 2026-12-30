@@ -7,7 +7,13 @@ from __future__ import annotations
 
 import asyncio
 
+from sqlalchemy import column, delete, func, select, table
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ..config import settings
+from ..logs import get_logger
+
+_TABLES = ("checkpoint_writes", "checkpoints", "checkpoint_blobs")
 
 _saver = None
 _lock = asyncio.Lock()
@@ -62,3 +68,22 @@ async def get_checkpointer():
             raise
         _saver = saver
         return _saver
+
+
+async def prune(run_id: str) -> None:
+    """Drop all but the newest checkpoint of a run. Each one holds a full copy of the conversation."""
+    try:
+        saver = await get_checkpointer()
+        if saver is not None:
+            await saver.aprune([run_id])
+    except Exception:
+        get_logger("engine.checkpoint").warning("could not prune the checkpoints of run %s", run_id, exc_info=True)
+
+
+async def forget(s: AsyncSession, run_ids: list[str]) -> None:
+    """Delete every checkpoint of the given runs in the caller's transaction, also when saving is off."""
+    if not run_ids:
+        return
+    for name in _TABLES:
+        if await s.scalar(select(func.to_regclass(name).is_not(None))):
+            await s.execute(delete(table(name, column("thread_id"))).where(column("thread_id").in_(run_ids)))

@@ -137,8 +137,7 @@ class BrowserMobileMixin:
 
         if action == "install":
             code, out = await run(
-                "apk=$(ls /root/assessment/*.apk /root/assessment/*.aab 2>/dev/null | head -1); "
-                "[ -n \"$apk\" ] || { echo 'no APK/AAB staged in /root/assessment'; exit 2; }; "
+                f"{mobkit.pick_apk('/root/assessment')}; "
                 f"{mobkit.connect()}; adb -s {mobkit.DEVICE_SERIAL} install -r -g \"$apk\" 2>&1")
             return {"ok": code == 0, "output": out[-2000:]}
         if action in ("packages", "launch", "shell", "input", "frida_ps"):
