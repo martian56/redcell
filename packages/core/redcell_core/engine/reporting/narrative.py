@@ -22,12 +22,12 @@ _SYSTEM = (
     "affected locations. Write the way an experienced consultant writes for a technical client.\n\n"
     "Return ONLY valid JSON, no markdown fences, matching exactly this schema:\n"
     "{\n"
-    '  "executive_summary": "2-4 short paragraphs for a non-technical executive: what was tested, the '
-    'headline risk, and the overall security posture.",\n'
+    '  "executive_summary": "2-4 short paragraphs for a non-technical executive: what was tested and the '
+    'headline risk.",\n'
     '  "overview": "1-2 paragraphs on the engagement approach and what the team did.",\n'
     '  "methodology": "1 paragraph describing the methodology appropriate to the engagement kind '
     '(see the framework hint), not a generic pentest description.",\n'
-    '  "posture": "1 short paragraph summarizing overall risk posture.",\n'
+    '  "posture": "1 short paragraph summarizing overall risk posture without repeating the executive summary.",\n'
     '  "recommendations": ["prioritized strategic recommendation", "..."],\n'
     '  "findings": {"<finding_id>": {"impact": "business/technical impact in 1-3 sentences", '
     '"remediation": "concrete remediation steps in 1-4 sentences"}}\n'
