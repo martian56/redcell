@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from redcell_core import seed
 from redcell_core.db import engine, session_scope
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import runs as runs_repo
 
 TEXTS = ["100% done", "100 done", "sqli_blind", "sqliXblind", "C:\\temp"]
 
@@ -21,6 +22,7 @@ async def _seed_messages(rid: str) -> None:
     async with session_scope() as s:
         for t in TEXTS:
             await chat_repo.create(s, rid, "operator", t)
+        await runs_repo.set_status(s, rid, "stopped")
 
 
 @pytest.mark.parametrize("q,expected", [
