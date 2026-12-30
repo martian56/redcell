@@ -1294,3 +1294,39 @@ async def test_api_browser_start_refuses_when_the_session_proxy_is_gone(monkeypa
     assert res["ok"] is False and res["owner"] == "agent"
     assert "proxy picked for this session no longer exists" in str(res["detail"])
     assert calls == []
+
+
+@pytest.mark.parametrize("scheme, partial, added", [
+    ("http", b"", "app.test"),
+    ("socks5", b"", "app.test"),
+    ("socks5", b"\x05\x02", "10.0.0.0/8"),
+])
+async def test_pending_upstream_attempt_is_dropped_when_it_becomes_excluded(tmp_path, scheme, partial, added):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, [], {}, partial, scheme=scheme, username="u", password="p")
+    task, writer = await _open_tunnel(proxy, "app.test")
+    assert len(seen.writers) == 1 and writer.data == b"\x05\x00"
+    mod.write_exclusions([added], seen.path)
+    proxy.close_excluded()
+    await asyncio.wait_for(task, 2)
+    assert writer.data[2:4] == b"\x05\x02" and writer.closed
+    assert seen.writers[0].closed and proxy.tunnels == {}
+
+
+@pytest.mark.parametrize("through_proxy", [True, False])
+async def test_next_address_is_not_tried_after_the_host_becomes_excluded(tmp_path, through_proxy):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["10.0.0.0/24"], {"app.test": ["192.0.2.1", "192.0.2.2"]})
+    if not through_proxy:
+        proxy.upstream = None
+    dialled: list[str] = []
+
+    async def connect(address, _port, **_kw):
+        dialled.append(address)
+        mod.write_exclusions(["app.test"], seen.path)
+        raise OSError("connection refused")
+
+    proxy.connect = connect
+    reader, writer = _socks_client("app.test")
+    await asyncio.wait_for(proxy.handle(reader, writer), 2)
+    assert len(dialled) == 1 and writer.data[3] == 2

@@ -776,24 +776,45 @@ class ExclusionProxy:
         if direct:
             for address in addresses:
                 try:
-                    return 0, address, await asyncio.wait_for(self.connect(address, port), CONNECT_SECONDS)
+                    streams = await self._attempt(host, address, self.connect, address, port)
                 except (OSError, TimeoutError):
                     continue
+                return (0, address, streams) if streams is not None else (2, "", None)
             return 5, "", None
         candidates = [(address, address) for address in addresses] if addresses else [(host, "")]
         for dial_host, recorded_address in candidates:
             try:
-                streams = await asyncio.wait_for(
-                    self._connect_via_upstream(dial_host, port), CONNECT_SECONDS
-                )
-                return 0, recorded_address, streams
+                streams = await self._attempt(host, recorded_address, self._connect_via_upstream, dial_host, port)
             except (OSError, TimeoutError, EOFError, ValueError) as exc:
                 reason = str(exc) or type(exc).__name__
                 print(
                     f"egress proxy {self.upstream.host}:{self.upstream.port} could not reach {host}:{port}: {reason}",
                     file=sys.stderr,
                 )
+                continue
+            return (0, recorded_address, streams) if streams is not None else (2, "", None)
         return 5, "", None
+
+    async def _attempt(
+        self,
+        host: str,
+        address: str,
+        connect: Callable[..., Awaitable[tuple[Any, Any]]],
+        dial_host: str,
+        port: int,
+    ) -> tuple[Any, Any] | None:
+        async def dial() -> tuple[Any, Any]:
+            return await asyncio.wait_for(connect(dial_host, port), CONNECT_SECONDS)
+
+        task = asyncio.create_task(dial())
+        self.tunnels[task] = (host, address)
+        self.close_excluded()
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()
+            self.tunnels.pop(task, None)
+        return None if task.cancelled() else task.result()
 
     async def _connect_via_upstream(self, target_host: str, target_port: int) -> tuple[Any, Any]:
         proxy = self.upstream
