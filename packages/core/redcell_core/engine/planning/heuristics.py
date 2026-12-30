@@ -9,7 +9,7 @@ from ...attachments import SECOND_LEVEL
 from ...schemas import SessionProposal
 
 URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.I)
-GIT_RE = re.compile(r"(?:https?://)?(?:github\.com|gitlab\.com|bitbucket\.org)/[^\s<>()\"'`]+|[^\s<>()\"'`]+\.git",
+GIT_RE = re.compile(r"(?:https?://)?(?:github\.com|gitlab\.com|bitbucket\.org)/[^\s<>()\"'`]+|[^\s<>()\"'`]+\.git(?=/?[.,;:!?]*(?:[\s<>()\"'`]|$))",
                     re.I)
 CIDR_RE = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2})?\b")
 DOMAIN_RE = re.compile(r"\b(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}\b", re.I)

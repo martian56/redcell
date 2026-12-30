@@ -1,5 +1,6 @@
 """The planner fallback fills draft fields from the operator's text."""
 
+import pytest
 from redcell_core.engine.planning.heuristics import enrich_proposal, provisional_name
 from redcell_core.schemas import SessionProposal
 
@@ -28,6 +29,21 @@ def test_git_url_is_a_code_review():
     assert p.kind == "code"
     assert p.source == "https://github.com/org/repo"
     assert p.scope == [] and p.targets == []
+
+
+def test_scp_style_git_address_is_a_code_review():
+    p = enrich_proposal(None, "review git@github.com:org/repo.git.")
+    assert p is not None
+    assert p.kind == "code"
+
+
+@pytest.mark.parametrize("url", ["https://acme.github.io/app", "https://acme.gitbook.io/docs", "https://acme.io/.git/config"])
+def test_git_inside_a_host_name_is_not_a_repository(url):
+    p = enrich_proposal(None, f"scan {url}")
+    assert p is not None
+    assert p.kind == "network"
+    assert p.targets == [url]
+    assert p.source is None
 
 
 def test_cidr_goes_to_scope():
