@@ -341,6 +341,41 @@ describe('browser', () => {
   });
 });
 
+describe('servers and proxies in use', () => {
+  const base = { name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] };
+
+  it('refuses to delete a server a session uses in any role and counts each session once', async () => {
+    const { id } = await client.servers.create({ name: 'box', host: '10.0.0.9', username: 'root', authMethod: 'key' });
+    const s = await client.sessions.create({ ...base, serverId: id });
+    await client.sessionServers.attach(s.id, { serverId: id, role: 'pivot' });
+    await expect(client.servers.remove(id)).rejects.toMatchObject({
+      status: 409,
+      detail: '1 session uses this server. Pick another server for them first.',
+    });
+    await client.sessions.update(s.id, { serverId: null });
+    const other = await client.sessions.create({ ...base, serverId: id });
+    await expect(client.servers.remove(id)).rejects.toMatchObject({
+      detail: '2 sessions use this server. Pick another server for them first.',
+    });
+    await client.sessions.remove(s.id);
+    await client.sessions.remove(other.id);
+    await client.servers.remove(id);
+    await expect(client.servers.get(id)).rejects.toThrow();
+  });
+
+  it('refuses to delete a proxy a session uses', async () => {
+    const { id } = await client.proxies.create({ label: 'p', url: 'http://p:8080', kind: 'http', auth: 'open' });
+    const s = await client.sessions.create({ ...base, proxyId: id });
+    await expect(client.proxies.remove(id)).rejects.toMatchObject({
+      status: 409,
+      detail: '1 session uses this proxy. Pick another proxy for them first.',
+    });
+    await client.sessions.update(s.id, { proxyId: null });
+    await client.proxies.remove(id);
+    await expect(client.proxies.get(id)).rejects.toThrow();
+  });
+});
+
 describe('vpn profiles', () => {
   it('keeps a session to a proxy or a VPN, never both', async () => {
     const base = { name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] };

@@ -442,10 +442,10 @@ class PlanningRunner(LiveRunner):
         return result
 
     async def _ready_probe(self) -> str | None:
-        if self._probe_ready:
-            return None
         if self._probe_error:
             return self._probe_error
+        if self._probe_ready:
+            return None
         try:
             self.backend = await self._probe_backend()
             await self.backend.start(on_status=self._status)
@@ -473,6 +473,8 @@ class PlanningRunner(LiveRunner):
                 if proxy is None:
                     raise RuntimeError(missing_infra("proxy"))
                 proxy_url = proxy_url_with_creds(proxy, await proxies_repo.get_secret(s, session.proxy_id))
+            self._vpn_spec = self._vpn_missing = None
+            await self._load_vpn(s, session, proxy_url)
         vpn_kind = self._vpn_spec.kind if self._vpn_spec else None
         return build_backend(exec_cfg, server=server, server_secret=secret, proxy_url=proxy_url,
                              name=f"redcell-plan-{self.session_id[:12]}", vpn=vpn_kind)
@@ -516,7 +518,8 @@ class PlanningRunner(LiveRunner):
         changed = draft.changed_fields(previous_card, after) if previous_card else []
         operator_view = draft.changed_fields(current, after)
         self._snap = after
-        self._probe_error = None
+        if not self._probe_ready:
+            self._probe_error = None
         self._rebuild_named()
         if previous_card is not None and not draft.changed_fields(previous_card, after):
             return {"ok": True, "changed": [], "note": "Nothing changed, so no new card was shown."}

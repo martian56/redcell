@@ -655,6 +655,15 @@ export function createMockClient(): ApiClient {
     return found;
   };
 
+  const refuseWhileUsed = (used: number, noun: string, other = noun) => {
+    if (used) {
+      throw Object.assign(new Error('409 Conflict'), {
+        status: 409,
+        detail: `${used} ${used === 1 ? 'session uses' : 'sessions use'} this ${noun}. Pick another ${other} for them first.`,
+      });
+    }
+  };
+
   const vpnView = (p: VpnProfile): VpnProfile =>
     structuredClone({
       ...p,
@@ -1482,6 +1491,10 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay();
+        refuseWhileUsed(
+          db.sessions.filter((s) => s.serverId === id || s.servers.some((x) => x.serverId === id)).length,
+          'server',
+        );
         const i = db.servers.findIndex((s) => s.id === id);
         if (i >= 0) db.servers.splice(i, 1);
       },
@@ -1549,6 +1562,7 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay();
+        refuseWhileUsed(db.sessions.filter((s) => s.proxyId === id).length, 'proxy');
         const i = db.proxies.findIndex((p) => p.id === id);
         if (i >= 0) db.proxies.splice(i, 1);
       },
@@ -1657,13 +1671,7 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay();
-        const used = db.sessions.filter((s) => s.vpnProfileId === id).length;
-        if (used) {
-          throw Object.assign(new Error('409 Conflict'), {
-            status: 409,
-            detail: `${used} ${used === 1 ? 'session uses' : 'sessions use'} this VPN profile. Pick another VPN for them first.`,
-          });
-        }
+        refuseWhileUsed(db.sessions.filter((s) => s.vpnProfileId === id).length, 'VPN profile', 'VPN');
         const i = db.vpnProfiles.findIndex((p) => p.id === id);
         if (i >= 0) db.vpnProfiles.splice(i, 1);
       },
