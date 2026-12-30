@@ -30,6 +30,7 @@ import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { customModelId } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
+import { followUntouched } from '@/lib/followUntouched';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 
 const TAB_IDS = ['providers', 'execution', 'scope', 'branding', 'notifications', 'integrations'] as const;
@@ -61,18 +62,6 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
   { key: 'infra', label: 'Infrastructure health', desc: 'When a server goes offline or a proxy goes dead.' },
   { key: 'updates', label: 'New releases', desc: 'Once for each new REDCELL version.' },
 ];
-
-function followUntouched<T>(before: T, edited: T, next: T): T {
-  if (next && typeof next === 'object' && !Array.isArray(next) && before && edited) {
-    return Object.fromEntries(
-      Object.keys({ ...next, ...edited }).map((key) => {
-        const k = key as keyof T;
-        return [k, followUntouched(before[k], edited[k], next[k])];
-      }),
-    ) as T;
-  }
-  return JSON.stringify(edited) === JSON.stringify(before) ? next : edited;
-}
 
 export function SettingsPage() {
   const settingsQuery = useSettings();

@@ -110,6 +110,30 @@ describe('SettingsPage settings changed elsewhere', () => {
     save.mockRestore();
   });
 
+  it('saves an edited model with the provider it was picked for', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    save.mockClear();
+    const original = h.settings;
+    const page = () => (
+      <MemoryRouter initialEntries={['/settings']}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
+    const view = render(page());
+    fireEvent.click(screen.getByText('gpt', { selector: 'button *' }));
+    fireEvent.change(screen.getByPlaceholderText('Search models…'), { target: { value: 'text-model' } });
+    fireEvent.click(screen.getByRole('button', { name: /Use "text-model"/ }));
+    h.settings = { ...original, llm: { provider: 'anthropic', model: 'other', reasoningEffort: 'high' } };
+    view.rerender(page());
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]!);
+    expect(save).toHaveBeenCalledWith({
+      ...original,
+      llm: { provider: 'openai', model: 'text-model', reasoningEffort: 'high' },
+    });
+    h.settings = original;
+    save.mockRestore();
+  });
+
   it('does not treat values saved before a refetch as edits afterwards', async () => {
     const original = h.settings;
     let finish = () => {};
