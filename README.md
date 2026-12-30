@@ -198,7 +198,7 @@ Only ports 80 and 443 are published; Postgres, Redis, SeaweedFS, the API, and th
 
 ## Configuration
 
-Backend config is one root `.env` (see `.env.example`), read by both the API and the worker. The ones worth knowing:
+Backend config is one root `.env` (see `.env.example`), used by both the API and the worker. On a server, `docker-compose.yml` passes on the settings it lists; see [Settings in .env](docs/DEPLOY.md#settings-in-env). The ones worth knowing:
 
 - `REDCELL_RUN_MODE`: `live` (default) or `sim`.
 - `REDCELL_DATABASE_URL`, `REDCELL_REDIS_URL`, `REDCELL_S3_*`: infrastructure.
