@@ -193,15 +193,18 @@ Going back past 0.12.16 also changes where files are kept. That release moved up
 
 After the restart, the Updates page shows the new version and reads Up to date.
 
-The version endpoint requires a signed-in session and returns the running and latest versions. Sign in first to save the session cookie, then pass it with the request:
+The version endpoint returns the running and latest versions. It needs a signed-in session, so sign in first and pass the session cookie with the request. Replace `admin` with your username:
 
 ```bash
-curl -s -c /tmp/redcell.cookies -X POST https://your-domain/api/v1/auth/login \
-  -H 'Content-Type: application/json' \
-  -d '{"username":"<username>","password":"<password>"}'
-curl -s -b /tmp/redcell.cookies https://your-domain/api/v1/system/version
-rm -f /tmp/redcell.cookies
+read -rsp "Password: " password; echo
+cookies=$(mktemp)
+printf '{"username":"admin","password":"%s"}' "$password" |
+  curl -s -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login
+curl -s -b "$cookies" https://your-domain/api/v1/system/version
+rm -f "$cookies"; unset password
 ```
+
+The password is read from the prompt, so it does not end up in the shell history. If it contains a `"` or a `\`, type a `\` before that character.
 
 `docker compose ps` should show the app containers recently recreated.
 
