@@ -183,7 +183,7 @@ It downloads REDCELL into `~/redcell`, installs git and Docker if they are missi
 2. **A domain pointed straight at this server** - Caddy provisions a Let's Encrypt certificate automatically (point an A or AAAA record at the server first) and serves `https://your-domain`.
 3. **A domain behind Cloudflare, Coolify, or another proxy or CDN** - the proxy provides the public HTTPS certificate and forwards to this server. The origin serves both plain HTTP (:80) and a self-signed HTTPS (:443), so it works with a proxy that connects over HTTP or one that accepts the origin's certificate (for Cloudflare, SSL mode Full; Full (strict) needs a Cloudflare Origin Certificate).
 
-It writes your answers to `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. Sign in as `admin` and change it. To change how it is reached later, run `./deploy.sh` in `~/redcell` and pick a different option. Running the one-liner again updates the copy and redeploys.
+It writes your answers to `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. Sign in as `admin` and change it. If you set `REDCELL_ADMIN_USERNAME` or `REDCELL_ADMIN_PASSWORD` before the first deploy, sign in with those instead; the script does not print a password you chose. To change how it is reached later, run `./deploy.sh` in `~/redcell` and pick a different option. Running the one-liner again updates the copy and redeploys.
 
 To skip the questions, for example from a provisioning script, give the answers up front:
 
@@ -198,7 +198,7 @@ Only ports 80 and 443 are published; Postgres, Redis, SeaweedFS, the API, and th
 
 ## Configuration
 
-Backend config is one root `.env` (see `.env.example`), read by both the API and the worker. The ones worth knowing:
+Backend config is one root `.env` (see `.env.example`), used by both the API and the worker. On a server, `docker-compose.yml` passes on the settings it lists; see [Settings in .env](docs/DEPLOY.md#settings-in-env). The ones worth knowing:
 
 - `REDCELL_RUN_MODE`: `live` (default) or `sim`.
 - `REDCELL_DATABASE_URL`, `REDCELL_REDIS_URL`, `REDCELL_S3_*`: infrastructure.
@@ -207,6 +207,7 @@ Backend config is one root `.env` (see `.env.example`), read by both the API and
 - `REDCELL_REDIS_CONNECT_ATTEMPTS`: Redis connection attempts at startup in live mode (default 5).
 - `REDCELL_REDIS_CONNECT_DELAY`: seconds between two Redis connection attempts (default 1.0).
 - `REDCELL_SECRET_KEY`: Fernet key for encrypting stored credentials. Set a real one before you go to production.
+- `REDCELL_UPLOAD_MAX_MB`: size limit for a file added to a session, such as an app binary or source archive (100 MB). The API holds the file in memory while it stores it, so raise this only if the server has room.
 - `REDCELL_ATTACHMENT_IMAGE_MAX_MB`, `REDCELL_ATTACHMENT_FILE_MAX_MB`, `REDCELL_ATTACHMENT_AUDIO_MAX_MB`, `REDCELL_ATTACHMENT_VIDEO_MAX_MB`: size limits for chat attachments (10, 25, 25 and 25 MB).
 - `REDCELL_DEFAULT_PLUGINS`: plugins installed from GitHub on the first start (default `martian56/redcell-skills`). Leave it empty to install none.
 - `REDCELL_GITHUB_TOKEN`: optional GitHub token for higher rate limits when plugins are looked up. It needs no permissions.

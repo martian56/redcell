@@ -9,6 +9,7 @@ from .cwe import normalize_cwe_id
 
 APP_WIDE = "app"
 ENDPOINT = "endpoint"
+FORM = "form"
 
 
 @dataclass(frozen=True)
@@ -39,8 +40,8 @@ FAMILIES: tuple[Family, ...] = (
     _family("jwt", APP_WIDE, (347, 345, 1270, 757), r"\bjwt\b|json[\s-]*web[\s-]*token|alg\s*[:=]?\s*['\"]?none"),
     _family("session", APP_WIDE, (384, 613, 614, 1004, 565), r"session[\s-]*fixation|httponly|secure[\s-]*flag|"
             r"session[\s-]*(?:cookie|timeout|expir)"),
-    _family("csrf", APP_WIDE, (352,), r"\bcsrf\b|cross[\s-]*site[\s-]*request[\s-]*forgery"),
-    _family("bruteforce", APP_WIDE, (307,), r"brute[\s-]*forc|rate[\s-]*limit|account[\s-]*lockout"),
+    _family("csrf", FORM, (352,), r"\bcsrf\b|cross[\s-]*site[\s-]*request[\s-]*forgery"),
+    _family("bruteforce", FORM, (307,), r"brute[\s-]*forc|rate[\s-]*limit|account[\s-]*lockout"),
     _family("cors", APP_WIDE, (942,), r"\bcors\b|cross[\s-]*origin[\s-]*resource"),
     _family("headers", APP_WIDE, (693, 1021), r"security[\s-]*headers?|clickjacking|content[\s-]*security[\s-]*policy|"
             r"\bhsts\b|x-frame-options"),
@@ -48,6 +49,42 @@ FAMILIES: tuple[Family, ...] = (
 )
 
 _BY_NAME = {f.name: f for f in FAMILIES}
+
+
+def _kinds(**patterns: str) -> dict[str, re.Pattern[str]]:
+    return {name: re.compile(pattern, re.I) for name, pattern in patterns.items()}
+
+
+_KINDS: dict[str, dict[str, re.Pattern[str]]] = {
+    "jwt": _kinds(
+        forged=r"\balg\w*\W{0,3}none\b|\bnone\W{0,2}alg|algorithm[\s-]*confusion|\bunsigned\b|"
+               r"signature[\s-]*(?:is\s+|are\s+)?(?:not|never|bypass|verif|valid)",
+        secret=r"(?:weak|guess|default|hard[\s-]*coded|crack|brute|short|leak|predict)[^.;]{0,30}\b(?:secret|key)|"
+               r"\b(?:secret|key)\b[^.;]{0,30}(?:weak|guess|default|hard[\s-]*coded|crack|brute|short|leak|predict)",
+        expiry=r"expir|\bexp\b"),
+    "session": _kinds(fixation=r"fixation", httponly=r"http[\s-]*only", secure=r"\bsecure\b", samesite=r"same[\s-]*site",
+                      expiry=r"timeout|expir|log[\s-]*out|invalidat"),
+    "bruteforce": _kinds(
+        code=r"\botp\b|\b[2m]fa\b|one[\s-]*time|two[\s-]*factor|\bpin\b|(?:verification|sms|security)[\s-]*code",
+        reset=r"\breset\b|forgot", signup=r"regist|sign[\s-]*up",
+        login=r"log[\s-]*in|sign[\s-]*in|credential|password|lockout"),
+    "headers": _kinds(frame=r"clickjack|x-frame-options|frame-ancestors", hsts=r"\bhsts\b|strict-transport",
+                      csp=r"\bcsp\b|content[\s-]*security[\s-]*policy"),
+}
+_ONE_KIND = {"bruteforce"}
+_CWE_KIND = {"CWE-384": ("session", "fixation"), "CWE-1004": ("session", "httponly"),
+             "CWE-614": ("session", "secure"), "CWE-613": ("session", "expiry"), "CWE-1021": ("headers", "frame")}
+
+_QUERY_NAME_RE = re.compile(r"[?&]([\w.\[\]-]+)=")
+_QUOTED_PARAM_RE = re.compile(r"[`'\"]([\w.\[\]-]+)[`'\"]\s+(?:\w+\s+)?param|\bparam(?:eter)?s?:?\s+[`'\"]([\w.\[\]-]+)[`'\"]", re.I)
+_NAMED_PARAM_RE = re.compile(r"\b([\w-]+)\s+(?:(?:get|post|query|url|body|form|json)\s+)?param(?:eter)?\b", re.I)
+_TITLE_PATH_RE = re.compile(r"(?<![\w:/.<])/[\w.~-]+(?:/[\w.~-]+)*")
+_NOT_A_PARAM = frozenset({
+    "a", "an", "the", "this", "that", "one", "any", "all", "each", "some", "via", "in", "on", "of", "through", "by", "to",
+    "get", "post", "put", "query", "url", "uri", "body", "form", "json", "http", "request", "input", "string", "path",
+    "user-supplied", "supplied", "controlled", "user-controlled", "unsanitized", "unsanitised", "unvalidated",
+    "unescaped", "vulnerable", "hidden", "multiple", "several", "same", "injectable", "reflected", "affected",
+})
 _ROLLUP_MIN = 3
 
 
@@ -90,6 +127,28 @@ def split_location(canonical: str) -> tuple[str, str]:
     return authority, (sep + path).rstrip("/")
 
 
+def _params(title: str, query: str) -> frozenset[str]:
+    """The parameters a finding is about, lower case. Empty when nothing names one."""
+    named = {m.lower() for m in _QUERY_NAME_RE.findall(title)}
+    named |= {(a or b).lower() for a, b in _QUOTED_PARAM_RE.findall(title)}
+    if named:
+        return frozenset(named)
+    sent = {m.lower() for m in _QUERY_NAME_RE.findall(query)} - {"submit"}
+    loose = {m.lower() for m in _NAMED_PARAM_RE.findall(title)} - _NOT_A_PARAM
+    return frozenset(loose & sent or loose | sent)
+
+
+def _title_kinds(title: str, cwe: str | None) -> frozenset[tuple[str, str]]:
+    found: set[tuple[str, str]] = set()
+    for family, patterns in _KINDS.items():
+        hits = [(family, kind) for kind, pattern in patterns.items() if pattern.search(title)]
+        found.update(hits[:1] if family in _ONE_KIND else hits)
+    hinted = _CWE_KIND.get(cwe or "")
+    if hinted and not any(family == hinted[0] for family, _ in found):
+        found.add(hinted)
+    return frozenset(found)
+
+
 def _same_host(a: tuple[str, str], b: tuple[str, str]) -> bool:
     return bool(a[0]) and a[0] == b[0]
 
@@ -104,6 +163,8 @@ class Candidate:
     location: tuple[str, str]
     cwe: str | None
     families: frozenset[str]
+    params: frozenset[str] = frozenset()
+    kinds: frozenset[tuple[str, str]] = frozenset()
 
 
 def resolve(location: tuple[str, str], default_host: str = "") -> tuple[str, str]:
@@ -113,12 +174,34 @@ def resolve(location: tuple[str, str], default_host: str = "") -> tuple[str, str
 
 
 def candidate(title: str | None, canonical_location: str, cwe, default_host: str = "") -> Candidate:
-    return Candidate(title or "", resolve(split_location(canonical_location), default_host), normalize_cwe_id(cwe),
-                     frozenset(families(title, cwe)))
+    title, norm = title or "", normalize_cwe_id(cwe)
+    host, path = resolve(split_location(canonical_location), default_host)
+    named = set(_TITLE_PATH_RE.findall(title))
+    if not path and len(named) == 1:
+        path = named.pop().lower().rstrip("/.")
+    return Candidate(title, (host, path), norm, frozenset(families(title, cwe)),
+                     _params(title, canonical_location), _title_kinds(title, norm))
+
+
+def _apart(name: str, new: Candidate, old: Candidate) -> bool:
+    """Both belong to one family, but they name different kinds of it or different parameters."""
+    a, b = ({kind for family, kind in c.kinds if family == name} for c in (new, old))
+    if a and b and not a & b:
+        return True
+    return bool(_BY_NAME[name].reach == ENDPOINT and new.params and old.params and not new.params & old.params)
+
+
+def _same_place(name: str, a: tuple[str, str], b: tuple[str, str]) -> bool:
+    reach = _BY_NAME[name].reach
+    return reach == APP_WIDE or a[1] == b[1] or (reach == FORM and not (a[1] and b[1]))
 
 
 def matches(new: Candidate, old: Candidate) -> bool:
     if not _same_host(new.location, old.location):
+        return False
+    shared = new.families & old.families
+    alike = {name for name in shared if not _apart(name, new, old)}
+    if shared and not alike:
         return False
     if new.cwe and new.cwe == old.cwe and new.location == old.location:
         return True
@@ -127,21 +210,12 @@ def matches(new: Candidate, old: Candidate) -> bool:
         return False
     if _norm_title(new.title) == _norm_title(old.title) and _same_endpoint(new.location, old.location):
         return True
-    shared = new.families & old.families
-    if not shared:
-        return False
     if is_rollup(new.title) != is_rollup(old.title):
         return False
-    for name in shared:
-        fam = _BY_NAME[name]
-        if fam.reach == APP_WIDE and _same_host(new.location, old.location):
-            return True
-        if _same_endpoint(new.location, old.location):
-            return True
-    return False
+    return any(_same_place(name, new.location, old.location) for name in alike)
 
 
 def covers(name: str, where: tuple[str, str], old: Candidate) -> bool:
     if name not in old.families or is_rollup(old.title) or not _same_host(where, old.location):
         return False
-    return _BY_NAME[name].reach == APP_WIDE or not where[1] or where[1] == old.location[1]
+    return not where[1] or _same_place(name, where, old.location)
