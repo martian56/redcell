@@ -3,12 +3,37 @@ import contextlib
 import json
 from types import SimpleNamespace
 
+import pytest
 from redcell_core import steer
 from redcell_core.bus import interception_channel
 from redcell_core.engine.run import gating as gating_mod
-from redcell_core.engine.run.gating import GatingMixin
+from redcell_core.engine.run.gating import NON_ACTION_TOOLS, GatingMixin
+from redcell_core.engine.tools import EXECUTOR_TOOLS, ORCHESTRATOR_TOOLS
 from redcell_core.schemas import DecideInterceptionEventInput, OperatorWait
 from redcell_core.signing import signed
+
+EXPECTED_NON_ACTION_TOOLS = {
+    "update_plan",
+    "set_phase",
+    "await_executors",
+    "record_finding",
+    "record_loot",
+    "record_host",
+    "record_entity",
+    "list_skills",
+    "list_shells",
+    "message_operator",
+    "ask_operator",
+    "run_facts",
+    "request_mode_change",
+    "objective_met",
+    "finish",
+    "report",
+    "read_playbook",
+}
+ACTION_TOOLS = sorted(
+    {t["function"]["name"] for t in [*ORCHESTRATOR_TOOLS, *EXECUTOR_TOOLS]} - EXPECTED_NON_ACTION_TOOLS
+)
 
 
 class _FakeBus:
@@ -129,32 +154,34 @@ def _setup_fakes(monkeypatch, *, mode: str = "supervised", rules: list | None = 
 async def test_supervised_skips_non_action_tools(monkeypatch):
     state, _ = _setup_fakes(monkeypatch, mode="supervised")
     runner = _FakeRunner(_FakeBus(), mode="supervised")
-    non_actions = [
-        "update_plan",
-        "set_phase",
-        "delegate",
-        "await_executors",
-        "record_finding",
-        "record_loot",
-        "record_host",
-        "record_entity",
-        "record_target_artifact",
-        "save_file",
-        "load_file",
-        "list_skills",
-        "list_shells",
-        "message_operator",
-        "show_to_operator",
-        "ask_operator",
-        "finish",
-        "report",
-        "read_playbook",
-    ]
-    for name in non_actions:
+    for name in sorted(EXPECTED_NON_ACTION_TOOLS):
         assert await runner._intercept_tool(name, {"x": 1}) is None
     assert state["created"] == []
     assert state["notified"] == []
     assert state["timer_events"] == []
+
+
+def test_only_reviewed_tools_skip_approval():
+    assert NON_ACTION_TOOLS == EXPECTED_NON_ACTION_TOOLS
+    assert {"delegate", "record_target_artifact", "save_file", "load_file", "show_to_operator"} <= set(ACTION_TOOLS)
+
+
+@pytest.mark.parametrize("tool_name", [*ACTION_TOOLS, "a_tool_added_later"])
+async def test_supervised_asks_before_every_other_tool(monkeypatch, tool_name):
+    state, _ = _setup_fakes(monkeypatch, mode="supervised")
+    bus = _FakeBus()
+    runner = _FakeRunner(bus, mode="supervised")
+    arguments = {"cleanup": "rm /var/www/x.php", "objective": "scan the host", "dest": "/root/.bashrc"}
+
+    task = asyncio.create_task(runner._intercept_tool(tool_name, arguments))
+    async with asyncio.timeout(2):
+        while not state["created"]:
+            await asyncio.sleep(0.01)
+    event = state["created"][0]
+    assert (event.tool_name, event.arguments) == (tool_name, arguments)
+    channel = interception_channel(event.id)
+    await bus.publish_json(channel, signed(channel, {"status": "denied"}))
+    assert await asyncio.wait_for(task, 2) == {"error": f"tool call '{tool_name}' denied by operator"}
 
 
 async def test_supervised_prompts_for_action_tools_pauses_timer_and_notifies(monkeypatch):
