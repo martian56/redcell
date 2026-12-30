@@ -11,10 +11,22 @@ const run = (patch: Partial<Run>): Run => ({
   elapsedSec: 0, activeSince: null, tokens: 0, costUsd: 0, model: 'm', ...patch,
 });
 
+async function answerWithDate(serverMs: number) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => new Response(null, { status: 204, headers: { date: new Date(serverMs).toUTCString() } })),
+  );
+  await createHttpClient('http://api', 'ws://api').auth.logout();
+}
+
 describe('useElapsed', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.useFakeTimers();
-    vi.setSystemTime(T0);
+    // The clock difference outlives a test. These two answers together only allow zero.
+    for (const browserMs of [T0 + 1000, T0]) {
+      vi.setSystemTime(browserMs);
+      await answerWithDate(T0);
+    }
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -76,11 +88,7 @@ describe('useElapsed', () => {
     ['ahead', 120],
   ])('starts near zero and counts each second when the browser clock is two minutes %s', async (_, skewSec) => {
     vi.setSystemTime(T0 + skewSec * 1000);
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(null, { status: 204, headers: { date: new Date(T0).toUTCString() } })),
-    );
-    await createHttpClient('http://api', 'ws://api').auth.logout();
+    await answerWithDate(T0);
 
     const { result } = renderHook(() => useElapsed(run({ activeSince: at(0) })));
     const start = result.current;
