@@ -55,6 +55,7 @@ export function AttackSurfacePanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
           placeholder="Filter hosts..."
           aria-label="Filter hosts"
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"

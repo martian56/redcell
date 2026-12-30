@@ -173,6 +173,21 @@ describe('removing saved credentials', () => {
   });
 });
 
+describe('SettingsPage unsaved changes', () => {
+  it('counts a typed setting as unsaved only until it is saved', async () => {
+    renderPage('/settings?tab=execution');
+    const image = screen.getByDisplayValue('kali');
+    const page = image.closest('[data-unsaved]');
+    expect(page).toHaveAttribute('data-unsaved', 'false');
+    fireEvent.change(image, { target: { value: 'kali:dev' } });
+    expect(page).toHaveAttribute('data-unsaved', 'true');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    expect(page).toHaveAttribute('data-unsaved', 'false');
+  });
+});
+
 describe('SettingsPage phone layout', () => {
   it('wraps the subnav, shrinks grid columns to fit, and wraps form rows on a phone', () => {
     const style = document.createElement('style');

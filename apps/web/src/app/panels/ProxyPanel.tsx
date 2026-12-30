@@ -107,6 +107,7 @@ export function ProxyPanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
           placeholder="Filter by URL..."
           aria-label="Filter by URL"
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"

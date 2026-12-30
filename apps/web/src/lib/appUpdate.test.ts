@@ -35,6 +35,28 @@ it('waits while a form holds typed text and updates once it is gone', () => {
   expect(run).toHaveBeenCalledTimes(1);
 });
 
+it('does not wait for a filter or for a form that has been saved', () => {
+  document.body.innerHTML =
+    '<input data-unsaved="false" /><section data-unsaved="true"><input /><input data-unsaved="true" /></section>';
+  const [filter, field, separate] = document.querySelectorAll('input');
+  type(filter!, 'sql');
+  expect(unsaved()).toBe(false);
+
+  type(field!, 'Initech');
+  expect(unsaved()).toBe(true);
+  document.querySelector('section')!.dataset.unsaved = 'false';
+  expect(unsaved()).toBe(false);
+
+  type(separate!, 'token');
+  expect(unsaved()).toBe(true);
+});
+
+it('does not wait for a checkbox', () => {
+  document.body.innerHTML = '<input type="checkbox" />';
+  document.querySelector('input')!.click();
+  expect(unsaved()).toBe(false);
+});
+
 it('waits for an open dialog', () => {
   document.body.innerHTML = '<div role="dialog" aria-modal="true"></div>';
   const run = vi.fn();
