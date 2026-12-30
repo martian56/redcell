@@ -18,8 +18,6 @@ import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
-import { toast } from '@/components/ui/toast';
-import { errorDetail } from '@/lib/errors';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
@@ -227,14 +225,7 @@ export function FindingsPanel() {
 
   const move = (e: React.MouseEvent, id: string, status: FindingStatus) => {
     e.stopPropagation();
-    setStatus.mutate(
-      { id, status },
-      {
-        onError: (err) => {
-          toast(errorDetail(err) ?? 'Could not update the finding', 'error');
-        },
-      },
-    );
+    setStatus.mutate({ id, status });
   };
 
   const askMerge = (kept: Finding, duplicates: Finding[]) =>
