@@ -1,8 +1,11 @@
 import asyncio
+import uuid
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
+from redcell_core.db import session_scope
 from redcell_core.engine.run import context
+from redcell_core.repositories import memory as memory_repo
 
 
 def test_engagement_memory_saves_each_severity_once(monkeypatch):
@@ -38,3 +41,17 @@ def test_engagement_memory_saves_each_severity_once(monkeypatch):
     asyncio.run(context.ContextMixin._capture_engagement_memory(run))
 
     assert saved["tags"] == ["critical", "high", "info"]
+
+
+async def test_keyword_search_matches_tags_whatever_their_case():
+    word = f"zq{uuid.uuid4().hex[:8]}"
+    async with session_scope() as s:
+        row = await memory_repo.create_knowledge(s, {"content": "unrelated text", "tags": [word.upper(), "Windows"]})
+        kid = row.id
+    try:
+        async with session_scope() as s:
+            assert [r.id for r in await memory_repo.match_knowledge(s, f"{word} login")] == [kid]
+            assert [r.id for r in await memory_repo.match_knowledge(s, f"{word} windows")] == [kid]
+    finally:
+        async with session_scope() as s:
+            await memory_repo.delete_knowledge(s, kid)
