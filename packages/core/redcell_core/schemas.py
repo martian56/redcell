@@ -968,9 +968,12 @@ class Report(Camel):
     created_at: str
 
 
+ReportFormat = Literal["pdf", "json", "sarif"]
+
+
 class CreateReportInput(Camel):
     title: str
-    formats: list[str] = ["pdf", "json", "sarif"]
+    formats: list[ReportFormat] = ["pdf", "json", "sarif"]
 
 
 # ---- provider keys / available models ----
