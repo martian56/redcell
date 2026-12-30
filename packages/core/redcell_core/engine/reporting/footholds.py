@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 
 from ...repositories import listeners as listeners_repo
@@ -37,7 +38,10 @@ async def open_footholds(s, session_id: str) -> list[SimpleNamespace]:
 
 
 def where_left(row) -> str:
-    return f"{row.location} ({row.host})" if row.host and row.host not in row.location else row.location
+    if not row.host:
+        return row.location
+    leads = rf"(?:[a-z][a-z0-9+.-]*://)?\[?{re.escape(row.host)}\]?(?![\w.-])"
+    return row.location if re.match(leads, row.location, re.I) else f"{row.location} ({row.host})"
 
 
 def left_summary(rows: list) -> str:
