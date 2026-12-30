@@ -73,7 +73,7 @@ def _title_params(title: str) -> set[str]:
 
 def _wanted(location: str, default_host: str) -> Place | None:
     text = _METHOD_RE.sub("", (location or "").strip())
-    text = text.split()[0] if text else ""
+    text = text.split()[0].rstrip(",;") if text else ""
     if not text:
         return None
     place = _place(text, sent=False)
@@ -93,7 +93,8 @@ def matching(entries: Iterable[Any], title: str, location: str, default_host: st
     if want is None:
         return []
     in_location = want.params - {"submit"}
-    note = _METHOD_RE.sub("", location.strip()).partition(" ")[2]
+    words = _METHOD_RE.sub("", location.strip()).split()[1:]
+    note = " ".join(w for w in words if "?" not in w or not set("/.") & set(w.partition("?")[0]))
     in_title = _title_params(f"{title or ''} {note}")
     needed = in_title & in_location or in_location or in_title
     scored = []
