@@ -35,7 +35,7 @@ export function ProxiesPage() {
   const create = useCreateProxy();
   const test = useTestProxy();
   const [open, setOpen] = useState(false);
-  const { error, setError, startForm, startSubmit } = useFormError();
+  const { error, setError, startForm, closeForm, startSubmit } = useFormError();
 
   const runTest = async (id: string) => {
     try {
@@ -45,7 +45,7 @@ export function ProxiesPage() {
         r.ok ? 'success' : 'error',
       );
     } catch {
-      toast('Could not test the proxy', 'error');
+      return;
     }
   };
   const [form, setForm] = useState<{
@@ -62,6 +62,11 @@ export function ProxiesPage() {
     setOpen(true);
   };
 
+  const dismiss = () => {
+    closeForm();
+    setOpen(false);
+  };
+
   const submit = async () => {
     if (!form.label.trim()) {
       setError('Give the proxy a label.');
@@ -71,7 +76,7 @@ export function ProxiesPage() {
       setError('Enter the URL of the proxy.');
       return;
     }
-    const stillOpen = startSubmit();
+    const { isLatest, isShown } = startSubmit();
     try {
       await create.mutateAsync({
         label: form.label.trim(),
@@ -82,11 +87,13 @@ export function ProxiesPage() {
         password: form.auth === 'credentials' ? form.password : undefined,
       });
     } catch (err) {
-      if (stillOpen()) setError(errorDetail(err) ?? 'Could not add the proxy.');
+      const reason = errorDetail(err) ?? 'Could not add the proxy.';
+      if (isShown()) setError(reason);
+      else toast(reason, 'error');
       return;
     }
     toast('Proxy added', 'success');
-    if (!stillOpen()) return;
+    if (!isLatest()) return;
     setOpen(false);
     setForm({ label: '', url: '', kind: 'http', auth: 'open', username: '', password: '' });
   };
@@ -169,11 +176,11 @@ export function ProxiesPage() {
 
       <Dialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={dismiss}
         title="Add proxy"
         footer={
           <>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={dismiss}>Cancel</Button>
             <Button variant="primary" disabled={create.isPending} onClick={submit}>
               Add
             </Button>

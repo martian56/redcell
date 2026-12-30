@@ -12,12 +12,15 @@ from . import ids
 
 _HOST_ALIASES = {"localhost", "127.0.0.1", "::1", "[::1]"}
 _SCHEME_RE = re.compile(r"^[a-z][a-z0-9+.-]*://")
+_AUTHORITY_RE = re.compile(r"[^/?#]*")
 
 
 def _canonical_host(authority: str) -> str:
     if authority.startswith("["):
         end = authority.find("]")
         host, port = (authority[: end + 1], authority[end + 1:]) if end != -1 else (authority, "")
+    elif authority in _HOST_ALIASES:
+        host, port = authority, ""
     else:
         host, sep, rest = authority.partition(":")
         port = f"{sep}{rest}" if sep else ""
@@ -33,8 +36,8 @@ def canonical_location(loc: str | None) -> str:
     s = _SCHEME_RE.sub("", s).rstrip("/")
     if not s:
         return ""
-    authority, sep, rest = s.partition("/")
-    return _canonical_host(authority) + sep + rest
+    authority = _AUTHORITY_RE.match(s).group()
+    return _canonical_host(authority) + s[len(authority):]
 
 # Triage states an operator can set. "candidate" is the default an agent records
 # under; "verified" is confirmed; "dismissed" is a false positive or duplicate
