@@ -501,12 +501,22 @@ function withSaved(s: WorkspaceState, patch: Partial<WorkspaceState>): Partial<W
 
 type Write = (change: (s: WorkspaceState) => Partial<WorkspaceState>) => void;
 
+function newerArrangement(s: WorkspaceState, stored: PersistedWorkspace | null): Partial<WorkspaceState> | undefined {
+  const theirs = s.sessionId != null && stored && !isPanelWindow() ? savedFor(stored.saved, s.sessionId) : undefined;
+  if (!theirs) return undefined;
+  const live = arrangementOf(theirs);
+  const mine = savedFor(s.saved, s.sessionId!);
+  if (mine && JSON.stringify(live) === JSON.stringify(arrangementOf(mine))) return undefined;
+  return { ...live, maximized: keepMaximized(s.maximized, live.layout) };
+}
+
 function savedPerSession(actions: (set: Write, write: Write) => WorkspaceState): (write: Write) => WorkspaceState {
   return (write) => {
     const writeOnStored: Write = (change) =>
       write((s) => {
         const stored = storedNow();
-        return { ...stored, ...change({ ...s, ...stored }) };
+        const newer = newerArrangement(s, stored);
+        return { ...stored, ...newer, ...change({ ...s, ...stored, ...newer }) };
       });
     return actions((change) => writeOnStored((s) => withSaved(s, change(s))), writeOnStored);
   };

@@ -30,6 +30,32 @@ describe('sessions', () => {
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
+
+  it('stores exclusions on create, updates them and clears them to empty', async () => {
+    const empty = await client.sessions.create({
+      name: 'No exclusions',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+    });
+    expect(empty.exclusions).toEqual([]);
+
+    const created = await client.sessions.create({
+      name: 'With exclusions',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+      exclusions: ['admin.acme.test', '10.0.0.5'],
+    });
+    expect(created.exclusions).toEqual(['admin.acme.test', '10.0.0.5']);
+
+    const updated = await client.sessions.update(created.id, { exclusions: ['payroll'] });
+    expect(updated.exclusions).toEqual(['payroll']);
+
+    const cleared = await client.sessions.update(created.id, { exclusions: [] });
+    expect(cleared.exclusions).toEqual([]);
+    expect((await client.sessions.get(created.id)).exclusions).toEqual([]);
+  });
 });
 
 describe('notifications', () => {

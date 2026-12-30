@@ -211,3 +211,25 @@ def test_pdf_cover_drops_a_missing_client_and_contents_does_not_list_itself(monk
 
     assert "Client" not in [text for text, _ in shown]
     assert dict(shown)["Contents"] not in ("H1", "H2")
+
+
+def test_code_review_labels_verified_findings_as_confirmed_in_code(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    finding = _finding(evidence_request="app.py:12", evidence_response="raw SQL", remediation="Parameterize.")
+    build_pdf(_base_ctx([finding], _narrative(), kind="code"))
+    assert shown.count("confirmed in code") == 2
+    assert "verified" not in shown
+
+    shown.clear()
+    build_pdf(_base_ctx([finding], _narrative(), kind="network"))
+    assert shown.count("verified") == 2
+    assert "confirmed in code" not in shown
+
+
+def test_narrative_prompt_does_not_ask_for_posture_twice():
+    from redcell_core.engine.reporting.narrative import _SYSTEM
+
+    assert "headline risk, and the overall security posture" not in _SYSTEM
+    assert "without repeating the executive summary" in _SYSTEM

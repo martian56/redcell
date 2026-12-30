@@ -120,7 +120,7 @@ function SessionCells({
         {timeAgo(s.createdAt)}
       </td>
       <td className="tright" data-label="Actions">
-        <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
+        <div className="row-actions flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
           {planning ? null : (
           <button
             type="button"

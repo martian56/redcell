@@ -632,12 +632,52 @@ class VpnTunnel:
             return False, "WireGuard has no handshake with the server"
         return True, ""
 
+    def _wg_cleanup_script(self) -> str:
+        tables = sorted({
+            r["table"] for r in self._killswitch
+            if r.get("table") not in ("main", "local", "default", "")
+            and re.fullmatch(r"[A-Za-z0-9_.-]+", r["table"])
+        })
+        parts = [
+            f"wg-quick down {self._wg_conf()} >/dev/null 2>&1",
+            f"fw=$(wg show {self.interface} fwmark 2>/dev/null)",
+            (
+                "removed_rule=0; "
+                'if [ -n "$fw" ] && [ "$fw" != "off" ]; then '
+                'tbl=$(printf "%d" "$fw" 2>/dev/null || printf "%s" "$fw"); '
+                'for _ in 1 2 3 4 5; do ip -4 rule del not fwmark "$fw" table "$tbl" 2>/dev/null || break; '
+                "removed_rule=1; done; "
+                'for _ in 1 2 3 4 5; do ip -6 rule del not fwmark "$fw" table "$tbl" 2>/dev/null || break; '
+                "removed_rule=1; done; "
+                'ip -4 route flush table "$tbl" 2>/dev/null; '
+                'ip -6 route flush table "$tbl" 2>/dev/null; '
+                "fi"
+            ),
+        ]
+        for table in tables:
+            qt = _shq(table)
+            parts.append(
+                f"for _ in 1 2 3 4 5; do ip -4 rule del table {qt} 2>/dev/null || break; "
+                "removed_rule=1; done; "
+                f"for _ in 1 2 3 4 5; do ip -6 rule del table {qt} 2>/dev/null || break; "
+                "removed_rule=1; done; "
+                f"ip -4 route flush table {qt} 2>/dev/null; "
+                f"ip -6 route flush table {qt} 2>/dev/null"
+            )
+        parts.append(
+            'if [ "$removed_rule" = "1" ]; then '
+            "for _ in 1 2 3 4 5; do ip -4 rule del table main suppress_prefixlength 0 2>/dev/null || break; done; "
+            "for _ in 1 2 3 4 5; do ip -6 rule del table main suppress_prefixlength 0 2>/dev/null || break; done; "
+            "fi"
+        )
+        parts.append(f"ip link del {self.interface} 2>/dev/null; true")
+        return "; ".join(parts)
+
     async def stop(self) -> None:
         if self.spec.kind == OPENVPN:
             await self._sh(self._stop_openvpn_script())
         else:
-            await self._sh(f"wg-quick down {self._wg_conf()} >/dev/null 2>&1; "
-                           f"ip link del {self.interface} 2>/dev/null; true")
+            await self._sh(self._wg_cleanup_script())
 
     async def _rollback_dns(self) -> str | None:
         orig = f"{VPN_DIR}/resolv.conf.orig"

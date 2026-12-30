@@ -147,3 +147,25 @@ def test_the_learning_switch_is_on_by_default_and_saved():
             assert c.get("/api/v1/settings").json()["execution"]["learnFromRuns"] is False
         finally:
             c.post("/api/v1/settings", json=settings)
+
+
+def test_engagements_list_each_tag_once_for_rows_saved_with_repeats():
+    marker = f"tags-{uuid.uuid4().hex[:8]}"
+
+    async def add():
+        async with session_scope() as s:
+            await memory_repo.create_memory(s, {"session_id": marker, "run_id": "run-1", "summary": "run",
+                                                "category": marker, "tags": ["high", "info", "info", "high"]})
+
+    async def remove():
+        async with session_scope() as s:
+            await s.execute(delete(EngagementMemory).where(EngagementMemory.category == marker))
+
+    _db(add())
+    try:
+        with TestClient(app) as c:
+            _login(c)
+            rows = c.get("/api/v1/memory/engagements", params={"category": marker}).json()
+            assert [r["tags"] for r in rows] == [["high", "info"]]
+    finally:
+        _db(remove())

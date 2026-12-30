@@ -10,7 +10,9 @@ import {
   hiddenByMaximize,
   useWorkspace,
   usedPanels,
+  visiblePanels,
   type PanelId,
+  type Popped,
   type Tile,
   type TileId,
 } from '@/store/workspace';
@@ -50,19 +52,39 @@ const HOSTS: Partial<Record<PanelId, PanelId[]>> = {
 };
 
 const PROTECTED: PanelId[] = ['chat'];
+const MAX_AUTO_TILES = 3;
 
-export function placePanel(tiles: Record<TileId, Tile>, panel: PanelId): Placement {
-  const entries = Object.entries(tiles);
-  const holder = entries.find(([, t]) => t.panels.includes(panel));
+function displayedPanel(tile: Tile, popped: Popped, sessionId: string | null): PanelId | null {
+  const shown = visiblePanels(tile, popped, sessionId);
+  if (shown.length === 0) return null;
+  return shown.includes(tile.active) ? tile.active : shown[0]!;
+}
+
+export function placePanel(
+  tiles: Record<TileId, Tile>,
+  panel: PanelId,
+  popped: Popped = {},
+  sessionId: string | null = null,
+): Placement {
+  const entries = Object.entries(tiles).flatMap(([tileId, tile]) => {
+    const active = displayedPanel(tile, popped, sessionId);
+    return active ? [{ tileId, tile, active }] : [];
+  });
+  const holder = entries.find((e) => e.tile.panels.includes(panel));
   if (holder) {
-    const [tileId, tile] = holder;
-    if (tile.active === panel) return { action: 'visible' };
-    if (PROTECTED.includes(tile.active)) return { action: 'skip' };
-    return { action: 'activate', tileId };
+    if (holder.active === panel) return { action: 'visible' };
+    if (PROTECTED.includes(holder.active)) return { action: 'skip' };
+    return { action: 'activate', tileId: holder.tileId };
   }
   for (const related of HOSTS[panel] ?? []) {
-    const host = entries.find(([, t]) => t.panels.includes(related) && !PROTECTED.includes(t.active));
-    if (host) return { action: 'tab', tileId: host[0] };
+    const host = entries.find((e) => e.tile.panels.includes(related) && !PROTECTED.includes(e.active));
+    if (host) return { action: 'tab', tileId: host.tileId };
+  }
+  if (entries.length >= MAX_AUTO_TILES) {
+    const fallback =
+      entries.find((e) => !PROTECTED.includes(e.active) && e.active !== 'feed') ??
+      entries.find((e) => !PROTECTED.includes(e.active));
+    return fallback ? { action: 'tab', tileId: fallback.tileId } : { action: 'skip' };
   }
   return { action: 'tile' };
 }
@@ -122,7 +144,7 @@ export function applyPanelHint(e: EventMsg, runId: string, kind: string | undefi
   handled.add(key);
   if (RESPECT_CLOSE.includes(hint.panel) && closed.has(closedKey(ws.sessionId, hint.panel))) return false;
 
-  const place = placePanel(ws.tiles, hint.panel);
+  const place = placePanel(ws.tiles, hint.panel, ws.popped, ws.sessionId);
   if (place.action === 'skip') return false;
   if (place.action === 'visible' && !hiddenByMaximize(ws, hint.panel)) return false;
   keepingFocus(() => ws.revealPanel(hint.panel, place.action === 'tab' ? place.tileId : undefined));

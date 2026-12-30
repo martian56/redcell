@@ -321,6 +321,21 @@ async def test_wireguard_handshake_timeout_fails_and_tears_down():
     assert any("wg-quick down" in s for s in c.scripts[-1:])
 
 
+async def test_wireguard_stop_removes_policy_rules_after_conf_is_deleted():
+    c = FakeContainer(mode="wg")
+    t = _tunnel(c, _wg_spec())
+    await t.connect()
+    assert any(s.startswith("rm -f /run/rcvpn/client.ovpn /run/rcvpn/auth /run/rcvpn/rcwg0.conf") for s in c.scripts)
+    await t.stop()
+    stop_cmd = c.scripts[-1]
+    assert "wg-quick down /run/rcvpn/rcwg0.conf" in stop_cmd
+    assert "wg show rcwg0 fwmark" in stop_cmd
+    assert "ip -4 rule del table '51820'" in stop_cmd
+    assert "ip -4 route flush table '51820'" in stop_cmd
+    assert "ip -4 rule del table main suppress_prefixlength 0" in stop_cmd
+    assert "ip link del rcwg0" in stop_cmd
+
+
 async def test_wireguard_interface_failure_reports_the_reason():
     c = FakeContainer(mode="wgfail")
     t = _tunnel(c, _wg_spec())
