@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 
-from fastapi import FastAPI
+from cryptography.fernet import InvalidToken
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from redcell_core.bus import bus
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -90,6 +92,12 @@ def create_app() -> FastAPI:
               plugins.router, vpn.router,
               chat_media.router, ws.router):
         app.include_router(r, prefix=prefix)
+
+    @app.exception_handler(InvalidToken)
+    async def unreadable_secret(request: Request, exc: InvalidToken) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"detail": (
+            "A saved key or password could not be decrypted. Check that REDCELL_SECRET_KEY has not changed, "
+            "or save the credentials again.")})
 
     @app.get("/health")
     async def health() -> dict[str, object]:
