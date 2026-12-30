@@ -40,6 +40,20 @@ _ERROR_HINTS = ("error", "fail", "fatal", "cannot", "can't", "refused", "unreach
 _NOISE = ("note: --", "deprecated", "warning: file", "warning: --", "--cipher is not set",
           "ovpn-dco", "data channel offload", "wg-quick(8)")
 _ENDPOINT_LOG = re.compile(r"(?:Peer Connection Initiated with|link remote:)\s*\[AF_INET6?\]([0-9A-Fa-f.:]+?):(\d+)")
+_OVPN_RECONNECT_RE = re.compile(
+    r"(?:Inactivity timeout|SIGUSR1\[soft,|Restart pause|Connection reset|Re-establishing connection|AUTH_FAILED)"
+)
+
+
+def openvpn_log_reconnecting(log: str) -> bool:
+    """True when recent OpenVPN log lines show a drop or reconnect after the last completed handshake."""
+    if not log:
+        return False
+    marker = "Initialization Sequence Completed"
+    idx = log.rfind(marker)
+    tail = log[idx + len(marker):] if idx >= 0 else log
+    return bool(_OVPN_RECONNECT_RE.search(tail))
+
 _PUSH_REPLY_LOG = re.compile(r"PUSH:\s+Received control message:\s+'(PUSH_REPLY(?:,.*)?)'\s*$", re.M)
 
 
@@ -593,17 +607,21 @@ class VpnTunnel:
         if self.spec.kind == OPENVPN:
             script = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null | awk '{{print \"ADDR \" $4}}'; "
                       f"p=$(cat {VPN_DIR}/openvpn.pid 2>/dev/null); "
-                      "[ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo ALIVE; true")
+                      "[ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo ALIVE; "
+                      f"echo @@LOG; tail -n 80 {VPN_DIR}/openvpn.log 2>/dev/null; true")
         else:
             script = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null | awk '{{print \"ADDR \" $4}}'; "
                       f"wg show {self.interface} latest-handshakes 2>/dev/null | awk '{{print \"HS \" $2}}'; "
                       "echo \"NOW $(date +%s)\"")
         _, out = await self._sh(script)
-        if not re.search(r"^ADDR\s+\d", out, re.M):
+        head, _, log = out.partition("@@LOG")
+        if not re.search(r"^ADDR\s+\d", head, re.M):
             return False, f"{self.interface} is gone"
         if self.spec.kind == OPENVPN:
-            if "ALIVE" not in out:
+            if "ALIVE" not in head:
                 return False, "the OpenVPN client stopped"
+            if openvpn_log_reconnecting(log):
+                return False, "OpenVPN is reconnecting to the server"
             return True, ""
         now = re.search(r"^NOW\s+(\d+)", out, re.M)
         stamps = [int(x) for x in re.findall(r"^HS\s+(\d+)", out, re.M)]
