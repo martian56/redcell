@@ -316,3 +316,10 @@ async def test_run_msf_run_rejects_bad_module():
 async def test_dispatch_toolset_unknown():
     r = _runner()
     assert "error" in await r._dispatch_toolset("nope", {})
+
+
+@pytest.mark.parametrize("target,ipv6", [
+    ("2001:db8::1", True), ("2001:db8::/120", True), ("10.0.0.5", False), ("example.com", False),
+])
+def test_build_nmap_command_adds_6_only_for_ipv6(target, ipv6):
+    assert ("-6" in build_nmap_command(target).split()) is ipv6
