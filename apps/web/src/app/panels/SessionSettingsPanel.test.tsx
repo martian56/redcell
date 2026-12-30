@@ -65,6 +65,15 @@ describe('Session settings egress', () => {
     expect(screen.queryByText(/ignore those variables/)).not.toBeInTheDocument();
   });
 
+  it('warns about raw tools on a mobile session with a proxy too', async () => {
+    renderPanel();
+    await waitFor(() => expect(trigger('No VPN')).toBeTruthy());
+    await pick('Direct (no proxy)', 'residential-eu-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile' }));
+    expect(screen.getByText('A VPN is not available for mobile sessions.')).toBeInTheDocument();
+    expect(screen.getByText(/nmap, netcat, hydra and ssh ignore those variables/)).toBeInTheDocument();
+  });
+
   it('saves only what changed and never a proxy next to the VPN', async () => {
     const update = vi.spyOn(h.client.sessions, 'update');
     renderPanel();
