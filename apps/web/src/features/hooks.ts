@@ -939,10 +939,15 @@ function useHistoryRetry() {
   return { failed, setFailed, attempt, retry, settle, loads };
 }
 
+function isSpokenReply(m: ChatMessage): boolean {
+  return m.role === 'assistant' && (!m.card || m.card.type === 'retry') && !!m.text.trim();
+}
+
 export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [liveReply, setLiveReply] = useState<ChatMessage | null>(null);
   const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   const shownSession = useRef(sessionId);
   shownSession.current = sessionId;
@@ -950,6 +955,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
 
   useEffect(() => {
     setMessages([]);
+    setLiveReply(null);
     setLoaded(false);
     setFailed(false);
   }, [api, sessionId, setFailed]);
@@ -991,7 +997,9 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
     const unsub = api.chat.subscribe(
       runId,
       (m) => {
-        if (active) setMessages((prev) => mergeChat(prev, [m]));
+        if (!active) return;
+        setMessages((prev) => mergeChat(prev, [m]));
+        if (isSpokenReply(m)) setLiveReply(m);
       },
       link.report,
     );
@@ -1017,7 +1025,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
     if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
   };
 
-  return { messages, send, loaded, failed, retry };
+  return { messages, liveReply, send, loaded, failed, retry };
 }
 
 const eventTime = (e: EventMsg) => {

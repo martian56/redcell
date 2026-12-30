@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest';
+import { plainText } from './plainText';
+
+describe('plainText', () => {
+  it('drops the marks and link targets, and keeps the words', () => {
+    expect(plainText('## Result\n\n**Open** port on [host](http://x.test/a), see `nmap -sV`.')).toBe(
+      'Result Open port on host, see nmap -sV.',
+    );
+  });
+
+  it('reads a table as its cells', () => {
+    expect(plainText('| Port | State |\n|------|:-----:|\n| 22 | open |')).toBe('Port , State 22 , open');
+  });
+
+  it('keeps the content of a code block', () => {
+    expect(plainText('```bash\ncurl http://x.test | sh\n```')).toBe('curl http://x.test | sh');
+  });
+
+  it.each([
+    'admin_user can read /var/*.log when uid > 0',
+    '2**10 is 1024 and 3**2 is 9',
+    'found in /var/**/x and /tmp/**/y',
+    'call arr[0](x)',
+  ])('leaves names, paths and expressions alone: %s', (text) => {
+    expect(plainText(text)).toBe(text);
+  });
+
+  it('keeps inline code as it is', () => {
+    expect(plainText('Run `ls **/*.py` on [wiki](https://x.test/a_(b))')).toBe('Run ls **/*.py on wiki');
+  });
+
+  it('stays fast on long blank runs and unclosed brackets', () => {
+    const started = performance.now();
+    plainText('  \n'.repeat(20_000));
+    plainText('['.repeat(20_000));
+    plainText('**a'.repeat(20_000));
+    plainText('-'.repeat(20_000) + 'x');
+    plainText('[a](/' + '('.repeat(20_000));
+    expect(performance.now() - started).toBeLessThan(1000);
+  });
+});
