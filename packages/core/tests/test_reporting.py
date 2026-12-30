@@ -1106,3 +1106,37 @@ def test_every_session_kind_has_its_own_fallback_overview():
     overviews = narrative_mod._FALLBACK_OVERVIEW
     assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
     assert len(set(overviews.values())) == len(overviews)
+
+
+def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
+    from reportlab.pdfbase import pdfmetrics
+
+    samples = {
+        "cyrillic": "Проверка доступа",
+        "extended_latin": "Əlçatan şəbəkə",
+        "greek": "Έλεγχος πρόσβασης",
+    }
+    finding = _finding(
+        title=samples["cyrillic"],
+        description=samples["extended_latin"],
+        evidence_request=samples["greek"],
+        evidence_response=samples["cyrillic"],
+        remediation=samples["extended_latin"],
+    )
+    ctx = _base_ctx(
+        [finding],
+        _narrative(),
+        engagement_name=samples["cyrillic"],
+        operator_fields={"finding-1": {"title"}},
+    )
+    data = build_pdf(ctx)
+    assert data[:5] == b"%PDF-"
+
+    styles = pdf_mod._styles()
+    for style_key in ("title", "body", "mono", "evidence"):
+        font = pdfmetrics.getFont(styles[style_key].fontName)
+        char_widths = getattr(getattr(font, "face", None), "charWidths", None)
+        assert isinstance(char_widths, dict), f"{style_key} font {font.fontName} is not a TrueType font"
+        for label, text in samples.items():
+            missing = [ch for ch in text if not ch.isspace() and ord(ch) not in char_widths]
+            assert not missing, f"{style_key} font {font.fontName} missing {label} glyphs: {missing}"
