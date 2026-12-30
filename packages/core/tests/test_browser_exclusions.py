@@ -1239,3 +1239,19 @@ async def test_no_proxy_host_is_resolved_and_dialled_directly(tmp_path):
     task, _ = await _open_tunnel(proxy, "localhost", 8000)
     assert seen.dialled == [("127.0.0.1", 8000)]
     await _drop_tunnel(task)
+
+
+@pytest.mark.parametrize("scheme, reply, reason", [
+    ("http", b"HTTP/1.1 407 Proxy Auth Required\r\n\r\n", "status 407"),
+    ("http", b"HTTP/1.1 403 Forbidden\r\n\r\n", "status 403"),
+    ("socks5", b"\x05\x02\x01\x01", "rejected credentials"),
+])
+async def test_upstream_failure_is_printed_without_credentials(tmp_path, capsys, scheme, reply, reason):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, _ = _upstream_proxy(mod, tmp_path, [], {}, reply, scheme=scheme, username="alice", password="s3cr3t")
+    task, writer = await _open_tunnel(proxy, "app.test")
+    await asyncio.wait_for(task, 2)
+    err = capsys.readouterr().err
+    assert writer.data[3] == 5
+    assert reason in err and "app.test:443" in err and "egress.local:8080" in err
+    assert "alice" not in err and "s3cr3t" not in err

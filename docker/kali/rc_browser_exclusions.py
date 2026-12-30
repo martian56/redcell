@@ -7,6 +7,7 @@ import json
 import os
 import re
 import socket
+import sys
 import tempfile
 import time
 from collections import deque
@@ -788,8 +789,12 @@ class ExclusionProxy:
                     self._connect_via_upstream(dial_host, port), CONNECT_SECONDS
                 )
                 return 0, recorded_address, streams
-            except (OSError, TimeoutError, EOFError):
-                continue
+            except (OSError, TimeoutError, EOFError, ValueError) as exc:
+                reason = str(exc) or type(exc).__name__
+                print(
+                    f"egress proxy {self.upstream.host}:{self.upstream.port} could not reach {host}:{port}: {reason}",
+                    file=sys.stderr,
+                )
         return 5, "", None
 
     async def _connect_via_upstream(self, target_host: str, target_port: int) -> tuple[Any, Any]:
