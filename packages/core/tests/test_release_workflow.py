@@ -73,7 +73,7 @@ case "$3" in
     if [ ! -f "$IMAGES/$app" ]; then echo "ERROR: $4: not found" >&2; exit 1; fi
     if grep -q '^ERROR' "$IMAGES/$app"; then cat "$IMAGES/$app" >&2; exit 1; fi
     cat "$IMAGES/$app" ;;
-  create) echo "$5 $6" >> "$IMAGES/moved" ;;
+  create) echo "$4 $5 $6" >> "$IMAGES/moved" ;;
 esac"""
         files = {
             "apps/api/pyproject.toml": f'version = "{version}"\n',
@@ -86,10 +86,13 @@ esac"""
             "promote-latest", "Promote version tags to :latest", {"docker": docker}, files, IMAGES=images.as_posix()
         )
         moved = images / "moved"
-        lines = moved.read_text().splitlines() if moved.exists() else []
-        return result, [line.split("redcell-")[-1].split(":")[0] for line in lines]
+        return result, moved.read_text().splitlines() if moved.exists() else []
 
     return run
+
+
+def _moves(version, *apps):
+    return [f"-t ghcr.io/owner/redcell-{app}:latest ghcr.io/owner/redcell-{app}:{version}" for app in apps]
 
 
 def _image(app, version=None):
@@ -104,7 +107,7 @@ def test_latest_moves_forward_and_to_the_same_version(promote):
     latest = {app: _image(app, "0.9.0") for app in _APPS} | {"web": _image("web", "0.10.0")}
     result, moved = promote("0.10.0", latest)
     assert result.returncode == 0, result.stderr
-    assert moved == list(_APPS)
+    assert moved == _moves("0.10.0", *_APPS)
 
 
 @needs_shell
@@ -114,7 +117,7 @@ def test_latest_does_not_move_back_to_an_older_version(promote):
     latest["web"] = _image("web", "0.8.0")
     result, moved = promote("0.9.0", latest)
     assert result.returncode == 0, result.stderr
-    assert moved == ["web"]
+    assert moved == _moves("0.9.0", "web")
     assert "redcell-api:latest is already at 0.10.0" in result.stdout
 
 
@@ -122,7 +125,7 @@ def test_latest_does_not_move_back_to_an_older_version(promote):
 def test_latest_is_set_when_it_is_missing_or_has_no_version_label(promote):
     result, moved = promote("0.9.0", {"api": _image("api"), "web": {"config": {"Labels": None}}})
     assert result.returncode == 0, result.stderr
-    assert moved == list(_APPS)
+    assert moved == _moves("0.9.0", *_APPS)
 
 
 @needs_shell
@@ -163,6 +166,10 @@ def test_release_waits_for_the_ci_run_of_its_commit(run_step, tmp_path, replies,
         if runs is not None:
             (tmp_path / f"reply{number}").write_text(json.dumps({"workflow_runs": runs}))
     gh = f"""
+case "$*" in
+  "api repos/Owner/redcell/actions/workflows/ci.yml/runs?head_sha=abc123&"*) ;;
+  *) echo "unexpected request: $*" >&2; exit 1 ;;
+esac
 n=$(( $(cat "$REPLIES/count" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$REPLIES/count"
 [ "$n" -gt {len(replies)} ] && n={len(replies)}
 cat "$REPLIES/reply$n" """
