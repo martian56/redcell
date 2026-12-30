@@ -215,6 +215,49 @@ describe('session thread', () => {
     expect(screen.getByText('Retest which finding?')).toBeInTheDocument();
   });
 
+  it('sends an answer once when it is clicked twice, and again after a refusal', async () => {
+    renderPanel();
+    const chip = await screen.findByRole('button', { name: 'F-1' });
+    h.send.mockClear();
+    h.send.mockRejectedValueOnce(new Error('500'));
+    fireEvent.click(chip);
+    fireEvent.click(chip);
+    expect(h.send).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(useToasts.getState().toasts.length).toBeGreaterThan(0));
+    fireEvent.click(chip);
+    expect(h.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes an answer in another session while one is still being sent', async () => {
+    const view = renderPanel();
+    h.send.mockClear();
+    h.send.mockReturnValueOnce(new Promise<never>(() => undefined));
+    fireEvent.click(await screen.findByRole('button', { name: 'F-1' }));
+    h.ui.activeSessionId = 'ses-2';
+    try {
+      view.rerender(panel());
+      await waitFor(() => expect(h.sessionHistory).toHaveBeenCalledWith('ses-2'));
+      fireEvent.click(await screen.findByRole('button', { name: 'F-1' }));
+      expect(h.send).toHaveBeenCalledTimes(2);
+    } finally {
+      h.ui.activeSessionId = 'ses-1';
+    }
+  });
+
+  it('still takes an answer after a blank option was clicked', async () => {
+    const thread = await h.sessionHistory();
+    h.sessionHistory.mockResolvedValueOnce(
+      thread.map((m) => (m.id === 'm3' ? { ...m, options: [' ', 'F-1'] } : m)),
+    );
+    renderPanel();
+    const chip = await screen.findByRole('button', { name: 'F-1' });
+    h.send.mockClear();
+    fireEvent.click(chip.previousElementSibling!);
+    expect(h.send).not.toHaveBeenCalled();
+    fireEvent.click(chip);
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps answer options of an older run inert and the selected run clickable', async () => {
     renderPanel();
     const option = (label: string) => screen.getByText(label).closest('button');
