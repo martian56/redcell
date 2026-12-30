@@ -51,7 +51,9 @@ RUN [ -f /usr/share/wordlists/rockyou.txt.gz ] && gunzip -f /usr/share/wordlists
 # chisel: a single static binary that tunnels TCP over HTTP. Used to stand up a
 # reverse SOCKS proxy through a caught foothold for network pivoting.
 ARG CHISEL_VERSION=1.10.1
-RUN curl -fsSL "https://github.com/jpillora/chisel/releases/download/v${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_amd64.gz" \
+ARG TARGETARCH
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}" \
+ && curl -fsSL "https://github.com/jpillora/chisel/releases/download/v${CHISEL_VERSION}/chisel_${CHISEL_VERSION}_linux_${arch}.gz" \
       | gunzip > /usr/local/bin/chisel \
  && chmod +x /usr/local/bin/chisel
 

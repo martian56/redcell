@@ -122,6 +122,16 @@ def test_latest_does_not_move_back_to_an_older_version(promote):
 
 
 @needs_shell
+def test_latest_with_several_platforms_moves_only_forward(promote):
+    latest = {app: {"linux/amd64": _image(app, "1.9.0"), "linux/arm64": _image(app, "1.9.0")} for app in _APPS}
+    latest["kali"] = {"linux/amd64": _image("kali"), "linux/arm64": _image("kali", "1.11.0")}
+    latest["mobile"] = _image("mobile", "1.10.0")
+    result, moved = promote("1.10.0", latest)
+    assert result.returncode == 0, result.stderr
+    assert moved == _moves("1.10.0", "api", "worker", "web", "mobile")
+
+
+@needs_shell
 def test_latest_is_set_when_it_is_missing_or_has_no_version_label(promote):
     result, moved = promote("0.9.0", {"api": _image("api"), "web": {"config": {"Labels": None}}})
     assert result.returncode == 0, result.stderr
@@ -138,9 +148,9 @@ def test_latest_stays_when_the_registry_cannot_be_read(promote):
 def test_every_published_image_records_the_version_that_promotion_reads():
     jobs = _workflow("release.yml")["jobs"]
     for job in ("images", "mobile"):
-        build = next(s for s in jobs[job]["steps"] if s.get("name") == "Build and push")
+        build = next(s for s in jobs[job]["steps"] if s.get("id") == "build")
         assert "io.redcell.${{ matrix.app }}.version=${{ steps.v.outputs.version }}" in build["with"]["labels"]
-        assert ":latest" not in build["with"]["tags"]
+        assert "tags" not in build["with"]
 
 
 def _run(event, status, conclusion=None, run_id=1):
@@ -199,9 +209,32 @@ def test_every_release_job_waits_for_ci():
     assert not any("cancelled()" in str(jobs[job].get("if", "")) for job in jobs)
 
 
+def test_only_the_promotion_job_writes_latest_and_it_runs_after_every_manifest():
+    jobs = _workflow("release.yml")["jobs"]
+    writers = [name for name, job in jobs.items() if ":latest" in json.dumps(job["steps"])]
+    assert writers == ["promote-latest"]
+    assert set(jobs["promote-latest"]["needs"]) == {"merge-images", "merge-mobile"}
+    assert "promote-latest" in jobs["release"]["needs"]
+
+
+def test_overlapping_releases_write_a_version_tag_one_after_the_other():
+    jobs = _workflow("release.yml")["jobs"]
+    for job in ("merge-images", "merge-mobile"):
+        assert jobs[job]["concurrency"] == {"group": "release-merge-${{ matrix.app }}", "cancel-in-progress": False}
+
+
 def test_only_one_release_moves_latest_at_a_time():
     concurrency = _workflow("release.yml")["jobs"]["promote-latest"]["concurrency"]
     assert concurrency == {"group": "release-promote-latest", "cancel-in-progress": False}
+
+
+def test_pull_request_builds_read_the_cache_the_release_writes():
+    def build(name, job):
+        return next(s for s in _workflow(name)["jobs"][job]["steps"] if "build-push-action" in s.get("uses", ""))
+
+    written = build("release.yml", "images")["with"]["cache-to"].rsplit("scope=")[-1]
+    read = build("ci.yml", "docker-build")["with"]["cache-from"].rsplit("scope=")[-1]
+    assert read == written.replace("${{ matrix.arch }}", "amd64")
 
 
 def test_main_ci_runs_do_not_share_a_concurrency_group():

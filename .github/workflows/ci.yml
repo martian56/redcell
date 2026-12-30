@@ -173,4 +173,4 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: false
-          cache-from: type=gha,scope=${{ matrix.app }}
+          cache-from: type=gha,scope=${{ matrix.app }}-amd64
