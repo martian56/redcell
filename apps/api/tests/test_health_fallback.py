@@ -1,10 +1,14 @@
 """/health reports a degraded status when the bus has fallen back to memory."""
 
+import asyncio
 import contextlib
 from types import SimpleNamespace
 
 import pytest
 from app import main as app_main
+from redcell_core import bus as bus_module
+from redcell_core.bus import Bus
+from redcell_core.config import settings
 
 
 class _FakeSession:
@@ -37,3 +41,43 @@ async def test_health_is_degraded_when_redis_bus_is_in_fallback(monkeypatch):
     assert report["checks"]["db"] == "ok"
     assert report["checks"]["storage"] == "ok"
     assert report["checks"]["redis"] == "down"
+
+
+@pytest.mark.asyncio
+async def test_health_recovers_to_ok_when_redis_comes_back(monkeypatch):
+    monkeypatch.setattr(app_main, "session_scope", _fake_session_scope)
+    monkeypatch.setattr(app_main.storage, "ping", _storage_ok)
+    monkeypatch.setattr(settings, "run_mode", "live")
+    monkeypatch.setattr(settings, "redis_connect_attempts", 1)
+    monkeypatch.setattr(settings, "redis_connect_delay", 0.01)
+
+    redis_up = False
+
+    class FakeRedis:
+        async def ping(self):
+            if not redis_up:
+                raise ConnectionError("down")
+            return True
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(bus_module.redis, "from_url", lambda *a, **k: FakeRedis())
+    real_bus = Bus("redis://127.0.0.1:1")
+    monkeypatch.setattr(app_main, "bus", real_bus)
+    try:
+        await real_bus.connect()
+        degraded = await app_main._health_report()
+        assert degraded["status"] == "degraded"
+        assert degraded["checks"]["redis"] == "down"
+
+        redis_up = True
+        deadline = asyncio.get_running_loop().time() + 2.0
+        while real_bus.transport != "redis" and asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(0.01)
+
+        healthy = await app_main._health_report()
+        assert healthy["status"] == "ok"
+        assert healthy["checks"]["redis"] == "ok"
+    finally:
+        await real_bus.close()
