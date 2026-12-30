@@ -4,6 +4,7 @@ methodology, findings, attack surface, recommendations."""
 from __future__ import annotations
 
 import base64
+import re
 from io import BytesIO
 from xml.sax.saxutils import escape
 
@@ -46,6 +47,7 @@ SEV = {
     "low": colors.HexColor("#2f77c9"),
     "info": colors.HexColor("#5b6675"),
 }
+COVER_TARGETS = 5
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 _STATUS_LABELS = {
     "candidate": "Candidate",
@@ -98,6 +100,10 @@ def _styles():
                                     leading=12, textColor=MUTED),
         "meta": ParagraphStyle("rc_meta", fontName="Helvetica", fontSize=9, leading=13, textColor=INK),
         "mono": ParagraphStyle("rc_mono", fontName="Courier", fontSize=8, leading=11, textColor=INK),
+        "evidence": ParagraphStyle("rc_evidence", fontName="Courier", fontSize=8, leading=11, textColor=INK,
+                                   backColor=PANEL, borderColor=RULE, borderWidth=0.4,
+                                   borderPadding=(6, 8, 6, 8), leftIndent=8, rightIndent=8,
+                                   spaceBefore=8, spaceAfter=10),
         "label": ParagraphStyle("rc_label", fontName="Helvetica-Bold", fontSize=8, leading=11,
                                 textColor=MUTED),
         "coverlabel": ParagraphStyle("rc_cl", fontName="Helvetica-Bold", fontSize=9, leading=12,
@@ -109,6 +115,24 @@ def _styles():
 
 def _p(text, style):
     return Paragraph(escape(humanize(str(text or ""))).replace("\n", "<br/>"), style)
+
+
+def _verbatim(text, style):
+    body = escape(str(text or "")).replace("\r\n", "\n").replace("\t", "    ")
+    body = re.sub(r"^ +| {2,}", lambda m: "&nbsp;" * len(m.group()), body, flags=re.M)
+    return Paragraph(body.replace("\n", "<br/>"), style)
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}\n[truncated, {len(text) - limit} more characters]"
+
+
+def _evidence_text(request: str | None, response: str | None, limit: int = 1600) -> str:
+    request, response = request or "", response or ""
+    parts = [_clip(request, max(limit // 2, limit - len(response))), _clip(response, max(limit // 2, limit - len(request)))]
+    return "\n\n".join(p for p in parts if p)
 
 
 def _finding_text(text, style, edited: bool):
@@ -202,10 +226,14 @@ def _cover(st, ctx) -> list:
     out.append(_p(REPORT_SUBTITLES.get(ctx.get("kind", ""), REPORT_SUBTITLES["network"]), st["subtitle"]))
     out.append(Spacer(1, 16 * mm))
     client = (ctx["session"].client or "").strip()
+    targets = ctx["session"].targets or []
+    shown_targets = ", ".join(targets[:COVER_TARGETS])
+    if len(targets) > COVER_TARGETS:
+        shown_targets += f" and {len(targets) - COVER_TARGETS} more"
     rows = [
         *([("Client", client)] if client and client.lower() not in PLACEHOLDERS else []),
         ("Engagement", ctx["session"].name),
-        ("Targets", ", ".join(ctx["session"].targets or []) or "unset"),
+        ("Targets", shown_targets or "unset"),
         ("Report ID", ctx["report_id"]),
         ("Date", _utc_date(ctx["generated_at"])),
         ("Classification", ctx["classification"]),
@@ -355,37 +383,24 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         _p("Impact", st["label"]),
         _p(nf.get("impact") or "-", st["body"]),
     ])
-    ev = (f.evidence_request or "") + (("\n\n" + f.evidence_response) if f.evidence_response else "")
+    ev = _evidence_text(f.evidence_request, f.evidence_response)
     if ev.strip():
         block.append(_p("Evidence", st["label"]))
-        et = Table([[_p(ev[:1600], st["mono"])]], colWidths=[None])
-        et.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PANEL),
-                                ("BOX", (0, 0), (-1, -1), 0.4, RULE),
-                                ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                                ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
-        block.append(et)
-        block.append(Spacer(1, 3))
+        block.append(_verbatim(ev, st["evidence"]))
     if evidence_entries:
         for pe in evidence_entries[:5]:
             block.append(_p(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
             parts = []
             if pe.request_headers:
-                parts.append(f"Request Headers:\n{pe.request_headers[:600]}")
+                parts.append(f"Request Headers:\n{_clip(pe.request_headers, 600)}")
             if pe.request_body:
-                parts.append(f"Request Body:\n{pe.request_body[:600]}")
+                parts.append(f"Request Body:\n{_clip(pe.request_body, 600)}")
             if pe.response_headers:
-                parts.append(f"Response Headers:\n{pe.response_headers[:600]}")
+                parts.append(f"Response Headers:\n{_clip(pe.response_headers, 600)}")
             if pe.response_body:
-                parts.append(f"Response Body:\n{pe.response_body[:600]}")
+                parts.append(f"Response Body:\n{_clip(pe.response_body, 600)}")
             if parts:
-                traffic = "\n\n".join(parts)
-                tt = Table([[_p(traffic[:2000], st["mono"])]], colWidths=[None])
-                tt.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), PANEL),
-                                        ("BOX", (0, 0), (-1, -1), 0.4, RULE),
-                                        ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                                        ("LEFTPADDING", (0, 0), (-1, -1), 8), ("RIGHTPADDING", (0, 0), (-1, -1), 8)]))
-                block.append(tt)
-                block.append(Spacer(1, 3))
+                block.append(_verbatim("\n\n".join(parts), st["evidence"]))
     shots = []
     for name, raw in (images or [])[:3]:
         img = _evidence_image(raw, max_w=150 * mm, max_h=95 * mm)
@@ -406,6 +421,25 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
             block.append(_p(ref, st["small"]))
     block.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceBefore=8, spaceAfter=8))
     return block
+
+
+MAX_HOST_PORTS = 20
+MAX_PORT_LINE = 45
+
+
+def _ports_text(ports) -> str:
+    lines = []
+    for p in ports or []:
+        if isinstance(p, dict):
+            line = " ".join(str(v) for v in (p.get("port"), p.get("service")) if v not in (None, ""))
+            line = f"{line} ({p['version']})" if p.get("version") else line
+        else:
+            line = str(p)
+        line = " ".join(line.split())
+        lines.append(line if len(line) <= MAX_PORT_LINE else f"{line[:MAX_PORT_LINE - 3].rstrip()}...")
+    if len(lines) > MAX_HOST_PORTS:
+        lines[MAX_HOST_PORTS:] = [f"and {len(lines) - MAX_HOST_PORTS} more"]
+    return "\n".join(lines) or "-"
 
 
 def build_pdf(ctx: dict) -> bytes:
@@ -480,12 +514,12 @@ def build_pdf(ctx: dict) -> bytes:
     if hosts:
         story.append(PageBreak())
         story.append(_p("Attack Surface", st["h1"]))
-        rows = [[_p("Host", st["label"]), _p("IP", st["label"]), _p("Tech", st["label"]),
-                 _p("Source", st["label"])]]
+        rows = [[_p("Host", st["label"]), _p("IP", st["label"]), _p("Ports", st["label"]),
+                 _p("Tech", st["label"]), _p("Source", st["label"])]]
         for h in hosts:
-            rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]),
+            rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
                          _p(", ".join(h.tech or []) or "-", st["small"]), _p(h.source or "-", st["small"])])
-        t = Table(rows, colWidths=[None, 34 * mm, 45 * mm, 26 * mm], repeatRows=1)
+        t = Table(rows, colWidths=[None, 28 * mm, 40 * mm, 36 * mm, 22 * mm], repeatRows=1, splitInRow=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
