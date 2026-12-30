@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..crypto import decrypt, encrypt
-from ..models import Server
+from ..models import Server, Session, SessionServer
 from . import ids
 
 
@@ -41,6 +41,12 @@ async def update(s: AsyncSession, sid: str, data: dict, secret_plain: str | None
         row.secret_ref = encrypt(secret_plain)
     await s.flush()
     return row
+
+
+async def sessions_using(s: AsyncSession, sid: str) -> int:
+    attached = select(SessionServer.session_id).where(SessionServer.server_id == sid)
+    stmt = select(func.count()).select_from(Session).where(or_(Session.server_id == sid, Session.id.in_(attached)))
+    return int((await s.scalar(stmt)) or 0)
 
 
 async def delete(s: AsyncSession, sid: str) -> bool:

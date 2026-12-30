@@ -48,6 +48,49 @@ def test_acquire_consumes_burst_then_waits_and_isolates_hosts(monkeypatch):
     assert sleeps == [PROFILES["quiet"]["delay"]]
 
 
+@pytest.mark.asyncio
+async def test_concurrent_acquires_to_one_host_are_spread_out(monkeypatch):
+    clock = _patch_clock(monkeypatch)
+    real_sleep = asyncio.sleep
+    sleepers: list[tuple[float, asyncio.Future]] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        wake = asyncio.get_running_loop().create_future()
+        sleepers.append((clock[0] + seconds, wake))
+        await wake
+
+    async def settle() -> None:
+        for _ in range(20):
+            await real_sleep(0)
+
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    gov = NoiseGovernor("quiet")
+    delay = PROFILES["quiet"]["delay"]
+    done: list[float] = []
+
+    async def go(host: str) -> float:
+        waited = await gov.acquire(host)
+        done.append(clock[0] - 100.0)
+        return waited
+
+    tasks = [asyncio.create_task(go("h")) for _ in range(5)]
+    await settle()
+    other = asyncio.create_task(gov.acquire("other"))
+    await settle()
+    assert other.done() and other.result() == 0.0
+    assert [t.done() for t in tasks] == [True, False, False, False, False]
+
+    while sleepers:
+        sleepers.sort(key=lambda s: s[0])
+        clock[0], wake = sleepers.pop(0)
+        wake.set_result(None)
+        await settle()
+
+    expected = pytest.approx([n * delay for n in range(5)])
+    assert [t.result() for t in tasks] == expected
+    assert done == expected
+
+
 def test_acquire_refills_tokens_over_time(monkeypatch):
     clock = _patch_clock(monkeypatch)
     sleeps: list[float] = []

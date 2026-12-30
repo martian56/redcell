@@ -162,6 +162,27 @@ async def test_foothold_runner_keeps_output_when_the_shell_echoes_the_command():
     assert result.output == "uid=33(www-data) gid=33(www-data)"
 
 
+@pytest.mark.asyncio
+async def test_foothold_runner_waits_for_the_whole_exit_code():
+    bus = FakeBus()
+    runner = pivot.FootholdRunner(bus, "sh-1", settle=0.01)
+    task = asyncio.create_task(runner.run("nosuchcmd", timeout=2))
+    for _ in range(200):
+        sent = [d for ch, d in bus.published if ch == shell_input_channel("sh-1")]
+        if sent:
+            break
+        await asyncio.sleep(0.01)
+    marker = re.search(r"echo (RC[0-9a-f]+):\$\?", sent[0]).group(1)
+    await bus.publish(shell_channel("sh-1"), "sh: nosuchcmd: not found\r\n")
+    await bus.publish(shell_channel("sh-1"), f"{marker}:1")
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    await bus.publish(shell_channel("sh-1"), "27\r\n")
+    result = await task
+    assert result.exit_code == 127
+    assert result.output == "sh: nosuchcmd: not found"
+
+
 def test_strip_marker_drops_the_echo_when_the_command_timed_out():
     text = "$ sleep 9; echo RCabc:$?\r\npartial output\r\n"
     assert pivot._strip_marker(text, "RCabc") == "partial output"

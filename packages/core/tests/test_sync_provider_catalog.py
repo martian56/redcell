@@ -146,3 +146,17 @@ def test_models_dev_embedding_models_carry_price_context_and_dimension():
         "gpt-x": {"id": "gpt-x", "family": "gpt", "modalities": text}}}}
     assert sync.specialists(payload)["openai"] == {"text-embedding-3-small": {
         "kind": "embedding", "price": {"per_million_input_tokens": 0.02}, "context": 8191, "dimension": 1536}}
+
+
+def test_a_provider_models_dev_leaves_out_keeps_its_old_specialists():
+    old = {"groq": {"whisper-x": {"kind": "transcription", "price": {}}},
+           "mistral": {"voxtral": {"kind": "speech", "price": {}}},
+           "openai": {"gone": {"kind": "image", "price": {}}}}
+    text = {"input": ["text"], "output": ["text"]}
+    payload = {"mistral": {"models": {}},
+               "openai": {"models": {"text-embedding-3-small": {"id": "text-embedding-3-small", "modalities": text}}}}
+    out = sync.specialists(payload, old)
+    assert out["groq"] == old["groq"] and out["groq"] is not old["groq"]
+    assert out["mistral"] == old["mistral"]
+    assert list(out["openai"]) == ["text-embedding-3-small"]
+    assert sync.specialists(payload)["groq"] == {}
