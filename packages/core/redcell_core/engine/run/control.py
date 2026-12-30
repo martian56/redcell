@@ -130,6 +130,38 @@ class ControlMixin:
             await self._event("orchestrator", "steer", "operator did not answer; proceeding conservatively")
             return None
 
+    STATUS_POLL_SEC = 2.0
+
+    def _signal_stop(self) -> None:
+        self._stop_requested = True
+        self._wake_event().set()
+        self._gate_event().set()
+        for task in list(self._cmd_tasks):
+            if not task.done():
+                task.cancel()
+
+    async def _saved_status(self) -> str | None:
+        async with session_scope() as s:
+            run = await runs_repo.get(s, self.run_id)
+        return run.status if run else None
+
+    async def _watch_status(self) -> None:
+        try:
+            while not self._stop_requested:
+                await asyncio.sleep(self.STATUS_POLL_SEC)
+                if self._stop_requested:
+                    return
+                try:
+                    status = await self._saved_status()
+                except Exception:
+                    get_logger("engine.control").warning("could not check saved status of run %s", self.run_id)
+                    continue
+                if status in (None, "stopped", "failed"):
+                    self._signal_stop()
+                    return
+        except asyncio.CancelledError:
+            raise
+
     async def _watch_control(self) -> None:
         try:
             async for raw in self.bus.subscribe(control_channel(self.run_id)):
@@ -140,14 +172,16 @@ class ControlMixin:
                 action = msg.get("action")
                 if action in ("stop", "interrupt", "wake"):
                     self._wake_event().set()
+                if action in ("resume", "stop"):
+                    self._gate_event().set()
                 if action == "vpn_reconnect" and hasattr(self, "_vpn_recover"):
                     task = asyncio.create_task(self._vpn_recover("operator asked to reconnect", manual=True))
                     self._listener_tasks.append(task)
                 if action == "vpn_disconnect" and hasattr(self, "_vpn_operator_disconnect"):
                     self._listener_tasks.append(asyncio.create_task(self._vpn_operator_disconnect()))
-                if action in ("stop", "interrupt"):
-                    if action == "stop":
-                        self._stop_requested = True
+                if action == "stop":
+                    self._signal_stop()
+                elif action == "interrupt":
                     for task in list(self._cmd_tasks):
                         if not task.done():
                             task.cancel()
@@ -162,18 +196,24 @@ class ControlMixin:
             event = self._wake = asyncio.Event()
         return event
 
+    def _gate_event(self) -> asyncio.Event:
+        event = getattr(self, "_gate_wake", None)
+        if event is None:
+            event = self._gate_wake = asyncio.Event()
+        return event
+
     async def _gate(self) -> None:
         while True:
-            async with session_scope() as s:
-                run = await runs_repo.get(s, self.run_id)
-                status = run.status if run else "stopped"
+            gate = self._gate_event()
+            gate.clear()
+            status = await self._saved_status() or "stopped"
             if status != "paused":
                 return
-            await asyncio.sleep(0.5)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(gate.wait(), timeout=0.5)
 
     async def _stopped(self) -> bool:
         if self._stop_requested or self._budget_exhausted or getattr(self, "_objective_met", False):
             return True
-        async with session_scope() as s:
-            run = await runs_repo.get(s, self.run_id)
-        return run is None or run.status in ("stopped", "failed")
+        status = await self._saved_status()
+        return status in (None, "stopped", "failed")

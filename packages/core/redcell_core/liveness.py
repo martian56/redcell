@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import weakref
 from collections.abc import AsyncIterator, Iterable
 from uuid import uuid4
 
@@ -18,15 +19,57 @@ BEAT_EVERY = 20
 BEAT_EXPIRES = 120
 SUSPECT_EXPIRES = 300
 CHECK_EVERY = 60
+LEASE_TTL = 60
+LEASE_RENEW = 20
+LEASE_MARGIN = 10
+REDIS_ANSWER = 5
+REDIS_RETRY = 2
 _CHECK_KEY = "run-lost-check"
 _RECOVERY_JOB = "resume-running:"
+_RENEW_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
+_RELEASE_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
 
 _r = redis.from_url(settings.redis_url)
+_default_r = _r
+_loop_clients: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, redis.Redis] = weakref.WeakKeyDictionary()
 _here: set[str] = set()
+_owned: dict[str, str] = {}
+
+
+def _client(r=None):
+    if r is not None:
+        return r
+    if _r is not _default_r:
+        return _r
+    loop = asyncio.get_running_loop()
+    client = _loop_clients.get(loop)
+    if client is None:
+        client = redis.from_url(settings.redis_url)
+        _loop_clients[loop] = client
+    return client
+
+
+class RunOwnershipLost(Exception):
+    """The worker lost its ownership lease for a run and stopped acting on it."""
+
+
+class RunLease:
+    def __init__(self, run_id: str, token: str) -> None:
+        self.run_id = run_id
+        self.token = token
+        self._lost = False
+
+    @property
+    def lost(self) -> bool:
+        return self._lost
 
 
 def _beat_key(run_id: str) -> str:
     return f"run-beat:{run_id}"
+
+
+def _owner_key(run_id: str) -> str:
+    return f"run-owner:{run_id}"
 
 
 def _suspect_key(run_id: str) -> str:
@@ -35,7 +78,7 @@ def _suspect_key(run_id: str) -> str:
 
 async def _beat(run_id: str) -> None:
     try:
-        await _r.set(_beat_key(run_id), "1", ex=BEAT_EXPIRES)
+        await _client().set(_beat_key(run_id), "1", ex=BEAT_EXPIRES)
     except Exception as exc:
         get_logger("liveness").warning("could not record that run %s is alive: %s", run_id, exc)
 
@@ -63,8 +106,106 @@ async def beating(run_id: str) -> AsyncIterator[None]:
                 await task
 
 
+async def acquire_owner(run_id: str, r=None) -> str | None:
+    client = _client(r)
+    token = uuid4().hex
+    taken = await client.set(_owner_key(run_id), token, nx=True, ex=LEASE_TTL)
+    return token if taken else None
+
+
+async def release_owner(run_id: str, token: str, r=None) -> None:
+    client = _client(r)
+    try:
+        async with asyncio.timeout(REDIS_ANSWER):
+            await client.eval(_RELEASE_OWNER, 1, _owner_key(run_id), token)
+    except Exception as exc:
+        get_logger("liveness").warning("could not release ownership of run %s: %s", run_id, exc)
+
+
+async def has_owner(run_id: str, r=None) -> bool:
+    if run_id in _owned:
+        return True
+    client = _client(r)
+    return bool(await client.exists(_owner_key(run_id)))
+
+
+@contextlib.asynccontextmanager
+async def owning(run_id: str, r=None) -> AsyncIterator[RunLease | None]:
+    """Hold the single-owner lease for a run with heartbeat renewal, releasing it on clean exit.
+    Yields None when another live worker already owns the run, and raises RunOwnershipLost if the
+    lease is taken over or cannot be renewed before expiry."""
+    client = _client(r)
+    token = await acquire_owner(run_id, client)
+    if token is None:
+        yield None
+        return
+    _owned[run_id] = token
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    lease_time = LEASE_TTL - LEASE_MARGIN
+    run_lease = RunLease(run_id, token)
+    lease = asyncio.timeout_at(clock() + lease_time + 1)
+
+    def on_expire() -> None:
+        run_lease._lost = True
+        lease.reschedule(clock())
+
+    timer = loop.call_at(clock() + lease_time, on_expire)
+
+    async def renew() -> None:
+        nonlocal timer
+        delay = LEASE_RENEW
+        while True:
+            await asyncio.sleep(delay)
+            asked = clock()
+            try:
+                async with asyncio.timeout(REDIS_ANSWER):
+                    kept = await client.eval(_RENEW_OWNER, 1, _owner_key(run_id), token, LEASE_TTL)
+            except Exception as exc:
+                get_logger("liveness").warning("could not renew ownership of run %s: %s", run_id, exc)
+                delay = REDIS_RETRY
+                continue
+            if lease.expired() or run_lease.lost:
+                return
+            if not kept:
+                timer.cancel()
+                run_lease._lost = True
+                lease.reschedule(clock())
+                return
+            next_deadline = asked + lease_time
+            timer.cancel()
+            timer = loop.call_at(next_deadline, on_expire)
+            lease.reschedule(next_deadline + 1)
+            delay = LEASE_RENEW
+
+    try:
+        async with lease:
+            task = asyncio.create_task(renew())
+            try:
+                yield run_lease
+            finally:
+                timer.cancel()
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    except TimeoutError as exc:
+        if lease.expired():
+            run_lease._lost = True
+            raise RunOwnershipLost(run_id) from exc
+        raise
+    finally:
+        timer.cancel()
+        if _owned.get(run_id) == token:
+            del _owned[run_id]
+        await release_owner(run_id, token, client)
+
+
 async def alive(r, run_id: str) -> bool:
-    return run_id in _here or bool(await r.exists(_beat_key(run_id)))
+    return (
+        run_id in _here
+        or run_id in _owned
+        or bool(await r.exists(_beat_key(run_id)))
+        or bool(await r.exists(_owner_key(run_id)))
+    )
 
 
 async def my_turn_to_check(r) -> bool:
@@ -90,6 +231,10 @@ async def _waiting_for_a_worker(r, job_ids: Iterable[str]) -> set[str]:
         if job is not None and job.function == "run_engagement" and job.args:
             waiting.add(job.args[0])
     return waiting
+
+
+async def waiting_for_worker(r) -> set[str]:
+    return await _waiting_for_a_worker(r, await _queued_jobs(r))
 
 
 async def lost(r, run_ids: Iterable[str]) -> list[str]:

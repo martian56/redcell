@@ -8,7 +8,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import attachments as attachment_files
-from redcell_core import queue, steer
+from redcell_core import liveness, queue, steer
 from redcell_core.bus import (
     browser_channel,
     bus,
@@ -470,12 +470,14 @@ async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
         raise HTTPException(409, "A planning chat cannot be resumed as a run.")
     if run.status in _RESUMABLE_STATUSES:
         await _ensure_no_other_live_run(s, run.session_id, allowed=rid)
+    was_paused = run.status == "paused"
     await _change_run_status(s, run, "running", _RESUMABLE_STATUSES,
                              "Only a paused, stopped or failed run can be resumed.")
     schema = Run.model_validate(run)
     try:
         await bus.publish_json(control_channel(rid), {"action": "resume"})
-        await queue.enqueue("run_engagement", rid)
+        if not (was_paused and await liveness.has_owner(rid)):
+            await queue.enqueue("run_engagement", rid)
     except Exception as exc:
         get_logger("api.runs").exception("could not resume run %s", rid)
         raise HTTPException(503, _RESUME_LOST) from exc

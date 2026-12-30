@@ -1,0 +1,550 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+from app.routers import resources
+from redcell_core import liveness
+from redcell_core.config import settings
+from redcell_core.engine.execution import ExecResult
+from redcell_core.engine.run import control as control_mod
+from redcell_core.engine.runner import LiveRunner
+from redcell_core.repositories import runs as runs_repo
+from worker import tasks
+
+
+class _FakeRedis:
+    def __init__(self) -> None:
+        self.keys: dict[str, str] = {}
+        self.queue: dict[str, SimpleNamespace] = {}
+        self.enqueued: list[tuple[str, tuple, dict]] = []
+        self.down = False
+
+    def _check(self) -> None:
+        if self.down:
+            raise ConnectionError("redis is down")
+
+    async def exists(self, key: str) -> int:
+        self._check()
+        return int(key in self.keys)
+
+    async def get(self, key: str) -> str | None:
+        self._check()
+        return self.keys.get(key)
+
+    async def set(self, key: str, value: str, nx: bool = False, ex: int | None = None):
+        self._check()
+        if nx and key in self.keys:
+            return None
+        self.keys[key] = value
+        return True
+
+    async def delete(self, *keys: str) -> None:
+        self._check()
+        for key in keys:
+            self.keys.pop(key, None)
+
+    async def zrange(self, name: str, start: int, end: int) -> list[bytes]:
+        self._check()
+        return [job_id.encode() for job_id in self.queue]
+
+    async def enqueue_job(self, function: str, *args, _job_id: str | None = None, **kwargs):
+        self._check()
+        job_id = _job_id or f"job-{len(self.enqueued)}"
+        self.enqueued.append((function, args, kwargs))
+        self.queue[job_id] = SimpleNamespace(function=function, args=args)
+        return job_id
+
+    async def eval(self, script: str, numkeys: int, *args) -> int:
+        self._check()
+        key, token = args[0], args[numkeys]
+        holder = self.keys.get(key)
+        if script == liveness._RENEW_OWNER:
+            return int(holder == token)
+        if script == liveness._RELEASE_OWNER:
+            if holder != token:
+                return 0
+            del self.keys[key]
+            return 1
+        raise AssertionError(f"unexpected lua script: {script}")
+
+
+class _SleepBackend:
+    def __init__(self) -> None:
+        self.cancelled = False
+        self.closed = False
+
+    async def run(self, command: str, on_output=None) -> ExecResult:
+        try:
+            await asyncio.sleep(30)
+            return ExecResult(exit_code=0, output="done")
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+@pytest.fixture
+def fake_redis(monkeypatch):
+    client = _FakeRedis()
+
+    class _FakeJob:
+        def __init__(self, job_id: str, r) -> None:
+            self.job_id = job_id
+
+        async def info(self):
+            return client.queue.get(self.job_id)
+
+    monkeypatch.setattr(liveness, "_r", client)
+    monkeypatch.setattr(liveness, "Job", _FakeJob)
+    monkeypatch.setattr(liveness, "_here", set())
+    if hasattr(liveness, "_owned"):
+        monkeypatch.setattr(liveness, "_owned", {})
+    monkeypatch.setattr(liveness, "LEASE_TTL", 0.3, raising=False)
+    monkeypatch.setattr(liveness, "LEASE_RENEW", 0.02, raising=False)
+    monkeypatch.setattr(liveness, "LEASE_MARGIN", 0.1, raising=False)
+    monkeypatch.setattr(liveness, "REDIS_RETRY", 0.01, raising=False)
+    monkeypatch.setattr(liveness, "REDIS_ANSWER", 0.5, raising=False)
+    return client
+
+
+async def test_only_one_owner_can_hold_a_run_lease(fake_redis):
+    async with liveness.owning("run-1", fake_redis) as first:
+        assert first is not None
+        assert await liveness.has_owner("run-1", fake_redis)
+        async with liveness.owning("run-1", fake_redis) as second:
+            assert second is None
+    assert not await liveness.has_owner("run-1", fake_redis)
+    assert "run-owner:run-1" not in fake_redis.keys
+    async with liveness.owning("run-1", fake_redis) as third:
+        assert third is not None
+
+
+async def test_clean_cancellation_releases_ownership_immediately(fake_redis):
+    entered = asyncio.Event()
+
+    async def worker():
+        async with liveness.owning("run-cancel", fake_redis) as lease:
+            assert lease is not None
+            entered.set()
+            await asyncio.sleep(30)
+
+    task = asyncio.create_task(worker())
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    assert "run-owner:run-cancel" in fake_redis.keys
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert "run-owner:run-cancel" not in fake_redis.keys
+    assert not await liveness.has_owner("run-cancel", fake_redis)
+
+
+async def test_renewals_keep_ownership_alive_past_lease_ttl(fake_redis):
+    async with liveness.owning("run-renew", fake_redis) as lease:
+        assert lease is not None
+        await asyncio.sleep(0.45)
+        assert not lease.lost
+    assert "run-owner:run-renew" not in fake_redis.keys
+
+
+async def test_owner_stops_when_another_worker_takes_the_lease(fake_redis):
+    finished = []
+    seen_lost = []
+
+    with pytest.raises(liveness.RunOwnershipLost):
+        async with liveness.owning("run-stolen", fake_redis) as lease:
+            assert lease is not None
+            fake_redis.keys["run-owner:run-stolen"] = "other-worker"
+            try:
+                await asyncio.sleep(2)
+                finished.append(True)
+            except asyncio.CancelledError:
+                seen_lost.append(lease.lost)
+                raise
+
+    assert finished == []
+    assert seen_lost == [True]
+    assert fake_redis.keys["run-owner:run-stolen"] == "other-worker"
+
+
+async def test_owner_stops_before_lease_expires_when_redis_is_unreachable(fake_redis):
+    seen_lost = []
+
+    with pytest.raises(liveness.RunOwnershipLost):
+        async with liveness.owning("run-down", fake_redis) as lease:
+            assert lease is not None
+            fake_redis.down = True
+            try:
+                await asyncio.sleep(2)
+            except asyncio.CancelledError:
+                seen_lost.append(lease.lost)
+                raise
+
+    assert seen_lost == [True]
+
+
+async def test_takeover_succeeds_after_crashed_owner_lease_expires(fake_redis):
+    fake_redis.keys["run-owner:run-crash"] = "dead-worker"
+    async with liveness.owning("run-crash", fake_redis) as blocked:
+        assert blocked is None
+    del fake_redis.keys["run-owner:run-crash"]
+    async with liveness.owning("run-crash", fake_redis) as replacement:
+        assert replacement is not None
+        assert fake_redis.keys["run-owner:run-crash"] == replacement.token
+
+
+async def test_duplicate_run_engagement_job_skips_when_live_owner_exists(fake_redis, monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    claims = []
+    compacts = []
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_claim(s, run_id):
+        claims.append(run_id)
+        return True
+
+    async def fake_run_one(self, run_id):
+        entered.set()
+        await release.wait()
+
+    async def fake_compact(ctx, run_id):
+        compacts.append(run_id)
+
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    monkeypatch.setattr(tasks, "session_scope", fake_scope)
+    monkeypatch.setattr(tasks.runs_repo, "claim", fake_claim)
+    monkeypatch.setattr(tasks.Simulator, "run_one", fake_run_one)
+    monkeypatch.setattr(tasks, "compact_run", fake_compact)
+
+    first = asyncio.create_task(tasks.run_engagement({"redis": fake_redis}, "run-dup"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        await asyncio.wait_for(tasks.run_engagement({"redis": fake_redis}, "run-dup"), timeout=0.5)
+        assert claims == ["run-dup"]
+        assert compacts == []
+
+        release.set()
+        await asyncio.wait_for(first, timeout=2)
+    finally:
+        release.set()
+        if not first.done():
+            first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+    assert claims == ["run-dup"]
+    assert compacts == ["run-dup"]
+
+
+async def test_resume_running_skips_run_already_queued_after_clean_shutdown(fake_redis, monkeypatch):
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_list_by_status(s, status):
+        return [
+            SimpleNamespace(id="run-kept", kind="engagement"),
+            SimpleNamespace(id="run-plan", kind=runs_repo.PLANNING),
+        ]
+
+    fake_redis.queue["kept-job"] = SimpleNamespace(function="run_engagement", args=("run-kept",))
+    monkeypatch.setattr(tasks, "session_scope", fake_scope)
+    monkeypatch.setattr(tasks.runs_repo, "list_by_status", fake_list_by_status)
+
+    await tasks.resume_running({"redis": fake_redis})
+
+    assert fake_redis.enqueued == []
+
+
+async def test_resume_running_defers_owned_run_and_enqueues_unowned_immediately(fake_redis, monkeypatch):
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_list_by_status(s, status):
+        return [
+            SimpleNamespace(id="run-owned", kind="engagement"),
+            SimpleNamespace(id="run-unowned", kind="engagement"),
+        ]
+
+    fake_redis.keys["run-owner:run-owned"] = "worker-a"
+    monkeypatch.setattr(tasks, "session_scope", fake_scope)
+    monkeypatch.setattr(tasks.runs_repo, "list_by_status", fake_list_by_status)
+
+    await tasks.resume_running({"redis": fake_redis})
+
+    assert fake_redis.enqueued == [
+        ("run_engagement", ("run-owned",), {"_defer_by": liveness.LEASE_TTL}),
+        ("run_engagement", ("run-unowned",), {}),
+    ]
+
+
+async def test_lost_ownership_skips_compaction_and_preserves_shared_backend(fake_redis, monkeypatch):
+    compacts = []
+    closed_agents = []
+    backend = _SleepBackend()
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_claim(s, run_id):
+        return True
+
+    async def fake_compact(ctx, run_id):
+        compacts.append(run_id)
+
+    async def fake_load(self):
+        self.session_id = "ses-1"
+        self.backend = backend
+
+    async def fake_noop(self, *args, **kwargs):
+        return False
+
+    async def fake_orchestrate(self):
+        fake_redis.keys["run-owner:run-lost"] = "new-worker"
+        await asyncio.sleep(2)
+
+    async def fake_close_agents(self, status):
+        closed_agents.append(status)
+
+    async def fake_forget(self):
+        return None
+
+    async def fake_watch_control(self):
+        await asyncio.sleep(30)
+
+    async def fake_watch_status(self):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(settings, "run_mode", "live")
+    monkeypatch.setattr(tasks, "session_scope", fake_scope)
+    monkeypatch.setattr(tasks.runs_repo, "claim", fake_claim)
+    monkeypatch.setattr(tasks, "compact_run", fake_compact)
+    monkeypatch.setattr(LiveRunner, "_load", fake_load)
+    monkeypatch.setattr(LiveRunner, "_announce_engagement", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_seed_targets", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_adopt_kept_vpn", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_decide_objective", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_connect_vpn", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_stage_artifacts", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_seed_hosts", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_orchestrate", fake_orchestrate)
+    monkeypatch.setattr(LiveRunner, "_close_agents", fake_close_agents)
+    monkeypatch.setattr(LiveRunner, "_forget_if_deleted", fake_forget)
+    monkeypatch.setattr(LiveRunner, "_watch_control", fake_watch_control)
+    monkeypatch.setattr(LiveRunner, "_watch_status", fake_watch_status, raising=False)
+    backend.start = AsyncMock()
+
+    await tasks.run_engagement({"redis": fake_redis}, "run-lost")
+
+    assert compacts == []
+    assert closed_agents == []
+    assert backend.closed is False
+    assert fake_redis.keys["run-owner:run-lost"] == "new-worker"
+
+
+class _FakeDb:
+    def __init__(self) -> None:
+        self.committed = False
+
+    async def refresh(self, row, with_for_update: bool = False) -> None:
+        return None
+
+    async def commit(self) -> None:
+        self.committed = True
+
+
+@pytest.mark.parametrize(
+    ("status", "owned", "should_enqueue"),
+    [
+        ("paused", True, False),
+        ("paused", False, True),
+        ("stopped", True, True),
+        ("stopped", False, True),
+    ],
+)
+async def test_resume_api_skips_enqueue_only_when_paused_run_has_live_owner(
+    fake_redis, monkeypatch, status, owned, should_enqueue
+):
+    run = SimpleNamespace(
+        id="run-api-1",
+        session_id="ses-1",
+        status=status,
+        kind="engagement",
+        tokens=10,
+        budget_tokens=100,
+    )
+    queued = []
+    published = []
+
+    async def fake_get_run(s, rid):
+        return run
+
+    async def fake_lock_session(s, sid):
+        return None
+
+    async def fake_no_other(s, sid, allowed=None):
+        return None
+
+    async def fake_change(s, row, new_status, allowed, rule):
+        row.status = new_status
+
+    async def fake_publish(channel, payload):
+        published.append((channel, payload))
+
+    async def fake_enqueue(func, *args):
+        queued.append((func, *args))
+
+    if owned:
+        fake_redis.keys["run-owner:run-api-1"] = "live-worker"
+
+    monkeypatch.setattr(resources, "_get_run", fake_get_run)
+    monkeypatch.setattr(resources, "_lock_session", fake_lock_session)
+    monkeypatch.setattr(resources, "_ensure_no_other_live_run", fake_no_other)
+    monkeypatch.setattr(resources, "_change_run_status", fake_change)
+    monkeypatch.setattr(resources.Run, "model_validate", classmethod(lambda cls, obj: obj))
+    monkeypatch.setattr(resources.bus, "publish_json", fake_publish)
+    monkeypatch.setattr(resources.queue, "enqueue", fake_enqueue)
+
+    db = _FakeDb()
+    out = await resources.resume_run("run-api-1", db)
+
+    assert out.status == "running"
+    assert db.committed is True
+    assert published == [("control:run-api-1", {"action": "resume"})]
+    assert queued == ([("run_engagement", "run-api-1")] if should_enqueue else [])
+
+
+async def test_saved_stop_cancels_running_command_without_control_message(monkeypatch):
+    status = ["running"]
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_get(s, run_id):
+        return SimpleNamespace(status=status[0])
+
+    monkeypatch.setattr(control_mod, "session_scope", fake_scope)
+    monkeypatch.setattr(control_mod.runs_repo, "get", fake_get)
+
+    runner = LiveRunner(bus=None, run_id="run-stop-poll")
+    runner.STATUS_POLL_SEC = 0.02
+    runner.backend = _SleepBackend()
+
+    watcher = asyncio.create_task(runner._watch_status())
+    call = asyncio.create_task(runner._exec("sleep 30"))
+    try:
+        for _ in range(50):
+            if runner._cmd_tasks:
+                break
+            await asyncio.sleep(0.01)
+        assert runner._cmd_tasks
+        status[0] = "stopped"
+        res = await asyncio.wait_for(call, timeout=2)
+        assert res.exit_code == 130
+        assert "interrupted" in res.output
+        assert runner.backend.cancelled is True
+        assert runner._stop_requested is True
+        assert runner._wake_event().is_set()
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def test_saved_failed_status_cancels_command_after_transient_db_error(monkeypatch):
+    calls = [0]
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_get(s, run_id):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise RuntimeError("transient db error")
+        return SimpleNamespace(status="failed")
+
+    monkeypatch.setattr(control_mod, "session_scope", fake_scope)
+    monkeypatch.setattr(control_mod.runs_repo, "get", fake_get)
+
+    runner = LiveRunner(bus=None, run_id="run-fail-poll")
+    runner.STATUS_POLL_SEC = 0.02
+    runner.backend = _SleepBackend()
+
+    watcher = asyncio.create_task(runner._watch_status())
+    call = asyncio.create_task(runner._exec("sleep 30"))
+    try:
+        for _ in range(50):
+            if runner._cmd_tasks:
+                break
+            await asyncio.sleep(0.01)
+        res = await asyncio.wait_for(call, timeout=2)
+        assert res.exit_code == 130
+        assert runner.backend.cancelled is True
+        assert runner._stop_requested is True
+        assert calls[0] >= 2
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def test_timeout_inside_owned_run_is_not_mistaken_for_lost_ownership(fake_redis):
+    with pytest.raises(TimeoutError):
+        async with liveness.owning("run-inner-timeout", fake_redis) as lease:
+            assert lease is not None
+            raise TimeoutError
+    assert "run-owner:run-inner-timeout" not in fake_redis.keys
+
+
+async def test_resume_control_message_wakes_paused_gate(monkeypatch):
+    status = ["paused"]
+    published = asyncio.Queue()
+
+    class _FakeBus:
+        async def subscribe(self, channel):
+            while True:
+                yield await published.get()
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_get(s, run_id):
+        return SimpleNamespace(status=status[0])
+
+    monkeypatch.setattr(control_mod, "session_scope", fake_scope)
+    monkeypatch.setattr(control_mod.runs_repo, "get", fake_get)
+
+    runner = LiveRunner(bus=_FakeBus(), run_id="run-gate")
+    watcher = asyncio.create_task(runner._watch_control())
+    gate = asyncio.create_task(runner._gate())
+    try:
+        await asyncio.sleep(0.05)
+        assert not gate.done()
+        status[0] = "running"
+        await published.put('{"action": "resume"}')
+        await asyncio.wait_for(gate, timeout=0.3)
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+def test_default_liveness_client_is_isolated_per_event_loop():
+    async def grab():
+        first = liveness._client()
+        second = liveness._client()
+        assert first is second
+        return first
+
+    loop_a = asyncio.run(grab())
+    loop_b = asyncio.run(grab())
+    assert loop_a is not loop_b

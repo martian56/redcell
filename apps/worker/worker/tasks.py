@@ -43,16 +43,25 @@ class RetestResult:
 
 
 async def run_engagement(ctx, run_id: str) -> None:
-    async with liveness.beating(run_id):
-        async with session_scope() as s:
-            if not await runs_repo.claim(s, run_id):
-                _log.info("run %s is not waiting to start, skipping its job", run_id)
+    redis_client = ctx.get("redis") if isinstance(ctx, dict) else None
+    try:
+        async with liveness.owning(run_id, redis_client) as lease:
+            if lease is None:
+                _log.info("run %s already has a live owner, skipping duplicate job", run_id)
                 return
-        if settings.run_mode == "live":
-            from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
-            await LiveRunner(bus, run_id).run()
-        else:
-            await Simulator(bus).run_one(run_id)
+            async with liveness.beating(run_id):
+                async with session_scope() as s:
+                    if not await runs_repo.claim(s, run_id):
+                        _log.info("run %s is not waiting to start, skipping its job", run_id)
+                        return
+                if settings.run_mode == "live":
+                    from redcell_core.engine.runner import LiveRunner
+                    await LiveRunner(bus, run_id, lease=lease).run()
+                else:
+                    await Simulator(bus).run_one(run_id)
+    except liveness.RunOwnershipLost:
+        _log.warning("lost ownership of run %s, stopping its job", run_id)
+        return
     await compact_run(ctx, run_id)
 
 
@@ -74,9 +83,18 @@ async def plan_turn(ctx, run_id: str, again: bool = False) -> None:
 
 async def resume_running(ctx) -> None:
     async with session_scope() as s:
-        running = await runs_repo.list_by_status(s, "running")
+        running = [r for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
+    if not running:
+        return
+    redis_client = ctx["redis"]
+    waiting = await liveness.waiting_for_worker(redis_client)
     for r in running:
-        await ctx["redis"].enqueue_job("run_engagement", r.id)
+        if r.id in waiting:
+            continue
+        if await liveness.has_owner(r.id, redis_client):
+            await redis_client.enqueue_job("run_engagement", r.id, _defer_by=liveness.LEASE_TTL)
+            continue
+        await redis_client.enqueue_job("run_engagement", r.id)
 
 
 async def fail_lost_runs(ctx) -> None:
