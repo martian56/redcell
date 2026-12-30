@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 from cryptography.fernet import InvalidToken
 from sqlalchemy.exc import SQLAlchemyError
 
-from .. import steer
+from .. import liveness, steer
 from ..bus import Bus, shell_channel
 from ..capabilities import host_capabilities
 from ..db import session_scope
@@ -165,9 +165,10 @@ class LiveRunner(
     FactsMixin,
     CompactionMixin,
 ):
-    def __init__(self, bus: Bus, run_id: str) -> None:
+    def __init__(self, bus: Bus, run_id: str, *, lease: liveness.RunLease | None = None) -> None:
         self.bus = bus
         self.run_id = run_id
+        self._lease = lease
         self.llm: LlmClient | None = None
         self.backend = None
         self.orch_id = ""
@@ -251,16 +252,20 @@ class LiveRunner(
     def _over_budget(self, total_tokens: int) -> bool:
         return runs_repo.over_budget(total_tokens, self.budget_tokens)
 
+    def _lost_ownership(self) -> bool:
+        return self._lease is not None and self._lease.lost
+
     async def run(self) -> None:
         outcome: str | None = "failed"
         try:
             outcome = await self._run()
         except asyncio.CancelledError:
-            outcome = await self._cancelled_agent_status()
+            outcome = None if self._lost_ownership() else await self._cancelled_agent_status()
             raise
         finally:
-            await self._close_agents(outcome)
-            await self._forget_if_deleted()
+            if not self._lost_ownership():
+                await self._close_agents(outcome)
+                await self._forget_if_deleted()
         if self._learn_due:
             await self._learn_from_run()
 
@@ -317,6 +322,7 @@ class LiveRunner(
                                   "for a dry run.")
                 raise RuntimeError(f"execution backend unavailable: {exc}") from exc
             self._listener_tasks.append(asyncio.create_task(self._watch_control()))
+            self._listener_tasks.append(asyncio.create_task(self._watch_status()))
             if not adopted:
                 await self._connect_vpn()
             if self._assessment_meta:
@@ -384,29 +390,37 @@ class LiveRunner(
                 t.cancel()
             for t in list(self._executor_tasks):
                 t.cancel()
-            handed_over = False
+            for t in list(self._cmd_tasks):
+                t.cancel()
             try:
-                handed_over = await self._hand_over_vpn()
-            except Exception:
-                get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
-            if not handed_over:
-                try:
-                    await self._disconnect_vpn()
-                except Exception:
-                    pass
-            if self._pivot is not None:
-                try:
-                    await self._pivot.close()
-                except Exception:
-                    pass
-            if self._browser is not None:
-                try:
-                    await self._browser.stop()
-                except Exception:
-                    pass
-            kept = self.session_id in get_vpn_keeper().kept_session_ids()
-            if self.backend is not None and not handed_over and not kept:
-                await self.backend.close()
+                handed_over = False
+                if not self._lost_ownership():
+                    try:
+                        handed_over = await self._hand_over_vpn()
+                    except Exception:
+                        get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
+                if not self._lost_ownership() and not handed_over:
+                    try:
+                        await self._disconnect_vpn()
+                    except Exception:
+                        pass
+                if not self._lost_ownership() and self._pivot is not None:
+                    try:
+                        await self._pivot.close()
+                    except Exception:
+                        pass
+                if not self._lost_ownership() and self._browser is not None:
+                    try:
+                        await self._browser.stop()
+                    except Exception:
+                        pass
+                if not self._lost_ownership():
+                    kept = self.session_id in get_vpn_keeper().kept_session_ids()
+                    if self.backend is not None and not handed_over and not kept:
+                        await self.backend.close()
+            finally:
+                if self._lost_ownership():
+                    await self._drop_own_bridges()
         return outcome
 
     def _llm_secrets(self) -> list[str]:
@@ -1058,13 +1072,17 @@ class LiveRunner(
         refused = await guard() if guard is not None else None
         if refused:
             return ExecResult(exit_code=1, output=f"[REDCELL] {refused}")
+        if self._lost_ownership():
+            raise asyncio.CancelledError
         task = asyncio.create_task(self.backend.run(command, on_output=on_output))
         self._cmd_tasks.add(task)
         try:
             return await task
         except asyncio.CancelledError:
-            if task.cancelled():
+            if task.cancelled() and not self._lost_ownership():
                 return ExecResult(exit_code=130, output=self._INTERRUPT_MARK)
+            if not task.done():
+                task.cancel()
             raise
         finally:
             self._cmd_tasks.discard(task)

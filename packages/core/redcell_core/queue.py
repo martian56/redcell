@@ -15,9 +15,14 @@ def redis_settings() -> RedisSettings:
     return parsed
 
 
-async def enqueue(func: str, *args, job_id: str | None = None) -> None:
+async def enqueue(
+    func: str,
+    *args,
+    job_id: str | None = None,
+    defer_by: int | float | None = None,
+) -> None:
     pool = await create_pool(redis_settings())
     try:
-        await pool.enqueue_job(func, *args, _job_id=job_id)
+        await pool.enqueue_job(func, *args, _job_id=job_id, _defer_by=defer_by)
     finally:
         await pool.aclose()
