@@ -18,7 +18,8 @@ def _deploy(tmp_path: Path, free_gb: int, has_kali: bool, driver_status: str = "
     stubs = {
         "docker": f'case "$1 $2" in "image inspect") exit {0 if has_kali else 1} ;; '
                   f'"info --format") case "$3" in *DriverStatus*) echo "{driver_status}" ;; *) echo / ;; esac ;; esac',
-        "df": f'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "disk 1 1 {free_gb * 1048576} 1% /"',
+        "df": f'printf "%s\\n" "$*" >> "{tmp_path / "df_args"}"; '
+              f'echo "Filesystem 1024-blocks Used Available Capacity Mounted"; echo "disk 1 1 {free_gb * 1048576} 1% /"',
     }
     for name, body in stubs.items():
         stub = bin_dir / name
@@ -50,3 +51,4 @@ def test_deploy_checks_the_containerd_disk_when_docker_keeps_images_there(tmp_pa
     out = _deploy(tmp_path, 12, False, driver_status="[[driver-type io.containerd.snapshotter.v1]]",
                   deploy_script=lambda text: text.replace("/var/lib/containerd", str(store)))
     assert f"the disk that holds Docker's images ({store})" in out
+    assert (tmp_path / "df_args").read_text().splitlines() == [f"-Pk {store}"]
