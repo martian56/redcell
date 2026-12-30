@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from redcell_core import seed  # noqa: E402
 from redcell_core.db import engine, session_scope  # noqa: E402
 from redcell_core.repositories import runs as runs_repo  # noqa: E402
+from redcell_core.repositories import session_servers as session_servers_repo  # noqa: E402
 from starlette.websockets import WebSocketDisconnect
 
 
@@ -26,6 +27,11 @@ from app.main import app  # noqa: E402
 async def _set_running(rid):
     async with session_scope() as s:
         await runs_repo.set_status(s, rid, "running")
+
+
+async def _drop_server_row(sid, server_id, role):
+    async with session_scope() as s:
+        await session_servers_repo.detach(s, sid, server_id, role)
 
 
 async def _pending_count():
@@ -124,13 +130,43 @@ def test_api_smoke():
         att2 = c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": srv_id, "role": "pivot"})
         check("server-attach-pivot", any(x["role"] == "pivot" for x in att2.json()))
         check("server-bad-role", c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": srv_id, "role": "bogus"}).status_code == 422)
+        other = c.delete(f"/api/v1/sessions/{sid}/servers/srv-other", params={"role": "execution"})
+        check("server-detach-other", other.status_code == 200 and {"serverId": srv_id, "role": "execution"} in other.json())
+        check("session-server-kept", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] == srv_id)
         det = c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "execution"})
         check("server-detach", det.status_code == 200 and all(x["role"] != "execution" for x in det.json()))
         check("session-server-unmirror", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] is None)
+        c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": srv_id, "role": "execution"})
+        c.portal.call(_drop_server_row, sid, srv_id, "execution")
+        check("session-server-without-row", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] == srv_id)
+        gone = c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "execution"})
+        check("server-detach-missing-row", gone.status_code == 200)
+        check("session-server-cleared", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] is None)
+        check("server-delete-in-use", c.delete(f"/api/v1/servers/{srv_id}").status_code == 409)
+        c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "pivot"})
         check("server-delete", c.delete(f"/api/v1/servers/{srv_id}").status_code == 204)
         r = c.post("/api/v1/proxies", json={"label": "p1", "url": "http://p:8080", "kind": "http", "auth": "open"})
         check("proxy-create", r.status_code == 200)
         check("proxy-delete", c.delete(f"/api/v1/proxies/{r.json()['id']}").status_code == 204)
+
+        fresh = {"name": "Smoke", "client": "QA", "scope": ["*.t"], "targets": ["https://t"]}
+        count = len(c.get("/api/v1/sessions").json())
+        bad_server = c.post("/api/v1/sessions", json={**fresh, "serverId": "srv-missing"})
+        check("session-unknown-server", bad_server.status_code == 422 and "srv-missing" in bad_server.json()["detail"])
+        bad_host = c.post("/api/v1/sessions", json={**fresh, "servers": [{"serverId": "srv-gone", "role": "pivot"}]})
+        check("session-unknown-host", bad_host.status_code == 422 and "srv-gone" in bad_host.json()["detail"])
+        empty_host = c.post("/api/v1/sessions", json={**fresh, "servers": [{"serverId": "", "role": "pivot"}]})
+        check("session-empty-host", empty_host.status_code == 422)
+        bad_proxy = c.post("/api/v1/sessions", json={**fresh, "proxyId": "px-missing"})
+        check("session-unknown-proxy", bad_proxy.status_code == 422 and "px-missing" in bad_proxy.json()["detail"])
+        check("session-unknown-nothing-saved", len(c.get("/api/v1/sessions").json()) == count)
+        plain = c.post("/api/v1/sessions", json={**fresh, "serverId": "", "proxyId": ""})
+        check("session-without-server-or-proxy", plain.status_code == 200 and plain.json()["servers"] == [])
+        check("session-without-server-delete", c.delete(f"/api/v1/sessions/{plain.json()['id']}").status_code == 204)
+        attached = c.get(f"/api/v1/sessions/{sid}/servers").json()
+        bad_attach = c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": "srv-missing", "role": "execution"})
+        check("attach-unknown-server", bad_attach.status_code == 422 and "srv-missing" in bad_attach.json()["detail"])
+        check("attach-unknown-nothing-saved", c.get(f"/api/v1/sessions/{sid}/servers").json() == attached)
 
         # files: proxied upload -> streamed download -> delete
         r = c.post(f"/api/v1/sessions/{sid}/files", files={"file": ("t.txt", b"hello", "text/plain")})
