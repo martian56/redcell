@@ -138,6 +138,16 @@ def test_a_left_out_posture_keeps_the_standard_text_before_the_retest_note(booke
     assert out["posture"].count("Security posture is not clear because") == 1
 
 
+@pytest.mark.parametrize("kind", ["general", "code", "mobile", "osint"])
+def test_the_standard_overview_only_claims_exploitation_for_network_sessions(kind):
+    session = _session()
+    network = nar_mod._fallback(session, [], reason=nar_mod.BAD_OUTPUT)
+    session.kind = kind
+    other = nar_mod._fallback(session, [], reason=nar_mod.BAD_OUTPUT)
+    assert "exploitable conditions" in network["overview"]
+    assert other["overview"].strip() and "exploitable conditions" not in other["overview"]
+
+
 def test_sections_the_model_wrote_are_kept(booked):
     written = {"overview": "Own overview.", "methodology": "Own methodology.", "posture": "Own posture."}
     out = _write(_FakeLlm([json.dumps({"executive_summary": "S.", **written})]))

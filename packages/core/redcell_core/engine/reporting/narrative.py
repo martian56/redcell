@@ -242,6 +242,19 @@ def _finding_brief(f) -> dict:
     return brief
 
 
+_FALLBACK_OVERVIEW = {
+    "network": "The team enumerated the in-scope targets, mapped the attack surface, and validated "
+               "exploitable conditions. Findings below are recorded with evidence and remediation guidance.",
+    "general": "The team examined the in-scope targets and recorded the issues it found. Findings below are "
+               "recorded with evidence and remediation guidance.",
+    "code": "The team reviewed the in-scope source code for security weaknesses. Findings below are recorded "
+            "with evidence and remediation guidance.",
+    "mobile": "The team reviewed the in-scope mobile application for security weaknesses. Findings below are "
+              "recorded with evidence and remediation guidance.",
+    "osint": "The team collected public information about the in-scope subject and recorded the exposure it "
+             "found. Findings below are recorded with evidence and remediation guidance.",
+}
+
 _FALLBACK_METHOD = {
     "network": "Testing followed a standard methodology covering reconnaissance, surface mapping, "
                "exploitation, and post-exploitation, aligned with PTES and the OWASP Web Security "
@@ -323,9 +336,7 @@ def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
         posture_text = f"{posture_text} {humanize(_posture_conflict_note(conflicts))}"
     return {
         "executive_summary": humanize(executive_summary),
-        "overview": humanize(
-            "The team enumerated the in-scope targets, mapped the attack surface, and validated "
-            "exploitable conditions. Findings below are recorded with evidence and remediation guidance."),
+        "overview": humanize(_FALLBACK_OVERVIEW.get(session.kind or "network", _FALLBACK_OVERVIEW["network"])),
         "methodology": humanize(_FALLBACK_METHOD.get(session.kind or "network", _FALLBACK_METHOD["network"])),
         "posture": posture_text,
         "recommendations": recommendations,
