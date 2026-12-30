@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useUI } from '@/store/ui';
-import { useRunEvents } from '@/features/hooks';
+import { useRunEventLog } from '@/features/hooks';
 import { hhmmss } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { LoadError } from '@/components/ui/LoadError';
 import { eventText, isFeedEvent } from '@/lib/plan';
 import { Empty } from '@/components/ui/primitives';
 import { Reconnecting } from '@/components/ui/Reconnecting';
@@ -77,7 +78,8 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
 
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
-  const events = useRunEvents(runId, 80).filter(isFeedEvent);
+  const log = useRunEventLog(runId, 80);
+  const events = log.events.filter(isFeedEvent);
 
   if (!runId) return <Empty>No active run.</Empty>;
 
@@ -85,7 +87,8 @@ export function LiveFeedPanel() {
     <div className="flex h-full flex-col">
       <Reconnecting link={`events:${runId}`} />
       <div className="@container min-h-0 flex-1 overflow-auto">
-        {events.length === 0 ? <Empty>Waiting for activity…</Empty> : null}
+        {events.length === 0 && log.failed ? <LoadError what="the activity" onRetry={log.retry} /> : null}
+        {events.length === 0 && !log.failed ? <Empty>Waiting for activity…</Empty> : null}
         {events.map((e, i) => (
           <FeedRow key={e.id} e={e} sameSource={events[i - 1]?.source === e.source} />
         ))}

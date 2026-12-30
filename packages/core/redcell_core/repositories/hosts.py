@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import Host
@@ -19,9 +19,9 @@ async def list_for_session(s: AsyncSession, sid: str, *, q: str | None = None,
     return list((await s.scalars(stmt)).all())
 
 
-async def exists(s: AsyncSession, session_id: str, host: str) -> bool:
-    q = select(Host.id).where(Host.session_id == session_id, Host.host == host).limit(1)
-    return (await s.scalar(q)) is not None
+async def lock_session(s: AsyncSession, session_id: str) -> None:
+    """Hold off other recordings of hosts in this session until the transaction ends."""
+    await s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"hosts:{session_id}"))))
 
 
 async def known_ips(s: AsyncSession, session_id: str, ips: list[str]) -> set[str]:

@@ -4,6 +4,7 @@ is false (tests)."""
 
 from __future__ import annotations
 
+import math
 import time
 from collections import defaultdict, deque
 
@@ -28,7 +29,12 @@ def rate_limit(name: str, max_calls: int, window_seconds: float):
         while hits and now - hits[0] > window_seconds:
             hits.popleft()
         if len(hits) >= max_calls:
-            raise HTTPException(status_code=429, detail="too many requests, slow down")
+            wait = max(1, math.ceil(window_seconds - (now - hits[0])))
+            raise HTTPException(
+                status_code=429,
+                detail="too many requests, slow down",
+                headers={"Retry-After": str(wait)},
+            )
         hits.append(now)
 
     return dependency

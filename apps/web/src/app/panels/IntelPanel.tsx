@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useUI } from '@/store/ui';
 import { useIntel } from '@/features/hooks';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import type { IntelEntity } from '@redcell/api-client';
 
 const TYPE_TONE: Record<string, string> = {
@@ -22,7 +23,8 @@ function tone(type: string): string {
 
 export function IntelPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useIntel(sessionId);
+  const query = useIntel(sessionId);
+  const { data, isLoading } = query;
 
   const byId = useMemo(() => {
     const m = new Map<string, IntelEntity>();
@@ -50,6 +52,7 @@ export function IntelPanel() {
     return [...g.entries()];
   }, [data]);
 
+  if (loadFailed(query)) return <LoadError what="the intel" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.entities.length === 0)
     return <Empty>No intel yet. OSINT runs record people, emails, usernames, orgs, and breaches here.</Empty>;

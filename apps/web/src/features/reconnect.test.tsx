@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, render, renderHook, screen } from '@testing-library/react';
 import type { ChatMessage, EventMsg, LinkListener } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -129,4 +129,30 @@ it('puts missed activity in its place, newest first', async () => {
     'port 22 open',
     'scan started',
   ]);
+});
+
+it('clears a failed load once a reconnect brings the activity in', async () => {
+  const load = vi.spyOn(h.api.events, 'history').mockRejectedValueOnce(new Error('503'));
+  render(<LiveFeedPanel />);
+  await settle();
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not load the activity.');
+  act(() => h.eventLinks[0]!(false));
+  act(() => h.eventLinks[0]!(true));
+  await settle();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByText('scan started')).toBeInTheDocument();
+  load.mockRestore();
+});
+
+it('clears a failed chat load once a reconnect brings the messages in', async () => {
+  const load = vi.spyOn(h.api.chat, 'sessionHistory').mockRejectedValueOnce(new Error('503'));
+  const { result } = renderHook(() => useSessionChat('ses-1', 'run-1'));
+  await settle();
+  expect(result.current.failed).toBe(true);
+  act(() => h.chatLinks[0]!(false));
+  act(() => h.chatLinks[0]!(true));
+  await settle();
+  expect(result.current.failed).toBe(false);
+  expect(result.current.loaded).toBe(true);
+  load.mockRestore();
 });

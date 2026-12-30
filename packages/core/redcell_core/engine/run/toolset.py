@@ -12,6 +12,7 @@ from ...db import session_scope
 from ...repositories import listeners as listeners_repo
 from ...repositories import shells as shells_repo
 from .. import msf, nmap, pivot, scope, webscan
+from ..host_merge import is_name, split_host
 
 _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: ask the orchestrator to "
                 "call start_listener with a port first (it returns the callback address), then delegate "
@@ -117,14 +118,16 @@ class ToolsetMixin:
             return {"interrupted": True}
         output = getattr(res, "output", "") or ""
         hosts = nmap.parse_nmap_xml(output)
+        scanned = split_host(target)[0]
+        named = len(hosts) == 1 and is_name(scanned)
         for h in hosts:
             await self._record_host({
-                "host": (h["hostnames"][0] if h["hostnames"] else h["ip"]) or target,
+                "host": scanned if named else (h["hostnames"][0] if h["hostnames"] else h["ip"]) or target,
                 "ip": h["ip"],
                 "ports": [{"port": p["port"], "service": p["service"], "version": p["version"]}
                           for p in h["ports"]],
                 "source": "pivot" if pivoting else "nmap",
-            })
+            }, by_address=not named)
         if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
             return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
