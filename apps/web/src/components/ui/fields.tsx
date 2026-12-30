@@ -21,6 +21,15 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   );
 }
 
+export function FormError({ message }: { message: string | null }) {
+  if (!message) return null;
+  return (
+    <div role="alert" className="hint" style={{ color: 'var(--dead)' }}>
+      {message}
+    </div>
+  );
+}
+
 export function TextInput({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
