@@ -967,6 +967,15 @@ async def test_report_keeps_remediation_the_operator_cleared_empty(monkeypatch):
         monkeypatch.setattr(narrative_mod, "book_session_call", _no_booking)
 
 
+def test_pdf_contents_accept_markup_in_a_finding_title(monkeypatch):
+    shown = _rendered(monkeypatch)
+    finding = _finding(title="XSS via <script> & <b>", evidence_request=None, evidence_response=None,
+                       remediation=None)
+    data = build_pdf(_base_ctx([finding], _narrative(), operator_fields={"finding-1": {"title"}}))
+    assert data[:5] == b"%PDF-"
+    assert shown.count("XSS via &lt;script&gt; &amp; &lt;b&gt;") == 2
+
+
 def test_code_review_labels_verified_findings_as_confirmed_in_code(monkeypatch):
     shown = []
     paragraph = pdf_mod._p

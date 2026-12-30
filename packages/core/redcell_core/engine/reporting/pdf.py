@@ -172,7 +172,7 @@ class _Doc(BaseDocTemplate):
             if name == "H1":
                 self.notify("TOCEntry", (0, flowable.getPlainText(), page))
             elif name == "H2":
-                self.notify("TOCEntry", (1, flowable.getPlainText(), page))
+                self.notify("TOCEntry", (1, escape(flowable.getPlainText()), page))
 
 
 REPORT_SUBTITLES = {
