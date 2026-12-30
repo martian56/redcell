@@ -12,7 +12,7 @@ import { TextInput } from '@/components/ui/fields';
 import { Button } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { useCreateFinding, useUpdateFinding } from '@/features/hooks';
-import { errorDetail } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { SEVERITIES } from '@/lib/format';
 
 const SEVERITY_LABELS: Record<Severity, string> = {
@@ -218,7 +218,10 @@ function FindingFormModal({
       onSaved?.(created);
       onClose();
     } catch (err) {
-      const msg = errorDetail(err) ?? 'Could not save the finding.';
+      const vectorRefused = errorStatus(err) === 422 && !!values.cvssVector.trim();
+      const msg =
+        errorDetail(err) ??
+        (vectorRefused ? 'Check the CVSS vector. It must be a complete v3.0 or v3.1 vector.' : 'Could not save the finding.');
       setErrors({ submit: msg });
       toast(msg, 'error');
     }

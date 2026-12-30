@@ -132,6 +132,19 @@ describe('FindingFormDialog', () => {
     expect(await screen.findByText('Bad CVSS value')).toBeInTheDocument();
   });
 
+  it('points at the vector when the API refuses it without a readable reason', async () => {
+    h.api.findings.create.mockRejectedValueOnce(
+      Object.assign(new Error('422 Unprocessable Entity'), { status: 422, detail: undefined }),
+    );
+    show({ open: true, onClose: vi.fn(), sessionId: 'ses-1' });
+
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'RCE' } });
+    fireEvent.change(screen.getByLabelText('CVSS vector'), { target: { value: 'CVSS:4.0/AV:N' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create finding' }));
+
+    expect(await screen.findByText(/Check the CVSS vector/)).toBeInTheDocument();
+  });
+
   it('omits untouched description and remediation even when they have surrounding whitespace', async () => {
     const onClose = vi.fn();
     const spaced: Finding = {
