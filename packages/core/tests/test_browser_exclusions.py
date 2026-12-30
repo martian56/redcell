@@ -1077,7 +1077,6 @@ async def test_browserd_always_routes_chromium_through_guard_and_netlog_chains_u
     assert "curl --noproxy '*'" in browserd
     assert "upstream=upstream_proxy_from_env()" in netlog
     assert "resolve=resolve_host" in netlog
-    assert "uses_upstream_proxy" not in netlog
 
 
 async def test_api_browser_start_passes_session_proxy_env_and_scrubs_creds(monkeypatch):

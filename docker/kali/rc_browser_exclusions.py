@@ -25,7 +25,6 @@ PROXY_PORT = 9223
 CONNECT_SECONDS = 10
 ADDRESS_TTL_SECONDS = 5
 UNREADABLE = "the exclusion list could not be read, so every browser request is blocked until it is set again"
-PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy")
 NO_PROXY_VARIABLES = ("no_proxy", "NO_PROXY")
 _UPSTREAM_ENV_ORDER = ("all_proxy", "ALL_PROXY", "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY")
 _UPSTREAM_DEFAULT_PORTS = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}
@@ -450,10 +449,6 @@ def upstream_proxy_from_env(environ: Mapping[str, str] | None = None) -> Upstrea
         password=password,
         no_proxy=no_proxy,
     )
-
-
-def uses_upstream_proxy() -> bool:
-    return upstream_proxy_from_env() is not None
 
 
 async def resolve_host(host: str) -> list[str]:
