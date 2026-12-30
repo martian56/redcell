@@ -51,3 +51,11 @@ async def list_for_finding(s: AsyncSession, finding_id: str) -> list[FindingHist
 
 async def operator_fields(s: AsyncSession, finding_id: str) -> set[str]:
     return {field for row in await list_for_finding(s, finding_id) for field in row.changes}
+
+
+async def operator_fields_by_finding(s: AsyncSession, session_id: str) -> dict[str, set[str]]:
+    stmt = select(FindingHistory.finding_id, FindingHistory.changes).where(FindingHistory.session_id == session_id)
+    fields: dict[str, set[str]] = {}
+    for finding_id, changes in (await s.execute(stmt)).all():
+        fields.setdefault(finding_id, set()).update(changes)
+    return fields

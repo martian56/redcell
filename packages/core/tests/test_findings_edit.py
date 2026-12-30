@@ -1,14 +1,18 @@
 """Finding editing, manual creation, statuses, schemas, and audit history (issue #608)."""
 
+import json
 import math
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
 from redcell_core import cvss as cvss_utils
 from redcell_core.db import session_scope
+from redcell_core.engine.reporting import generate as generate_mod
 from redcell_core.models import Finding, FindingHistory
 from redcell_core.repositories import finding_history as history_repo
 from redcell_core.repositories import findings as findings_repo
+from redcell_core.repositories import reports as reports_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.schemas import CreateFindingInput, FindingHistoryEntry, UpdateFindingInput
 from redcell_core.schemas import Finding as FindingSchema
@@ -211,6 +215,50 @@ async def test_partial_update_preserves_unspecified_fields_and_tracks_diff():
             "title": {"from": "SQLi", "to": "Blind SQLi"},
             "cvss": {"from": 8.0, "to": 8.8},
         }
+
+
+@pytest.mark.asyncio
+async def test_report_uses_the_fields_the_operator_changed(monkeypatch):
+    stored = []
+
+    async def put(_bucket, _key, data, _content_type):
+        stored.append(json.loads(data))
+
+    class Llm:
+        cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        async def complete(self, _messages):
+            return {"content": json.dumps({"executive_summary": "Summary.", "findings": {
+                fid: {"impact": "Impact.", "remediation": "Model advice."} for fid in (edited.id, untouched.id)}})}
+
+    async def no_booking(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(generate_mod.storage, "put", put)
+    monkeypatch.setattr("redcell_core.engine.llm.LlmClient", Llm)
+    monkeypatch.setattr("redcell_core.engine.llm.has_usable_credentials", lambda *_args: True)
+    monkeypatch.setattr("redcell_core.engine.reporting.narrative.book_session_call", no_booking)
+    async with session_scope() as s:
+        sess = await _session(s)
+        other = await _session(s, name="Other")
+        base = {"severity": "low", "location": "/", "remediation": "Agent advice."}
+        edited = await findings_repo.create(s, {"session_id": sess.id, "title": "Edited", **base})
+        untouched = await findings_repo.create(s, {"session_id": sess.id, "title": "Untouched", **base})
+        elsewhere = await findings_repo.create(s, {"session_id": other.id, "title": "Elsewhere", **base})
+        await findings_repo.update(s, edited.id, {"title": "Renamed"}, actor="alice")
+        await findings_repo.update(s, edited.id, {"remediation": "Operator advice."}, actor="bob")
+        await findings_repo.set_status(s, untouched.id, "verified", actor="alice")
+        await findings_repo.update(s, elsewhere.id, {"severity": "high"}, actor="alice")
+        assert await history_repo.operator_fields_by_finding(s, sess.id) == {
+            edited.id: {"title", "remediation"}, untouched.id: {"status"}}
+        report = await reports_repo.create(s, sess.id, "T", ["json"])
+
+    await generate_mod.generate_report(report.id)
+    advice = {fid: entry["remediation"] for fid, entry in stored[0]["narrative"]["findings"].items()}
+    assert advice == {edited.id: "Operator advice.", untouched.id: "Model advice."}
 
 
 @pytest.mark.asyncio

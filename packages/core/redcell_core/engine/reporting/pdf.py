@@ -110,6 +110,12 @@ def _p(text, style):
     return Paragraph(escape(humanize(str(text or ""))).replace("\n", "<br/>"), style)
 
 
+def _finding_text(text, style, edited: bool):
+    if not edited:
+        return _p(text, style)
+    return Paragraph(escape(str(text or "")).replace("\n", "<br/>"), style)
+
+
 class _Bar(Flowable):
     """A thin colored severity chip used inline in tables."""
     def __init__(self, label, color, width=26 * mm, height=5 * mm):
@@ -255,7 +261,7 @@ def _sev_summary_table(st, findings) -> Table:
     return t
 
 
-def _findings_index(st, findings, kind: str = "") -> Table:
+def _findings_index(st, findings, kind: str = "", operator_fields=None) -> Table:
     header = [_p("ID", st["label"]), _p("Finding", st["label"]),
               _p("Severity", st["label"]), _p("CVSS", st["label"]), _p("Status", st["label"])]
     rows = [header]
@@ -270,7 +276,7 @@ def _findings_index(st, findings, kind: str = "") -> Table:
     for f in findings:
         rows.append([
             _p(f.id, st["small"]),
-            _p(f.title, st["meta"]),
+            _finding_text(f.title, st["meta"], "title" in (operator_fields or {}).get(f.id, ())),
             _Bar(f.severity, SEV.get(f.severity, MUTED), width=22 * mm),
             _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"]),
             _p(_status_label(f.status, kind), _status_style(st, f.status)),
@@ -299,7 +305,9 @@ def _evidence_image(raw: bytes, max_w: float, max_h: float):
         return None
 
 
-def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: str = "") -> list:
+def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: str = "",
+                    operator_fields=None) -> list:
+    edited = (operator_fields or {}).get(f.id, ())
     nf = (narrative.get("findings") or {}).get(f.id, {})
     vector = getattr(f, "cvss_vector", None)
     references = list(getattr(f, "references", None) or [])
@@ -330,14 +338,14 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         *[("SPAN", (1, r), (3, r)) for r in spans],
     ]))
     block: list = [
-        _p(f.title, st["h2"]),
+        _finding_text(f.title, st["h2"], "title" in edited),
         mt,
         Spacer(1, 3),
     ]
     description = (getattr(f, "description", None) or "").strip()
     if description:
         block.append(_p("Description", st["label"]))
-        block.append(_p(description, st["body"]))
+        block.append(_finding_text(description, st["body"], "description" in edited))
     block.extend([
         _p("Impact", st["label"]),
         _p(nf.get("impact") or "-", st["body"]),
@@ -385,7 +393,8 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
             block.append(_p(name, st["small"]))
             block.append(Spacer(1, 4))
     block.append(_p("Remediation", st["label"]))
-    block.append(_p(nf.get("remediation") or f.remediation or "-", st["body"]))
+    remediation = f.remediation if "remediation" in edited else nf.get("remediation") or f.remediation
+    block.append(_finding_text(remediation or "-", st["body"], "remediation" in edited))
     if references:
         block.append(_p("References", st["label"]))
         for ref in references:
@@ -445,7 +454,8 @@ def build_pdf(ctx: dict) -> bytes:
 
     story.append(_p("Findings Summary", st["h1"]))
     if findings:
-        story.append(_findings_index(st, findings, kind=ctx.get("kind", "")))
+        story.append(_findings_index(st, findings, kind=ctx.get("kind", ""),
+                                     operator_fields=ctx.get("operator_fields")))
     else:
         story.append(_p("No findings were recorded for this engagement.", st["body"]))
     story.append(PageBreak())
@@ -455,7 +465,8 @@ def build_pdf(ctx: dict) -> bytes:
     evidence_images = ctx.get("evidence_images") or {}
     for f in findings:
         story += _finding_detail(st, f, narrative, evidence_entries=evidence_map.get(f.id),
-                                 images=evidence_images.get(f.id), kind=ctx.get("kind", ""))
+                                 images=evidence_images.get(f.id), kind=ctx.get("kind", ""),
+                                 operator_fields=ctx.get("operator_fields"))
 
     hosts = ctx.get("hosts") or []
     if hosts:

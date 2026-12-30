@@ -12,6 +12,7 @@ from ...config import settings
 from ...cwe import validate_cwe
 from ...db import session_scope
 from ...repositories import files as files_repo
+from ...repositories import finding_history as finding_history_repo
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...repositories import ids
@@ -176,6 +177,7 @@ async def generate_report(report_id: str) -> None:
                 return
             session = await sessions_repo.get(s, report.session_id)
             findings = select_report_findings(await findings_repo.list_for_session(s, report.session_id))
+            operator_fields = await finding_history_repo.operator_fields_by_finding(s, report.session_id)
             evidence_map = {}
             image_files = {}
             for f in findings:
@@ -208,7 +210,7 @@ async def generate_report(report_id: str) -> None:
                                         api_base=api_base,
                                         reasoning_effort=base.reasoning_effort))
 
-        narrative = await write_narrative(llm, session, findings, hosts, loot)
+        narrative = await write_narrative(llm, session, findings, hosts, loot, operator_fields=operator_fields)
         evidence_images = await _load_evidence_images(image_files) if "pdf" in formats else {}
         generated_at = ids.now_iso()
         report_ref = "RC-" + report_id.replace("rep-", "")[:8].upper()
@@ -223,7 +225,7 @@ async def generate_report(report_id: str) -> None:
                     "findings": findings, "hosts": hosts, "loot": loot, "narrative": narrative,
                     "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
                     "evidence_images": evidence_images, "left_on_target": left_on_target,
-                    "cut_short": cut_short,
+                    "cut_short": cut_short, "operator_fields": operator_fields,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":

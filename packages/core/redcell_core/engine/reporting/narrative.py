@@ -369,7 +369,16 @@ def _parse_narrative(content: str) -> dict | None:
     return data
 
 
-async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60) -> dict:
+async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60,
+                          operator_fields: dict[str, set[str]] | None = None) -> dict:
+    data = await _write_narrative(llm, session, findings, hosts, loot, max_findings)
+    for f in findings:
+        if "remediation" in (operator_fields or {}).get(f.id, ()):
+            data["findings"][f.id]["remediation"] = f.remediation or ""
+    return data
+
+
+async def _write_narrative(llm, session, findings, hosts, loot, max_findings: int) -> dict:
     if llm is None:
         return _fallback(session, findings, reason=NO_MODEL)
     subset = findings[:max_findings]

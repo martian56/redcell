@@ -1,6 +1,7 @@
 """Unit tests for the report generators: the prose humanizer, the SARIF
 exporter, and a smoke test of the PDF builder. All pure, no DB or infra."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -880,6 +881,90 @@ async def test_narrative_falls_back_on_non_dict_json_responses(monkeypatch):
     ok = await narrative_mod.write_narrative(make_llm(valid), sess, [finding], [], [])
     assert ok["executive_summary"] == "Valid summary."
     assert ok["findings"]["f-1"] == {"impact": "Session hijack.", "remediation": "Escape HTML."}
+
+
+def _model_answering(remediation):
+    class Llm:
+        cfg = SimpleNamespace(provider="fake", model="fake-1")
+
+        async def complete(self, _messages):
+            return {"content": json.dumps({
+                "executive_summary": "Summary.",
+                "findings": {fid: {"impact": "Model impact.", "remediation": remediation}
+                             for fid in ("f-1", "f-2")},
+            })}
+    return Llm()
+
+
+def _rendered(monkeypatch):
+    shown = []
+
+    class Recorded(pdf_mod.Paragraph):
+        def __init__(self, text, *args, **kwargs):
+            if text:
+                shown.append(text)
+            super().__init__(text, *args, **kwargs)
+
+    monkeypatch.setattr(pdf_mod, "Paragraph", Recorded)
+    return shown
+
+
+async def _no_booking(*_args, **_kwargs):
+    return None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["verified", "fixed"])
+async def test_report_prints_operator_edits_as_written(monkeypatch, status):
+    monkeypatch.setattr(narrative_mod, "book_session_call", _no_booking)
+    sess = _session()
+    sess.id, sess.kind = "sess-1", "network"
+    common = dict(status=status, retest_status="reproducible", evidence_request=None, evidence_response=None)
+    edited = _finding(id="f-1", title="Login \u2013 SQL injection", severity="low", cvss=3.1,
+                      description="Seen on \u201cstaging\u201d only.",
+                      remediation="Upgrade to 4.2 \u2014 then rotate keys.",
+                      **common)
+    untouched = _finding(id="f-2", title="Search \u2013 XSS", description="Reflected \u201cq\u201d.",
+                         remediation="Encode output.", **common)
+    operator_fields = {"f-1": {"title", "description", "severity", "remediation"}, "f-2": {"status"}}
+
+    narrative = await narrative_mod.write_narrative(
+        _model_answering("Model advice."), sess, [edited, untouched], [], [], operator_fields=operator_fields)
+    assert narrative["findings"]["f-1"] == {"impact": "Model impact.", "remediation": edited.remediation}
+    assert narrative["findings"]["f-2"]["remediation"] != untouched.remediation
+
+    shown = _rendered(monkeypatch)
+    stale = {**narrative, "findings": {"f-1": {"impact": "Model impact.", "remediation": "Model advice."}}}
+    build_pdf(_base_ctx([edited], stale, session=sess, operator_fields=operator_fields))
+    assert shown.count(edited.title) == 2
+    assert edited.description in shown
+    assert edited.remediation in shown
+    assert "Model advice." not in shown
+
+    shown.clear()
+    build_pdf(_base_ctx([untouched], narrative, session=sess, operator_fields=operator_fields))
+    assert shown.count("Search - XSS") == 2
+    assert 'Reflected "q".' in shown
+    assert narrative["findings"]["f-2"]["remediation"] in shown
+
+
+@pytest.mark.asyncio
+async def test_report_keeps_remediation_the_operator_cleared_empty(monkeypatch):
+    monkeypatch.setattr(narrative_mod, "book_session_call", _no_booking)
+    sess = _session()
+    sess.id, sess.kind = "sess-1", "network"
+    finding = _finding(id="f-1", remediation=None, evidence_request=None, evidence_response=None)
+    operator_fields = {"f-1": {"remediation"}}
+
+    for llm in (_model_answering("Model advice."), None):
+        narrative = await narrative_mod.write_narrative(
+            llm, sess, [finding], [], [], operator_fields=operator_fields)
+        assert narrative["findings"]["f-1"]["remediation"] == ""
+        shown = _rendered(monkeypatch)
+        build_pdf(_base_ctx([finding], narrative, session=sess, operator_fields=operator_fields))
+        assert shown[shown.index("Remediation") + 1] == "-"
+        monkeypatch.undo()
+        monkeypatch.setattr(narrative_mod, "book_session_call", _no_booking)
 
 
 def test_code_review_labels_verified_findings_as_confirmed_in_code(monkeypatch):
