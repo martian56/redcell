@@ -8,8 +8,8 @@ from sqlalchemy import and_, or_
 def search(stmt, q: str | None, cols):
     """Case-insensitive OR match of `q` across the given columns (no-op if empty)."""
     if q and cols:
-        like = f"%{q}%"
-        stmt = stmt.where(or_(*[c.ilike(like) for c in cols]))
+        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        stmt = stmt.where(or_(*[c.ilike(f"%{escaped}%", escape="\\") for c in cols]))
     return stmt
 
 
