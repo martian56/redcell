@@ -39,7 +39,7 @@ def name_from_host(host: str) -> str | None:
         return None
     if all(x.isdigit() for x in labels):
         return f"{host.strip()} assessment"
-    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL:
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL and labels[-3] != "www":
         labels.pop()
     sld = labels[-2] if len(labels) >= 2 else labels[0]
     return f"{sld.capitalize()} assessment"
