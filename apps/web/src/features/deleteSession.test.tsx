@@ -5,9 +5,10 @@ import { expect, it, vi } from 'vitest';
 import { useDraftFiles } from '@/app/panels/chat/pending';
 import { useWorkspace } from '@/store/workspace';
 
-const h = vi.hoisted(() => ({ api: { sessions: { remove: vi.fn(async () => undefined) } } }));
+const h = vi.hoisted(() => ({ api: { sessions: { remove: vi.fn(async (_id: string) => undefined) } }, toast: vi.fn() }));
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 
 import { useDeleteSession } from './hooks';
 
@@ -25,6 +26,14 @@ it('removes the saved layout of a deleted session', async () => {
   useWorkspace.getState().openSession('ses-2');
   await deleteSession('ses-1');
   expect(Object.keys(useWorkspace.getState().saved)).toEqual(['ses-2']);
+});
+
+it('says why a session could not be deleted and keeps its layout', async () => {
+  useWorkspace.getState().openSession('ses-3');
+  h.api.sessions.remove.mockRejectedValueOnce({ detail: 'This session has a run in progress. Stop it before deleting the session.' });
+  await expect(deleteSession('ses-3')).rejects.toBeTruthy();
+  expect(h.toast).toHaveBeenCalledWith('This session has a run in progress. Stop it before deleting the session.', 'error');
+  expect(Object.keys(useWorkspace.getState().saved)).toContain('ses-3');
 });
 
 it('releases the unsent files of a deleted session', async () => {
