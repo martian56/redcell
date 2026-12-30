@@ -360,6 +360,8 @@ class CreateFindingInput(Camel):
 
 
 class UpdateFindingInput(Camel):
+    model_config = ConfigDict(extra="forbid")
+
     title: str | None = None
     severity: FindingSeverity | None = None
     cvss: float | None = None

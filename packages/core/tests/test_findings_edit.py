@@ -97,6 +97,8 @@ def test_schemas_camel_case_and_partial_update_validation():
         {"cvss": None},
         {"location": None},
         {"cvssVector": "CVSS:3.1/BAD"},
+        {"status": "fixed"},
+        {"evidenceResponse": ""},
     ):
         with pytest.raises(ValidationError):
             UpdateFindingInput.model_validate(bad_payload)
