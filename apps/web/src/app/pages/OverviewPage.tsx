@@ -4,6 +4,7 @@ import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/h
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { AreaChart } from '@/components/ui/AreaChart';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { SessionRow, sessionHref } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -33,10 +34,19 @@ const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: 
 
 export function OverviewPage() {
   const nav = useNavigate();
-  const { data: sessions } = useSessions();
+  const sessionsQuery = useSessions();
+  const { data: sessions } = sessionsQuery;
   const { data: setup } = useSetupStatus();
   const dismissAction = useDismissSetupAction();
   const list = sessions ?? [];
+
+  if (loadFailed(sessionsQuery)) {
+    return (
+      <div className="wrap">
+        <LoadError what="the sessions" onRetry={sessionsQuery.refetch} />
+      </div>
+    );
+  }
 
   const recs = setup
     ? RECOMMENDED.filter((r) => !r.satisfied(setup) && !setup.dismissed.includes(r.key))

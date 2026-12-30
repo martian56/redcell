@@ -4,11 +4,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { Spinner } from '@/components/ui/primitives';
-import { readDraft, useChatDrafts } from '@/store/chatDrafts';
+import { Button, Spinner } from '@/components/ui/primitives';
+import { draftPlaybooks, readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
+  useDecideInterceptionEvent,
   useFindings,
   useHelpers,
+  useInterceptionEvents,
   useKnowledgeUses,
   useLoot,
   useRun,
@@ -21,7 +23,7 @@ import {
 } from '@/features/hooks';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
-import { shortDate } from '@/lib/format';
+import { shortDate, timeAgo } from '@/lib/format';
 import {
   MAX_PLAYBOOKS_PER_MESSAGE,
   filterSlashItems,
@@ -43,7 +45,8 @@ import { QUICK_STARTS } from '../session/quickStarts';
 import { useStartRun } from '../session/useStartRun';
 import { liveRunOf } from '../useConsoleRun';
 import { useWorkspace } from '@/store/workspace';
-import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, EventMsg, Finding, InterceptionEvent, LootItem, Run } from '@redcell/api-client';
+import { CallArguments } from './interceptionArgs';
 import {
   ImageThumb,
   Lightbox,
@@ -52,7 +55,7 @@ import {
   referencedIds,
   showsInline,
 } from './chat/Attachments';
-import { usePendingFiles } from './chat/pending';
+import { useDraftFiles, useDraftPendingFiles } from './chat/pending';
 import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
 import { ChatCompactionRow } from './chat/CompactionNote';
@@ -464,6 +467,79 @@ function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }
   );
 }
 
+function ApprovalPromptCard({
+  sessionId,
+  event,
+  flashed,
+}: {
+  sessionId: string;
+  event: InterceptionEvent;
+  flashed: boolean;
+}) {
+  const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
+  const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
+    decide.mutate(
+      approveToolForRun
+        ? { status, decidedBy: 'human', approveToolForRun: true }
+        : { status, decidedBy: 'human' },
+    );
+
+  return (
+    <div
+      data-approval-id={event.id}
+      className={cn(
+        'msg-in rounded-xl border border-border2 bg-panel2 px-4 py-3 text-text',
+        flashed && 'q-flash',
+      )}
+    >
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="pill waiting pointer-events-none">
+          <span className="d" />
+          Waiting for approval
+        </span>
+        <span className="font-mono text-[12.5px] font-semibold text-text">{event.toolName}</span>
+        <span className="font-mono text-[11px] text-faint">
+          {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
+        </span>
+        <span className="ml-auto font-mono text-[11px] text-faint">{timeAgo(event.createdAt)}</span>
+      </div>
+      <div className="mb-3 rounded-lg border border-border bg-bg2 px-3 py-2 font-mono text-[11.5px]">
+        <CallArguments args={event.arguments} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          className="h-7 px-3 text-[12px]"
+          disabled={isDeciding}
+          aria-busy={isDeciding}
+          onClick={() => send('approved')}
+        >
+          Approve
+        </Button>
+        <Button
+          variant="default"
+          className="h-7 px-3 text-[12px]"
+          disabled={isDeciding}
+          aria-busy={isDeciding}
+          data-tip={`Auto-approve ${event.toolName} calls for the rest of this run`}
+          onClick={() => send('approved', true)}
+        >
+          Approve all of this kind for this run
+        </Button>
+        <Button
+          variant="danger"
+          className="h-7 px-3 text-[12px]"
+          disabled={isDeciding}
+          aria-busy={isDeciding}
+          onClick={() => send('denied')}
+        >
+          Deny
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
@@ -482,8 +558,11 @@ export function ChatPanel() {
   const runReveal = useUI((s) => s.runReveal);
   const questionFocus = useUI((s) => s.questionFocus);
   const questionHandled = useUI((s) => s.questionHandled);
+  const approvalFocus = useUI((s) => s.approvalFocus);
+  const approvalHandled = useUI((s) => s.approvalHandled);
   const { data: chatRun } = useRun(otherLive ? chatRunId : null);
-  const waitingOn = (otherLive ? chatRun : run)?.waitingForOperator?.messageId ?? null;
+  const activeWait = (otherLive ? chatRun : run)?.waitingForOperator ?? null;
+  const waitingOn = activeWait?.kind === 'approval' ? null : (activeWait?.messageId ?? null);
   const { data: findings } = useFindings(sessionId);
   const { data: loot } = useLoot(sessionId);
   const { data: session } = useSession(sessionId);
@@ -496,6 +575,19 @@ export function ChatPanel() {
   const { start: startRun, pending: starting } = useStartRun(sessionId);
   const addAssessment = useAssessmentUpload(sessionId ?? '');
   const planning = session?.status === 'planning' && run?.kind === 'planning';
+  const {
+    data: pendingInterceptions,
+    dataUpdatedAt: interceptionsUpdatedAt,
+    refetch: refetchInterceptions,
+  } = useInterceptionEvents(!planning ? sessionId : null, 'pending');
+  const pendingApprovals = useMemo(
+    () =>
+      (pendingInterceptions ?? [])
+        .filter((ev) => !chatRunId || ev.runId === chatRunId)
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    [pendingInterceptions, chatRunId],
+  );
+  const waitingForApproval = pendingApprovals.length > 0 || activeWait?.kind === 'approval';
   const draftKey = sessionId ?? runId ?? '';
   const [text, setText] = useState(() => readDraft(draftKey));
   const [caret, setCaret] = useState(0);
@@ -520,17 +612,24 @@ export function ChatPanel() {
       }),
     [draftKey],
   );
-  const [playbooks, setPlaybooks] = useState<string[]>([]);
+  const playbooks = useChatDrafts((s) => draftPlaybooks(s, draftKey));
+  const setPlaybooks = useCallback(
+    (next: string[]) => useChatDrafts.getState().setPlaybooks(draftKey, next),
+    [draftKey],
+  );
+  const priority = useChatDrafts((s) => s.priority[draftKey] ?? false);
+  const setPriority = useCallback(
+    (next: boolean) => useChatDrafts.getState().setPriority(draftKey, next),
+    [draftKey],
+  );
   const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   const [slashIndex, setSlashIndex] = useState(0);
   const [newRunOpen, setNewRunOpen] = useState(false);
   const composerRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const nextCaret = useRef<number | null>(null);
-  const draft = useRef({ text: '', playbooks: [] as string[] });
   const [pending, setPending] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [priority, setPriority] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
@@ -553,7 +652,7 @@ export function ChatPanel() {
 
   useEffect(() => {
     if (stick.current) toBottom(true);
-  }, [messages.length, knowledgeUses.length, pending, toBottom]);
+  }, [messages.length, knowledgeUses.length, pendingApprovals.length, pending, toBottom]);
 
   const placedFor = useRef<string | null>(null);
   const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;
@@ -600,6 +699,51 @@ export function ChatPanel() {
     return () => clearTimeout(t);
   }, [flash]);
 
+  const focusedApprovalFor = useRef(0);
+  const approvalCheck = useRef({ n: 0, since: 0 });
+  const [approvalFlash, setApprovalFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!approvalFocus || focusedApprovalFor.current === approvalFocus.n || !scrollerEl) return;
+    const target = scrollerEl.querySelector<HTMLElement>(
+      `[data-approval-id="${CSS.escape(approvalFocus.eventId)}"]`,
+    );
+    if (!target) {
+      if (planning || !sessionId) return;
+      if (approvalCheck.current.n !== approvalFocus.n) {
+        approvalCheck.current = { n: approvalFocus.n, since: interceptionsUpdatedAt };
+        void refetchInterceptions();
+        return;
+      }
+      if (interceptionsUpdatedAt <= approvalCheck.current.since) return;
+      if (pendingInterceptions?.some((ev) => ev.id === approvalFocus.eventId)) return;
+    }
+    focusedApprovalFor.current = approvalFocus.n;
+    approvalHandled?.(approvalFocus.n);
+    if (!target) return;
+    placedFor.current = `${runId}:${revealN}`;
+    stick.current = false;
+    setAtBottom(false);
+    target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    setApprovalFlash(approvalFocus.eventId);
+  }, [
+    approvalFocus,
+    approvalHandled,
+    interceptionsUpdatedAt,
+    pendingApprovals,
+    pendingInterceptions,
+    planning,
+    refetchInterceptions,
+    revealN,
+    runId,
+    scrollerEl,
+    sessionId,
+  ]);
+  useEffect(() => {
+    if (!approvalFlash) return;
+    const t = setTimeout(() => setApprovalFlash(null), 2400);
+    return () => clearTimeout(t);
+  }, [approvalFlash]);
+
   useEffect(() => {
     const last = messages[messages.length - 1];
     if (last && last.role === 'assistant') setPending(false);
@@ -635,10 +779,6 @@ export function ChatPanel() {
     setCaret(pos);
   }, [text]);
 
-  useEffect(() => {
-    draft.current = { text, playbooks };
-  }, [text, playbooks]);
-
   const token = slashToken(text, caret);
   const tokenStart = token?.start ?? null;
   const tokenQuery = token?.query ?? null;
@@ -664,7 +804,8 @@ export function ChatPanel() {
     },
     [api, sessionId],
   );
-  const pendingFiles = usePendingFiles(upload);
+  const discard = useCallback((fileId: string) => api.files.remove(fileId), [api]);
+  const pendingFiles = useDraftPendingFiles(draftKey, upload, discard);
   const { files, add: addFiles, remove: removeFile } = pendingFiles;
 
   const sendVoice = useCallback(
@@ -771,7 +912,7 @@ export function ChatPanel() {
     cmd(
       'priority',
       priority ? 'Send this message without priority' : 'Send this message as a priority interrupt',
-      () => setPriority((p) => !p),
+      () => setPriority(!priority),
     );
     cmd('settings', 'Open the session settings', () => revealPanel('settings'), true);
     cmd('playbooks', 'Open the playbooks page', () => navigate('/playbooks'), true);
@@ -791,7 +932,7 @@ export function ChatPanel() {
       cmd('stop', `Stop ${which}`, () => stopRun(controlRunId));
     }
     return out;
-  }, [compactable, compact, controlRunId, otherLive, runStatus, sessionId, priority, playbooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
+  }, [compactable, compact, controlRunId, otherLive, runStatus, sessionId, priority, setPriority, playbooks, setPlaybooks, available, pauseRun, resumeRun, stopRun, navigate, planning, startRun, revealPanel]);
 
   const slashItems = useMemo(
     () => (tokenQuery === null ? [] : filterSlashItems(commands, tokenQuery)),
@@ -863,7 +1004,7 @@ export function ChatPanel() {
       const el = e.currentTarget;
       if (el.selectionStart === 0 && el.selectionEnd === 0) {
         e.preventDefault();
-        setPlaybooks((prev) => prev.slice(0, -1));
+        setPlaybooks(playbooks.slice(0, -1));
       }
     }
   };
@@ -884,6 +1025,7 @@ export function ChatPanel() {
     }
     const draftText = text;
     const draftPriority = priority;
+    const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
@@ -903,14 +1045,20 @@ export function ChatPanel() {
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
-      const now = draft.current;
-      if (fromComposer && !now.text.trim() && now.playbooks.length === 0) {
-        setText(draftText);
-        setCaret(draftText.length);
-        setPlaybooks(attached);
-        if (draftPriority) setPriority(true);
+      const drafts = useChatDrafts.getState();
+      const untouched =
+        !readDraft(sentFrom).trim() &&
+        draftPlaybooks(drafts, sentFrom).length === 0 &&
+        !drafts.priority[sentFrom] &&
+        !useDraftFiles.getState().files[sentFrom]?.length;
+      if (fromComposer && untouched) {
+        drafts.setDraft(sentFrom, draftText);
+        drafts.setPlaybooks(sentFrom, attached);
+        if (draftPriority) drafts.setPriority(sentFrom, true);
+        pendingFiles.restore(ready);
+      } else {
+        pendingFiles.settle(ready);
       }
-      pendingFiles.restore(ready);
     });
     useReadAloud.getState().stop();
     setPriority(false);
@@ -933,6 +1081,7 @@ export function ChatPanel() {
     loaded &&
     messages.length === 0 &&
     !pending &&
+    pendingApprovals.length === 0 &&
     (planning || (onlySelectedRun && !(run && !LIVE_RUN.has(run.status))));
   const live = run?.status === 'running' || run?.status === 'paused';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -1039,7 +1188,7 @@ export function ChatPanel() {
                       <PlaybookChip
                         key={name}
                         name={name}
-                        onRemove={() => setPlaybooks((prev) => prev.filter((p) => p !== name))}
+                        onRemove={() => setPlaybooks(playbooks.filter((p) => p !== name))}
                       />
                     ))}
                     <PendingRows files={files} onRemove={removeFile} />
@@ -1053,6 +1202,7 @@ export function ChatPanel() {
               <button
                 type="button"
                 aria-label="Add context"
+                aria-haspopup="menu"
                 aria-expanded={menuOpen}
                 className={cn(
                   'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
@@ -1089,7 +1239,7 @@ export function ChatPanel() {
               {planning ? null : (
                 <button
                   type="button"
-                  onClick={() => setPriority((p) => !p)}
+                  onClick={() => setPriority(!priority)}
                   aria-label="Priority message"
                   aria-pressed={priority}
                   className={cn(
@@ -1177,7 +1327,8 @@ export function ChatPanel() {
                       />
                       {line ? <div className="text-center text-[12.5px] text-faint">{line}</div> : null}
                       {row.run.id === chatRunId &&
-                      LIVE_RUN.has((row.run.id === runId && run ? run : row.run).status) ? (
+                      LIVE_RUN.has((row.run.id === runId && run ? run : row.run).status) &&
+                      !waitingForApproval ? (
                         <div className="flex flex-col gap-4 pt-2" data-run-start={row.run.id}>
                           <div className="text-center">
                             <div className="text-[15px] font-medium text-text">The run is live. Where should it go?</div>
@@ -1386,7 +1537,17 @@ export function ChatPanel() {
                   </div>
                 );
               })}
-              {status ? <Thinking label={status.label} detail={status.detail} /> : null}
+              {sessionId
+                ? pendingApprovals.map((ev) => (
+                    <ApprovalPromptCard
+                      key={ev.id}
+                      sessionId={sessionId}
+                      event={ev}
+                      flashed={approvalFlash === ev.id}
+                    />
+                  ))
+                : null}
+              {status && !waitingForApproval ? <Thinking label={status.label} detail={status.detail} /> : null}
             </div>
           </div>
           <div className="relative flex-none px-4 pb-4 pt-1 phone-short:pb-2">

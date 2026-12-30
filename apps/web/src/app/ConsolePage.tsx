@@ -10,6 +10,7 @@ import { Spinner } from '@/components/ui/primitives';
 import { Workspace } from './Workspace';
 import { useConsoleRun } from './useConsoleRun';
 import { useAskParam } from './useJumpToQuestion';
+import { useMaximizedParam } from './useMaximizedParam';
 import { useWatchedAgentParam } from './panels/agents/useSelectAgent';
 
 export function ConsolePage() {
@@ -28,8 +29,9 @@ export function ConsolePage() {
   const workspaceKind = useWorkspace((s) => s.kind);
   const sessionKind = session?.status === 'planning' ? PLANNING_KIND : session?.kind;
   const settled = !!session && session.id === id && openedSession === id && workspaceKind === sessionKind;
-  useAskParam(settled);
   useWatchedAgentParam(settled);
+  useMaximizedParam(session, settled);
+  useAskParam(settled);
   usePanelHints(
     session?.id === id && session?.status !== 'planning' ? activeRunId : null,
     session?.status === 'planning' ? undefined : session?.kind,
@@ -52,12 +54,14 @@ export function ConsolePage() {
 
   useEffect(() => {
     if (!session) return;
+    const upToDate = !isFetching && !isRefetchError;
+    const planningLayout = session.status !== 'planning' && useWorkspace.getState().kind === PLANNING_KIND;
+    if (planningLayout && !upToDate) return;
     const before = seen.current?.id === session.id ? seen.current.status : null;
     seen.current = { id: session.id, status: session.status };
-    const upToDate = !isFetching && !isRefetchError;
     if (session.status === 'planning') {
       if (upToDate) applyKind(PLANNING_KIND);
-    } else if (useWorkspace.getState().kind === PLANNING_KIND) {
+    } else if (planningLayout) {
       adoptKind(session.kind);
       if (before === 'planning') revealPanel('feed');
     } else if (upToDate) {

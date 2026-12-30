@@ -132,6 +132,22 @@ async def test_the_model_reads_masked_data_inside_the_untrusted_markers(session)
     assert await _entries() == []
 
 
+async def test_a_captured_line_that_is_cut_short_leaves_no_part_in_the_record(session):
+    sid, rid = session
+    line = "Quarterly figures for the Meadowlark merger are kept in the vault"
+    async with session_scope() as s:
+        await loot_repo.create(s, {"session_id": sid, "kind": "file", "label": "note",
+                                   "value": line + "\n" + "filler text " * 40})
+        row = await decisions_repo.open(s, run_id=rid, session_id=sid, agent="web", tool="run_command",
+                                        args="x" * 370 + " " + line)
+        await decisions_repo.close(s, row.id, result_summary="y" * 230 + " " + line, outcome="ok")
+    llm = ScriptLLM([_lessons()])
+    await _runner(sid, rid, llm)._learn_from_run()
+    record = llm.seen[0][0][-1]["content"]
+    assert "x" * 370 + " [hidden]" in record and "y" * 230 + " [hidden]" in record
+    assert "Quarterly" not in record
+
+
 async def test_the_same_lesson_from_another_session_confirms_the_entry(session, vectors):
     sid, rid = session
     vectors["Login forms"] = _vector(1.0)
@@ -179,6 +195,17 @@ async def test_only_the_same_words_and_operators_count_as_the_same_text(first, s
     kid = await _add(first)
     async with session_scope() as s:
         found = await memory_repo.find_duplicate(s, second, None, "technique")
+    assert (found.id if found else None) == (kid if same else None)
+
+
+@pytest.mark.parametrize("stored, category, same", [
+    ("pitfall", "technique", False), ("technique", "pitfall", False), ("pitfall", "pitfall", True),
+    ("vulnerability", "technique", True), ("Pitfall", "pitfall", True), ("Pitfall", "technique", False),
+])
+async def test_the_same_text_with_the_opposite_outcome_is_not_a_duplicate(stored, category, same):
+    kid = await _add(SQLI, category=stored)
+    async with session_scope() as s:
+        found = await memory_repo.find_duplicate(s, SQLI, None, category)
     assert (found.id if found else None) == (kid if same else None)
 
 

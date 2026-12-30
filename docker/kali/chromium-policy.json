@@ -1,0 +1,5 @@
+{
+  "NetworkPredictionOptions": 2,
+  "QuicAllowed": false,
+  "WebRtcIPHandling": "disable_non_proxied_udp"
+}

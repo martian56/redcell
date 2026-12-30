@@ -6,7 +6,7 @@ import { useUI } from '@/store/ui';
 import { toast } from '@/components/ui/toast';
 import { errorStatus } from '@/lib/errors';
 import { useUrlState, writeUrlParams } from '@/lib/urlState';
-import { ASK_PARAM } from './useJumpToQuestion';
+import { APPROVE_PARAM, ASK_PARAM } from './useJumpToQuestion';
 
 export const RUN_PARAM = 'run';
 
@@ -34,18 +34,22 @@ export function useOpenRun() {
   const navigate = useNavigate();
   const revealRun = useUI((s) => s.revealRun);
   return useCallback(
-    (sessionId: string, runId: string, ask?: string | null) => {
+    (sessionId: string, runId: string, ask?: string | null, approve?: string | null) => {
       const base = sessionPath(sessionId);
-      const askPart: Record<string, string> = ask ? { [ASK_PARAM]: ask } : {};
+      const extra: Record<string, string> = {};
+      if (ask) extra[ASK_PARAM] = ask;
+      if (approve) extra[APPROVE_PARAM] = approve;
+      const hasExtra = Object.keys(extra).length > 0;
       if (location.pathname === base || location.pathname.startsWith(`${base}/`)) {
         if (new URLSearchParams(location.search).get(RUN_PARAM) === runId) {
-          if (ask) writeUrlParams(location, navigate, askPart, 'replace');
+          if (hasExtra) writeUrlParams(location, navigate, extra, 'replace');
           else revealRun(runId);
           return;
         }
-        writeUrlParams(location, navigate, { [RUN_PARAM]: runId, ...askPart }, 'push');
+        writeUrlParams(location, navigate, { [RUN_PARAM]: runId, ...extra }, 'push');
       } else {
-        navigate(ask ? `${runPath(sessionId, runId)}&${ASK_PARAM}=${encodeURIComponent(ask)}` : runPath(sessionId, runId));
+        const suffix = new URLSearchParams(extra).toString();
+        navigate(suffix ? `${runPath(sessionId, runId)}&${suffix}` : runPath(sessionId, runId));
       }
     },
     [location, navigate, revealRun],

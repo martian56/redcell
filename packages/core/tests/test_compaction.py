@@ -325,3 +325,29 @@ async def test_the_answer_to_a_request_goes_out_as_a_compaction_event(monkeypatc
     assert (source, kind) == ("orchestrator", "compaction")
     assert json.loads(text) == {"state": "skipped", "agent": "orchestrator",
                                 "text": "nothing to compact yet: the conversation is still short"}
+
+
+async def test_a_model_of_unknown_size_is_compacted_before_the_call(monkeypatch):
+    r = make_runner(monkeypatch, window=None)
+    _, kept = await r._complete_in_context(_history(90, size=5000), [])
+    done, trigger, _, _ = r.records[0]
+    assert trigger == "auto" and done.after < done.before
+    assert r.llm.seen[0] == kept and _pairs_hold(kept)
+    assert r._policy(("", "")).window is None
+
+
+async def test_a_refusal_that_names_no_size_still_shortens_well_below_what_was_refused(monkeypatch):
+    r = make_runner(monkeypatch, window=None)
+    complete, refused = r.llm.complete, []
+
+    async def refuse_once(messages, tools=None, tool_choice="auto"):
+        if not refused:
+            refused.append(True)
+            raise RuntimeError("context_length_exceeded")
+        return await complete(messages, tools)
+
+    monkeypatch.setattr(r.llm, "complete", refuse_once)
+    history = [*_history(4, size=200), *_turn(9, size=60_000)]
+    await r._complete_in_context(history, [])
+    done, trigger, _, _ = r.records[0]
+    assert trigger == "overflow" and done.after < done.before * 0.6

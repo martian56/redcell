@@ -1,4 +1,4 @@
-from sqlalchemy import CheckConstraint, String, Text
+from sqlalchemy import CheckConstraint, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -19,6 +19,7 @@ class Session(Base):
     source: Mapped[str | None] = mapped_column(Text, nullable=True)
     scope: Mapped[list] = mapped_column(JSONB, default=list)
     targets: Mapped[list] = mapped_column(JSONB, default=list)
+    exclusions: Mapped[list] = mapped_column(JSONB, default=list, server_default=text("'[]'::jsonb"))
     status: Mapped[str] = mapped_column(String, default="active")
     roe: Mapped[str | None] = mapped_column(Text, nullable=True)
     brief: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -33,5 +34,5 @@ class Session(Base):
     provider: Mapped[str | None] = mapped_column(String, nullable=True)
     model: Mapped[str | None] = mapped_column(String, nullable=True)
     noise_profile: Mapped[str] = mapped_column(String, default="balanced")
-    interception_mode: Mapped[str] = mapped_column(String, default="autonomous")
+    interception_mode: Mapped[str] = mapped_column(String, default="autonomous", nullable=True)
     created_at: Mapped[str] = mapped_column(String)

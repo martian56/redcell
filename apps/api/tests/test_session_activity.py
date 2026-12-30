@@ -58,12 +58,12 @@ def test_last_active_follows_runs_events_and_messages(client):
     assert _seen(client, sid)["lastActiveAt"] == MESSAGE
 
 
-def test_dismissed_findings_are_not_counted_as_open(client):
+def test_only_dismissed_findings_are_left_out_of_the_counts(client):
     sid, created = client.portal.call(_session)
     client.portal.call(_add, *[
         Finding(id=f"f-{sid}-{status}", session_id=sid, title=status, severity="high", cvss=7.5, location="/",
                 status=status, created_at=created)
-        for status in ("candidate", "verified", "inconclusive", "dismissed")])
+        for status in ("candidate", "verified", "inconclusive", "fixed", "accepted_risk", "dismissed")])
     seen = _seen(client, sid)
-    assert seen["findingsCount"] == 3
-    assert seen["severityCounts"]["high"] == 3
+    assert seen["findingsCount"] == 5
+    assert seen["severityCounts"]["high"] == 5

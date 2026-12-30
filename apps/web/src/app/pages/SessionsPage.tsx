@@ -2,6 +2,7 @@ import { useNavigate } from 'react-router-dom';
 import { useSessions } from '@/features/hooks';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
 
 const STATUSES = ['all', 'planning', 'active', 'archived'] as const;
@@ -9,7 +10,8 @@ const KINDS = ['all', 'general', 'network', 'osint', 'mobile', 'code'] as const;
 
 export function SessionsPage() {
   const nav = useNavigate();
-  const { data: sessions, isLoading } = useSessions();
+  const query = useSessions();
+  const { data: sessions, isLoading } = query;
   const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
 
@@ -62,7 +64,13 @@ export function SessionsPage() {
               </tr>
             </thead>
             <tbody>
-              {isLoading ? (
+              {loadFailed(query) ? (
+                <tr>
+                  <td colSpan={8}>
+                    <LoadError what="the sessions" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : isLoading ? (
                 <tr>
                   <td colSpan={8} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     Loading sessions…

@@ -20,7 +20,10 @@ async def list_all(s: AsyncSession, *, status: str | None = None, kind: str | No
     return list((await s.scalars(stmt)).all())
 
 
-async def get(s: AsyncSession, sid: str) -> Session | None:
+async def get(s: AsyncSession, sid: str, *, for_update: bool = False) -> Session | None:
+    if for_update:
+        stmt = select(Session).where(Session.id == sid).with_for_update().execution_options(populate_existing=True)
+        return await s.scalar(stmt)
     return await s.get(Session, sid)
 
 

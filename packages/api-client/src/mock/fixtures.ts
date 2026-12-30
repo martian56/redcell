@@ -46,6 +46,7 @@ export function makeFixtures(): Fixtures {
       kind: 'network',
       scope: ['*.acme-corp.io'],
       targets: ['https://app.acme-corp.io'],
+      exclusions: [],
       status: 'active',
       roe: 'Production in scope, no DoS. Testing window 09:00-18:00 UTC.',
       createdAt: minutesAgo(180),
@@ -68,6 +69,7 @@ export function makeFixtures(): Fixtures {
       kind: 'network',
       scope: ['10.0.0.0/16'],
       targets: ['10.0.0.0/16'],
+      exclusions: [],
       status: 'active',
       createdAt: minutesAgo(4320),
       lastActiveAt: minutesAgo(1500),
@@ -85,6 +87,7 @@ export function makeFixtures(): Fixtures {
       kind: 'network',
       scope: ['10.10.10.3'],
       targets: ['10.10.10.3'],
+      exclusions: [],
       status: 'planning',
       roe: 'Lab machine. Anything goes on 10.10.10.3, nothing else on the VPN.',
       brief: 'Retired Hack The Box machine. Get the user and root flags. Start with the exposed services.',
@@ -104,6 +107,7 @@ export function makeFixtures(): Fixtures {
       kind: 'network',
       scope: ['*.initech.com'],
       targets: ['https://portal.initech.com'],
+      exclusions: [],
       status: 'archived',
       createdAt: minutesAgo(20160),
       servers: [],
@@ -136,6 +140,7 @@ export function makeFixtures(): Fixtures {
       phase: 'Exploitation',
       startedAt: minutesAgo(73),
       elapsedSec: 73 * 60,
+      activeSince: minutesAgo(0),
       tokens: 4_810_000,
       costUsd: 6.2,
       model: 'kimi-k3',
@@ -156,6 +161,7 @@ export function makeFixtures(): Fixtures {
       phase: 'Reconnaissance',
       startedAt: minutesAgo(22),
       elapsedSec: 22 * 60,
+      activeSince: minutesAgo(0),
       tokens: 900_000,
       costUsd: 1.1,
       model: 'deepseek-v4-pro',
@@ -175,12 +181,14 @@ export function makeFixtures(): Fixtures {
   ];
 
   const findings: Finding[] = [
-    { id: 'RC-001', sessionId: s1, runId, title: 'SQL injection (error-based to union)', severity: 'critical', cvss: 9.8, cwe: 'CWE-89', location: '/api/v2/search', status: 'verified', evidenceRequest: "GET /api/v2/search?q=1' AND (SELECT 1 FROM(SELECT COUNT(*),CONCAT(version(),0x3a,FLOOR(RAND()*2))x FROM information_schema.tables GROUP BY x)a)-- -", evidenceResponse: 'HTTP/1.1 500 Internal Server Error\nDuplicate entry \'8.0.36:1\' for key <version leaked>', remediation: 'Use parameterized queries for q. Apply least-privilege DB grants and a WAF rule.', verificationMethod: 'data_extracted', createdAt: minutesAgo(1) },
+    { id: 'RC-001', sessionId: s1, runId, title: 'SQL injection (error-based to union)', severity: 'critical', cvss: 9.8, cwe: 'CWE-89', location: '/api/v2/search', status: 'verified', description: 'The q parameter is concatenated directly into a SQL query, allowing error-based and UNION extraction.', evidenceRequest: "GET /api/v2/search?q=1' AND (SELECT 1 FROM(SELECT COUNT(*),CONCAT(version(),0x3a,FLOOR(RAND()*2))x FROM information_schema.tables GROUP BY x)a)-- -", evidenceResponse: 'HTTP/1.1 500 Internal Server Error\nDuplicate entry \'8.0.36:1\' for key <version leaked>', remediation: 'Use parameterized queries for q. Apply least-privilege DB grants and a WAF rule.', verificationMethod: 'data_extracted', createdAt: minutesAgo(1) },
     { id: 'RC-002', sessionId: s1, runId, title: 'Auth bypass via JWT alg confusion', severity: 'critical', cvss: 9.1, cwe: 'CWE-347', location: '/oauth/token', status: 'verified', remediation: 'Pin allowed algorithms, reject alg=none, verify with server public keys only.', createdAt: minutesAgo(9) },
     { id: 'RC-006', sessionId: s1, runId, title: "IDOR: read other users' orders", severity: 'high', cvss: 8.2, cwe: 'CWE-639', location: '/api/v2/orders/{id}', status: 'verified', createdAt: minutesAgo(15) },
     { id: 'RC-011', sessionId: s1, runId, title: 'SSRF via webhook URL', severity: 'high', cvss: 7.5, cwe: 'CWE-918', location: '/api/v2/hooks', status: 'candidate', createdAt: minutesAgo(20) },
     { id: 'RC-014', sessionId: s1, runId, title: 'Reflected XSS in search echo', severity: 'medium', cvss: 5.4, cwe: 'CWE-79', location: '/search?q=', status: 'verified', createdAt: minutesAgo(25) },
     { id: 'RC-021', sessionId: s1, runId, title: 'Verbose error stack traces', severity: 'low', cvss: 3.1, location: '/api/*', status: 'candidate', createdAt: minutesAgo(30) },
+    { id: 'RC-025', sessionId: s1, runId, title: 'Missing HSTS header on portal', severity: 'low', cvss: 3.7, location: 'https://app.acme-corp.io', status: 'fixed', description: 'Strict-Transport-Security was absent on the root login response and has since been enabled.', remediation: 'Send Strict-Transport-Security with max-age=31536000; includeSubDomains.', createdAt: minutesAgo(45) },
+    { id: 'RC-026', sessionId: s1, runId, title: 'Server version banner exposed', severity: 'info', cvss: 0.0, location: 'https://app.acme-corp.io', status: 'accepted_risk', description: 'The nginx version header is intentionally retained for internal monitoring compatibility.', createdAt: minutesAgo(60) },
   ];
 
   const shells: Shell[] = [
@@ -222,6 +230,7 @@ export function makeFixtures(): Fixtures {
     source: '',
     scope: ['10.10.10.3'],
     targets: ['10.10.10.3'],
+    exclusions: [],
     serverId: '',
     proxyId: '',
     vpnProfileId: 'vpn-1',
@@ -362,6 +371,7 @@ export function makeFixtures(): Fixtures {
       tunnelIp: '10.10.14.7',
       routes: ['10.10.10.0/23', '10.129.0.0/16'],
       sessions: 0,
+      connectedSessions: [],
       createdAt: minutesAgo(3000),
     },
     {
@@ -382,6 +392,7 @@ export function makeFixtures(): Fixtures {
       status: 'unchecked',
       routes: [],
       sessions: 0,
+      connectedSessions: [],
       createdAt: minutesAgo(900),
     },
   ];

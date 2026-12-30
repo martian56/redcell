@@ -3,7 +3,7 @@ import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
-import { Empty, Spinner, Button } from '@/components/ui/primitives';
+import { Empty, Spinner } from '@/components/ui/primitives';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
 
@@ -37,40 +37,42 @@ function EntryDetail({ entry, sessionId }: { entry: ProxyEntry; sessionId: strin
     .map((f) => ({ value: f.id, label: `${f.severity.toUpperCase()}: ${f.title}` }));
 
   return (
-    <tr>
-      <td colSpan={7} className="bg-panel2 px-4 py-3">
-        <div className="flex items-center gap-2 mb-3">
-          {entry.findingId && (
-            <span className="rounded bg-accent-dim px-2 py-0.5 font-mono text-[10px] font-bold text-accent-ink">
-              EVIDENCE
-            </span>
-          )}
-          {!entry.findingId && findingOptions.length > 0 && (
-            <Dropdown
-              options={findingOptions}
-              onChange={(fid) => bind.mutate({ findingId: fid, entryIds: [entry.id] })}
-              trigger={
-                <Button variant="subtle" className="h-6 px-2 text-[11px]">
-                  Bind to finding
-                </Button>
-              }
-              width={320}
-            />
+    <tr className="panel-card-detail">
+      <td colSpan={7} className="bg-panel2 p-0">
+        <div className="max-w-full overflow-hidden px-4 py-3 phone:px-3">
+          <div className="flex items-center gap-2 mb-3">
+            {entry.findingId && (
+              <span className="rounded bg-accent-dim px-2 py-0.5 font-mono text-[10px] font-bold text-accent-ink">
+                EVIDENCE
+              </span>
+            )}
+            {!entry.findingId && findingOptions.length > 0 && (
+              <Dropdown
+                options={findingOptions}
+                onChange={(fid) => bind.mutate({ findingId: fid, entryIds: [entry.id] })}
+                trigger={
+                  <span className="inline-flex h-6 select-none items-center gap-2 rounded-[var(--radius)] border border-transparent bg-elev px-2 text-[11px] font-semibold text-text transition hover:brightness-110 phone:min-h-[var(--rc-tap-min)] phone:px-3 phone:text-xs">
+                    Bind to finding
+                  </span>
+                }
+                width={320}
+              />
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-4 phone:grid-cols-1">
+            <div className="min-w-0">
+              <DetailBlock label="Request Headers" text={entry.requestHeaders} />
+              <DetailBlock label="Request Body" text={entry.requestBody} />
+            </div>
+            <div className="min-w-0">
+              <DetailBlock label="Response Headers" text={entry.responseHeaders} />
+              <DetailBlock label="Response Body" text={entry.responseBody} />
+            </div>
+          </div>
+          {!entry.requestHeaders && !entry.requestBody && !entry.responseHeaders && !entry.responseBody && (
+            <div className="text-xs text-faint">No detailed traffic captured for this entry.</div>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <DetailBlock label="Request Headers" text={entry.requestHeaders} />
-            <DetailBlock label="Request Body" text={entry.requestBody} />
-          </div>
-          <div>
-            <DetailBlock label="Response Headers" text={entry.responseHeaders} />
-            <DetailBlock label="Response Body" text={entry.responseBody} />
-          </div>
-        </div>
-        {!entry.requestHeaders && !entry.requestBody && !entry.responseHeaders && !entry.responseBody && (
-          <div className="text-xs text-faint">No detailed traffic captured for this entry.</div>
-        )}
       </td>
     </tr>
   );
@@ -115,7 +117,7 @@ export function ProxyPanel() {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-      <table className="w-full border-collapse text-xs">
+      <table className="w-full border-collapse text-xs tbl-cards panel-cards">
         <thead>
           <tr>
             <th className={th}>#</th>
@@ -134,15 +136,17 @@ export function ProxyPanel() {
                 onClick={() => setExpandedId(expandedId === p.id ? null : p.id)}
                 className="cursor-pointer border-b border-border hover:bg-panel2"
               >
-                <td className="px-3 py-2 font-mono text-[11px] text-faint">
-                  {p.id}
-                  {p.findingId && (
-                    <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent" title="Bound to finding" />
-                  )}
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="#">
+                  <span className="phone:inline-flex phone:items-center">
+                    {p.id}
+                    {p.findingId && (
+                      <span className="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent" title="Bound to finding" />
+                    )}
+                  </span>
                 </td>
-                <td className="px-3 py-2 font-mono text-muted">{p.method}</td>
-                <td className="max-w-[300px] truncate px-3 py-2 font-mono text-faint">{p.url}</td>
-                <td className="px-3 py-2">
+                <td className="px-3 py-2 font-mono text-muted" data-label="Method">{p.method}</td>
+                <td className="max-w-[300px] truncate px-3 py-2 font-mono text-faint panel-card-stack panel-card-val" data-label="URL">{p.url}</td>
+                <td className="px-3 py-2" data-label="Status">
                   <span
                     className="rounded-[4px] px-2 py-0.5 font-mono text-[10.5px] font-extrabold"
                     style={{
@@ -153,9 +157,9 @@ export function ProxyPanel() {
                     {p.status}
                   </span>
                 </td>
-                <td className="px-3 py-2 font-mono text-[11px] text-faint">{p.contentType || ''}</td>
-                <td className="px-3 py-2 font-mono tabular-nums text-muted">{p.length}</td>
-                <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(p.ts)}</td>
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Type">{p.contentType || ''}</td>
+                <td className="px-3 py-2 font-mono tabular-nums text-muted" data-label="Len">{p.length}</td>
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(p.ts)}</td>
               </tr>
               {expandedId === p.id && engId && (
                 <EntryDetail entry={p} sessionId={engId} />

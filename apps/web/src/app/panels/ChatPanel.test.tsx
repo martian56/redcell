@@ -13,6 +13,8 @@ const h = vi.hoisted(() => {
     runReveal: null as { runId: string; n: number } | null,
     questionFocus: null as { messageId: string; n: number } | null,
     questionHandled: vi.fn(),
+    approvalFocus: null as { eventId: string; n: number } | null,
+    approvalHandled: vi.fn(),
   };
   const runs: Run[] = [
     {
@@ -78,9 +80,19 @@ const h = vi.hoisted(() => {
     },
     skills: { list: vi.fn(async () => skills) },
     events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []), sessionHistory: vi.fn(async (): Promise<EventMsg[]> => []) },
+    interceptions: {
+      listEvents: vi.fn(async () => []),
+      decideEvent: vi.fn(async () => ({})),
+    },
     findings: { list: vi.fn(async () => []) },
     loot: { list: vi.fn(async () => []) },
-    files: { downloadUrl: (id: string) => `/files/${id}`, upload: vi.fn() },
+    files: {
+      downloadUrl: (id: string) => `/files/${id}`,
+      upload: vi.fn(),
+      attach: vi.fn(async (_sessionId: string, file: File): Promise<ChatAttachment> => ({
+        fileId: `f-${file.name}`, filename: file.name, contentType: file.type, size: file.size,
+      })),
+    },
   };
   return { ui, runs, thread, api, sessionHistory, send, skills };
 });
@@ -126,15 +138,21 @@ beforeEach(() => {
   h.api.runs.stop.mockClear();
 });
 
-function renderPanel() {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+let qc: QueryClient;
+
+function panel() {
+  return (
     <QueryClientProvider client={qc}>
       <MemoryRouter>
         <ChatPanel />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+}
+
+function renderPanel() {
+  qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(panel());
 }
 
 function ev(type: EventMsg['type'], text: string, ts: string): EventMsg {
@@ -494,6 +512,140 @@ describe('draft', () => {
   });
 });
 
+describe('the draft of each session', () => {
+  const chip = () => screen.queryByRole('button', { name: 'Remove playbook SQL injection testing' });
+  const priority = () => screen.getByRole('button', { name: 'Priority message' });
+  const attach = (name: string) =>
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['x'], name)] } });
+  const open = async () => {
+    const { rerender } = renderPanel();
+    const box = (await screen.findByRole('textbox', { name: 'Message' })) as HTMLTextAreaElement;
+    const goTo = (sessionId: string) => {
+      h.ui.activeSessionId = sessionId;
+      rerender(panel());
+    };
+    return { box, goTo };
+  };
+  const fill = async (box: HTMLTextAreaElement) => {
+    type(box, '/');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    type(box, '/sql');
+    key(box, 'Enter');
+    fireEvent.click(priority());
+    attach('scope.txt');
+    await screen.findByText('scope.txt');
+    type(box, 'test the login form');
+  };
+
+  afterEach(() => {
+    h.ui.activeSessionId = 'ses-1';
+  });
+
+  const sendWithFile = async (box: HTMLTextAreaElement) => {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(
+      () =>
+        new Promise<ChatMessage>((_, no) => {
+          reject = no;
+        }),
+    );
+    attach('scope.txt');
+    await screen.findByText('scope.txt');
+    type(box, 'first try');
+    await act(async () => {
+      await Promise.all(h.api.files.attach.mock.results.map((r) => r.value));
+    });
+    key(box, 'Enter');
+    expect(h.send.mock.calls.at(-1)?.[2]).toMatchObject({ attachments: [{ fileId: 'f-scope.txt' }] });
+    return (err: unknown) => reject(err);
+  };
+
+  it('gets the files of a rejected message back when nothing new was written', async () => {
+    const { box } = await open();
+    const reject = await sendWithFile(box);
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(box.value).toBe('first try'));
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+  });
+
+  it('does not add the files of a rejected message to a newer draft', async () => {
+    const { box } = await open();
+    const reject = await sendWithFile(box);
+    type(box, 'second thought');
+    reject({ detail: 'nope' });
+    await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
+    expect(box.value).toBe('second thought');
+    expect(screen.queryByText('scope.txt')).toBeNull();
+  });
+
+  it('stays with its session', async () => {
+    const { box, goTo } = await open();
+    await fill(box);
+
+    goTo('ses-2');
+    expect(box.value).toBe('');
+    expect(chip()).toBeNull();
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    expect(priority()).toHaveAttribute('aria-pressed', 'false');
+    type(box, 'hello');
+    key(box, 'Enter');
+    await waitFor(() => expect(h.send).toHaveBeenCalledWith('run-2', 'hello', {}));
+
+    goTo('ses-1');
+    expect(box.value).toBe('test the login form');
+    expect(chip()).toBeInTheDocument();
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+    expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('is there again after the chat was closed', async () => {
+    const { box } = await open();
+    await fill(box);
+    cleanup();
+    const again = await open();
+    expect(again.box.value).toBe('test the login form');
+    expect(chip()).toBeInTheDocument();
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+    expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('gets a file whose upload ends after the switch', async () => {
+    let finish: (att: ChatAttachment) => void = () => undefined;
+    h.api.files.attach.mockReturnValueOnce(new Promise((yes) => { finish = yes; }));
+    const { box, goTo } = await open();
+    attach('scope.txt');
+    goTo('ses-2');
+    await act(async () => finish({ fileId: 'f-1', filename: 'scope.txt', contentType: 'text/plain', size: 1 }));
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    goTo('ses-1');
+    type(box, 'see the file');
+    key(box, 'Enter');
+    await waitFor(() => expect(h.send).toHaveBeenCalled());
+    expect(h.send.mock.calls[0]![2]).toMatchObject({ attachments: [{ fileId: 'f-1' }] });
+  });
+
+  it('comes back in its session when the send is rejected after the switch', async () => {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(() => new Promise<ChatMessage>((_, no) => { reject = no; }));
+    const { box, goTo } = await open();
+    await fill(box);
+    key(box, 'Enter');
+    goTo('ses-2');
+    await act(async () => reject({ detail: 'nope' }));
+    expect(box.value).toBe('');
+    expect(chip()).toBeNull();
+    expect(screen.queryByText('scope.txt')).toBeNull();
+    expect(priority()).toHaveAttribute('aria-pressed', 'false');
+
+    goTo('ses-1');
+    expect(box.value).toBe('test the login form');
+    expect(chip()).toBeInTheDocument();
+    expect(screen.getByText('scope.txt')).toBeInTheDocument();
+    expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
 describe('read aloud', () => {
   it('stops reading aloud when a voice message is sent, after sending it', async () => {
     const real = useReadAloud.getState().stop;
@@ -729,7 +881,7 @@ describe('slash menu', () => {
     type(box, '/new-run');
     key(box, 'Enter');
     expect(await screen.findByText('New run')).toBeInTheDocument();
-    expect(document.activeElement).toBe(screen.getByDisplayValue('Full assessment'));
+    expect(document.activeElement).toBe(screen.getByLabelText(/^Name/));
     expect(box.value).toBe('');
     expect(h.send).not.toHaveBeenCalled();
   });
@@ -781,6 +933,70 @@ describe('slash menu', () => {
     reject({ detail: 'nope' });
     await vi.waitFor(() => expect(useToasts.getState().toasts.map((x) => x.title)).toContain('nope'));
     expect(box.value).toBe('second thought');
+  });
+});
+
+describe('a message refused after leaving its session', () => {
+  afterEach(() => {
+    h.ui.activeSessionId = 'ses-1';
+  });
+
+  function holdSend() {
+    let reject: (err: unknown) => void = () => undefined;
+    h.send.mockImplementationOnce(() => new Promise<ChatMessage>((_, no) => (reject = no)));
+    return () => act(async () => reject({ detail: 'nope' }));
+  }
+
+  function openPanel() {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const tree = () => (
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <ChatPanel />
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const view = render(tree());
+    return {
+      ...view,
+      go: (id: string) => {
+        h.ui.activeSessionId = id;
+        view.rerender(tree());
+      },
+    };
+  }
+
+  const box = () => screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+
+  it('keeps the playbooks of the first refusal when a second message is refused too', async () => {
+    const refuseFirst = holdSend();
+    const { go } = openPanel();
+    type(await box(), '/sql');
+    await screen.findByRole('option', { name: /sql-injection-testing/ });
+    key(await box(), 'Enter');
+    type(await box(), 'test the login form');
+    key(await box(), 'Enter');
+    const refuseSecond = holdSend();
+    type(await box(), 'and the search box');
+    key(await box(), 'Enter');
+
+    go('ses-2');
+    await refuseFirst();
+    await refuseSecond();
+    go('ses-1');
+    await waitFor(async () => expect((await box()).value).toBe('test the login form'));
+    expect(screen.getByRole('button', { name: 'Remove playbook SQL injection testing' })).toBeInTheDocument();
+  });
+
+  it('is kept when the chat was closed before the answer', async () => {
+    const refuse = holdSend();
+    const { unmount } = openPanel();
+    type(await box(), 'look at the export');
+    key(await box(), 'Enter');
+    unmount();
+    await refuse();
+    openPanel();
+    expect((await box()).value).toBe('look at the export');
   });
 });
 
@@ -975,5 +1191,98 @@ describe('knowledge used by a run', () => {
         r.kind === 'knowledge' ? `${r.uses.map((u) => u.id).join('+')}:${r.divider}` : r.kind === 'message' ? `${r.message.id}:${r.divider}` : r.kind,
       ),
     ).toEqual(['m1:true', 'a+b:false', 'm2:false', 'c:true', 'm4:false', 'm3:false']);
+  });
+});
+
+describe('inline approvals in chat', () => {
+  const pendingApproval = {
+    id: 'ie-1',
+    runId: 'run-2',
+    sessionId: 'ses-1',
+    toolName: 'shell_exec',
+    arguments: { shellId: 'sh-1', command: 'id' },
+    status: 'pending' as const,
+    createdAt: '2026-12-02T10:02:00Z',
+  };
+
+  afterEach(() => {
+    h.api.interceptions.listEvents.mockReset().mockResolvedValue([]);
+    h.api.interceptions.decideEvent.mockReset().mockResolvedValue({});
+    h.sessionHistory.mockResolvedValue(h.thread);
+    h.ui.approvalFocus = null;
+    h.ui.approvalHandled.mockClear();
+  });
+
+  it('shows the pending approval in chat even on an empty run, hides Thinking, and sends Approve all for this run', async () => {
+    h.sessionHistory.mockResolvedValue([]);
+    h.api.interceptions.listEvents.mockResolvedValue([pendingApproval] as never);
+    h.api.interceptions.decideEvent.mockResolvedValue({ ...pendingApproval, status: 'approved' } as never);
+    renderPanel();
+
+    const card = (await screen.findByText('Waiting for approval')).closest('[data-approval-id="ie-1"]') as HTMLElement;
+    expect(card).toBeInTheDocument();
+    expect(within(card).getByText('shell_exec')).toBeInTheDocument();
+    expect(within(card).getByText('id')).toBeInTheDocument();
+    expect(screen.queryByText('Thinking')).toBeNull();
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve all of this kind for this run' }));
+    await waitFor(() =>
+      expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith('ses-1', 'ie-1', {
+        status: 'approved',
+        decidedBy: 'human',
+        approveToolForRun: true,
+      }),
+    );
+  });
+
+  it('scrolls and highlights the targeted approval card when approvalFocus is set', async () => {
+    const scrollIntoView = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    h.api.interceptions.listEvents.mockResolvedValue([pendingApproval] as never);
+    h.ui.approvalFocus = { eventId: 'ie-1', n: 7 };
+    try {
+      renderPanel();
+      await screen.findByText('Waiting for approval');
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' }));
+      const card = document.querySelector('[data-approval-id="ie-1"]');
+      expect(card).toHaveClass('q-flash');
+      expect(h.ui.approvalHandled).toHaveBeenCalledWith(7);
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it('waits for fresh data before giving up on an approval that is not in the cached list', async () => {
+    const scrollIntoView = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    const key = ['interception-events', 'ses-1', 'pending'];
+    try {
+      const view = renderPanel();
+      await waitFor(() => expect(qc.getQueryData(key)).toEqual([]));
+      let answer: (events: unknown[]) => void = () => undefined;
+      h.api.interceptions.listEvents.mockImplementation(
+        () => new Promise((resolve) => { answer = resolve as typeof answer; }) as never,
+      );
+      h.ui.approvalFocus = { eventId: 'ie-1', n: 21 };
+      view.rerender(panel());
+      expect(h.ui.approvalHandled).not.toHaveBeenCalled();
+
+      await act(async () => answer([pendingApproval]));
+      await waitFor(() => expect(h.ui.approvalHandled).toHaveBeenCalledWith(21));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' });
+      expect(document.querySelector('[data-approval-id="ie-1"]')).toHaveClass('q-flash');
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
+  });
+
+  it('drops the focus request once fresh data shows the call is already decided', async () => {
+    const view = renderPanel();
+    await waitFor(() => expect(qc.getQueryData(['interception-events', 'ses-1', 'pending'])).toEqual([]));
+    h.ui.approvalFocus = { eventId: 'ie-gone', n: 22 };
+    view.rerender(panel());
+    await waitFor(() => expect(h.ui.approvalHandled).toHaveBeenCalledWith(22));
   });
 });
