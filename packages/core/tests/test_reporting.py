@@ -191,6 +191,11 @@ def test_pdf_builds_when_twenty_ports_have_long_versions(version):
     assert build_pdf(_base_ctx([], _narrative(with_findings=False), hosts=[host]))[:5] == b"%PDF-"
 
 
+def test_ports_text_keeps_port_zero_and_skips_empty_values():
+    ports = [{"port": 0, "service": "http"}, {"port": 22, "service": ""}, {"port": 80, "service": None}]
+    assert pdf_mod._ports_text(ports) == "0 http\n22\n80"
+
+
 def test_json_export_lists_the_ports_of_each_host():
     export = build_json_export(report_ref="R", title="T", kind="network", generated_at="t", session=_session(),
                                findings=[], hosts=_hosts(), loot=[], intel_entities=[], narrative={})

@@ -416,7 +416,7 @@ def _ports_text(ports) -> str:
     lines = []
     for p in ports or []:
         if isinstance(p, dict):
-            line = " ".join(str(v) for v in (p.get("port"), p.get("service")) if v)
+            line = " ".join(str(v) for v in (p.get("port"), p.get("service")) if v not in (None, ""))
             line = f"{line} ({p['version']})" if p.get("version") else line
         else:
             line = str(p)
