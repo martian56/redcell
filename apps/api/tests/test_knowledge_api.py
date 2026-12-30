@@ -100,8 +100,35 @@ def test_lists_can_be_paged_to_the_end_and_say_how_many_rows_there_are():
             assert c.get(count, params={"category": tag, "origin": "learned"}).json() == {"total": 2}
             assert c.get(count, params={"origin": "other"}).status_code == 422
             engagements = "/api/v1/memory/engagements/count"
-            assert c.get(engagements, params={"session_id": tag}).json() == {"total": 5}
-            assert c.get(engagements, params={"session_id": "ses-missing"}).json() == {"total": 0}
+            assert c.get(engagements, params={"sessionId": tag}).json() == {"total": 5}
+            assert c.get(engagements, params={"sessionId": "ses-missing"}).json() == {"total": 0}
+    finally:
+        _db(remove())
+
+
+def test_engagement_summaries_are_filtered_by_session_id():
+    tag = f"scoped-{uuid.uuid4().hex[:8]}"
+    first, second = f"{tag}-a", f"{tag}-b"
+
+    async def add():
+        async with session_scope() as s:
+            for sid, count in ((first, 2), (second, 3)):
+                for i in range(count):
+                    await memory_repo.create_memory(s, {"session_id": sid, "run_id": f"{sid}-run-{i}",
+                                                        "summary": f"run {i}", "category": tag})
+
+    async def remove():
+        async with session_scope() as s:
+            await s.execute(delete(EngagementMemory).where(EngagementMemory.category == tag))
+
+    _db(add())
+    try:
+        with TestClient(app) as c:
+            _login(c)
+            rows = c.get("/api/v1/memory/engagements", params={"sessionId": first, "category": tag}).json()
+            assert [r["sessionId"] for r in rows] == [first, first]
+            count = c.get("/api/v1/memory/engagements/count", params={"sessionId": first, "category": tag})
+            assert count.json() == {"total": 2}
     finally:
         _db(remove())
 
