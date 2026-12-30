@@ -902,7 +902,7 @@ async def test_a_lost_position_counter_restarts_above_the_old_one(monkeypatch):
     await bus.publish(shell_channel("sh-1"), "before")
     _, before = await bus.shell_snapshot("sh-1")
     await bus.clear_shell_buffer("sh-1")
-    monkeypatch.setattr(bus_module.time, "time", lambda: 1001)
+    monkeypatch.setattr(bus_module.time, "time", lambda: 1000.001)
     await bus.publish(shell_channel("sh-1"), "after")
     _, after = await bus.shell_snapshot("sh-1")
     assert after - len("after") > before

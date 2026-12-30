@@ -156,7 +156,7 @@ def _is_shell_output(channel: str) -> bool:
 
 
 def _first_position() -> int:
-    return int(time.time()) << 20
+    return int(time.time() * (1 << 20))
 
 
 def _pack_chunk(text: str, end: int) -> str:
