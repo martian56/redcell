@@ -179,6 +179,18 @@ def test_pdf_attack_surface_lists_the_open_ports_of_each_host(monkeypatch):
     assert "21" not in many.split("\n")
 
 
+@pytest.mark.parametrize("version", ["Apache httpd 2.4.41 OpenSSL " * 3, "W" * 85, "banner\n" * 40])
+def test_pdf_builds_when_twenty_ports_have_long_versions(version):
+    ports = [{"port": 60000 + n, "service": "http", "version": version} for n in range(20)]
+    host = SimpleNamespace(host="a.b", ip="1.1.1.1", tech=[], source="nmap", ports=ports)
+
+    lines = pdf_mod._ports_text(ports).split("\n")
+
+    assert len(lines) == 20
+    assert all(len(line) <= 45 and line.endswith("...") for line in lines)
+    assert build_pdf(_base_ctx([], _narrative(with_findings=False), hosts=[host]))[:5] == b"%PDF-"
+
+
 def test_json_export_lists_the_ports_of_each_host():
     export = build_json_export(report_ref="R", title="T", kind="network", generated_at="t", session=_session(),
                                findings=[], hosts=_hosts(), loot=[], intel_entities=[], narrative={})

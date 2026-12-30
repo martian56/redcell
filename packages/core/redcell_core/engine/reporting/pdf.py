@@ -409,6 +409,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
 
 
 MAX_HOST_PORTS = 20
+MAX_PORT_LINE = 45
 
 
 def _ports_text(ports) -> str:
@@ -416,9 +417,11 @@ def _ports_text(ports) -> str:
     for p in ports or []:
         if isinstance(p, dict):
             line = " ".join(str(v) for v in (p.get("port"), p.get("service")) if v)
-            lines.append(f"{line} ({p['version']})" if p.get("version") else line)
+            line = f"{line} ({p['version']})" if p.get("version") else line
         else:
-            lines.append(str(p))
+            line = str(p)
+        line = " ".join(line.split())
+        lines.append(line if len(line) <= MAX_PORT_LINE else f"{line[:MAX_PORT_LINE - 3].rstrip()}...")
     if len(lines) > MAX_HOST_PORTS:
         lines[MAX_HOST_PORTS:] = [f"and {len(lines) - MAX_HOST_PORTS} more"]
     return "\n".join(lines) or "-"
@@ -501,7 +504,7 @@ def build_pdf(ctx: dict) -> bytes:
         for h in hosts:
             rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
                          _p(", ".join(h.tech or []) or "-", st["small"]), _p(h.source or "-", st["small"])])
-        t = Table(rows, colWidths=[None, 28 * mm, 40 * mm, 36 * mm, 22 * mm], repeatRows=1)
+        t = Table(rows, colWidths=[None, 28 * mm, 40 * mm, 36 * mm, 22 * mm], repeatRows=1, splitInRow=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
