@@ -5,10 +5,12 @@ validate straight from SQLAlchemy ORM rows."""
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
+
+from . import cvss as cvss_utils
 
 
 class Camel(BaseModel):
@@ -293,6 +295,10 @@ class CompactOutput(Camel):
 
 
 # ---- findings ----
+FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
+FindingStatus = Literal["candidate", "verified", "dismissed", "inconclusive", "fixed", "accepted_risk"]
+
+
 class Finding(Camel):
     id: str
     session_id: str
@@ -305,6 +311,7 @@ class Finding(Camel):
     references: list[str] = []
     location: str = ""
     status: str = "candidate"
+    description: str | None = None
     evidence_request: str | None = None
     evidence_response: str | None = None
     remediation: str | None = None
@@ -313,6 +320,99 @@ class Finding(Camel):
     retest_at: str | None = None
     retest_evidence: str | None = None
     decision_id: str | None = None
+    created_by: str | None = None
+    updated_at: str | None = None
+    created_at: str
+
+
+class CreateFindingInput(Camel):
+    title: str
+    severity: FindingSeverity
+    cvss: float | None = None
+    cvss_vector: str | None = None
+    cwe: str | None = None
+    references: list[str] = []
+    location: str = ""
+    description: str | None = None
+    remediation: str | None = None
+    status: FindingStatus = "candidate"
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("title must not be empty")
+        return stripped
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _validate_severity(cls, v: Any) -> str:
+        return cvss_utils.validate_severity(v)
+
+    @field_validator("cvss", mode="before")
+    @classmethod
+    def _validate_cvss(cls, v: Any) -> float | None:
+        if v is None:
+            return None
+        return cvss_utils.validate_cvss(v)
+
+    @field_validator("cvss_vector", mode="before")
+    @classmethod
+    def _validate_vector(cls, v: Any) -> str | None:
+        return cvss_utils.normalize_vector(v)
+
+
+class UpdateFindingInput(Camel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
+    severity: FindingSeverity | None = None
+    cvss: float | None = None
+    cvss_vector: str | None = None
+    cwe: str | None = None
+    references: list[str] | None = None
+    location: str | None = None
+    description: str | None = None
+    remediation: str | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _validate_title(cls, v: Any) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError("title must not be empty")
+        return v.strip()
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _validate_severity(cls, v: Any) -> str:
+        return cvss_utils.validate_severity(v)
+
+    @field_validator("cvss", mode="before")
+    @classmethod
+    def _validate_cvss(cls, v: Any) -> float:
+        return cvss_utils.validate_cvss(v)
+
+    @field_validator("cvss_vector", mode="before")
+    @classmethod
+    def _validate_vector(cls, v: Any) -> str | None:
+        return cvss_utils.normalize_vector(v)
+
+    @field_validator("location", mode="before")
+    @classmethod
+    def _validate_location(cls, v: Any) -> str:
+        if not isinstance(v, str):
+            raise ValueError("location must be a string")
+        return v.strip()
+
+
+class FindingHistoryEntry(Camel):
+    id: str
+    finding_id: str
+    session_id: str
+    action: str
+    actor: str
+    changes: dict[str, dict[str, Any]] = {}
     created_at: str
 
 

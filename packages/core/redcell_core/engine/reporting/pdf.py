@@ -46,6 +46,30 @@ SEV = {
     "info": colors.HexColor("#5b6675"),
 }
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+_STATUS_LABELS = {
+    "candidate": "Candidate",
+    "verified": "Verified",
+    "inconclusive": "Inconclusive",
+    "fixed": "Fixed",
+    "accepted_risk": "Accepted Risk",
+    "dismissed": "Dismissed",
+}
+
+
+def _status_label(status: str | None, kind: str = "") -> str:
+    raw = (status or "").strip()
+    if not raw:
+        return "-"
+    if raw == "verified" and kind == "code":
+        return "Confirmed in Code"
+    return _STATUS_LABELS.get(raw, raw.replace("_", " ").title())
+
+
+def _status_style(st: dict, status: str | None):
+    raw = (status or "").strip()
+    if raw in ("verified", "fixed", "accepted_risk", "dismissed"):
+        return st[raw]
+    return st["small"]
 
 
 def _styles():
@@ -65,6 +89,12 @@ def _styles():
                                 textColor=MUTED),
         "verified": ParagraphStyle("rc_verified", fontName="Helvetica-Bold", fontSize=8.5,
                                    leading=12, textColor=colors.HexColor("#1a7f4b")),
+        "fixed": ParagraphStyle("rc_fixed", fontName="Helvetica-Bold", fontSize=8.5,
+                                leading=12, textColor=colors.HexColor("#2f6f9f")),
+        "accepted_risk": ParagraphStyle("rc_accepted_risk", fontName="Helvetica-Bold", fontSize=8.5,
+                                        leading=12, textColor=colors.HexColor("#8a5a00")),
+        "dismissed": ParagraphStyle("rc_dismissed", fontName="Helvetica", fontSize=8.5,
+                                    leading=12, textColor=MUTED),
         "meta": ParagraphStyle("rc_meta", fontName="Helvetica", fontSize=9, leading=13, textColor=INK),
         "mono": ParagraphStyle("rc_mono", fontName="Courier", fontSize=8, leading=11, textColor=INK),
         "label": ParagraphStyle("rc_label", fontName="Helvetica-Bold", fontSize=8, leading=11,
@@ -78,6 +108,12 @@ def _styles():
 
 def _p(text, style):
     return Paragraph(escape(humanize(str(text or ""))).replace("\n", "<br/>"), style)
+
+
+def _finding_text(text, style, edited: bool):
+    if not edited:
+        return _p(text, style)
+    return Paragraph(escape(str(text or "")).replace("\n", "<br/>"), style)
 
 
 class _Bar(Flowable):
@@ -136,7 +172,7 @@ class _Doc(BaseDocTemplate):
             if name == "H1":
                 self.notify("TOCEntry", (0, flowable.getPlainText(), page))
             elif name == "H2":
-                self.notify("TOCEntry", (1, flowable.getPlainText(), page))
+                self.notify("TOCEntry", (1, escape(flowable.getPlainText()), page))
 
 
 REPORT_SUBTITLES = {
@@ -225,13 +261,7 @@ def _sev_summary_table(st, findings) -> Table:
     return t
 
 
-def _status_label(status: str, kind: str) -> str:
-    if status == "verified" and kind == "code":
-        return "confirmed in code"
-    return status
-
-
-def _findings_index(st, findings, kind: str = "") -> Table:
+def _findings_index(st, findings, kind: str = "", operator_fields=None) -> Table:
     header = [_p("ID", st["label"]), _p("Finding", st["label"]),
               _p("Severity", st["label"]), _p("CVSS", st["label"]), _p("Status", st["label"])]
     rows = [header]
@@ -244,15 +274,14 @@ def _findings_index(st, findings, kind: str = "") -> Table:
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
     ]
     for f in findings:
-        verified = f.status == "verified"
         rows.append([
             _p(f.id, st["small"]),
-            _p(f.title, st["meta"]),
+            _finding_text(f.title, st["meta"], "title" in (operator_fields or {}).get(f.id, ())),
             _Bar(f.severity, SEV.get(f.severity, MUTED), width=22 * mm),
             _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"]),
-            _p(_status_label(f.status, kind), st["verified"] if verified else st["small"]),
+            _p(_status_label(f.status, kind), _status_style(st, f.status)),
         ])
-    status_w = 28 * mm if kind == "code" else 20 * mm
+    status_w = 28 * mm if kind == "code" else 24 * mm
     t = Table(rows, colWidths=[26 * mm, None, 26 * mm, 14 * mm, status_w], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
@@ -276,7 +305,9 @@ def _evidence_image(raw: bytes, max_w: float, max_h: float):
         return None
 
 
-def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: str = "") -> list:
+def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: str = "",
+                    operator_fields=None) -> list:
+    edited = (operator_fields or {}).get(f.id, ())
     nf = (narrative.get("findings") or {}).get(f.id, {})
     vector = getattr(f, "cvss_vector", None)
     references = list(getattr(f, "references", None) or [])
@@ -290,7 +321,14 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         spans.append(len(meta))
         meta.append([_p("CVSS Vector", st["label"]), _p(vector, st["mono"]), blank, blank])
     meta.append([_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
-                 _p("Status", st["label"]), _p(_status_label(f.status, kind), st["meta"])])
+                 _p("Status", st["label"]), _p(_status_label(f.status, kind), _status_style(st, f.status))])
+    retest_status = getattr(f, "retest_status", None)
+    if retest_status:
+        retest_label = _status_label(retest_status)
+        if f.status == "fixed" and retest_status == "reproducible":
+            retest_label = "Reproducible (conflicts with Fixed status)"
+        spans.append(len(meta))
+        meta.append([_p("Retest", st["label"]), _p(retest_label, st["meta"]), blank, blank])
     spans.append(len(meta))
     meta.append([_p("Location", st["label"]), _p(f.location or "-", st["meta"]), blank, blank])
     mt = Table(meta, colWidths=[22 * mm, None, 18 * mm, 26 * mm])
@@ -300,12 +338,18 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         *[("SPAN", (1, r), (3, r)) for r in spans],
     ]))
     block: list = [
-        _p(f.title, st["h2"]),
+        _finding_text(f.title, st["h2"], "title" in edited),
         mt,
         Spacer(1, 3),
+    ]
+    description = (getattr(f, "description", None) or "").strip()
+    if description:
+        block.append(_p("Description", st["label"]))
+        block.append(_finding_text(description, st["body"], "description" in edited))
+    block.extend([
         _p("Impact", st["label"]),
         _p(nf.get("impact") or "-", st["body"]),
-    ]
+    ])
     ev = (f.evidence_request or "") + (("\n\n" + f.evidence_response) if f.evidence_response else "")
     if ev.strip():
         block.append(_p("Evidence", st["label"]))
@@ -349,7 +393,8 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
             block.append(_p(name, st["small"]))
             block.append(Spacer(1, 4))
     block.append(_p("Remediation", st["label"]))
-    block.append(_p(nf.get("remediation") or f.remediation or "-", st["body"]))
+    remediation = f.remediation if "remediation" in edited else nf.get("remediation") or f.remediation
+    block.append(_finding_text(remediation or "-", st["body"], "remediation" in edited))
     if references:
         block.append(_p("References", st["label"]))
         for ref in references:
@@ -409,7 +454,8 @@ def build_pdf(ctx: dict) -> bytes:
 
     story.append(_p("Findings Summary", st["h1"]))
     if findings:
-        story.append(_findings_index(st, findings, kind=ctx.get("kind", "")))
+        story.append(_findings_index(st, findings, kind=ctx.get("kind", ""),
+                                     operator_fields=ctx.get("operator_fields")))
     else:
         story.append(_p("No findings were recorded for this engagement.", st["body"]))
     story.append(PageBreak())
@@ -419,7 +465,8 @@ def build_pdf(ctx: dict) -> bytes:
     evidence_images = ctx.get("evidence_images") or {}
     for f in findings:
         story += _finding_detail(st, f, narrative, evidence_entries=evidence_map.get(f.id),
-                                 images=evidence_images.get(f.id), kind=ctx.get("kind", ""))
+                                 images=evidence_images.get(f.id), kind=ctx.get("kind", ""),
+                                 operator_fields=ctx.get("operator_fields"))
 
     hosts = ctx.get("hosts") or []
     if hosts:

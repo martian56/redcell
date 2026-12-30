@@ -4,10 +4,19 @@ import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
+import { FindingFormDialog } from '@/features/FindingFormDialog';
+import { FindingHistory } from '@/features/FindingHistory';
+import {
+  FINDING_STATUSES,
+  findingStatusColor,
+  findingStatusLabel,
+} from '@/features/findingStatus';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 function formatBytes(n: number): string {
@@ -186,6 +195,7 @@ export function FindingsPanel() {
   const [q, setQ] = useState('');
   const [sev, setSev] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const { dupsOf, isDup } = useMemo(() => duplicateGroups(data ?? []), [data]);
   const filtered = useMemo(
@@ -200,13 +210,20 @@ export function FindingsPanel() {
   );
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
-  if (!data || data.length === 0) return <Empty>No findings yet.</Empty>;
+  const rows = data ?? [];
 
   const th = 'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
 
   const move = (e: React.MouseEvent, id: string, status: FindingStatus) => {
     e.stopPropagation();
-    setStatus.mutate({ id, status });
+    setStatus.mutate(
+      { id, status },
+      {
+        onError: (err) => {
+          toast(errorDetail(err) ?? 'Could not update the finding', 'error');
+        },
+      },
+    );
   };
 
   const askMerge = (kept: Finding, duplicates: Finding[]) =>
@@ -251,7 +268,7 @@ export function FindingsPanel() {
             ]}
           />
         </div>
-        <div className="w-28 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
+        <div className="w-32 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
           <Select
             value={statusFilter}
             onChange={setStatusFilter}
@@ -259,15 +276,23 @@ export function FindingsPanel() {
             className="!h-7 !py-0 !text-[11px]"
             options={[
               { value: '', label: 'All statuses' },
-              ...['candidate', 'verified', 'dismissed'].map((s) => ({ value: s, label: s })),
+              ...FINDING_STATUSES.map((s) => ({ value: s, label: findingStatusLabel(s) })),
             ]}
           />
         </div>
+        <Button
+          variant="primary"
+          className="h-7 flex-none whitespace-nowrap px-2.5 text-[11px]"
+          disabled={!engId}
+          onClick={() => setDialog({ mode: 'create' })}
+        >
+          New Finding
+        </Button>
         {engId && (
           <Button
             variant="subtle"
             className="h-7 flex-none whitespace-nowrap px-2 text-[11px]"
-            disabled={busy}
+            disabled={busy || rows.length === 0}
             onClick={() => retestAll.mutate(engId)}
           >
             Retest All
@@ -275,6 +300,10 @@ export function FindingsPanel() {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
+      {rows.length === 0 ? (
+        <Empty>No findings yet. Create a finding to get started.</Empty>
+      ) : (
+      <>
       <table className="w-full border-collapse text-xs tbl-cards panel-cards">
         <thead>
           <tr>
@@ -308,13 +337,15 @@ export function FindingsPanel() {
                 <td className="px-3 py-2 font-mono text-faint panel-card-stack" data-label="Location">{f.location}</td>
                 <td className="px-3 py-2 whitespace-nowrap" data-label="Status">
                   <span className="phone:inline-flex phone:flex-wrap phone:items-center phone:justify-end phone:gap-2">
-                    {f.status === 'verified' ? (
-                      <span className="font-mono text-[11px] font-bold text-live">verified</span>
-                    ) : dismissed ? (
-                      <span className="font-mono text-[11px] text-faint">dismissed</span>
-                    ) : (
-                      <span className="font-mono text-[11px] text-faint">{f.status}</span>
-                    )}
+                    <span
+                      className={cn(
+                        'font-mono text-[11px]',
+                        (f.status === 'verified' || f.status === 'fixed' || f.status === 'accepted_risk') && 'font-bold',
+                      )}
+                      style={{ color: findingStatusColor(f.status) }}
+                    >
+                      {findingStatusLabel(f.status)}
+                    </span>
                     {isDup.has(f.id) && (
                       <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint phone:ml-0">
                         dup
@@ -345,7 +376,17 @@ export function FindingsPanel() {
                   )}
                 </td>
                 <td className="px-3 py-2 text-right whitespace-nowrap panel-card-actions">
-                  <div className="flex justify-end gap-1">
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <Button
+                      variant="subtle"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDialog({ mode: 'edit', finding: f });
+                      }}
+                    >
+                      Edit
+                    </Button>
                     {!dismissed && engId && (
                       <Button
                         variant="subtle"
@@ -366,7 +407,7 @@ export function FindingsPanel() {
                         disabled={busy}
                         onClick={(e) => {
                           e.stopPropagation();
-                          askMerge(f, data.filter((d) => dupIds.includes(d.id)));
+                          askMerge(f, rows.filter((d) => dupIds.includes(d.id)));
                         }}
                         data-tip="Dismiss the likely duplicates of this finding"
                       >
@@ -377,6 +418,18 @@ export function FindingsPanel() {
                       <Button variant="subtle" className="h-6 px-2 text-[11px]" disabled={busy}
                         onClick={(e) => move(e, f.id, 'verified')}>
                         Verify
+                      </Button>
+                    )}
+                    {f.status !== 'fixed' && !dismissed && (
+                      <Button variant="subtle" className="h-6 px-2 text-[11px]" disabled={busy}
+                        onClick={(e) => move(e, f.id, 'fixed')}>
+                        Fixed
+                      </Button>
+                    )}
+                    {f.status !== 'accepted_risk' && !dismissed && (
+                      <Button variant="subtle" className="h-6 px-2 text-[11px]" disabled={busy}
+                        onClick={(e) => move(e, f.id, 'accepted_risk')}>
+                        Accept Risk
                       </Button>
                     )}
                     {!dismissed ? (
@@ -412,8 +465,17 @@ export function FindingsPanel() {
                           Collapse <Icon name="close" size={11} className="ml-1 inline" />
                         </button>
                       </div>
+                      {f.description && (
+                        <div className="mb-3">
+                          <div className="mb-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-accent">
+                            Description
+                          </div>
+                          <p className="m-0 whitespace-pre-wrap text-xs text-muted">{f.description}</p>
+                        </div>
+                      )}
                       <FindingFilesSection sessionId={engId} findingId={f.id} />
                       <EvidenceSection sessionId={engId} findingId={f.id} />
+                      <FindingHistory findingId={f.id} />
                     </div>
                   </td>
                 </tr>
@@ -424,7 +486,25 @@ export function FindingsPanel() {
         </tbody>
       </table>
       {filtered.length === 0 ? <Empty>No findings match the filter.</Empty> : null}
+      </>
+      )}
       </div>
+      <FindingFormDialog
+        open={dialog !== null}
+        onClose={() => setDialog(null)}
+        sessionId={engId}
+        finding={dialog?.mode === 'edit' ? dialog.finding : null}
+        onSaved={(saved) => {
+          if (dialog?.mode === 'create') {
+            if (sev && sev !== saved.severity) setSev('');
+            if (statusFilter && statusFilter !== saved.status) setStatusFilter('');
+            if (q && !`${saved.title} ${saved.location} ${saved.id}`.toLowerCase().includes(q.toLowerCase())) {
+              setQ('');
+            }
+            select({ type: 'finding', id: saved.id });
+          }
+        }}
+      />
     </div>
   );
 }
