@@ -4,7 +4,9 @@ import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
 import { timeAgo } from '@/lib/format';
+import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
 
@@ -87,13 +89,15 @@ const METHOD_OPTIONS = [
 
 export function ProxyPanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useProxy(engId);
+  const query = useProxy(engId);
+  const { data, isLoading } = query;
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [q, setQ] = useUrlState('proxyQuery', { default: '', debounce: 250 });
   const [method, setMethod] = useUrlState('proxyMethod', { default: '', parse: oneOf(METHOD_OPTIONS.map((o) => o.value)), history: 'replace' });
 
   const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
 
+  if (loadFailed(query)) return <LoadError what="the traffic" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No proxy activity yet.</Empty>;
 
@@ -134,7 +138,10 @@ export function ProxyPanel() {
           {filtered.map((p) => (
             <Fragment key={p.id}>
               <tr
+                tabIndex={0}
+                aria-expanded={expandedId === p.id}
                 onClick={() => setExpandedId(expandedId === p.id ? null : p.id)}
+                onKeyDown={onActivate(() => setExpandedId(expandedId === p.id ? null : p.id))}
                 className="cursor-pointer border-b border-border hover:bg-panel2"
               >
                 <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="#">

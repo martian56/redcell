@@ -131,7 +131,7 @@ async def test_run_nmap_records_hosts(monkeypatch):
     r = _runner(NMAP_XML)
     recorded: list[dict] = []
 
-    async def fake_host(a):
+    async def fake_host(a, **kw):
         recorded.append(a)
 
     monkeypatch.setattr(r, "_record_host", fake_host)

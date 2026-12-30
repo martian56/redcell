@@ -1523,17 +1523,22 @@ svg.chart {
 .kv {
   display: flex;
   justify-content: space-between;
+  gap: 12px;
   padding: 7px 0;
   border-bottom: 1px solid var(--line-soft);
   font-size: 12.5px;
 }
 .kv .k {
+  flex-shrink: 0;
   color: var(--tx-3);
+  flex-shrink: 0;
 }
 .kv .v {
   color: var(--tx);
   font-weight: 450;
   text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .tagpill {
   display: inline-flex;

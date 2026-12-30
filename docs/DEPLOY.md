@@ -43,6 +43,8 @@ curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh |
 
 `install.sh` downloads the repository into `~/redcell` (set `REDCELL_DIR` to change that), installs git if needed and runs `deploy.sh`. `deploy.sh` installs Docker if needed, asks how REDCELL will be reached, writes `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. You can also clone the repository and run `./deploy.sh` yourself.
 
+You do not need to copy `.env.example` first. It is meant for development. `deploy.sh` stops if `REDCELL_ADMIN_PASSWORD` is `admin`, because that password only works in development.
+
 To run it without questions, set the answers in the environment: `REDCELL_DEPLOY_MODE` (`ip`, `domain` or `proxy`), `REDCELL_DOMAIN` for the two domain modes, `REDCELL_ACCEPT_HTTP=1` to accept plain HTTP in `ip` mode, and `REDCELL_INSTALL_DOCKER=1` to install Docker without asking.
 
 To install a certain release and stay on it, add `REDCELL_REF=vX.Y.Z`. See [Staying on a version](UPDATING.md#staying-on-a-version).
@@ -169,7 +171,7 @@ How it behaves:
 - **Routes.** Only what the VPN config routes goes through the tunnel. Lab files push the lab ranges, so the agent reaches the targets through the VPN and everything else as before. Model calls run in the worker, not in the container, so they never use the lab VPN.
 - **Reverse shells.** Listeners for a VPN session run inside the container, and the callback address handed to payloads is the tunnel address, so shells from lab machines come straight back through the VPN without ngrok or open ports.
 - **Drops.** REDCELL checks the tunnel every 15 seconds. If it drops, tool commands wait while it reconnects, and traffic for the VPN's ranges is blocked rather than sent out the normal route. If it cannot reconnect, the chat says so and commands stay blocked until you press Reconnect or stop the run.
-- **After the run.** When the run ends with no shell or listener open on the tunnel, the container and the tunnel are closed, so a platform that allows one connection at a time is free again. When a caught shell or a listener is still open, the container and the tunnel stay up with the same checks, so you can keep working in the shell from Terminals, and the next run or Resume reuses them. They close when the last shell or listener closes, when you press **Disconnect** next to the VPN status, or when the session is archived or deleted. The operator terminal of a VPN session opens inside that container while the tunnel is up, so it reaches the lab too.
+- **After the run.** When the run ends with no shell or listener open on the tunnel, the container and the tunnel are closed, so a platform that allows one connection at a time is free again. When a caught shell or a listener is still open, the container and the tunnel stay up with the same checks, so you can keep working in the shell from Terminals, and the next run or Resume reuses them. They close when the last shell or listener closes, when you press **Disconnect** next to the VPN status, or when the session is archived or deleted. The operator terminal of a VPN session opens inside that container while the tunnel is up, so it reaches the lab too. When no tunnel is up, a new terminal says so and does not open. During a reconnect it can open, and traffic for the VPN's ranges stays blocked until the tunnel is back.
 - **What is removed from the file.** Scripts never run: `up`, `down`, `route-up` and the other hook directives, and WireGuard `PreUp`, `PostUp`, `PreDown` and `PostDown`, are removed when the file is saved, and the profile page lists what was removed. Files that load plugins or engines, include other files, or point at certificates outside the file are refused; embed the certificates inline, the way platform downloads already do.
 - **Secrets.** The config, private keys and password are encrypted at rest with the same key as provider keys and are never shown again. They are written only inside the session container, with 0600 permissions, and deleted as soon as the tunnel is up.
 - **Remote servers.** A session on a remote execution server runs its VPN in the Kali container on that server. The server needs a tun device (`/dev/net/tun`); **Test** on the Servers page reports whether it has one, and the session settings warn when the chosen server does not.
@@ -210,7 +212,9 @@ Browsers treat `http://localhost` as a secure context, so a local `docker compos
 
 ## First login
 
-The first run generates an admin password. Read it with:
+If you set `REDCELL_ADMIN_USERNAME` or `REDCELL_ADMIN_PASSWORD` in `.env` before the first deploy, sign in with those. They are used when the account is first created, so changing the password there later does not change the login.
+
+Otherwise the first run generates an admin password. Read it with:
 
 ```bash
 docker compose exec api cat /run/redcell/admin_password
@@ -256,6 +260,25 @@ You can also update from the console: see [UPDATING.md](UPDATING.md) for the in-
 ## Changing how it is reached
 
 Re-run `./deploy.sh` and pick a different option, or edit `SITE_ADDRESS`, `CADDYFILE`, `REDCELL_COOKIE_SECURE`, and `REDCELL_CORS_ORIGINS` in `.env` and run `docker compose up -d`.
+
+## Settings in .env
+
+`docker-compose.yml` passes only the settings it lists to the API and the worker. Put the ones you want to change in `.env` and run `docker compose up -d`. Leave the others out to keep the defaults.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `REDCELL_WORKER_MAX_JOBS` | `10` | Jobs the worker runs at the same time: runs, reports and open terminals |
+| `REDCELL_SKILLS_DIR` | not set | Folder on the server with your own playbooks. See [Skills](SKILLS.md#adding-your-own) |
+| `REDCELL_JWT_TTL_HOURS` | `168` | Hours until a login expires |
+| `REDCELL_RATE_LIMIT_ENABLED` | `true` | Limits repeated requests, such as login attempts. Keep it on |
+| `REDCELL_LLM_NUM_RETRIES` | `2` | Retries after a failed model call |
+| `REDCELL_LLM_TIMEOUT_SECONDS` | `120` | Time limit for one model call |
+| `REDCELL_PLANNING_FOOTPRINT_CALLS` | `20` | Most footprint commands in one planning chat |
+| `REDCELL_PLANNING_COST_CAP_USD` | `0.5` | Model spend at which a planning chat stops running commands |
+| `REDCELL_LOG_LEVEL` | `INFO` | `DEBUG`, `INFO`, `WARNING` or `ERROR` |
+| `REDCELL_LOG_FORMAT` | `text` | `text`, or `json` for one JSON object per line |
+
+`.env.example` describes these and the rest. The database, Redis and storage addresses are fixed in `docker-compose.yml`.
 
 ## Backups
 

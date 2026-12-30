@@ -8,6 +8,7 @@ import { oneOf, useUrlState } from '@/lib/urlState';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useNow } from '@/lib/useNow';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { AgentGraph } from './agents/AgentGraph';
 import { AgentList } from './agents/AgentList';
 import { AgentToolbar, type AgentView } from './agents/AgentToolbar';
@@ -25,7 +26,8 @@ const groupsCodec = {
 
 export function AgentsPanel() {
   const runId = useUI((s) => s.activeRunId);
-  const { data, isLoading } = useAgentGraph(runId);
+  const query = useAgentGraph(runId);
+  const { data, isLoading } = query;
   const { data: run } = useRun(runId);
   useLiveUsage(runId);
   const { selectedId, selectAgent } = useSelectAgent();
@@ -48,6 +50,7 @@ export function AgentsPanel() {
   const matches = useMemo(() => (filtered ? new Set(matching.map((a) => a.id)) : null), [filtered, matching]);
   const now = useNow(nodes.some(isActive));
 
+  if (loadFailed(query)) return <LoadError what="the agents" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (nodes.length === 0) return <Empty>No active run.</Empty>;
 

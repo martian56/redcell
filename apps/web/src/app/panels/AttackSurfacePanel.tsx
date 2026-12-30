@@ -4,6 +4,7 @@ import { useAttackSurface } from '@/features/hooks';
 import { useUrlState } from '@/lib/urlState';
 import { filterHosts, hostSources } from '@/features/panelFilters';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { HostDetail } from './HostDetail';
 
@@ -12,7 +13,8 @@ const th =
 
 export function AttackSurfacePanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useAttackSurface(engId);
+  const query = useAttackSurface(engId);
+  const { data, isLoading } = query;
   const [q, setQ] = useUrlState('hostQuery', { default: '', debounce: 250 });
   const [sourceParam, setSource] = useUrlState('hostSource', { default: '', history: 'replace' });
   const [openId, setOpenId] = useState<string | null>(null);
@@ -30,6 +32,7 @@ export function AttackSurfacePanel() {
     returnTo.current = null;
   }, [open]);
 
+  if (loadFailed(query)) return <LoadError what="the hosts" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No hosts mapped yet.</Empty>;
 
