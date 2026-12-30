@@ -150,7 +150,13 @@ describe('plugins', () => {
   it.each([
     ['acme/lab', 'acme/lab'],
     ['https://github.com/acme/lab', 'acme/lab'],
+    ['https://www.github.com/acme/lab', 'acme/lab'],
+    ['github.com/acme/lab', 'acme/lab'],
+    ['www.github.com/acme/lab', 'acme/lab'],
+    ['github.com/acme/lab/tree/v1', 'acme/lab@v1'],
     ['https://github.com/acme/lab.git/', 'acme/lab'],
+    ['github.com/acme/lab.git', 'acme/lab'],
+    ['www.github.com/acme/lab/', 'acme/lab'],
     ['https://github.com/acme/lab/tree/feature/x', 'acme/lab@feature/x'],
   ])('previews %s', async (source, expected) => {
     expect((await client.plugins.preview({ source })).source).toBe(expected);
@@ -191,8 +197,22 @@ describe('plugins', () => {
     await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
   });
 
+  it.each([
+    'github.com/acme/..',
+    'acme/.git',
+    'github.com/-acme/lab',
+    'github.com/acme/lab/tree/v1..v2',
+    'github.com/acme/lab/tree/a//b',
+    'acme/lab@-x',
+    'acme/lab@v1/',
+  ])('refuses %s like the server does', async (source) => {
+    await expect(client.plugins.preview({ source })).rejects.toThrow('422');
+  });
+
   it('refuses an address outside GitHub', async () => {
     await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
+    await expect(client.plugins.preview({ source: 'http://github.com/acme/lab' })).rejects.toThrow('422');
+    await expect(client.plugins.preview({ source: 'http://www.github.com/acme/lab' })).rejects.toThrow('422');
   });
 });
 
