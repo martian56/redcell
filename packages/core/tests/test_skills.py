@@ -354,3 +354,25 @@ def test_render_gives_each_skill_an_equal_share():
     assert len(rendered) <= 2000
     assert rendered.endswith("closing step")
 
+
+def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog):
+    import logging
+
+    from redcell_core.skills.loader import SESSION_KINDS
+
+    skill_dir = tmp_path / "web-demo"
+    skill_dir.mkdir()
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: web-demo\ndescription: Demo playbook.\nkinds: [web]\n---\n\nCheck the app.\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING, logger="redcell.skills.loader"):
+        loaded = load_skills(extra_dir=tmp_path)
+    assert any(s.name == "web-demo" for s in loaded)
+    warning = "\n".join(r.getMessage() for r in caplog.records)
+    assert str(skill_file) in warning
+    assert "web" in warning
+    for kind in SESSION_KINDS:
+        assert kind in warning
+

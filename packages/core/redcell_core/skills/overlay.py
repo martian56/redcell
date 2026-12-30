@@ -9,12 +9,11 @@ from typing import Protocol
 
 from redcell_core.logs import get_logger
 
-from .loader import Skill, SkillError, parse_skill_text
+from .loader import SESSION_KINDS, Skill, SkillError, parse_skill_text
 from .registry import builtin_names, load_skills
 
 logger = get_logger("skills.overlay")
 
-SESSION_KINDS = ("general", "network", "osint", "code", "mobile")
 MAX_SKILL_BYTES = 1024 * 1024
 SKILL_NAME = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9 ._()+-]{0,78}[A-Za-z0-9.)+])?$")
 
