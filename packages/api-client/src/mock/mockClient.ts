@@ -548,11 +548,16 @@ const skillSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-
 function mockPluginSource(text: string): string {
   const raw = text.trim();
   const match =
-    /^([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(raw) ??
-    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
+    /^([A-Za-z\d][A-Za-z\d-]{0,38})\/([\w.-]{1,100})(?:@(.+))?$/.exec(raw) ??
+    /^(?:https:\/\/)?(?:www\.)?github\.com\/([A-Za-z\d][A-Za-z\d-]{0,38})\/([\w.-]{1,100})(?:\/tree\/(.+?))?\/?$/.exec(raw);
   if (!match) throw new Error('422 Enter a GitHub repository as owner/repo');
-  const [, owner, repo = '', ref] = match;
-  return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
+  const [, owner, rawRepo = '', ref] = match;
+  const repo = rawRepo.replace(/\.git$/, '');
+  if (['', '.', '..'].includes(repo)) throw new Error('422 That repository name is not valid.');
+  if (ref !== undefined && (!/^\w[\w./+-]{0,199}$/.test(ref) || /\.\.|\/\/|\/$/.test(ref))) {
+    throw new Error('422 That branch, tag or commit name is not valid.');
+  }
+  return `${owner}/${repo}${ref ? `@${ref}` : ''}`;
 }
 
 const MOCK_ENTRIES: PluginEntry[] = [
@@ -1253,7 +1258,7 @@ export function createMockClient(): ApiClient {
         await delay();
         const session = requireSession(sessionId);
         session.servers = session.servers.filter((sv) => !(sv.serverId === serverId && sv.role === role));
-        if (role === 'execution') session.serverId = undefined;
+        if (role === 'execution' && session.serverId === serverId) session.serverId = undefined;
         return structuredClone(session.servers);
       },
     },
