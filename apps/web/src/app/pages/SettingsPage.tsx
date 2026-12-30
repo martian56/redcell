@@ -48,7 +48,7 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
   {
     key: 'operatorQuestions',
     label: 'Run waiting for you',
-    desc: 'When a run asks you a question and waits for the answer.',
+    desc: 'When a run asks you a question or waits for your approval.',
   },
   { key: 'runFinished', label: 'Run finished', desc: 'When a run completes.' },
   { key: 'runFailed', label: 'Run failed or stopped', desc: 'When a run fails or is stopped.' },

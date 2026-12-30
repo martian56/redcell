@@ -77,7 +77,7 @@ export function SessionSettingsPanel() {
           {isMobile && session.vpnProfileId ? <VpnSection session={session} /> : null}
           {!planning ? (
             <p className="mb-4 text-[12px] text-faint">
-              Changes apply to the next run. Name, client and interception mode apply right away.
+              Changes apply to the next run after you save. Name, client and interception mode apply to the current run once saved.
             </p>
           ) : null}
           <SessionSettingsForm

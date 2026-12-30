@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from redcell_core import steer
 from redcell_core.bus import bus, interception_channel
 from redcell_core.repositories import interceptions as interceptions_repo
 from redcell_core.repositories import sessions as sessions_repo
@@ -75,11 +76,32 @@ async def decide_event(
     await _get_session(s, sid)
     if body.status not in ("approved", "denied"):
         raise HTTPException(422, "status must be 'approved' or 'denied'")
+    if body.approve_tool_for_run and body.status != "approved":
+        raise HTTPException(422, "approveToolForRun is only valid when approving")
+    existing = await interceptions_repo.get_event(s, event_id)
+    if existing is None or existing.session_id != sid:
+        raise HTTPException(404, "event not found")
     row = await interceptions_repo.decide_event(s, event_id, body.status, body.decided_by)
     if row is None:
         raise HTTPException(404, "event not found")
+    extra_rows = []
+    if body.approve_tool_for_run:
+        extra_rows = await interceptions_repo.decide_pending_for_run(
+            s,
+            row.run_id,
+            "approved",
+            body.decided_by,
+            tool_name=row.tool_name,
+            exclude_event_id=row.id,
+        )
     schema = InterceptionEvent.model_validate(row)
     await s.commit()
+    if body.approve_tool_for_run:
+        await steer.approve_tool_for_run(row.run_id, row.tool_name)
+    payload = {"status": body.status, "approveToolForRun": body.approve_tool_for_run}
     channel = interception_channel(event_id)
-    await bus.publish_json(channel, signed(channel, {"status": body.status}))
+    await bus.publish_json(channel, signed(channel, payload))
+    for extra in extra_rows:
+        extra_channel = interception_channel(extra.id)
+        await bus.publish_json(extra_channel, signed(extra_channel, payload))
     return schema

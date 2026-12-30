@@ -219,4 +219,28 @@ describe('InterceptionPanel pending calls', () => {
     expect(useToasts.getState().toasts[0]).toMatchObject({ title: 'The decision could not be sent.', tone: 'error' });
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
   });
+
+  it('approves all pending calls of the same kind for this run and uses the stacked card layout', async () => {
+    const first = pending('ev-1', { command: 'id' });
+    const sameTool = pending('ev-2', { command: 'whoami' });
+    const otherTool = { ...pending('ev-3', { port: 4444 }), toolName: 'start_listener' };
+    h.api.interceptions.listEvents.mockResolvedValue([first, sameTool, otherTool]);
+    h.api.interceptions.decideEvent.mockResolvedValue({ ...first, status: 'approved' });
+    const user = renderPending();
+
+    const table = await screen.findByRole('table');
+    expect(table).toHaveClass('interception-pending-cards');
+    const [approveAll] = screen.getAllByRole('button', { name: 'Approve all of this kind for this run' }) as [HTMLElement];
+    h.api.interceptions.listEvents.mockRejectedValue(new Error('500'));
+    await user.click(approveAll);
+
+    expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
+      'ses-1',
+      'ev-1',
+      { status: 'approved', decidedBy: 'human', approveToolForRun: true },
+    );
+    await waitFor(() => expect(screen.queryByText('id')).toBeNull());
+    expect(screen.queryByText('whoami')).toBeNull();
+    expect(screen.getByText('start_listener')).toBeInTheDocument();
+  });
 });

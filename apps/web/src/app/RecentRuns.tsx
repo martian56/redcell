@@ -29,15 +29,22 @@ export function RecentRuns({ consoleSessionId }: { consoleSessionId: string | nu
       {runs.slice(0, RECENT_RUNS_LIMIT).map((run) => {
         const current = consoleSessionId === run.sessionId && shownRunId === run.id;
         const wait = run.waitingForOperator ?? null;
+        const approval = wait?.kind === 'approval';
         return (
           <button
             key={run.id}
             type="button"
             className={`run ${DOT_CLASS[run.status] ?? 'stopped'}${wait ? ' waiting' : ''}${current ? ' on' : ''}`}
             aria-current={current ? 'page' : undefined}
-            aria-label={`${run.sessionName}, ${run.name}, ${wait ? 'Waiting for you' : runStatusWord(run.status)}`}
-            data-tip={wait ? `${run.name} is waiting for your answer` : `${run.name} in ${run.sessionName}`}
-            onClick={() => openRun(run.sessionId, run.id, wait?.messageId)}
+            aria-label={`${run.sessionName}, ${run.name}, ${wait ? (approval ? 'Waiting for approval' : 'Waiting for you') : runStatusWord(run.status)}`}
+            data-tip={
+              wait
+                ? approval
+                  ? `${run.name} is waiting for approval`
+                  : `${run.name} is waiting for your answer`
+                : `${run.name} in ${run.sessionName}`
+            }
+            onClick={() => openRun(run.sessionId, run.id, approval ? null : wait?.messageId, approval ? wait?.eventId : null)}
           >
             <span className="d" />
             <span className="rt">

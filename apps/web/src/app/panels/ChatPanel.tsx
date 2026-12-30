@@ -4,11 +4,13 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
-import { Spinner } from '@/components/ui/primitives';
+import { Button, Spinner } from '@/components/ui/primitives';
 import { draftPlaybooks, readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
+  useDecideInterceptionEvent,
   useFindings,
   useHelpers,
+  useInterceptionEvents,
   useKnowledgeUses,
   useLoot,
   useRun,
@@ -21,7 +23,7 @@ import {
 } from '@/features/hooks';
 import { useApi } from '@/lib/api';
 import { errorDetail } from '@/lib/errors';
-import { shortDate } from '@/lib/format';
+import { shortDate, timeAgo } from '@/lib/format';
 import {
   MAX_PLAYBOOKS_PER_MESSAGE,
   filterSlashItems,
@@ -43,7 +45,8 @@ import { QUICK_STARTS } from '../session/quickStarts';
 import { useStartRun } from '../session/useStartRun';
 import { liveRunOf } from '../useConsoleRun';
 import { useWorkspace } from '@/store/workspace';
-import type { ChatAttachment, ChatMessage, EventMsg, Finding, LootItem, Run } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, EventMsg, Finding, InterceptionEvent, LootItem, Run } from '@redcell/api-client';
+import { CallArguments } from './interceptionArgs';
 import {
   ImageThumb,
   Lightbox,
@@ -464,6 +467,79 @@ function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }
   );
 }
 
+function ApprovalPromptCard({
+  sessionId,
+  event,
+  flashed,
+}: {
+  sessionId: string;
+  event: InterceptionEvent;
+  flashed: boolean;
+}) {
+  const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
+  const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
+    decide.mutate(
+      approveToolForRun
+        ? { status, decidedBy: 'human', approveToolForRun: true }
+        : { status, decidedBy: 'human' },
+    );
+
+  return (
+    <div
+      data-approval-id={event.id}
+      className={cn(
+        'msg-in rounded-xl border border-border2 bg-panel2 px-4 py-3 text-text',
+        flashed && 'q-flash',
+      )}
+    >
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="pill waiting pointer-events-none">
+          <span className="d" />
+          Waiting for approval
+        </span>
+        <span className="font-mono text-[12.5px] font-semibold text-text">{event.toolName}</span>
+        <span className="font-mono text-[11px] text-faint">
+          {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
+        </span>
+        <span className="ml-auto font-mono text-[11px] text-faint">{timeAgo(event.createdAt)}</span>
+      </div>
+      <div className="mb-3 rounded-lg border border-border bg-bg2 px-3 py-2 font-mono text-[11.5px]">
+        <CallArguments args={event.arguments} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          className="h-7 px-3 text-[12px]"
+          disabled={isDeciding}
+          aria-busy={isDeciding}
+          onClick={() => send('approved')}
+        >
+          Approve
+        </Button>
+        <Button
+          variant="default"
+          className="h-7 px-3 text-[12px]"
+          disabled={isDeciding}
+          aria-busy={isDeciding}
+          data-tip={`Auto-approve ${event.toolName} calls for the rest of this run`}
+          onClick={() => send('approved', true)}
+        >
+          Approve all of this kind for this run
+        </Button>
+        <Button
+          variant="danger"
+          className="h-7 px-3 text-[12px]"
+          disabled={isDeciding}
+          aria-busy={isDeciding}
+          onClick={() => send('denied')}
+        >
+          Deny
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function ChatPanel() {
   const runId = useUI((s) => s.activeRunId);
   const sessionId = useUI((s) => s.activeSessionId);
@@ -482,8 +558,11 @@ export function ChatPanel() {
   const runReveal = useUI((s) => s.runReveal);
   const questionFocus = useUI((s) => s.questionFocus);
   const questionHandled = useUI((s) => s.questionHandled);
+  const approvalFocus = useUI((s) => s.approvalFocus);
+  const approvalHandled = useUI((s) => s.approvalHandled);
   const { data: chatRun } = useRun(otherLive ? chatRunId : null);
-  const waitingOn = (otherLive ? chatRun : run)?.waitingForOperator?.messageId ?? null;
+  const activeWait = (otherLive ? chatRun : run)?.waitingForOperator ?? null;
+  const waitingOn = activeWait?.kind === 'approval' ? null : (activeWait?.messageId ?? null);
   const { data: findings } = useFindings(sessionId);
   const { data: loot } = useLoot(sessionId);
   const { data: session } = useSession(sessionId);
@@ -496,6 +575,18 @@ export function ChatPanel() {
   const { start: startRun, pending: starting } = useStartRun(sessionId);
   const addAssessment = useAssessmentUpload(sessionId ?? '');
   const planning = session?.status === 'planning' && run?.kind === 'planning';
+  const { data: pendingInterceptions, isFetched: interceptionsFetched } = useInterceptionEvents(
+    !planning ? sessionId : null,
+    'pending',
+  );
+  const pendingApprovals = useMemo(
+    () =>
+      (pendingInterceptions ?? [])
+        .filter((ev) => !chatRunId || ev.runId === chatRunId)
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    [pendingInterceptions, chatRunId],
+  );
+  const waitingForApproval = pendingApprovals.length > 0 || activeWait?.kind === 'approval';
   const draftKey = sessionId ?? runId ?? '';
   const [text, setText] = useState(() => readDraft(draftKey));
   const [caret, setCaret] = useState(0);
@@ -560,7 +651,7 @@ export function ChatPanel() {
 
   useEffect(() => {
     if (stick.current) toBottom(true);
-  }, [messages.length, knowledgeUses.length, pending, toBottom]);
+  }, [messages.length, knowledgeUses.length, pendingApprovals.length, pending, toBottom]);
 
   const placedFor = useRef<string | null>(null);
   const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;
@@ -606,6 +697,29 @@ export function ChatPanel() {
     const t = setTimeout(() => setFlash(null), 2400);
     return () => clearTimeout(t);
   }, [flash]);
+
+  const focusedApprovalFor = useRef(0);
+  const [approvalFlash, setApprovalFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!approvalFocus || focusedApprovalFor.current === approvalFocus.n || !scrollerEl) return;
+    const target = scrollerEl.querySelector<HTMLElement>(
+      `[data-approval-id="${CSS.escape(approvalFocus.eventId)}"]`,
+    );
+    if (!target && !interceptionsFetched) return;
+    focusedApprovalFor.current = approvalFocus.n;
+    approvalHandled?.(approvalFocus.n);
+    if (!target) return;
+    placedFor.current = `${runId}:${revealN}`;
+    stick.current = false;
+    setAtBottom(false);
+    target.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    setApprovalFlash(approvalFocus.eventId);
+  }, [approvalFocus, approvalHandled, interceptionsFetched, scrollerEl, runId, revealN, pendingApprovals.length]);
+  useEffect(() => {
+    if (!approvalFlash) return;
+    const t = setTimeout(() => setApprovalFlash(null), 2400);
+    return () => clearTimeout(t);
+  }, [approvalFlash]);
 
   useEffect(() => {
     const last = messages[messages.length - 1];
@@ -944,6 +1058,7 @@ export function ChatPanel() {
     loaded &&
     messages.length === 0 &&
     !pending &&
+    pendingApprovals.length === 0 &&
     (planning || (onlySelectedRun && !(run && !LIVE_RUN.has(run.status))));
   const live = run?.status === 'running' || run?.status === 'paused';
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
@@ -1189,7 +1304,8 @@ export function ChatPanel() {
                       />
                       {line ? <div className="text-center text-[12.5px] text-faint">{line}</div> : null}
                       {row.run.id === chatRunId &&
-                      LIVE_RUN.has((row.run.id === runId && run ? run : row.run).status) ? (
+                      LIVE_RUN.has((row.run.id === runId && run ? run : row.run).status) &&
+                      !waitingForApproval ? (
                         <div className="flex flex-col gap-4 pt-2" data-run-start={row.run.id}>
                           <div className="text-center">
                             <div className="text-[15px] font-medium text-text">The run is live. Where should it go?</div>
@@ -1398,7 +1514,17 @@ export function ChatPanel() {
                   </div>
                 );
               })}
-              {status ? <Thinking label={status.label} detail={status.detail} /> : null}
+              {sessionId
+                ? pendingApprovals.map((ev) => (
+                    <ApprovalPromptCard
+                      key={ev.id}
+                      sessionId={sessionId}
+                      event={ev}
+                      flashed={approvalFlash === ev.id}
+                    />
+                  ))
+                : null}
+              {status && !waitingForApproval ? <Thinking label={status.label} detail={status.detail} /> : null}
             </div>
           </div>
           <div className="relative flex-none px-4 pb-4 pt-1 phone-short:pb-2">

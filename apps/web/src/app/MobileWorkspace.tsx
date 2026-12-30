@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { useSession } from '@/features/hooks';
+import { usePendingApprovalCount, useSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { PANEL_LABELS, SWAPPABLE, panelsFor, type PanelId } from '@/store/workspace';
 import { useUrlState } from '@/lib/urlState';
@@ -19,6 +19,7 @@ export function MobileWorkspace() {
   const sessionId = useUI((s) => s.activeSessionId);
   const { data: session } = useSession(sessionId);
   const planning = session?.status === 'planning';
+  const pendingApprovals = usePendingApprovalCount(session && !planning ? sessionId : null);
   const allowed = planning ? panelsFor(session) : null;
   const tabs = mobileTabOrder(allowed ? SWAPPABLE.filter((p) => allowed.includes(p)) : SWAPPABLE);
   const [picked, setPicked] = useUrlState<PanelId | null>('tab', {
@@ -47,6 +48,11 @@ export function MobileWorkspace() {
             onClick={() => setPicked(p)}
           >
             {PANEL_LABELS[p]}
+            {p === 'interceptions' && pendingApprovals > 0 ? (
+              <span className="ptab-badge" aria-label={`${pendingApprovals} pending approvals`}>
+                {pendingApprovals}
+              </span>
+            ) : null}
           </button>
         ))}
       </div>

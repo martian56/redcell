@@ -13,6 +13,8 @@ const h = vi.hoisted(() => {
     runReveal: null as { runId: string; n: number } | null,
     questionFocus: null as { messageId: string; n: number } | null,
     questionHandled: vi.fn(),
+    approvalFocus: null as { eventId: string; n: number } | null,
+    approvalHandled: vi.fn(),
   };
   const runs: Run[] = [
     {
@@ -78,6 +80,10 @@ const h = vi.hoisted(() => {
     },
     skills: { list: vi.fn(async () => skills) },
     events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []), sessionHistory: vi.fn(async (): Promise<EventMsg[]> => []) },
+    interceptions: {
+      listEvents: vi.fn(async () => []),
+      decideEvent: vi.fn(async () => ({})),
+    },
     findings: { list: vi.fn(async () => []) },
     loot: { list: vi.fn(async () => []) },
     files: {
@@ -1185,5 +1191,65 @@ describe('knowledge used by a run', () => {
         r.kind === 'knowledge' ? `${r.uses.map((u) => u.id).join('+')}:${r.divider}` : r.kind === 'message' ? `${r.message.id}:${r.divider}` : r.kind,
       ),
     ).toEqual(['m1:true', 'a+b:false', 'm2:false', 'c:true', 'm4:false', 'm3:false']);
+  });
+});
+
+describe('inline approvals in chat', () => {
+  const pendingApproval = {
+    id: 'ie-1',
+    runId: 'run-2',
+    sessionId: 'ses-1',
+    toolName: 'shell_exec',
+    arguments: { shellId: 'sh-1', command: 'id' },
+    status: 'pending' as const,
+    createdAt: '2026-12-02T10:02:00Z',
+  };
+
+  afterEach(() => {
+    h.api.interceptions.listEvents.mockReset().mockResolvedValue([]);
+    h.api.interceptions.decideEvent.mockReset().mockResolvedValue({});
+    h.sessionHistory.mockResolvedValue(h.thread);
+    h.ui.approvalFocus = null;
+    h.ui.approvalHandled.mockClear();
+  });
+
+  it('shows the pending approval in chat even on an empty run, hides Thinking, and sends Approve all for this run', async () => {
+    h.sessionHistory.mockResolvedValue([]);
+    h.api.interceptions.listEvents.mockResolvedValue([pendingApproval] as never);
+    h.api.interceptions.decideEvent.mockResolvedValue({ ...pendingApproval, status: 'approved' } as never);
+    renderPanel();
+
+    const card = (await screen.findByText('Waiting for approval')).closest('[data-approval-id="ie-1"]') as HTMLElement;
+    expect(card).toBeInTheDocument();
+    expect(within(card).getByText('shell_exec')).toBeInTheDocument();
+    expect(within(card).getByText('id')).toBeInTheDocument();
+    expect(screen.queryByText('Thinking')).toBeNull();
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Approve all of this kind for this run' }));
+    await waitFor(() =>
+      expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith('ses-1', 'ie-1', {
+        status: 'approved',
+        decidedBy: 'human',
+        approveToolForRun: true,
+      }),
+    );
+  });
+
+  it('scrolls and highlights the targeted approval card when approvalFocus is set', async () => {
+    const scrollIntoView = vi.fn();
+    const orig = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    h.api.interceptions.listEvents.mockResolvedValue([pendingApproval] as never);
+    h.ui.approvalFocus = { eventId: 'ie-1', n: 7 };
+    try {
+      renderPanel();
+      await screen.findByText('Waiting for approval');
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', behavior: 'smooth' }));
+      const card = document.querySelector('[data-approval-id="ie-1"]');
+      expect(card).toHaveClass('q-flash');
+      expect(h.ui.approvalHandled).toHaveBeenCalledWith(7);
+    } finally {
+      Element.prototype.scrollIntoView = orig;
+    }
   });
 });

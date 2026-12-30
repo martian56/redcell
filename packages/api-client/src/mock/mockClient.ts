@@ -1945,13 +1945,27 @@ export function createMockClient(): ApiClient {
           if (params?.status) filtered = filtered.filter((e) => e.status === params.status);
           return structuredClone(filtered);
         },
-        async decideEvent(_sessionId: string, eventId: string, input: { status: string; decidedBy?: string }) {
+        async decideEvent(
+          _sessionId: string,
+          eventId: string,
+          input: { status: string; decidedBy?: string; approveToolForRun?: boolean },
+        ) {
           await delay(100);
           const ev = events.find((e) => e.id === eventId);
           if (!ev) throw new Error('event not found');
+          const decidedAt = new Date().toISOString();
           ev.status = input.status as InterceptionEvent['status'];
           ev.decidedBy = (input.decidedBy ?? 'human') as InterceptionEvent['decidedBy'];
-          ev.decidedAt = new Date().toISOString();
+          ev.decidedAt = decidedAt;
+          if (input.status === 'approved' && input.approveToolForRun) {
+            for (const other of events) {
+              if (other.id !== ev.id && other.runId === ev.runId && other.toolName === ev.toolName && other.status === 'pending') {
+                other.status = 'approved';
+                other.decidedBy = ev.decidedBy;
+                other.decidedAt = decidedAt;
+              }
+            }
+          }
           return structuredClone(ev);
         },
       };

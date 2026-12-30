@@ -18,7 +18,9 @@ export function PanelWindowPage() {
   const [params] = useSearchParams();
   const runParam = params.get('run');
   const askParam = params.get('ask');
+  const approveParam = params.get('approve');
   const focusQuestion = useUI((s) => s.focusQuestion);
+  const focusApproval = useUI((s) => s.focusApproval);
   const sessionId = id ?? null;
   const panelId = panel && SWAPPABLE.includes(panel as PanelId) ? (panel as PanelId) : null;
   const setActiveSession = useUI((s) => s.setActiveSession);
@@ -37,12 +39,18 @@ export function PanelWindowPage() {
   }, [session, runParam, setActiveRun]);
 
   const asked = useRef<string | null>(null);
+  const approved = useRef<string | null>(null);
   const loaded = !!session;
   useEffect(() => {
     if (!loaded || !askParam || asked.current === askParam) return;
     asked.current = askParam;
     focusQuestion(askParam);
   }, [loaded, askParam, focusQuestion]);
+  useEffect(() => {
+    if (!loaded || !approveParam || approved.current === approveParam) return;
+    approved.current = approveParam;
+    focusApproval(approveParam);
+  }, [loaded, approveParam, focusApproval]);
 
   useEffect(() => {
     if (!sessionId || !panelId || !allowed) return;

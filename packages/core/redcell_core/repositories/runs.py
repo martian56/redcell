@@ -117,6 +117,25 @@ async def set_status(s: AsyncSession, rid: str, status: str) -> Run | None:
     return row
 
 
+async def pause_timer(s: AsyncSession, rid: str) -> None:
+    row = await _locked(s, rid)
+    if row is None or not row.active_since:
+        return
+    now = dt.datetime.now(dt.UTC)
+    active = int((now - dt.datetime.fromisoformat(row.active_since)).total_seconds())
+    row.elapsed_sec = (row.elapsed_sec or 0) + max(0, active)
+    row.active_since = None
+    await s.flush()
+
+
+async def resume_timer(s: AsyncSession, rid: str) -> None:
+    row = await _locked(s, rid)
+    if row is None or row.status != "running" or row.active_since:
+        return
+    row.active_since = dt.datetime.now(dt.UTC).isoformat()
+    await s.flush()
+
+
 async def set_failed(s: AsyncSession, rid: str, reason: str | None) -> Run | None:
     row = await _locked(s, rid)
     if row:

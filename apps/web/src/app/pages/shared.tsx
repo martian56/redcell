@@ -5,7 +5,7 @@ import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hook
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
 import { runPath, sessionPath } from '../useConsoleRun';
-import { ASK_PARAM } from '../useJumpToQuestion';
+import { APPROVE_PARAM, ASK_PARAM } from '../useJumpToQuestion';
 import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
 
 export function onActivate(fn: () => void) {
@@ -30,6 +30,9 @@ export function sessionHref(s: Session): string {
   const wait = s.waitingForOperator;
   if (!s.waitingRunId) return sessionPath(s.id);
   const path = runPath(s.id, s.waitingRunId);
+  if (wait?.kind === 'approval') {
+    return wait.eventId ? `${path}&${APPROVE_PARAM}=${encodeURIComponent(wait.eventId)}` : path;
+  }
   return wait?.messageId ? `${path}&${ASK_PARAM}=${encodeURIComponent(wait.messageId)}` : path;
 }
 
@@ -80,7 +83,9 @@ function SessionCells({
       </td>
       <td data-label="Status">
         {waiting ? (
-          <span className="status waiting">Waiting for you</span>
+          <span className="status waiting">
+            {s.waitingForOperator?.kind === 'approval' ? 'Waiting for approval' : 'Waiting for you'}
+          </span>
         ) : (
           <span className={`status${s.status === 'active' ? ' live' : ''}`} style={{ textTransform: 'capitalize' }}>
             {s.status}

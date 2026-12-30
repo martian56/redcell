@@ -14,6 +14,7 @@ from redcell_core.bus import (
     bus,
     chat_channel,
     control_channel,
+    interception_channel,
     shell_channel,
     shell_input_channel,
     vpn_control_channel,
@@ -37,6 +38,7 @@ from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
+from redcell_core.repositories import interceptions as interceptions_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
@@ -110,6 +112,28 @@ router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 _WAITING_STATUSES = frozenset({"running", "paused", "queued"})
 
 
+async def _operator_waits(s: AsyncSession, run_ids: list[str]) -> dict[str, OperatorWait]:
+    if not run_ids:
+        return {}
+    questions = await steer.awaiting_many(run_ids)
+    approvals = await interceptions_repo.pending_by_runs(s, run_ids)
+    out: dict[str, OperatorWait] = {}
+    for rid in run_ids:
+        if rid in questions:
+            approval = approvals.get(rid)
+            out[rid] = OperatorWait(**questions[rid], pending_count=approval[1] if approval else 0)
+        elif rid in approvals:
+            ev, count = approvals[rid]
+            out[rid] = OperatorWait(
+                kind="approval",
+                asked_at=ev.created_at,
+                event_id=ev.id,
+                tool_name=ev.tool_name,
+                pending_count=count,
+            )
+    return out
+
+
 async def _session_schema(s: AsyncSession, row) -> Session:
     sch = Session.model_validate(row)
     sch.findings_count = await sessions_repo.findings_count(s, row.id)
@@ -117,11 +141,11 @@ async def _session_schema(s: AsyncSession, row) -> Session:
     attached = await session_servers_repo.list_for_session(s, row.id)
     sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
     live = [r.id for r in await runs_repo.live_for_session(s, row.id) if r.status in _WAITING_STATUSES]
-    waits = await steer.awaiting_many(live)
+    waits = await _operator_waits(s, live)
     waiting = row.active_run_id if row.active_run_id in waits else next(iter(waits), None)
     if waiting is not None:
         sch.waiting_run_id = waiting
-        sch.waiting_for_operator = OperatorWait(**waits[waiting])
+        sch.waiting_for_operator = waits[waiting]
     return sch
 
 
@@ -148,14 +172,13 @@ async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
     ids = [r.id for r in rows]
     finding_counts = await findings_repo.counts_by_run(s, ids)
     message_counts = await chat_repo.counts_by_run(s, ids)
-    waits = await steer.awaiting_many([r.id for r in rows if r.status in _WAITING_STATUSES])
+    waits = await _operator_waits(s, [r.id for r in rows if r.status in _WAITING_STATUSES])
     out = []
     for r in rows:
         sch = Run.model_validate(r)
         sch.finding_count = finding_counts.get(r.id, 0)
         sch.message_count = message_counts.get(r.id, 0)
-        wait = waits.get(r.id)
-        sch.waiting_for_operator = OperatorWait(**wait) if wait else None
+        sch.waiting_for_operator = waits.get(r.id)
         out.append(sch)
     return out
 
@@ -488,9 +511,14 @@ async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
     await _change_run_status(s, run, "stopped", runs_repo.LIVE_STATUSES,
                              "Only a queued, running or paused run can be stopped.")
+    cancelled = await interceptions_repo.decide_pending_for_run(s, rid, "denied", "system")
     schema = Run.model_validate(run)
     await s.commit()
     await steer.set_awaiting(rid, False)
+    await steer.clear_approved_tools(rid)
+    for ev in cancelled:
+        channel = interception_channel(ev.id)
+        await bus.publish_json(channel, signed(channel, {"status": "denied"}))
     await bus.publish_json(control_channel(rid), {"action": "stop"})
     return schema
 

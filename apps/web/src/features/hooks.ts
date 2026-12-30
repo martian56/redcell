@@ -148,18 +148,22 @@ export function useRun(id: string | null) {
 
 export function useElapsed(run: Run | undefined): number {
   const sinceMs = run?.activeSince ? new Date(run.activeSince).getTime() : 0;
+  const approvalWait = run?.waitingForOperator?.kind === 'approval' ? run.waitingForOperator : null;
+  const frozenAt = approvalWait?.askedAt ? new Date(approvalWait.askedAt).getTime() : Number.NaN;
+  const pausedForApproval = !!approvalWait;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!sinceMs) return;
+    if (!sinceMs || pausedForApproval) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [sinceMs]);
+  }, [sinceMs, pausedForApproval]);
 
   if (!run) return 0;
   if (!sinceMs) return run.elapsedSec;
-  return run.elapsedSec + Math.max(0, Math.floor((now - sinceMs) / 1000));
+  const endMs = pausedForApproval && !Number.isNaN(frozenAt) ? frozenAt : now;
+  return run.elapsedSec + Math.max(0, Math.floor((endMs - sinceMs) / 1000));
 }
 
 // Panels poll while open to track a live run without a per-entity websocket.
@@ -1133,12 +1137,18 @@ export function useDeleteInterceptionRule() {
 
 export function useInterceptionEvents(sessionId: string | null, status?: string) {
   const api = useApi();
+  const available = typeof api?.interceptions?.listEvents === 'function';
   return useQuery({
     queryKey: ['interception-events', sessionId, status],
     queryFn: () => api.interceptions.listEvents(sessionId as string, status ? { status } : undefined),
-    enabled: !!sessionId,
+    enabled: !!sessionId && available,
     refetchInterval: 2500,
   });
+}
+
+export function usePendingApprovalCount(sessionId: string | null): number {
+  const { data } = useInterceptionEvents(sessionId, 'pending');
+  return data?.length ?? 0;
 }
 
 export function useDecideInterceptionEvent(sessionId: string, eventId: string) {
@@ -1149,11 +1159,30 @@ export function useDecideInterceptionEvent(sessionId: string, eventId: string) {
     mutationKey,
     mutationFn: (input: Parameters<typeof api.interceptions.decideEvent>[2]) =>
       api.interceptions.decideEvent(sessionId, eventId, input),
-    onSuccess: async () => {
+    onSuccess: async (decided, input) => {
       const pending = ['interception-events', sessionId, 'pending'];
       await qc.cancelQueries({ queryKey: pending });
-      qc.setQueryData<InterceptionEvent[]>(pending, (events) => events?.filter((e) => e.id !== eventId));
+      qc.setQueryData<InterceptionEvent[]>(pending, (events) =>
+        events?.filter((e) => {
+          if (e.id === eventId) return false;
+          if (
+            input.approveToolForRun &&
+            input.status === 'approved' &&
+            decided &&
+            e.runId === decided.runId &&
+            e.toolName === decided.toolName
+          ) {
+            return false;
+          }
+          return true;
+        }),
+      );
       void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['run'] });
+      void qc.invalidateQueries({ queryKey: ['runs', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+      void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
     },
     onError: (err) => toast(errorDetail(err) ?? 'The decision could not be sent.', 'error'),
   });
