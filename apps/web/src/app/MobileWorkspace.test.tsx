@@ -3,12 +3,18 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
-const h = vi.hoisted(() => ({ session: undefined as undefined | { kind: string; status: string } }));
+const h = vi.hoisted(() => ({
+  session: undefined as undefined | { kind: string; status: string },
+  pendingApprovals: 0,
+}));
 
 vi.mock('./panels/PanelView', () => ({
   PanelView: ({ id }: { id: string }) => <div data-testid="panel">{id}</div>,
 }));
-vi.mock('@/features/hooks', () => ({ useSession: () => ({ data: h.session }) }));
+vi.mock('@/features/hooks', () => ({
+  useSession: () => ({ data: h.session }),
+  usePendingApprovalCount: () => h.pendingApprovals,
+}));
 
 import { MobileWorkspace, defaultMobilePanel, mobileTabOrder } from './MobileWorkspace';
 
@@ -83,6 +89,7 @@ describe('MobileWorkspace', () => {
   });
 
   it('opens on the chat while planning and offers only the planning panels', () => {
+    h.pendingApprovals = 0;
     h.session = { kind: 'general', status: 'planning' };
     const { rerender } = render(inRouter(<MobileWorkspace />));
     expect(screen.getByTestId('panel')).toHaveTextContent('chat');
@@ -95,5 +102,18 @@ describe('MobileWorkspace', () => {
     h.session = { kind: 'network', status: 'active' };
     rerender(inRouter(<MobileWorkspace />));
     expect(screen.getByTestId('panel')).toHaveTextContent('chat');
+  });
+
+  it('shows a pending approval badge on the Interceptions tab', () => {
+    h.session = { kind: 'network', status: 'active' };
+    h.pendingApprovals = 3;
+    try {
+      render(inRouter(<MobileWorkspace />));
+      const badge = screen.getByLabelText('3 pending approvals');
+      expect(badge).toHaveTextContent('3');
+      expect(badge.closest('[role="tab"]')).toHaveTextContent('Interceptions');
+    } finally {
+      h.pendingApprovals = 0;
+    }
   });
 });

@@ -76,7 +76,7 @@ There is a short gap while the containers restart. It is longer when a release a
 
 - The updater image (`REDCELL_UPDATER_IMAGE`, default `docker:cli`) needs the docker compose plugin. It also needs `git` to refresh the install files; without it that step is skipped.
 
-- Compose tracks `:latest`, so a pull fetches the new build.
+- Compose tracks `:latest` unless `.env` sets `REDCELL_VERSION`, so a pull fetches the new build. With a version set, the button can't move to a newer release. See [Staying on a version](#staying-on-a-version).
 
 ## Security
 
@@ -84,7 +84,7 @@ The docker socket is root-equivalent on the host. The update endpoint is a real 
 
 Only an admin can trigger an update, and only when `REDCELL_COMPOSE_DIR` is set. If you do not want in-app updates, leave it unset.
 
-Updates pull `:latest` from the project's registry. Trust that registry, or pin to a specific version tag you have reviewed.
+Updates pull `:latest` from the project's registry. Trust that registry, or [stay on a version](#staying-on-a-version) you have reviewed.
 
 ## Updating from the shell
 
@@ -109,13 +109,85 @@ Without `COMPOSE_FILE` in `.env`, the button uses the files the worker was last 
 
 ## Rolling back
 
-Pin the image tags to a previous version (for example `:0.3.2`) in an override, or check out the matching commit and `docker compose up -d`.
+Check the database first, then change the images.
 
-Versions up to 0.22.2 can't use a Redis password, so go back to one by checking out its commit, not by pinning tags. They also read the database password only from `.env`. Before going back to one of them, save the generated password there:
+### Database migrations
+
+An older image does not know a database revision added after it. If any release after the one you are going back to added a migration, `migrate` fails and the API waits for it. Before you switch images, do one of these:
+
+- Restore the database dump and `redcell_secrets` backup you took before the update. Run `docker compose stop api worker` first, so nothing writes during the restore, and leave them stopped until the older images are in place. See [Backups](DEPLOY.md#backups). After restoring `redcell_secrets`, run `docker compose up -d --force-recreate redis seaweedfs`. Both read their passwords only when they start, and the app can't start while they still use the old ones.
+- Downgrade the schema while the newer images are still in place. Data held only in the newer columns and tables is lost, so take a dump first.
+
+If you are going back to 0.22.2 or older, save the database password before you restore or downgrade anything. See [0.23.0 and older](#0230-and-older).
+
+To downgrade, ask the older image for its revision, stop the app, and downgrade to that revision. Replace `0.24.0` with the version you are going back to:
 
 ```bash
-echo "POSTGRES_PASSWORD=$(docker compose exec -T api cat /run/redcell/postgres_password)" >> .env
+docker run --rm -w /app/packages/core ghcr.io/martian56/redcell-api:0.24.0 alembic heads
+docker compose stop api worker
+docker compose run --rm migrate rc db downgrade <revision>
 ```
+
+### Staying on a version
+
+Run the installer with the release tag:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | REDCELL_REF=v0.24.0 bash
+```
+
+It checks out that tag, so `docker-compose.yml` matches the images, and writes `REDCELL_VERSION=0.24.0` to `.env`, which sets the api, worker and web images. It then runs `deploy.sh`, which asks how REDCELL is reached, as on the first install. Running the installer again without `REDCELL_REF` stays on that version.
+
+To follow new releases again, run it with `REDCELL_REF=main`. That goes back to `main` and clears the version.
+
+This works for releases after 0.23.0. A full commit hash works too, but only the install files stay at that commit: the images are the newest ones.
+
+To do the same by hand, check out the tag:
+
+```bash
+git fetch origin tag v0.24.0
+git checkout v0.24.0
+```
+
+Open `.env` and add this line, or change it if it is there. The version has no `v`:
+
+```
+REDCELL_VERSION=0.24.0
+```
+
+Then restart:
+
+```bash
+docker compose pull
+docker compose up -d
+```
+
+Do not set `REDCELL_VERSION` while the checkout stays on `main`. `git pull` and the update button would still move `docker-compose.yml` and the other install files forward while the images stay old, and the old images may not start with the newer files.
+
+While a version is set, the update button downloads that same version again, restarts what changed, and reports that the update failed because REDCELL is still on it. On a tag, "Refresh the install files" shows Skipped, and the install files stay as they are.
+
+### 0.23.0 and older
+
+The compose files of these releases always use `:latest`. To run one of them with its own compose file, check out its tag and write the version into that file. Replace `0.23.0` with the version you are going back to in all three places:
+
+```bash
+git fetch origin tag v0.23.0
+git checkout v0.23.0
+sed -i -E 's/(redcell-(api|worker|web)):latest/\1:0.23.0/' docker-compose.yml
+docker compose pull
+docker compose up -d
+```
+
+Run `git checkout docker-compose.yml` before you move the checkout again.
+
+Versions up to 0.22.2 can't use a Redis password, so they need their own compose file. They also read the database password only from `.env`. Before going back to one of them, save the generated password there. Run this before the steps above. It reads the password from the `postgres` container, so it also works when `api` is stopped, and it leaves `.env` alone if there is no password to read:
+
+```bash
+password=$(docker compose exec -T postgres cat /run/redcell/postgres_password)
+if [ -n "$password" ]; then echo "POSTGRES_PASSWORD=$password" >> .env; else echo "No password was read"; fi
+```
+
+Going back past 0.12.16 also changes where files are kept. That release moved uploads, evidence and reports from MinIO to SeaweedFS, so an older release reads the `redcell_minio` volume and cannot see anything stored in `redcell_seaweed` since then. The database rows for those files stay, but the files will be missing. Back up the `redcell_seaweed` volume before such a rollback, and stay on 0.12.16 or newer if those files have to remain available. There is no supported way to copy them back into MinIO.
 
 ## Verifying an update
 
@@ -137,7 +209,7 @@ curl -s https://your-domain/api/v1/system/version
 
 **Updater cannot run compose.** The updater image lacks the compose plugin. Set `REDCELL_UPDATER_IMAGE` to an image that includes it.
 
-**Update did not apply.** Confirm compose tracks `:latest` and that the new images were published. Check `docker compose logs` for the pull.
+**Update did not apply.** If `.env` sets `REDCELL_VERSION`, the button stays on that version. See [Staying on a version](#staying-on-a-version) to follow new releases again. Otherwise confirm that the new images were published. Check `docker compose logs` for the pull.
 
 **Refresh the install files shows Skipped.** Run `git status` and `git pull` in the checkout to see why, fix it, then run `docker compose up -d`.
 
@@ -169,7 +241,7 @@ Both require a valid session; update additionally requires the admin role.
 
 - `REDCELL_UPDATER_IMAGE` - image for the one-shot updater (default `docker:cli`).
 
-- `REDCELL_VERSION` - baked into the image at build; the running version.
+- `REDCELL_VERSION` - in `.env`, the image version compose runs (default `latest`). The images also have it baked in as the running version.
 
 ## End to end
 

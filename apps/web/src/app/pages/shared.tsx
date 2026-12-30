@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
-import { useDeleteSession, useUpdateSession } from '@/features/hooks';
+import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
 import { sessionState } from '@/lib/sessionState';
 import { runPath, sessionPath } from '../useConsoleRun';
-import { ASK_PARAM } from '../useJumpToQuestion';
+import { APPROVE_PARAM, ASK_PARAM } from '../useJumpToQuestion';
 import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
 
 export function onActivate(fn: () => void) {
@@ -31,6 +31,9 @@ export function sessionHref(s: Session): string {
   const wait = s.waitingForOperator;
   if (!s.waitingRunId) return sessionPath(s.id);
   const path = runPath(s.id, s.waitingRunId);
+  if (wait?.kind === 'approval') {
+    return wait.eventId ? `${path}&${APPROVE_PARAM}=${encodeURIComponent(wait.eventId)}` : path;
+  }
   return wait?.messageId ? `${path}&${ASK_PARAM}=${encodeURIComponent(wait.messageId)}` : path;
 }
 
@@ -56,8 +59,12 @@ function SessionCells({
   const state = sessionState(s);
   const update = useUpdateSession();
   const remove = useDeleteSession();
+  const { data: settings, isPending: settingsPending } = useSettings();
   const archived = s.status === 'archived';
   const planning = s.status === 'planning';
+  const usingDefault = !s.model;
+  const model = s.model || settings?.llm.model || null;
+  const provider = s.model ? s.provider : settings?.llm.provider;
   return (
     <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
       <td>
@@ -84,14 +91,28 @@ function SessionCells({
         {s.targets.length || '-'}
       </td>
       <td data-label="Model">
-        <span className="model">{s.model ?? '-'}</span>
-        {s.model ? <ModelFactsLine provider={s.provider} model={s.model} className="block" /> : null}
+        <div className="phone:text-right">
+          {model ? (
+            <>
+              <span className="model">{model}</span>
+              {usingDefault ? (
+                <>
+                  {' '}
+                  <span className="text-[11px] text-faint">(default)</span>
+                </>
+              ) : null}
+              <ModelFactsLine provider={provider} model={model} className="block" />
+            </>
+          ) : usingDefault && settingsPending ? null : (
+            <span className="model">-</span>
+          )}
+        </div>
       </td>
       <td className="tright meta" data-label="Last active">
         {timeAgo(s.createdAt)}
       </td>
       <td className="tright" data-label="Actions">
-        <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
+        <div className="row-actions flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
           {planning ? null : (
           <button
             type="button"

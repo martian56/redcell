@@ -1,6 +1,6 @@
 // In-memory implementation of ApiClient with simulated latency and timer-driven event streams.
 
-import type { ApiClient, Unsubscribe } from '../client';
+import type { ApiClient, BrowserOwnerState, Unsubscribe } from '../client';
 import type {
   AttachmentKind,
   AvailableModel,
@@ -12,6 +12,11 @@ import type {
   HelperStatus,
   HelperTask,
   EventMsg,
+  Finding,
+  FindingFieldChange,
+  FindingHistoryAction,
+  FindingHistoryEntry,
+  FindingStatus,
   Host,
   InterceptionEvent,
   InterceptionRule,
@@ -21,11 +26,13 @@ import type {
   ProviderCatalogEntry,
   RecentRun,
   Run,
+  RunStatus,
   Server,
   Session,
   SessionKind,
   SessionSettingsValues,
   Settings,
+  Severity,
   PluginDetail,
   PluginEntry,
   PluginInput,
@@ -36,6 +43,7 @@ import type {
   VpnProfile,
 } from '../types';
 import { DEMO_SCREENSHOT, DEMO_VOICE } from './demoMedia';
+import { roundHalfEvenOneDecimal } from '../cvss';
 import { makeFixtures, shellLines } from './fixtures';
 import { createContextMock } from './mockContext';
 import { createKnowledgeMock, knowledgeEvents, mockKnowledge } from './mockKnowledge';
@@ -49,6 +57,198 @@ function unprocessable(detail: string): Error {
   return Object.assign(new Error('422 Unprocessable Entity'), { status: 422, detail });
 }
 
+function notFound(detail: string): Error {
+  return Object.assign(new Error(detail), { status: 404, detail });
+}
+
+const FINDING_SEVERITIES: readonly Severity[] = ['info', 'low', 'medium', 'high', 'critical'];
+const DEFAULT_CVSS: Record<Severity, number> = { critical: 9.5, high: 8.0, medium: 5.5, low: 3.1, info: 0.0 };
+const FINDING_STATUSES: readonly FindingStatus[] = [
+  'candidate',
+  'verified',
+  'dismissed',
+  'inconclusive',
+  'fixed',
+  'accepted_risk',
+];
+const EDITABLE_FINDING_FIELDS = [
+  'title',
+  'severity',
+  'cvss',
+  'cvssVector',
+  'cwe',
+  'references',
+  'location',
+  'description',
+  'remediation',
+] as const;
+const CREATED_FINDING_FIELDS = [...EDITABLE_FINDING_FIELDS, 'status'] as const;
+const EDITABLE_FINDING_FIELD_SET = new Set<string>(EDITABLE_FINDING_FIELDS);
+const MAX_REFERENCES = 10;
+
+const CVSS_AV: Record<string, number> = { N: 0.85, A: 0.62, L: 0.55, P: 0.2 };
+const CVSS_AC: Record<string, number> = { L: 0.77, H: 0.44 };
+const CVSS_PR_U: Record<string, number> = { N: 0.85, L: 0.62, H: 0.27 };
+const CVSS_PR_C: Record<string, number> = { N: 0.85, L: 0.68, H: 0.5 };
+const CVSS_UI: Record<string, number> = { N: 0.85, R: 0.62 };
+const CVSS_CIA: Record<string, number> = { H: 0.56, L: 0.22, N: 0.0 };
+const CVSS_BASE_KEYS = ['AV', 'AC', 'PR', 'UI', 'S', 'C', 'I', 'A'] as const;
+const CVSS_OPTIONAL_METRICS: Record<string, readonly string[]> = {
+  E: ['X', 'U', 'P', 'F', 'H'],
+  RL: ['X', 'O', 'T', 'W', 'U'],
+  RC: ['X', 'U', 'R', 'C'],
+  CR: ['X', 'L', 'M', 'H'],
+  IR: ['X', 'L', 'M', 'H'],
+  AR: ['X', 'L', 'M', 'H'],
+  MAV: ['X', 'N', 'A', 'L', 'P'],
+  MAC: ['X', 'L', 'H'],
+  MPR: ['X', 'N', 'L', 'H'],
+  MUI: ['X', 'N', 'R'],
+  MS: ['X', 'U', 'C'],
+  MC: ['X', 'N', 'L', 'H'],
+  MI: ['X', 'N', 'L', 'H'],
+  MA: ['X', 'N', 'L', 'H'],
+};
+const CVSS_BASE_KEY_SET = new Set<string>(CVSS_BASE_KEYS);
+
+function cvssRoundup(value: number): number {
+  const whole = Math.round(value * 100000);
+  if (whole % 10000 === 0) return whole / 100000;
+  return (Math.floor(whole / 10000) + 1) / 10;
+}
+
+function parseCvssVector(vector: string): Record<string, string> | null {
+  const parts = vector.trim().toUpperCase().split('/');
+  if (parts[0] !== 'CVSS:3.0' && parts[0] !== 'CVSS:3.1') return null;
+  const metrics: Record<string, string> = {};
+  for (const part of parts.slice(1)) {
+    const idx = part.indexOf(':');
+    if (idx === -1) return null;
+    const key = part.slice(0, idx);
+    const val = part.slice(idx + 1);
+    if (key in metrics) return null;
+    metrics[key] = val;
+  }
+  if (CVSS_BASE_KEYS.some((k) => !(k in metrics))) return null;
+  const av = metrics['AV'] ?? '';
+  const ac = metrics['AC'] ?? '';
+  const pr = metrics['PR'] ?? '';
+  const ui = metrics['UI'] ?? '';
+  const scope = metrics['S'] ?? '';
+  const c = metrics['C'] ?? '';
+  const i = metrics['I'] ?? '';
+  const a = metrics['A'] ?? '';
+  if (
+    !(av in CVSS_AV) ||
+    !(ac in CVSS_AC) ||
+    !(pr in CVSS_PR_U) ||
+    !(ui in CVSS_UI) ||
+    (scope !== 'U' && scope !== 'C') ||
+    !(c in CVSS_CIA) ||
+    !(i in CVSS_CIA) ||
+    !(a in CVSS_CIA)
+  ) {
+    return null;
+  }
+  return metrics;
+}
+
+function cvssBaseScore(vector: string): number | null {
+  const m = parseCvssVector(vector);
+  if (!m) return null;
+  const changed = m['S'] === 'C';
+  const c = CVSS_CIA[m['C'] ?? ''] ?? 0;
+  const i = CVSS_CIA[m['I'] ?? ''] ?? 0;
+  const a = CVSS_CIA[m['A'] ?? ''] ?? 0;
+  const iss = 1 - (1 - c) * (1 - i) * (1 - a);
+  const impact = changed ? 7.52 * (iss - 0.029) - 3.25 * (iss - 0.02) ** 15 : 6.42 * iss;
+  const prMap = changed ? CVSS_PR_C : CVSS_PR_U;
+  const exploitability =
+    8.22 *
+    (CVSS_AV[m['AV'] ?? ''] ?? 0) *
+    (CVSS_AC[m['AC'] ?? ''] ?? 0) *
+    (prMap[m['PR'] ?? ''] ?? 0) *
+    (CVSS_UI[m['UI'] ?? ''] ?? 0);
+  if (impact <= 0) return 0.0;
+  if (changed) return cvssRoundup(Math.min(1.08 * (impact + exploitability), 10.0));
+  return cvssRoundup(Math.min(impact + exploitability, 10.0));
+}
+
+function validateFindingTitle(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) throw unprocessable('title must not be empty');
+  return raw.trim();
+}
+
+function validateFindingSeverity(raw: unknown): Severity {
+  if (typeof raw !== 'string') throw unprocessable(`invalid severity: ${String(raw)}`);
+  const value = raw.trim().toLowerCase() as Severity;
+  if (!FINDING_SEVERITIES.includes(value)) throw unprocessable(`invalid severity: ${raw}`);
+  return value;
+}
+
+function validateFindingCvss(raw: unknown): number {
+  if (typeof raw === 'boolean' || raw === null || raw === undefined || raw === '') {
+    throw unprocessable('cvss must be a number between 0.0 and 10.0');
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value)) throw unprocessable('cvss must be a finite number between 0.0 and 10.0');
+  if (value < 0.0 || value > 10.0) throw unprocessable('cvss must be between 0.0 and 10.0');
+  return roundHalfEvenOneDecimal(value);
+}
+
+function normalizeFindingVector(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  if (typeof raw !== 'string') throw unprocessable('cvssVector must be a valid CVSS v3.0 or v3.1 vector');
+  const text = raw.trim().toUpperCase();
+  if (!text) return null;
+  const metrics = parseCvssVector(text);
+  if (!metrics) throw unprocessable(`invalid cvssVector: ${raw}`);
+  for (const [key, val] of Object.entries(metrics)) {
+    if (CVSS_BASE_KEY_SET.has(key)) continue;
+    const allowed = CVSS_OPTIONAL_METRICS[key];
+    if (!allowed) throw unprocessable(`invalid cvssVector: unknown metric ${key}`);
+    if (!allowed.includes(val)) throw unprocessable(`invalid cvssVector: invalid value ${val} for ${key}`);
+  }
+  return text;
+}
+
+function validateFindingOptionalText(field: string, raw: unknown): string | null {
+  if (raw === null) return null;
+  if (typeof raw !== 'string') throw unprocessable(`${field} must be a string`);
+  return raw;
+}
+
+function normalizeFindingCwe(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const deduped = text.replace(/^CWE-CWE-/i, 'CWE-');
+  const prefixed = /^CWE-(\d+)(?:$|\s*[:(,]|\s)/i.exec(deduped);
+  if (prefixed?.[1]) return `CWE-${prefixed[1]}`;
+  const bare = /^(\d+)$/.exec(deduped);
+  if (bare?.[1]) return `CWE-${bare[1]}`;
+  return text;
+}
+
+function normalizeFindingReferences(raw: unknown): string[] {
+  const items = typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : [];
+  const out: string[] = [];
+  for (const item of items) {
+    const ref = item === null || item === undefined ? '' : String(item).trim();
+    if (ref && !out.includes(ref)) out.push(ref);
+    if (out.length >= MAX_REFERENCES) break;
+  }
+  return out;
+}
+
+function valuesEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => valuesEqual(v, b[i]));
+  }
+  return false;
+}
+
 export function settingsValues(s: Session): SessionSettingsValues {
   return {
     name: s.name,
@@ -57,6 +257,7 @@ export function settingsValues(s: Session): SessionSettingsValues {
     source: s.source ?? '',
     scope: [...s.scope],
     targets: [...s.targets],
+    exclusions: [...(s.exclusions ?? [])],
     serverId: s.serverId ?? '',
     proxyId: s.proxyId ?? '',
     vpnProfileId: s.vpnProfileId ?? '',
@@ -553,6 +754,29 @@ export function createMockClient(): ApiClient {
   });
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
   const objectUrls = new Map<string, string>();
+  let browserLoginId = 1;
+  const endedBrowserLogins = new Set<number>();
+  const browserOwners = new Map<string, 'operator' | 'agent'>();
+  const browserHolders = new Map<string, string>();
+  const browserHolderLogins = new Map<string, number>();
+  const browserClaimLogins = new Map<string, number>();
+  const browserRevs = new Map<string, number>();
+  const releasedBrowserClaims = new Set<string>();
+  const browserSubs = new Map<string, Set<(state: BrowserOwnerState) => void>>();
+  const nextBrowserRev = (sessionId: string): number => {
+    const next = (browserRevs.get(sessionId) ?? 0) + 1;
+    browserRevs.set(sessionId, next);
+    return next;
+  };
+  const browserState = (sessionId: string): BrowserOwnerState => ({
+    owner: browserOwners.get(sessionId) ?? 'agent',
+    claim: browserHolders.get(sessionId) ?? null,
+    rev: browserRevs.get(sessionId) ?? 0,
+  });
+  const emitBrowserOwner = (sessionId: string) => {
+    const state = browserState(sessionId);
+    browserSubs.get(sessionId)?.forEach((cb) => cb({ ...state }));
+  };
   const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
   const helperStatus = (main?: { runId?: string; provider?: string; model?: string }): HelperStatus[] => {
     const run = main?.runId ? db.runs.find((r) => r.id === main.runId) : undefined;
@@ -608,6 +832,31 @@ export function createMockClient(): ApiClient {
   const now = () => new Date().toISOString();
   let counter = 1000;
   const nid = (prefix: string) => `${prefix}-${++counter}`;
+  const findingHistory: FindingHistoryEntry[] = [];
+  let currentActor = 'admin';
+
+  const AUDIT_FIELD_KEYS: Record<string, string> = { cvssVector: 'cvss_vector' };
+
+  const recordFindingHistory = (
+    finding: Finding,
+    action: FindingHistoryAction,
+    actor: string,
+    changes: Record<string, FindingFieldChange>,
+  ) => {
+    const normalizedChanges: Record<string, FindingFieldChange> = {};
+    for (const [key, value] of Object.entries(changes)) {
+      normalizedChanges[AUDIT_FIELD_KEYS[key] ?? key] = structuredClone(value);
+    }
+    findingHistory.push({
+      id: nid('fh'),
+      findingId: finding.id,
+      sessionId: finding.sessionId,
+      action,
+      actor,
+      changes: normalizedChanges,
+      createdAt: new Date().toISOString(),
+    });
+  };
 
   const eventTemplates: Array<Pick<EventMsg, 'source' | 'type' | 'text'>> = [
     { source: 'web-exploit', type: 'tool', text: 'sqlmap -u ".../search?q=1" --batch --dump' },
@@ -621,16 +870,27 @@ export function createMockClient(): ApiClient {
 
   const requireSession = (id: string): Session => {
     const found = db.sessions.find((e) => e.id === id);
-    if (!found) throw new Error(`session ${id} not found`);
+    if (!found) throw notFound('session not found');
     return found;
   };
 
-  const withRunStatus = (session: Session): Session => {
+  const latestRunStatus = (sessionId: string): RunStatus | null => {
     const runs = db.runs
-      .filter((r) => r.sessionId === session.id && r.kind !== 'planning')
+      .filter((r) => r.sessionId === sessionId && r.kind !== 'planning')
       .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
     const live = (['running', 'queued', 'paused'] as const).find((status) => runs.some((r) => r.status === status));
-    return { ...session, runStatus: live ?? runs[0]?.status ?? null };
+    return live ?? runs[0]?.status ?? null;
+  };
+
+  const sessionView = (session: Session): Session => {
+    const severityCounts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+    let findingsCount = 0;
+    for (const f of db.findings) {
+      if (f.sessionId !== session.id) continue;
+      findingsCount += 1;
+      severityCounts[f.severity] = (severityCounts[f.severity] ?? 0) + 1;
+    }
+    return structuredClone({ ...session, findingsCount, severityCounts, runStatus: latestRunStatus(session.id) });
   };
 
   const requireVpn = (id: string): VpnProfile => {
@@ -791,25 +1051,40 @@ export function createMockClient(): ApiClient {
       },
       async login(username) {
         await delay(220);
+        currentActor = username;
+        browserLoginId += 1;
         return { id: 'u-1', username, role: 'admin' };
       },
       async me() {
         await delay();
-        return { id: 'u-1', username: 'admin', role: 'admin' };
+        return { id: 'u-1', username: currentActor, role: 'admin' };
       },
       async logout() {
         await delay();
+        const endedLogin = browserLoginId;
+        endedBrowserLogins.add(endedLogin);
+        for (const [sessionId, owner] of browserOwners.entries()) {
+          if (owner !== 'operator') continue;
+          if (browserHolderLogins.get(sessionId) !== endedLogin) continue;
+          const holder = browserHolders.get(sessionId);
+          if (holder) releasedBrowserClaims.add(`${sessionId}:${holder}`);
+          browserOwners.set(sessionId, 'agent');
+          browserHolders.delete(sessionId);
+          browserHolderLogins.delete(sessionId);
+          nextBrowserRev(sessionId);
+          emitBrowserOwner(sessionId);
+        }
       },
     },
 
     sessions: {
       async list() {
         await delay();
-        return structuredClone(db.sessions.map(withRunStatus));
+        return db.sessions.map(sessionView);
       },
       async get(id) {
         await delay();
-        return structuredClone(withRunStatus(requireSession(id)));
+        return sessionView(requireSession(id));
       },
       async create(input) {
         await delay(200);
@@ -822,6 +1097,7 @@ export function createMockClient(): ApiClient {
           source: input.source,
           scope: input.scope,
           targets: input.targets,
+          exclusions: [...(input.exclusions ?? [])],
           roe: input.roe,
           brief: input.brief,
           status: 'active',
@@ -841,7 +1117,7 @@ export function createMockClient(): ApiClient {
           severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 },
         };
         db.sessions.unshift(session);
-        return structuredClone(session);
+        return sessionView(session);
       },
       async createDraft(input) {
         await delay(200);
@@ -853,6 +1129,7 @@ export function createMockClient(): ApiClient {
           kind: 'general',
           scope: [],
           targets: [],
+          exclusions: [],
           status: 'planning',
           createdAt: now(),
           servers: [],
@@ -881,7 +1158,7 @@ export function createMockClient(): ApiClient {
           db.chat.push({ id: nid('msg'), runId: run.id, role: 'operator', text, ts: now(), ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
           planReply(run.id, text);
         }
-        return structuredClone(session);
+        return sessionView(session);
       },
       async start(id) {
         await delay(200);
@@ -891,7 +1168,8 @@ export function createMockClient(): ApiClient {
         }
         const problem = startProblem(session);
         if (problem) throw unprocessable(problem);
-        return structuredClone(beginRun(session));
+        const started = beginRun(session);
+        return { session: sessionView(started.session), run: structuredClone(started.run) };
       },
       async update(id, input) {
         await delay(100);
@@ -914,7 +1192,7 @@ export function createMockClient(): ApiClient {
         if (servers !== undefined) {
           session.servers = [...session.servers.filter((x) => x.role === 'execution'), ...servers];
         }
-        return structuredClone(session);
+        return sessionView(session);
       },
       async remove(id) {
         await delay(100);
@@ -928,7 +1206,7 @@ export function createMockClient(): ApiClient {
           throw new Error(`run ${runId} not found`);
         }
         session.activeRunId = runId;
-        return structuredClone(session);
+        return sessionView(session);
       },
     },
 
@@ -1150,38 +1428,176 @@ export function createMockClient(): ApiClient {
       async get(id) {
         await delay();
         const finding = db.findings.find((f) => f.id === id);
-        if (!finding) throw new Error(`finding ${id} not found`);
+        if (!finding) throw notFound(`finding ${id} not found`);
         return structuredClone(finding);
+      },
+      async create(sessionId, input) {
+        await delay(200);
+        requireSession(sessionId);
+        const title = validateFindingTitle(input.title);
+        const severity = validateFindingSeverity(input.severity);
+        const status = input.status ?? 'candidate';
+        if (!FINDING_STATUSES.includes(status)) throw unprocessable(`invalid status: ${status}`);
+        const cvssVector = normalizeFindingVector(input.cvssVector);
+        const validatedCvss =
+          input.cvss !== undefined && input.cvss !== null ? validateFindingCvss(input.cvss) : null;
+        const cvss = cvssVector !== null
+          ? (cvssBaseScore(cvssVector) ?? 0.0)
+          : (validatedCvss ?? DEFAULT_CVSS[severity]);
+        const location = input.location === undefined ? '' : input.location;
+        if (typeof location !== 'string') throw unprocessable('location must be a string');
+        const description =
+          input.description === undefined ? null : validateFindingOptionalText('description', input.description);
+        const remediation =
+          input.remediation === undefined ? null : validateFindingOptionalText('remediation', input.remediation);
+        const finding: Finding = {
+          id: nid('RC'),
+          sessionId,
+          runId: null,
+          title,
+          severity,
+          cvss,
+          cvssVector,
+          cwe: normalizeFindingCwe(input.cwe),
+          references: normalizeFindingReferences(input.references),
+          location: location.trim(),
+          status,
+          description,
+          remediation,
+          createdBy: currentActor,
+          updatedAt: null,
+          createdAt: new Date().toISOString(),
+        };
+        db.findings.push(finding);
+        const changes: Record<string, FindingFieldChange> = {};
+        for (const field of CREATED_FINDING_FIELDS) {
+          const val = finding[field];
+          if (val !== null && val !== undefined && !(Array.isArray(val) && val.length === 0)) {
+            changes[field] = { from: null, to: val };
+          }
+        }
+        recordFindingHistory(finding, 'created', currentActor, changes);
+        return structuredClone(finding);
+      },
+      async update(id, input) {
+        await delay(200);
+        const keys = Object.keys(input).filter(
+          (k) => (input as Record<string, unknown>)[k] !== undefined,
+        );
+        const unexpected = keys.filter((k) => !EDITABLE_FINDING_FIELD_SET.has(k));
+        if (unexpected.length > 0) {
+          throw unprocessable(`fields cannot be edited: ${unexpected.sort().join(', ')}`);
+        }
+        const finding = db.findings.find((f) => f.id === id);
+        if (!finding) throw notFound(`finding ${id} not found`);
+
+        const processed: Partial<Finding> = {};
+        const raw = input as Record<string, unknown>;
+        if (keys.includes('title')) processed.title = validateFindingTitle(raw['title']);
+        if (keys.includes('severity')) processed.severity = validateFindingSeverity(raw['severity']);
+        if (keys.includes('cvss')) processed.cvss = validateFindingCvss(raw['cvss']);
+        if (keys.includes('cvssVector')) {
+          const vec = normalizeFindingVector(raw['cvssVector']);
+          processed.cvssVector = vec;
+          if (vec !== null) {
+            const computed = cvssBaseScore(vec);
+            if (computed !== null) processed.cvss = computed;
+          }
+        } else if (processed.cvss !== undefined && finding.cvssVector) {
+          const scored = cvssBaseScore(finding.cvssVector);
+          if (scored !== null && processed.cvss !== scored) {
+            throw unprocessable('the score comes from the CVSS vector, so change or clear the vector to set another score');
+          }
+        }
+        if (keys.includes('cwe')) processed.cwe = normalizeFindingCwe(raw['cwe']);
+        if (keys.includes('references')) processed.references = normalizeFindingReferences(raw['references']);
+        if (keys.includes('location')) {
+          if (typeof raw['location'] !== 'string') throw unprocessable('location must be a string');
+          processed.location = raw['location'].trim();
+        }
+        if (keys.includes('description')) {
+          processed.description = validateFindingOptionalText('description', raw['description']);
+        }
+        if (keys.includes('remediation')) {
+          processed.remediation = validateFindingOptionalText('remediation', raw['remediation']);
+        }
+
+        const changes: Record<string, FindingFieldChange> = {};
+        for (const [k, next] of Object.entries(processed)) {
+          const prev = (finding as unknown as Record<string, unknown>)[k] ?? null;
+          if (!valuesEqual(prev, next)) {
+            changes[k] = { from: prev, to: next };
+          }
+        }
+        if (Object.keys(changes).length === 0) {
+          return structuredClone(finding);
+        }
+        Object.assign(finding, processed, { updatedAt: new Date().toISOString() });
+        recordFindingHistory(finding, 'edited', currentActor, changes);
+        return structuredClone(finding);
+      },
+      async history(id) {
+        await delay();
+        const finding = db.findings.find((f) => f.id === id);
+        if (!finding) throw notFound(`finding ${id} not found`);
+        const entries = findingHistory
+          .map((entry, idx) => ({ entry, idx }))
+          .filter(({ entry }) => entry.findingId === id)
+          .sort((a, b) => a.entry.createdAt.localeCompare(b.entry.createdAt) || a.idx - b.idx)
+          .map(({ entry }) => entry);
+        return structuredClone(entries);
       },
       async verify(id) {
         await delay(300);
         const finding = db.findings.find((f) => f.id === id);
-        if (!finding) throw new Error(`finding ${id} not found`);
-        finding.status = 'verified';
+        if (!finding) throw notFound(`finding ${id} not found`);
+        if (finding.status !== 'verified') {
+          const old = finding.status;
+          finding.status = 'verified';
+          finding.updatedAt = new Date().toISOString();
+          recordFindingHistory(finding, 'status_changed', currentActor, {
+            status: { from: old, to: 'verified' },
+          });
+        }
         return structuredClone(finding);
       },
       async setStatus(id, status) {
         await delay(200);
+        if (!FINDING_STATUSES.includes(status)) throw unprocessable(`invalid status: ${status}`);
         const finding = db.findings.find((f) => f.id === id);
-        if (!finding) throw new Error(`finding ${id} not found`);
-        finding.status = status;
+        if (!finding) throw notFound(`finding ${id} not found`);
+        if (finding.status !== status) {
+          const old = finding.status;
+          finding.status = status;
+          finding.updatedAt = new Date().toISOString();
+          recordFindingHistory(finding, 'status_changed', currentActor, {
+            status: { from: old, to: status },
+          });
+        }
         return structuredClone(finding);
       },
       async merge(primaryId, duplicateIds) {
         await delay(200);
         const primary = db.findings.find((f) => f.id === primaryId);
-        if (!primary) throw new Error(`finding ${primaryId} not found`);
+        if (!primary) throw notFound(`finding ${primaryId} not found`);
         for (const dupId of duplicateIds) {
           if (dupId === primaryId) continue;
           const dup = db.findings.find((f) => f.id === dupId);
-          if (dup && dup.sessionId === primary.sessionId) dup.status = 'dismissed';
+          if (dup && dup.sessionId === primary.sessionId && dup.status !== 'dismissed') {
+            const old = dup.status;
+            dup.status = 'dismissed';
+            dup.updatedAt = new Date().toISOString();
+            recordFindingHistory(dup, 'status_changed', currentActor, {
+              status: { from: old, to: 'dismissed' },
+            });
+          }
         }
         return structuredClone(primary);
       },
       async retest(_sessionId, findingId) {
         await delay(500);
         const finding = db.findings.find((f) => f.id === findingId);
-        if (!finding) throw new Error(`finding ${findingId} not found`);
+        if (!finding) throw notFound(`finding ${findingId} not found`);
         finding.retestStatus = 'reproducible';
         finding.retestAt = new Date().toISOString();
         finding.retestEvidence = 'Simulated retest: vulnerability still present.';
@@ -1324,12 +1740,12 @@ export function createMockClient(): ApiClient {
       },
       async providerKeys() {
         await delay();
-        return mockKeys.map((providerId) => ({ providerId, hasKey: true, apiBase: null }));
+        return mockKeys.map((providerId) => ({ providerId, hasKey: true, unreadable: false, apiBase: null }));
       },
       async setProviderKey(input) {
         await delay(150);
         if (!mockKeys.includes(input.providerId)) mockKeys.push(input.providerId);
-        return { providerId: input.providerId, hasKey: true, apiBase: input.apiBase ?? null };
+        return { providerId: input.providerId, hasKey: true, unreadable: false, apiBase: input.apiBase ?? null };
       },
       async removeProviderKey(providerId) {
         await delay(150);
@@ -1650,7 +2066,7 @@ export function createMockClient(): ApiClient {
           routes: [...profile.routes],
           updatedAt: now(),
         };
-        return structuredClone(session);
+        return sessionView(session);
       },
       async disconnect(sessionId) {
         await delay();
@@ -1665,7 +2081,7 @@ export function createMockClient(): ApiClient {
           profileId: session.vpnProfileId,
           updatedAt: now(),
         };
-        return structuredClone(session);
+        return sessionView(session);
       },
     },
 
@@ -1815,11 +2231,46 @@ export function createMockClient(): ApiClient {
       },
     },
     browser: {
-      async start() {
-        return { ok: true };
+      async start(sessionId) {
+        return { ok: true, owner: browserOwners.get(sessionId) ?? 'agent' };
       },
-      async control(_sessionId, owner) {
-        return { owner };
+      async control(sessionId, owner, { claim, ifHeld } = {}) {
+        const current = browserState(sessionId);
+        const claimKey = `${sessionId}:${claim}`;
+        if (owner === 'operator') {
+          if (claim && releasedBrowserClaims.has(claimKey)) return current;
+          const claimLogin = claim ? (browserClaimLogins.get(claimKey) ?? browserLoginId) : browserLoginId;
+          if (endedBrowserLogins.has(claimLogin)) return current;
+          if (claim) {
+            browserClaimLogins.set(claimKey, claimLogin);
+            browserHolders.set(sessionId, claim);
+          } else {
+            browserHolders.delete(sessionId);
+          }
+          browserHolderLogins.set(sessionId, claimLogin);
+        } else {
+          if (claim) releasedBrowserClaims.add(claimKey);
+          if (ifHeld && (!claim || browserHolders.get(sessionId) !== claim)) return current;
+          browserHolders.delete(sessionId);
+          browserHolderLogins.delete(sessionId);
+        }
+        browserOwners.set(sessionId, owner);
+        nextBrowserRev(sessionId);
+        emitBrowserOwner(sessionId);
+        return browserState(sessionId);
+      },
+      subscribe(sessionId, cb) {
+        const subs = browserSubs.get(sessionId) ?? new Set();
+        subs.add(cb);
+        browserSubs.set(sessionId, subs);
+        const timer = setTimeout(() => {
+          if (subs.has(cb)) cb(browserState(sessionId));
+        }, 0);
+        return () => {
+          clearTimeout(timer);
+          subs.delete(cb);
+          if (subs.size === 0) browserSubs.delete(sessionId);
+        };
       },
       vncUrl(sessionId) {
         return `ws://mock/api/v1/ws/browser/${sessionId}`;
@@ -1935,13 +2386,33 @@ export function createMockClient(): ApiClient {
           if (params?.status) filtered = filtered.filter((e) => e.status === params.status);
           return structuredClone(filtered);
         },
-        async decideEvent(_sessionId: string, eventId: string, input: { status: string; decidedBy?: string }) {
+        async decideEvent(
+          _sessionId: string,
+          eventId: string,
+          input: { status: string; decidedBy?: string; approveToolForRun?: boolean },
+        ) {
           await delay(100);
           const ev = events.find((e) => e.id === eventId);
           if (!ev) throw new Error('event not found');
+          if (ev.status !== 'pending') {
+            throw Object.assign(new Error('409 Conflict'), {
+              status: 409,
+              detail: `This call was already ${ev.status}.`,
+            });
+          }
+          const decidedAt = new Date().toISOString();
           ev.status = input.status as InterceptionEvent['status'];
           ev.decidedBy = (input.decidedBy ?? 'human') as InterceptionEvent['decidedBy'];
-          ev.decidedAt = new Date().toISOString();
+          ev.decidedAt = decidedAt;
+          if (input.status === 'approved' && input.approveToolForRun) {
+            for (const other of events) {
+              if (other.id !== ev.id && other.runId === ev.runId && other.toolName === ev.toolName && other.status === 'pending') {
+                other.status = 'approved';
+                other.decidedBy = ev.decidedBy;
+                other.decidedAt = decidedAt;
+              }
+            }
+          }
           return structuredClone(ev);
         },
       };

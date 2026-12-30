@@ -56,6 +56,8 @@ class ContextMixin:
             summary_parts.append(f"Asked for: {' '.join(asked.split())[:ASKED_MAX]}")
         summary_parts.append(f"Kind: {self.kind}")
         summary_parts.append(f"Scope: {', '.join(self.scope)}")
+        if getattr(self, "exclusions", None):
+            summary_parts.append(f"Exclusions: {', '.join(self.exclusions)}")
         if findings:
             summary_parts.append(
                 f"Findings ({len(findings)}): "
@@ -83,7 +85,7 @@ class ContextMixin:
                 "run_id": self.run_id,
                 "summary": summary,
                 "category": self.kind,
-                "tags": [f.severity for f in findings] if findings else [],
+                "tags": list(dict.fromkeys(f.severity for f in findings)) if findings else [],
                 "embedding": embedding,
             })
 

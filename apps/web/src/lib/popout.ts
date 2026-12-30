@@ -6,7 +6,7 @@ import { useUI } from '@/store/ui';
 
 export type PopoutMessage =
   | { type: 'hello' | 'beat' | 'bye' | 'return'; panel: PanelId }
-  | { type: 'focus'; panel: PanelId; messageId?: string }
+  | { type: 'focus'; panel: PanelId; messageId?: string; approvalId?: string; runId?: string }
   | { type: 'ping' };
 
 type ChannelLike = Pick<BroadcastChannel, 'postMessage' | 'close'> & {
@@ -37,12 +37,22 @@ export function popoutChannelName(sessionId: string): string {
 
 export function parsePopoutMessage(data: unknown): PopoutMessage | null {
   if (!data || typeof data !== 'object') return null;
-  const { type, panel, messageId } = data as { type?: unknown; panel?: unknown; messageId?: unknown };
+  const { type, panel, messageId, approvalId, runId } = data as {
+    type?: unknown;
+    panel?: unknown;
+    messageId?: unknown;
+    approvalId?: unknown;
+    runId?: unknown;
+  };
   if (type === 'ping') return { type };
   if (type !== 'hello' && type !== 'beat' && type !== 'bye' && type !== 'return' && type !== 'focus') return null;
   if (typeof panel !== 'string' || !SWAPPABLE.includes(panel as PanelId)) return null;
-  if (type === 'focus' && typeof messageId === 'string' && messageId) {
-    return { type, panel: panel as PanelId, messageId };
+  if (type === 'focus') {
+    const out: Extract<PopoutMessage, { type: 'focus' }> = { type, panel: panel as PanelId };
+    if (typeof messageId === 'string' && messageId) out.messageId = messageId;
+    if (typeof approvalId === 'string' && approvalId) out.approvalId = approvalId;
+    if (typeof runId === 'string' && runId) out.runId = runId;
+    return out;
   }
   return { type, panel: panel as PanelId };
 }
@@ -75,11 +85,24 @@ function showsPanel(w: Window, sessionId: string, panel: PanelId): boolean {
   }
 }
 
-function askToFocus(sessionId: string, panel: PanelId, deps?: PopoutDeps, messageId?: string | null) {
+function askToFocus(
+  sessionId: string,
+  panel: PanelId,
+  deps?: PopoutDeps,
+  messageId?: string | null,
+  approvalId?: string | null,
+  runId?: string | null,
+) {
   const Channel = channelCtor(deps);
   if (!Channel) return;
   const channel = new Channel(popoutChannelName(sessionId));
-  channel.postMessage({ type: 'focus', panel, ...(messageId ? { messageId } : {}) } satisfies PopoutMessage);
+  channel.postMessage({
+    type: 'focus',
+    panel,
+    ...(messageId ? { messageId } : {}),
+    ...(approvalId ? { approvalId } : {}),
+    ...(approvalId && runId ? { runId } : {}),
+  } satisfies PopoutMessage);
   channel.close();
 }
 
@@ -89,12 +112,13 @@ export function openPanelWindow(
   runId?: string | null,
   deps?: PopoutDeps,
   messageId?: string | null,
+  approvalId?: string | null,
 ): boolean {
   const name = panelWindowName(sessionId, panel);
   const known = handles.get(name);
   if (known && !known.closed) {
     known.focus();
-    askToFocus(sessionId, panel, deps, messageId);
+    askToFocus(sessionId, panel, deps, messageId, approvalId, runId);
     useWorkspace.getState().popOut(sessionId, panel);
     return true;
   }
@@ -104,11 +128,12 @@ export function openPanelWindow(
     return false;
   }
   if (showsPanel(w, sessionId, panel)) {
-    askToFocus(sessionId, panel, deps, messageId);
+    askToFocus(sessionId, panel, deps, messageId, approvalId, runId);
   } else {
     const query = new URLSearchParams();
     if (runId) query.set('run', runId);
     if (messageId) query.set('ask', messageId);
+    if (approvalId) query.set('approve', approvalId);
     const search = query.toString();
     w.location.replace(panelWindowPath(sessionId, panel) + (search ? `?${search}` : ''));
   }
@@ -190,7 +215,12 @@ export interface PanelAnnouncer {
   stop: () => void;
 }
 
-export function startPanelAnnouncer(sessionId: string, panel: PanelId, deps?: PopoutDeps): PanelAnnouncer {
+export function startPanelAnnouncer(
+  sessionId: string,
+  panel: PanelId,
+  deps?: PopoutDeps,
+  onRun?: (runId: string) => void,
+): PanelAnnouncer {
   const Channel = channelCtor(deps);
   const channel = Channel ? new Channel(popoutChannelName(sessionId)) : null;
   let leaving = false;
@@ -204,7 +234,9 @@ export function startPanelAnnouncer(sessionId: string, panel: PanelId, deps?: Po
       if (m?.type === 'ping') send('beat');
       else if (m?.type === 'focus' && m.panel === panel) {
         window.focus();
+        if (m.runId) onRun?.(m.runId);
         if (m.messageId) useUI.getState().focusQuestion(m.messageId);
+        if (m.approvalId) useUI.getState().focusApproval(m.approvalId);
       }
     };
   }

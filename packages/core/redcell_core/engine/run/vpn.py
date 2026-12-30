@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from ...logs import get_logger
+from ...repositories import ids
 from ..execution import ExecResult
 from ..vpn import VpnError, VpnSpec, VpnTunnel
 from ..vpn_keeper import KeptVpn, get_vpn_keeper, persist_vpn_state
@@ -12,6 +13,7 @@ from ..vpn_keeper import KeptVpn, get_vpn_keeper, persist_vpn_state
 WATCH_INTERVAL = 15.0
 GATE_WAIT = 90.0
 RECONNECT_BACKOFF = (5.0, 15.0, 30.0)
+BRIDGE_CLOSE_WAIT = 5.0
 
 _TAMPER = re.compile(
     r"\b(?:pkill|killall)\b[^;&|\n]*\b(?:openvpn|wireguard-go)\b"
@@ -35,12 +37,31 @@ class VpnMixin:
     _vpn_missing: str | None = None
     _vpn_skipped = False
     _vpn_operator_off = False
+    _vpn_state_unsaved = False
+    _vpn_connected_at: str | None = None
+    _vpn_teardown: asyncio.Task | None = None
+
+    def _lost_ownership(self) -> bool:
+        return False
 
     def _vpn_tasks(self) -> list[asyncio.Task]:
         tasks = getattr(self, "_vpn_shell_tasks", None)
         if tasks is None:
             tasks = self._vpn_shell_tasks = []
         return tasks
+
+    async def _drop_own_bridges(self) -> None:
+        kept = get_vpn_keeper().get(self.session_id)
+        handed_over = kept.tasks if kept is not None and kept.run_id == self.run_id else []
+        bridges = [t for t in self._vpn_tasks() if not t.done() and t not in handed_over]
+        for t in bridges:
+            t.cancel()
+        if not bridges:
+            return
+        _, pending = await asyncio.wait(bridges, timeout=BRIDGE_CLOSE_WAIT)
+        if pending:
+            get_logger("engine.vpn").warning("%d shell bridges of run %s did not close in time",
+                                             len(pending), self.run_id)
 
     def _vpn_event(self) -> asyncio.Event:
         event = getattr(self, "_vpn_ready_event", None)
@@ -54,6 +75,12 @@ class VpnMixin:
             lock = self._vpn_recover_lock = asyncio.Lock()
         return lock
 
+    def _vpn_stop_event(self) -> asyncio.Event:
+        event = getattr(self, "_vpn_stop_evt", None)
+        if event is None:
+            event = self._vpn_stop_evt = asyncio.Event()
+        return event
+
     def _vpn_connected(self) -> bool:
         return self._vpn is not None and self._vpn.status == "connected"
 
@@ -62,8 +89,20 @@ class VpnMixin:
             return self._vpn.tunnel_ip
         return None
 
-    async def _save_vpn_state(self, state: dict[str, Any]) -> None:
-        await persist_vpn_state(self.session_id, self.run_id, {**state, "kept": False})
+    async def _save_vpn_state(self, state: dict[str, Any]) -> bool:
+        if state.get("status") != "disconnected":
+            saved = await persist_vpn_state(self.session_id, self.run_id, {**state, "kept": False})
+            self._vpn_state_unsaved = not saved
+            if saved:
+                get_vpn_keeper().clear_pending_disconnect(self.session_id)
+            return saved
+        return await persist_vpn_state(
+            self.session_id,
+            self.run_id,
+            {**state, "kept": False},
+            only_if_not_newer_than=state.get("updated_at"),
+            connected_at=self._vpn_connected_at,
+        )
 
     async def _adopt_kept_vpn(self) -> bool:
         keeper = get_vpn_keeper()
@@ -79,17 +118,24 @@ class VpnMixin:
             await keeper.discard(kept, "the session's VPN or execution server changed, or the run mounts a source folder")
             return False
         try:
-            ok, reason = await kept.tunnel.healthy()
-            if not ok:
-                await kept.tunnel.reconnect()
+            async with keeper.session_lock(self.session_id):
+                ok, _ = await kept.tunnel.healthy()
+                if ok:
+                    kept.tunnel.status = "connected"
+                    kept.tunnel.error = None
+                else:
+                    await kept.tunnel.reconnect()
         except Exception as exc:
             await keeper.discard(kept, f"the kept tunnel could not be reused: {exc}")
             return False
         kept.tunnel.spec = spec
         self.backend = kept.backend
+        self._vpn_stop_event().clear()
         self._vpn = kept.tunnel
+        self._vpn_connected_at = ids.now_iso()
         self._vpn_tasks().extend(kept.open_tasks())
         self._vpn_event().set()
+        keeper.clear_pending_disconnect(self.session_id)
         await self._save_vpn_state(self._vpn.state())
         await self._event("vpn", "net", f"reusing the VPN tunnel kept from the previous run: tunnel address "
                                         f"{self._vpn.tunnel_ip}, {len(self._vpn_tasks())} shell or listener open")
@@ -97,20 +143,28 @@ class VpnMixin:
         return True
 
     async def _hand_over_vpn(self) -> bool:
-        tunnel = self._vpn
-        if tunnel is None or tunnel.status not in ("connected", "reconnecting"):
+        if self._vpn_operator_off:
             return False
-        open_tasks = [t for t in self._vpn_tasks() if not t.done()]
-        if not open_tasks:
+        if self._vpn is None or self._vpn.status not in ("connected", "reconnecting"):
             return False
-        self._vpn = None
-        self._vpn_event().clear()
+        if not any(not t.done() for t in self._vpn_tasks()):
+            return False
+        self._vpn_stop_event().set()
+        async with self._vpn_lock():
+            tunnel = self._vpn
+            if tunnel is None or tunnel.status not in ("connected", "reconnecting"):
+                return False
+            open_tasks = [t for t in self._vpn_tasks() if not t.done()]
+            if not open_tasks:
+                return False
+            self._vpn = None
+            self._vpn_event().clear()
         await get_vpn_keeper().keep(KeptVpn(session_id=self.session_id, run_id=self.run_id, backend=self.backend,
                                             tunnel=tunnel, tasks=open_tasks))
         return True
 
     async def _vpn_operator_disconnect(self) -> None:
-        if self._vpn is None:
+        if self._vpn is None or self._vpn_operator_off:
             return
         self._vpn_operator_off = True
         await self._disconnect_vpn("the operator disconnected it")
@@ -151,8 +205,11 @@ class VpnMixin:
             if isinstance(exc, VpnError):
                 raise
             raise VpnError(tunnel.error) from exc
+        self._vpn_stop_event().clear()
         self._vpn = tunnel
+        self._vpn_connected_at = ids.now_iso()
         self._vpn_event().set()
+        get_vpn_keeper().clear_pending_disconnect(self.session_id)
         await self._save_vpn_state(tunnel.state())
         await self._event("vpn", "net", self._vpn_connected_line())
         for note in tunnel.notes:
@@ -170,6 +227,10 @@ class VpnMixin:
             await asyncio.sleep(WATCH_INTERVAL)
             if self._vpn is None or self._vpn.status != "connected":
                 continue
+            if self._vpn_state_unsaved:
+                await self._retry_vpn_save()
+                if self._vpn is None:
+                    continue
             try:
                 ok, reason = await self._vpn.healthy()
             except asyncio.CancelledError:
@@ -179,15 +240,25 @@ class VpnMixin:
             if not ok:
                 await self._vpn_recover(reason)
 
+    async def _retry_vpn_save(self) -> None:
+        async with self._vpn_lock():
+            if self._vpn_connected() and not self._vpn_stop_event().is_set():
+                await self._save_vpn_state(self._vpn.state())
+
     async def _vpn_recover(self, reason: str, manual: bool = False) -> dict[str, Any]:
         tunnel = self._vpn
         if tunnel is None:
             if self._vpn_spec is not None and self._vpn_skipped:
                 return {"ok": False, "error": "simulation mode has no VPN"}
             return {"ok": False, "error": "this run has no VPN"}
+        stop = self._vpn_stop_event()
         async with self._vpn_lock():
+            if self._vpn is not tunnel or stop.is_set():
+                return {"ok": False, "error": "this run has no VPN"}
             if not manual and tunnel.status == "connected":
                 ok, _ = await tunnel.healthy()
+                if self._vpn is not tunnel or stop.is_set():
+                    return {"ok": False, "error": "this run has no VPN"}
                 if ok:
                     return {"ok": True}
             self._vpn_event().clear()
@@ -200,18 +271,32 @@ class VpnMixin:
             last_error = reason
             attempts = 1 if manual else len(RECONNECT_BACKOFF)
             for attempt in range(attempts):
+                if self._vpn is not tunnel or stop.is_set():
+                    return {"ok": False, "error": "this run has no VPN"}
                 if attempt:
-                    await asyncio.sleep(RECONNECT_BACKOFF[attempt - 1])
+                    try:
+                        await asyncio.wait_for(stop.wait(), timeout=RECONNECT_BACKOFF[attempt - 1])
+                        return {"ok": False, "error": "this run has no VPN"}
+                    except TimeoutError:
+                        pass
+                    if self._vpn is not tunnel or stop.is_set():
+                        return {"ok": False, "error": "this run has no VPN"}
                 try:
                     await tunnel.reconnect()
                 except VpnError as exc:
                     last_error = str(exc)
+                    if self._vpn is not tunnel or stop.is_set():
+                        return {"ok": False, "error": "this run has no VPN"}
                     tunnel.status = "reconnecting"
                     continue
                 except Exception as exc:
                     last_error = f"reconnect failed: {exc}"
+                    if self._vpn is not tunnel or stop.is_set():
+                        return {"ok": False, "error": "this run has no VPN"}
                     tunnel.status = "reconnecting"
                     continue
+                if self._vpn is not tunnel or stop.is_set():
+                    return {"ok": False, "error": "this run has no VPN"}
                 self._vpn_event().set()
                 await self._save_vpn_state(tunnel.state())
                 line = f"VPN reconnected: tunnel address {tunnel.tunnel_ip}"
@@ -220,6 +305,8 @@ class VpnMixin:
                              "open a new listener)")
                 await self._event("vpn", "net", line)
                 return {"ok": True, "tunnelIp": tunnel.tunnel_ip}
+            if self._vpn is not tunnel or stop.is_set():
+                return {"ok": False, "error": "this run has no VPN"}
             tunnel.status = "failed"
             tunnel.error = last_error
             await self._save_vpn_state(tunnel.state())
@@ -252,20 +339,56 @@ class VpnMixin:
                 "the tunnel. Wait for it to reconnect or ask the operator to reconnect it."))
 
     async def _disconnect_vpn(self, reason: str = "the run ended") -> None:
-        tunnel = self._vpn
-        if tunnel is None:
+        if self._lost_ownership():
             return
-        self._vpn = None
+        task = self._vpn_teardown
+        if task is None or task.done():
+            if self._vpn is None:
+                return
+            task = self._vpn_teardown = asyncio.create_task(self._teardown_vpn(reason))
+        await asyncio.shield(task)
+
+    async def _teardown_vpn(self, reason: str) -> None:
+        if self._lost_ownership():
+            return
+        self._vpn_stop_event().set()
         self._vpn_event().clear()
-        for t in self._vpn_tasks():
-            t.cancel()
-        try:
-            await tunnel.disconnect()
-        except Exception:
-            get_logger("engine.vpn").warning("could not stop the VPN cleanly for run %s", self.run_id)
-        state = tunnel.state()
-        state["status"] = "disconnected"
-        await self._save_vpn_state(state)
+        async with self._vpn_lock():
+            if self._lost_ownership():
+                return
+            tunnel = self._vpn
+            if tunnel is None:
+                return
+            disconnected_at = ids.now_iso()
+            self._vpn = None
+            self._vpn_event().clear()
+            for t in self._vpn_tasks():
+                t.cancel()
+            if self._lost_ownership():
+                return
+            try:
+                if isinstance(tunnel, VpnTunnel):
+                    await tunnel.disconnect(should_abort=self._lost_ownership)
+                else:
+                    await tunnel.disconnect()
+            except Exception:
+                get_logger("engine.vpn").warning("could not stop the VPN cleanly for run %s", self.run_id)
+            if self._lost_ownership():
+                return
+            state = tunnel.state()
+            state["status"] = "disconnected"
+            state["updated_at"] = disconnected_at
+            saved = await self._save_vpn_state(state)
+            if saved is False and not self._lost_ownership():
+                get_vpn_keeper().queue_disconnect_save(
+                    self.session_id,
+                    self.run_id,
+                    {**state, "kept": False},
+                    disconnected_at=disconnected_at,
+                    connected_at=self._vpn_connected_at,
+                )
+        if self._lost_ownership():
+            return
         try:
             await self._event("vpn", "net", f"VPN disconnected: {reason}")
         except Exception:

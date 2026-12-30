@@ -6,6 +6,7 @@ import { useApi } from '@/lib/api';
 import { useMe, useNotifications, useVersion } from '@/features/hooks';
 import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
+import { runBeforeSignOut } from '@/lib/beforeSignOut';
 import { CommandPalette } from './CommandPalette';
 import { ConsoleHeader } from './ConsoleHeader';
 import { MobileNav } from './MobileNav';
@@ -97,6 +98,7 @@ export function DashboardShell() {
   }, [menu]);
 
   const onSignOut = async () => {
+    await runBeforeSignOut();
     await api.auth.logout().catch(() => undefined);
     signOut();
     qc.clear();

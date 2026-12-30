@@ -14,6 +14,7 @@ import {
   useUpdateKnowledge,
 } from '@/features/hooks';
 import { KNOWLEDGE_ORIGINS, knowledgeOrigin, originLabel, type KnowledgeOrigin } from '@/lib/knowledge';
+import { cn } from '@/lib/cn';
 import { errorStatus } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
@@ -233,7 +234,8 @@ function EngagementDialog({ memory, sessions, onClose }: {
           tabIndex={0}
           role="region"
           aria-label="Full summary"
-          style={{ maxHeight: '60vh', overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
+          className="max-h-[60vh] overflow-y-auto phone:max-h-none phone:overflow-visible"
+          style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
         >
           {memory.summary}
         </div>
@@ -478,7 +480,7 @@ export function KnowledgePage() {
                 No engagement memories yet. Memories are captured automatically when runs complete.
               </div>
             ) : (
-              <table className="tbl">
+              <table className="tbl tbl-cards panel-cards">
                 <thead>
                   <tr>
                     <th>Summary</th>
@@ -490,9 +492,9 @@ export function KnowledgePage() {
                 <tbody>
                   {engList.map((m) => (
                     <tr key={m.id} className="row">
-                      <td>
+                      <td className="panel-card-stack">
                         <button type="button" aria-haspopup="dialog" className="block text-left" onClick={() => setOpenMemory(m)}>
-                          <span style={{ display: 'block', maxWidth: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          <span className="block max-w-[500px] truncate phone:line-clamp-3 phone:max-w-none phone:whitespace-normal">
                             {m.summary.split('\n')[0]}
                           </span>
                           {m.summary.split('\n').length > 1 && (
@@ -502,16 +504,18 @@ export function KnowledgePage() {
                           )}
                         </button>
                       </td>
-                      <td>
+                      <td data-label="Category">
                         <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{m.category}</span>
                       </td>
-                      <td>
-                        <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
-                          {m.tags.slice(0, 3).join(', ')}
-                          {m.tags.length > 3 && ` +${m.tags.length - 3}`}
-                        </span>
+                      <td data-label="Tags">
+                        {m.tags.length > 0 && (
+                          <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+                            {m.tags.slice(0, 3).join(', ')}
+                            {m.tags.length > 3 && ` +${m.tags.length - 3}`}
+                          </span>
+                        )}
                       </td>
-                      <td className="meta">{timeAgo(m.createdAt)}</td>
+                      <td className="meta" data-label="Date">{timeAgo(m.createdAt)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -532,7 +536,7 @@ export function KnowledgePage() {
       )}
 
       {tab === 'knowledge' && (
-        <div className="seg" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
+        <div className="seg flex-wrap" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
           {ORIGIN_FILTERS.map((f) => (
             <button
               key={f.id}
@@ -565,7 +569,7 @@ export function KnowledgePage() {
                 {NOTHING_FROM[origin]}
               </div>
             ) : (
-              <table className="tbl">
+              <table className="tbl tbl-cards panel-cards">
                 <thead>
                   <tr>
                     <th>Content</th>
@@ -585,33 +589,35 @@ export function KnowledgePage() {
                       className={`row${k.id === selected ? ' sel' : ''}`}
                       aria-current={k.id === selected ? 'true' : undefined}
                     >
-                      <td>
+                      <td className="panel-card-stack">
                         <button
                           type="button"
                           aria-expanded={k.id === selected}
-                          className="block text-left"
-                          style={
+                          className={cn(
+                            'block max-w-[400px] text-left phone:max-w-none',
                             k.id === selected
-                              ? { maxWidth: 400, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
-                              : { maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
-                          }
+                              ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+                              : 'truncate phone:line-clamp-3 phone:whitespace-normal',
+                          )}
                           onClick={() => setSelected(k.id === selected ? '' : k.id)}
                         >
                           {k.content}
                         </button>
                       </td>
-                      <td>
+                      <td data-label="Category">
                         <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{k.category}</span>
                       </td>
-                      <td><Origin entry={k} sessions={sessions} /></td>
-                      <td><ConfidenceBar value={k.confidence} /></td>
-                      <td>
-                        <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
-                          {k.tags.slice(0, 3).join(', ')}
-                        </span>
+                      <td data-label="Origin"><Origin entry={k} sessions={sessions} /></td>
+                      <td data-label="Confidence"><ConfidenceBar value={k.confidence} /></td>
+                      <td data-label="Tags">
+                        {k.tags.length > 0 && (
+                          <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+                            {k.tags.slice(0, 3).join(', ')}
+                          </span>
+                        )}
                       </td>
-                      <td className="meta">{timeAgo(k.updatedAt)}</td>
-                      <td>
+                      <td className="meta" data-label="Updated">{timeAgo(k.updatedAt)}</td>
+                      <td className="panel-card-actions">
                         <div className="flex gap-2">
                           <button
                             type="button"

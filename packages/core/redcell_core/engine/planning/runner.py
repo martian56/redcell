@@ -6,6 +6,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from cryptography.fernet import InvalidToken
+
 from ... import steer
 from ...bus import Bus, chat_channel
 from ...config import settings
@@ -19,6 +21,7 @@ from ...repositories import runs as runs_repo
 from ...repositories import servers as servers_repo
 from ...repositories import sessions as sessions_repo
 from ...repositories import settings as settings_repo
+from ...repositories.provider_credentials import UnreadableCredentialError
 from ...schemas import ExecutionSettings, LlmSettings
 from .. import context_window, media
 from ..execution import build_backend
@@ -70,6 +73,39 @@ def _edit_line(before: dict[str, Any], after: dict[str, Any], keys: list[str]) -
     return f"[Operator changed the settings] {changes}"
 
 
+def _unreadable_key_message(exc: InvalidToken) -> str:
+    if isinstance(exc, UnreadableCredentialError):
+        return (
+            f"The saved key for {exc.provider_id} can no longer be read. "
+            "Enter it again in Settings, or pick another model in Session settings, then press Try again."
+        )
+    return (
+        "The saved login of a server, proxy or VPN in this session can no longer be read. "
+        "Save it again on the Servers, Proxies or VPN page, or pick another one in Session settings, "
+        "then press Try again."
+    )
+
+
+async def _post_planning_error(bus: Bus, run_id: str, text: str) -> None:
+    async with session_scope() as s:
+        run = await runs_repo.get(s, run_id)
+        if run is None or run.kind != runs_repo.PLANNING or run.status != PLANNING_STATUS:
+            return
+        msg = await chat_repo.create(s, run_id, "assistant", text, card={"type": "retry"})
+        payload = {
+            "id": msg.id,
+            "runId": run_id,
+            "role": "assistant",
+            "text": text,
+            "options": None,
+            "attachments": None,
+            "priority": False,
+            "card": {"type": "retry"},
+            "ts": msg.ts,
+        }
+    await bus.publish_json(chat_channel(run_id), payload)
+
+
 class PlanningRunner(LiveRunner):
     """The orchestrator in its planning state: same model, planning prompt, planning tools only."""
 
@@ -82,6 +118,7 @@ class PlanningRunner(LiveRunner):
         self._unseen_fields: set[str] = set()
         self._unseen_edits: list[str] = []
         self._named = gate.Named()
+        self._named_exclusions: list[str] = []
         self._operator_texts: list[str] = []
         self._fresh_texts: list[str] = []
         self._budget = gate.Budget()
@@ -142,15 +179,38 @@ class PlanningRunner(LiveRunner):
         if not await self._sync_model():
             return
         self.backend = _NOT_STARTED
-        await self._load()
+        try:
+            await self._load()
+        except InvalidToken as exc:
+            if not await self._has_new_input():
+                return
+            _log.warning("planning turn could not read stored credentials for run %s", self.run_id)
+            await _post_planning_error(self.bus, self.run_id, _unreadable_key_message(exc))
+            return
         self.backend = None
         self._browser = None
         await self._set_agent("running")
         try:
             await self._turn()
         finally:
-            await self._set_agent("idle")
+            try:
+                await self._set_agent("idle")
+            except Exception:
+                _log.warning("could not mark the planner idle for run %s", self.run_id)
             await self._close_probe()
+
+    async def _has_new_input(self) -> bool:
+        async with session_scope() as s:
+            run = await runs_repo.get(s, self.run_id)
+            state = dict(run.planner or {})
+            seen = set(state.get("seen") or [])
+            if any(m.role == "operator" and m.id not in seen for m in await chat_repo.list_for_run(s, self.run_id)):
+                return True
+            before = state.get("snapshot")
+            if not before:
+                return False
+            session = await sessions_repo.get(s, self.session_id)
+            return bool(draft.changed_fields(before, await draft.snapshot(s, session)))
 
     async def compact_saved(self) -> bool:
         self._opens_run = False
@@ -272,8 +332,10 @@ class PlanningRunner(LiveRunner):
         async with session_scope() as s:
             await runs_repo.merge_planner(s, self.run_id, patch)
 
-    def _rebuild_named(self) -> None:
+    def _rebuild_named(self, exclusions: list[str] | None = None) -> None:
         named = gate.Named()
+        self._named_exclusions = list(self._snap.get("exclusions") or []) if exclusions is None else exclusions
+        named.exclude_values(self._named_exclusions)
         for key in ("roe", "brief"):
             named.exclude_text(str(self._snap.get(key) or ""))
         for text in self._operator_texts:
@@ -328,11 +390,29 @@ class PlanningRunner(LiveRunner):
                                             "content": content}]
         return transcript
 
+    async def _refresh_exclusions(self) -> None:
+        if not self.session_id:
+            return
+        async with session_scope() as s:
+            session = await sessions_repo.get(s, self.session_id)
+        if session is None:
+            return
+        latest = list(getattr(session, "exclusions", None) or [])
+        if latest != self._named_exclusions:
+            self._rebuild_named(latest)
+
+    async def _probe_excluded(self, target: str) -> str | None:
+        await self._refresh_exclusions()
+        if not self._named.excludes(target):
+            return None
+        return f"{target} is excluded now, so the lookup was not run."
+
     async def dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any]:
         if name == "propose_settings":
             return await self._propose(_llm_args_to_fields(args))
         if name == "request_start":
             return await self._request_start(str(args.get("summary") or ""))
+        await self._refresh_exclusions()
         verdict = gate.check(name, args if isinstance(args, dict) else {}, self._named, self._budget)
         if isinstance(verdict, dict):
             await self._event("planner", "steer", f"blocked while planning: {name}: {verdict['error'][:160]}")
@@ -352,7 +432,7 @@ class PlanningRunner(LiveRunner):
             return {"error": problem}
         await self._governor_acquire(probe.target, "planner")
         await self._event("planner", "tool", f"{probe.tool} {probe.target}")
-        res = await self._exec(probe.command)
+        res = await self._exec(probe.command, guard=lambda: self._probe_excluded(probe.target))
         self._budget.calls_used += 1
         output = getattr(res, "output", "") or ""
         if output.startswith("[REDCELL]"):
@@ -504,33 +584,54 @@ class PlanningRunner(LiveRunner):
         return transcript
 
 
-async def run_planning_turn(bus: Bus, run_id: str) -> None:
+async def run_planning_turn(bus: Bus, run_id: str, *, again: bool = False) -> bool:
     """Run planning turns for a session until no operator input is waiting. Concurrent jobs for the
-    same run hand their work to the one holding the lock instead of answering twice."""
-    if not await steer.acquire_planning(run_id):
-        await steer.mark_planning_dirty(run_id)
-        return
+    same run hand their work to the one holding the lock instead of answering twice. False when the lock
+    was held, so the caller has to come back with `again` in case that holder died."""
+    if not await steer.mark_planning_dirty(run_id, only_if_marked=again):
+        return True
+    token = await steer.acquire_planning(run_id)
+    if token is None:
+        return False
+    lost = False
     try:
-        while True:
-            await steer.clear_planning_dirty(run_id)
-            try:
-                await PlanningRunner(bus, run_id).turn()
-            except Exception:
-                _log.exception("planning turn failed for run %s", run_id)
-            if not await steer.planning_dirty(run_id):
-                break
+        async with steer.keeping_planning(run_id, token):
+            while True:
+                await steer.clear_planning_dirty(run_id)
+                try:
+                    await PlanningRunner(bus, run_id).turn()
+                except Exception as exc:
+                    _log.exception("planning turn failed for run %s", run_id)
+                    text = (
+                        _unreadable_key_message(exc)
+                        if isinstance(exc, InvalidToken)
+                        else "The planning turn failed before it finished. Press Try again to send your message again."
+                    )
+                    try:
+                        await _post_planning_error(bus, run_id, text)
+                    except Exception:
+                        _log.warning("could not post planning turn failure to chat for run %s", run_id)
+                if not await steer.planning_dirty(run_id):
+                    break
+    except steer.PlanningLockLost:
+        _log.warning("a planning turn lost its lock and was stopped for run %s", run_id)
+        lost = True
     finally:
-        await steer.release_planning(run_id)
-
+        await steer.release_planning(run_id, token)
+    if lost or await steer.planning_dirty(run_id):
+        return await run_planning_turn(bus, run_id)
+    return True
 
 
 async def compact_planning(bus: Bus, run_id: str) -> None:
     """Compact the planning chat now. A turn that is already running takes the request itself."""
-    if not await steer.acquire_planning(run_id):
+    token = await steer.acquire_planning(run_id)
+    if token is None:
         return
     try:
-        await PlanningRunner(bus, run_id).compact_saved()
+        async with steer.keeping_planning(run_id, token):
+            await PlanningRunner(bus, run_id).compact_saved()
     finally:
-        await steer.release_planning(run_id)
+        await steer.release_planning(run_id, token)
     if await steer.planning_dirty(run_id):
         await run_planning_turn(bus, run_id)

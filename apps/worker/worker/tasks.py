@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from redcell_core import liveness
+from redcell_core import liveness, steer
 from redcell_core.bus import bus, chat_channel
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -19,6 +19,7 @@ _log = get_logger("worker.tasks")
 
 LOST_RUN = "The worker behind this run is gone. It crashed, or the run passed the 24 hour limit."
 RETEST_CONCURRENCY = 5
+PLANNING_RETRY = 10
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
 _VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|\w+n['\u2019]t)\b", re.I)
@@ -41,18 +42,50 @@ class RetestResult:
     problem: str = ""
 
 
-async def run_engagement(ctx, run_id: str) -> None:
-    async with liveness.beating(run_id):
-        async with session_scope() as s:
-            if not await runs_repo.claim(s, run_id):
-                _log.info("run %s is not waiting to start, skipping its job", run_id)
+async def _check_owner_later(redis_client, run_id: str) -> None:
+    if redis_client is not None:
+        await steer.until_redis_answers(lambda: redis_client.enqueue_job(
+            "run_engagement", run_id, True, _defer_by=liveness.TAKEOVER_AFTER))
+
+
+async def run_engagement(ctx, run_id: str, owner_checked: bool = False) -> None:
+    """Run the engagement if no other worker owns it. A job that finds an owner looks once more after that
+    lease would have expired, so a dead worker's lease never leaves the run without a job."""
+    redis_client = ctx.get("redis") if isinstance(ctx, dict) else None
+    claimed = False
+    lease_token: str | None = None
+    try:
+        async with liveness.owning(run_id, redis_client) as lease:
+            if lease is None:
+                _log.info("run %s already has an owner, skipping this job", run_id)
+                if not owner_checked or await liveness.has_restart(run_id, redis_client):
+                    await _check_owner_later(redis_client, run_id)
                 return
-        if settings.run_mode == "live":
-            from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
-            await LiveRunner(bus, run_id).run()
-        else:
-            await Simulator(bus).run_one(run_id)
-    await compact_run(ctx, run_id)
+            lease_token = lease.token
+            await liveness.clear_restart(run_id, redis_client, except_token=lease_token)
+            async with liveness.beating(run_id):
+                async with session_scope() as s:
+                    claimed = await runs_repo.claim(s, run_id)
+                if not claimed:
+                    _log.info("run %s is not waiting to start, skipping its job", run_id)
+                elif settings.run_mode == "live":
+                    from redcell_core.engine.runner import LiveRunner
+                    await LiveRunner(bus, run_id, lease=lease).run()
+                else:
+                    await Simulator(bus).run_one(run_id)
+    except liveness.RunOwnershipLost:
+        _log.warning("lost ownership of run %s, stopping its job", run_id)
+        await _check_owner_later(redis_client, run_id)
+        return
+    if (
+        redis_client is not None
+        and lease_token is not None
+        and await liveness.take_restart(run_id, lease_token, redis_client)
+    ):
+        await redis_client.enqueue_job("run_engagement", run_id)
+        return
+    if claimed:
+        await compact_run(ctx, run_id)
 
 
 async def compact_run(ctx, run_id: str) -> None:
@@ -63,17 +96,28 @@ async def compact_run(ctx, run_id: str) -> None:
         _log.exception("could not compact the context of run %s", run_id)
 
 
-async def plan_turn(ctx, run_id: str) -> None:
+async def plan_turn(ctx, run_id: str, again: bool = False) -> None:
     from redcell_core.engine.planning.runner import run_planning_turn
-    await run_planning_turn(bus, run_id)
+    if not await run_planning_turn(bus, run_id, again=again):
+        await ctx["redis"].enqueue_job("plan_turn", run_id, True, _defer_by=PLANNING_RETRY)
+        return
     await compact_run(ctx, run_id)
 
 
 async def resume_running(ctx) -> None:
     async with session_scope() as s:
-        running = await runs_repo.list_by_status(s, "running")
-    for r in running:
-        await ctx["redis"].enqueue_job("run_engagement", r.id)
+        running = [r for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
+        seen = {r.id for r in running}
+        queued = [
+            r for r in await runs_repo.list_by_status(s, "queued")
+            if r.kind != runs_repo.PLANNING and r.id not in seen
+        ]
+    if not running and not queued:
+        return
+    redis_client = ctx["redis"]
+    waiting = await liveness.waiting_for_worker(redis_client)
+    for r in [*running, *(q for q in queued if q.id not in waiting)]:
+        await redis_client.enqueue_job("run_engagement", r.id)
 
 
 async def fail_lost_runs(ctx) -> None:

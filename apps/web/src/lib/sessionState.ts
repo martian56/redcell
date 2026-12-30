@@ -1,6 +1,6 @@
 import type { Session } from '@redcell/api-client';
 
-type Stateful = Pick<Session, 'status' | 'runStatus' | 'waitingRunId'>;
+type Stateful = Pick<Session, 'status' | 'runStatus' | 'waitingRunId' | 'waitingForOperator'>;
 
 export interface SessionState {
   label: string;
@@ -18,7 +18,10 @@ export function sessionGroup(s: Stateful): 'planning' | 'active' | 'idle' | 'arc
 }
 
 export function sessionState(s: Stateful): SessionState {
-  if (s.waitingRunId) return { label: 'Waiting for you', tone: 'waiting', dot: 'waiting' };
+  if (s.waitingRunId) {
+    const label = s.waitingForOperator?.kind === 'approval' ? 'Waiting for approval' : 'Waiting for you';
+    return { label, tone: 'waiting', dot: 'waiting' };
+  }
   if (s.runStatus === 'running') return { label: 'Running', tone: 'live', dot: 'live' };
   if (s.runStatus === 'queued') return { label: 'Queued', tone: '', dot: 'paused' };
   if (s.runStatus === 'paused') return { label: 'Paused', tone: '', dot: 'paused' };

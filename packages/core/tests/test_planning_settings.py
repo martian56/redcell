@@ -25,8 +25,8 @@ CAT = Catalog(
 )
 
 BASE = {"name": "Acme", "client": "", "kind": "network", "source": "", "scope": ["acme.com"],
-        "targets": ["https://acme.com"], "server_id": "", "proxy_id": "", "vpn_profile_id": "", "servers": [],
-        "provider": "", "model": "", "noise_profile": "balanced", "interception_mode": "autonomous",
+        "targets": ["https://acme.com"], "exclusions": [], "server_id": "", "proxy_id": "", "vpn_profile_id": "",
+        "servers": [], "provider": "", "model": "", "noise_profile": "balanced", "interception_mode": "autonomous",
         "roe": "", "brief": ""}
 
 
@@ -231,9 +231,9 @@ def test_the_planner_is_told_to_leave_the_model_alone():
 
 
 def test_empty_settings_are_shown_without_a_value_to_copy():
-    snap = {**BASE, "scope": [], "targets": []}
+    snap = {**BASE, "scope": [], "targets": [], "exclusions": []}
     lines = prompt.context(snap, CAT, Named(), Budget(5), files=[], confirm_pending=False).splitlines()
-    assert "- still empty: client, source, scope, targets, additional hosts, rules of engagement, brief" in lines
+    assert "- still empty: client, source, scope, targets, exclusions, additional hosts, rules of engagement, brief" in lines
     assert "- name: Acme" in lines
     assert not any(line.startswith(("- client:", "- scope:", "- brief:")) for line in lines)
     assert not any("not set" in line for line in lines)
@@ -266,3 +266,50 @@ def test_an_unlisted_model_needs_a_provider_that_is_set_up_and_a_clean_id(change
 def test_a_saved_model_of_a_provider_that_is_not_set_up_cannot_start():
     problems = start_problems({**BASE, "provider": "openai", "model": "text-model"}, CAT, has_app_file=False)
     assert len(problems) == 1 and "no API key" in problems[0]
+
+
+def test_exclusions_validate_and_appear_in_planner_tool_and_context():
+    assert "exclusions" in draft.FIELDS
+    assert "exclusions" in prompt.PROPOSE["function"]["parameters"]["properties"]
+
+    clean, errors = validate({
+        "exclusions": "http://admin.example.com:8443\n[2001:db8::1]:8443\n10.0.0.5:8443\npayroll\nadmin.example.com:443",
+    }, BASE, CAT)
+    assert errors == []
+    assert clean["exclusions"] == [
+        "http://admin.example.com:8443", "[2001:db8::1]:8443", "10.0.0.5:8443", "payroll", "admin.example.com:443",
+    ]
+    _, bad_errors = validate({"exclusions": ["not a host!"]}, BASE, CAT)
+    assert bad_errors and "exclusions" in bad_errors[0]
+    _, bracketed_v4_errors = validate({"exclusions": ["[10.0.0.5]:8443"]}, BASE, CAT)
+    assert bracketed_v4_errors and "exclusions" in bracketed_v4_errors[0]
+    assert len(placeholder_errors({"exclusions": ["none"]})) == 1
+
+    for kind in ("general", "osint", "network"):
+        for entry in ("payroll intranet", "[10.0.0.5]:8443", "10.0.0.9-1", "10.0.0.5/33"):
+            clean, errors = validate({"kind": kind, "exclusions": [entry]}, BASE, CAT)
+            assert clean == {} and "exclusions" in errors[0]
+        clean, errors = validate({"kind": kind, "exclusions": ["10.0.0.1-9", "payroll"]}, BASE, CAT)
+        assert errors == [] and clean["exclusions"] == ["10.0.0.1-9", "payroll"]
+
+    text = prompt.context({**BASE, "exclusions": ["admin.example.com:8443"]}, CAT, Named(), Budget(5),
+                          files=[], confirm_pending=False)
+    assert "- exclusions: admin.example.com:8443" in text
+
+
+def test_planning_runner_rebuild_named_applies_exclusions_before_scope_and_keeps_exclude_text():
+    from redcell_core.engine.planning.runner import PlanningRunner
+
+    runner = PlanningRunner(object(), "run-plan-excl")
+    runner._snap = {
+        **BASE,
+        "scope": ["*.example.com", "b.example.com", "admin.example.com:9000", "payroll"],
+        "targets": ["https://admin.example.com:443", "https://app.example.com", "https://b.example.com"],
+        "exclusions": ["http://admin.example.com:8443", "b.example.com", "payroll"],
+        "roe": "Do not touch legacy.example.com.",
+    }
+    runner._operator_texts = ["skip payroll intranet and leave db01 alone\nOut of scope:\n- Test b.example.com"]
+    runner._fresh_texts = ["Test app.example.com, admin.example.com, db01 and legacy.example.com"]
+    runner._rebuild_named()
+    assert runner._named.hosts == {"app.example.com", "example.com"}
+    assert {"admin.example.com", "b.example.com", "payroll", "db01", "legacy.example.com"} <= runner._named.excluded_hosts
