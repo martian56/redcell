@@ -60,12 +60,15 @@ describe('Session settings egress', () => {
     renderPanel();
     await waitFor(() => expect(trigger('No VPN')).toBeTruthy());
     await pick('No VPN', 'HackTheBox EU');
-    fireEvent.change(screen.getByPlaceholderText('ACME Corp'), { target: { value: 'Initech Ltd' } });
+    const client = screen.getByPlaceholderText('ACME Corp');
+    fireEvent.change(client, { target: { value: 'Initech Ltd' } });
+    expect(client.closest('[data-unsaved]')).toHaveAttribute('data-unsaved', 'true');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() =>
       expect(update).toHaveBeenCalledWith('ses-initech', { vpnProfileId: 'vpn-1', client: 'Initech Ltd' }),
     );
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Settings saved', 'success'));
+    expect(client.closest('[data-unsaved]')).toHaveAttribute('data-unsaved', 'false');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 

@@ -16,13 +16,14 @@ const SEV_LABEL: Record<Severity, string> = {
   info: 'Info',
 };
 
-const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: boolean }) => boolean; title: string; desc: string; cta: string }[] = [
+const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: boolean }) => boolean; title: string; desc: string; cta: string; to: string }[] = [
   {
     key: 'ai-key',
     satisfied: (s) => s.hasAiKey,
     title: 'Add an AI provider key',
     desc: 'REDCELL needs a model provider key to run engagements. Add one to start a session.',
     cta: 'Add a key',
+    to: '/settings',
   },
   {
     key: 'ngrok',
@@ -30,6 +31,7 @@ const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: 
     title: 'Connect ngrok for reverse shells',
     desc: 'Add an ngrok auth token to catch reverse shells with no open ports. Works on a free ngrok account.',
     cta: 'Add ngrok token',
+    to: '/settings?tab=integrations',
   },
 ];
 
@@ -94,7 +96,7 @@ export function OverviewPage() {
                   <div className="fd">{r.desc}</div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
-                  <button type="button" className="btn sm pri" onClick={() => nav('/settings')}>
+                  <button type="button" className="btn sm pri" onClick={() => nav(r.to)}>
                     {r.cta}
                   </button>
                   <button
@@ -204,6 +206,7 @@ export function OverviewPage() {
                 <th>Targets</th>
                 <th>Model</th>
                 <th className="tright">Last active</th>
+                <th className="tright">Actions</th>
               </tr>
             </thead>
             <tbody>

@@ -1,5 +1,7 @@
 """The shells API serves terminal output from the database when the live buffer is gone."""
 
+import asyncio
+
 import pytest
 from app.deps import ListParams
 from app.routers.resources import close_shell, list_shells
@@ -67,3 +69,19 @@ async def test_closing_a_shell_removes_both_copies(redis_bus):
     async with session_scope() as s:
         assert await s.get(ShellRow, shell_id) is None
     assert shell_id not in await shell_output.flush_changed(redis_bus, limit=10_000)
+
+
+async def test_listed_shell_has_the_position_where_its_live_output_ends(redis_bus):
+    sid, shell_id = await _shell("Positions")
+    stream = redis_bus.subscribe_shell(shell_id, ready := asyncio.Event())
+    first = asyncio.create_task(anext(stream))
+    await asyncio.wait_for(ready.wait(), timeout=5)
+    await redis_bus.publish(shell_channel(shell_id), "caf\u00e9\r\n")
+    text, end = await asyncio.wait_for(first, timeout=5)
+    await stream.aclose()
+    assert text == "caf\u00e9\r\n"
+    async with session_scope() as s:
+        row = next(r for r in await list_shells(sid, s, ListParams(), None, None) if r.id == shell_id)
+    assert (row.buffer, row.buffer_end) == (text, end)
+    await redis_bus.publish(shell_channel(shell_id), "id")
+    assert await redis_bus.shell_snapshot(shell_id) == (text + "id", end + 2)
