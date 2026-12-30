@@ -31,3 +31,10 @@ def _docx(body: str) -> bytes:
 def test_docx_line_break_inside_a_paragraph_starts_a_new_line(tag):
     data = _docx(f"<w:p><w:r><w:t>one</w:t>{tag}<w:t>two</w:t></w:r></w:p><w:p><w:r><w:t>three</w:t></w:r></w:p>")
     assert docx_text(data) == "one\ntwo\nthree"
+
+
+def test_docx_keeps_repeated_line_breaks_but_shortens_blank_paragraphs():
+    breaks = _docx("<w:p><w:r><w:t>one</w:t><w:br/><w:br/><w:br/><w:t>two</w:t></w:r></w:p>")
+    assert docx_text(breaks) == "one\n\n\ntwo"
+    paragraphs = _docx("<w:p><w:r><w:t>one</w:t></w:r></w:p>" + "<w:p></w:p>" * 4 + "<w:p><w:r><w:t>two</w:t></w:r></w:p>")
+    assert docx_text(paragraphs) == "one\n\ntwo"
