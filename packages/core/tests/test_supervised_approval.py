@@ -222,7 +222,7 @@ async def test_switching_from_autonomous_to_supervised_takes_effect_immediately(
 
 
 async def test_approve_all_of_this_kind_for_this_run_skips_later_calls_same_run_only(monkeypatch):
-    state, _ = _setup_fakes(monkeypatch, mode="supervised")
+    state, fake_steer = _setup_fakes(monkeypatch, mode="supervised")
     bus = _FakeBus()
     runner = _FakeRunner(bus, mode="supervised", run_id="run-1")
 
@@ -236,6 +236,7 @@ async def test_approve_all_of_this_kind_for_this_run_skips_later_calls_same_run_
 
     assert await runner._intercept_tool("shell_exec", {"shellId": "sh-1", "command": "whoami"}) is None
     assert len(state["created"]) == 1
+    assert fake_steer.approved == {}
 
     other_tool = asyncio.create_task(runner._intercept_tool("start_listener", {"port": 4444}))
     while len(state["created"]) < 2:
@@ -253,6 +254,33 @@ async def test_approve_all_of_this_kind_for_this_run_skips_later_calls_same_run_
     ch3 = interception_channel(ev3.id)
     await bus.publish_json(ch3, signed(ch3, {"status": "approved"}))
     assert await asyncio.wait_for(next_run_call, 2) is None
+
+
+@pytest.mark.parametrize(("saved", "expected"), [
+    ("approved", None),
+    ("denied", {"error": "tool call 'shell_exec' denied by operator"}),
+])
+async def test_grant_stored_while_the_call_is_being_created_is_used(monkeypatch, saved, expected):
+    state, fake_steer = _setup_fakes(monkeypatch, mode="supervised")
+    create = gating_mod.interceptions_repo.create_event
+
+    async def create_then_grant(s, data):
+        event = await create(s, data)
+        await fake_steer.approve_tool_for_run("run-1", "shell_exec")
+        return event
+
+    async def decide(_s, event_id, status, decided_by, *, only_pending=False):
+        assert only_pending
+        state["decided"].append((event_id, status, decided_by))
+        return SimpleNamespace(id=event_id, status=saved)
+
+    monkeypatch.setattr(gating_mod.interceptions_repo, "create_event", create_then_grant)
+    monkeypatch.setattr(gating_mod.interceptions_repo, "decide_event", decide)
+    runner = _FakeRunner(_FakeBus(), mode="supervised")
+    assert await asyncio.wait_for(runner._intercept_tool("shell_exec", {"command": "id"}), 2) == expected
+    assert state["decided"] == [(state["created"][0].id, "approved", "human")]
+    assert state["notified"] == []
+    assert state["timer_events"] == [("pause", "run-1"), ("resume", "run-1")]
 
 
 async def test_rules_mode_deny_still_blocks_even_if_tool_approved_for_run(monkeypatch):

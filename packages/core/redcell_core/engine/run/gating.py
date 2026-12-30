@@ -279,6 +279,13 @@ class GatingMixin:
                 })
                 event_id = event.id
             created = True
+            if await steer.is_tool_approved_for_run(self.run_id, tool_name):
+                async with session_scope() as s:
+                    row = await interceptions_repo.decide_event(s, event_id, "approved", "human", only_pending=True)
+                if row is not None and row.status == "denied":
+                    return {"error": f"tool call '{tool_name}' denied by operator"}
+                approved_tools.add(tool_name)
+                return None
             await self._event("orchestrator", "steer",
                               f"awaiting operator approval for {tool_name}")
             from ... import events as events_bus
@@ -321,7 +328,6 @@ class GatingMixin:
         if decision == "approved" and event_id in approved_events:
             approved_events.discard(event_id)
             approved_tools.add(tool_name)
-            await steer.approve_tool_for_run(self.run_id, tool_name)
         if decision == "denied":
             return {"error": f"tool call '{tool_name}' denied by operator"}
         return None
