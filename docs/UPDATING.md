@@ -193,10 +193,14 @@ Going back past 0.12.16 also changes where files are kept. That release moved up
 
 After the restart, the Updates page shows the new version and reads Up to date.
 
-The version endpoint returns the running and latest versions:
+The version endpoint requires a signed-in session and returns the running and latest versions. Sign in first to save the session cookie, then pass it with the request:
 
 ```bash
-curl -s https://your-domain/api/v1/system/version
+curl -s -c /tmp/redcell.cookies -X POST https://your-domain/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"<username>","password":"<password>"}'
+curl -s -b /tmp/redcell.cookies https://your-domain/api/v1/system/version
+rm -f /tmp/redcell.cookies
 ```
 
 `docker compose ps` should show the app containers recently recreated.
