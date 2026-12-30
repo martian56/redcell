@@ -409,6 +409,7 @@ export function KnowledgePage() {
           <input
             className="input"
             style={{ width: 240 }}
+            data-unsaved={false}
             placeholder="Semantic search..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}

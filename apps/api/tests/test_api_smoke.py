@@ -163,6 +163,10 @@ def test_api_smoke():
         check("report-get", c.get(f"/api/v1/reports/{repid}").status_code == 200)
         check("report-list", len(c.get(f"/api/v1/sessions/{sid}/reports").json()) >= 1)
         check("report-delete", c.delete(f"/api/v1/reports/{repid}").status_code == 204)
+        listed = len(c.get(f"/api/v1/sessions/{sid}/reports").json())
+        bad_format = c.post(f"/api/v1/sessions/{sid}/reports", json={"title": "Q3 report", "formats": ["json", "docx"]})
+        check("report-unknown-format", bad_format.status_code == 422)
+        check("report-unknown-format-nothing-saved", len(c.get(f"/api/v1/sessions/{sid}/reports").json()) == listed)
 
         # run lifecycle
         c.portal.call(_set_running, rid)

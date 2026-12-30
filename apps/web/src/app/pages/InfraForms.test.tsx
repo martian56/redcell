@@ -97,7 +97,7 @@ describe('server and proxy forms', () => {
     ['proxies', '/proxies/px-1', 'update', 'Edit', 'Save'],
   ] as const;
 
-  async function reopenWhilePending(
+  async function cancelWhilePending(
     area: 'servers' | 'proxies',
     path: string,
     method: 'create' | 'update',
@@ -119,15 +119,43 @@ describe('server and proxy forms', () => {
     fireEvent.click(screen.getByRole('button', { name: send }));
     await waitFor(() => expect(screen.getByRole('button', { name: send })).toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(screen.getByRole('button', { name: open }));
-    return { ...settle, idle: () => waitFor(() => expect(screen.getByRole('button', { name: send })).toBeEnabled()) };
+    return {
+      ...settle,
+      reopen: () => fireEvent.click(screen.getByRole('button', { name: open })),
+      idle: () => waitFor(() => expect(screen.getByRole('button', { name: send })).toBeEnabled()),
+    };
   }
 
-  it.each(forms)('%s at %s: a late %s failure stays out of the reopened form', async (...form) => {
+  async function reopenWhilePending(...form: Parameters<typeof cancelWhilePending>) {
+    const pending = await cancelWhilePending(...form);
+    pending.reopen();
+    return pending;
+  }
+
+  it.each(forms)('%s at %s: a %s failure after Cancel is a toast', async (...form) => {
+    const { reject } = await cancelWhilePending(...form);
+    reject(refused('That value is not valid.'));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('That value is not valid.', 'error'));
+    expect(h.toast.mock.calls.filter(([, tone]) => tone === 'error')).toHaveLength(1);
+  });
+
+  it.each(forms.filter(([, , method]) => method === 'create'))(
+    '%s at %s: a %s that finishes after Cancel leaves an empty form',
+    async (...form) => {
+      const { resolve, reopen } = await cancelWhilePending(...form);
+      resolve({});
+      await waitFor(() => expect(h.toast).toHaveBeenCalled());
+      reopen();
+      expect(screen.getAllByRole('textbox')[0]).toHaveValue('');
+    },
+  );
+
+  it.each(forms)('%s at %s: a late %s failure is a toast, not an error in the reopened form', async (...form) => {
     const { reject, idle } = await reopenWhilePending(...form);
     reject(refused('That value is not valid.'));
     await idle();
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(h.toast).toHaveBeenCalledWith('That value is not valid.', 'error');
   });
 
   it.each(forms)('%s at %s: a late %s success leaves the reopened form open', async (...form) => {
