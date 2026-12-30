@@ -133,7 +133,7 @@ def build_json_export(*, report_ref, title, kind, generated_at, session, finding
                    "intel": len(intel_entities), **_finding_counts(findings)},
         "narrative": {k: v for k, v in narrative.items() if k not in ("fallback_reason", "fallback_detail")},
         "findings": _findings_json(findings),
-        "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts],
+        "hosts": [{"host": h.host, "ip": h.ip, "ports": h.ports or [], "tech": h.tech or []} for h in hosts],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot],
         "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
                   for e in intel_entities],
