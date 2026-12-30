@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { mutationCache } from '@/lib/query';
 import { expect, it, vi } from 'vitest';
 import { useDraftFiles } from '@/app/panels/chat/pending';
 import { useWorkspace } from '@/store/workspace';
-import { mutationCache } from '@/lib/query';
 
 const h = vi.hoisted(() => ({ api: { sessions: { remove: vi.fn(async (_id: string) => undefined) } }, toast: vi.fn() }));
 
