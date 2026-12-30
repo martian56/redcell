@@ -1965,6 +1965,7 @@ svg.chart {
   flex-direction: column;
 }
 :where(html:not(.rc-phone)) .interception-pending-cards tbody tr {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: baseline;

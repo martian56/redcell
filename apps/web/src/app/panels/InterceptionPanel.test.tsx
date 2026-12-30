@@ -220,6 +220,18 @@ describe('InterceptionPanel pending calls', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeEnabled();
   });
 
+  it('names each field for screen readers while the table headers are hidden', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([pending('ev-1', { command: 'id' })]);
+    renderPending();
+    await screen.findByRole('table');
+    for (const name of ['Tool', 'Arguments', 'Rule', 'When']) {
+      const cell = document.querySelector(`td[data-label="${name}"]`);
+      const label = cell?.querySelector('.sr-only');
+      expect(label?.textContent).toBe(`${name}: `);
+      expect(label).toHaveClass('phone:hidden');
+    }
+  });
+
   it('approves all pending calls of the same kind for this run and uses the stacked card layout', async () => {
     const first = pending('ev-1', { command: 'id' });
     const sameTool = pending('ev-2', { command: 'whoami' });

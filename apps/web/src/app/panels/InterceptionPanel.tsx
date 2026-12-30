@@ -32,6 +32,10 @@ const ACTION_TONE: Record<string, string> = {
   deny: 'var(--color-crit)',
 };
 
+function FieldName({ children }: { children: string }) {
+  return <span className="sr-only phone:hidden">{children}: </span>;
+}
+
 function PendingRow({ sessionId, event }: { sessionId: string; event: InterceptionEvent }) {
   const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
   const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
@@ -43,14 +47,19 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
 
   return (
     <tr className="border-b border-border align-top hover:bg-panel2">
-      <td className="px-3 py-2 font-mono text-text" data-label="Tool">{event.toolName}</td>
+      <td className="px-3 py-2 font-mono text-text" data-label="Tool"><FieldName>Tool</FieldName>{event.toolName}</td>
       <td className="min-w-0 px-3 py-2 font-mono text-[11px] panel-card-stack panel-card-val" data-label="Arguments">
+        <FieldName>Arguments</FieldName>
         <CallArguments args={event.arguments} />
       </td>
       <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Rule">
+        <FieldName>Rule</FieldName>
         {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
       </td>
-      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(event.createdAt)}</td>
+      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
+        <FieldName>When</FieldName>
+        {timeAgo(event.createdAt)}
+      </td>
       <td className="px-3 py-2 panel-card-actions">
         <span className="flex flex-wrap items-center gap-1.5">
           <Button
