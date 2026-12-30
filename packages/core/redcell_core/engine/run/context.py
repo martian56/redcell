@@ -85,7 +85,7 @@ class ContextMixin:
                 "run_id": self.run_id,
                 "summary": summary,
                 "category": self.kind,
-                "tags": [f.severity for f in findings] if findings else [],
+                "tags": list(dict.fromkeys(f.severity for f in findings)) if findings else [],
                 "embedding": embedding,
             })
 

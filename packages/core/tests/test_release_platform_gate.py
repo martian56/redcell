@@ -205,5 +205,5 @@ def test_manifest_keeps_amd64_when_arm64_is_missing(tmp_path: Path, digests: dic
     if sources is None:
         assert not calls.exists()
     else:
-        expected = ["buildx", "imagetools", "create", "-t", "img:1.0.0", "-t", "img:latest", *sources]
+        expected = ["buildx", "imagetools", "create", "-t", "img:1.0.0", *sources]
         assert calls.read_text(encoding="utf-8").splitlines() == expected

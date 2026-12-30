@@ -9,7 +9,61 @@ permissions:
   contents: read
 
 jobs:
+  verify-ci:
+    name: Wait for CI
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Refuse manual release off main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::workflow_dispatch releases must run from main (got $GITHUB_REF)."
+          exit 1
+
+      - name: Wait for green CI on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha="$GITHUB_SHA"
+          for i in $(seq 1 60); do
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=${sha}&per_page=100") || {
+              echo "::warning::Could not read the CI runs for ${sha} ($i/60), trying again."
+              sleep 20
+              continue
+            }
+            state=$(printf '%s' "$runs" | jq -r '
+              .workflow_runs as $all
+              | ($all | map(select(.event == "push"))) as $push
+              | (if ($push | length) > 0 then $push else $all end) as $cand
+              | if ($cand | length) == 0 then "missing"
+                else ($cand | sort_by(.id) | last | "\(.status):\(.conclusion // "")")
+                end
+            ')
+            echo "CI check ($i/60) for ${sha}: ${state}"
+            case "$state" in
+              completed:success)
+                exit 0
+                ;;
+              completed:*)
+                echo "::error::CI run for ${sha} finished with state ${state}."
+                exit 1
+                ;;
+              missing)
+                if [ "$i" -ge 6 ]; then
+                  echo "::error::No CI run found for ${sha}."
+                  exit 1
+                fi
+                ;;
+            esac
+            sleep 20
+          done
+          echo "::error::Timed out waiting for CI on ${sha}."
+          exit 1
+
   images:
+    needs: verify-ci
     runs-on: ${{ matrix.runner }}
     continue-on-error: ${{ matrix.arch == 'arm64' }}
     permissions:
@@ -145,6 +199,8 @@ jobs:
           build-args: |
             VERSION=${{ steps.v.outputs.version }}
             ${{ matrix.app == 'mobile' && format('KALI_VERSION={0}', steps.v.outputs.kali) || '' }}
+          labels: |
+            io.redcell.${{ matrix.app }}.version=${{ steps.v.outputs.version }}
           outputs: type=image,name=${{ steps.v.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.app }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.app }}-${{ matrix.arch }}
@@ -235,7 +291,7 @@ jobs:
           if [ -n "$arm64" ]; then
             sources+=("$image@$arm64")
           fi
-          docker buildx imagetools create -t "$image:$version" -t "$image:latest" "${sources[@]}"
+          docker buildx imagetools create -t "$image:$version" "${sources[@]}"
 
       - name: Inspect manifest
         if: steps.gate.outputs.publish == 'true'
@@ -281,8 +337,66 @@ jobs:
             version_file: docker/mobile/VERSION
     steps: *merge-steps
 
-  release:
+  promote-latest:
+    name: Move :latest tags
     needs: [merge-images, merge-mobile]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release-promote-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Promote version tags to :latest
+        run: |
+          latest_version() {
+            local image
+            if ! image=$(docker buildx imagetools inspect "$1:latest" --format '{{ json .Image }}' 2>"$RUNNER_TEMP/inspect.err"); then
+              if grep -qF "$1:latest: not found" "$RUNNER_TEMP/inspect.err"; then
+                return 0
+              fi
+              cat "$RUNNER_TEMP/inspect.err" >&2
+              return 1
+            fi
+            jq -r --arg label "$2" '[.. | objects | .[$label]? // empty] | first // ""' <<<"$image"
+          }
+
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          api=$(grep -m1 -E '^version' apps/api/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          worker=$(grep -m1 -E '^version' apps/worker/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          web=$(jq -r .version apps/web/package.json)
+          kali=$(tr -d '[:space:]' < docker/kali/VERSION)
+          mobile=$(tr -d '[:space:]' < docker/mobile/VERSION)
+          for pair in "api:$api" "worker:$worker" "web:$web" "kali:$kali" "mobile:$mobile"; do
+            app="${pair%%:*}"
+            ver="${pair#*:}"
+            img="ghcr.io/$owner/redcell-$app"
+            current=$(latest_version "$img" "io.redcell.$app.version")
+            if [ -n "$current" ] && [ "$(printf '%s\n' "$current" "$ver" | sort -V | tail -n1)" != "$ver" ]; then
+              echo "::notice::$img:latest is already at $current, not moving it back to $ver"
+              continue
+            fi
+            echo "Promoting $img:$ver -> $img:latest"
+            docker buildx imagetools create -t "$img:latest" "$img:$ver"
+          done
+
+  release:
+    needs: [merge-images, merge-mobile, promote-latest]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:

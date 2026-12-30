@@ -8,7 +8,7 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import attachments as attachment_files
-from redcell_core import queue, steer
+from redcell_core import liveness, queue, steer
 from redcell_core.bus import (
     browser_channel,
     bus,
@@ -92,7 +92,7 @@ from redcell_core.schemas import (
     ShellWriteInput,
     UpdateSessionInput,
 )
-from redcell_core.security import current_user
+from redcell_core.security import current_login_id, current_user
 from redcell_core.shell_output import pick_buffer
 from redcell_core.signing import signed
 from redcell_core.storage import storage
@@ -470,12 +470,19 @@ async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
         raise HTTPException(409, "A planning chat cannot be resumed as a run.")
     if run.status in _RESUMABLE_STATUSES:
         await _ensure_no_other_live_run(s, run.session_id, allowed=rid)
+    was_paused = run.status == "paused"
     await _change_run_status(s, run, "running", _RESUMABLE_STATUSES,
                              "Only a paused, stopped or failed run can be resumed.")
     schema = Run.model_validate(run)
     try:
         await bus.publish_json(control_channel(rid), {"action": "resume"})
-        await queue.enqueue("run_engagement", rid)
+        owned = await liveness.has_owner(rid)
+        if was_paused and owned:
+            await queue.enqueue("run_engagement", rid, defer_by=liveness.LEASE_TTL)
+        else:
+            if not was_paused and owned:
+                await liveness.mark_restart(rid)
+            await queue.enqueue("run_engagement", rid)
     except Exception as exc:
         get_logger("api.runs").exception("could not resume run %s", rid)
         raise HTTPException(503, _RESUME_LOST) from exc
@@ -491,6 +498,7 @@ async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     schema = Run.model_validate(run)
     await s.commit()
     await steer.set_awaiting(rid, False)
+    await liveness.clear_restart(rid)
     await bus.publish_json(control_channel(rid), {"action": "stop"})
     return schema
 
@@ -536,14 +544,22 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
 
 
 @router.post("/sessions/{sid}/browser/control")
-async def browser_control(sid: str, body: BrowserControlInput, s: AsyncSession = Depends(db)) -> dict[str, str]:
+async def browser_control(
+    sid: str,
+    body: BrowserControlInput,
+    login_id: str | None = Depends(current_login_id),
+    s: AsyncSession = Depends(db),
+) -> dict[str, str | int | None]:
     await _get_session(s, sid)
-    owner = await steer.set_browser_owner(sid, body.owner, body.claim, if_held=body.if_held)
-    if owner is None:
+    state = await steer.set_browser_state_with_rev(
+        sid, body.owner, body.claim, if_held=body.if_held, login_id=login_id,
+    )
+    if state is None:
         raise HTTPException(503, "could not persist browser control; retry")
+    owner, claim, rev = state
     # Publish only after the durable write succeeds (live update; the worker reads the durable value authoritatively).
-    await bus.publish_json(browser_channel(sid), {"owner": owner})
-    return {"owner": owner}
+    await bus.publish_json(browser_channel(sid), {"owner": owner, "claim": claim, "rev": rev})
+    return {"owner": owner, "claim": claim, "rev": rev}
 
 
 # ---- agents ----
@@ -1040,6 +1056,8 @@ async def _answer_chat(rid: str, text: str, *,
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
             if transitioned:
+                if await liveness.has_owner(rid):
+                    await liveness.mark_restart(rid)
                 await queue.enqueue("run_engagement", rid)
             else:
                 await bus.publish_json(control_channel(rid), {"action": "interrupt"})

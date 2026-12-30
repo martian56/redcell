@@ -993,6 +993,11 @@ class EngagementMemory(Camel):
     tags: list[str] = []
     created_at: str
 
+    @field_validator("tags")
+    @classmethod
+    def _each_tag_once(cls, tags: list[str]) -> list[str]:
+        return list(dict.fromkeys(tags))
+
 
 class KnowledgeEntry(Camel):
     id: str
