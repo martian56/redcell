@@ -5,6 +5,7 @@ compact summary instead of raw text."""
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from ...config import settings
@@ -21,6 +22,7 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 
 _FAILURE_OUTPUT = 1500
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
+_MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
 
 def _as_int(value: Any) -> int | None:
@@ -79,6 +81,8 @@ class ToolsetMixin:
                 if not scope.is_excluded(h, exclusions)]
         for host in subs[:100]:
             await self._record_host({"host": host, "source": "subfinder"})
+        if (failed := _scan_failure("subfinder", res)):
+            return {**failed, "partial_subdomains": len(subs)} if subs else failed
         return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}
 
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -131,9 +135,16 @@ class ToolsetMixin:
         if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
             return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
-        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20]}
-                   for h in hosts[:20]]
-        return {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
+        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20],
+                    "timed_out": h["timed_out"]} for h in hosts[:20]]
+        result = {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
+        if timed_out := [h["ip"] or "".join(h["hostnames"][:1]) for h in hosts if h["timed_out"]]:
+            more = len(timed_out) - 20
+            which = f"these hosts and {more} more" if more > 0 else "these hosts"
+            result |= {"timed_out": timed_out[:20],
+                       "note": f"nmap ran out of time on {which}, so their open ports are incomplete or unknown. "
+                               "The time limit is per host, so scan them again with fewer ports."}
+        return result
 
     async def _run_nuclei(self, args: dict[str, Any]) -> dict[str, Any]:
         target = str(args.get("target", "")).strip()
@@ -173,7 +184,8 @@ class ToolsetMixin:
     @staticmethod
     def _msf_missing(res: Any) -> dict[str, Any] | None:
         out = getattr(res, "output", "") or ""
-        if "command not found" in out and ("msfconsole" in out or "msfvenom" in out):
+        code = getattr(res, "exit_code", 0) or 0
+        if code == 127 or _MSF_NOT_FOUND.search(out):
             return {"error": "Metasploit is not installed in this Kali image. The default image leaves it "
                              "out; use the full image, or install it with run_command "
                              "(apt-get install -y metasploit-framework) and retry."}

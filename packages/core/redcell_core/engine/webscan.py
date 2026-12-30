@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 from typing import Any
+from urllib.parse import urlparse
 
 from ..repositories.findings import normalize_references
 
@@ -57,15 +58,12 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         references = normalize_references(info.get("reference"))
         if references:
             finding["references"] = references
-        remediation = info.get("remediation")
-        template_id = obj.get("template-id")
-        notes = []
+        remediation = str(info.get("remediation") or "").strip()
         if remediation:
-            notes.append(str(remediation))
+            finding["remediation"] = remediation
+        template_id = obj.get("template-id")
         if template_id:
-            notes.append(f"Flagged by nuclei template `{template_id}`.")
-        if notes:
-            finding["remediation"] = " ".join(notes)
+            finding["evidence"] = f"Flagged by nuclei template `{template_id}`."
         findings.append(finding)
     return findings
 
@@ -80,7 +78,8 @@ def build_ffuf_command(url: str, wordlist: str | None = None, vhost: bool = Fals
     out, log = f"{base_path}.json", f"{base_path}.log"
     if vhost:
         base = url.rstrip("/")
-        host = re.sub(r"^https?://", "", base)
+        has_scheme = re.match(r"[a-z][a-z0-9+.-]*://", base, re.IGNORECASE)
+        host = urlparse(base if has_scheme else f"//{base}").netloc.rsplit("@", 1)[-1]
         target = ["-u", base, "-H", f"Host: FUZZ.{host}"]
     else:
         target = ["-u", url.rstrip("/") + "/FUZZ"]
