@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
@@ -64,9 +64,11 @@ export function FindingsPage() {
   const counts: Record<string, number> = {};
   filtered.forEach((f) => (counts[f.severity] = (counts[f.severity] ?? 0) + 1));
 
+  const showDetails = () => requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+
   const pick = (id: string) => {
     setSelId(id);
-    if (isMobile) requestAnimationFrame(() => detailRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }));
+    if (isMobile) showDetails();
   };
 
   const onFindingKey = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
@@ -83,6 +85,14 @@ export function FindingsPage() {
     }
     onActivate(() => pick(id))(e);
   };
+
+  // The finding a link opened the page on. Its details are brought into view once it has loaded.
+  const linkedId = useRef(selParam);
+  useEffect(() => {
+    if (!selId || !linkedId.current) return;
+    if (isMobile && selId === linkedId.current) showDetails();
+    linkedId.current = '';
+  }, [selId, isMobile]);
 
   const act = async (f: Finding, next: FindingStatus) => {
     if (f.status === next) return;

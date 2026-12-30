@@ -130,6 +130,16 @@ describe('voice messages', () => {
     expect(h.api.files.attach).not.toHaveBeenCalled();
   });
 
+  it('drops the recording when the session changes while recording', async () => {
+    const view = render(<Harness onSend={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
+    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    view.rerender(<Harness sessionId="ses-2" onSend={vi.fn()} />);
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    expect(track.stop).toHaveBeenCalled();
+    expect(h.api.files.attach).not.toHaveBeenCalled();
+  });
+
   it('keeps the recording when transcription fails and offers to try again', async () => {
     h.api.chat.transcribe.mockRejectedValueOnce(Object.assign(new Error('502'), { detail: 'whisper-1 could not transcribe the recording. Try again.' }));
     const onSend = vi.fn();

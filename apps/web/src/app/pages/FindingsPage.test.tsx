@@ -46,16 +46,16 @@ import { FindingsPage } from './FindingsPage';
 const original = Element.prototype.scrollIntoView;
 const scrollIntoView = vi.fn();
 
-async function openPage() {
+async function openPage(url = '/findings') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/findings']}>
+      <MemoryRouter initialEntries={[url]}>
         <FindingsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return (await screen.findByText('Weak TLS')).closest('[role="button"]') as HTMLElement;
+  return (await screen.findAllByText('Weak TLS'))[0]!.closest('[role="button"]') as HTMLElement;
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -84,6 +84,21 @@ describe('FindingsPage', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toHaveClass('detail');
     expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
+  });
+
+  it('brings the details into view on a phone when a link names the finding', async () => {
+    h.phone = true;
+    await openPage('/findings?session=s1&finding=find-2');
+    await nextFrame();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
+  });
+
+  it('does not scroll to a linked finding on a desktop', async () => {
+    await openPage('/findings?session=s1&finding=find-2');
+    await nextFrame();
+    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+    expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
   it('does not scroll on a desktop', async () => {
