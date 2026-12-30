@@ -25,6 +25,7 @@ const h = vi.hoisted(() => {
   ] as Finding[];
   return {
     phone: false,
+    toast: vi.fn(),
     api: {
       sessions: { list: vi.fn(async () => [{ id: 's1', name: 'Lab', findingsCount: 4 }]) },
       findings: {
@@ -39,6 +40,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 vi.mock('@/lib/useIsMobile', () => ({ useIsMobile: () => h.phone }));
 
 import { FindingsPage } from './FindingsPage';
@@ -84,6 +86,44 @@ describe('FindingsPage', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toHaveClass('detail');
     expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
+  });
+
+  describe('copying the location', () => {
+    const writeText = vi.fn();
+    beforeEach(() => {
+      writeText.mockReset().mockResolvedValue(undefined);
+      h.toast.mockClear();
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('passes the full location to the clipboard', async () => {
+      const long = `https://app.example.com/search?q=${'a'.repeat(300)}&next=%2Fadmin#top`;
+      h.api.findings.list.mockResolvedValueOnce([{ ...(await h.api.findings.list())[0]!, location: long }]);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const copy = await screen.findByRole('button', { name: 'Copy location' });
+      expect(copy).toHaveAttribute('data-tip', 'Copy location');
+      expect(copy).toHaveClass('phone:min-h-[var(--rc-tap-min)]', 'phone:min-w-[var(--rc-tap-min)]');
+      fireEvent.click(copy);
+      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(long);
+      expect(h.toast).not.toHaveBeenCalled();
+    });
+
+    it('says so when the browser refuses', async () => {
+      writeText.mockRejectedValue(new Error('denied'));
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy location' }));
+      await vi.waitFor(() => expect(h.toast).toHaveBeenCalledWith('Could not copy to clipboard', 'error'));
+      expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+    });
   });
 
   it('does not scroll on a desktop', async () => {
