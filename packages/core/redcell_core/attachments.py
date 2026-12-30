@@ -139,6 +139,7 @@ def docx_text(data: bytes, limit: int = 20000) -> str | None:
     except (KeyError, zipfile.BadZipFile, OSError):
         return None
     xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<w:(?:br|cr)\b[^>]*>", "\n", xml)
     xml = re.sub(r"<w:tab/>", "\t", xml)
     text = re.sub(r"<[^>]+>", "", xml)
     text = re.sub(r"&lt;", "<", re.sub(r"&gt;", ">", re.sub(r"&quot;", '"', text))).replace("&amp;", "&")
