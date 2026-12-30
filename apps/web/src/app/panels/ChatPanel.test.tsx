@@ -1140,6 +1140,16 @@ describe('jumping to a waiting question', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('shows the time as well as the date on a message from an earlier day', async () => {
+    renderPanel();
+    await screen.findByText('Which scope first?');
+    const row = document.querySelector('[data-msg-id="m2"]') as HTMLElement;
+    const at = new Date('2026-12-01T09:02:00Z');
+    const day = at.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    expect(within(row).getByText((text) => text.includes(day) && text.endsWith(time))).toBeInTheDocument();
+  });
+
   it('marks a question without options as needing an answer while the run waits on it', async () => {
     h.thread.push({ id: 'm5', runId: 'run-2', role: 'assistant', text: 'Which host first?', ts: '2026-12-02T10:02:00Z' });
     h.runs[0]!.waitingForOperator = { messageId: 'm5', askedAt: '2026-12-02T10:02:00Z', question: 'Which host first?' };
