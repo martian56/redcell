@@ -10,10 +10,11 @@ const h = vi.hoisted(() => ({ api: { sessions: { remove: vi.fn(async (_id: strin
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
 vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 
+import { mutationCache } from '@/lib/query';
 import { useDeleteSession } from './hooks';
 
 async function deleteSession(id: string) {
-  const qc = new QueryClient();
+  const qc = new QueryClient({ mutationCache });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
@@ -32,7 +33,7 @@ it('says why a session could not be deleted and keeps its layout', async () => {
   useWorkspace.getState().openSession('ses-3');
   h.api.sessions.remove.mockRejectedValueOnce({ detail: 'This session has a run in progress. Stop it before deleting the session.' });
   await expect(deleteSession('ses-3')).rejects.toBeTruthy();
-  expect(h.toast).toHaveBeenCalledWith('This session has a run in progress. Stop it before deleting the session.', 'error');
+  expect(h.toast).toHaveBeenCalledExactlyOnceWith('This session has a run in progress. Stop it before deleting the session.', 'error');
   expect(Object.keys(useWorkspace.getState().saved)).toContain('ses-3');
 });
 
