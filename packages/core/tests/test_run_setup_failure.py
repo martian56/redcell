@@ -15,7 +15,7 @@ from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
 from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import runs as runs_repo
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlalchemy.exc import OperationalError
 from test_objective_mode import ScriptLLM, _call, _cleanup, _msg, _session_run
 
@@ -122,5 +122,27 @@ async def test_a_run_marked_as_failed_elsewhere_stops_and_stays_failed(sent):
             run = await runs_repo.get(s, rid)
         assert (run.status, run.failure_reason) == ("failed", "The worker behind this run is gone.")
         assert sent == []
+    finally:
+        await _cleanup(sid)
+
+
+async def _pointing_at_a_missing(column):
+    sid, rid = await _session_run("Assess the shop.")
+    async with session_scope() as s:
+        await s.execute(update(Session).where(Session.id == sid).values({column: "gone"}))
+    return sid, rid
+
+
+@pytest.mark.parametrize("column,words", [
+    ("proxy_id", "proxy"),
+    ("server_id", "server"),
+])
+async def test_a_run_whose_proxy_or_server_was_deleted_fails_instead_of_leaving_the_host(sent, column, words):
+    sid, rid = await _pointing_at_a_missing(column)
+    try:
+        runner, run, said, _ = await _run(rid)
+        assert run.status == "failed"
+        assert f"The {words} picked for this session no longer exists" in run.failure_reason
+        assert len(said) == 1 and said[0].endswith("press Resume.")
     finally:
         await _cleanup(sid)

@@ -543,6 +543,22 @@ def test_parsers_return_compact_facts():
     assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]
 
 
+def test_parse_http_reports_curl_errors_in_error_field():
+    failed = gate.parse_http("curl: (6) Could not resolve host: shop.example.com\n\n== body\n")
+    assert failed["status"] == ""
+    assert failed["headers"] == {}
+    assert failed["tech"] == []
+    assert failed["error"] == "curl: (6) Could not resolve host: shop.example.com"
+
+    timed_out = gate.parse_http("curl: (28) Connection timed out\n")
+    assert timed_out["status"] == ""
+    assert timed_out["error"] == "curl: (28) Connection timed out"
+
+    empty = gate.parse_http("")
+    assert empty["status"] == ""
+    assert empty["error"] == ""
+
+
 @pytest.mark.parametrize("text,excluded,hosts", [
     ("Out of scope:\n- a.example.com\nDatabases:\n- b.example.com", {"a.example.com", "b.example.com"}, set()),
     ("leave db01 alone", {"db01"}, set()),
