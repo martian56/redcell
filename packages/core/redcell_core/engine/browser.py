@@ -180,18 +180,18 @@ def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def _fit_storage(out: dict[str, Any], limit: int) -> dict[str, Any]:
-    views = (out["local_storage"], out["session_storage"])
+    views = (("localStorage", out["local_storage"]), ("sessionStorage", out["session_storage"]))
     while len(json.dumps(out)) > limit:
-        filled = [view for view in views if view["items"]]
-        if filled:
-            view = max(filled, key=lambda v: ("looks_sensitive" not in v["items"][-1], len(json.dumps(v["items"]))))
-            view["items"].pop()
-            view["omitted"] = view.get("omitted", 0) + 1
-        elif out["flagged"]:
-            out["flagged"].pop()
-            out["flagged_omitted"] = out.get("flagged_omitted", 0) + 1
-        else:
+        filled = [pair for pair in views if pair[1]["items"]]
+        if not filled:
             break
+        label, view = max(filled, key=lambda p: ("looks_sensitive" not in p[1]["items"][-1],
+                                                 len(json.dumps(p[1]["items"]))))
+        row = view["items"].pop()
+        view["omitted"] = view.get("omitted", 0) + 1
+        if row.get("looks_sensitive"):
+            out["flagged"].remove(f"{label}:{row['key']}")
+            out["flagged_omitted"] = out.get("flagged_omitted", 0) + 1
     return out
 
 

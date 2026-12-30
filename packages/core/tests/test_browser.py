@@ -322,7 +322,9 @@ async def test_storage_fits_when_every_entry_is_flagged():
     m, _ = _mgr(json.dumps(raw))
     out = await m.storage()
     assert len(json.dumps(out)) <= bmod.result_limit("browser_storage")
-    assert len(out["flagged"]) + out["flagged_omitted"] == 100 and out["flagged"]
+    rows = out["local_storage"]["items"] + out["session_storage"]["items"]
+    assert rows and len(out["flagged"]) == len(rows)
+    assert len(out["flagged"]) + out["flagged_omitted"] == 100
 
 
 async def test_eval_result_is_capped():
