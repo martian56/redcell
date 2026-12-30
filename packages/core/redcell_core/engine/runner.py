@@ -130,6 +130,10 @@ def _newest_per_filename(rows: list[Any]) -> list[Any]:
     return [row for row in rows if id(row) in keep]
 
 
+def missing_infra(noun: str) -> str:
+    return f"The {noun} picked for this session no longer exists, so pick another {noun} or clear it"
+
+
 class _State(TypedDict, total=False):
     messages: list[dict[str, Any]]
     steps: int
@@ -226,6 +230,7 @@ class LiveRunner(
         self._vpn = None
         self._vpn_spec: VpnSpec | None = None
         self._vpn_missing: str | None = None
+        self._infra_missing: str | None = None
         self._vpn_skipped = False
         self._vpn_shell_tasks: list[asyncio.Task] = []
         self._objective_stored: dict[str, Any] | None = None
@@ -302,6 +307,8 @@ class LiveRunner(
         outcome = "failed"
         try:
             await self._load()
+            if self._infra_missing:
+                raise RuntimeError(self._infra_missing)
             await self._announce_engagement()
             if self._browser is not None:
                 self._listener_tasks.append(asyncio.create_task(self._watch_browser_control()))
@@ -596,6 +603,8 @@ class LiveRunner(
                 server = await servers_repo.get(s, exec_server_id)
                 if server is not None:
                     server_secret = await servers_repo.get_secret(s, exec_server_id)
+                else:
+                    self._infra_missing = missing_infra("server")
             for a in attached:
                 if a.role == "execution":
                     continue
@@ -603,12 +612,16 @@ class LiveRunner(
                 if role_server is not None:
                     secret = await servers_repo.get_secret(s, a.server_id)
                     self.role_servers.setdefault(a.role, []).append({"server": role_server, "secret": secret})
+                else:
+                    self._infra_missing = missing_infra("server")
             self.server = server
             if session.proxy_id:
                 proxy = await proxies_repo.get(s, session.proxy_id)
                 if proxy is not None:
                     secret = await proxies_repo.get_secret(s, session.proxy_id)
                     proxy_url = _proxy_url_with_creds(proxy, secret)
+                else:
+                    self._infra_missing = missing_infra("proxy")
             await self._load_vpn(s, session, proxy_url)
             self.governor = NoiseGovernor(session.noise_profile or "balanced")
             self.orch_id = await self._ensure_orchestrator(s)
@@ -646,7 +659,7 @@ class LiveRunner(
         if proxy_url:
             self._vpn_missing = "This session has both an egress proxy and a VPN. Pick one of them, then Resume."
             return
-        if self.kind == "mobile":
+        if session.kind == "mobile":
             self._vpn_missing = "A VPN is not available for mobile sessions. Clear the VPN, then Resume."
             return
         profile = await vpn_repo.get(s, vid)
