@@ -262,8 +262,8 @@ class GatingMixin:
         wait_task = asyncio.ensure_future(self._await_interception_decision(event_id, ready=ready))
         stop_task = asyncio.ensure_future(self._wait_interception_stop())
         created = False
-        await self._begin_approval_wait()
         try:
+            await self._begin_approval_wait()
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(ready.wait(), timeout=10)
             async with session_scope() as s:
@@ -333,28 +333,29 @@ class GatingMixin:
         return None
 
     async def _begin_approval_wait(self) -> None:
-        count = self.__dict__.get("_approval_wait_count", 0)
-        self.__dict__["_approval_wait_count"] = count + 1
-        if count != 0:
-            return
-        try:
-            async with session_scope() as s:
-                await runs_repo.pause_timer(s, self.run_id)
-        except Exception:
-            get_logger("engine.gating").warning("could not pause timer for approval in run %s",
-                                                self.run_id, exc_info=True)
+        self.__dict__["_approval_wait_count"] = self.__dict__.get("_approval_wait_count", 0) + 1
+        await self._sync_approval_timer()
 
     async def _end_approval_wait(self) -> None:
-        count = max(0, self.__dict__.get("_approval_wait_count", 1) - 1)
-        self.__dict__["_approval_wait_count"] = count
-        if count != 0:
-            return
-        try:
-            async with session_scope() as s:
-                await runs_repo.resume_timer(s, self.run_id)
-        except Exception:
-            get_logger("engine.gating").warning("could not resume timer after approval in run %s",
-                                                self.run_id, exc_info=True)
+        self.__dict__["_approval_wait_count"] = max(0, self.__dict__.get("_approval_wait_count", 1) - 1)
+        await self._sync_approval_timer()
+
+    async def _sync_approval_timer(self) -> None:
+        async with self.__dict__.setdefault("_approval_timer_lock", asyncio.Lock()):
+            waiting = self.__dict__.get("_approval_wait_count", 0) > 0
+            if self.__dict__.get("_approval_timer_paused", False) == waiting:
+                return
+            self.__dict__["_approval_timer_paused"] = None
+            try:
+                async with session_scope() as s:
+                    if waiting:
+                        await runs_repo.pause_timer(s, self.run_id)
+                    else:
+                        await runs_repo.resume_timer(s, self.run_id)
+                self.__dict__["_approval_timer_paused"] = waiting
+            except Exception:
+                get_logger("engine.gating").warning("could not %s timer for approval in run %s",
+                                                    "pause" if waiting else "resume", self.run_id, exc_info=True)
 
     async def _notify_approval(self, tool_name: str, arguments: dict[str, Any], event_id: str) -> None:
         session_id = getattr(self, "session_id", None)

@@ -378,6 +378,53 @@ async def test_concurrent_approvals_pause_once_and_resume_when_last_finishes(mon
     assert state["timer_events"] == [("pause", "run-1"), ("resume", "run-1")]
 
 
+async def test_cancel_while_the_timer_pauses_releases_the_wait(monkeypatch):
+    state, _ = _setup_fakes(monkeypatch, mode="supervised")
+    runner = _FakeRunner(_FakeBus(), mode="supervised")
+    pausing = asyncio.Event()
+
+    async def stuck_pause(_s, _rid):
+        pausing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(gating_mod.runs_repo, "pause_timer", stuck_pause)
+    before = asyncio.all_tasks()
+    task = asyncio.create_task(runner._intercept_tool("shell_exec", {"command": "id"}))
+    await asyncio.wait_for(pausing.wait(), 2)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert runner._approval_wait_count == 0
+    assert asyncio.all_tasks() == before
+    assert state["timer_events"] == [("resume", "run-1")]
+
+
+async def test_a_wait_that_starts_during_a_resume_leaves_the_timer_paused(monkeypatch):
+    _setup_fakes(monkeypatch, mode="supervised")
+    runner = _FakeRunner(_FakeBus(), mode="supervised")
+    resuming, release = asyncio.Event(), asyncio.Event()
+    saved = []
+
+    async def pause(_s, _rid):
+        saved.append("paused")
+
+    async def slow_resume(_s, _rid):
+        resuming.set()
+        await release.wait()
+        saved.append("running")
+
+    monkeypatch.setattr(gating_mod.runs_repo, "pause_timer", pause)
+    monkeypatch.setattr(gating_mod.runs_repo, "resume_timer", slow_resume)
+    await runner._begin_approval_wait()
+    ending = asyncio.create_task(runner._end_approval_wait())
+    await asyncio.wait_for(resuming.wait(), 2)
+    starting = asyncio.create_task(runner._begin_approval_wait())
+    await asyncio.sleep(0.01)
+    release.set()
+    await asyncio.wait_for(asyncio.gather(ending, starting), 2)
+    assert saved == ["paused", "running", "paused"]
+
+
 async def test_fast_decision_published_during_notify_is_not_missed(monkeypatch):
     state, _ = _setup_fakes(monkeypatch, mode="supervised")
     bus = _FakeBus()
