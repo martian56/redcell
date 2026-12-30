@@ -17,6 +17,7 @@ from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...storage import safe_filename, storage
 from .. import scope
+from ..host_merge import find_host, split_host
 from .support import SourceError, clip_output, hide_url_login
 from .support import is_source_url as _is_source_url
 
@@ -241,10 +242,11 @@ class WorkspaceMixin:
         for t in self.targets:
             if exclusions and scope.is_excluded(t, exclusions):
                 continue
-            host = urllib.parse.urlparse(t).hostname or t
+            host = split_host(urllib.parse.urlparse(t).hostname or t)[0] or t
             try:
                 async with session_scope() as s:
-                    if not await hosts_repo.exists(s, self.session_id, host):
+                    await hosts_repo.lock_session(s, self.session_id)
+                    if find_host(await hosts_repo.list_for_session(s, self.session_id), host, None) is None:
                         await hosts_repo.create(s, {"session_id": self.session_id, "host": host,
                                                     "tech": [], "ports": [], "source": "target"})
             except Exception:
