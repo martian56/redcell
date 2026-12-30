@@ -129,7 +129,7 @@ def _newest_per_filename(rows: list[Any]) -> list[Any]:
     return [row for row in rows if id(row) in keep]
 
 
-def _missing(noun: str) -> str:
+def missing_infra(noun: str) -> str:
     return f"The {noun} picked for this session no longer exists, so pick another {noun} or clear it"
 
 
@@ -601,7 +601,7 @@ class LiveRunner(
                 if server is not None:
                     server_secret = await servers_repo.get_secret(s, exec_server_id)
                 else:
-                    self._infra_missing = _missing("server")
+                    self._infra_missing = missing_infra("server")
             for a in attached:
                 if a.role == "execution":
                     continue
@@ -610,7 +610,7 @@ class LiveRunner(
                     secret = await servers_repo.get_secret(s, a.server_id)
                     self.role_servers.setdefault(a.role, []).append({"server": role_server, "secret": secret})
                 else:
-                    self._infra_missing = _missing("server")
+                    self._infra_missing = missing_infra("server")
             self.server = server
             if session.proxy_id:
                 proxy = await proxies_repo.get(s, session.proxy_id)
@@ -618,7 +618,7 @@ class LiveRunner(
                     secret = await proxies_repo.get_secret(s, session.proxy_id)
                     proxy_url = _proxy_url_with_creds(proxy, secret)
                 else:
-                    self._infra_missing = _missing("proxy")
+                    self._infra_missing = missing_infra("proxy")
             await self._load_vpn(s, session, proxy_url)
             self.governor = NoiseGovernor(session.noise_profile or "balanced")
             self.orch_id = await self._ensure_orchestrator(s)

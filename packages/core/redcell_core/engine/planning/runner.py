@@ -29,7 +29,7 @@ from ..llm import has_usable_credentials
 from ..provider_errors import describe_provider_error
 from ..run.compaction import MANUAL
 from ..run.support import bad_call_result, not_run_result, parse_tool_args, proxy_url_with_creds
-from ..runner import LiveRunner
+from ..runner import LiveRunner, missing_infra
 from ..vpn import VpnError
 from . import gate, prompt
 from . import settings as draft
@@ -446,9 +446,6 @@ class PlanningRunner(LiveRunner):
             return None
         if self._probe_error:
             return self._probe_error
-        if self._infra_missing:
-            self._probe_error = f"No lookups can run. {self._infra_missing}."
-            return self._probe_error
         try:
             self.backend = await self._probe_backend()
             await self.backend.start(on_status=self._status)
@@ -468,12 +465,14 @@ class PlanningRunner(LiveRunner):
             exec_cfg = ExecutionSettings(**cfg.execution) if cfg.execution else ExecutionSettings()
             if session.server_id:
                 server = await servers_repo.get(s, session.server_id)
-                if server is not None:
-                    secret = await servers_repo.get_secret(s, session.server_id)
+                if server is None:
+                    raise RuntimeError(missing_infra("server"))
+                secret = await servers_repo.get_secret(s, session.server_id)
             if session.proxy_id:
                 proxy = await proxies_repo.get(s, session.proxy_id)
-                if proxy is not None:
-                    proxy_url = proxy_url_with_creds(proxy, await proxies_repo.get_secret(s, session.proxy_id))
+                if proxy is None:
+                    raise RuntimeError(missing_infra("proxy"))
+                proxy_url = proxy_url_with_creds(proxy, await proxies_repo.get_secret(s, session.proxy_id))
         vpn_kind = self._vpn_spec.kind if self._vpn_spec else None
         return build_backend(exec_cfg, server=server, server_secret=secret, proxy_url=proxy_url,
                              name=f"redcell-plan-{self.session_id[:12]}", vpn=vpn_kind)
@@ -517,6 +516,7 @@ class PlanningRunner(LiveRunner):
         changed = draft.changed_fields(previous_card, after) if previous_card else []
         operator_view = draft.changed_fields(current, after)
         self._snap = after
+        self._probe_error = None
         self._rebuild_named()
         if previous_card is not None and not draft.changed_fields(previous_card, after):
             return {"ok": True, "changed": [], "note": "Nothing changed, so no new card was shown."}

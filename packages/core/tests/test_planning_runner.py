@@ -143,6 +143,30 @@ def _decode_tool(message):
     return json.loads(content), framed
 
 
+async def test_planner_looks_up_again_once_a_missing_proxy_is_cleared(monkeypatch):
+    sid, rid = await _draft()
+    async with session_scope() as s:
+        await sessions_repo.update(s, sid, {"proxy_id": "gone"})
+    monkeypatch.setattr(settings, "run_mode", "live")
+    backend = _Backend()
+    monkeypatch.setattr(planning_runner, "build_backend", lambda *a, **k: backend)
+    r = PlanningRunner(_Bus(), rid)
+    r.llm = _FakeLlm([
+        _call("http_probe", url="https://app.acme.com/"),
+        _call("propose_settings", name="Acme web"),
+        _call("http_probe", url="https://app.acme.com/robots.txt"),
+        _call("propose_settings", proxy_id=""),
+        _call("http_probe", url="https://app.acme.com/favicon.ico"),
+    ])
+    await r.turn()
+    probes = [_decode_tool(m)[0] for m in r.llm.seen[-1][0] if m["role"] == "tool"][::2]
+    assert ["The proxy picked for this session no longer exists" in p.get("error", "") for p in probes] == [
+        True, True, False]
+    assert len(backend.commands) == 1
+    session, *_ = await _state(sid, rid)
+    assert not session.proxy_id
+
+
 async def test_planner_footprints_proposes_and_answers(monkeypatch):
     sid, rid = await _draft()
     r, backend = await _turn(rid, [
