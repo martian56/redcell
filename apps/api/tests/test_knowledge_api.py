@@ -6,6 +6,7 @@ from app.main import app
 from fastapi.testclient import TestClient
 from redcell_core import seed
 from redcell_core.db import engine, session_scope
+from redcell_core.embedding_scores import Embedding
 from redcell_core.models import EngagementMemory, Event, KnowledgeEntry, Run, Session
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import memory as memory_repo
@@ -67,6 +68,55 @@ def test_knowledge_is_listed_by_origin_and_read_by_id():
         _db(remove(ids.values()))
 
 
+def test_editing_only_the_tags_keeps_the_vector(monkeypatch):
+    embedded = []
+
+    async def new_embedding(text):
+        embedded.append(text)
+        return Embedding([0.0, 1.0], "new-model")
+
+    monkeypatch.setattr("app.routers.memory._embed", new_embedding)
+
+    async def add(embedding=Embedding([1.0, 0.0], "vec-model")):
+        async with session_scope() as s:
+            row = await memory_repo.create_knowledge(s, {"content": "same text", "tags": ["old"],
+                                                         "embedding": embedding})
+            return row.id
+
+    async def read(kid):
+        async with session_scope() as s:
+            row = await memory_repo.get_knowledge(s, kid)
+            return row.content, row.tags, row.embedding_model, list(row.embedding) if row.embedding is not None else None
+
+    async def remove(kid):
+        async with session_scope() as s:
+            await memory_repo.delete_knowledge(s, kid)
+
+    kid = _db(add())
+    try:
+        with TestClient(app) as c:
+            _login(c)
+            body = {"content": "same text", "tags": ["new"]}
+            assert c.put(f"/api/v1/memory/knowledge/{kid}", json=body).status_code == 200
+            assert _db(read(kid)) == ("same text", ["new"], "vec-model", [1.0, 0.0])
+            assert embedded == []
+            assert c.put(f"/api/v1/memory/knowledge/{kid}", json={"content": "other text"}).status_code == 200
+            assert _db(read(kid)) == ("other text", ["new"], "new-model", [0.0, 1.0])
+            assert embedded == ["other text"]
+        bare = _db(add(None))
+        try:
+            assert _db(read(bare))[2:] == (None, None)
+            with TestClient(app) as c:
+                _login(c)
+                assert c.put(f"/api/v1/memory/knowledge/{bare}", json={"content": "same text"}).status_code == 200
+            assert _db(read(bare)) == ("same text", ["old"], "new-model", [0.0, 1.0])
+            assert embedded == ["other text", "same text"]
+        finally:
+            _db(remove(bare))
+    finally:
+        _db(remove(kid))
+
+
 def test_lists_can_be_paged_to_the_end_and_say_how_many_rows_there_are():
     tag = f"paging-{uuid.uuid4().hex[:8]}"
     now = "2026-12-01T09:00:00Z"
@@ -100,8 +150,35 @@ def test_lists_can_be_paged_to_the_end_and_say_how_many_rows_there_are():
             assert c.get(count, params={"category": tag, "origin": "learned"}).json() == {"total": 2}
             assert c.get(count, params={"origin": "other"}).status_code == 422
             engagements = "/api/v1/memory/engagements/count"
-            assert c.get(engagements, params={"session_id": tag}).json() == {"total": 5}
-            assert c.get(engagements, params={"session_id": "ses-missing"}).json() == {"total": 0}
+            assert c.get(engagements, params={"sessionId": tag}).json() == {"total": 5}
+            assert c.get(engagements, params={"sessionId": "ses-missing"}).json() == {"total": 0}
+    finally:
+        _db(remove())
+
+
+def test_engagement_summaries_are_filtered_by_session_id():
+    tag = f"scoped-{uuid.uuid4().hex[:8]}"
+    first, second = f"{tag}-a", f"{tag}-b"
+
+    async def add():
+        async with session_scope() as s:
+            for sid, count in ((first, 2), (second, 3)):
+                for i in range(count):
+                    await memory_repo.create_memory(s, {"session_id": sid, "run_id": f"{sid}-run-{i}",
+                                                        "summary": f"run {i}", "category": tag})
+
+    async def remove():
+        async with session_scope() as s:
+            await s.execute(delete(EngagementMemory).where(EngagementMemory.category == tag))
+
+    _db(add())
+    try:
+        with TestClient(app) as c:
+            _login(c)
+            rows = c.get("/api/v1/memory/engagements", params={"sessionId": first, "category": tag}).json()
+            assert [r["sessionId"] for r in rows] == [first, first]
+            count = c.get("/api/v1/memory/engagements/count", params={"sessionId": first, "category": tag})
+            assert count.json() == {"total": 2}
     finally:
         _db(remove())
 

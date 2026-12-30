@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import json
 import os
 import re
 import socket
+import sys
 import tempfile
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 EXCLUSIONS_FILE = "/tmp/rc-browser-exclusions.json"
 GUARD_READY_FILE = "/tmp/rc-browser-guard.ready"
@@ -23,7 +25,11 @@ PROXY_PORT = 9223
 CONNECT_SECONDS = 10
 ADDRESS_TTL_SECONDS = 5
 UNREADABLE = "the exclusion list could not be read, so every browser request is blocked until it is set again"
-PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy")
+NO_PROXY_VARIABLES = ("no_proxy", "NO_PROXY")
+_UPSTREAM_ENV_ORDER = ("all_proxy", "ALL_PROXY", "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY")
+_UPSTREAM_DEFAULT_PORTS = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}
+_MAX_PROXY_RESPONSE_BYTES = 65536
+_SOCKS_HOST_RE = re.compile(r"[A-Za-z0-9._:\[\]-]+")
 
 _NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
@@ -364,8 +370,85 @@ class ExclusionStore:
         return self._exclusions
 
 
-def uses_upstream_proxy() -> bool:
-    return any(os.environ.get(name) or os.environ.get(name.upper()) for name in PROXY_VARIABLES)
+@dataclass(frozen=True)
+class UpstreamProxy:
+    scheme: str
+    host: str
+    port: int
+    username: str | None = None
+    password: str | None = None
+    no_proxy: tuple[str, ...] = ()
+
+    def bypasses(self, host: str) -> bool:
+        if not self.no_proxy:
+            return False
+        name = (host or "").strip().strip("[]").lower().rstrip(".")
+        ip = _canonical_ip(_strict_ip(name))
+        for raw_entry in self.no_proxy:
+            entry = raw_entry.strip().lower()
+            if not entry:
+                continue
+            if entry == "*":
+                return True
+            if "/" in entry:
+                try:
+                    net = ipaddress.ip_network(entry, strict=False)
+                except ValueError:
+                    continue
+                if ip is not None and ip.version == net.version and ip in net:
+                    return True
+                continue
+            entry_host = target_host(entry)
+            if not entry_host:
+                continue
+            entry_ip = _strict_ip(entry_host)
+            if entry_ip is not None:
+                if ip == _canonical_ip(entry_ip):
+                    return True
+                continue
+            base = entry_host.lstrip(".")
+            if base and (name == base or name.endswith("." + base)):
+                return True
+        return False
+
+
+def upstream_proxy_from_env(environ: Mapping[str, str] | None = None) -> UpstreamProxy | None:
+    env = os.environ if environ is None else environ
+    raw = ""
+    for key in _UPSTREAM_ENV_ORDER:
+        value = (env.get(key) or "").strip()
+        if value:
+            raw = value
+            break
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = "http://" + raw
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in _UPSTREAM_DEFAULT_PORTS:
+        raise ValueError(f"unsupported upstream proxy scheme: {scheme or 'empty'}")
+    host = (parsed.hostname or "").strip()
+    if not host:
+        raise ValueError("upstream proxy URL is missing a host")
+    port = parsed.port if parsed.port is not None else _UPSTREAM_DEFAULT_PORTS[scheme]
+    username = unquote(parsed.username) if parsed.username is not None else None
+    password = unquote(parsed.password) if parsed.password is not None else None
+    raw_no_proxy = ""
+    for key in NO_PROXY_VARIABLES:
+        value = (env.get(key) or "").strip()
+        if value:
+            raw_no_proxy = value
+            break
+    no_proxy = tuple(part.strip() for part in raw_no_proxy.split(",") if part.strip())
+    return UpstreamProxy(
+        scheme=scheme,
+        host=host,
+        port=port,
+        username=username,
+        password=password,
+        no_proxy=no_proxy,
+    )
 
 
 async def resolve_host(host: str) -> list[str]:
@@ -595,11 +678,13 @@ class ExclusionProxy:
         *,
         resolve: Callable[[str], Awaitable[list[str]]] = resolve_host,
         connect: Callable[..., Awaitable[tuple[Any, Any]]] = asyncio.open_connection,
+        upstream: UpstreamProxy | None = None,
     ) -> None:
         self.store = store
         self.blocked = blocked
         self.resolve = resolve
         self.connect = connect
+        self.upstream = upstream
         self.tunnels: dict[asyncio.Task[Any], tuple[str, str]] = {}
 
     async def start(self, host: str = PROXY_HOST, port: int = PROXY_PORT) -> Any:
@@ -615,9 +700,17 @@ class ExclusionProxy:
         address = excluded_address(addresses, exclusions)
         return (f"{host} ({address})", False) if address is not None else None
 
+    def _needs_address(self, host: str) -> bool:
+        try:
+            return _loose_ip(host) is not None or _names_addresses(self.store.current())
+        except ExclusionsUnreadable:
+            return True
+
     def close_excluded(self) -> None:
         for task, (host, address) in list(self.tunnels.items()):
-            if self._refuse_reason(host, [address]) is not None:
+            if self._refuse_reason(host, [address] if address else []) is not None:
+                task.cancel()
+            elif not address and self._needs_address(host):
                 task.cancel()
 
     async def handle(self, reader: Any, writer: Any) -> None:
@@ -657,26 +750,182 @@ class ExclusionProxy:
             host = str(ipaddress.ip_address(await reader.readexactly(4 if kind == 1 else 16)))
         else:
             return None
+        if _SOCKS_HOST_RE.fullmatch(host) is None:
+            return None
         return host.strip("[]"), int.from_bytes(await reader.readexactly(2), "big")
 
     async def _connect(self, host: str, port: int) -> tuple[int, str, tuple[Any, Any] | None]:
+        direct = self.upstream is None or self.upstream.bypasses(host)
+        addresses: list[str] = []
         refused = self._refuse_reason(host, [])
-        if refused is None:
+        if refused is None and (direct or self._needs_address(host)):
             try:
                 addresses = await self.resolve(host)
             except (OSError, UnicodeError):
+                addresses = []
+            if addresses:
+                refused = self._refuse_reason(host, addresses)
+            elif direct:
                 return 4, "", None
-            refused = self._refuse_reason(host, addresses)
+            else:
+                refused = (host, False)
         if refused is not None:
             label, unreadable = refused
             self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
             return 2, "", None
-        for address in addresses:
+        if direct:
+            for address in addresses:
+                try:
+                    streams = await self._attempt(host, address, self.connect, address, port)
+                except (OSError, TimeoutError):
+                    continue
+                return (0, address, streams) if streams is not None else (2, "", None)
+            return 5, "", None
+        candidates = [(address, address) for address in addresses] if addresses else [(host, "")]
+        for dial_host, recorded_address in candidates:
             try:
-                return 0, address, await asyncio.wait_for(self.connect(address, port), CONNECT_SECONDS)
-            except (OSError, TimeoutError):
+                streams = await self._attempt(host, recorded_address, self._connect_via_upstream, dial_host, port)
+            except (OSError, TimeoutError, EOFError, ValueError) as exc:
+                reason = str(exc) or type(exc).__name__
+                print(
+                    f"egress proxy {self.upstream.host}:{self.upstream.port} could not reach {host}:{port}: {reason}",
+                    file=sys.stderr,
+                )
                 continue
+            return (0, recorded_address, streams) if streams is not None else (2, "", None)
         return 5, "", None
+
+    async def _attempt(
+        self,
+        host: str,
+        address: str,
+        connect: Callable[..., Awaitable[tuple[Any, Any]]],
+        dial_host: str,
+        port: int,
+    ) -> tuple[Any, Any] | None:
+        async def dial() -> tuple[Any, Any]:
+            return await asyncio.wait_for(connect(dial_host, port), CONNECT_SECONDS)
+
+        task = asyncio.create_task(dial())
+        self.tunnels[task] = (host, address)
+        self.close_excluded()
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()
+            self.tunnels.pop(task, None)
+        return None if task.cancelled() else task.result()
+
+    async def _connect_via_upstream(self, target_host: str, target_port: int) -> tuple[Any, Any]:
+        proxy = self.upstream
+        assert proxy is not None
+        if proxy.scheme == "https":
+            reader, writer = await self.connect(proxy.host, proxy.port, ssl=True)
+        else:
+            reader, writer = await self.connect(proxy.host, proxy.port)
+        try:
+            if proxy.scheme in ("http", "https"):
+                await self._handshake_http_connect(reader, writer, proxy, target_host, target_port)
+            else:
+                await self._handshake_socks5(reader, writer, proxy, target_host, target_port)
+        except BaseException:
+            writer.close()
+            raise
+        return reader, writer
+
+    async def _handshake_http_connect(
+        self,
+        reader: Any,
+        writer: Any,
+        proxy: UpstreamProxy,
+        target_host: str,
+        target_port: int,
+    ) -> None:
+        if any(ch in target_host for ch in ("\r", "\n", " ", "\t")):
+            raise OSError("invalid target host for HTTP CONNECT")
+        authority = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
+        lines = [f"CONNECT {authority} HTTP/1.1", f"Host: {authority}"]
+        if proxy.username is not None:
+            raw_creds = f"{proxy.username}:{proxy.password or ''}".encode()
+            token = base64.b64encode(raw_creds).decode("ascii")
+            lines.append(f"Proxy-Authorization: Basic {token}")
+        payload = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+        writer.write(payload)
+        await writer.drain()
+        header = bytearray()
+        while True:
+            line = await reader.readline()
+            if not line:
+                raise OSError("upstream proxy closed connection during CONNECT")
+            header.extend(line)
+            if len(header) > _MAX_PROXY_RESPONSE_BYTES:
+                raise OSError("upstream proxy response header too large")
+            if line in (b"\r\n", b"\n"):
+                break
+        status_line = bytes(header).split(b"\r\n", 1)[0].decode("latin-1", errors="replace")
+        parts = status_line.split(" ", 2)
+        if len(parts) < 2 or not parts[0].startswith("HTTP/1."):
+            raise OSError("malformed upstream proxy response")
+        try:
+            status = int(parts[1])
+        except ValueError as exc:
+            raise OSError("malformed upstream proxy status code") from exc
+        if not 200 <= status < 300:
+            raise OSError(f"upstream proxy refused CONNECT with status {status}")
+
+    async def _handshake_socks5(
+        self,
+        reader: Any,
+        writer: Any,
+        proxy: UpstreamProxy,
+        target_host: str,
+        target_port: int,
+    ) -> None:
+        methods = b"\x00\x02" if proxy.username is not None else b"\x00"
+        writer.write(bytes([5, len(methods)]) + methods)
+        await writer.drain()
+        ver, method = await reader.readexactly(2)
+        if ver != 5:
+            raise OSError("unexpected SOCKS version from upstream proxy")
+        if method == 2:
+            if proxy.username is None:
+                raise OSError("upstream SOCKS5 proxy requested credentials")
+            user_bytes = proxy.username.encode("utf-8")
+            pass_bytes = (proxy.password or "").encode("utf-8")
+            if len(user_bytes) > 255 or len(pass_bytes) > 255:
+                raise OSError("upstream SOCKS5 credentials too long")
+            writer.write(
+                bytes([1, len(user_bytes)]) + user_bytes + bytes([len(pass_bytes)]) + pass_bytes
+            )
+            await writer.drain()
+            subver, status = await reader.readexactly(2)
+            if subver != 1 or status != 0:
+                raise OSError("upstream SOCKS5 proxy rejected credentials")
+        elif method != 0:
+            raise OSError("upstream SOCKS5 proxy rejected auth methods")
+        ip = _strict_ip(target_host)
+        if ip is not None:
+            atyp = 1 if ip.version == 4 else 4
+            addr_payload = bytes([atyp]) + ip.packed
+        else:
+            host_bytes = target_host.encode("ascii")
+            if len(host_bytes) > 255:
+                raise OSError("target hostname too long for SOCKS5")
+            addr_payload = bytes([3, len(host_bytes)]) + host_bytes
+        writer.write(b"\x05\x01\x00" + addr_payload + target_port.to_bytes(2, "big"))
+        await writer.drain()
+        ver, rep, _, atyp = await reader.readexactly(4)
+        if ver != 5 or rep != 0:
+            raise OSError(f"upstream SOCKS5 proxy refused CONNECT (reply {rep})")
+        if atyp == 1:
+            await reader.readexactly(6)
+        elif atyp == 4:
+            await reader.readexactly(18)
+        elif atyp == 3:
+            domain_len = (await reader.readexactly(1))[0]
+            await reader.readexactly(domain_len + 2)
+        else:
+            raise OSError("unknown SOCKS5 address type from upstream proxy")
 
     async def _relay(self, host: str, address: str, client: tuple[Any, Any], server: tuple[Any, Any]) -> None:
         async def pump(source: Any, sink: Any) -> None:

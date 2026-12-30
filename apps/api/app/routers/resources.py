@@ -24,7 +24,9 @@ from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
 from redcell_core.engine.browser import exclusion_error
 from redcell_core.engine.context_window import context_policy
+from redcell_core.engine.execution import proxy_env_from_url
 from redcell_core.engine.planning import settings as draft
+from redcell_core.engine.run.support import hide_url_login, proxy_url_with_creds
 from redcell_core.engine.source_folder import source_problem
 from redcell_core.events import emit
 from redcell_core.logs import get_logger
@@ -43,9 +45,11 @@ from redcell_core.repositories import intel as intel_repo
 from redcell_core.repositories import interceptions as interceptions_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
+from redcell_core.repositories import proxies as proxies_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
 from redcell_core.repositories import reports as reports_repo
 from redcell_core.repositories import runs as runs_repo
+from redcell_core.repositories import servers as servers_repo
 from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
@@ -215,11 +219,22 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
             raise HTTPException(422, "A VPN is not available for mobile sessions.")
         if await vpn_repo.get(s, vpn_profile_id) is None:
             raise HTTPException(422, "That VPN profile does not exist.")
+    if proxy_id and await proxies_repo.get(s, proxy_id) is None:
+        raise HTTPException(422, f"There is no proxy with id {proxy_id}.")
+
+
+async def _check_server(s: AsyncSession, server_id: str) -> None:
+    if await servers_repo.get(s, server_id) is None:
+        raise HTTPException(422, f"There is no server with id {server_id}.")
 
 
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    if body.server_id:
+        await _check_server(s, body.server_id)
+    for sv in body.servers:
+        await _check_server(s, sv.server_id)
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
     exclusions = [e.strip() for e in body.exclusions if e.strip()]
@@ -329,6 +344,7 @@ async def disconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
     if await sessions_repo.get(s, sid) is None:
         raise HTTPException(404, "session not found")
+    await _refuse_live_runs(s, sid)
     kept: set[str] = set()
     failed: set[tuple[str, str]] = set()
     removed: set[tuple[str, str]] = set()
@@ -358,12 +374,18 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
             await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
         else:
             await reports_repo.delete(s, report.id)
-    await s.commit()
     if kept:
+        await s.commit()
         raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
-    await _lock_session(s, sid)
-    await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
-    await sessions_repo.delete(s, sid)
+    # The files are gone for good, so a failure below keeps their rows deleted. The session stays
+    # locked until the end: a run that starts in between would have lost its files.
+    try:
+        async with s.begin_nested():
+            await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
+            await sessions_repo.delete(s, sid)
+    except Exception:
+        await s.commit()
+        raise
     await _release_kept_vpn(sid, "the session was deleted")
 
 
@@ -378,7 +400,8 @@ async def list_session_servers(sid: str, s: AsyncSession = Depends(db)) -> list[
 @router.post("/sessions/{sid}/servers", response_model=list[SessionServer])
 async def attach_session_server(sid: str, body: AttachServerInput,
                                 s: AsyncSession = Depends(db)) -> list[SessionServer]:
-    await _get_session(s, sid)
+    await _lock_session(s, sid)
+    await _check_server(s, body.server_id)
     try:
         await session_servers_repo.attach(s, sid, body.server_id, body.role)
     except ValueError as exc:
@@ -392,9 +415,10 @@ async def attach_session_server(sid: str, body: AttachServerInput,
 @router.delete("/sessions/{sid}/servers/{server_id}", response_model=list[SessionServer])
 async def detach_session_server(sid: str, server_id: str, role: str = Query("execution"),
                                 s: AsyncSession = Depends(db)) -> list[SessionServer]:
-    await _get_session(s, sid)
+    await _lock_session(s, sid)
+    session = await _get_session(s, sid)
     await session_servers_repo.detach(s, sid, server_id, role)
-    if role == "execution":
+    if role == "execution" and session.server_id == server_id:
         await sessions_repo.update(s, sid, {"server_id": None})
     rows = await session_servers_repo.list_for_session(s, sid)
     return [SessionServer(server_id=r.server_id, role=r.role) for r in rows]
@@ -424,7 +448,14 @@ async def get_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 
 
 async def _lock_session(s: AsyncSession, sid: str) -> None:
-    await s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+    if await s.scalar(select(SessionRow.id).where(SessionRow.id == sid).with_for_update()) is None:
+        raise HTTPException(404, "session not found")
+
+
+async def _refuse_live_runs(s: AsyncSession, sid: str) -> None:
+    await _lock_session(s, sid)
+    if await runs_repo.live_for_session(s, sid):
+        raise HTTPException(409, "This session has a run in progress. Stop it before deleting the session.")
 
 
 async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:
@@ -559,14 +590,33 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     it even before the agent browses. Needs an active run (the container exists
     only while a run executes); local sessions only for now."""
     session = await _get_session(s, sid)
-    started = await _start_browser(session)
+    proxy_env: dict[str, str] = {}
+    if session.proxy_id:
+        proxy = await proxies_repo.get(s, session.proxy_id)
+        if proxy is None:
+            return {
+                "ok": False,
+                "detail": "The proxy picked for this session no longer exists. Pick another one in the session settings.",
+                "owner": await steer.get_browser_owner(sid),
+            }
+        secret = await proxies_repo.get_secret(s, session.proxy_id)
+        proxy_env = proxy_env_from_url(proxy_url_with_creds(proxy, secret))
+    started = await _start_browser(session, proxy_env=proxy_env)
     return {**started, "owner": await steer.get_browser_owner(sid)}
 
 
-async def _docker_exec(container: str, *args: str, timeout: float = 30) -> tuple[bool, str]:
+async def _docker_exec(
+    container: str,
+    *args: str,
+    env: dict[str, str] | None = None,
+    timeout: float = 30,
+) -> tuple[bool, str]:
+    env_args: list[str] = []
+    for key, value in (env or {}).items():
+        env_args += ["-e", f"{key}={value}"]
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "exec", container, *args,
+            "docker", "exec", *env_args, container, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
     except Exception as exc:
@@ -601,7 +651,7 @@ def _last_json_object(text: str) -> dict[str, object]:
     return {}
 
 
-async def _start_browser(session: SessionRow) -> dict[str, object]:
+async def _start_browser(session: SessionRow, *, proxy_env: dict[str, str] | None = None) -> dict[str, object]:
     if session.server_id:
         return {"ok": False, "detail": "live browser view is local-only for now"}
     container = f"redcell-exec-{session.id[:12]}"
@@ -609,11 +659,11 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
     ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
     parsed = _last_json_object(raw) if ok else {}
     if exclusions and not ok:
-        return {"ok": False, "detail": raw[-200:]}
+        return {"ok": False, "detail": hide_url_login(raw)[-200:]}
     if exclusions and not parsed.get("ok"):
-        return {"ok": False, "detail": exclusion_error(parsed.get("error") or raw[-200:])[:200]}
-    ok, raw = await _docker_exec(container, "rc-browserd", "start")
-    return {"ok": ok, "detail": raw[-200:]}
+        return {"ok": False, "detail": hide_url_login(exclusion_error(parsed.get("error") or raw[-200:]))[:200]}
+    ok, raw = await _docker_exec(container, "rc-browserd", "start", env=proxy_env)
+    return {"ok": ok, "detail": hide_url_login(raw)[-200:]}
 
 
 @router.post("/sessions/{sid}/browser/control")
