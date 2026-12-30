@@ -163,9 +163,16 @@ def test_build_ffuf_vhost_url_with_port(monkeypatch):
     ("example.com", "Host: FUZZ.example.com"),
     ("example.com/app", "Host: FUZZ.example.com"),
     ("10.0.0.5:8080", "Host: FUZZ.10.0.0.5:8080"),
+    ("example.com/app?next=https://other.example", "Host: FUZZ.example.com"),
 ])
 def test_build_ffuf_vhost_url_without_scheme(monkeypatch, url, header):
     assert f"-H '{header}'" in _ffuf_vhost_command(monkeypatch, url)
+
+
+def test_build_ffuf_vhost_url_with_login(monkeypatch):
+    url = "https://" + ":".join(("user", "pass")) + "@example.com/app"
+    command = _ffuf_vhost_command(monkeypatch, url)
+    assert f"ffuf -u {url} -H 'Host: FUZZ.example.com' " in command
 
 
 def test_build_ffuf_vhost_url_with_path_and_port(monkeypatch):
