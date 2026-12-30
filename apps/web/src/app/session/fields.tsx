@@ -307,7 +307,13 @@ export function EgressNote({
       notes.push({ text: `Test ${server.name} on the Servers page to check that it can run a VPN.` });
     }
   } else if (proxyId) {
-    notes.push({ text: "The egress proxy carries this session's traffic, so the VPN is off. Set the proxy to Direct to pick a VPN." });
+    notes.push({ text: 'This session uses the egress proxy, so the VPN is off. Set the proxy to Direct to pick a VPN.' });
+  }
+  if (proxyId && !vpnProfileId) {
+    notes.push({
+      text: 'The proxy is set through environment variables, so tools that read them go through it. Raw tools such as nmap, netcat, hydra and ssh ignore those variables and connect straight from the machine the session runs on.',
+      warn: true,
+    });
   }
   if (!notes.length) return null;
   return (
