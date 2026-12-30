@@ -107,6 +107,22 @@ async def test_browser_revisions_increment_only_on_mutations(sid):
     assert await steer.set_browser_state_with_rev(sid, "operator", "late", login_id=login1) == ("agent", None, 3)
 
 
+async def test_revisions_keep_counting_after_the_ownership_expires(sid):
+    login = f"login-{uuid.uuid4().hex}"
+    rev_key = steer._browser_rev_key(sid)
+
+    await steer.set_browser_state_with_rev(sid, "operator", "a", login_id=login)
+    assert await steer._r.ttl(rev_key) > steer._BROWSER_TTL
+    await steer.release_browser_for_login_with_rev(login)
+    assert await steer._r.ttl(rev_key) > steer._BROWSER_TTL
+    await steer.set_browser_state_with_rev(sid, "operator", "b")
+    await steer.set_browser_state_with_rev(sid, "agent", "b", if_held=True)
+    assert await steer._r.ttl(rev_key) > steer._BROWSER_TTL
+
+    await steer._r.delete(steer._browser_owner_key(sid), steer._browser_holder_key(sid))
+    assert await steer.set_browser_state_with_rev(sid, "operator", "c") == ("operator", "c", 5)
+
+
 async def test_get_browser_state_snapshot_returns_none_on_redis_failure(sid, monkeypatch):
     class _Down:
         async def mget(self, _keys):

@@ -195,6 +195,7 @@ async def awaiting_many(run_ids: list[str]) -> dict[str, dict]:
 
 
 _BROWSER_TTL = 86400
+_BROWSER_REV_TTL = 30 * 24 * 3600
 
 
 def _browser_owner_key(session_id: str) -> str:
@@ -248,7 +249,7 @@ else
   redis.call('expire', KEYS[5], ARGV[2])
 end
 local rev = redis.call('incr', KEYS[7])
-redis.call('expire', KEYS[7], ARGV[2])
+redis.call('expire', KEYS[7], ARGV[6])
 return {'operator', ARGV[1], rev}
 """
 
@@ -267,7 +268,7 @@ redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
 redis.call('del', KEYS[2])
 redis.call('del', KEYS[4])
 local rev = redis.call('incr', KEYS[7])
-redis.call('expire', KEYS[7], ARGV[2])
+redis.call('expire', KEYS[7], ARGV[6])
 return {'agent', '', rev}
 """
 
@@ -279,7 +280,7 @@ redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
 redis.call('del', KEYS[2])
 redis.call('del', KEYS[3])
 local rev = redis.call('incr', KEYS[4])
-redis.call('expire', KEYS[4], ARGV[2])
+redis.call('expire', KEYS[4], ARGV[3])
 return {1, rev}
 """
 
@@ -316,6 +317,7 @@ async def set_browser_state_with_rev(
             "1" if if_held else "0",
             login,
             session_id,
+            _BROWSER_REV_TTL,
         )
     except Exception:
         return None
@@ -414,6 +416,7 @@ async def release_browser_for_login_with_rev(login_id: str) -> list[tuple[str, i
                 _browser_rev_key(sid),
                 login_id,
                 _BROWSER_TTL,
+                _BROWSER_REV_TTL,
             )
         except Exception:
             continue
