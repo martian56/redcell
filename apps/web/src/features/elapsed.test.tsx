@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import type { Run } from '@redcell/api-client';
+import { createHttpClient, type Run } from '@redcell/api-client';
 import { useElapsed } from './hooks';
 
 const T0 = Date.UTC(2026, 11, 21, 9);
@@ -16,7 +16,10 @@ describe('useElapsed', () => {
     vi.useFakeTimers();
     vi.setSystemTime(T0);
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it('shows active time only through stop, resume and pause', () => {
     const { result, rerender } = renderHook(({ r }: { r: Run }) => useElapsed(r), {
@@ -66,5 +69,23 @@ describe('useElapsed', () => {
     });
     act(() => { vi.advanceTimersByTime(120_000); });
     expect(result.current).toBe(45);
+  });
+
+  it.each([
+    ['behind', -120],
+    ['ahead', 120],
+  ])('starts near zero and counts each second when the browser clock is two minutes %s', async (_, skewSec) => {
+    vi.setSystemTime(T0 + skewSec * 1000);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(null, { status: 204, headers: { date: new Date(T0).toUTCString() } })),
+    );
+    await createHttpClient('http://api', 'ws://api').auth.logout();
+
+    const { result } = renderHook(() => useElapsed(run({ activeSince: at(0) })));
+    const start = result.current;
+    expect(start).toBeLessThanOrEqual(1);
+    act(() => { vi.advanceTimersByTime(5_000); });
+    expect(result.current).toBe(start + 5);
   });
 });
