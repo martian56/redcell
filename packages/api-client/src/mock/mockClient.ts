@@ -1197,6 +1197,13 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay(100);
+        const liveRun = db.runs.some((run) => run.sessionId === id && LIVE_RUN_STATUSES.includes(run.status));
+        if (liveRun) {
+          throw Object.assign(new Error('409 Conflict'), {
+            status: 409,
+            detail: 'This session has a run in progress. Stop it before deleting the session.',
+          });
+        }
         const i = db.sessions.findIndex((x) => x.id === id);
         if (i >= 0) db.sessions.splice(i, 1);
       },
