@@ -217,21 +217,26 @@ def load_asvs(data: Any, source: str = ASVS_SOURCE, license: str | None = OWASP_
     return records
 
 
-def load_jsonl(lines: str | Iterable[str], source: str, license: str | None = None) -> list[CorpusRecord]:
+def load_jsonl(lines: str | Iterable[str], source: str, license: str | None = None,
+               skipped: list[int] | None = None) -> list[CorpusRecord]:
     if isinstance(lines, str):
         lines = lines.splitlines()
+    if skipped is None:
+        skipped = []
     records: list[CorpusRecord] = []
-    for line in lines:
+    for number, line in enumerate(lines, start=1):
         try:
             line = line.strip()
             if not line:
                 continue
             obj = json.loads(line)
             if not isinstance(obj, dict):
+                skipped.append(number)
                 continue
             eid = _first(obj, ("id",))
             title = _text(obj.get("title"))
             if not eid or not title:
+                skipped.append(number)
                 continue
             tags = obj.get("tags") if isinstance(obj.get("tags"), list) else []
             records.append(CorpusRecord(
@@ -244,5 +249,6 @@ def load_jsonl(lines: str | Iterable[str], source: str, license: str | None = No
                 license=license,
             ))
         except Exception:
+            skipped.append(number)
             continue
     return records

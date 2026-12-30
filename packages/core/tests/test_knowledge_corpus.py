@@ -3,6 +3,9 @@
 import json
 
 from redcell_core import knowledge_corpus as kc
+from redcell_core import knowledge_ingest
+from redcell_core.cli import app
+from typer.testing import CliRunner
 
 STIX_BUNDLE = {
     "type": "bundle",
@@ -180,3 +183,43 @@ class TestJsonl:
         lines = [json.dumps({"id": "X1", "title": "T"})]
         r = kc.load_jsonl(lines, source="custom")[0]
         assert r.content == "X1 T" and r.license is None
+
+    def test_records_skipped_line_numbers(self):
+        text = "\n".join([
+            json.dumps({"id": "X1", "title": "T"}),
+            "",
+            "{not json",
+            json.dumps({"id": "X2"}),
+            json.dumps([1, 2]),
+        ])
+        skipped: list[int] = []
+        records = kc.load_jsonl(text, source="custom", skipped=skipped)
+        assert [r.external_id for r in records] == ["X1"]
+        assert skipped == [3, 4, 5]
+
+
+class TestIngestJsonlCommand:
+    def _run(self, tmp_path, monkeypatch, lines):
+        ingested = []
+
+        async def fake_ingest(records, embed=True):
+            ingested.extend(records)
+            return knowledge_ingest.IngestCounts()
+
+        monkeypatch.setattr(knowledge_ingest, "ingest_records", fake_ingest)
+        file = tmp_path / "data.jsonl"
+        file.write_text("\n".join(lines), encoding="utf-8")
+        result = CliRunner().invoke(app, ["knowledge", "ingest", "jsonl", "--file", str(file), "--source", "custom"])
+        assert result.exit_code == 0, result.output
+        return result.output, ingested
+
+    def test_reports_skipped_lines(self, tmp_path, monkeypatch):
+        good = json.dumps({"id": "X1", "title": "T"})
+        output, ingested = self._run(tmp_path, monkeypatch, [good, "", "{not json", json.dumps({"id": "X2"})])
+        assert "parsed 1 records from data.jsonl" in output
+        assert "skipped 2 lines, first at line 3" in output
+        assert [r.external_id for r in ingested] == ["X1"]
+
+    def test_silent_when_nothing_skipped(self, tmp_path, monkeypatch):
+        output, _ = self._run(tmp_path, monkeypatch, [json.dumps({"id": "X1", "title": "T"}), ""])
+        assert "skipped" not in output

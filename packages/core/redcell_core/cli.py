@@ -79,8 +79,9 @@ def knowledge_ingest(
     if fmt == "jsonl" and not source:
         raise typer.BadParameter("--source is required for jsonl")
     text = file.read_text(encoding="utf-8-sig")
+    skipped: list[int] = []
     if fmt == "jsonl":
-        records = kc.load_jsonl(text, source=source, license=license)
+        records = kc.load_jsonl(text, source=source, license=license, skipped=skipped)
     else:
         try:
             data = json.loads(text)
@@ -95,6 +96,8 @@ def knowledge_ingest(
     if limit:
         records = records[:limit]
     typer.echo(f"parsed {len(records)} records from {file.name}")
+    if skipped:
+        typer.echo(f"skipped {len(skipped)} line{'s' if len(skipped) != 1 else ''}, first at line {skipped[0]}")
     if not records:
         return
     counts = asyncio.run(ingest_records(records, embed=not no_embed))
