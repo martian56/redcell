@@ -61,7 +61,7 @@ describe('a stop sent from another window', () => {
     let readBack: (r: Run) => void = () => undefined;
     h.api.runs.get.mockReturnValue(new Promise<Run>((yes) => (readBack = yes)));
     await fromChat({ id: 'r', pending: false, run: stopped });
-    expect(result.current.run?.status).toBe('stopped');
+    await waitFor(() => expect(result.current.run?.status).toBe('stopped'));
     expect(result.current.stopping).toEqual(['r']);
     await act(async () => readBack(stopped));
     await waitFor(() => expect(result.current.stopping).toEqual([]));
