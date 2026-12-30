@@ -73,6 +73,7 @@ def test_deploy_help_prints_options_without_side_effects(tmp_path, flag):
         capture_output=True,
         text=True,
         timeout=30,
+        cwd=tmp_path,
         env={**base, "PATH": path},
     )
     assert out.returncode == 0
