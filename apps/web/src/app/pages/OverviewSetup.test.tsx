@@ -15,6 +15,7 @@ vi.mock('@/features/hooks', () => ({
   useDismissSetupAction: () => ({ mutate: vi.fn(), isPending: false }),
   useUpdateSession: () => ({ mutate: vi.fn() }),
   useDeleteSession: () => ({ mutate: vi.fn() }),
+  useSettings: () => ({ data: undefined, isPending: false }),
 }));
 vi.mock('@/components/ui/AreaChart', () => ({ AreaChart: () => null }));
 
