@@ -9,6 +9,7 @@ from redcell_core.engine.run.executor import _finding_line
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.finding_match import candidate, covers, families, is_rollup, matches, split_location
 from redcell_core.repositories import findings as findings_repo
+from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 
@@ -239,6 +240,24 @@ async def test_weaker_restatement_keeps_the_stronger_severity(runner):
     assert b["merged_into"] == a["id"]
     row = (await _open(runner))[0]
     assert (row.severity, row.cvss) == ("critical", 9.8)
+
+
+@pytest.mark.asyncio
+async def test_a_merge_that_raises_the_severity_notifies_once(runner, monkeypatch):
+    sent = []
+
+    async def notify(_s, **kwargs):
+        sent.append((kwargs["kind"], kwargs["title"], kwargs["link"]))
+
+    monkeypatch.setattr(notifications_repo, "notify", notify)
+    shell = {"title": "Unauthenticated web shell", "location": f"{HOST}/uploads/shell.php", "cwe": "CWE-434"}
+    first = await runner._record_finding({**shell, "severity": "medium", "cvss": 5.0})
+    assert sent == []
+    raised = {**shell, "severity": "critical", "cvss": 9.8}
+    await runner._record_finding(raised)
+    await runner._record_finding(raised)
+    assert sent == [("finding", "Critical finding",
+                     notifications_repo.finding_link(runner.session_id, first["id"]))]
 
 
 @pytest.mark.asyncio

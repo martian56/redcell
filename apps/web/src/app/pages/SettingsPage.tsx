@@ -83,12 +83,15 @@ export function SettingsPage() {
 
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
   const [draft, setDraft] = useState<Settings | null>(null);
+  const [saved, setSaved] = useState<Settings | null>(null);
   const [keyFor, setKeyFor] = useState<ProviderCatalogEntry | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [ngrokInput, setNgrokInput] = useState('');
 
   useEffect(() => {
-    if (initial && !draft) setDraft(structuredClone(initial));
+    if (!initial || draft) return;
+    setDraft(structuredClone(initial));
+    setSaved(structuredClone(initial));
   }, [initial, draft]);
 
   if (loadFailed(settingsQuery) || loadFailed(providersQuery)) {
@@ -122,6 +125,7 @@ export function SettingsPage() {
   const onSave = async () => {
     try {
       await save.mutateAsync(draft);
+      setSaved(draft);
       toast('Settings saved', 'success');
     } catch (err) {
       toast(errorDetail(err) ?? 'Could not save settings', 'error');
@@ -175,7 +179,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="wrap">
+    <div className="wrap" data-unsaved={ngrokInput !== '' || JSON.stringify(draft) !== JSON.stringify(saved)}>
       <div className="settings">
         <div className="subnav">
           {TABS.map((t) => (

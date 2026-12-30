@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
 
@@ -14,7 +15,9 @@ it('gives the text filter its own line on a phone', async () => {
   useUI.setState({ activeSessionId: 'ses-acme' });
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <FindingsPanel />
+      <MemoryRouter>
+        <FindingsPanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
   const filter = await screen.findByPlaceholderText('Filter findings...');
