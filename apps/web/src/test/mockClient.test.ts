@@ -37,6 +37,30 @@ describe('sessions', () => {
     expect(fetched.name).toBe('Acme test');
   });
 
+  it('refuses a server or proxy that does not exist', async () => {
+    const base = { name: 'S', client: 'C', scope: ['*.acme.test'], targets: ['https://acme.test'] };
+    const before = (await client.sessions.list()).length;
+    const noServer = { status: 422, detail: 'There is no server with id srv-missing.' };
+    const noProxy = { status: 422, detail: 'There is no proxy with id px-missing.' };
+    await expect(client.sessions.create({ ...base, serverId: 'srv-missing' })).rejects.toMatchObject(noServer);
+    await expect(
+      client.sessions.create({ ...base, servers: [{ serverId: 'srv-missing', role: 'pivot' }] }),
+    ).rejects.toMatchObject(noServer);
+    await expect(client.sessions.create({ ...base, servers: [{ serverId: '', role: 'pivot' }] })).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(client.sessions.create({ ...base, proxyId: 'px-missing' })).rejects.toMatchObject(noProxy);
+    expect(await client.sessions.list()).toHaveLength(before);
+
+    const session = await client.sessions.create({ ...base, serverId: '', proxyId: '' });
+    expect(session.servers).toEqual([]);
+    await expect(client.sessions.update(session.id, { proxyId: 'px-missing' })).rejects.toMatchObject(noProxy);
+    await expect(
+      client.sessionServers.attach(session.id, { serverId: 'srv-missing', role: 'execution' }),
+    ).rejects.toMatchObject(noServer);
+    expect(await client.sessionServers.list(session.id)).toEqual([]);
+  });
+
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
