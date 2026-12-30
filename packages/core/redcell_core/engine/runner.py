@@ -5,6 +5,7 @@ Imported only in live mode; litellm and langgraph are imported lazily."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import secrets
 from typing import Any, TypedDict
@@ -392,36 +393,39 @@ class LiveRunner(
                 t.cancel()
             for t in list(self._cmd_tasks):
                 t.cancel()
+            handed_over = False
+            if not self._lost_ownership():
+                try:
+                    handed_over = await self._hand_over_vpn()
+                except Exception:
+                    get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
+            if not self._lost_ownership() and not handed_over:
+                try:
+                    await self._disconnect_vpn()
+                except Exception:
+                    pass
+            if not self._lost_ownership() and self._pivot is not None:
+                try:
+                    await self._pivot.close()
+                except Exception:
+                    pass
+            if not self._lost_ownership() and self._browser is not None:
+                try:
+                    await self._browser.stop()
+                except Exception:
+                    pass
+            if not self._lost_ownership():
+                kept = self.session_id in get_vpn_keeper().kept_session_ids()
+                if self.backend is not None and not handed_over and not kept:
+                    await self.backend.close()
             if self._lost_ownership():
                 bridges = list(self._vpn_tasks())
                 for t in bridges:
                     t.cancel()
                 if bridges:
-                    await asyncio.gather(*bridges, return_exceptions=True)
-            else:
-                handed_over = False
-                try:
-                    handed_over = await self._hand_over_vpn()
-                except Exception:
-                    get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
-                if not handed_over:
-                    try:
-                        await self._disconnect_vpn()
-                    except Exception:
-                        pass
-                if self._pivot is not None:
-                    try:
-                        await self._pivot.close()
-                    except Exception:
-                        pass
-                if self._browser is not None:
-                    try:
-                        await self._browser.stop()
-                    except Exception:
-                        pass
-                kept = self.session_id in get_vpn_keeper().kept_session_ids()
-                if self.backend is not None and not handed_over and not kept:
-                    await self.backend.close()
+                    with contextlib.suppress(TimeoutError):
+                        async with asyncio.timeout(liveness.REDIS_ANSWER):
+                            await asyncio.gather(*bridges, return_exceptions=True)
         return outcome
 
     def _llm_secrets(self) -> list[str]:

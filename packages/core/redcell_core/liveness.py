@@ -28,6 +28,9 @@ _CHECK_KEY = "run-lost-check"
 _RECOVERY_JOB = "resume-running:"
 _RENEW_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
 _RELEASE_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
+_MARK_RESTART = "local cur = redis.call('get', KEYS[1]); if cur then redis.call('set', KEYS[2], cur, 'ex', ARGV[1]); return 1 end; return 0"
+_TAKE_RESTART = "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); return 1 end; return 0"
+_CLEAR_STALE_RESTART = "local cur = redis.call('get', KEYS[1]); if cur and cur ~= ARGV[1] then return redis.call('del', KEYS[1]) end; return 0"
 
 _r = redis.from_url(settings.redis_url)
 _default_r = _r
@@ -51,6 +54,10 @@ def _client(r=None):
 
 class RunOwnershipLost(Exception):
     """The worker lost its ownership lease for a run and stopped acting on it."""
+
+
+class LeaseAcquireTimeout(TimeoutError):
+    """Acquiring a run's ownership lease timed out before Redis answered."""
 
 
 class RunLease:
@@ -116,9 +123,9 @@ async def acquire_owner(run_id: str, r=None) -> str | None:
     try:
         async with asyncio.timeout(REDIS_ANSWER):
             taken = await client.set(_owner_key(run_id), token, nx=True, ex=LEASE_TTL)
-    except TimeoutError:
+    except TimeoutError as exc:
         await release_owner(run_id, token, client)
-        raise
+        raise LeaseAcquireTimeout(run_id) from exc
     return token if taken else None
 
 
@@ -138,9 +145,9 @@ async def has_owner(run_id: str, r=None) -> bool:
     return bool(await client.exists(_owner_key(run_id)))
 
 
-async def mark_restart(run_id: str, r=None) -> None:
+async def mark_restart(run_id: str, r=None) -> bool:
     client = _client(r)
-    await client.set(_restart_key(run_id), "1", ex=BEAT_EXPIRES)
+    return bool(await client.eval(_MARK_RESTART, 2, _owner_key(run_id), _restart_key(run_id), BEAT_EXPIRES))
 
 
 async def has_restart(run_id: str, r=None) -> bool:
@@ -151,18 +158,21 @@ async def has_restart(run_id: str, r=None) -> bool:
         return False
 
 
-async def take_restart(run_id: str, r=None) -> bool:
+async def take_restart(run_id: str, token: str, r=None) -> bool:
     client = _client(r)
     try:
-        return bool(await client.getdel(_restart_key(run_id)))
+        return bool(await client.eval(_TAKE_RESTART, 1, _restart_key(run_id), token))
     except Exception:
         return False
 
 
-async def clear_restart(run_id: str, r=None) -> None:
+async def clear_restart(run_id: str, r=None, *, except_token: str | None = None) -> None:
     client = _client(r)
     try:
-        await client.delete(_restart_key(run_id))
+        if except_token is not None:
+            await client.eval(_CLEAR_STALE_RESTART, 1, _restart_key(run_id), except_token)
+        else:
+            await client.delete(_restart_key(run_id))
     except Exception:
         pass
 

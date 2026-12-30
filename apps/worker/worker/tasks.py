@@ -45,6 +45,7 @@ class RetestResult:
 async def run_engagement(ctx, run_id: str) -> None:
     redis_client = ctx.get("redis") if isinstance(ctx, dict) else None
     claimed = False
+    lease_token: str | None = None
     try:
         async with liveness.owning(run_id, redis_client) as lease:
             if lease is None:
@@ -58,7 +59,8 @@ async def run_engagement(ctx, run_id: str) -> None:
                     return
                 _log.info("run %s already has a live owner, skipping duplicate job", run_id)
                 return
-            await liveness.clear_restart(run_id, redis_client)
+            lease_token = lease.token
+            await liveness.clear_restart(run_id, redis_client, except_token=lease_token)
             async with liveness.beating(run_id):
                 async with session_scope() as s:
                     claimed = await runs_repo.claim(s, run_id)
@@ -69,10 +71,19 @@ async def run_engagement(ctx, run_id: str) -> None:
                     await LiveRunner(bus, run_id, lease=lease).run()
                 else:
                     await Simulator(bus).run_one(run_id)
+    except liveness.LeaseAcquireTimeout:
+        _log.warning("timed out acquiring ownership of run %s, re-enqueueing", run_id)
+        if redis_client is not None:
+            await redis_client.enqueue_job("run_engagement", run_id, _defer_by=liveness.REDIS_RETRY)
+        return
     except liveness.RunOwnershipLost:
         _log.warning("lost ownership of run %s, stopping its job", run_id)
         return
-    if redis_client is not None and await liveness.take_restart(run_id, redis_client):
+    if (
+        redis_client is not None
+        and lease_token is not None
+        and await liveness.take_restart(run_id, lease_token, redis_client)
+    ):
         await redis_client.enqueue_job("run_engagement", run_id)
         return
     if claimed:
@@ -98,7 +109,12 @@ async def plan_turn(ctx, run_id: str, again: bool = False) -> None:
 async def resume_running(ctx) -> None:
     async with session_scope() as s:
         running = [r for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
-    if not running:
+        seen = {r.id for r in running}
+        queued = [
+            r for r in await runs_repo.list_by_status(s, "queued")
+            if r.kind != runs_repo.PLANNING and r.id not in seen
+        ]
+    if not running and not queued:
         return
     redis_client = ctx["redis"]
     waiting = await liveness.waiting_for_worker(redis_client)
@@ -107,6 +123,10 @@ async def resume_running(ctx) -> None:
             continue
         if await liveness.has_owner(r.id, redis_client):
             await redis_client.enqueue_job("run_engagement", r.id, _defer_by=liveness.LEASE_TTL)
+            continue
+        await redis_client.enqueue_job("run_engagement", r.id)
+    for r in queued:
+        if r.id in waiting or await liveness.has_owner(r.id, redis_client):
             continue
         await redis_client.enqueue_job("run_engagement", r.id)
 
