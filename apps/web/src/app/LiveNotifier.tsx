@@ -106,7 +106,7 @@ export function LiveNotifier() {
         }
       }
     };
-    const un1 = api.chat.subscribe(runId, onChat);
+    const un1 = api.chat.subscribe(runId, onChat, (up) => up && onChat());
     const un2 = api.events.subscribe(runId, onEvent);
     return () => {
       un1();

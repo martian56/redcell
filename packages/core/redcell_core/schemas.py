@@ -441,6 +441,7 @@ class Shell(Camel):
     remote_addr: str | None = None
     pty: bool = False
     buffer: str = ""
+    buffer_end: int | None = None
 
 
 class OpenShellInput(Camel):

@@ -6,6 +6,7 @@ import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
+import { trackLink } from '@/lib/liveLink';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 import { STOP_RUN_KEY, announceStop, showStopped, useStoppingRuns } from './stoppingRuns';
@@ -919,7 +920,10 @@ function useHistoryRetry() {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const waiting = useRef<(() => void) | null>(null);
-  const settle = useCallback((worked: boolean) => {
+  const loads = useRef(0);
+  const settle = useCallback((worked: boolean, since = loads.current) => {
+    if (worked) loads.current += 1;
+    else if (since !== loads.current) return;
     setFailed(!worked);
     waiting.current?.();
     waiting.current = null;
@@ -932,16 +936,17 @@ function useHistoryRetry() {
       }),
     [],
   );
-  return { failed, setFailed, attempt, retry, settle };
+  return { failed, setFailed, attempt, retry, settle, loads };
 }
 
 export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
+  const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   const shownSession = useRef(sessionId);
   shownSession.current = sessionId;
+  const behind = useRef<string | null>(null);
 
   useEffect(() => {
     setMessages([]);
@@ -952,6 +957,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   useEffect(() => {
     let active = true;
     if (!sessionId) return;
+    const since = loads.current;
     api.chat
       .sessionHistory(sessionId)
       .then((h) => {
@@ -961,19 +967,37 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
         settle(true);
       })
       .catch(() => {
-        if (active) settle(false);
+        if (active) settle(false, since);
       });
     return () => {
       active = false;
     };
-  }, [api, sessionId, attempt, settle]);
+  }, [api, sessionId, attempt, settle, loads]);
 
   useEffect(() => {
     if (!runId) return;
     let active = true;
-    const unsub = api.chat.subscribe(runId, (m) => {
-      if (active) setMessages((prev) => mergeChat(prev, [m]));
-    });
+    const recover = async () => {
+      const session = shownSession.current;
+      const h = await (session ? api.chat.sessionHistory(session) : api.chat.history(runId));
+      if (!active || shownSession.current !== session) return;
+      setMessages((prev) => mergeChat(prev, h));
+      if (session) {
+        setLoaded(true);
+        settle(true);
+      }
+    };
+    const link = trackLink(`chat:${runId}`, recover);
+    const unsub = api.chat.subscribe(
+      runId,
+      (m) => {
+        if (active) setMessages((prev) => mergeChat(prev, [m]));
+      },
+      link.report,
+    );
+    const own = shownSession.current;
+    if (own && behind.current === own) link.catchUp();
+    behind.current = null;
     api.chat
       .history(runId)
       .then((h) => {
@@ -983,8 +1007,9 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
     return () => {
       active = false;
       unsub();
+      if (link.release()) behind.current = own;
     };
-  }, [api, runId]);
+  }, [api, runId, settle]);
 
   const send = async (text: string, opts?: ChatSendOptions) => {
     if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
@@ -1011,7 +1036,7 @@ function mergeEvents(live: EventMsg[], history: EventMsg[], max: number): EventM
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
   const [events, setEvents] = useState<EventMsg[]>([]);
-  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
+  const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   useEffect(() => {
     setEvents([]);
     setFailed(false);
@@ -1020,25 +1045,31 @@ export function useRunEventLog(runId: string | null, max = 60) {
   useEffect(() => {
     let active = true;
     if (!runId) return;
-    // Subscribe first so no live event is lost while history loads.
-    const unsub = api.events.subscribe(runId, (e) => {
-      setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, max)));
-    });
-    api.events
-      .history(runId, { limit: max })
-      .then((h) => {
+    const load = () =>
+      api.events.history(runId, { limit: max }).then((h) => {
         if (!active) return;
         setEvents((live) => mergeEvents(live, h, max));
         settle(true);
-      })
-      .catch(() => {
-        if (active) settle(false);
       });
+    const link = trackLink(`events:${runId}`, load);
+    // Subscribe first so no live event is lost while history loads.
+    const unsub = api.events.subscribe(
+      runId,
+      (e) => {
+        setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, max)));
+      },
+      link.report,
+    );
+    const since = loads.current;
+    load().catch(() => {
+      if (active) settle(false, since);
+    });
     return () => {
       active = false;
       unsub();
+      link.release();
     };
-  }, [api, runId, max, attempt, settle]);
+  }, [api, runId, max, attempt, settle, loads]);
   return { events, failed, retry };
 }
 
@@ -1065,14 +1096,14 @@ export function useKnowledgeUses(sessionId: string | null, runId: string | null)
     };
     setUses([]);
     if (!sessionId) return;
-    const unsub = runId ? api.events.subscribe(runId, (e) => add([e])) : undefined;
-    api.events
-      .sessionHistory(sessionId, { type: 'knowledge' })
-      .then(add)
-      .catch(() => undefined);
+    const load = () => api.events.sessionHistory(sessionId, { type: 'knowledge' }).then(add);
+    const link = trackLink(`knowledge:${runId}`, load);
+    const unsub = runId ? api.events.subscribe(runId, (e) => add([e]), link.report) : undefined;
+    load().catch(() => undefined);
     return () => {
       active = false;
       unsub?.();
+      link.release();
     };
   }, [api, sessionId, runId]);
 
@@ -1087,10 +1118,17 @@ export function usePlan(runId: string | null) {
 
   useEffect(() => {
     if (!runId) return;
-    const unsub = api.events.subscribe(runId, (e) => {
-      if (e.type === 'plan') void qc.invalidateQueries({ queryKey: ['plan', runId] });
-    });
-    return unsub;
+    const queryKey = ['plan', runId];
+    const link = trackLink(`plan:${runId}`, () => qc.invalidateQueries({ queryKey }, { throwOnError: true }));
+    const unsub = api.events.subscribe(
+      runId,
+      (e) => e.type === 'plan' && void qc.invalidateQueries({ queryKey }),
+      link.report,
+    );
+    return () => {
+      unsub();
+      link.release();
+    };
   }, [api, qc, runId]);
 
   return useQuery({
