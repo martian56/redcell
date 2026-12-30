@@ -131,6 +131,8 @@ describe('plugins', () => {
     ['www.github.com/acme/lab', 'acme/lab'],
     ['github.com/acme/lab/tree/v1', 'acme/lab@v1'],
     ['https://github.com/acme/lab.git/', 'acme/lab'],
+    ['github.com/acme/lab.git', 'acme/lab'],
+    ['www.github.com/acme/lab/', 'acme/lab'],
     ['https://github.com/acme/lab/tree/feature/x', 'acme/lab@feature/x'],
   ])('previews %s', async (source, expected) => {
     expect((await client.plugins.preview({ source })).source).toBe(expected);
@@ -169,6 +171,18 @@ describe('plugins', () => {
     expect(plugin).toMatchObject({ name: 'web-kit', source, entry: 'web-kit', skillCount: 2 });
     await client.plugins.remove(plugin.id);
     await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
+  });
+
+  it.each([
+    'github.com/acme/..',
+    'acme/.git',
+    'github.com/-acme/lab',
+    'github.com/acme/lab/tree/v1..v2',
+    'github.com/acme/lab/tree/a//b',
+    'acme/lab@-x',
+    'acme/lab@v1/',
+  ])('refuses %s like the server does', async (source) => {
+    await expect(client.plugins.preview({ source })).rejects.toThrow('422');
   });
 
   it('refuses an address outside GitHub', async () => {
