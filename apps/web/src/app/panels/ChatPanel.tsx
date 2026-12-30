@@ -67,6 +67,7 @@ import { hasContext } from '@/features/usage';
 import type { KnowledgeUse } from '@/lib/knowledge';
 import { compactCommand, type ChatCompaction } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
+import { ReplyAnnouncer } from './chat/ReplyAnnouncer';
 import { useReadAloud } from '@/store/readAloud';
 import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
@@ -552,7 +553,7 @@ export function ChatPanel() {
   const liveRun = liveRunOf(runs);
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
-  const { messages, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
+  const { messages, liveReply, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
   const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
   const compactionNotes = useCompactionNotes(sessionId, chatRunId);
@@ -1584,6 +1585,7 @@ export function ChatPanel() {
           </div>
         </>
       )}
+      <ReplyAnnouncer reply={liveReply} />
       <Lightbox att={viewing} onClose={() => setViewing(null)} />
       {dragOver ? (
         <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-dim/80">
