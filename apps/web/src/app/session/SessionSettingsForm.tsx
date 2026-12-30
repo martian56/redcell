@@ -109,6 +109,13 @@ export function SessionSettingsForm({
             placeholder="https://app.example.com"
             onChange={(targets) => onChange({ targets })}
           />
+          <ListField
+            label="Exclusions"
+            hint="hosts, wildcards, CIDRs or URLs, optional"
+            value={values.exclusions}
+            placeholder={'admin.example.com\n10.0.0.5'}
+            onChange={(exclusions) => onChange({ exclusions })}
+          />
         </>
       )}
 
