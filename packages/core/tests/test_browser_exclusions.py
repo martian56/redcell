@@ -21,6 +21,9 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 KALI_DIR = REPO_ROOT / "docker" / "kali"
 
 
+PROXY_WITH_LOGIN = "http://" + ":".join(("alice", "supersecret")) + "@proxy.local:8080"
+
+
 def _load_kali_module(name: str, filename: str):
     path = KALI_DIR / filename
     if not path.exists():
@@ -1096,7 +1099,7 @@ async def test_api_browser_start_passes_session_proxy_env_and_scrubs_creds(monke
         calls.append(args)
         if "exclusions" in args:
             return _Proc(json.dumps({"ok": True, "exclusions": ["admin.test"]}).encode() + b"\n", 0)
-        return _Proc(b"failed via http://alice:supersecret@proxy.local:8080\n", 1)
+        return _Proc(f"failed via {PROXY_WITH_LOGIN}\n".encode(), 1)
 
     fake_session = SimpleNamespace(
         id="ses-999999999999",
@@ -1130,9 +1133,9 @@ async def test_api_browser_start_passes_session_proxy_env_and_scrubs_creds(monke
     assert "proxy.local:8080" in str(res["detail"])
     assert len(calls) == 2
     assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-99999999", "rc-browser", "exclusions")
-    assert "http_proxy=http://alice:supersecret@proxy.local:8080" in calls[1]
-    assert "https_proxy=http://alice:supersecret@proxy.local:8080" in calls[1]
-    assert "all_proxy=http://alice:supersecret@proxy.local:8080" in calls[1]
+    assert f"http_proxy={PROXY_WITH_LOGIN}" in calls[1]
+    assert f"https_proxy={PROXY_WITH_LOGIN}" in calls[1]
+    assert f"all_proxy={PROXY_WITH_LOGIN}" in calls[1]
     assert "NO_PROXY=localhost,127.0.0.1,::1" in calls[1]
     assert calls[1][-3:] == ("redcell-exec-ses-99999999", "rc-browserd", "start")
 

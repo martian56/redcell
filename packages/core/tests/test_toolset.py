@@ -74,6 +74,32 @@ def test_parse_nmap_xml():
     assert any(p["version"] == "nginx 1.18.0" for p in h["ports"])
 
 
+def _assumed_up(address: str, port_state: str) -> str:
+    return (f'<host><status state="up" reason="user-set"/><address addr="{address}" addrtype="ipv4"/>'
+            f'<ports><port protocol="tcp" portid="22"><state state="{port_state}"/></port></ports></host>')
+
+
+def test_a_range_scan_keeps_only_assumed_hosts_with_an_open_port():
+    hosts = [_assumed_up("10.0.0.1", "filtered"), _assumed_up("10.0.0.2", "open"), _assumed_up("10.0.0.3", "closed")]
+    assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{''.join(hosts)}</nmaprun>")] == ["10.0.0.2"]
+
+
+def test_a_range_scan_keeps_a_host_that_answered_without_open_ports():
+    answered = _assumed_up("10.0.0.1", "closed").replace("user-set", "arp-response")
+    assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{answered}{_assumed_up('10.0.0.2', 'filtered')}</nmaprun>")] == [
+        "10.0.0.1"]
+
+
+def test_a_range_scan_keeps_an_assumed_host_that_ran_out_of_time():
+    slow = _assumed_up("10.0.0.1", "filtered").replace("<host>", '<host timedout="true">')
+    hosts = parse_nmap_xml(f"<nmaprun>{slow}{_assumed_up('10.0.0.2', 'filtered')}</nmaprun>")
+    assert [(h["ip"], h["timed_out"]) for h in hosts] == [("10.0.0.1", True)]
+
+
+def test_a_single_scanned_address_is_kept_without_open_ports():
+    assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}</nmaprun>")] == ["10.0.0.1"]
+
+
 def test_parse_nmap_xml_tolerates_garbage():
     assert parse_nmap_xml("not xml") == []
 
@@ -175,6 +201,19 @@ async def test_run_nmap_records_hosts(monkeypatch):
     assert out["ok"] and out["hosts_up"] == 1 and out["open_ports"] == 2
     assert recorded and recorded[0]["ip"] == "10.0.0.5" and recorded[0]["source"] == "nmap"
     assert any("-sV" in c for c in r.backend.commands)
+
+
+async def test_run_nmap_on_a_range_records_only_hosts_that_are_there(monkeypatch):
+    r = _runner(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}{_assumed_up('10.0.0.2', 'open')}</nmaprun>")
+    recorded: list[dict] = []
+
+    async def fake_host(a, **kw):
+        recorded.append(a)
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    out = await r._run_nmap({"target": "10.0.0.0/30"})
+    assert out["ok"] and out["hosts_up"] == 1 and out["open_ports"] == 1
+    assert [h["ip"] for h in recorded] == ["10.0.0.2"]
 
 
 async def test_run_nuclei_records_findings(monkeypatch):
