@@ -79,7 +79,8 @@ The shared Python library containing:
   - `simulator.py`: a deterministic simulator for development and demos.
   - `llm.py`: provider-agnostic LLM client built on LiteLLM.
   - `execution.py`: manages Kali Docker containers for tool execution.
-  - `scope.py`: enforces engagement scope (target validation, rate limiting).
+  - `scope.py`: enforces engagement scope (in-scope target validation and destructive-command denylist).
+  - `governor.py`: paces outbound requests with `NoiseGovernor` (`quiet`, `balanced`, and `aggressive` profiles).
   - `reporting/`: PDF, JSON, and SARIF report generation.
 - **Bus** (`bus.py`): Redis pub/sub abstraction for real-time events, with an
   in-process fallback for single-node development.
@@ -146,8 +147,9 @@ database, not in environment variables. The `LlmClient` class in
 ## Security model
 
 - **Scope enforcement**: every tool execution is validated against the session's
-  defined scope. The scope module checks target hosts, URLs, and rate limits
-  before allowing any network interaction.
+  defined scope. The scope module checks target hosts, URLs, and a
+  destructive-command denylist before allowing execution; request pacing is
+  handled separately by `NoiseGovernor` in `governor.py`.
 - **Credential encryption**: provider API keys and server credentials are
   encrypted at rest in the database using Fernet symmetric encryption.
 - **Authentication**: cookie-based session auth with bcrypt password hashing.
