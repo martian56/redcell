@@ -678,7 +678,7 @@ export function ChatPanel() {
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
   }, [questionFocus, runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
 
-  const answering = useRef(false);
+  const answering = useRef(new Set<string>());
   const focusedFor = useRef(0);
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
@@ -1030,8 +1030,8 @@ export function ChatPanel() {
     const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
     if (!fromComposer) {
-      if (answering.current) return;
-      answering.current = true;
+      if (answering.current.has(sentFrom)) return;
+      answering.current.add(sentFrom);
     }
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
@@ -1049,7 +1049,7 @@ export function ChatPanel() {
       ...(priority ? { priority: true } : {}),
       ...(attached.length ? { playbooks: attached } : {}),
     }).finally(() => {
-      if (!fromComposer) answering.current = false;
+      if (!fromComposer) answering.current.delete(sentFrom);
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');

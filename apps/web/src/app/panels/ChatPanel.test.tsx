@@ -228,6 +228,22 @@ describe('session thread', () => {
     expect(h.send).toHaveBeenCalledTimes(2);
   });
 
+  it('takes an answer in another session while one is still being sent', async () => {
+    const view = renderPanel();
+    h.send.mockClear();
+    h.send.mockReturnValueOnce(new Promise<never>(() => undefined));
+    fireEvent.click(await screen.findByRole('button', { name: 'F-1' }));
+    h.ui.activeSessionId = 'ses-2';
+    try {
+      view.rerender(panel());
+      await waitFor(() => expect(h.sessionHistory).toHaveBeenCalledWith('ses-2'));
+      fireEvent.click(await screen.findByRole('button', { name: 'F-1' }));
+      expect(h.send).toHaveBeenCalledTimes(2);
+    } finally {
+      h.ui.activeSessionId = 'ses-1';
+    }
+  });
+
   it('still takes an answer after a blank option was clicked', async () => {
     const thread = await h.sessionHistory();
     h.sessionHistory.mockResolvedValueOnce(
