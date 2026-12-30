@@ -78,6 +78,42 @@ def test_parse_nmap_xml_tolerates_garbage():
     assert parse_nmap_xml("not xml") == []
 
 
+def test_parse_nmap_xml_skips_mac_address_before_ipv4():
+    xml = """<nmaprun><host><status state="up"/>
+    <address addr="52:54:00:12:34:56" addrtype="mac"/>
+    <address addr="10.0.0.7" addrtype="ipv4"/>
+    </host></nmaprun>"""
+    hosts = parse_nmap_xml(xml)
+    assert hosts[0]["ip"] == "10.0.0.7"
+
+
+def test_parse_nmap_xml_ipv6_only_host():
+    xml = """<nmaprun><host><status state="up"/>
+    <address addr="fe80::1" addrtype="ipv6"/>
+    </host></nmaprun>"""
+    hosts = parse_nmap_xml(xml)
+    assert hosts[0]["ip"] == "fe80::1"
+
+
+def test_parse_nmap_xml_keeps_udp_open_filtered_and_drops_filtered_tcp():
+    xml = """<nmaprun><host><status state="up"/>
+    <address addr="10.0.0.9" addrtype="ipv4"/>
+    <ports>
+    <port protocol="udp" portid="161"><state state="open|filtered"/></port>
+    <port protocol="tcp" portid="22"><state state="filtered"/><service name="ssh"/></port>
+    </ports>
+    </host></nmaprun>"""
+    hosts = parse_nmap_xml(xml)
+    assert hosts[0]["ports"] == [
+        {"port": 161, "protocol": "udp", "service": "", "version": ""},
+    ]
+
+
+def test_parse_nmap_xml_empty_and_truncated_reports():
+    assert parse_nmap_xml("") == []
+    assert parse_nmap_xml("<nmaprun><host>") == []
+
+
 def test_build_nmap_command_quotes_and_flags():
     cmd = build_nmap_command("10.0.0.5; rm -rf /", ports="80,443", service_detection=True, scripts=True)
     assert "-oX" in cmd and "-sV" in cmd and "-sC" in cmd and "-p" in cmd
