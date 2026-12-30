@@ -142,6 +142,22 @@ class TestAsvs:
         assert kc.load_asvs(None) == []
         assert kc.load_asvs("text") == []
 
+    def test_flag_reads_required_spellings(self):
+        assert kc._flag({"Required": True}) is True
+        assert kc._flag({"required": "no"}) is False
+        assert kc._flag("x") is True
+        assert kc._flag(1) is True
+        for value in ("-", "false", "", 0, None):
+            assert kc._flag(value) is False
+
+    def test_asvs_level_reads_the_spellings(self):
+        assert kc._asvs_level({"L": 2}) == "L2"
+        assert kc._asvs_level({"L": "L1"}) == "L1"
+        assert kc._asvs_level({"level": "3"}) == "L3"
+        assert kc._asvs_level({"L": "4"}) == ""
+        assert kc._asvs_level({"L": True}) == ""
+        assert kc._asvs_level({}) == ""
+
 
 class TestJsonl:
     def test_skips_bad_lines(self):
