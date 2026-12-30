@@ -353,6 +353,7 @@ export interface Shell {
   remoteAddr?: string;
   pty: boolean;
   buffer: string;
+  bufferEnd?: number | null;
 }
 
 export interface Listener {

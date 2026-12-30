@@ -233,6 +233,22 @@ async def test_move_applies_a_clear_from_the_fallback_once(redis_bus, fallback_b
     assert await redis_bus.get_shell_buffer(shell_id) == "new"
 
 
+async def test_move_carries_the_output_position_over_to_redis(redis_bus, fallback_bus):
+    shell_id = await _shell("move-position")
+    await redis_bus.publish(shell_channel(shell_id), "before-")
+    _, before = await redis_bus.shell_snapshot(shell_id)
+    await fallback_bus.publish(shell_channel(shell_id), "during")
+    _, during = await fallback_bus.shell_snapshot(shell_id)
+    await _move(fallback_bus, redis_bus)
+    await _move(fallback_bus, redis_bus)
+
+    text, moved = await redis_bus.shell_snapshot(shell_id)
+    assert text == "before-during"
+    assert moved == max(before + len("during"), during)
+    await redis_bus.publish(shell_channel(shell_id), "-after")
+    assert await redis_bus.shell_snapshot(shell_id) == ("before-during-after", moved + len("-after"))
+
+
 async def test_move_keeps_the_changed_marker_of_newer_redis_output(redis_bus, fallback_bus):
     shell_id = await _shell("move-dirty")
     await fallback_bus.publish(shell_channel(shell_id), "A")

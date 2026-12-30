@@ -288,9 +288,12 @@ class RecordingMixin:
                 target = findings_repo.find_match(rows, title, loc, args.get("cwe"), default)
             if target is not None:
                 target = await findings_repo.lock(s, target.id)
+                before = findings_repo.severity_rank(target.severity)
                 rating = await self._merge_finding(s, target, args, rating, correct=bool(wanted))
                 await self._bind_traffic(s, target, title, loc, fresh=False)
                 fid, sev, kept = target.id, target.severity, target.title
+                if findings_repo.severity_rank(sev) > before:
+                    await self._notify_severe(s, fid, sev, kept)
             else:
                 finding = await findings_repo.create(s, {
                     "session_id": self.session_id, "run_id": self.run_id,
@@ -307,14 +310,7 @@ class RecordingMixin:
                 if args.get("evidence"):
                     finding.evidence_response = _append_evidence(finding.evidence_response, str(args["evidence"]))
                     await s.flush()
-                if str(sev).lower() in ("critical", "high"):
-                    await notifications_repo.notify(
-                        s,
-                        kind="finding",
-                        title=f"{str(sev).capitalize()} finding",
-                        body=notifications_repo.short(title),
-                        link=notifications_repo.finding_link(self.session_id, fid),
-                    )
+                await self._notify_severe(s, fid, sev, title)
         await self._hint_panel("findings", "the agent recorded a finding")
         if target is not None:
             await self._event("orchestrator", "finding", f"[{sev}] merged into {fid}: {title} @ {loc}")
@@ -326,6 +322,17 @@ class RecordingMixin:
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
         return _with_rating({"id": fid, "recorded": True}, rating)
+
+    async def _notify_severe(self, s, finding_id: str, severity: str, title: str) -> None:
+        if str(severity).lower() not in ("critical", "high"):
+            return
+        await notifications_repo.notify(
+            s,
+            kind="finding",
+            title=f"{str(severity).capitalize()} finding",
+            body=notifications_repo.short(title),
+            link=notifications_repo.finding_link(self.session_id, finding_id),
+        )
 
     async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating, correct: bool = False) -> Rating:
         title = str(args.get("title") or "")

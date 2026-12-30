@@ -9,6 +9,7 @@ import { Terminal } from './Terminal';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Icon } from '@/components/ui/Icon';
+import { Reconnecting } from '@/components/ui/Reconnecting';
 import type { ShellKind } from '@redcell/api-client';
 
 const KIND_TONE: Record<ShellKind, string> = {
@@ -42,12 +43,20 @@ export function TerminalsPanel() {
   }, [shells]);
 
   const newTerminal = async () => {
-    const shell = await openShell.mutateAsync(undefined);
-    setActive(shell.id);
+    try {
+      const shell = await openShell.mutateAsync(undefined);
+      setActive(shell.id);
+    } catch {
+      return;
+    }
   };
 
   const closeTab = async (id: string) => {
-    await closeShell.mutateAsync(id);
+    try {
+      await closeShell.mutateAsync(id);
+    } catch {
+      return;
+    }
     disposeTerminal(id);
     if (active === id) setActive(null);
   };
@@ -114,13 +123,16 @@ export function TerminalsPanel() {
           This shell is closed and no longer takes input.
         </div>
       )}
+      {current ? <Reconnecting link={`shell:${current.id}`} /> : null}
       <div className="min-h-0 flex-1">
         {current ? (
           <Terminal
             key={current.id}
             shellId={current.id}
+            sessionId={current.sessionId}
             prompt={current.kind === 'reverse' ? 'root@target' : 'operator@kali'}
             buffer={current.buffer}
+            bufferEnd={current.bufferEnd}
             closed={currentClosed}
           />
         ) : (
