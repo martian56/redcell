@@ -59,6 +59,22 @@ describe('SessionRow waiting for the operator', () => {
     expect(sessionHref(waiting)).toBe('/sessions/ses-1?run=run-2&ask=msg-q');
   });
 
+  it('announces a status change politely with the session name', () => {
+    const row = (s: Session) => (
+      <table>
+        <tbody>
+          <SessionRow s={s} onOpen={() => undefined} />
+        </tbody>
+      </table>
+    );
+    const { rerender } = render(row(base));
+    const region = screen.getByRole('status', { name: 'Acme web status' });
+    expect(region).toHaveTextContent('Acme web: Running');
+    rerender(row({ ...base, runStatus: 'paused' } as Session));
+    expect(screen.getByRole('status', { name: 'Acme web status' })).toBe(region);
+    expect(region).toHaveTextContent('Acme web: Paused');
+  });
+
   it('shows Waiting for approval and opens the pending approval', () => {
     const approvalSession = {
       ...base,

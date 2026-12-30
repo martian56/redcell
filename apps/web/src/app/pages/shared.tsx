@@ -76,7 +76,14 @@ function SessionCells({
         </span>
       </td>
       <td data-label="Status">
-        <span className={state.tone ? `status ${state.tone}` : 'status'}>{state.label}</span>
+        <span
+          role="status"
+          aria-label={`${s.name} status`}
+          className={state.tone ? `status relative ${state.tone}` : 'status relative'}
+        >
+          <span className="sr-only">{s.name}: </span>
+          {state.label}
+        </span>
       </td>
       <td data-label="Findings">
         <div className="sevbar">{sevBar(s.severityCounts)}</div>
