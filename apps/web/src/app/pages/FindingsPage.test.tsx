@@ -186,10 +186,13 @@ describe('FindingsPage', () => {
 
     try {
       await openPage().catch(() => undefined);
-      expect(await screen.findByText(longLocation)).toBeInTheDocument();
-      const kvRow = screen.getByText('Location').closest('.kv');
-      expect(kvRow).not.toBeNull();
-      expect(kvRow?.querySelector('.v')).toHaveTextContent(longLocation);
+      expect((await screen.findAllByText(longLocation)).length).toBeGreaterThanOrEqual(1);
+      const detail = document.querySelector('.detail');
+      expect(detail).not.toBeNull();
+      const kvRows = Array.from(detail?.querySelectorAll('.kv') ?? []);
+      const locationRow = kvRows.find((row) => row.querySelector('.k')?.textContent?.trim() === 'Location');
+      expect(locationRow).toBeDefined();
+      expect(locationRow?.querySelector('.v')).toHaveTextContent(longLocation);
 
       const css = readFileSync(resolve(__dirname, '../../styles/design.css'), 'utf8');
       expect(css).toMatch(/\.kv\s*\{[^}]*gap:\s*12px/s);
