@@ -168,7 +168,7 @@ def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
     """Parse a SKILL.md file, returning None (and logging) if malformed."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         logger.warning("skill unreadable: %s (%s)", path, exc)
         return None
 
