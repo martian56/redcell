@@ -40,6 +40,20 @@ _ERROR_HINTS = ("error", "fail", "fatal", "cannot", "can't", "refused", "unreach
 _NOISE = ("note: --", "deprecated", "warning: file", "warning: --", "--cipher is not set",
           "ovpn-dco", "data channel offload", "wg-quick(8)")
 _ENDPOINT_LOG = re.compile(r"(?:Peer Connection Initiated with|link remote:)\s*\[AF_INET6?\]([0-9A-Fa-f.:]+?):(\d+)")
+_OVPN_RECONNECT_RE = re.compile(
+    r"(?:Inactivity timeout|SIGUSR1\[soft,|Restart pause|Connection reset|Re-establishing connection|AUTH_FAILED)"
+)
+
+
+def openvpn_log_reconnecting(log: str) -> bool:
+    """True when recent OpenVPN log lines show a drop or reconnect after the last completed handshake."""
+    if not log:
+        return False
+    marker = "Initialization Sequence Completed"
+    idx = log.rfind(marker)
+    tail = log[idx + len(marker):] if idx >= 0 else log
+    return bool(_OVPN_RECONNECT_RE.search(tail))
+
 _PUSH_REPLY_LOG = re.compile(r"PUSH:\s+Received control message:\s+'(PUSH_REPLY(?:,.*)?)'\s*$", re.M)
 
 
@@ -593,17 +607,21 @@ class VpnTunnel:
         if self.spec.kind == OPENVPN:
             script = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null | awk '{{print \"ADDR \" $4}}'; "
                       f"p=$(cat {VPN_DIR}/openvpn.pid 2>/dev/null); "
-                      "[ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo ALIVE; true")
+                      "[ -n \"$p\" ] && kill -0 \"$p\" 2>/dev/null && echo ALIVE; "
+                      f"echo @@LOG; tail -n 80 {VPN_DIR}/openvpn.log 2>/dev/null; true")
         else:
             script = (f"ip -4 -o addr show dev {self.interface} 2>/dev/null | awk '{{print \"ADDR \" $4}}'; "
                       f"wg show {self.interface} latest-handshakes 2>/dev/null | awk '{{print \"HS \" $2}}'; "
                       "echo \"NOW $(date +%s)\"")
         _, out = await self._sh(script)
-        if not re.search(r"^ADDR\s+\d", out, re.M):
+        head, _, log = out.partition("@@LOG")
+        if not re.search(r"^ADDR\s+\d", head, re.M):
             return False, f"{self.interface} is gone"
         if self.spec.kind == OPENVPN:
-            if "ALIVE" not in out:
+            if "ALIVE" not in head:
                 return False, "the OpenVPN client stopped"
+            if openvpn_log_reconnecting(log):
+                return False, "OpenVPN is reconnecting to the server"
             return True, ""
         now = re.search(r"^NOW\s+(\d+)", out, re.M)
         stamps = [int(x) for x in re.findall(r"^HS\s+(\d+)", out, re.M)]
@@ -614,12 +632,52 @@ class VpnTunnel:
             return False, "WireGuard has no handshake with the server"
         return True, ""
 
+    def _wg_cleanup_script(self) -> str:
+        tables = sorted({
+            r["table"] for r in self._killswitch
+            if r.get("table") not in ("main", "local", "default", "")
+            and re.fullmatch(r"[A-Za-z0-9_.-]+", r["table"])
+        })
+        parts = [
+            f"wg-quick down {self._wg_conf()} >/dev/null 2>&1",
+            f"fw=$(wg show {self.interface} fwmark 2>/dev/null)",
+            (
+                "removed_rule=0; "
+                'if [ -n "$fw" ] && [ "$fw" != "off" ]; then '
+                'tbl=$(printf "%d" "$fw" 2>/dev/null || printf "%s" "$fw"); '
+                'for _ in 1 2 3 4 5; do ip -4 rule del not fwmark "$fw" table "$tbl" 2>/dev/null || break; '
+                "removed_rule=1; done; "
+                'for _ in 1 2 3 4 5; do ip -6 rule del not fwmark "$fw" table "$tbl" 2>/dev/null || break; '
+                "removed_rule=1; done; "
+                'ip -4 route flush table "$tbl" 2>/dev/null; '
+                'ip -6 route flush table "$tbl" 2>/dev/null; '
+                "fi"
+            ),
+        ]
+        for table in tables:
+            qt = _shq(table)
+            parts.append(
+                f"for _ in 1 2 3 4 5; do ip -4 rule del table {qt} 2>/dev/null || break; "
+                "removed_rule=1; done; "
+                f"for _ in 1 2 3 4 5; do ip -6 rule del table {qt} 2>/dev/null || break; "
+                "removed_rule=1; done; "
+                f"ip -4 route flush table {qt} 2>/dev/null; "
+                f"ip -6 route flush table {qt} 2>/dev/null"
+            )
+        parts.append(
+            'if [ "$removed_rule" = "1" ]; then '
+            "for _ in 1 2 3 4 5; do ip -4 rule del table main suppress_prefixlength 0 2>/dev/null || break; done; "
+            "for _ in 1 2 3 4 5; do ip -6 rule del table main suppress_prefixlength 0 2>/dev/null || break; done; "
+            "fi"
+        )
+        parts.append(f"ip link del {self.interface} 2>/dev/null; true")
+        return "; ".join(parts)
+
     async def stop(self) -> None:
         if self.spec.kind == OPENVPN:
             await self._sh(self._stop_openvpn_script())
         else:
-            await self._sh(f"wg-quick down {self._wg_conf()} >/dev/null 2>&1; "
-                           f"ip link del {self.interface} 2>/dev/null; true")
+            await self._sh(self._wg_cleanup_script())
 
     async def _rollback_dns(self) -> str | None:
         orig = f"{VPN_DIR}/resolv.conf.orig"
@@ -650,12 +708,16 @@ class VpnTunnel:
         await self._restore_dns()
         await self.connect()
 
-    async def disconnect(self) -> None:
+    async def disconnect(self, *, should_abort: Callable[[], bool] | None = None) -> None:
+        if should_abort is not None and should_abort():
+            return
         try:
             await self.stop()
         finally:
-            await self._restore_dns(cleanup=True)
-        self.status = "disconnected"
+            if should_abort is None or not should_abort():
+                await self._restore_dns(cleanup=True)
+        if should_abort is None or not should_abort():
+            self.status = "disconnected"
 
 
 def _is_ip(value: str) -> bool:

@@ -48,7 +48,7 @@ export function LootPanel() {
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-      <table className="w-full border-collapse text-xs">
+      <table className="w-full border-collapse text-xs tbl-cards panel-cards">
         <thead>
           <tr>
             <th className={th}>Kind</th>
@@ -61,7 +61,7 @@ export function LootPanel() {
         <tbody>
           {filtered.map((l) => (
             <tr key={l.id} className="border-b border-border hover:bg-panel2">
-              <td className="px-3 py-2">
+              <td className="px-3 py-2" data-label="Kind">
                 <span
                   className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
                   style={{
@@ -72,15 +72,15 @@ export function LootPanel() {
                   {l.kind}
                 </span>
               </td>
-              <td className="px-3 py-2 font-mono text-text">{l.label}</td>
-              <td className="px-3 py-2">
+              <td className="px-3 py-2 font-mono text-text" data-label="Label">{l.label}</td>
+              <td className="px-3 py-2 panel-card-stack" data-label="Value">
                 {l.value ? (
                   <button
                     type="button"
                     data-tip={`${l.value}\n\nClick to copy`}
                     aria-label="Copy value to clipboard"
                     onClick={() => void copyValue(l.value)}
-                    className="block max-w-[180px] cursor-pointer truncate text-left font-mono text-faint hover:text-text"
+                    className="block max-w-[180px] cursor-pointer truncate text-left font-mono text-faint hover:text-text phone:flex phone:min-h-[var(--rc-tap-min)] phone:w-full phone:max-w-none phone:items-center phone:whitespace-normal phone:break-all phone:py-1"
                   >
                     {l.value}
                   </button>
@@ -88,8 +88,8 @@ export function LootPanel() {
                   <span className="font-mono text-faint">-</span>
                 )}
               </td>
-              <td className="px-3 py-2 font-mono text-[11px] text-muted">{l.source}</td>
-              <td className="px-3 py-2 font-mono text-[11px] text-faint">{timeAgo(l.ts)}</td>
+              <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Source">{l.source}</td>
+              <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(l.ts)}</td>
             </tr>
           ))}
         </tbody>

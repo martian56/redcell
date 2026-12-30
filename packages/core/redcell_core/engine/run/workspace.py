@@ -206,7 +206,10 @@ class WorkspaceMixin:
         import ipaddress
         hostnames: list[str] = []
         ips: list[str] = []
+        exclusions = getattr(self, "exclusions", None) or []
         for entry in list(self.scope) + list(self.targets):
+            if exclusions and scope.is_excluded(entry, exclusions):
+                continue
             host = scope.target_host(entry)
             if not host:
                 continue
@@ -235,7 +238,10 @@ class WorkspaceMixin:
     async def _seed_targets(self) -> None:
         """Seed the attack surface with the in-scope targets."""
         import urllib.parse
+        exclusions = getattr(self, "exclusions", None) or []
         for t in self.targets:
+            if exclusions and scope.is_excluded(t, exclusions):
+                continue
             host = split_host(urllib.parse.urlparse(t).hostname or t)[0] or t
             try:
                 async with session_scope() as s:

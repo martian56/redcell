@@ -10,6 +10,7 @@ from typing import Any
 from ...cvss import Rating, rate
 from ...cvss import merge as merge_rating
 from ...db import session_scope
+from ...repositories import finding_history as finding_history_repo
 from ...repositories import findings as findings_repo
 from ...repositories import hosts as hosts_repo
 from ...repositories import intel as intel_repo
@@ -318,21 +319,27 @@ class RecordingMixin:
 
     async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating, correct: bool = False) -> Rating:
         title = str(args.get("title") or "")
-        kept = merge_rating(target.severity, target.cvss, target.cvss_vector, rating)
+        edited = await finding_history_repo.operator_fields(s, target.id)
+        if edited & {"severity", "cvss", "cvss_vector"}:
+            notes = [] if (rating.severity, rating.cvss) == (target.severity, target.cvss) else [
+                f"kept severity {target.severity} and CVSS {target.cvss}, which the operator set"]
+            kept = Rating(target.severity, target.cvss, target.cvss_vector, notes)
+        else:
+            kept = merge_rating(target.severity, target.cvss, target.cvss_vector, rating)
         target.severity, target.cvss, target.cvss_vector = kept.severity, kept.cvss, kept.vector
         if correct:
             for field in ("title", "location", "remediation"):
                 value = str(args.get(field) or "").strip()
-                if value:
+                if value and field not in edited:
                     setattr(target, field, value)
-        if not target.cwe and args.get("cwe"):
+        if not target.cwe and args.get("cwe") and "cwe" not in edited:
             from ...cwe import normalize_cwe_id
             target.cwe = normalize_cwe_id(args["cwe"]) or str(args["cwe"])
-        if not target.remediation and args.get("remediation"):
+        if not target.remediation and args.get("remediation") and "remediation" not in edited:
             target.remediation = args["remediation"]
         if args.get("status") == "verified" and target.status == "candidate":
             target.status = "verified"
-        if args.get("references"):
+        if args.get("references") and "references" not in edited:
             target.references = findings_repo.normalize_references(
                 [*(target.references or []), *findings_repo.normalize_references(args["references"])])
         evidence = str(args.get("evidence") or "").strip()

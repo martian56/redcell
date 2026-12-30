@@ -11,7 +11,7 @@ from ...config import settings
 from ...db import session_scope
 from ...repositories import listeners as listeners_repo
 from ...repositories import shells as shells_repo
-from .. import msf, nmap, pivot, webscan
+from .. import msf, nmap, pivot, scope, webscan
 from ..host_merge import is_name, split_host
 
 _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: ask the orchestrator to "
@@ -20,6 +20,7 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 
 
 _FAILURE_OUTPUT = 1500
+_OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
 
 
 def _as_int(value: Any) -> int | None:
@@ -68,10 +69,14 @@ class ToolsetMixin:
         domain = str(args.get("domain", "")).strip()
         if not domain:
             return {"error": "domain required"}
+        exclusions = await self._current_exclusions()
+        if scope.is_excluded(domain, exclusions):
+            return await self._scope_block(domain)
         res = await self._exec(osint_tools.build_subfinder_command(domain))
         if self._was_interrupted(res):
             return {"interrupted": True}
-        subs = osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+        subs = [h for h in osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
+                if not scope.is_excluded(h, exclusions)]
         for host in subs[:100]:
             await self._record_host({"host": host, "source": "subfinder"})
         return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}
@@ -196,6 +201,10 @@ class ToolsetMixin:
             for tok in str(rhosts).replace(",", " ").split():
                 if (blocked := await self._scope_block(tok)):
                     return blocked
+        hosts = [str(v) for k, v in options.items()
+                 if "HOST" in str(k).upper() and str(k).upper() not in _OWN_HOST_OPTIONS]
+        if (blocked := await self._exclusion_block(" ".join(hosts))):
+            return blocked
         listener_port = _as_int(args.get("listener_port"))
         use_listener = bool(args.get("use_listener")) or listener_port is not None
         if not use_listener:

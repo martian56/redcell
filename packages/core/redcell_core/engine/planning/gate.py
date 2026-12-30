@@ -17,6 +17,7 @@ from functools import lru_cache
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from .. import scope as scope_mod
 from .heuristics import CIDR_RE, URL_RE, domains_in
 
 COMMON_WEB_PORTS = (80, 443, 8000, 8080, 8443, 8888)
@@ -159,12 +160,80 @@ def _ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
         return None
 
 
+def _canonical_ip(value: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    return scope_mod._as_ip((value or "").strip("[]"))
+
+
+def _host_part(value: str) -> str:
+    part = value.split("/", 1)[0]
+    if part.startswith("["):
+        inner, sep, rest = part[1:].partition("]")
+        if not sep or (rest and not re.fullmatch(r":\d*", rest)):
+            return ""
+        try:
+            return str(ipaddress.IPv6Address(inner))
+        except ValueError:
+            return ""
+    if "@" not in part and part.count(":") == 1 and _ip(part) is None:
+        return part.split(":", 1)[0]
+    return part
+
+
+def _contiguous_runs(values: frozenset[int]) -> list[tuple[int, int]]:
+    ordered = sorted(values)
+    runs: list[tuple[int, int]] = []
+    start = prev = ordered[0]
+    for item in ordered[1:]:
+        if item == prev + 1:
+            prev = item
+        else:
+            runs.append((start, prev))
+            start = prev = item
+    runs.append((start, prev))
+    return runs
+
+
+def _add_range_exclusions(span: scope_mod._Range, hosts: set[str], networks: set[str]) -> bool:
+    def add_interval(first: Any, last: Any) -> None:
+        for net in ipaddress.summarize_address_range(first, last):
+            if net.num_addresses == 1:
+                hosts.add(str(net.network_address))
+            else:
+                networks.add(str(net))
+
+    if span.octets is None:
+        add_interval(span.first, span.last)
+        return True
+    o0, o1, o2, o3 = span.octets
+    if len(o0) == 1 and len(o1) == 1 and len(o2) == 1:
+        a, b, c = next(iter(o0)), next(iter(o1)), next(iter(o2))
+        for lo, hi in _contiguous_runs(o3):
+            add_interval(ipaddress.IPv4Address(f"{a}.{b}.{c}.{lo}"), ipaddress.IPv4Address(f"{a}.{b}.{c}.{hi}"))
+        return True
+    if len(o0) == 1 and len(o1) == 1 and len(o3) == 256:
+        a, b = next(iter(o0)), next(iter(o1))
+        for lo, hi in _contiguous_runs(o2):
+            add_interval(ipaddress.IPv4Address(f"{a}.{b}.{lo}.0"), ipaddress.IPv4Address(f"{a}.{b}.{hi}.255"))
+        return True
+    if len(o0) * len(o1) * len(o2) <= 256:
+        runs3 = _contiguous_runs(o3)
+        for a in sorted(o0):
+            for b in sorted(o1):
+                for c in sorted(o2):
+                    for lo, hi in runs3:
+                        add_interval(ipaddress.IPv4Address(f"{a}.{b}.{c}.{lo}"),
+                                     ipaddress.IPv4Address(f"{a}.{b}.{c}.{hi}"))
+        return True
+    return False
+
+
 def normalize_host(value: str) -> str | None:
     host = (value or "").strip().lower().rstrip(".")
     if not host:
         return None
-    if _ip(host) is not None:
-        return str(_ip(host))
+    ip = _canonical_ip(host)
+    if ip is not None:
+        return str(ip)
     return host if _HOST_RE.match(host) else None
 
 
@@ -729,6 +798,7 @@ class Named:
     networks: set[str] = field(default_factory=set)
     excluded_hosts: set[str] = field(default_factory=set)
     excluded_networks: set[str] = field(default_factory=set)
+    exclusion_entries: set[str] = field(default_factory=set)
     unread: bool = False
 
     @classmethod
@@ -738,12 +808,14 @@ class Named:
                    networks=set(data.get("networks") or []),
                    excluded_hosts=set(data.get("excluded_hosts") or []),
                    excluded_networks=set(data.get("excluded_networks") or []),
+                   exclusion_entries=set(data.get("exclusion_entries") or []),
                    unread=bool(data.get("unread")))
 
     def to_json(self) -> dict[str, Any]:
         return {"hosts": sorted(self.hosts), "urls": sorted(self.urls), "networks": sorted(self.networks),
                 "excluded_hosts": sorted(self.excluded_hosts),
-                "excluded_networks": sorted(self.excluded_networks), "unread": self.unread}
+                "excluded_networks": sorted(self.excluded_networks),
+                "exclusion_entries": sorted(self.exclusion_entries), "unread": self.unread}
 
     def _network_excluded(self, network: str, index: dict[tuple[int, int], set[int]] | None = None) -> bool:
         return self.unread or _covered(network, _network_index(self.excluded_networks) if index is None else index)
@@ -754,16 +826,21 @@ class Named:
         host = (host or "").strip().lower().rstrip(".")
         if not host:
             return False
-        if host in self.excluded_hosts:
+        if host in self.excluded_hosts or scope_mod.is_excluded(host, list(self.exclusion_entries)):
             return True
-        ip = _ip(host)
+        ip = _canonical_ip(host)
         if ip is None:
             labels = host.split(".")
-            return any(".".join(labels[start:]) in self.excluded_hosts for start in range(1, len(labels) - 1))
+            if any(".".join(labels[start:]) in self.excluded_hosts for start in range(1, len(labels) - 1)):
+                return True
+            return len(labels) >= 2 and f"*.{labels[-1]}" in self.excluded_hosts
+        canonical = str(ip)
+        if canonical in self.excluded_hosts:
+            return True
         if index is None:
             index = _network_index(self.excluded_networks)
         mapped = getattr(ip, "ipv4_mapped", None)
-        return (mapped is not None and self._is_excluded(str(mapped), index)) or _covered(str(ip), index)
+        return (mapped is not None and self._is_excluded(str(mapped), index)) or _covered(canonical, index)
 
     def _prune(self) -> None:
         index = _network_index(self.excluded_networks)
@@ -778,9 +855,16 @@ class Named:
         return not self.unread
 
     def _add_exclusions(self, hosts: set[str], networks: set[str]) -> None:
-        self.excluded_hosts.update(h for h in hosts if h)
-        for host in hosts:
-            mapped = getattr(_ip(host), "ipv4_mapped", None)
+        for raw_host in hosts:
+            if not raw_host:
+                continue
+            if raw_host.startswith("*."):
+                self.excluded_hosts.add(raw_host)
+                continue
+            ip = _canonical_ip(raw_host)
+            host = str(ip) if ip is not None else raw_host
+            self.excluded_hosts.add(host)
+            mapped = getattr(ip, "ipv4_mapped", None)
             if mapped is not None:
                 self.excluded_hosts.add(str(mapped))
         self.excluded_networks.update(n for n in networks if n)
@@ -790,6 +874,40 @@ class Named:
                 self.excluded_networks.add(mapped_network)
         if hosts or networks:
             self._prune()
+
+    def exclude_values(self, values: Iterable[str]) -> None:
+        excluded_hosts: set[str] = set()
+        excluded_networks: set[str] = set()
+        for raw in values:
+            value = (raw or "").strip()
+            if not value:
+                continue
+            self.exclusion_entries.add(value)
+            if "://" in value:
+                try:
+                    raw_host = urlsplit(value).hostname or ""
+                except ValueError:
+                    raw_host = ""
+                is_wildcard = raw_host.startswith("*.")
+                host = normalize_host(raw_host.removeprefix("*."))
+                if host:
+                    excluded_hosts.add(host)
+                    if is_wildcard and "." not in host and _ip(host) is None:
+                        excluded_hosts.add(f"*.{host}")
+                continue
+            span = scope_mod._entry_range(value)
+            if span is not None:
+                _add_range_exclusions(span, excluded_hosts, excluded_networks)
+                continue
+            host_part = _host_part(value)
+            is_wildcard = host_part.startswith("*.")
+            host = normalize_host(host_part.removeprefix("*."))
+            if host:
+                excluded_hosts.add(host)
+                if is_wildcard and "." not in host and _ip(host) is None:
+                    excluded_hosts.add(f"*.{host}")
+        self._add_exclusions(excluded_hosts, excluded_networks)
+        self._prune()
 
     def exclude_text(self, text: str) -> None:
         if not self._readable(text):
@@ -843,7 +961,7 @@ class Named:
             elif "/" in value and _ip(value.split("/")[0]) is not None:
                 self._add_ip_or_net(value)
             else:
-                host = normalize_host(value.lstrip("*.").split(":")[0] if value.count(":") == 1 else value.lstrip("*."))
+                host = normalize_host(_host_part(value).removeprefix("*."))
                 if host and not self._is_excluded(host):
                     self.hosts.add(host)
 
@@ -857,6 +975,9 @@ class Named:
                 self.hosts.add(value)
         elif not self._network_excluded(value):
             self.networks.add(value)
+
+    def excludes(self, host: str) -> bool:
+        return self._is_excluded(host)
 
     def names_host(self, host: str) -> bool:
         return host in self.hosts and not self._is_excluded(host)

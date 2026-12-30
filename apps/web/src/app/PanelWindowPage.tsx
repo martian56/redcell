@@ -1,9 +1,10 @@
 import { useEffect, useRef } from 'react';
-import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, type PanelId } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
 import { openerShowsConsole, startPanelAnnouncer, type PanelAnnouncer } from '@/lib/popout';
+import { writeUrlParams } from '@/lib/urlState';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { PanelView } from './panels/PanelView';
 
@@ -16,9 +17,15 @@ export function panelAllowed(panel: PanelId, kind: string): boolean {
 export function PanelWindowPage() {
   const { id, panel } = useParams();
   const [params] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const showRun = useRef<(runId: string) => void>(() => undefined);
+  showRun.current = (runId) => writeUrlParams(location, navigate, { run: runId }, 'replace');
   const runParam = params.get('run');
   const askParam = params.get('ask');
+  const approveParam = params.get('approve');
   const focusQuestion = useUI((s) => s.focusQuestion);
+  const focusApproval = useUI((s) => s.focusApproval);
   const sessionId = id ?? null;
   const panelId = panel && SWAPPABLE.includes(panel as PanelId) ? (panel as PanelId) : null;
   const setActiveSession = useUI((s) => s.setActiveSession);
@@ -37,16 +44,22 @@ export function PanelWindowPage() {
   }, [session, runParam, setActiveRun]);
 
   const asked = useRef<string | null>(null);
+  const approved = useRef<string | null>(null);
   const loaded = !!session;
   useEffect(() => {
     if (!loaded || !askParam || asked.current === askParam) return;
     asked.current = askParam;
     focusQuestion(askParam);
   }, [loaded, askParam, focusQuestion]);
+  useEffect(() => {
+    if (!loaded || !approveParam || approved.current === approveParam) return;
+    approved.current = approveParam;
+    focusApproval(approveParam);
+  }, [loaded, approveParam, focusApproval]);
 
   useEffect(() => {
     if (!sessionId || !panelId || !allowed) return;
-    const a = startPanelAnnouncer(sessionId, panelId);
+    const a = startPanelAnnouncer(sessionId, panelId, undefined, (runId) => showRun.current(runId));
     announcer.current = a;
     return () => {
       a.stop();

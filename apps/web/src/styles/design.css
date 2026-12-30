@@ -756,7 +756,8 @@
 .ntf-ic.finding {
   color: var(--high);
 }
-.ntf-ic.operator_question {
+.ntf-ic.operator_question,
+.ntf-ic.operator_approval {
   color: var(--high);
 }
 .ntf-b {
@@ -1922,6 +1923,9 @@ svg.chart {
   border-bottom-color: var(--acc);
 }
 .ptab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   color: var(--tx-3);
   font-weight: 500;
   font-size: 12px;
@@ -1930,6 +1934,76 @@ svg.chart {
   cursor: pointer;
   padding: 0;
   transition: color 0.14s ease;
+}
+.ptab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--high) 45%, transparent);
+  background: color-mix(in srgb, var(--high) 18%, transparent);
+  color: var(--high);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.mws-tab .ptab-badge {
+  margin-left: 6px;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards {
+  display: block;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards thead {
+  display: none;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody {
+  display: flex;
+  flex-direction: column;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 6px 12px;
+  padding: 10px 12px;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td {
+  padding: 0;
+  min-width: 0;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='Tool'] {
+  grid-column: 1;
+  grid-row: 1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='Rule'] {
+  grid-column: 2;
+  grid-row: 1;
+  white-space: nowrap;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='When'] {
+  grid-column: 3;
+  grid-row: 1;
+  white-space: nowrap;
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td[data-label='Arguments'] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg-2);
+}
+:where(html:not(.rc-phone)) .interception-pending-cards tbody tr td.panel-card-actions {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  padding-top: 2px;
 }
 .ptab:hover .ptab-label,
 .ptab.on .ptab-label {
