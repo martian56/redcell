@@ -1,10 +1,12 @@
 import { useNavigate } from 'react-router-dom';
 import { useSessions } from '@/features/hooks';
+import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
 
-const STATUSES = ['all', 'planning', 'active', 'archived'] as const;
+const STATUSES = ['all', 'planning', 'active', 'idle', 'archived'] as const;
 const KINDS = ['all', 'general', 'network', 'osint', 'mobile', 'code'] as const;
 
 export function SessionsPage() {
@@ -15,7 +17,7 @@ export function SessionsPage() {
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
 
   const rows = (sessions ?? []).filter(
-    (s) => (status === 'all' || s.status === status) && (kind === 'all' || s.kind === kind),
+    (s) => (status === 'all' || sessionGroup(s) === status) && (kind === 'all' || s.kind === kind),
   );
 
   return (
@@ -30,6 +32,7 @@ export function SessionsPage() {
             { value: 'all', label: 'All' },
             { value: 'planning', label: 'Planning' },
             { value: 'active', label: 'Active' },
+            { value: 'idle', label: 'Idle' },
             { value: 'archived', label: 'Archived' },
           ]}
         />
@@ -82,7 +85,7 @@ export function SessionsPage() {
                   </td>
                 </tr>
               ) : (
-                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
+                newestActivityFirst(rows).map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
               )}
             </tbody>
           </table>

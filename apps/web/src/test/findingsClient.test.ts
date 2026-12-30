@@ -316,7 +316,8 @@ describe('mock client findings parity', () => {
   });
 
   it('derives mock session findingsCount and severityCounts from actual finding rows', async () => {
-    const expectedCounts = (rows: Finding[]) => {
+    const expectedCounts = (all: Finding[]) => {
+      const rows = all.filter((row) => !['dismissed', 'fixed', 'accepted_risk'].includes(row.status));
       const severityCounts = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
       for (const row of rows) severityCounts[row.severity] += 1;
       return { findingsCount: rows.length, severityCounts };
@@ -356,5 +357,14 @@ describe('mock client findings parity', () => {
     const listedAfter = (await client.sessions.list()).find((s) => s.id === 'ses-acme');
     expect(listedAfter?.findingsCount).toBe(afterEditExpected.findingsCount);
     expect(listedAfter?.severityCounts).toEqual(afterEditExpected.severityCounts);
+
+    for (const status of ['dismissed', 'fixed', 'accepted_risk'] as const) {
+      await client.findings.setStatus(created.id, status);
+      const closed = await client.sessions.get('ses-acme');
+      expect(closed.findingsCount).toBe(afterEditExpected.findingsCount - 1);
+      expect(closed.severityCounts.medium).toBe(afterEditExpected.severityCounts.medium - 1);
+      await client.findings.setStatus(created.id, 'verified');
+      expect((await client.sessions.get('ses-acme')).findingsCount).toBe(afterEditExpected.findingsCount);
+    }
   });
 });
