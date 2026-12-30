@@ -61,8 +61,9 @@ def test_deploy_help_prints_options_without_side_effects(tmp_path, flag):
     shutil.copy(_ROOT / "deploy.sh", tmp_path / "deploy.sh")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
+    called = tmp_path / "docker-called"
     docker = bin_dir / "docker"
-    docker.write_text("#!/bin/sh\nexit 99\n", newline="\n")
+    docker.write_text(f"#!/bin/sh\ntouch '{called}'\n", newline="\n")
     docker.chmod(0o755)
     base = {k: v for k, v in os.environ.items() if not k.startswith("REDCELL_")}
     path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
@@ -80,4 +81,5 @@ def test_deploy_help_prints_options_without_side_effects(tmp_path, flag):
     assert "REDCELL_ACCEPT_HTTP" in out.stdout
     assert "REDCELL_INSTALL_DOCKER" in out.stdout
     assert "REDCELL_DEPLOY_VERSION" in out.stdout
+    assert not called.exists()
     assert not (tmp_path / ".env").exists()
