@@ -2,8 +2,10 @@ import { useNavigate } from 'react-router-dom';
 import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
 import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
+import { newestActivityFirst } from '@/lib/lastActive';
 import { AreaChart } from '@/components/ui/AreaChart';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, sessionHref } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -14,13 +16,14 @@ const SEV_LABEL: Record<Severity, string> = {
   info: 'Info',
 };
 
-const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: boolean }) => boolean; title: string; desc: string; cta: string }[] = [
+const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: boolean }) => boolean; title: string; desc: string; cta: string; to: string }[] = [
   {
     key: 'ai-key',
     satisfied: (s) => s.hasAiKey,
     title: 'Add an AI provider key',
     desc: 'REDCELL needs a model provider key to run engagements. Add one to start a session.',
     cta: 'Add a key',
+    to: '/settings',
   },
   {
     key: 'ngrok',
@@ -28,6 +31,7 @@ const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: 
     title: 'Connect ngrok for reverse shells',
     desc: 'Add an ngrok auth token to catch reverse shells with no open ports. Works on a free ngrok account.',
     cta: 'Add ngrok token',
+    to: '/settings?tab=integrations',
   },
 ];
 
@@ -51,7 +55,7 @@ export function OverviewPage() {
     ? RECOMMENDED.filter((r) => !r.satisfied(setup) && !setup.dismissed.includes(r.key))
     : [];
 
-  const activeCount = list.filter((s) => s.status === 'active').length;
+  const activeCount = list.filter((s) => sessionGroup(s) === 'active').length;
   const totalFindings = list.reduce((a, s) => a + s.findingsCount, 0);
   const sevTotals = SEVERITIES.reduce(
     (acc, sev) => {
@@ -92,7 +96,7 @@ export function OverviewPage() {
                   <div className="fd">{r.desc}</div>
                 </div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexShrink: 0 }}>
-                  <button type="button" className="btn sm pri" onClick={() => nav('/settings')}>
+                  <button type="button" className="btn sm pri" onClick={() => nav(r.to)}>
                     {r.cta}
                   </button>
                   <button
@@ -144,7 +148,7 @@ export function OverviewPage() {
           <div className="vrow">
             <span className="v">{list.length}</span>
           </div>
-          <span className="delta flat">{list.filter((s) => s.status === 'archived').length} archived</span>
+          <span className="delta flat">{list.filter((s) => sessionGroup(s) === 'archived').length} archived</span>
         </div>
       </div>
 
@@ -202,11 +206,11 @@ export function OverviewPage() {
                 <th>Targets</th>
                 <th>Model</th>
                 <th className="tright">Last active</th>
+                <th className="tright">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {[...chron]
-                .reverse()
+              {newestActivityFirst(list)
                 .slice(0, 8)
                 .map((s) => (
                   <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />

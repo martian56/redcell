@@ -3,11 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useProxyById, useRemoveProxy, useTestProxy, useUpdateProxy } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
-import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
-import { errorStatus } from '@/lib/errors';
+import { changedFields } from '@/lib/changedFields';
+import { errorDetail, errorStatus } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { PageShell } from './PageShell';
 import { proxyTone } from './parts';
 import type { Proxy, ProxyTestResult } from '@redcell/api-client';
@@ -32,6 +34,7 @@ export function ProxyDetailPage() {
   const remove = useRemoveProxy();
   const [result, setResult] = useState<ProxyTestResult | null>(null);
   const [edit, setEdit] = useState(false);
+  const { error: saveError, setError: setSaveError, startForm, closeForm, startSubmit } = useFormError();
   const [form, setForm] = useState({
     label: '',
     url: '',
@@ -40,48 +43,70 @@ export function ProxyDetailPage() {
     username: '',
     password: '',
   });
+  const [initial, setInitial] = useState(form);
 
   if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the proxy" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!proxy) return <Empty>Proxy not found.</Empty>;
 
   const runTest = async () => {
-    const r = await test.mutateAsync(proxy.id);
-    setResult(r);
-    toast(r.ok ? `Healthy (${r.latencyMs ?? '?'} ms)` : `Proxy dead: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    try {
+      const r = await test.mutateAsync(proxy.id);
+      setResult(r);
+      toast(r.ok ? `Healthy (${r.latencyMs ?? '?'} ms)` : `Proxy dead: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    } catch {
+      return;
+    }
   };
 
   const startEdit = () => {
-    setForm({
+    const values = {
       label: proxy.label,
       url: proxy.url,
       kind: proxy.kind,
       auth: proxy.auth ?? 'open',
       username: proxy.username ?? '',
       password: '',
-    });
+    };
+    setInitial(values);
+    setForm(values);
+    startForm();
     setEdit(true);
   };
 
-  const saveEdit = async () => {
-    await update.mutateAsync({
-      id: proxy.id,
-      input: {
-        label: form.label.trim(),
-        url: form.url.trim(),
-        kind: form.kind,
-        auth: form.auth,
-        username: form.auth === 'credentials' ? form.username.trim() : undefined,
-        ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
-      },
-    });
+  const cancelEdit = () => {
+    closeForm();
     setEdit(false);
+  };
+
+  const saveEdit = async () => {
+    const { isLatest, isShown } = startSubmit();
+    try {
+      await update.mutateAsync({
+        id: proxy.id,
+        input: {
+          ...changedFields(initial, form, ['label', 'url', 'kind', 'auth']),
+          ...(form.auth === 'credentials' ? changedFields(initial, form, ['username']) : {}),
+          ...(form.auth === 'credentials' && form.password ? { password: form.password } : {}),
+        },
+      });
+    } catch (err) {
+      const reason = errorDetail(err) ?? 'Could not save the proxy.';
+      if (isShown()) setSaveError(reason);
+      else toast(reason, 'error');
+      return;
+    }
     setResult(null);
     toast('Proxy updated', 'success');
+    if (isLatest()) setEdit(false);
   };
 
   const del = async () => {
-    await remove.mutateAsync(proxy.id);
+    try {
+      await remove.mutateAsync(proxy.id);
+    } catch {
+      return;
+    }
     toast('Proxy removed', 'success');
     nav('/proxies');
   };
@@ -200,11 +225,12 @@ export function ProxyDetailPage() {
                   </Field>
                 </div>
               ) : null}
+              <FormError message={saveError} />
               <div className="flex items-center gap-2">
                 <Button variant="primary" disabled={update.isPending} onClick={() => void saveEdit()}>
                   Save
                 </Button>
-                <Button onClick={() => setEdit(false)}>Cancel</Button>
+                <Button onClick={cancelEdit}>Cancel</Button>
               </div>
             </div>
           )}

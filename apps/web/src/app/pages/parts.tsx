@@ -52,7 +52,7 @@ export function SessionCard({ s, onClick }: { s: Session; onClick: () => void })
         {s.targets[0] ?? s.scope[0] ?? '-'}
       </div>
       <div className="flex items-center gap-3">
-        <span className="font-mono text-[11px] text-faint">{s.findingsCount} findings</span>
+        <span className="font-mono text-[11px] text-faint">{s.findingsCount} open findings</span>
         <div className="ml-auto flex items-center gap-2">
           {SEVERITIES.map((sev) =>
             s.severityCounts[sev] > 0 ? (

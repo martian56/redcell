@@ -1,7 +1,9 @@
 // HTTP/WS implementation of ApiClient.
 
-import type { ApiClient, Unsubscribe } from '../client';
+import type { ApiClient, LinkListener, Unsubscribe } from '../client';
 import type { PluginInput } from '../types';
+
+const READY_WAIT_MS = 3000;
 
 function resolveWsUrl(url: string): string {
   if (/^wss?:\/\//i.test(url)) return url;
@@ -11,10 +13,23 @@ function resolveWsUrl(url: string): string {
   return `${scheme}//${window.location.host}${path}`;
 }
 
-export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
+export interface HttpClientOptions {
+  onUnauthorized?: () => void;
+}
+
+export function createHttpClient(baseUrl: string, rawWsUrl: string, options: HttpClientOptions = {}): ApiClient {
   const wsUrl = resolveWsUrl(rawWsUrl);
+  let logins = 0;
+  const call = async (path: string, init: RequestInit): Promise<Response> => {
+    const login = path === '/auth/login';
+    const startedAt = logins;
+    const res = await fetch(`${baseUrl}${path}`, init);
+    if (login && res.ok) logins += 1;
+    if (res.status === 401 && !login && startedAt === logins) options.onUnauthorized?.();
+    return res;
+  };
   const req = async <T>(path: string, init?: RequestInit): Promise<T> => {
-    const res = await fetch(`${baseUrl}${path}`, {
+    const res = await call(path, {
       headers: { 'content-type': 'application/json' },
       credentials: 'include',
       ...init,
@@ -27,28 +42,102 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       } catch {
         detail = undefined;
       }
-      throw Object.assign(new Error(`${res.status} ${res.statusText} on ${path}`), { status: res.status, detail });
+      const wait = Number(res.headers.get('retry-after'));
+      throw Object.assign(new Error(`${res.status} ${res.statusText} on ${path}`), {
+        status: res.status,
+        detail,
+        ...(wait > 0 ? { retryAfter: wait } : {}),
+      });
     }
     if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   };
 
-  const subscribeRaw = (channel: string, id: string, cb: (frame: string) => void): Unsubscribe => {
-    const ws = new WebSocket(`${wsUrl}/${channel}/${encodeURIComponent(id)}`);
-    ws.onmessage = (ev) => cb(ev.data as string);
-    return () => ws.close();
+  const openSocket = (
+    path: string,
+    onFrame: (frame: string, ready: boolean) => void,
+    onLink?: LinkListener,
+    reportFirst = false,
+  ): Unsubscribe => {
+    let ws: WebSocket | null = null;
+    let closed = false;
+    let down = false;
+    let owed = reportFirst;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let waiting: ReturnType<typeof setTimeout> | undefined;
+    let delay = 1000;
+    const open = () => {
+      if (closed) return;
+      const sock = new WebSocket(`${wsUrl}/${path}?ready=1`);
+      ws = sock;
+      let ready = false;
+      let live = false;
+      let assumed = false;
+      const settle = () => {
+        clearTimeout(waiting);
+        live = true;
+        delay = 1000;
+        if (!down && !owed) return;
+        assumed = !ready;
+        down = false;
+        owed = false;
+        onLink?.(true);
+      };
+      sock.onopen = () => {
+        if (closed || live) return;
+        waiting = setTimeout(settle, READY_WAIT_MS);
+      };
+      sock.onmessage = (ev) => {
+        if (closed) return;
+        const frame: unknown = ev.data;
+        if (typeof frame !== 'string') {
+          if (ready) return;
+          ready = true;
+          owed ||= assumed;
+          settle();
+          return;
+        }
+        if (!live) settle();
+        onFrame(frame, ready);
+      };
+      sock.onclose = () => {
+        if (closed || ws !== sock) return;
+        clearTimeout(waiting);
+        retry = setTimeout(open, delay);
+        delay = Math.min(delay * 2, 30_000);
+        if (down) return;
+        down = true;
+        onLink?.(false);
+      };
+    };
+    open();
+    return () => {
+      closed = true;
+      clearTimeout(retry);
+      clearTimeout(waiting);
+      ws?.close();
+    };
   };
 
-  const subscribe = (channel: string, id: string, cb: (msg: unknown) => void): Unsubscribe =>
-    subscribeRaw(channel, id, (frame) => {
-      let msg: unknown;
-      try {
-        msg = JSON.parse(frame);
-      } catch {
-        msg = frame;
-      }
-      cb(msg);
-    });
+  const subscribe = (
+    channel: string,
+    id: string,
+    cb: (msg: unknown) => void,
+    onLink?: LinkListener,
+  ): Unsubscribe =>
+    openSocket(
+      `${channel}/${encodeURIComponent(id)}`,
+      (frame) => {
+        let msg: unknown;
+        try {
+          msg = JSON.parse(frame);
+        } catch {
+          msg = frame;
+        }
+        cb(msg);
+      },
+      onLink,
+    );
 
   const json = (body: unknown): RequestInit => ({ method: 'POST', body: JSON.stringify(body) });
 
@@ -107,7 +196,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         const fd = new FormData();
         fd.append('file', file, name);
         if (opts?.voice) fd.append('voice', 'true');
-        const res = await fetch(`${baseUrl}/sessions/${encodeURIComponent(sessionId)}/attachments`, {
+        const res = await call(`/sessions/${encodeURIComponent(sessionId)}/attachments`, {
           method: 'POST',
           credentials: 'include',
           body: fd,
@@ -150,7 +239,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     agents: {
       graph: (runId) => req(`/runs/${runId}/agents`),
       get: (id) => req(`/agents/${id}`),
-      subscribe: (runId, cb) => subscribe('agents', runId, (m) => cb(m as never)),
+      subscribe: (runId, cb, onLink) => subscribe('agents', runId, (m) => cb(m as never), onLink),
     },
     findings: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/findings${qs(params)}`),
@@ -250,7 +339,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       })),
       transcribe: (runId, fileId) => req(`/runs/${runId}/chat/transcribe`, json({ fileId })),
       speech: async (messageId) => {
-        const res = await fetch(`${baseUrl}/chat/${encodeURIComponent(messageId)}/speech`, {
+        const res = await call(`/chat/${encodeURIComponent(messageId)}/speech`, {
           method: 'POST',
           credentials: 'include',
         });
@@ -266,15 +355,28 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
         }
         return res.blob();
       },
-      subscribe: (runId, cb) => subscribe('chat', runId, (m) => cb(m as never)),
+      subscribe: (runId, cb, onLink) => subscribe('chat', runId, (m) => cb(m as never), onLink),
     },
     events: {
       history: (runId, params) => req(`/runs/${runId}/events${qs(params)}`),
       sessionHistory: (sessionId, params) => req(`/sessions/${sessionId}/events${qs(params)}`),
-      subscribe: (runId, cb) => subscribe('events', runId, (m) => cb(m as never)),
+      subscribe: (runId, cb, onLink) => subscribe('events', runId, (m) => cb(m as never), onLink),
     },
     shellIO: {
-      subscribe: (shellId, cb) => subscribeRaw('shell', shellId, cb),
+      subscribe: (shellId, cb, onLink) =>
+        openSocket(
+          `shell/${encodeURIComponent(shellId)}`,
+          (frame, positioned) => {
+            if (!positioned) {
+              cb(frame);
+              return;
+            }
+            const chunk = JSON.parse(frame) as { data: string; end: number | null };
+            cb(chunk.data, chunk.end ?? undefined);
+          },
+          onLink,
+          true,
+        ),
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),
@@ -348,38 +450,14 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       list: (params) => req(`/notifications${qs(params)}`),
       markRead: (id) => req(`/notifications/${id}/read`, { method: 'POST' }),
       markAllRead: () => req('/notifications/read-all', { method: 'POST' }),
-      subscribe: (cb) => {
-        let ws: WebSocket | null = null;
-        let closed = false;
-        let retry: ReturnType<typeof setTimeout> | undefined;
-        let delay = 1000;
-        const open = () => {
-          if (closed) return;
-          const sock = new WebSocket(`${wsUrl}/notifications`);
-          ws = sock;
-          sock.onopen = () => {
-            delay = 1000;
-          };
-          sock.onmessage = (ev) => {
-            try {
-              cb(JSON.parse(ev.data as string));
-            } catch {
-              /* ignore malformed frames */
-            }
-          };
-          sock.onclose = () => {
-            if (closed || ws !== sock) return;
-            retry = setTimeout(open, delay);
-            delay = Math.min(delay * 2, 30_000);
-          };
-        };
-        open();
-        return () => {
-          closed = true;
-          clearTimeout(retry);
-          ws?.close();
-        };
-      },
+      subscribe: (cb) =>
+        openSocket('notifications', (frame) => {
+          try {
+            cb(JSON.parse(frame));
+          } catch {
+            /* ignore malformed frames */
+          }
+        }),
     },
     interceptions: {
       listRules: (sessionId) => req(`/sessions/${sessionId}/interception-rules`),

@@ -41,6 +41,7 @@ def canonical_location(loc: str | None) -> str:
 # and is excluded from generated reports. "fixed" and "accepted_risk" remain
 # distinct from "dismissed".
 VALID_STATUSES = ("candidate", "verified", "dismissed", "inconclusive", "fixed", "accepted_risk")
+CLOSED_STATUSES = ("dismissed", "fixed", "accepted_risk")
 
 EDITABLE_FIELDS = (
     "title",
@@ -112,6 +113,11 @@ async def get(s: AsyncSession, fid: str) -> Finding | None:
 async def lock(s: AsyncSession, fid: str) -> Finding | None:
     stmt = select(Finding).where(Finding.id == fid).with_for_update().execution_options(populate_existing=True)
     return await s.scalar(stmt)
+
+
+async def lock_session(s: AsyncSession, session_id: str) -> None:
+    """Hold off other recordings of findings in this session until the transaction ends."""
+    await s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"findings:{session_id}"))))
 
 
 async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:

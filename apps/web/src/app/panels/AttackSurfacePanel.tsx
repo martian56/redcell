@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useAttackSurface } from '@/features/hooks';
+import { useUrlState } from '@/lib/urlState';
 import { filterHosts, hostSources } from '@/features/panelFilters';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { HostDetail } from './HostDetail';
 
@@ -11,14 +13,16 @@ const th =
 
 export function AttackSurfacePanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useAttackSurface(engId);
-  const [q, setQ] = useState('');
-  const [source, setSource] = useState('');
+  const query = useAttackSurface(engId);
+  const { data, isLoading } = query;
+  const [q, setQ] = useUrlState('hostQuery', { default: '', debounce: 250 });
+  const [sourceParam, setSource] = useUrlState('hostSource', { default: '', history: 'replace' });
   const [openId, setOpenId] = useState<string | null>(null);
   const returnTo = useRef<string | null>(null);
   const rows = useRef(new Map<string, HTMLTableRowElement>());
 
   const sources = useMemo(() => hostSources(data ?? []), [data]);
+  const source = sources.includes(sourceParam) ? sourceParam : '';
   const filtered = useMemo(() => filterHosts(data ?? [], source, q), [data, source, q]);
   const open = openId ? (data ?? []).find((h) => h.id === openId) ?? null : null;
 
@@ -28,6 +32,7 @@ export function AttackSurfacePanel() {
     returnTo.current = null;
   }, [open]);
 
+  if (loadFailed(query)) return <LoadError what="the hosts" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No hosts mapped yet.</Empty>;
 
@@ -50,11 +55,12 @@ export function AttackSurfacePanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
           placeholder="Filter hosts..."
           aria-label="Filter hosts"
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
         />
-        {sources.length > 1 && (
+        {(sources.length > 1 || source) && (
           <div className="w-32 flex-none">
             <Select
               value={source}

@@ -33,6 +33,7 @@ import {
   slashToken,
 } from '@/lib/slashCommands';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError } from '@/components/ui/LoadError';
 import { Markdown } from '@/components/ui/Markdown';
 import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
@@ -66,6 +67,7 @@ import type { KnowledgeUse } from '@/lib/knowledge';
 import { compactCommand, type ChatCompaction } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
+import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const MAX_FOCUS = 1000;
@@ -548,7 +550,7 @@ export function ChatPanel() {
   const liveRun = liveRunOf(runs);
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
-  const { messages, send, loaded } = useSessionChat(sessionId, chatRunId);
+  const { messages, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
   const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
   const compactionNotes = useCompactionNotes(sessionId, chatRunId);
@@ -677,6 +679,7 @@ export function ChatPanel() {
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
   }, [questionFocus, runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
 
+  const answering = useRef(new Set<string>());
   const focusedFor = useRef(0);
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
@@ -1027,6 +1030,10 @@ export function ChatPanel() {
     const draftPriority = priority;
     const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
+    if (!fromComposer) {
+      if (answering.current.has(sentFrom)) return;
+      answering.current.add(sentFrom);
+    }
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
       setText('');
@@ -1042,6 +1049,8 @@ export function ChatPanel() {
       ...(attachments ? { attachments } : {}),
       ...(priority ? { priority: true } : {}),
       ...(attached.length ? { playbooks: attached } : {}),
+    }).finally(() => {
+      if (!fromComposer) answering.current.delete(sentFrom);
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
@@ -1064,9 +1073,11 @@ export function ChatPanel() {
     setPriority(false);
   };
 
+  const lastSettingsId = [...messages].reverse().find((m) => m.card?.type === 'settings')?.id;
+  const thread = messages.filter((m) => m.card?.type !== 'settings' || m.id === lastSettingsId);
   const answeredBefore = (idx: number) => {
-    const owner = messages[idx]?.runId;
-    return messages.slice(idx + 1).some((m) => m.role === 'operator' && m.runId === owner);
+    const owner = thread[idx]?.runId;
+    return thread.slice(idx + 1).some((m) => m.role === 'operator' && m.runId === owner);
   };
   const runById = new Map((runs ?? []).map((r) => [r.id, r]));
 
@@ -1075,7 +1086,7 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
 
-  const rows = withCompactions(withKnowledge(threadRows(messages, runs), knowledgeUses), compactionNotes);
+  const rows = withCompactions(withKnowledge(threadRows(thread, runs), knowledgeUses), compactionNotes);
   const onlySelectedRun = rows.every((r) => r.kind === 'empty' && r.run.id === runId);
   const empty =
     loaded &&
@@ -1140,6 +1151,7 @@ export function ChatPanel() {
         }}
       />
       <ReadAloudBar />
+      <Reconnecting link={`chat:${chatRunId}`} />
       {otherLive ? (
         <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
@@ -1310,7 +1322,9 @@ export function ChatPanel() {
         <>
           <div ref={attachScroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-6 [scrollbar-gutter:stable_both-edges] phone-short:pb-2 phone-short:pt-3">
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-7">
-              {!loaded && messages.length === 0 ? (
+              {failed ? (
+                <LoadError what="the earlier messages" onRetry={reload} />
+              ) : !loaded && messages.length === 0 ? (
                 <div className="flex justify-center py-6" role="status" aria-label="Loading messages">
                   <Spinner />
                 </div>
@@ -1393,7 +1407,7 @@ export function ChatPanel() {
                 const isPriority = m.role === 'operator' && m.priority;
                 const isUser = m.role === 'operator';
                 const usedPlaybooks = isUser ? (m.playbooks ?? []) : [];
-                const prev = messages[i - 1];
+                const prev = thread[i - 1];
                 const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
                 const newRun = row.divider;
                 const refs = !isUser && m.attachments?.length ? referencedIds(m.text) : null;

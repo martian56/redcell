@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useUI } from '@/store/ui';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import {
   useInterceptionRules,
   useInterceptionEvents,
@@ -10,11 +11,13 @@ import {
 import { timeAgo } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import type { InterceptionAction, InterceptionEvent, InterceptionPatternType } from '@redcell/api-client';
 import { CallArguments } from './interceptionArgs';
 
-type Tab = 'pending' | 'rules' | 'history';
+const TAB_IDS = ['pending', 'rules', 'history'] as const;
+type Tab = (typeof TAB_IDS)[number];
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
@@ -97,8 +100,10 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
 }
 
 function PendingTab({ sessionId }: { sessionId: string }) {
-  const { data, isLoading } = useInterceptionEvents(sessionId, 'pending');
+  const query = useInterceptionEvents(sessionId, 'pending');
+  const { data, isLoading } = query;
 
+  if (loadFailed(query)) return <LoadError what="the pending interceptions" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
 
@@ -121,7 +126,8 @@ function PendingTab({ sessionId }: { sessionId: string }) {
 }
 
 function RulesTab({ sessionId }: { sessionId: string }) {
-  const { data, isLoading } = useInterceptionRules(sessionId);
+  const query = useInterceptionRules(sessionId);
+  const { data, isLoading } = query;
   const createRule = useCreateInterceptionRule();
   const deleteRule = useDeleteInterceptionRule();
 
@@ -212,7 +218,9 @@ function RulesTab({ sessionId }: { sessionId: string }) {
         </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-        {isLoading ? (
+        {loadFailed(query) ? (
+          <LoadError what="the rules" onRetry={query.refetch} />
+        ) : isLoading ? (
           <div className="grid h-full place-items-center"><Spinner /></div>
         ) : !data || data.length === 0 ? (
           <Empty>No interception rules configured.</Empty>
@@ -266,8 +274,10 @@ function RulesTab({ sessionId }: { sessionId: string }) {
 }
 
 function HistoryTab({ sessionId }: { sessionId: string }) {
-  const { data, isLoading } = useInterceptionEvents(sessionId);
+  const query = useInterceptionEvents(sessionId);
+  const { data, isLoading } = query;
 
+  if (loadFailed(query)) return <LoadError what="the past decisions" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
 
   const resolved = (data || []).filter((e) => e.status !== 'pending');
@@ -311,7 +321,7 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
 
 export function InterceptionPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
-  const [tab, setTab] = useState<Tab>('pending');
+  const [tab, setTab] = useUrlState<Tab>('interception', { default: 'pending', parse: oneOf(TAB_IDS), history: 'replace' });
 
   if (!sessionId) return <Empty>Select a session.</Empty>;
 

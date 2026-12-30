@@ -1,8 +1,10 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
+import { onActivate } from '@/lib/onActivate';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
 import { FindingHistory } from '@/features/FindingHistory';
@@ -12,12 +14,13 @@ import {
   findingStatusLabel,
 } from '@/features/findingStatus';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
-import { toast } from '@/components/ui/toast';
-import { errorDetail } from '@/lib/errors';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
+
+const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -83,9 +86,11 @@ function duplicateGroups(findings: Finding[]) {
 
 function FindingFilesSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
   const api = useApi();
-  const { data, isLoading } = useFindingFiles(sessionId, findingId);
+  const query = useFindingFiles(sessionId, findingId);
+  const { data, isLoading } = query;
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
 
+  if (loadFailed(query)) return <LoadError what="the files" onRetry={query.refetch} />;
   if (isLoading) return null;
   if (!data || data.length === 0) return null;
   const images = data.map(fromFile).filter(showsInline);
@@ -121,9 +126,11 @@ function FindingFilesSection({ sessionId, findingId }: { sessionId: string; find
 }
 
 function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
-  const { data, isLoading } = useEvidence(sessionId, findingId);
+  const query = useEvidence(sessionId, findingId);
+  const { data, isLoading } = query;
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  if (loadFailed(query)) return <LoadError what="the evidence" onRetry={query.refetch} />;
   if (isLoading) return <div className="py-2 text-xs text-faint">Loading evidence...</div>;
   if (!data || data.length === 0) return <div className="py-2 text-xs text-faint">No bound evidence.</div>;
 
@@ -184,7 +191,8 @@ export function FindingsPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const selection = useUI((s) => s.selection);
   const select = useUI((s) => s.select);
-  const { data, isLoading } = useFindings(engId);
+  const query = useFindings(engId);
+  const { data, isLoading } = query;
   const setStatus = useSetFindingStatus();
   const merge = useMergeFindings();
   const [confirm, confirmDialog] = useConfirm();
@@ -192,9 +200,9 @@ export function FindingsPanel() {
   const retestAll = useRetestAllFindings();
   const busy = setStatus.isPending || merge.isPending || retest.isPending || retestAll.isPending;
 
-  const [q, setQ] = useState('');
-  const [sev, setSev] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [q, setQ] = useUrlState('findingQuery', { default: '', debounce: 250 });
+  const [sev, setSev] = useUrlState('findingSeverity', { default: '', parse: oneOf(SEVERITY_FILTER), history: 'replace' });
+  const [statusFilter, setStatusFilter] = useUrlState<string>('findingStatus', { default: '', parse: oneOf(FINDING_STATUSES), history: 'replace' });
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const { dupsOf, isDup } = useMemo(() => duplicateGroups(data ?? []), [data]);
@@ -209,6 +217,7 @@ export function FindingsPanel() {
     [data, sev, statusFilter, q],
   );
 
+  if (loadFailed(query)) return <LoadError what="the findings" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   const rows = data ?? [];
 
@@ -216,14 +225,7 @@ export function FindingsPanel() {
 
   const move = (e: React.MouseEvent, id: string, status: FindingStatus) => {
     e.stopPropagation();
-    setStatus.mutate(
-      { id, status },
-      {
-        onError: (err) => {
-          toast(errorDetail(err) ?? 'Could not update the finding', 'error');
-        },
-      },
-    );
+    setStatus.mutate({ id, status });
   };
 
   const askMerge = (kept: Finding, duplicates: Finding[]) =>
@@ -253,6 +255,7 @@ export function FindingsPanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
           placeholder="Filter findings..."
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
         />
@@ -264,7 +267,7 @@ export function FindingsPanel() {
             className="!h-7 !py-0 !text-[11px]"
             options={[
               { value: '', label: 'All severities' },
-              ...['critical', 'high', 'medium', 'low', 'info'].map((s) => ({ value: s, label: s })),
+              ...SEVERITY_FILTER.map((s) => ({ value: s, label: s })),
             ]}
           />
         </div>
@@ -321,10 +324,14 @@ export function FindingsPanel() {
             const active = selection?.type === 'finding' && selection.id === f.id;
             const dupIds = dupsOf.get(f.id);
             const dismissed = f.status === 'dismissed';
+            const toggle = () => select(active ? null : { type: 'finding', id: f.id });
             return (
               <Fragment key={f.id}>
                 <tr
-                  onClick={() => select(active ? null : { type: 'finding', id: f.id })}
+                  tabIndex={0}
+                  aria-expanded={active}
+                  onClick={toggle}
+                  onKeyDown={onActivate(toggle)}
                   className={cn(
                     'cursor-pointer border-b border-border hover:bg-panel2',
                     active && 'bg-panel2',

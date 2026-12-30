@@ -3,11 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveServer, useServer, useTestServer, useUpdateServer } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
-import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
-import { errorStatus } from '@/lib/errors';
+import { changedFields } from '@/lib/changedFields';
+import { errorDetail, errorStatus } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { PageShell } from './PageShell';
 import { serverTone } from './parts';
 import type { ServerTestResult } from '@redcell/api-client';
@@ -33,50 +35,73 @@ export function ServerDetailPage() {
   const [result, setResult] = useState<ServerTestResult | null>(null);
 
   const [edit, setEdit] = useState(false);
+  const { error: saveError, setError: setSaveError, startForm, closeForm, startSubmit } = useFormError();
   const [form, setForm] = useState({ name: '', host: '', region: '', username: '', authMethod: 'key' as 'key' | 'password', password: '', privateKey: '' });
+  const [initial, setInitial] = useState(form);
 
   if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the server" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!server) return <Empty>Server not found.</Empty>;
 
   const runTest = async () => {
-    const r = await test.mutateAsync(server.id);
-    setResult(r);
-    toast(r.ok ? `Connected (${r.latencyMs ?? '?'} ms)` : `Connection failed: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    try {
+      const r = await test.mutateAsync(server.id);
+      setResult(r);
+      toast(r.ok ? `Connected (${r.latencyMs ?? '?'} ms)` : `Connection failed: ${r.error ?? 'unknown'}`, r.ok ? 'success' : 'error');
+    } catch {
+      return;
+    }
   };
 
   const startEdit = () => {
-    setForm({
+    const values = {
       name: server.name,
       host: server.host,
       region: server.region ?? '',
       username: server.username ?? 'root',
-      authMethod: 'key',
+      authMethod: 'key' as const,
       password: '',
       privateKey: '',
-    });
+    };
+    setInitial(values);
+    setForm(values);
+    startForm();
     setEdit(true);
   };
 
-  const saveEdit = async () => {
-    await update.mutateAsync({
-      id: server.id,
-      input: {
-        name: form.name.trim(),
-        host: form.host.trim(),
-        region: form.region.trim(),
-        username: form.username.trim(),
-        ...(form.authMethod === 'password' && form.password ? { authMethod: 'password', password: form.password } : {}),
-        ...(form.authMethod === 'key' && form.privateKey ? { authMethod: 'key', privateKey: form.privateKey } : {}),
-      },
-    });
+  const cancelEdit = () => {
+    closeForm();
     setEdit(false);
+  };
+
+  const saveEdit = async () => {
+    const { isLatest, isShown } = startSubmit();
+    try {
+      await update.mutateAsync({
+        id: server.id,
+        input: {
+          ...changedFields(initial, form, ['name', 'host', 'region', 'username']),
+          ...(form.authMethod === 'password' && form.password ? { authMethod: 'password', password: form.password } : {}),
+          ...(form.authMethod === 'key' && form.privateKey ? { authMethod: 'key', privateKey: form.privateKey } : {}),
+        },
+      });
+    } catch (err) {
+      const reason = errorDetail(err) ?? 'Could not save the server.';
+      if (isShown()) setSaveError(reason);
+      else toast(reason, 'error');
+      return;
+    }
     setResult(null);
     toast('Server updated', 'success');
+    if (isLatest()) setEdit(false);
   };
 
   const del = async () => {
-    await remove.mutateAsync(server.id);
+    try {
+      await remove.mutateAsync(server.id);
+    } catch {
+      return;
+    }
     toast('Server removed', 'success');
     nav('/servers');
   };
@@ -208,11 +233,12 @@ export function ServerDetailPage() {
                   />
                 </Field>
               )}
+              <FormError message={saveError} />
               <div className="flex items-center gap-2">
                 <Button variant="primary" disabled={update.isPending} onClick={() => void saveEdit()}>
                   Save
                 </Button>
-                <Button onClick={() => setEdit(false)}>Cancel</Button>
+                <Button onClick={cancelEdit}>Cancel</Button>
               </div>
             </div>
           )}
