@@ -146,6 +146,8 @@ def _parse_narrative(content: str) -> dict | None:
     else:
         return None
     data["findings"] = normalized_findings
+    for key in ("fallback", "fallback_reason", "fallback_detail"):
+        data.pop(key, None)
     recs = data.get("recommendations")
     if isinstance(recs, str):
         data["recommendations"] = [recs]

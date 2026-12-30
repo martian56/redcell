@@ -96,6 +96,12 @@ def test_a_usable_first_answer_is_not_asked_for_again(booked):
     assert "fallback" not in out
 
 
+def test_a_model_answer_cannot_mark_itself_as_standard_text(booked):
+    out = _write(_FakeLlm([json.dumps({"executive_summary": "S.", "fallback": True, "fallback_reason": "x"})]))
+    assert not {"fallback", "fallback_reason", "fallback_detail"} & out.keys()
+    assert generate.report_ready_body("R", out) == "R is ready to download."
+
+
 def test_bad_output_is_retried_only_once_and_both_calls_are_booked(booked):
     llm = _FakeLlm(["not json", "still not json", "never asked for"])
     out = _write(llm)
