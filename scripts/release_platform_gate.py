@@ -1,15 +1,15 @@
-"""Gate release image builds on whether all required platforms exist in GHCR."""
+"""Gate release image builds on whether the platforms given as arguments (default: all) exist in GHCR."""
 
 from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Sequence
+
+RELEASE_PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
-def has_required_platforms(
-    inspect_json: str,
-    required: tuple[tuple[str, str], ...] = (("linux", "amd64"), ("linux", "arm64")),
-) -> bool:
+def has_required_platforms(inspect_json: str, required: Sequence[str] = RELEASE_PLATFORMS) -> bool:
     if not inspect_json:
         return False
     try:
@@ -22,7 +22,7 @@ def has_required_platforms(
     if not isinstance(manifests, list):
         return False
 
-    found: set[tuple[str, str]] = set()
+    found: set[str] = set()
     for entry in manifests:
         if not isinstance(entry, dict):
             continue
@@ -38,14 +38,15 @@ def has_required_platforms(
             continue
         if os_name == "unknown" or arch == "unknown":
             continue
-        found.add((os_name, arch))
+        found.add(f"{os_name}/{arch}")
 
-    return all(pair in found for pair in required)
+    return all(platform in found for platform in required)
 
 
 def main() -> int:
     raw = sys.stdin.read()
-    print("publish=false" if has_required_platforms(raw) else "publish=true")
+    required = sys.argv[1:] or RELEASE_PLATFORMS
+    print("publish=false" if has_required_platforms(raw, required) else "publish=true")
     return 0
 
 

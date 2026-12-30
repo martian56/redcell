@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -151,3 +153,57 @@ def test_release_workflow_uses_gate_script_and_retains_digests():
 
     assert set(gate_jobs) == {"images", "merge-images", "mobile", "merge-mobile"}
     assert set(upload_jobs) == {"images", "mobile"}
+
+
+@pytest.mark.parametrize(("platform", "expected"), [("linux/amd64", "publish=false\n"), ("linux/arm64", "publish=true\n")])
+def test_cli_checks_only_the_platform_it_is_given(platform: str, expected: str):
+    proc = subprocess.run(
+        [sys.executable, str(_SCRIPT), platform],
+        input=_index(_entry("linux", "amd64")),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert proc.stdout == expected
+
+
+def test_only_arm64_builds_may_fail_without_stopping_the_release():
+    jobs = yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    for name in ("images", "mobile"):
+        assert jobs[name]["continue-on-error"] == "${{ matrix.arch == 'arm64' }}"
+        gate_step = next(step for step in jobs[name]["steps"] if step.get("id") == "gate")
+        assert "release_platform_gate.py ${{ matrix.platform }}" in gate_step["run"]
+
+
+@pytest.mark.skipif(os.name == "nt" or not shutil.which("bash"), reason="needs a POSIX bash")
+@pytest.mark.parametrize(
+    ("digests", "sources"),
+    [
+        ({"amd64": "sha256:a", "arm64": "sha256:b"}, ["img@sha256:a", "img@sha256:b"]),
+        ({"amd64": "sha256:a"}, ["img@sha256:a"]),
+        ({"arm64": "sha256:b"}, ["img:1.0.0", "img@sha256:b"]),
+        ({}, None),
+    ],
+)
+def test_manifest_keeps_amd64_when_arm64_is_missing(tmp_path: Path, digests: dict, sources: list[str] | None):
+    jobs = yaml.safe_load(_WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    step = next(s for s in jobs["merge-images"]["steps"] if s.get("name") == "Create multi-arch manifest")
+    folder = tmp_path / "digests"
+    folder.mkdir()
+    for arch, digest in digests.items():
+        (folder / f"{arch}.digest").write_text(f"{digest}\n", encoding="utf-8")
+    script = (
+        step["run"]
+        .replace("${{ steps.v.outputs.image }}", "img")
+        .replace("${{ steps.v.outputs.version }}", "1.0.0")
+        .replace("/tmp/digests", folder.as_posix())
+    )
+    calls = tmp_path / "calls"
+    stub = f'docker() {{ printf "%s\\n" "$@" > "{calls.as_posix()}"; }}\n'
+    subprocess.run(["bash", "-e", "-c", stub + script], check=True, capture_output=True)
+
+    if sources is None:
+        assert not calls.exists()
+    else:
+        expected = ["buildx", "imagetools", "create", "-t", "img:1.0.0", "-t", "img:latest", *sources]
+        assert calls.read_text(encoding="utf-8").splitlines() == expected

@@ -11,6 +11,7 @@ permissions:
 jobs:
   images:
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
     permissions:
       contents: read
       packages: write
@@ -101,21 +102,22 @@ jobs:
             echo "image=ghcr.io/$owner/redcell-${{ matrix.app }}"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Skip if this version is already on GHCR for both platforms
+      - name: Skip what is already on GHCR
         id: gate
         run: &check-gate |
           inspect_json=$(docker buildx imagetools inspect --raw "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" 2>/dev/null || true)
-          result=$(printf '%s' "$inspect_json" | python3 scripts/release_platform_gate.py)
+          result=$(printf '%s' "$inspect_json" | python3 scripts/release_platform_gate.py ${{ matrix.platform }})
           echo "$result" >> "$GITHUB_OUTPUT"
           if [ "$result" = "publish=false" ]; then
-            echo "::notice::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} already published for linux/amd64 and linux/arm64, skipping"
+            echo "::notice::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} already published for ${{ matrix.platform || 'linux/amd64 and linux/arm64' }}, skipping"
           fi
 
       - name: Check the published image records its version
         if: steps.gate.outputs.publish == 'false' && (matrix.app == 'kali' || matrix.app == 'mobile')
         run: |
           label=$(docker buildx imagetools inspect "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" \
-            --format '{{ with (index .Image "${{ matrix.platform }}") }}{{ index .Config.Labels "io.redcell.${{ matrix.app }}.version" }}{{ end }}')
+            --format '{{ json .Image }}' \
+            | jq -r '(.["${{ matrix.platform }}"] // .).config.Labels["io.redcell.${{ matrix.app }}.version"] // ""')
           if [ "$label" != "${{ steps.v.outputs.version }}" ]; then
             echo "::error::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} (${{ matrix.platform }}) is on GHCR without its version label (found '$label'). Raise ${{ matrix.version_file }} so the image is published again."
             exit 1
@@ -196,7 +198,7 @@ jobs:
         id: v
         run: *resolve-version
 
-      - name: Skip if this version is already on GHCR for both platforms
+      - name: Skip what is already on GHCR
         id: gate
         run: *check-gate
 
@@ -215,17 +217,25 @@ jobs:
       - name: Create multi-arch manifest
         if: steps.gate.outputs.publish == 'true'
         run: |
-          amd64=$(tr -d '[:space:]' < /tmp/digests/amd64.digest)
-          arm64=$(tr -d '[:space:]' < /tmp/digests/arm64.digest)
-          if [ -z "$amd64" ] || [ -z "$arm64" ]; then
-            echo "::error::Missing platform digest for ${{ matrix.app }} (amd64='$amd64', arm64='$arm64')"
-            exit 1
+          image="${{ steps.v.outputs.image }}"
+          version="${{ steps.v.outputs.version }}"
+          amd64=$(cat /tmp/digests/amd64.digest 2>/dev/null || true)
+          arm64=$(cat /tmp/digests/arm64.digest 2>/dev/null || true)
+          if [ -z "$arm64" ]; then
+            echo "::warning::No linux/arm64 build of $image:$version in this run, so it stays amd64 only. The next release run tries arm64 again."
+            if [ -z "$amd64" ]; then
+              exit 0
+            fi
           fi
-          docker buildx imagetools create \
-            -t "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" \
-            -t "${{ steps.v.outputs.image }}:latest" \
-            "${{ steps.v.outputs.image }}@${amd64}" \
-            "${{ steps.v.outputs.image }}@${arm64}"
+          if [ -n "$amd64" ]; then
+            sources=("$image@$amd64")
+          else
+            sources=("$image:$version")
+          fi
+          if [ -n "$arm64" ]; then
+            sources+=("$image@$arm64")
+          fi
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" "${sources[@]}"
 
       - name: Inspect manifest
         if: steps.gate.outputs.publish == 'true'
@@ -234,6 +244,7 @@ jobs:
   mobile:
     needs: merge-images
     runs-on: ${{ matrix.runner }}
+    continue-on-error: ${{ matrix.arch == 'arm64' }}
     permissions:
       contents: read
       packages: write
