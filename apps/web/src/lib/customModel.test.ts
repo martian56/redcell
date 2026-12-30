@@ -34,6 +34,9 @@ describe('readyProviders', () => {
   it('keeps providers with a key, without need of one, or with an address, the default first', () => {
     expect(ids([])).toEqual(['ollama']);
     expect(ids([{ providerId: 'openrouter', hasKey: true }, { providerId: 'openai', hasKey: false }])).toEqual(['ollama', 'openrouter']);
+    expect(ids([{ providerId: 'openai', hasKey: false, unreadable: true }])).toEqual(['ollama']);
+    expect(ids([{ providerId: 'custom', hasKey: false, unreadable: true, apiBase: 'http://localhost:9000' }])).toEqual(['ollama']);
+    expect(ids([{ providerId: 'moonshot', hasKey: false, unreadable: true }], llm({ apiKey: 'k' }))).toEqual(['ollama']);
     expect(ids([{ providerId: 'custom', hasKey: false, apiBase: 'http://localhost:9000' }])).toEqual(['custom', 'ollama']);
     expect(ids([], llm({ apiKey: 'k' }))).toEqual(['moonshot', 'ollama']);
   });

@@ -5,10 +5,12 @@ validate straight from SQLAlchemy ORM rows."""
 from __future__ import annotations
 
 import re
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.alias_generators import to_camel
+
+from . import cvss as cvss_utils
 
 
 class Camel(BaseModel):
@@ -85,6 +87,7 @@ class Session(Camel):
     source: str | None = None
     scope: list[str] = []
     targets: list[str] = []
+    exclusions: list[str] = []
     status: str = "active"
     roe: str | None = None
     brief: str | None = None
@@ -112,6 +115,7 @@ class UpdateSessionInput(Camel):
     source: str | None = None
     scope: list[str] | None = None
     targets: list[str] | None = None
+    exclusions: list[str] | None = None
     roe: str | None = None
     brief: str | None = None
     status: str | None = None
@@ -132,6 +136,7 @@ class CreateSessionInput(Camel):
     source: str | None = None
     scope: list[str] = []
     targets: list[str] = []
+    exclusions: list[str] = []
     roe: str | None = None
     brief: str | None = None
     server_id: str | None = None
@@ -152,9 +157,13 @@ class PlanTask(Camel):
 
 
 class OperatorWait(Camel):
+    kind: Literal["question", "approval"] = "question"
     message_id: str | None = None
     asked_at: str | None = None
     question: str = ""
+    event_id: str | None = None
+    tool_name: str | None = None
+    pending_count: int = 0
 
 
 class Run(Camel):
@@ -286,6 +295,10 @@ class CompactOutput(Camel):
 
 
 # ---- findings ----
+FindingSeverity = Literal["critical", "high", "medium", "low", "info"]
+FindingStatus = Literal["candidate", "verified", "dismissed", "inconclusive", "fixed", "accepted_risk"]
+
+
 class Finding(Camel):
     id: str
     session_id: str
@@ -298,6 +311,7 @@ class Finding(Camel):
     references: list[str] = []
     location: str = ""
     status: str = "candidate"
+    description: str | None = None
     evidence_request: str | None = None
     evidence_response: str | None = None
     remediation: str | None = None
@@ -306,6 +320,99 @@ class Finding(Camel):
     retest_at: str | None = None
     retest_evidence: str | None = None
     decision_id: str | None = None
+    created_by: str | None = None
+    updated_at: str | None = None
+    created_at: str
+
+
+class CreateFindingInput(Camel):
+    title: str
+    severity: FindingSeverity
+    cvss: float | None = None
+    cvss_vector: str | None = None
+    cwe: str | None = None
+    references: list[str] = []
+    location: str = ""
+    description: str | None = None
+    remediation: str | None = None
+    status: FindingStatus = "candidate"
+
+    @field_validator("title")
+    @classmethod
+    def _validate_title(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("title must not be empty")
+        return stripped
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _validate_severity(cls, v: Any) -> str:
+        return cvss_utils.validate_severity(v)
+
+    @field_validator("cvss", mode="before")
+    @classmethod
+    def _validate_cvss(cls, v: Any) -> float | None:
+        if v is None:
+            return None
+        return cvss_utils.validate_cvss(v)
+
+    @field_validator("cvss_vector", mode="before")
+    @classmethod
+    def _validate_vector(cls, v: Any) -> str | None:
+        return cvss_utils.normalize_vector(v)
+
+
+class UpdateFindingInput(Camel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = None
+    severity: FindingSeverity | None = None
+    cvss: float | None = None
+    cvss_vector: str | None = None
+    cwe: str | None = None
+    references: list[str] | None = None
+    location: str | None = None
+    description: str | None = None
+    remediation: str | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _validate_title(cls, v: Any) -> str:
+        if not isinstance(v, str) or not v.strip():
+            raise ValueError("title must not be empty")
+        return v.strip()
+
+    @field_validator("severity", mode="before")
+    @classmethod
+    def _validate_severity(cls, v: Any) -> str:
+        return cvss_utils.validate_severity(v)
+
+    @field_validator("cvss", mode="before")
+    @classmethod
+    def _validate_cvss(cls, v: Any) -> float:
+        return cvss_utils.validate_cvss(v)
+
+    @field_validator("cvss_vector", mode="before")
+    @classmethod
+    def _validate_vector(cls, v: Any) -> str | None:
+        return cvss_utils.normalize_vector(v)
+
+    @field_validator("location", mode="before")
+    @classmethod
+    def _validate_location(cls, v: Any) -> str:
+        if not isinstance(v, str):
+            raise ValueError("location must be a string")
+        return v.strip()
+
+
+class FindingHistoryEntry(Camel):
+    id: str
+    finding_id: str
+    session_id: str
+    action: str
+    actor: str
+    changes: dict[str, dict[str, Any]] = {}
     created_at: str
 
 
@@ -498,6 +605,8 @@ class CreateDraftSessionInput(Camel):
 
 class BrowserControlInput(Camel):
     owner: Literal["operator", "agent"]  # "operator" to take control, "agent" to release
+    claim: str | None = Field(default=None, min_length=1, max_length=64)
+    if_held: bool = False
 
 
 # ---- settings / providers ----
@@ -866,6 +975,7 @@ class CreateReportInput(Camel):
 class ProviderKeyStatus(Camel):
     provider_id: str
     has_key: bool = False
+    unreadable: bool = False
     api_base: str | None = None
 
 
@@ -975,6 +1085,7 @@ class CreateInterceptionRuleInput(Camel):
 class DecideInterceptionEventInput(Camel):
     status: str
     decided_by: str = "human"
+    approve_tool_for_run: bool = False
 
 
 # ---- engagement memory / knowledge ----
@@ -986,6 +1097,11 @@ class EngagementMemory(Camel):
     category: str = "general"
     tags: list[str] = []
     created_at: str
+
+    @field_validator("tags")
+    @classmethod
+    def _each_tag_once(cls, tags: list[str]) -> list[str]:
+        return list(dict.fromkeys(tags))
 
 
 class KnowledgeEntry(Camel):

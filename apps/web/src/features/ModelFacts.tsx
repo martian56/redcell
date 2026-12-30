@@ -11,6 +11,6 @@ export function ModelFactsLine({
   className?: string;
 }) {
   const facts = useModelFacts(provider, model);
-  if (!model) return null;
+  if (!model || facts === undefined) return null;
   return <ModelMeta facts={facts} className={className} />;
 }

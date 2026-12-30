@@ -1,6 +1,10 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+
+const mobileCss = readFileSync(path.resolve(import.meta.dirname, '../../styles/mobile.css'), 'utf8');
 
 const h = vi.hoisted(() => {
   const settings = {
@@ -18,7 +22,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('@/features/hooks', () => ({
   useSettings: () => ({ data: h.settings }),
-  useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'] }] }),
+  useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'], needsKey: true }] }),
   useProviderKeys: () => ({ data: h.keys }),
   useCapabilities: () => ({ data: undefined }),
   useNgrokStatus: () => ({ data: { configured: h.ngrok } }),
@@ -156,5 +160,38 @@ describe('removing saved credentials', () => {
     });
     expect(call.mock.calls).toEqual([args]);
     expect(other).not.toHaveBeenCalled();
+  });
+
+  it('shows an unreadable provider key as unreadable instead of saved', () => {
+    h.keys = [{ providerId: 'openai', hasKey: false, unreadable: true }];
+    renderPage('/settings');
+    expect(screen.getByText('Key unreadable')).toBeInTheDocument();
+    expect(screen.queryByText('Key set')).not.toBeInTheDocument();
+    expect(screen.queryByText('No key')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Replace' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove' })).toBeInTheDocument();
+  });
+});
+
+describe('SettingsPage phone layout', () => {
+  it('wraps the subnav, shrinks grid columns to fit, and wraps form rows on a phone', () => {
+    const style = document.createElement('style');
+    style.textContent = mobileCss;
+    document.head.appendChild(style);
+    document.documentElement.classList.add('rc-phone');
+    try {
+      const { container } = renderPage('/settings?tab=execution');
+      const settings = container.querySelector('.settings') as HTMLElement;
+      const subnav = container.querySelector('.subnav') as HTMLElement;
+      const contentCol = settings.children[1] as HTMLElement;
+      const formrow = container.querySelector('.formrow') as HTMLElement;
+      expect(getComputedStyle(settings).gridTemplateColumns).toBe('1fr');
+      expect(getComputedStyle(contentCol).minWidth).toBe('0px');
+      expect(getComputedStyle(subnav).flexWrap).toBe('wrap');
+      expect(getComputedStyle(formrow).flexWrap).toBe('wrap');
+    } finally {
+      document.documentElement.classList.remove('rc-phone');
+      style.remove();
+    }
   });
 });

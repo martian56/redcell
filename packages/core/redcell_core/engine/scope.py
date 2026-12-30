@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import shlex
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -283,6 +284,83 @@ def hosts_in_command(command: str) -> list[str]:
     return out
 
 
+_MAPPED_FIRST = ipaddress.IPv6Address("::ffff:0.0.0.0")
+_MAPPED_LAST = ipaddress.IPv6Address("::ffff:255.255.255.255")
+
+
+def _canonical_ip(ip: Any) -> Any:
+    if ip is None:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped if mapped is not None else ip
+
+
+def _loose_ip(host: str) -> Any:
+    ip = _as_ip(host)
+    if ip is not None:
+        return _canonical_ip(ip)
+    parts = host.split(".")
+    if not 2 <= len(parts) <= 4 or not all(re.fullmatch(r"0x[0-9a-f]+|\d+", p, re.I) for p in parts):
+        return None
+    try:
+        numbers = [int(p, 16 if p[:2].lower() == "0x" else 8 if len(p) > 1 and p[0] == "0" else 10) for p in parts]
+    except ValueError:
+        return None
+    *leading, last = numbers
+    if any(n > 255 for n in leading) or last >= 1 << (8 * (4 - len(leading))):
+        return None
+    value = last
+    for index, number in enumerate(leading):
+        value |= number << (8 * (3 - index))
+    return ipaddress.IPv4Address(value)
+
+
+def _canonical_ranges(span: _Range) -> tuple[_Range, ...]:
+    if span.first.version == 4:
+        return (span,)
+    if span.first >= _MAPPED_FIRST and span.last <= _MAPPED_LAST:
+        return (_Range(span.first.ipv4_mapped, span.last.ipv4_mapped),)
+    if span.first <= _MAPPED_LAST and _MAPPED_FIRST <= span.last:
+        lo = max(span.first, _MAPPED_FIRST)
+        hi = min(span.last, _MAPPED_LAST)
+        return (span, _Range(lo.ipv4_mapped, hi.ipv4_mapped))
+    return (span,)
+
+
+def _interval_intersects_octets(first: Any, last: Any, octets: tuple[frozenset[int], ...]) -> bool:
+    lo, hi = first.packed, last.packed
+
+    def exists(idx: int, tight_lo: bool, tight_hi: bool) -> bool:
+        if idx == 4 or (not tight_lo and not tight_hi):
+            return True
+        low = lo[idx] if tight_lo else 0
+        high = hi[idx] if tight_hi else 255
+        if low > high:
+            return False
+        allowed = octets[idx]
+        if any(low < b < high for b in allowed):
+            return True
+        if low in allowed and exists(idx + 1, tight_lo, tight_hi and low == high):
+            return True
+        if high != low and high in allowed and exists(idx + 1, False, tight_hi):
+            return True
+        return False
+
+    return exists(0, True, True)
+
+
+def _ranges_intersect(a: _Range, b: _Range) -> bool:
+    if a.first.version != b.first.version:
+        return False
+    if a.octets is not None and b.octets is not None:
+        return all(bool(x & y) for x, y in zip(a.octets, b.octets, strict=True))
+    if a.octets is not None:
+        return _interval_intersects_octets(b.first, b.last, a.octets)
+    if b.octets is not None:
+        return _interval_intersects_octets(a.first, a.last, b.octets)
+    return a.first <= b.last and b.first <= a.last
+
+
 def _range_within(span: _Range, entry: str) -> bool:
     allowed = _entry_range(entry)
     if allowed is None:
@@ -293,9 +371,162 @@ def _range_within(span: _Range, entry: str) -> bool:
     return span.first.version == allowed.first.version and allowed.first <= span.first and span.last <= allowed.last
 
 
-def in_scope(target: str, scope: list[str] | None) -> bool:
-    """True if target falls within scope. An empty scope is unrestricted by design
-    (the UI documents this); a non-empty scope is enforced."""
+def _range_overlaps(span: _Range, entry: str) -> bool:
+    span_parts = _canonical_ranges(span)
+    blocked = _entry_range(entry)
+    if blocked is not None:
+        blocked_parts = _canonical_ranges(blocked)
+        return any(_ranges_intersect(a, b) for a in span_parts for b in blocked_parts)
+    eh = target_host(entry)
+    eip = _loose_ip(eh) if eh else None
+    if eip is None:
+        return False
+    point = _Range(eip, eip)
+    return any(_ranges_intersect(a, point) for a in span_parts)
+
+
+_LOCAL_READERS = frozenset(
+    "cat head tail ls stat file wc grep egrep fgrep zgrep zcat cut diff cmp strings od hexdump "
+    "md5sum sha1sum sha256sum test [ cd pwd mkdir rmdir rm touch chmod true false".split())
+_DEV_SOCKET_HOST_RE = re.compile(r"/dev/(?:tcp|udp)/([^/\s\"'`]+)", re.I)
+
+
+def _only_reads_local_files(command: str) -> bool:
+    try:
+        cmds, subs = shell_commands(command or "")
+    except ValueError:
+        return False
+    if subs or not cmds:
+        return False
+    for words, redirs, _lead in cmds:
+        if any(target != "/dev/null" and not (op.endswith(">&") and target in _STD_FDS) for op, target in redirs):
+            return False
+        if not words or words[0] not in _LOCAL_READERS:
+            return False
+    return True
+
+
+def _command_token_candidates(command: str) -> list[str]:
+    try:
+        tokens = shlex.split(command or "", posix=True)
+    except ValueError:
+        tokens = (command or "").split()
+    out: list[str] = _DEV_SOCKET_HOST_RE.findall(command or "")
+    for tok in tokens:
+        pieces = tok.split() if any(c.isspace() for c in tok) else [tok]
+        for raw in pieces:
+            for seg in re.split(r"[;|&()]+|,(?=[A-Za-z][A-Za-z0-9+.-]*://)", raw):
+                cand = seg.strip(" \"'`<>{}")
+                if not cand:
+                    continue
+                eq = cand.find("=")
+                scheme = cand.find("://")
+                if eq != -1 and (scheme == -1 or eq < scheme):
+                    cand = cand[eq + 1:].strip(" \"'`<>{}")
+                if cand.startswith(("//", "\\\\")):
+                    cand = re.split(r"[/\\]", cand.lstrip("/\\"), maxsplit=1)[0]
+                elif re.match(r"-[A-Za-z][^-]", cand):
+                    cand = cand[2:]
+                if not cand or cand.startswith(("-", "/", "./", "../", "~/")):
+                    continue
+                cand = cand.rstrip(",;").rstrip("\"'`")
+                if cand.endswith(":") and cand.count(":") == 1:
+                    cand = cand[:-1]
+                if not cand:
+                    continue
+                out.append(cand)
+                if "://" not in cand:
+                    if "@" in cand:
+                        after_at = cand.rsplit("@", 1)[1]
+                        if after_at:
+                            out.append(after_at)
+                    elif "," in cand and _entry_range(cand) is None:
+                        for item in cand.split(","):
+                            item = item.strip(" \"'`")
+                            if item:
+                                out.append(item)
+                    elif cand.count(":") >= 2 and _as_ip(cand) is None and not cand.startswith("["):
+                        out.extend(piece for piece in cand.split(":") if piece)
+    return out
+
+
+def excluded_in_command(command: str, exclusions: list[str] | None) -> list[str]:
+    """Excluded hosts or ranges referenced anywhere in a shell command, including bare
+    single-label hostnames and archive-like TLDs that hosts_in_command filters out. A line that
+    only reads local files names no host to contact, so it is left alone."""
+    entries = [s.strip() for s in (exclusions or []) if s and s.strip()]
+    if not entries or _only_reads_local_files(command):
+        return []
+    seen: set[str] = set()
+    found: list[str] = []
+    for host in hosts_in_command(command):
+        if is_excluded(host, entries) and host not in seen:
+            seen.add(host)
+            found.append(host)
+    for cand in _command_token_candidates(command):
+        if not is_excluded(cand, entries):
+            continue
+        label = cand if _entry_range(cand) is not None else (target_host(cand) or cand)
+        if label not in seen:
+            seen.add(label)
+            found.append(label)
+    return found
+
+
+def is_excluded(target: str, exclusions: list[str] | None) -> bool:
+    """True if target matches any exclusion entry by host, wildcard or overlapping address range."""
+    entries = [s.strip() for s in (exclusions or []) if s and s.strip()]
+    if not entries:
+        return False
+    try:
+        span = _address_range(target)
+    except ValueError:
+        span = None
+    if span is not None:
+        return any(_range_overlaps(span, entry) for entry in entries)
+    host = target_host(target)
+    if not host:
+        return False
+    ip = _loose_ip(host)
+    for entry in entries:
+        if _entry_range(entry) is not None:
+            if ip is not None and _range_overlaps(_Range(ip, ip), entry):
+                return True
+            continue
+        eh = target_host(entry)
+        if not eh:
+            continue
+        eip = _loose_ip(eh)
+        if ip is not None and eip is not None and ip == eip:
+            return True
+        if eh.startswith("*."):
+            base = eh[2:]
+            if host == base or host.endswith("." + base):
+                return True
+        elif host == eh or host.endswith("." + eh):
+            return True
+    return False
+
+
+_EXCLUDABLE_RE = re.compile(r"(?:\*\.)?[a-z0-9_-]+(?:\.[a-z0-9_-]+)*")
+
+
+def can_exclude(entry: str) -> bool:
+    """True when an exclusion entry names a host, wildcard, address or range that is_excluded can match."""
+    try:
+        if _address_range(entry) is not None:
+            return True
+    except ValueError:
+        return False
+    host = target_host(entry)
+    return _as_ip(host) is not None or _EXCLUDABLE_RE.fullmatch(host) is not None
+
+
+def in_scope(target: str, scope: list[str] | None, exclusions: list[str] | None = None) -> bool:
+    """True if target falls within scope and is not excluded. An empty scope is unrestricted by
+    design (the UI documents this); exclusions are always enforced when present."""
+    if is_excluded(target, exclusions):
+        return False
     entries = [s.strip() for s in (scope or []) if s and s.strip()]
     if not entries:
         return True

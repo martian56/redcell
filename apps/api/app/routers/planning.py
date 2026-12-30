@@ -65,7 +65,7 @@ async def create_draft(body: CreateDraftSessionInput, s: AsyncSession = Depends(
     provider, model = await _default_model(s)
     row = await sessions_repo.create(s, {
         "name": provisional_name(text) if text else "New session", "client": "", "kind": "general",
-        "scope": [], "targets": [], "status": PLANNING, "noise_profile": "balanced",
+        "scope": [], "targets": [], "exclusions": [], "status": PLANNING, "noise_profile": "balanced",
         "interception_mode": "autonomous",
     })
     run = await runs_repo.create(s, {

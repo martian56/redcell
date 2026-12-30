@@ -12,7 +12,7 @@ from typing import Any, TypedDict
 from cryptography.fernet import InvalidToken
 from sqlalchemy.exc import SQLAlchemyError
 
-from .. import steer
+from .. import liveness, steer
 from ..bus import Bus, shell_channel
 from ..capabilities import host_capabilities
 from ..db import session_scope
@@ -31,9 +31,10 @@ from ..repositories import sessions as sessions_repo
 from ..repositories import settings as settings_repo
 from ..repositories import skills as skills_repo
 from ..repositories import vpn_profiles as vpn_repo
+from ..repositories.provider_credentials import UnreadableCredentialError
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
-from . import context_window, media, pivot
+from . import checkpoint, context_window, media, pivot
 from .browser import BrowserManager
 from .engagement import FULL, clear_run_mode, detect_engagement_mode
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
@@ -63,7 +64,7 @@ from .run.decisions import _decision_outcome as _decision_outcome
 from .run.decisions import _decision_summary as _decision_summary
 from .run.decisions import _decision_text as _decision_text
 from .run.decisions import _is_block_text as _is_block_text
-from .run.engagement import EngagementMixin
+from .run.engagement import ENGAGEMENT_KEY, EngagementMixin
 from .run.executor import _DEDUPE_MIN_LEN as _DEDUPE_MIN_LEN
 from .run.executor import MAX_CONCURRENT_EXECUTORS as MAX_CONCURRENT_EXECUTORS
 from .run.executor import MAX_EXEC_STEPS as MAX_EXEC_STEPS
@@ -164,15 +165,17 @@ class LiveRunner(
     FactsMixin,
     CompactionMixin,
 ):
-    def __init__(self, bus: Bus, run_id: str) -> None:
+    def __init__(self, bus: Bus, run_id: str, *, lease: liveness.RunLease | None = None) -> None:
         self.bus = bus
         self.run_id = run_id
+        self._lease = lease
         self.llm: LlmClient | None = None
         self.backend = None
         self.orch_id = ""
         self.session_id = ""
         self.scope: list[str] = []
         self.targets: list[str] = []
+        self.exclusions: list[str] = []
         self.roe: str | None = None
         self.run_name = ""
         self.kind = DEFAULT_KIND
@@ -214,6 +217,7 @@ class LiveRunner(
         self._hinted_panels: set[str] = set()
         self._engagement_mode = FULL
         self._engagement_reason = ""
+        self._detected_engagement_mode: str | None = None
         self._blocked_actions = 0
         self._last_chat_text: str | None = None
         self._reported_caught_shells: set[str] = set()
@@ -248,17 +252,31 @@ class LiveRunner(
     def _over_budget(self, total_tokens: int) -> bool:
         return runs_repo.over_budget(total_tokens, self.budget_tokens)
 
+    def _lost_ownership(self) -> bool:
+        return self._lease is not None and self._lease.lost
+
     async def run(self) -> None:
         outcome: str | None = "failed"
         try:
             outcome = await self._run()
         except asyncio.CancelledError:
-            outcome = await self._cancelled_agent_status()
+            outcome = None if self._lost_ownership() else await self._cancelled_agent_status()
             raise
         finally:
-            await self._close_agents(outcome)
+            if not self._lost_ownership():
+                await self._close_agents(outcome)
+                await self._forget_if_deleted()
         if self._learn_due:
             await self._learn_from_run()
+
+    async def _forget_if_deleted(self) -> None:
+        try:
+            async with session_scope() as s:
+                run = await runs_repo.get(s, self.run_id)
+                if run is None or await sessions_repo.get(s, run.session_id, for_update=True) is None:
+                    await checkpoint.forget(s, [self.run_id])
+        except Exception:
+            get_logger("engine.runner").exception("could not delete the checkpoints of run %s", self.run_id)
 
     async def _cancelled_agent_status(self) -> str | None:
         try:
@@ -304,6 +322,7 @@ class LiveRunner(
                                   "for a dry run.")
                 raise RuntimeError(f"execution backend unavailable: {exc}") from exc
             self._listener_tasks.append(asyncio.create_task(self._watch_control()))
+            self._listener_tasks.append(asyncio.create_task(self._watch_status()))
             if not adopted:
                 await self._connect_vpn()
             if self._assessment_meta:
@@ -371,29 +390,37 @@ class LiveRunner(
                 t.cancel()
             for t in list(self._executor_tasks):
                 t.cancel()
-            handed_over = False
+            for t in list(self._cmd_tasks):
+                t.cancel()
             try:
-                handed_over = await self._hand_over_vpn()
-            except Exception:
-                get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
-            if not handed_over:
-                try:
-                    await self._disconnect_vpn()
-                except Exception:
-                    pass
-            if self._pivot is not None:
-                try:
-                    await self._pivot.close()
-                except Exception:
-                    pass
-            if self._browser is not None:
-                try:
-                    await self._browser.stop()
-                except Exception:
-                    pass
-            kept = self.session_id in get_vpn_keeper().kept_session_ids()
-            if self.backend is not None and not handed_over and not kept:
-                await self.backend.close()
+                handed_over = False
+                if not self._lost_ownership():
+                    try:
+                        handed_over = await self._hand_over_vpn()
+                    except Exception:
+                        get_logger("engine.runner").exception("could not keep the VPN for run %s", self.run_id)
+                if not self._lost_ownership() and not handed_over:
+                    try:
+                        await self._disconnect_vpn()
+                    except Exception:
+                        pass
+                if not self._lost_ownership() and self._pivot is not None:
+                    try:
+                        await self._pivot.close()
+                    except Exception:
+                        pass
+                if not self._lost_ownership() and self._browser is not None:
+                    try:
+                        await self._browser.stop()
+                    except Exception:
+                        pass
+                if not self._lost_ownership():
+                    kept = self.session_id in get_vpn_keeper().kept_session_ids()
+                    if self.backend is not None and not handed_over and not kept:
+                        await self.backend.close()
+            finally:
+                if self._lost_ownership():
+                    await self._drop_own_bridges()
         return outcome
 
     def _llm_secrets(self) -> list[str]:
@@ -437,7 +464,12 @@ class LiveRunner(
         return info.summary()
 
     async def _report_setup_failure(self, exc: Exception) -> str:
-        if isinstance(exc, InvalidToken):
+        if isinstance(exc, UnreadableCredentialError):
+            reason = (
+                f"the saved key for {exc.provider_id} could not be decrypted. "
+                "Check that REDCELL_SECRET_KEY has not changed, or enter the key again in Settings"
+            )
+        elif isinstance(exc, InvalidToken):
             reason = ("a stored key or password could not be decrypted. Check that REDCELL_SECRET_KEY has not "
                       "changed, or save the provider key, server and VPN credentials again")
         elif isinstance(exc, SQLAlchemyError):
@@ -490,6 +522,7 @@ class LiveRunner(
                 _clear_caught(self.session_id)
             self.scope = session.scope or []
             self.targets = session.targets or []
+            self.exclusions = list(getattr(session, "exclusions", None) or [])
             self.roe = session.roe
             self.run_name = run.name
             self.budget_tokens = int(getattr(run, "budget_tokens", 0) or 0)
@@ -501,7 +534,11 @@ class LiveRunner(
             self.instruction = run.instruction
             planner = getattr(run, "planner", None)
             self._objective_stored = planner.get("objective") if isinstance(planner, dict) else None
-            self._apply_engagement(detect_engagement_mode(self.instruction, self.roe, self.brief))
+            detected = detect_engagement_mode(self.instruction, self.roe, self.brief)
+            has_engagement = isinstance(planner, dict) and ENGAGEMENT_KEY in planner
+            stored_engagement = planner.get(ENGAGEMENT_KEY) if has_engagement else None
+            if not self._restore_engagement(detected, stored_engagement) and has_engagement:
+                await runs_repo.drop_planner_key(s, self.run_id, ENGAGEMENT_KEY)
             self._plan_tasks = list(getattr(run, "plan", None) or [])
             self._playbooks = await skills_repo.effective(s)
             self._interception_mode = getattr(session, "interception_mode", "autonomous") or "autonomous"
@@ -531,7 +568,14 @@ class LiveRunner(
             for fb in base.fallbacks:
                 if (fb.provider, fb.model) == (provider, model):
                     continue
-                fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                try:
+                    fb_key, fb_base = await creds_repo.get_secret(s, fb.provider)
+                except InvalidToken:
+                    get_logger("engine.runner").warning(
+                        "skipping fallback %s/%s for run %s: stored key could not be decrypted",
+                        fb.provider, fb.model, self.run_id,
+                    )
+                    continue
                 if not has_usable_credentials(fb.provider, fb_key, fb_base):
                     continue
                 fallback_cfgs.append(LlmSettings(
@@ -590,7 +634,7 @@ class LiveRunner(
                 self.backend = build_backend(exec_cfg, server=server, server_secret=server_secret,
                                              proxy_url=proxy_url, name=exec_name, mounts=mounts, vpn=vpn_kind)
         if self._browser is None and self._kindspec.uses_browser:
-            self._browser = BrowserManager(self.backend, self.session_id, self.bus)
+            self._browser = BrowserManager(self.backend, self.session_id, self.bus, exclusions=self.exclusions)
 
     async def _load_vpn(self, s, session, proxy_url: str | None) -> None:
         vid = getattr(session, "vpn_profile_id", None)
@@ -751,8 +795,8 @@ class LiveRunner(
 
     def _orchestrator_preamble(self) -> list[dict[str, Any]]:
         system = self._kindspec.orchestrator_system(OrchestratorContext(
-            goal=self._run_goal(), scope=self.scope, targets=self.targets, roe=self.roe,
-            brief=self.brief, instruction=self.instruction, files=self.assessment_files,
+            goal=self._run_goal(), scope=self.scope, targets=self.targets, exclusions=self.exclusions,
+            roe=self.roe, brief=self.brief, instruction=self.instruction, files=self.assessment_files,
             source=self.source, mode=self._engagement_mode))
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system},
@@ -775,6 +819,7 @@ class LiveRunner(
         lines = [
             f"Scope: {', '.join(self.scope) or 'unspecified'}",
             f"Targets: {', '.join(self.targets) or 'unspecified'}",
+            f"Exclusions: {', '.join(self.exclusions) or 'none'}",
             f"Rules of engagement: {self.roe or 'none written, so the defaults for this type of session apply'}",
             f"Engagement brief: {self.brief or 'none'}",
             f"Engagement mode: {self._engagement_mode}",
@@ -788,6 +833,7 @@ class LiveRunner(
         return "\n".join(lines)
 
     async def _plan(self, state: _State) -> _State:
+        await checkpoint.prune(self.run_id)
         state = await self._settle(state)
         await self._gate()
         if await self._stopped():
@@ -878,6 +924,7 @@ class LiveRunner(
             return {**state, "messages": state["messages"] + [nudge]}
         messages = state["messages"]
         done = False
+        mode_raised = False
         thought = str(msg.get("content") or "").strip()
         attached = list(state.get("operator_playbooks") or [])
         carried: set[str] = set()
@@ -915,14 +962,19 @@ class LiveRunner(
                 content = self._wrap_untrusted(content)
             messages = messages + [{"role": "tool", "tool_call_id": call["id"], "name": name,
                                     "content": content}]
+            if name == "request_mode_change" and result.get("approved"):
+                mode_raised = True
             if name == "finish" and not result.get("finish_deferred") and not result.get("error"):
                 done = True
                 self._end_reason = None
             if name == "objective_met" and result.get("ok"):
                 done = True
         remaining = [n for n in attached if n.lower() not in carried]
-        return {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
-                "used_reports": [*state["used_reports"], *self._take_used_reports()]}
+        out: _State = {**state, "messages": messages, "done": done, "operator_playbooks": remaining,
+                       "used_reports": [*state["used_reports"], *self._take_used_reports()]}
+        if mode_raised and not self._settings_changed:
+            out["settings"] = self._settings_text()
+        return out
 
     async def _dispatch(self, name: str, args: dict[str, Any],
                         operator_playbooks: list[str] | None = None) -> dict[str, Any]:
@@ -950,7 +1002,7 @@ class LiveRunner(
         if name == "list_skills":
             return self._list_skills()
         if name == "set_phase":
-            return {"phase": await self._advance_phase(str(args.get("phase", "")))}
+            return {"phase": await self._set_phase(str(args.get("phase", "")))}
         if name == "await_executors":
             out = await self._await_executors()
             reminder = self._access_reminder(json.dumps(out.get("executor_reports") or [], default=str))
@@ -1011,19 +1063,26 @@ class LiveRunner(
 
     _INTERRUPT_MARK = "[interrupted by operator]"
 
-    async def _exec(self, command: str, on_output=None) -> ExecResult:
+    async def _exec(self, command: str, on_output=None, guard=None) -> ExecResult:
         held = await self._vpn_gate(command)
         if held is not None:
             if on_output:
                 await on_output(held.output + "\r\n")
             return held
+        refused = await guard() if guard is not None else None
+        if refused:
+            return ExecResult(exit_code=1, output=f"[REDCELL] {refused}")
+        if self._lost_ownership():
+            raise asyncio.CancelledError
         task = asyncio.create_task(self.backend.run(command, on_output=on_output))
         self._cmd_tasks.add(task)
         try:
             return await task
         except asyncio.CancelledError:
-            if task.cancelled():
+            if task.cancelled() and not self._lost_ownership():
                 return ExecResult(exit_code=130, output=self._INTERRUPT_MARK)
+            if not task.done():
+                task.cancel()
             raise
         finally:
             self._cmd_tasks.discard(task)
@@ -1070,6 +1129,10 @@ class LiveRunner(
         await self._book_usage(out, source)
         return out
 
+    async def _set_phase(self, name: str) -> str | None:
+        effective = await self._advance_phase(self._kindspec.stored_phase(name))
+        return self._kindspec.shown_phase(effective) if effective else effective
+
     async def _advance_phase(self, phase: str) -> str | None:
         """Move the operator-visible engagement phase forward and log the transition."""
         async with session_scope() as s:
@@ -1077,7 +1140,7 @@ class LiveRunner(
             before = run.phase if run else None
             effective = await runs_repo.set_phase(s, self.run_id, phase)
         if effective and effective != before:
-            await self._event("orchestrator", "steer", f"phase: {effective}")
+            await self._event("orchestrator", "steer", f"phase: {self._kindspec.shown_phase(effective)}")
         return effective
 
     async def _status(self, text: str) -> None:

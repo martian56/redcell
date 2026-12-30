@@ -99,7 +99,7 @@ describe('a panel whose data did not load', () => {
     const retry = await screen.findByRole('button', { name: 'Try again' });
     h.working.findings = { list: async () => [] };
     fireEvent.click(retry);
-    expect(await screen.findByText('No findings yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No findings yet. Create a finding to get started.')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
@@ -112,7 +112,7 @@ describe('a panel whose data did not load', () => {
     await waitFor(() => expect(retry).toBeDisabled());
     expect(screen.getByRole('alert')).toBeInTheDocument();
     await act(async () => answer([]));
-    expect(await screen.findByText('No findings yet.')).toBeInTheDocument();
+    expect(await screen.findByText('No findings yet. Create a finding to get started.')).toBeInTheDocument();
   });
 
   it.each<[string, ComponentType, string, string]>([

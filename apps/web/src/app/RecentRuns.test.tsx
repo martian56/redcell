@@ -114,6 +114,29 @@ describe('RecentRuns', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a?run=run-live&ask=msg-q');
   });
 
+  it('marks a run waiting for approval and links to the approval', async () => {
+    h.state.runs = [
+      {
+        ...run('run-live', 'Full web assessment', 'ses-a', 'Acme external', 'running'),
+        waitingForOperator: {
+          kind: 'approval',
+          messageId: null,
+          askedAt: '2026-12-01T10:00:00Z',
+          question: '',
+          eventId: 'ie-9',
+          toolName: 'shell_exec',
+          pendingCount: 1,
+        },
+      },
+    ];
+    renderRuns();
+    const row = await screen.findByRole('button', { name: 'Acme external, Full web assessment, Waiting for approval' });
+    expect(row).toHaveClass('run', 'live', 'waiting');
+    expect(row).toHaveAttribute('data-tip', 'Full web assessment is waiting for approval');
+    fireEvent.click(row);
+    expect(screen.getByTestId('where')).toHaveTextContent('/sessions/ses-a?run=run-live&approve=ie-9');
+  });
+
   it('asks the server for the sidebar limit and never shows more', async () => {
     h.state.runs = Array.from({ length: 12 }, (_, i) => run(`run-${i}`, `Run ${i}`, 'ses-a', 'Acme external', 'completed'));
     h.recent.mockImplementation(async () => h.state.runs);
