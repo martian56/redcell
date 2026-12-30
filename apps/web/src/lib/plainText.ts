@@ -1,8 +1,8 @@
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/;
 const TABLE_RULE = /^[\s|:-]+$/;
-const CODE_SPAN = /`[^`]+`/g;
+const CODE_SPAN = /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)/g;
 const CODE_OR_LINK =
-  /`[^`]+`|!?\[((?:[^[\]`]|`[^`]+`)*)\]\((?:https?:|mailto:|attachment:|\/|#)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"]*")?\)/g;
+  /(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)|!?\[((?:[^[\]`]|`+[^`]+`+(?!`))*)\]\((?:https?:|mailto:|attachment:|\/|#)[^()\s]*(?:\([^()\s]*\)[^()\s]*)*(?:\s+"[^"]*")?\)/g;
 const BOLD = /(?<![\w/])\*\*([^\s*][^*]*)\*\*(?![\w/])/g;
 const STAR = /(?<![\w/*])\*([^\s*.](?:[^*]*[^\s*])?)\*(?![\w/*])/g;
 const UNDERSCORE = /(?<![\w/])_([^\s_](?:[^_]*[^\s_])?)_(?![\w/])/g;
@@ -11,10 +11,11 @@ const HELD = /\uE000(\d+)\uE000/g;
 
 function plainInline(text: string): string {
   const code: string[] = [];
-  const hold = (span: string) => `\uE000${code.push(span.slice(1, -1)) - 1}\uE000`;
+  const hold = (_span: string, _ticks: string, inner: string) => `\uE000${code.push(inner) - 1}\uE000`;
   return text
-    .replace(CODE_OR_LINK, (whole: string, label?: string) =>
-      label === undefined ? hold(whole) : label.replace(CODE_SPAN, hold),
+    .replaceAll('\uE000', '')
+    .replace(CODE_OR_LINK, (whole: string, ticks: string, inner: string, label?: string) =>
+      label === undefined ? hold(whole, ticks, inner) : label.replace(CODE_SPAN, hold),
     )
     .replace(BOLD, '$1')
     .replace(STAR, '$1')

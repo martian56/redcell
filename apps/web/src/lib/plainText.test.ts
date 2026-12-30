@@ -40,6 +40,14 @@ describe('plainText', () => {
     expect(plainText(markdown)).toBe(text);
   });
 
+  it('keeps code written between two backticks', () => {
+    expect(plainText('Use ``a ` **b** ` c``.')).toBe('Use a ` **b** ` c.');
+  });
+
+  it('does not mix up code with private use characters in the text', () => {
+    expect(plainText('Literal \uE0000\uE000 then `id`.')).toBe('Literal 0 then id.');
+  });
+
   it('drops emphasis and strikethrough marks', () => {
     expect(plainText('_Important_ and *emphasis* and ~~old~~')).toBe('Important and emphasis and old');
   });
@@ -62,6 +70,7 @@ describe('plainText', () => {
     plainText('*a '.repeat(20_000));
     plainText('_a '.repeat(20_000));
     plainText('[`a'.repeat(20_000));
+    plainText('[' + '`a``b'.repeat(20_000));
     plainText('-'.repeat(20_000) + 'x');
     plainText('[a](/' + '('.repeat(20_000));
     expect(performance.now() - started).toBeLessThan(1000);
