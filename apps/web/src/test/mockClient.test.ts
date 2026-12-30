@@ -77,6 +77,25 @@ describe('sessions', () => {
     expect(cleared.exclusions).toEqual([]);
     expect((await client.sessions.get(created.id)).exclusions).toEqual([]);
   });
+
+  it('refuses to delete a session with a running run and deletes it once stopped', async () => {
+    const created = await client.sessions.create({
+      name: 'Live session',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+    });
+    const run = await client.runs.create(created.id, { name: 'r', model: 'kimi-k3' });
+    await expect(client.sessions.remove(created.id)).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    expect((await client.sessions.get(created.id)).id).toBe(created.id);
+
+    await client.runs.stop(run.id);
+    await client.sessions.remove(created.id);
+    await expect(client.sessions.get(created.id)).rejects.toThrow();
+  });
 });
 
 describe('notifications', () => {

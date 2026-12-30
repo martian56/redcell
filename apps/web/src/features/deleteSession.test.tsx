@@ -11,9 +11,10 @@ vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
 vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 
 import { useDeleteSession } from './hooks';
+import { mutationCache } from '@/lib/query';
 
 async function deleteSession(id: string) {
-  const qc = new QueryClient();
+  const qc = new QueryClient({ mutationCache });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
