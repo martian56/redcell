@@ -142,6 +142,21 @@ describe('openPanelWindow', () => {
     useUI.setState({ questionFocus: null });
   });
 
+  it('hands the approval and its run to a popped out Chat window', () => {
+    vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    const w = fakeWindow('/sessions/ses-1/panel/chat');
+    vi.spyOn(window, 'open').mockReturnValue(w);
+    const showRun = vi.fn();
+    const chat = startPanelAnnouncer(SID, 'chat', deps, showRun);
+    useUI.setState({ approvalFocus: null });
+    openPanelWindow(SID, 'chat', 'run-1', deps, null, 'ie-1');
+    openPanelWindow(SID, 'chat', 'run-2', deps, null, 'ie-2');
+    expect(showRun.mock.calls).toEqual([['run-1'], ['run-2']]);
+    expect(useUI.getState().approvalFocus).toMatchObject({ eventId: 'ie-2' });
+    chat.stop();
+    useUI.setState({ approvalFocus: null });
+  });
+
   it('opens a new Chat window at the asked question', () => {
     const w = fakeWindow();
     vi.spyOn(window, 'open').mockReturnValue(w);

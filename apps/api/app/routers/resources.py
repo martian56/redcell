@@ -14,6 +14,7 @@ from redcell_core.bus import (
     bus,
     chat_channel,
     control_channel,
+    interception_channel,
     shell_channel,
     shell_input_channel,
     vpn_control_channel,
@@ -21,6 +22,7 @@ from redcell_core.bus import (
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
+from redcell_core.engine.browser import exclusion_error
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.source_folder import source_problem
@@ -37,6 +39,7 @@ from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
+from redcell_core.repositories import interceptions as interceptions_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
@@ -110,6 +113,28 @@ router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 _WAITING_STATUSES = frozenset({"running", "paused", "queued"})
 
 
+async def _operator_waits(s: AsyncSession, run_ids: list[str]) -> dict[str, OperatorWait]:
+    if not run_ids:
+        return {}
+    questions = await steer.awaiting_many(run_ids)
+    approvals = await interceptions_repo.pending_by_runs(s, run_ids)
+    out: dict[str, OperatorWait] = {}
+    for rid in run_ids:
+        if rid in questions:
+            approval = approvals.get(rid)
+            out[rid] = OperatorWait(**questions[rid], pending_count=approval[1] if approval else 0)
+        elif rid in approvals:
+            ev, count = approvals[rid]
+            out[rid] = OperatorWait(
+                kind="approval",
+                asked_at=ev.created_at,
+                event_id=ev.id,
+                tool_name=ev.tool_name,
+                pending_count=count,
+            )
+    return out
+
+
 async def _session_schema(s: AsyncSession, row) -> Session:
     sch = Session.model_validate(row)
     sch.findings_count = await sessions_repo.findings_count(s, row.id)
@@ -117,11 +142,11 @@ async def _session_schema(s: AsyncSession, row) -> Session:
     attached = await session_servers_repo.list_for_session(s, row.id)
     sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
     live = [r.id for r in await runs_repo.live_for_session(s, row.id) if r.status in _WAITING_STATUSES]
-    waits = await steer.awaiting_many(live)
+    waits = await _operator_waits(s, live)
     waiting = row.active_run_id if row.active_run_id in waits else next(iter(waits), None)
     if waiting is not None:
         sch.waiting_run_id = waiting
-        sch.waiting_for_operator = OperatorWait(**waits[waiting])
+        sch.waiting_for_operator = waits[waiting]
     return sch
 
 
@@ -148,14 +173,13 @@ async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
     ids = [r.id for r in rows]
     finding_counts = await findings_repo.counts_by_run(s, ids)
     message_counts = await chat_repo.counts_by_run(s, ids)
-    waits = await steer.awaiting_many([r.id for r in rows if r.status in _WAITING_STATUSES])
+    waits = await _operator_waits(s, [r.id for r in rows if r.status in _WAITING_STATUSES])
     out = []
     for r in rows:
         sch = Run.model_validate(r)
         sch.finding_count = finding_counts.get(r.id, 0)
         sch.message_count = message_counts.get(r.id, 0)
-        wait = waits.get(r.id)
-        sch.waiting_for_operator = OperatorWait(**wait) if wait else None
+        sch.waiting_for_operator = waits.get(r.id)
         out.append(sch)
     return out
 
@@ -218,6 +242,7 @@ _KEEP_ON_NULL = frozenset({
 async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     current = await _get_session(s, sid)
     current_vpn = current.vpn_profile_id
+    current_exclusions = list(current.exclusions or [])
     sent = body.model_fields_set
     values = body.model_dump()
     changes = {k: values[k] for k in draft.FIELDS
@@ -243,6 +268,9 @@ async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = D
         await _release_kept_vpn(sid, "the session was archived")
     elif row.vpn_profile_id != current_vpn:
         await _release_kept_vpn(sid, "the session's VPN changed")
+    next_exclusions = list(row.exclusions or [])
+    if next_exclusions != current_exclusions:
+        await _notify_browser_exclusions(sid, next_exclusions)
     return await _session_schema(s, row)
 
 
@@ -265,6 +293,13 @@ async def reconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 async def _release_kept_vpn(sid: str, reason: str) -> None:
     try:
         await bus.publish_json(vpn_control_channel(), {"sessionId": sid, "action": "disconnect", "reason": reason})
+    except Exception:
+        pass
+
+
+async def _notify_browser_exclusions(sid: str, exclusions: list[str]) -> None:
+    try:
+        await bus.publish_json(browser_channel(sid), {"exclusions": exclusions})
     except Exception:
         pass
 
@@ -495,9 +530,14 @@ async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
     await _change_run_status(s, run, "stopped", runs_repo.LIVE_STATUSES,
                              "Only a queued, running or paused run can be stopped.")
+    cancelled = await interceptions_repo.decide_pending_for_run(s, rid, "denied", "system")
     schema = Run.model_validate(run)
     await s.commit()
     await steer.set_awaiting(rid, False)
+    await steer.clear_approved_tools(rid)
+    for ev in cancelled:
+        channel = interception_channel(ev.id)
+        await bus.publish_json(channel, signed(channel, {"status": "denied"}))
     await liveness.clear_restart(rid)
     await bus.publish_json(control_channel(rid), {"action": "stop"})
     return schema
@@ -513,19 +553,16 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     return {**started, "owner": await steer.get_browser_owner(sid)}
 
 
-async def _start_browser(session: SessionRow) -> dict[str, object]:
-    if session.server_id:
-        return {"ok": False, "detail": "live browser view is local-only for now"}
-    container = f"redcell-exec-{session.id[:12]}"
+async def _docker_exec(container: str, *args: str, timeout: float = 30) -> tuple[bool, str]:
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "exec", container, "rc-browserd", "start",
+            "docker", "exec", container, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
     except Exception as exc:
-        return {"ok": False, "detail": str(exc)[:200]}
+        return False, str(exc)[:200]
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except TimeoutError:
         # wait_for cancels communicate() but leaves docker exec running; kill and reap it.
         try:
@@ -533,14 +570,40 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
         except Exception:
             pass
         await proc.wait()
-        return {"ok": False, "detail": "browser start timed out"}
+        return False, "browser start timed out"
     except Exception as exc:
-        return {"ok": False, "detail": str(exc)[:200]}
+        return False, str(exc)[:200]
     ok = proc.returncode == 0
-    detail = out.decode(errors="replace")[-200:] if out else ""
-    if not ok and "No such container" in detail:
-        detail = "no running container for this session; start a run first"
-    return {"ok": ok, "detail": detail}
+    raw = out.decode(errors="replace") if out else ""
+    if not ok and "No such container" in raw:
+        return False, "no running container for this session; start a run first"
+    return ok, raw
+
+
+def _last_json_object(text: str) -> dict[str, object]:
+    for line in reversed([ln for ln in text.splitlines() if ln.strip()]):
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return {}
+
+
+async def _start_browser(session: SessionRow) -> dict[str, object]:
+    if session.server_id:
+        return {"ok": False, "detail": "live browser view is local-only for now"}
+    container = f"redcell-exec-{session.id[:12]}"
+    exclusions = [str(e).strip() for e in (session.exclusions or []) if str(e).strip()]
+    ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
+    parsed = _last_json_object(raw) if ok else {}
+    if exclusions and not ok:
+        return {"ok": False, "detail": raw[-200:]}
+    if exclusions and not parsed.get("ok"):
+        return {"ok": False, "detail": exclusion_error(parsed.get("error") or raw[-200:])[:200]}
+    ok, raw = await _docker_exec(container, "rc-browserd", "start")
+    return {"ok": ok, "detail": raw[-200:]}
 
 
 @router.post("/sessions/{sid}/browser/control")

@@ -26,6 +26,7 @@ export type NotificationKind =
   | 'report_failed'
   | 'infra'
   | 'operator_question'
+  | 'operator_approval'
   | 'update_available';
 
 export interface Notification {
@@ -156,10 +157,16 @@ export interface Run {
   waitingForOperator?: OperatorWait | null;
 }
 
+export type OperatorWaitKind = 'question' | 'approval';
+
 export interface OperatorWait {
+  kind?: OperatorWaitKind;
   messageId: ID | null;
   askedAt: ISODate | null;
   question: string;
+  eventId?: ID | null;
+  toolName?: string | null;
+  pendingCount?: number;
 }
 
 export interface RecentRun extends Run {
@@ -379,6 +386,7 @@ export interface CreateInterceptionRuleInput {
 export interface DecideInterceptionEventInput {
   status: 'approved' | 'denied';
   decidedBy?: InterceptionDecider;
+  approveToolForRun?: boolean;
 }
 
 export type EventType = 'tool' | 'finding' | 'net' | 'steer' | 'error' | 'thought' | 'plan' | 'panel_hint' | 'knowledge' | 'compaction';

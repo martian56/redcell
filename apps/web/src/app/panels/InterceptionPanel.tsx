@@ -12,6 +12,7 @@ import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import type { InterceptionAction, InterceptionEvent, InterceptionPatternType } from '@redcell/api-client';
+import { CallArguments } from './interceptionArgs';
 
 type Tab = 'pending' | 'rules' | 'history';
 
@@ -31,51 +32,36 @@ const ACTION_TONE: Record<string, string> = {
   deny: 'var(--color-crit)',
 };
 
-function argumentText(value: unknown): string {
-  if (typeof value !== 'string') return JSON.stringify(value, null, 2);
-  if (value.trim() === '' || value.startsWith('"')) return `"${value}"`;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    const isPlainText = typeof parsed === 'object' && parsed !== null && JSON.stringify(parsed, null, 2) !== value;
-    return isPlainText ? value : `"${value}"`;
-  } catch {
-    return value;
-  }
-}
-
-function CallArguments({ args }: { args: Record<string, unknown> }) {
-  const entries = Object.entries(args);
-  if (entries.length === 0) return <span className="text-faint">none</span>;
-  return (
-    <dl className="flex flex-col gap-1.5">
-      {entries.map(([name, value]) => (
-        <div key={name}>
-          <dt className="text-[10px] text-faint">{name}</dt>
-          <dd className="whitespace-pre-wrap text-text [overflow-wrap:anywhere]">
-            {argumentText(value)}
-          </dd>
-        </div>
-      ))}
-    </dl>
-  );
+function FieldName({ children }: { children: string }) {
+  return <span className="sr-only phone:hidden">{children}: </span>;
 }
 
 function PendingRow({ sessionId, event }: { sessionId: string; event: InterceptionEvent }) {
   const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
-  const send = (status: 'approved' | 'denied') => decide.mutate({ status, decidedBy: 'human' });
+  const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
+    decide.mutate(
+      approveToolForRun
+        ? { status, decidedBy: 'human', approveToolForRun: true }
+        : { status, decidedBy: 'human' },
+    );
 
   return (
     <tr className="border-b border-border align-top hover:bg-panel2">
-      <td className="px-3 py-2 font-mono text-text" data-label="Tool">{event.toolName}</td>
-      <td className="min-w-[200px] px-3 py-2 font-mono text-[11px] panel-card-stack panel-card-val" data-label="Arguments">
+      <td className="px-3 py-2 font-mono text-text" data-label="Tool"><FieldName>Tool</FieldName>{event.toolName}</td>
+      <td className="min-w-0 px-3 py-2 font-mono text-[11px] panel-card-stack panel-card-val" data-label="Arguments">
+        <FieldName>Arguments</FieldName>
         <CallArguments args={event.arguments} />
       </td>
       <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Rule">
+        <FieldName>Rule</FieldName>
         {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
       </td>
-      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(event.createdAt)}</td>
+      <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
+        <FieldName>When</FieldName>
+        {timeAgo(event.createdAt)}
+      </td>
       <td className="px-3 py-2 panel-card-actions">
-        <span className="flex items-center gap-1.5">
+        <span className="flex flex-wrap items-center gap-1.5">
           <Button
             variant="primary"
             className="h-6 px-2 text-[10px]"
@@ -84,6 +70,16 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
             onClick={() => send('approved')}
           >
             Approve
+          </Button>
+          <Button
+            variant="default"
+            className="h-6 px-2 text-[10px]"
+            disabled={isDeciding}
+            aria-busy={isDeciding}
+            data-tip={`Auto-approve ${event.toolName} calls for the rest of this run`}
+            onClick={() => send('approved', true)}
+          >
+            Approve all of this kind for this run
           </Button>
           <Button
             variant="danger"
@@ -107,7 +103,7 @@ function PendingTab({ sessionId }: { sessionId: string }) {
   if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
 
   return (
-    <table className="w-full border-collapse text-xs tbl-cards panel-cards">
+    <table className="w-full border-collapse text-xs tbl-cards panel-cards interception-pending-cards">
       <thead>
         <tr>
           <th className={th}>Tool</th>
