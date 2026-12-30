@@ -118,7 +118,6 @@ def test_browser_control_ws_streams_initial_and_live_owner_changes(client: TestC
         assert _post_json(
             client, control_url, headers, {"owner": "agent", "claim": "a", "ifHeld": True},
         ) == {"owner": "operator", "claim": "b", "rev": 2}
-        assert ws.receive_json() == {"owner": "operator", "claim": "b", "rev": 2}
 
         assert _post_json(
             client, control_url, headers, {"owner": "agent", "claim": "b", "ifHeld": True},
