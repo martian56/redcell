@@ -213,7 +213,7 @@ async def for_message(s, session_id: str, items: list[dict] | None) -> list[dict
     return out
 
 
-_SECOND_LEVEL = frozenset({"co", "com", "org", "net", "ac", "gov", "edu"})
+SECOND_LEVEL = frozenset({"co", "com", "org", "net", "ac", "gov", "edu"})
 
 
 def _origin(url: str) -> tuple[str, str, int | None] | None:
@@ -237,7 +237,7 @@ def _site(scheme: str, host: str) -> tuple[str, str]:
     except ValueError:
         pass
     labels = host.split(".")
-    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVEL else 2
+    keep = 3 if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL else 2
     return scheme, ".".join(labels[-keep:])
 
 

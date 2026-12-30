@@ -350,6 +350,10 @@ def test_bad_uploads_and_sources(client, github):
     ("acme/lab", ("acme", "lab", None)),
     (" acme/lab@v1.2 ", ("acme", "lab", "v1.2")),
     ("https://github.com/acme/lab", ("acme", "lab", None)),
+    ("https://www.github.com/acme/lab", ("acme", "lab", None)),
+    ("github.com/acme/lab", ("acme", "lab", None)),
+    ("www.github.com/acme/lab", ("acme", "lab", None)),
+    ("github.com/acme/lab/tree/v1", ("acme", "lab", "v1")),
     ("https://github.com/acme/lab.git", ("acme", "lab", None)),
     ("https://github.com/acme/lab/tree/feature/x/", ("acme", "lab", "feature/x")),
 ])
@@ -360,7 +364,7 @@ def test_parse_source(text, expected):
 
 @pytest.mark.parametrize("text", [
     "", "acme", "acme/..", "acme/lab/extra", "acme/lab@../../x", "acme/lab@-x", "acme/lab@a b", "acme/lab@",
-    "http://github.com/acme/lab", "https://github.com.evil.test/acme/lab", "https://evil.test/acme/lab",
+    "http://github.com/acme/lab", "http://www.github.com/acme/lab", "https://github.com.evil.test/acme/lab", "https://evil.test/acme/lab",
     "https://github.com@evil.test/acme/lab", "https://github.com/acme/lab?x=1", "acme/lab\n@x", "acme/lab@x#y",
     "https://github.com/acme/lab/tree/a//b", "acme/.git",
 ])
