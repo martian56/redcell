@@ -81,6 +81,25 @@ describe('sessions', () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
 
+  it('refuses to delete a session while a run is in progress', async () => {
+    const session = await client.sessions.create({ name: 'busy', client: 'Acme', scope: ['*.acme.test'], targets: ['https://acme.test'] });
+    const run = await client.runs.create(session.id, { name: 'r', model: 'kimi-k3' });
+    expect(run.status).toBe('running');
+    await expect(client.sessions.remove(session.id)).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    await expect(client.sessions.get(session.id)).resolves.toMatchObject({ id: session.id });
+  });
+
+  it('deletes a session once its run is stopped', async () => {
+    const session = await client.sessions.create({ name: 'done', client: 'Acme', scope: ['*.acme.test'], targets: ['https://acme.test'] });
+    const run = await client.runs.create(session.id, { name: 'r', model: 'kimi-k3' });
+    await client.runs.stop(run.id);
+    await client.sessions.remove(session.id);
+    await expect(client.sessions.get(session.id)).rejects.toThrow();
+  });
+
   it('takes the run status from the highest id when runs start together', async () => {
     const finished = await client.runs.get('run-initech-1');
     const clock = vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(finished.startedAt);
