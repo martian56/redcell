@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, render, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import type { Run } from '@redcell/api-client';
+import type { EventMsg, Run } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const base = { sessionId: 'ses-1', elapsedSec: 0, tokens: 0, costUsd: 0, model: 'm', phase: 'Recon' };
@@ -13,14 +13,21 @@ const h = vi.hoisted(() => {
   const chat = vi.fn((_runId: string, _fn: unknown) => () => undefined);
   const events = vi.fn((_runId: string, _fn: unknown) => () => undefined);
   const notifications = vi.fn((_fn: unknown) => () => undefined);
+  const intelGet = vi.fn(async (_id: string) => ({ entities: [], relations: [] }));
+  const filesList = vi.fn(async (_id: string) => []);
   return {
+    intelGet,
+    filesList,
     runs,
     chat,
+    events,
     notifications,
     api: {
       chat: { subscribe: chat },
       events: { subscribe: events },
       notifications: { subscribe: notifications },
+      intel: { get: intelGet },
+      files: { list: filesList },
       runs: { list: vi.fn(async () => runs), get: vi.fn(async (id: string) => runs.find((r) => r.id === id)) },
     },
   };
@@ -33,6 +40,7 @@ vi.mock('@/components/ui/toast', () => ({ notifyToast: vi.fn() }));
 import type { Notification } from '@redcell/api-client';
 import { browserNotify } from '@/lib/notify';
 import { notifyToast } from '@/components/ui/toast';
+import { useIntel, useFiles } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { LiveNotifier } from './LiveNotifier';
 
@@ -167,5 +175,65 @@ describe('LiveNotifier', () => {
   it('stays silent when the operator stops the run', async () => {
     await stopWith(null);
     expect(browserNotify).not.toHaveBeenCalled();
+  });
+
+  function Panels() {
+    useIntel('ses-1');
+    useFiles('ses-1');
+    return null;
+  }
+
+  async function openPanels() {
+    h.events.mockClear();
+    h.intelGet.mockClear();
+    h.filesList.mockClear();
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter>
+          <LiveNotifier />
+          <Panels />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(h.events).toHaveBeenCalledWith('run-2', expect.any(Function)));
+    await waitFor(() => expect(h.intelGet).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(h.filesList).toHaveBeenCalledTimes(1));
+    return h.events.mock.calls.at(-1)![1] as (e: EventMsg) => void;
+  }
+
+  const event = (text: string, type: EventMsg['type'] = 'net'): EventMsg => ({
+    id: `ev-${text}`,
+    ts: '2026-12-02T10:05:00Z',
+    runId: 'run-2',
+    source: 'orchestrator',
+    type,
+    text,
+  });
+
+  it('reads the intel again when the run records an entity', async () => {
+    const push = await openPanels();
+    act(() => push(event('intel: domain acme.test')));
+    await waitFor(() => expect(h.intelGet).toHaveBeenCalledTimes(2));
+    expect(h.filesList).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the files again when the run saves a file', async () => {
+    const push = await openPanels();
+    act(() => push(event('saved file dump.sql (2048 bytes)')));
+    await waitFor(() => expect(h.filesList).toHaveBeenCalledTimes(2));
+    expect(h.intelGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not read either again for other events', async () => {
+    const push = await openPanels();
+    act(() => {
+      push(event('host: 10.0.0.5'));
+      push(event('loot: credential admin'));
+      push(event('intel: not a net event', 'thought'));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(h.intelGet).toHaveBeenCalledTimes(1);
+    expect(h.filesList).toHaveBeenCalledTimes(1);
   });
 });
