@@ -319,6 +319,18 @@ def test_shared_rule_takes_the_highest_cvss():
     assert run["tool"]["driver"]["rules"][0]["properties"]["security-severity"] == "9.1"
 
 
+@pytest.mark.parametrize("severities, level", [
+    (["info", "critical"], "error"),
+    (["critical", "info"], "error"),
+    (["low", "medium"], "warning"),
+    (["medium", "low"], "warning"),
+])
+def test_shared_rule_takes_the_highest_level(severities, level):
+    run = _run([_finding(id=str(i), severity=severity, cvss=0.0) for i, severity in enumerate(severities)])
+    rules = run["tool"]["driver"]["rules"]
+    assert [rule["defaultConfiguration"]["level"] for rule in rules] == [level]
+
+
 # ---- JSON export ----
 
 def _export(findings, kind="code"):
