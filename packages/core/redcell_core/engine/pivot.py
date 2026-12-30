@@ -120,7 +120,7 @@ def server_command(ctrl_port: int) -> str:
 def http_serve_command(http_port: int) -> str:
     """Container-side: serve the staged chisel binary so the foothold can pull it
     over the same network it used to dial back."""
-    return (f"pkill -f '^python3 -m http.server {http_port}' 2>/dev/null; "
+    return (f"pkill -f '^python3 -m http.server {http_port}( |$)' 2>/dev/null; "
             f"cd {_PIVOT_DIR} && nohup python3 -m http.server {http_port} "
             f">/tmp/rc-chisel-http.log 2>&1 & echo started")
 
@@ -165,8 +165,9 @@ def foothold_teardown_command() -> str:
     return f"pkill -f '^{re.escape(_REMOTE_CHISEL)} client' 2>/dev/null; rm -f {_REMOTE_CHISEL}; echo done"
 
 
-def container_teardown_command() -> str:
-    return "pkill -f '^chisel server' 2>/dev/null; pkill -f '^python3 -m http.server' 2>/dev/null; true"
+def container_teardown_command(ctrl_port: int, http_port: int) -> str:
+    return (f"pkill -f '^chisel server -p {ctrl_port} --reverse$' 2>/dev/null; "
+            f"pkill -f '^python3 -m http.server {http_port}$' 2>/dev/null; true")
 
 
 # ---- pivot manager -------------------------------------------------------------
@@ -235,7 +236,7 @@ class PivotManager:
         except Exception:
             pass
         try:
-            await self.backend.run(container_teardown_command())
+            await self.backend.run(container_teardown_command(self.ctrl_port, self.http_port))
         except Exception:
             pass
         env = getattr(self.backend, "proxy_env", None)

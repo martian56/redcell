@@ -202,7 +202,7 @@ async def test_pivot_open_fails_when_foothold_cannot_fetch_chisel():
     assert res["ok"] is False
     assert not pm.active
     assert backend.proxy_env == {}  # never touched on failure
-    assert pivot.container_teardown_command() in backend.commands
+    assert pivot.container_teardown_command(8000, 8001) in backend.commands
 
 
 @pytest.mark.asyncio
@@ -221,7 +221,7 @@ async def test_pivot_open_cleans_up_when_socks_proxy_never_comes_up():
     assert res["ok"] is False
     assert not pm.active
     assert backend.proxy_env == {}
-    assert pivot.container_teardown_command() in backend.commands
+    assert pivot.container_teardown_command(8000, 8001) in backend.commands
     assert any(pivot.foothold_teardown_command() in data for ch, data in bus.published if ch == shell_input_channel("sh-1"))
 
 
@@ -240,7 +240,26 @@ async def test_pivot_open_cleans_up_when_setup_raises():
     with pytest.raises(RuntimeError, match="boom"):
         await pm.open("sh-1")
     assert not pm.active
-    assert pivot.container_teardown_command() in backend.commands
+    assert pivot.container_teardown_command(8000, 8001) in backend.commands
+
+
+@pytest.mark.asyncio
+async def test_failed_pivot_leaves_other_servers_in_the_container_running():
+    backend = FakeBackend()
+    pm = pivot.PivotManager(backend, AutoFootholdBus(fetch_ok=False), "10.0.0.1", ctrl_port=9100, http_port=9101)
+    assert (await pm.open("sh-1"))["ok"] is False
+
+    patterns = re.findall(r"pkill -f '([^']+)'", backend.commands[-1])
+
+    def killed(process):
+        return any(re.search(p, process) for p in patterns)
+
+    assert killed("chisel server -p 9100 --reverse")
+    assert killed("python3 -m http.server 9101")
+    assert not killed("python3 -m http.server 9000")
+    assert not killed("python3 -m http.server 91011")
+    assert not killed("python3 -m http.server 9101 --directory /tmp/loot")
+    assert not killed("chisel server -p 9200 --reverse")
 
 
 @pytest.mark.parametrize(
@@ -257,7 +276,7 @@ async def test_pivot_open_cleans_up_when_setup_raises():
             ["/tmp/.rc-chisel client 10.0.0.1:8000 R:127.0.0.1:1080:socks"],
         ),
         (
-            pivot.container_teardown_command(),
+            pivot.container_teardown_command(8000, 8001),
             ["chisel server -p 8000 --reverse", "python3 -m http.server 8001"],
         ),
     ],
