@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 import { PLANNING_KIND, useWorkspace } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
@@ -8,7 +8,8 @@ import { followStops } from '@/features/stoppingRuns';
 import { useAutoReadAloud } from '@/features/autoReadAloud';
 import { startPopoutHost } from '@/lib/popout';
 import { queryClient } from '@/lib/query';
-import { Spinner } from '@/components/ui/primitives';
+import { Empty, Spinner } from '@/components/ui/primitives';
+import { errorStatus } from '@/lib/errors';
 import { Workspace } from './Workspace';
 import { useConsoleRun } from './useConsoleRun';
 import { useAskParam } from './useJumpToQuestion';
@@ -25,7 +26,7 @@ export function ConsolePage() {
   const revealPanel = useWorkspace((s) => s.revealPanel);
   const seen = useRef<{ id: string; status: string } | null>(null);
   const activeRunId = useUI((s) => s.activeRunId);
-  const { data: session, isLoading, isFetching, isRefetchError } = useSession(id ?? null);
+  const { data: session, error, isLoading, isFetching, isRefetchError } = useSession(id ?? null);
   useConsoleRun(id ?? null, session, isFetching);
   useAutoReadAloud();
   const workspaceKind = useWorkspace((s) => s.kind);
@@ -78,6 +79,18 @@ export function ConsolePage() {
       <div className="grid h-full place-items-center">
         <Spinner />
       </div>
+    );
+  }
+  if (!session && errorStatus(error) === 404) {
+    return (
+      <Empty>
+        <div>
+          <p className="m-0">This session was not found. It may have been deleted.</p>
+          <Link to="/sessions" className="btn mt-3 inline-flex">
+            Go to sessions
+          </Link>
+        </div>
+      </Empty>
     );
   }
   return <Workspace />;

@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { onActivate } from '@/lib/onActivate';
@@ -18,6 +19,8 @@ import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
+
+const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -197,9 +200,9 @@ export function FindingsPanel() {
   const retestAll = useRetestAllFindings();
   const busy = setStatus.isPending || merge.isPending || retest.isPending || retestAll.isPending;
 
-  const [q, setQ] = useState('');
-  const [sev, setSev] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
+  const [q, setQ] = useUrlState('findingQuery', { default: '', debounce: 250 });
+  const [sev, setSev] = useUrlState('findingSeverity', { default: '', parse: oneOf(SEVERITY_FILTER), history: 'replace' });
+  const [statusFilter, setStatusFilter] = useUrlState<string>('findingStatus', { default: '', parse: oneOf(FINDING_STATUSES), history: 'replace' });
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const { dupsOf, isDup } = useMemo(() => duplicateGroups(data ?? []), [data]);
@@ -252,6 +255,7 @@ export function FindingsPanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
           placeholder="Filter findings..."
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
         />
@@ -263,7 +267,7 @@ export function FindingsPanel() {
             className="!h-7 !py-0 !text-[11px]"
             options={[
               { value: '', label: 'All severities' },
-              ...['critical', 'high', 'medium', 'low', 'info'].map((s) => ({ value: s, label: s })),
+              ...SEVERITY_FILTER.map((s) => ({ value: s, label: s })),
             ]}
           />
         </div>
