@@ -825,6 +825,8 @@ class ExclusionProxy:
         target_host: str,
         target_port: int,
     ) -> None:
+        if any(ch in target_host for ch in ("\r", "\n", " ", "\t")):
+            raise OSError("invalid target host for HTTP CONNECT")
         authority = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
         lines = [f"CONNECT {authority} HTTP/1.1", f"Host: {authority}"]
         if proxy.username is not None:

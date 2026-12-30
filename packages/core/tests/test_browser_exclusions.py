@@ -1046,6 +1046,28 @@ async def test_proxy_with_upstream_refuses_unresolvable_host_when_address_exclus
     assert mod.read_blocked_state(blocked_path)[1][-1]["host"] == "internal.corp"
 
 
+async def test_proxy_http_connect_rejects_crlf_in_target_host(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions([], path)
+    up_writer = _Writer()
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        upstream=upstream,
+    )
+    with pytest.raises(OSError, match="invalid target host"):
+        await proxy._handshake_http_connect(
+            asyncio.StreamReader(),
+            up_writer,
+            upstream,
+            "evil.test\r\nX-Injected: 1",
+            443,
+        )
+    assert up_writer.data == b""
+
+
 async def test_browserd_always_routes_chromium_through_guard_and_netlog_chains_upstream():
     browserd = (KALI_DIR / "rc-browserd").read_text(encoding="utf-8")
     netlog = (KALI_DIR / "rc-browser-netlog").read_text(encoding="utf-8")
