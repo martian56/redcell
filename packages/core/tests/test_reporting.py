@@ -9,6 +9,7 @@ from redcell_core.engine.reporting.generate import build_json_export, select_rep
 from redcell_core.engine.reporting.pdf import build_pdf
 from redcell_core.engine.reporting.sarif import build_sarif
 from redcell_core.engine.reporting.text import humanize
+from reportlab.lib.units import mm
 
 # ---- humanize: the style safety net (no em-dashes, smart quotes, ellipses) ----
 
@@ -150,6 +151,16 @@ def test_build_pdf_produces_a_valid_pdf():
     assert len(data) > 1000
 
 
+def test_findings_index_shows_the_whole_finding_id_on_one_line():
+    ids = ["RC-57d2e1ab", "RC-00000000", "RC-98765432"]
+    findings = [SimpleNamespace(id=i, title="t", severity="high", cvss=None, status="open") for i in ids]
+    table = pdf_mod._findings_index(pdf_mod._styles(), findings)
+    table.wrap(170 * mm, 250 * mm)
+    cells = [row[0][0] for row in table._cellvalues[1:]]
+    assert [c.getPlainText() for c in cells] == ids
+    assert all(len(c.blPara.lines) == 1 for c in cells)
+
+
 def test_build_pdf_with_no_findings_still_renders():
     data = build_pdf(_base_ctx([], _narrative(with_findings=False)))
     assert data[:5] == b"%PDF-"
@@ -200,3 +211,25 @@ def test_pdf_cover_drops_a_missing_client_and_contents_does_not_list_itself(monk
 
     assert "Client" not in [text for text, _ in shown]
     assert dict(shown)["Contents"] not in ("H1", "H2")
+
+
+def test_code_review_labels_verified_findings_as_confirmed_in_code(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    finding = _finding(evidence_request="app.py:12", evidence_response="raw SQL", remediation="Parameterize.")
+    build_pdf(_base_ctx([finding], _narrative(), kind="code"))
+    assert shown.count("confirmed in code") == 2
+    assert "verified" not in shown
+
+    shown.clear()
+    build_pdf(_base_ctx([finding], _narrative(), kind="network"))
+    assert shown.count("verified") == 2
+    assert "confirmed in code" not in shown
+
+
+def test_narrative_prompt_does_not_ask_for_posture_twice():
+    from redcell_core.engine.reporting.narrative import _SYSTEM
+
+    assert "headline risk, and the overall security posture" not in _SYSTEM
+    assert "without repeating the executive summary" in _SYSTEM

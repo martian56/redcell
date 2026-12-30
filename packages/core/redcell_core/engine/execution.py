@@ -19,6 +19,7 @@ from ..config import settings
 from ..schemas import ExecutionSettings
 
 OnOutput = Callable[[str], Awaitable[None]]
+KILL_TIMEOUT = 10.0
 
 
 @dataclass
@@ -50,6 +51,12 @@ def _kill_script(tag: str, setsid: bool) -> str:
     return (f'pg=$(cat {f} 2>/dev/null); [ -n "$pg" ] && '
             f'{{ pkill -TERM -P "$pg" 2>/dev/null; kill -TERM "$pg" 2>/dev/null; sleep 0.2; '
             f'pkill -KILL -P "$pg" 2>/dev/null; kill -KILL "$pg" 2>/dev/null; }}; rm -f {f}; true')
+
+
+def _require_finished(conn, result) -> None:
+    if result.exit_status is None and conn.is_closed():
+        raise ConnectionError("the SSH connection dropped before the command finished; it may have partly run "
+                              "and was not run again")
 
 
 class ExecutionBackend:
@@ -326,6 +333,7 @@ class SSHBackend(ExecutionBackend):
         self.private_key = private_key
         self.proxy_env = proxy_env or {}
         self._conn = None
+        self._conn_lock = asyncio.Lock()
 
     def _wrap(self, command: str) -> str:
         if not self.proxy_env:
@@ -333,22 +341,25 @@ class SSHBackend(ExecutionBackend):
         prefix = " ".join(f"{k}={_shq(v)}" for k, v in self.proxy_env.items())
         return f"env {prefix} sh -c {_shq(command)}"
 
-    async def start(self, on_status: OnOutput | None = None) -> None:
+    async def connection(self):
         from . import ssh
 
-        self._conn = await ssh.connect(self.host, username=self.user, password=self.password,
-                                       private_key=self.private_key)
+        async with self._conn_lock:
+            self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
+                                             private_key=self.private_key)
+            return self._conn
+
+    async def start(self, on_status: OnOutput | None = None) -> None:
+        await self.connection()
 
     async def run(self, command: str, on_output: OnOutput | None = None) -> ExecResult:
         import asyncssh  # lazy
 
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
+        conn = await self.connection()
         # Merge stderr into stdout with asyncssh.STDOUT. Passing a bare `1` makes
         # asyncssh treat it as a LOCAL fd to wrap, which throws "[WinError 6] The
         # handle is invalid" on Windows and breaks every SSH command.
-        proc = await self._conn.create_process(self._wrap(command), stderr=asyncssh.STDOUT)
+        proc = await conn.create_process(self._wrap(command), stderr=asyncssh.STDOUT, errors="replace")
         chunks: list[str] = []
         try:
             async for line in proc.stdout:
@@ -356,6 +367,7 @@ class SSHBackend(ExecutionBackend):
                 if on_output:
                     await on_output(line.rstrip("\n") + "\r\n")
             result = await proc.wait()
+            _require_finished(conn, result)
             return ExecResult(exit_code=result.exit_status or 0, output="".join(chunks))
         except asyncio.CancelledError:
             try:
@@ -365,32 +377,29 @@ class SSHBackend(ExecutionBackend):
             raise
 
     async def stage_file(self, path: str, data: bytes) -> None:
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
+        conn = await self.connection()
         directory = path.rsplit("/", 1)[0] or "/"
         inner = f"mkdir -p {_shq(directory)}; cat > {_shq(path)}"
-        proc = await self._conn.create_process(f"sh -c {_shq(inner)}", encoding=None)
+        proc = await conn.create_process(f"sh -c {_shq(inner)}", encoding=None)
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed ({result.exit_status})")
 
     async def file_exists(self, path: str) -> bool:
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
-        result = await self._conn.run(f"test -f {_shq(path)}", check=False)
+        conn = await self.connection()
+        result = await conn.run(f"test -f {_shq(path)}", check=False)
+        _require_finished(conn, result)
         return result.exit_status == 0
 
     async def read_file(self, path: str) -> bytes | None:
-        if self._conn is None:
-            await self.start()
-        assert self._conn is not None
-        proc = await self._conn.create_process(f"cat {_shq(path)}", encoding=None)
+        conn = await self.connection()
+        proc = await conn.create_process(f"cat {_shq(path)}", encoding=None)
         data = await proc.stdout.read()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             return None
         return data
@@ -425,18 +434,21 @@ class RemoteDockerBackend(ExecutionBackend):
         self.mounts = mounts or []
         self.vpn = vpn
         self._conn = None
+        self._conn_lock = asyncio.Lock()
         self._setsid: bool | None = None
 
     async def connection(self):
-        if self._conn is None:
-            from . import ssh
-            self._conn = await ssh.connect(self.host, username=self.user, password=self.password,
-                                           private_key=self.private_key)
-        return self._conn
+        from . import ssh
+
+        async with self._conn_lock:
+            self._conn = await ssh.reconnect(self._conn, self.host, username=self.user, password=self.password,
+                                             private_key=self.private_key)
+            return self._conn
 
     async def _sh(self, cmd: str) -> tuple[int, str]:
         conn = await self.connection()
-        r = await conn.run(cmd, check=False)
+        r = await conn.run(cmd, check=False, errors="replace")
+        _require_finished(conn, r)
         return (r.exit_status or 0), ((r.stdout or "") + (r.stderr or ""))
 
     async def _install_docker(self, on_status: OnOutput | None) -> None:
@@ -529,7 +541,6 @@ class RemoteDockerBackend(ExecutionBackend):
     async def run(self, command: str, on_output: OnOutput | None = None) -> ExecResult:
         import asyncssh
 
-        conn = await self.connection()
         if self._setsid is None:
             self._setsid = (await self._sh(f"docker exec {self.name} sh -c 'setsid -w true'"))[0] == 0
         envs = "".join(f"-e {_shq(f'{k}={v}')} " for k, v in self.proxy_env.items())
@@ -539,7 +550,8 @@ class RemoteDockerBackend(ExecutionBackend):
             full = f"docker exec {envs}{self.name} setsid -w sh -c {_shq(inner)}"
         else:
             full = f"docker exec {envs}{self.name} sh -c {_shq(inner)}"
-        proc = await conn.create_process(full, stderr=asyncssh.STDOUT)
+        conn = await self.connection()
+        proc = await conn.create_process(full, stderr=asyncssh.STDOUT, errors="replace")
         chunks: list[str] = []
         try:
             async for line in proc.stdout:
@@ -547,6 +559,7 @@ class RemoteDockerBackend(ExecutionBackend):
                 if on_output:
                     await on_output(line.rstrip("\n") + "\r\n")
             result = await proc.wait()
+            _require_finished(conn, result)
             return ExecResult(exit_code=result.exit_status or 0, output="".join(chunks))
         except asyncio.CancelledError:
             await self._kill_job(tag)
@@ -559,7 +572,7 @@ class RemoteDockerBackend(ExecutionBackend):
     async def _kill_job(self, tag: str) -> None:
         script = _kill_script(tag, bool(self._setsid))
         try:
-            await self._sh(f"docker exec {self.name} sh -c {_shq(script)}")
+            await asyncio.wait_for(self._sh(f"docker exec {self.name} sh -c {_shq(script)}"), KILL_TIMEOUT)
         except Exception:
             pass
 
@@ -572,6 +585,7 @@ class RemoteDockerBackend(ExecutionBackend):
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             raise RuntimeError(f"stage_file failed on remote ({result.exit_status})")
 
@@ -583,6 +597,7 @@ class RemoteDockerBackend(ExecutionBackend):
         proc.stdin.write(data)
         proc.stdin.write_eof()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             raise RuntimeError(f"could not write {path} in the remote container ({result.exit_status})")
 
@@ -607,6 +622,7 @@ class RemoteDockerBackend(ExecutionBackend):
         proc = await conn.create_process(full, encoding=None)
         data = await proc.stdout.read()
         result = await proc.wait()
+        _require_finished(conn, result)
         if result.exit_status not in (0, None):
             return None
         return data
