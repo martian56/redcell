@@ -158,10 +158,10 @@ def token_reasons(key: str, value: str) -> list[str]:
     return reasons
 
 
-def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
+def _store_view(store: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
     store = store or {}
     items = []
-    for item in (store.get("items") or [])[:MAX_STORAGE_ITEMS]:
+    for item in store.get("items") or []:
         key = str(item.get("key") or "")
         value = str(item.get("value") or "")
         length = item.get("length")
@@ -173,10 +173,13 @@ def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
             row["looks_sensitive"] = reasons
         items.append(row)
     items.sort(key=lambda row: "looks_sensitive" not in row)
-    out: dict[str, Any] = {"count": int(store.get("count") or len(items)), "items": items}
+    kept, cut = items[:MAX_STORAGE_ITEMS], items[MAX_STORAGE_ITEMS:]
+    out: dict[str, Any] = {"count": int(store.get("count") or len(items)), "items": kept}
+    if out["count"] > len(kept):
+        out["omitted"] = out["count"] - len(kept)
     if store.get("error"):
         out["error"] = str(store["error"])[:200]
-    return out
+    return out, sum("looks_sensitive" in row for row in cut)
 
 
 def _fit_storage(out: dict[str, Any], limit: int) -> dict[str, Any]:
@@ -198,12 +201,14 @@ def _fit_storage(out: dict[str, Any], limit: int) -> dict[str, Any]:
 def storage_view(res: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(res, dict) or not res.get("ok"):
         return res
-    local, session = _store_view(res.get("local")), _store_view(res.get("session"))
+    (local, local_cut), (session, session_cut) = _store_view(res.get("local")), _store_view(res.get("session"))
     flagged = [f"{label}:{row['key']}" for label, view in (("localStorage", local), ("sessionStorage", session))
                for row in view["items"] if row.get("looks_sensitive")]
     url = str(res.get("url") or "")
     out = {"ok": True, "url": url[:NETWORK_URL_CHARS], "origin": res.get("origin") or page_origin(url),
            "flagged": flagged, "local_storage": local, "session_storage": session}
+    if local_cut or session_cut:
+        out["flagged_omitted"] = local_cut + session_cut
     return _fit_storage(out, result_limit("browser_storage"))
 
 
