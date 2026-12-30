@@ -145,7 +145,7 @@ on the next such call.
 | Mode | What happens |
 | --- | --- |
 | `autonomous` | Tool calls run without asking. Interception rules are not checked. |
-| `supervised` | A call that a `deny` rule matches is blocked. Every other call pauses for your approval, even if an `allow` rule matches it. Bookkeeping tools such as `update_plan`, `record_finding` and `finish` are the exception: they only pause when a `pause` rule matches them. |
+| `supervised` | A call is blocked when the first rule that matches it is a `deny` rule. Every other call pauses for your approval, even if an `allow` rule matches it. Bookkeeping tools such as `update_plan`, `record_finding` and `finish` are the exception: they only pause when a `pause` rule matches them. |
 | `rules` | Only your rules act. A call that matches no rule, or matches an `allow` rule, runs without asking. |
 
 **Rules.** Rules belong to a session and are written in the Interception
@@ -157,9 +157,9 @@ rule has four fields:
 - **Pattern**: the text to look for in the call arguments.
 - **Type**: how the pattern is matched. `literal` looks for the pattern as a
   substring of the JSON-encoded arguments. `prefix` matches when any string
-  argument value starts with the pattern, ignoring leading spaces. `regex` searches the JSON-encoded
-  arguments with a regular expression, which is checked when the rule is
-  created.
+  argument value starts with the pattern, ignoring leading spaces. `regex`
+  searches the JSON-encoded arguments with a regular expression, which is
+  checked when the rule is created.
 - **Action**: `pause` asks you before the call runs, `deny` blocks it, and
   `allow` lets it run without asking in `rules` mode. In `supervised` mode an
   `allow` rule does not skip the approval.
@@ -172,17 +172,18 @@ notification that links to the session. In the chat or the panel you can
 Approve the call, Deny it, or choose "Approve all of this kind for this run".
 That also approves every other pending call of the same tool in the run, and
 later calls of that tool run without asking until the run ends, even if a
-`pause` rule matches them. A `deny` rule still blocks them. Decided calls stay
-visible on the History tab. If nobody answers within five minutes, the call is approved
-automatically, so do not leave a supervised run unattended if that matters.
+`pause` rule matches them. They are still blocked when the first rule that
+matches is a `deny` rule. Decided calls stay visible on the History tab. If
+nobody answers within five minutes, the call is approved automatically, so do
+not leave a supervised run unattended if that matters.
 
 **Coverage.** Interception currently applies to the orchestrator's tool
 calls, and to the few tools executors share with it, such as `save_file` and
 `record_finding`. The commands, scans, browser actions and device actions
 executors run do not go through it yet, so `supervised` mode does not ask
-about them and `deny` rules do not block them. That gap is tracked in issue #514. Until it closes, treat
-interception as a check on the orchestrator, not as a guarantee that every
-command against the target was approved.
+about them and `deny` rules do not block them. That gap is tracked in issue
+#514. Until it closes, treat interception as a check on the orchestrator, not
+as a guarantee that every command against the target was approved.
 
 ## Data retention
 
