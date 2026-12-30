@@ -127,6 +127,8 @@ def test_api_smoke():
         det = c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "execution"})
         check("server-detach", det.status_code == 200 and all(x["role"] != "execution" for x in det.json()))
         check("session-server-unmirror", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] is None)
+        check("server-delete-in-use", c.delete(f"/api/v1/servers/{srv_id}").status_code == 409)
+        c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "pivot"})
         check("server-delete", c.delete(f"/api/v1/servers/{srv_id}").status_code == 204)
         r = c.post("/api/v1/proxies", json={"label": "p1", "url": "http://p:8080", "kind": "http", "auth": "open"})
         check("proxy-create", r.status_code == 200)

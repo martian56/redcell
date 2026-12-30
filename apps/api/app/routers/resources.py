@@ -24,7 +24,9 @@ from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
 from redcell_core.engine.browser import exclusion_error
 from redcell_core.engine.context_window import context_policy
+from redcell_core.engine.execution import proxy_env_from_url
 from redcell_core.engine.planning import settings as draft
+from redcell_core.engine.run.support import hide_url_login, proxy_url_with_creds
 from redcell_core.engine.source_folder import source_problem
 from redcell_core.events import emit
 from redcell_core.logs import get_logger
@@ -587,14 +589,33 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     it even before the agent browses. Needs an active run (the container exists
     only while a run executes); local sessions only for now."""
     session = await _get_session(s, sid)
-    started = await _start_browser(session)
+    proxy_env: dict[str, str] = {}
+    if session.proxy_id:
+        proxy = await proxies_repo.get(s, session.proxy_id)
+        if proxy is None:
+            return {
+                "ok": False,
+                "detail": "The proxy picked for this session no longer exists. Pick another one in the session settings.",
+                "owner": await steer.get_browser_owner(sid),
+            }
+        secret = await proxies_repo.get_secret(s, session.proxy_id)
+        proxy_env = proxy_env_from_url(proxy_url_with_creds(proxy, secret))
+    started = await _start_browser(session, proxy_env=proxy_env)
     return {**started, "owner": await steer.get_browser_owner(sid)}
 
 
-async def _docker_exec(container: str, *args: str, timeout: float = 30) -> tuple[bool, str]:
+async def _docker_exec(
+    container: str,
+    *args: str,
+    env: dict[str, str] | None = None,
+    timeout: float = 30,
+) -> tuple[bool, str]:
+    env_args: list[str] = []
+    for key, value in (env or {}).items():
+        env_args += ["-e", f"{key}={value}"]
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "exec", container, *args,
+            "docker", "exec", *env_args, container, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
     except Exception as exc:
@@ -629,7 +650,7 @@ def _last_json_object(text: str) -> dict[str, object]:
     return {}
 
 
-async def _start_browser(session: SessionRow) -> dict[str, object]:
+async def _start_browser(session: SessionRow, *, proxy_env: dict[str, str] | None = None) -> dict[str, object]:
     if session.server_id:
         return {"ok": False, "detail": "live browser view is local-only for now"}
     container = f"redcell-exec-{session.id[:12]}"
@@ -637,11 +658,11 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
     ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
     parsed = _last_json_object(raw) if ok else {}
     if exclusions and not ok:
-        return {"ok": False, "detail": raw[-200:]}
+        return {"ok": False, "detail": hide_url_login(raw)[-200:]}
     if exclusions and not parsed.get("ok"):
-        return {"ok": False, "detail": exclusion_error(parsed.get("error") or raw[-200:])[:200]}
-    ok, raw = await _docker_exec(container, "rc-browserd", "start")
-    return {"ok": ok, "detail": raw[-200:]}
+        return {"ok": False, "detail": hide_url_login(exclusion_error(parsed.get("error") or raw[-200:]))[:200]}
+    ok, raw = await _docker_exec(container, "rc-browserd", "start", env=proxy_env)
+    return {"ok": ok, "detail": hide_url_login(raw)[-200:]}
 
 
 @router.post("/sessions/{sid}/browser/control")
