@@ -4,8 +4,7 @@ import logging
 import pytest
 from redcell_core import bus as bus_module
 from redcell_core.bus import (
-    _SHELL_APPEND_TRIM,
-    _SHELL_MERGE_TRIM,
+    _SHELL_MOVE,
     SHELL_BUFFER_MAX,
     SHELL_DIRTY_KEY,
     SHELL_FRESH_KEY,
@@ -429,7 +428,7 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
 
     class FakePipeline:
         def __init__(self):
-            self.commands: list[tuple[str, tuple]] = []
+            self.commands: list[tuple] = []
 
         async def __aenter__(self):
             return self
@@ -437,56 +436,28 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
         async def __aexit__(self, *_exc):
             return False
 
-        def eval(self, script: str, numkeys: int, *args):
-            self.commands.append(("eval", (script, numkeys, *args)))
-
-        def delete(self, key: str):
-            self.commands.append(("delete", (key,)))
-
-        def srem(self, key: str, *members: str):
-            self.commands.append(("srem", (key, *members)))
-
-        def sadd(self, key: str, *members: str):
-            self.commands.append(("sadd", (key, *members)))
+        def eval(self, *args):
+            self.commands.append(args)
 
         async def execute(self):
             nonlocal transfer_attempts
             transfer_attempts += 1
             if fail_transfer:
                 raise ConnectionError("boom during transfer")
-            for kind, args in self.commands:
-                if kind == "eval":
-                    script, numkeys, *rest = args
-                    keys = rest[:numkeys]
-                    argv = rest[numkeys:]
-                    if script == _SHELL_MERGE_TRIM:
-                        buf_key, dirty_key, fresh_key = keys
-                        buf, limit, sid, dirty, fresh = argv
-                        existed = buf_key in kv
-                        if buf != "":
-                            merged = kv.get(buf_key, b"") + buf.encode("utf-8")
-                            kv[buf_key] = _trim_bytes(merged, int(limit))
-                        if dirty == "1":
-                            sets.setdefault(dirty_key, set()).add(sid)
-                        if fresh == "1" and not existed:
-                            sets.setdefault(fresh_key, set()).add(sid)
-                    elif script == _SHELL_APPEND_TRIM:
-                        buf_key, dirty_key, fresh_key = keys
-                        buf, limit, sid = argv
-                        existed = buf_key in kv
-                        merged = kv.get(buf_key, b"") + buf.encode("utf-8")
-                        kv[buf_key] = _trim_bytes(merged, int(limit))
-                        sets.setdefault(dirty_key, set()).add(sid)
-                        if not existed:
-                            sets.setdefault(fresh_key, set()).add(sid)
-                    else:
-                        raise AssertionError(f"unexpected script: {script[:40]}")
-                elif kind == "delete":
-                    kv.pop(args[0], None)
-                elif kind == "srem":
-                    sets.setdefault(args[0], set()).difference_update(args[1:])
-                elif kind == "sadd":
-                    sets.setdefault(args[0], set()).update(args[1:])
+            for script, numkeys, *rest in self.commands:
+                assert script == _SHELL_MOVE
+                buf_key, dirty_key, fresh_key, _ = rest[:numkeys]
+                sid, limit, pending, _, _, history, merged, dirty, _ = rest[numkeys:]
+                existed = buf_key in kv
+                buf = kv.get(buf_key, b"") + pending.encode("utf-8")
+                if merged == "1" and not existed:
+                    buf = history.encode("utf-8") + buf
+                elif not existed and buf:
+                    sets[fresh_key].add(sid)
+                if buf:
+                    kv[buf_key] = _trim_bytes(buf, limit)
+                if dirty == "1":
+                    sets[dirty_key].add(sid)
 
     class FakePubSub:
         async def subscribe(self, channel: str):
@@ -593,6 +564,77 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
         if sub_task is not None:
             sub_task.cancel()
             await asyncio.gather(sub_task, return_exceptions=True)
+        await bus.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hang", [False, True])
+async def test_shell_output_waits_for_a_running_move(monkeypatch, hang):
+    monkeypatch.setattr(settings, "run_mode", "live")
+    monkeypatch.setattr(settings, "redis_connect_attempts", 1)
+    monkeypatch.setattr(settings, "redis_connect_delay", 0.01)
+    if hang:
+        monkeypatch.setattr(bus_module, "_RECOVERY_TIMEOUT", 0.05)
+
+    redis_up = False
+    moving = asyncio.Event()
+    finish = asyncio.Event()
+    appended: list[str] = []
+
+    class FakePipeline:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        def eval(self, *_args):
+            pass
+
+        async def execute(self):
+            nonlocal redis_up
+            redis_up = not hang
+            moving.set()
+            await finish.wait()
+
+    class FakeRedis:
+        async def ping(self):
+            if not redis_up:
+                raise ConnectionError("down")
+            return True
+
+        def pipeline(self, transaction: bool = True):
+            return FakePipeline()
+
+        async def eval(self, _script, _numkeys, *args):
+            appended.append(args[3])
+
+        async def publish(self, channel: str, message: str):
+            pass
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr(bus_module.redis, "from_url", lambda *a, **k: FakeRedis())
+    bus = Bus("redis://127.0.0.1:1")
+    try:
+        await bus.connect()
+        await bus.publish("shell:sh", "A")
+        redis_up = True
+        await asyncio.wait_for(moving.wait(), timeout=2)
+        late = asyncio.create_task(bus.publish("shell:sh", "B"))
+        await asyncio.sleep(0.01)
+        assert not late.done()
+        if not hang:
+            finish.set()
+        await asyncio.wait_for(late, timeout=2)
+        if hang:
+            assert bus.is_fallback
+            assert await bus.get_shell_buffer("sh") == "AB"
+        else:
+            assert bus.transport == "redis"
+            assert appended == ["B"]
+    finally:
         await bus.close()
 
 

@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import uuid
 from collections import defaultdict
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -22,6 +23,8 @@ _log = get_logger("bus")
 
 _MIN_RECONNECT_DELAY = 0.01
 _MAX_RECONNECT_DELAY = 30.0
+_RECOVERY_TIMEOUT = 15.0
+_MOVED_TTL_SECONDS = 24 * 60 * 60
 
 
 def events_channel(run_id: str) -> str:
@@ -109,22 +112,47 @@ redis.call('SET', KEYS[1], buf)
 return buf
 """
 
-_SHELL_MERGE_TRIM = _UTF8_TRIM + """
+_SHELL_MOVE = _UTF8_TRIM + """
+local sid, pending = ARGV[1], ARGV[3]
+local clears, sent = 0, 0
+local seen = redis.call('HGET', KEYS[4], sid)
+if seen then
+  local c, n = string.match(seen, '(%d+):(%d+)')
+  clears, sent = tonumber(c), tonumber(n)
+end
+if clears < tonumber(ARGV[5]) then
+  redis.call('DEL', KEYS[1])
+  redis.call('SREM', KEYS[2], sid)
+  redis.call('SREM', KEYS[3], sid)
+  sent = 0
+end
 local existed = redis.call('EXISTS', KEYS[1]) == 1
-if ARGV[1] ~= '' then
-  redis.call('APPEND', KEYS[1], ARGV[1])
-  local max = tonumber(ARGV[2])
-  if redis.call('STRLEN', KEYS[1]) > max then
-    redis.call('SET', KEYS[1], trim(redis.call('GET', KEYS[1]), max))
-  end
+local fresh = not existed or redis.call('SISMEMBER', KEYS[3], sid) == 1
+local buf = redis.call('GET', KEYS[1]) or ''
+local unsent = math.min(tonumber(ARGV[4]) - sent, #pending)
+if unsent > 0 then buf = buf .. string.sub(pending, #pending - unsent + 1) end
+if fresh and ARGV[7] == '1' then
+  buf = ARGV[6] .. buf
+  redis.call('SREM', KEYS[3], sid)
+elseif not existed and buf ~= '' then
+  redis.call('SADD', KEYS[3], sid)
 end
-if ARGV[4] == '1' then
-  redis.call('SADD', KEYS[2], ARGV[3])
-end
-if ARGV[5] == '1' and not existed then
-  redis.call('SADD', KEYS[3], ARGV[3])
-end
+if buf ~= '' then redis.call('SET', KEYS[1], trim(buf, tonumber(ARGV[2]))) end
+if ARGV[8] == '1' then redis.call('SADD', KEYS[2], sid) end
+redis.call('HSET', KEYS[4], sid, ARGV[5] .. ':' .. ARGV[4])
+redis.call('EXPIRE', KEYS[4], ARGV[9])
 """
+
+
+@dataclass
+class _ShellLog:
+    """What a shell did while the bus was in memory: the output itself, how many bytes there
+    were in total, how often it was cleared, and the stored copy put in front of it, if any."""
+
+    pending: str = ""
+    total: int = 0
+    clears: int = 0
+    history: str | None = None
 
 
 @dataclass(eq=False)
@@ -156,11 +184,8 @@ class _MemoryBackend:
         self._shellbufs: dict[str, str] = {}
         self._dirty: set[str] = set()
         self._fresh: set[str] = set()
-        self._recording: list[tuple[Any, ...]] | None = None
-
-    def _record(self, *op: Any) -> None:
-        if self._recording is not None:
-            self._recording.append(op)
+        self._logs: dict[str, _ShellLog] = defaultdict(_ShellLog)
+        self._move_id = uuid.uuid4().hex
 
     async def publish(self, channel: str, message: str) -> None:
         if channel.startswith("shell:") and not channel.startswith("shellin:"):
@@ -169,7 +194,9 @@ class _MemoryBackend:
                 self._fresh.add(sid)
             self._shellbufs[sid] = trim_shell_buffer(self._shellbufs.get(sid, "") + message)
             self._dirty.add(sid)
-            self._record("append", sid, message)
+            log = self._logs[sid]
+            log.pending = trim_shell_buffer(log.pending + message)
+            log.total += len(message.encode("utf-8"))
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
@@ -221,6 +248,7 @@ class Bus:
         self._retry_task: asyncio.Task[None] | None = None
         self._recovered: asyncio.Event | None = None
         self._fallback_subs: set[_FallbackSub] = set()
+        self._moving: asyncio.Event | None = None
 
     async def _dial_redis(self) -> redis.Redis:
         client: redis.Redis | None = None
@@ -274,72 +302,53 @@ class Bus:
             with contextlib.suppress(Exception):
                 await client.aclose()
 
-    async def _send_shell_snapshot(self, client: redis.Redis, mem: _MemoryBackend) -> None:
-        shell_ids = list(dict.fromkeys([*mem._shellbufs, *mem._dirty, *mem._fresh]))
-        items = [
-            (sid, mem._shellbufs.get(sid, ""), sid in mem._dirty, sid in mem._fresh)
-            for sid in shell_ids
-        ]
-        items = [item for item in items if item[1] or item[2] or item[3]]
-        if not items:
+    async def _shells_settled(self) -> None:
+        while self._moving is not None:
+            await self._moving.wait()
+
+    async def _move_shell_output(self, client: redis.Redis, mem: _MemoryBackend) -> None:
+        shell_ids = list(dict.fromkeys([*mem._logs, *mem._dirty]))
+        if not shell_ids:
             return
         async with client.pipeline(transaction=True) as pipe:
-            for sid, buf, dirty, fresh in items:
+            for sid in shell_ids:
+                log = mem._logs.get(sid) or _ShellLog()
                 pipe.eval(
-                    _SHELL_MERGE_TRIM,
-                    3,
+                    _SHELL_MOVE,
+                    4,
                     f"shellbuf:{sid}",
                     SHELL_DIRTY_KEY,
                     SHELL_FRESH_KEY,
-                    buf,
-                    SHELL_BUFFER_MAX,
+                    f"shellmoved:{mem._move_id}",
                     sid,
-                    "1" if dirty else "0",
-                    "1" if fresh else "0",
+                    SHELL_BUFFER_MAX,
+                    log.pending,
+                    log.total,
+                    log.clears,
+                    log.history or "",
+                    "0" if log.history is None else "1",
+                    "1" if sid in mem._dirty else "0",
+                    _MOVED_TTL_SECONDS,
                 )
             await pipe.execute()
 
-    async def _replay_shell_ops(self, client: redis.Redis, ops: list[tuple[Any, ...]]) -> None:
-        if not ops:
-            return
-        async with client.pipeline(transaction=True) as pipe:
-            for op in ops:
-                kind = op[0]
-                if kind == "append":
-                    _, sid, message = op
-                    pipe.eval(
-                        _SHELL_APPEND_TRIM,
-                        3,
-                        f"shellbuf:{sid}",
-                        SHELL_DIRTY_KEY,
-                        SHELL_FRESH_KEY,
-                        message,
-                        SHELL_BUFFER_MAX,
-                        sid,
-                    )
-                elif kind == "clear":
-                    _, sid = op
-                    pipe.delete(f"shellbuf:{sid}")
-                    pipe.srem(SHELL_DIRTY_KEY, sid)
-                    pipe.srem(SHELL_FRESH_KEY, sid)
-                elif kind == "take_dirty":
-                    _, ids = op
-                    pipe.srem(SHELL_DIRTY_KEY, *ids)
-                elif kind == "dirty":
-                    _, ids = op
-                    pipe.sadd(SHELL_DIRTY_KEY, *ids)
-                elif kind == "history":
-                    _, sid, stored = op
-                    pipe.eval(
-                        _SHELL_WITH_HISTORY,
-                        2,
-                        f"shellbuf:{sid}",
-                        SHELL_FRESH_KEY,
-                        stored,
-                        SHELL_BUFFER_MAX,
-                        sid,
-                    )
-            await pipe.execute()
+    def _switch_to_redis(
+        self, client: redis.Redis, prepared: dict[_FallbackSub, Any]
+    ) -> list[tuple[_FallbackSub, Any]]:
+        stale: list[tuple[_FallbackSub, Any]] = []
+        for sub, ps in prepared.items():
+            if sub in self._fallback_subs:
+                sub.pubsub = ps
+            else:
+                stale.append((sub, ps))
+        prepared.clear()
+        self._redis = client
+        self._memory = None
+        self._fallback = False
+        self._retry_task = None
+        if self._recovered is not None:
+            self._recovered.set()
+        return stale
 
     async def _reconnect_loop(self) -> None:
         delay = min(_MAX_RECONNECT_DELAY, max(settings.redis_connect_delay, _MIN_RECONNECT_DELAY))
@@ -359,50 +368,28 @@ class Bus:
                     await client.aclose()
                 return
             prepared: dict[_FallbackSub, Any] = {}
-            stale: list[tuple[_FallbackSub, Any]] = []
             try:
-                await self._subscribe_fallback_subs(client, prepared)
-                if self._closed or not self._fallback or self._memory is not mem:
-                    await self._cleanup_recovery(client, prepared)
-                    return
-                mem._recording = []
-                await self._send_shell_snapshot(client, mem)
-                while True:
+                try:
+                    async with asyncio.timeout(_RECOVERY_TIMEOUT):
+                        await self._subscribe_fallback_subs(client, prepared)
+                        self._moving = asyncio.Event()
+                        await self._move_shell_output(client, mem)
+                        await self._subscribe_fallback_subs(client, prepared)
                     if self._closed or not self._fallback or self._memory is not mem:
-                        mem._recording = None
                         await self._cleanup_recovery(client, prepared)
                         return
-                    ops = mem._recording or []
-                    missing = [sub for sub in self._fallback_subs if sub not in prepared]
-                    if not ops and not missing:
-                        for sub, ps in prepared.items():
-                            if sub in self._fallback_subs:
-                                sub.pubsub = ps
-                            else:
-                                stale.append((sub, ps))
-                        prepared.clear()
-                        mem._recording = None
-                        self._redis = client
-                        self._memory = None
-                        self._fallback = False
-                        self._retry_task = None
-                        if self._recovered is not None:
-                            self._recovered.set()
-                        break
-                    mem._recording = []
-                    if ops:
-                        await self._replay_shell_ops(client, ops)
-                    if missing:
-                        await self._subscribe_fallback_subs(client, prepared)
+                    stale = self._switch_to_redis(client, prepared)
+                finally:
+                    moving, self._moving = self._moving, None
+                    if moving is not None:
+                        moving.set()
             except asyncio.CancelledError:
-                mem._recording = None
                 await self._cleanup_recovery(client, prepared)
                 raise
             except Exception as exc:
-                mem._recording = None
                 await self._cleanup_recovery(client, prepared)
                 delay = min(delay * 2, _MAX_RECONNECT_DELAY)
-                _log.warning("redis recovery failed (%s); retrying in %.1fs", exc, delay)
+                _log.warning("redis recovery failed (%s); retrying in %.1fs", str(exc) or type(exc).__name__, delay)
                 continue
             for sub, ps in stale:
                 await _close_pubsub(ps, sub.channel)
@@ -478,6 +465,8 @@ class Bus:
         return self._memory is not None and not self._fallback
 
     async def publish(self, channel: str, message: str) -> None:
+        if channel.startswith("shell:"):
+            await self._shells_settled()
         if self._redis is not None:
             if channel.startswith("shell:") and not channel.startswith("shellin:"):
                 key = f"shellbuf:{channel[6:]}"
@@ -500,6 +489,7 @@ class Bus:
         return ""
 
     async def clear_shell_buffer(self, shell_id: str) -> None:
+        await self._shells_settled()
         if self._redis is not None:
             async with self._redis.pipeline(transaction=True) as pipe:
                 pipe.delete(f"shellbuf:{shell_id}")
@@ -510,30 +500,29 @@ class Bus:
             self._memory._shellbufs.pop(shell_id, None)
             self._memory._dirty.discard(shell_id)
             self._memory._fresh.discard(shell_id)
-            self._memory._record("clear", shell_id)
+            self._memory._logs[shell_id] = _ShellLog(clears=self._memory._logs[shell_id].clears + 1)
 
     async def take_dirty_shells(self, limit: int) -> list[str]:
         """Remove and return up to `limit` shell ids whose buffer changed since they were last taken."""
+        await self._shells_settled()
         if self._redis is not None:
             return list(await self._redis.spop(SHELL_DIRTY_KEY, limit) or [])
         if self._memory is not None:
-            taken = [self._memory._dirty.pop() for _ in range(min(limit, len(self._memory._dirty)))]
-            if taken:
-                self._memory._record("take_dirty", taken)
-            return taken
+            return [self._memory._dirty.pop() for _ in range(min(limit, len(self._memory._dirty)))]
         return []
 
     async def mark_shells_dirty(self, shell_ids: list[str]) -> None:
         if not shell_ids:
             return
+        await self._shells_settled()
         if self._redis is not None:
             await self._redis.sadd(SHELL_DIRTY_KEY, *shell_ids)
         elif self._memory is not None:
             self._memory._dirty.update(shell_ids)
-            self._memory._record("dirty", list(shell_ids))
 
     async def mark_buffered_shells_dirty(self, batch: int = 500) -> int:
         """Mark every shell that has a live buffer as changed, so the next flush copies it."""
+        await self._shells_settled()
         if self._redis is not None:
             marked = 0
             pending: list[str] = []
@@ -546,26 +535,24 @@ class Bus:
             await self.mark_shells_dirty(pending)
             return marked + len(pending)
         if self._memory is not None:
-            ids = list(self._memory._shellbufs)
-            self._memory._dirty.update(ids)
-            if ids:
-                self._memory._record("dirty", ids)
-            return len(ids)
+            self._memory._dirty.update(self._memory._shellbufs)
+            return len(self._memory._shellbufs)
         return 0
 
     async def shell_buffer_with_history(self, shell_id: str, stored: str) -> str:
         """The live buffer for a shell. When the live buffer was lost and restarted since the
         stored copy was written, the stored copy is put back in front of the new output first."""
         stored = trim_shell_buffer(stored)
+        await self._shells_settled()
         if self._redis is not None:
             return await self._redis.eval(_SHELL_WITH_HISTORY, 2, f"shellbuf:{shell_id}", SHELL_FRESH_KEY,
                                           stored, SHELL_BUFFER_MAX, shell_id) or ""
         if self._memory is not None:
             mem = self._memory
-            if stored and shell_id in mem._fresh:
+            if shell_id in mem._fresh:
+                mem._logs[shell_id].history = stored
                 mem._shellbufs[shell_id] = trim_shell_buffer(stored + mem._shellbufs.get(shell_id, ""))
             mem._fresh.discard(shell_id)
-            mem._record("history", shell_id, stored)
             return mem._shellbufs.get(shell_id, "")
         return ""
 
