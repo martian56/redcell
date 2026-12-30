@@ -124,7 +124,7 @@ export function ProxyPanel() {
             value={method}
             onChange={setMethod}
             placeholder="Method"
-            className="!h-7 !py-0 !text-[11px]"
+            className="!h-7 !py-0 !text-[11px] phone:!h-auto phone:min-h-[var(--rc-tap-min)]"
             options={METHOD_OPTIONS}
           />
         </div>
