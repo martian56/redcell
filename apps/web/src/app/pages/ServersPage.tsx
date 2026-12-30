@@ -5,8 +5,10 @@ import { useCreateServer, useServers, useTestServer } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
-import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
+import { useFormError } from '@/lib/useFormError';
 import { onActivate } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
@@ -60,6 +62,7 @@ export function ServersPage() {
   };
 
   const [open, setOpen] = useState(false);
+  const { error, setError, startForm, startSubmit } = useFormError();
   const [form, setForm] = useState<{
     name: string;
     host: string;
@@ -70,20 +73,39 @@ export function ServersPage() {
     privateKey: string;
   }>({ name: '', host: '', region: '', username: 'root', authMethod: 'key', password: '', privateKey: '' });
 
+  const openForm = () => {
+    startForm();
+    setOpen(true);
+  };
+
   const submit = async () => {
-    if (!form.name.trim() || !form.host.trim()) return;
-    await create.mutateAsync({
-      name: form.name.trim(),
-      host: form.host.trim(),
-      region: form.region.trim(),
-      username: form.username.trim(),
-      authMethod: form.authMethod,
-      password: form.authMethod === 'password' ? form.password : undefined,
-      privateKey: form.authMethod === 'key' ? form.privateKey : undefined,
-    });
+    if (!form.name.trim()) {
+      setError('Give the server a name.');
+      return;
+    }
+    if (!form.host.trim()) {
+      setError('Enter the hostname or IP address of the server.');
+      return;
+    }
+    const stillOpen = startSubmit();
+    try {
+      await create.mutateAsync({
+        name: form.name.trim(),
+        host: form.host.trim(),
+        region: form.region.trim(),
+        username: form.username.trim(),
+        authMethod: form.authMethod,
+        password: form.authMethod === 'password' ? form.password : undefined,
+        privateKey: form.authMethod === 'key' ? form.privateKey : undefined,
+      });
+    } catch (err) {
+      if (stillOpen()) setError(errorDetail(err) ?? 'Could not add the server.');
+      return;
+    }
+    toast('Server added', 'success');
+    if (!stillOpen()) return;
     setOpen(false);
     setForm({ name: '', host: '', region: '', username: 'root', authMethod: 'key', password: '', privateKey: '' });
-    toast('Server added', 'success');
   };
 
   const list = servers ?? [];
@@ -92,7 +114,7 @@ export function ServersPage() {
     <div className="wrap">
       <div className="filters">
         <div className="grow" />
-        <button type="button" className="btn pri sm" onClick={() => setOpen(true)}>
+        <button type="button" className="btn pri sm" onClick={openForm}>
           <Icon name="plus" />
           Add server
         </button>
@@ -189,7 +211,7 @@ export function ServersPage() {
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
           </Field>
-          <Field label="Host" hint="SSH host or Docker endpoint.">
+          <Field label="Host" hint="Hostname or IP address to reach over SSH.">
             <TextInput
               value={form.host}
               placeholder="1.2.3.4 or ops3.redcell.sh"
@@ -231,6 +253,7 @@ export function ServersPage() {
               />
             </Field>
           )}
+          <FormError message={error} />
         </div>
       </Dialog>
     </div>

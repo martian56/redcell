@@ -10,13 +10,12 @@ from redcell_core import attachments
 from redcell_core.config import settings
 from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import ids
-from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.schemas import ChatAttachment, FileMeta
 from redcell_core.security import current_user
 from redcell_core.storage import safe_filename, storage
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..deps import db
+from ..deps import db, require_session
 
 router = APIRouter(tags=["files"], dependencies=[Depends(current_user)])
 
@@ -32,7 +31,10 @@ async def upload(sid: str, file: UploadFile, kind: str = Form("upload"),
                  s: AsyncSession = Depends(db)) -> FileMeta:
     if not safe_filename(file.filename):
         raise HTTPException(400, "invalid filename")
-    data = await file.read()
+    await require_session(s, sid)
+    data = await _read_capped(file, int(settings.upload_max_mb * 1024 * 1024))
+    if data is None:
+        raise HTTPException(413, f"{file.filename} is too large. Files can be up to {settings.upload_max_mb:g} MB.")
     key = f"{sid}/{ids.new_id('f')}/{file.filename}"
     content_type = file.content_type or "application/octet-stream"
     await storage.put(settings.bucket_uploads, key, data, content_type)
@@ -65,8 +67,7 @@ async def upload_attachment(sid: str, file: UploadFile, voice: bool = Form(False
     name = (file.filename or "").strip()
     if not safe_filename(name) or len(name) > 200:
         raise HTTPException(400, "That file name cannot be stored. Rename the file and try again.")
-    if await sessions_repo.get(s, sid) is None:
-        raise HTTPException(404, "session not found")
+    await require_session(s, sid)
     claimed = "audio" if voice else attachments.kind_of(attachments.declared(name, file.content_type), name)
     biggest = max(attachments.limit_bytes(k) for k in ("image", "file", "audio", "video"))
     data = await _read_capped(file, biggest)
@@ -93,11 +94,13 @@ async def upload_attachment(sid: str, file: UploadFile, voice: bool = Form(False
 @router.get("/sessions/{sid}/files", response_model=list[FileMeta])
 async def list_files(sid: str, kind: str | None = Query(None),
                      s: AsyncSession = Depends(db)) -> list[FileMeta]:
+    await require_session(s, sid)
     return [FileMeta.model_validate(f) for f in await files_repo.list_for_session(s, sid, kind=kind)]
 
 
 @router.get("/sessions/{sid}/findings/{fid}/files", response_model=list[FileMeta])
 async def list_finding_files(sid: str, fid: str, s: AsyncSession = Depends(db)) -> list[FileMeta]:
+    await require_session(s, sid)
     return [FileMeta.model_validate(f) for f in await files_repo.list_for_finding(s, sid, fid)]
 
 

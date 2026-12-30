@@ -65,3 +65,16 @@ describe('ProxyPanel filters', () => {
     expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
   });
 });
+
+describe('ProxyPanel rows', () => {
+  it('open and close with the keyboard', async () => {
+    renderPanel();
+    const row = (await screen.findByText('http://localhost:8081/rest/products')).closest('tr')!;
+    expect(row).toHaveAttribute('tabindex', '0');
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+  });
+});

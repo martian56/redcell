@@ -17,10 +17,15 @@ from ...repositories import intel as intel_repo
 from ...repositories import loot as loot_repo
 from ...repositories import notifications as notifications_repo
 from ...repositories import proxy_entries as proxy_repo
+from .. import context_window
+from ..host_merge import clean_ports, find_host, merge_host, merge_tech, split_host
 from ..scope import SHELLS, command_start, shell_c_script, shell_commands
 from .decisions import _current_decision
+from .evidence import matching
 
 MAX_REQUESTS_PER_COMMAND = 10
+MAX_BOUND_REQUESTS = 10
+MAX_LOOKED_AT = 1000
 
 _CURL_SHORT_ARG = frozenset("AbcCdDeEFHKmoPQrtTuUwxXyYz")
 _CURL_LONG_ARG = frozenset({
@@ -244,12 +249,18 @@ def _with_rating(result: dict[str, Any], rating: Rating) -> dict[str, Any]:
     return result
 
 
+def _executor_id() -> str | None:
+    meter = context_window.agent_meter.get()
+    return meter.agent_id if meter is not None and meter.role == "executor" else None
+
+
 class RecordingMixin:
     async def _record_finding(self, args: dict[str, Any]) -> dict[str, Any]:
         title = args.get("title", "finding")
         loc = args.get("location", "")
         rating = rate(args.get("severity", "info"), args.get("cvss"), args.get("cvss_vector"))
         async with session_scope() as s:
+            await findings_repo.lock_session(s, self.session_id)
             wanted = str(args.get("id") or "").strip()
             if wanted:
                 target = await findings_repo.get(s, wanted)
@@ -278,7 +289,7 @@ class RecordingMixin:
             if target is not None:
                 target = await findings_repo.lock(s, target.id)
                 rating = await self._merge_finding(s, target, args, rating, correct=bool(wanted))
-                await self._bind_traffic(s, target, loc, fresh=False)
+                await self._bind_traffic(s, target, title, loc, fresh=False)
                 fid, sev, kept = target.id, target.severity, target.title
             else:
                 finding = await findings_repo.create(s, {
@@ -292,7 +303,7 @@ class RecordingMixin:
                     "references": args.get("references"),
                 })
                 fid, sev = finding.id, finding.severity
-                await self._bind_traffic(s, finding, loc, fresh=True)
+                await self._bind_traffic(s, finding, title, loc, fresh=True)
                 if args.get("evidence"):
                     finding.evidence_response = _append_evidence(finding.evidence_response, str(args["evidence"]))
                     await s.flush()
@@ -348,21 +359,30 @@ class RecordingMixin:
         await s.flush()
         return kept
 
-    async def _bind_traffic(self, s, finding, loc: str, fresh: bool) -> None:
+    def _sent_by(self) -> dict[str, str | None]:
+        """Which agent of this run sent each captured request."""
+        if "_traffic_senders" not in self.__dict__:
+            self._traffic_senders: dict[str, str | None] = {}
+        return self._traffic_senders
+
+    async def _bind_traffic(self, s, finding, title: str, loc: str, fresh: bool) -> None:
+        """Link the requests that show this finding. The orchestrator sends none itself, so for a finding it
+        records from a report the requests of all its executors count."""
         if not loc:
             return
-        from urllib.parse import urlparse
-        try:
-            host = urlparse(loc).hostname or loc
-        except Exception:
-            host = loc
-        recent = await proxy_repo.recent_for_host(s, self.session_id, host, limit=10, unbound_only=True)
-        if not recent:
+        agent = _executor_id()
+        own = [entry_id for entry_id, sender in self._sent_by().items() if agent is None or sender == agent]
+        if not own:
             return
-        await proxy_repo.bind_to_finding(s, [r.id for r in recent], finding.id)
+        entries = await proxy_repo.unbound(s, self.session_id, own[-MAX_LOOKED_AT:])
+        default = findings_repo.default_host(getattr(self, "targets", None))
+        found = matching(entries, title, loc, default)[:MAX_BOUND_REQUESTS]
+        if not found:
+            return
+        await proxy_repo.bind_to_finding(s, [r.id for r in found], finding.id)
         if fresh:
-            evidence_req = recent[0].request_body or recent[0].url
-            evidence_resp = recent[0].response_body
+            evidence_req = found[0].request_body or found[0].url
+            evidence_resp = found[0].response_body
             if evidence_req:
                 finding.evidence_request = evidence_req
             if evidence_resp:
@@ -409,10 +429,11 @@ class RecordingMixin:
 
         try:
             async with session_scope() as s:
-                for row in rows:
-                    await proxy_repo.create_full(s, self.session_id, row)
+                saved = [await proxy_repo.create_full(s, self.session_id, row) for row in rows]
         except Exception:
-            pass
+            return
+        agent = _executor_id()
+        self._sent_by().update({entry.id: agent for entry in saved if entry is not None})
 
     async def _record_loot(self, args: dict[str, Any]) -> dict[str, Any]:
         label = args.get("label", "loot")
@@ -425,16 +446,27 @@ class RecordingMixin:
         await self._event("orchestrator", "net", f"loot: {args.get('kind', 'item')} {label}")
         return {"recorded": True}
 
-    async def _record_host(self, args: dict[str, Any]) -> dict[str, Any]:
-        host = args.get("host", "")
+    async def _record_host(self, args: dict[str, Any], *, by_address: bool = False) -> dict[str, Any]:
+        host, port = split_host(args.get("host", ""))
         if not host:
             return {"recorded": False}
+        ip = args.get("ip")
+        ports = clean_ports(args.get("ports"))
+        if port is not None and all(p["port"] != port for p in ports):
+            ports.append({"port": port, "service": ""})
+        tech = merge_tech([], args.get("tech"))
         async with session_scope() as s:
-            if await hosts_repo.exists(s, self.session_id, host):
+            await hosts_repo.lock_session(s, self.session_id)
+            row = find_host(await hosts_repo.list_for_session(s, self.session_id), host, ip, by_address=by_address)
+            if row is None:
+                await hosts_repo.create(s, {"session_id": self.session_id, "host": host, "ip": ip,
+                                            "ports": ports, "tech": tech, "source": args.get("source", "")})
+            elif not merge_host(row, ip, ports, tech):
                 return {"recorded": False, "duplicate": True}
-            await hosts_repo.create(s, {"session_id": self.session_id, "host": host, "ip": args.get("ip"),
-                                        "ports": args.get("ports") or [], "tech": args.get("tech") or [],
-                                        "source": args.get("source", "")})
+            known, count = (row.host, len(row.ports or [])) if row is not None else (None, 0)
+        if known is not None:
+            await self._event("recon", "net", f"host updated: {known} ({count} ports known)")
+            return {"recorded": True, "merged_into": known}
         await self._event("recon", "net", f"host: {host}")
         return {"recorded": True}
 

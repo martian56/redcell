@@ -28,6 +28,13 @@ if [ ! -f .env ]; then
   echo "==> wrote .env from .env.example"
 fi
 
+if [ ! -f apps/web/.env ]; then
+  sed 's/^VITE_API_MODE=.*/VITE_API_MODE=http/' apps/web/.env.example > apps/web/.env
+  echo "==> wrote apps/web/.env, so the web app uses the API"
+elif ! grep -qE '^[[:space:]]*VITE_API_MODE[[:space:]]*=[[:space:]]*["'\'']?http' apps/web/.env; then
+  echo "==> apps/web/.env does not set VITE_API_MODE=http, so the web app shows demo data and does not use the API"
+fi
+
 echo "==> web dependencies"
 (cd apps/web && bun install)
 

@@ -4,9 +4,12 @@ show the operator what was read for them."""
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
+from functools import partial
 from typing import Any
 
 from ... import attachments as att_mod
+from ... import helper_models
 from ...bus import chat_channel
 from ...config import settings
 from ...db import session_scope
@@ -37,7 +40,46 @@ class OperatorMediaMixin:
         return data
 
     async def _hydrate(self, messages: list[dict[str, Any]], client=None) -> list[dict[str, Any]]:
-        return await media.hydrate(messages, main=self._main_model(client), loader=self._media_bytes)
+        main = self._main_model(client)
+        fallback = main != self._main_model() and settings.run_mode == "live"
+        reader = partial(self._read_for_fallback, main) if fallback else None
+        return await media.hydrate(messages, main=main, loader=self._media_bytes, reader=reader)
+
+    async def _read_for_fallback(self, main: tuple[str, str], item: dict[str, Any]) -> str:
+        """What a helper model reads in a file the fallback `main` cannot take. Read once per run."""
+        readings: dict[str, str] = self.__dict__.setdefault("_fallback_readings", {})
+        fid, name = str(item.get("fileId") or ""), str(item.get("name") or "file")
+        if fid in readings:
+            return readings[fid]
+        att = {"fileId": fid, "filename": name, "contentType": item.get("mime")}
+        prepared = await media.prepare([att], main=main, resolver=partial(self._fallback_helper, main))
+        if prepared.cost or prepared.tokens:
+            await self._book_usage({"usage_tokens": prepared.tokens, "cost": prepared.cost}, "helper")
+        if any(u.get("derivedText") for u in prepared.updates.values()):
+            readings[fid] = "\n".join(prepared.lines)
+        else:
+            readings[fid] = f"[You cannot open {name}, and no other model could read it for you.]"
+            await self._operator_notice(f"The fallback model {main[1]} cannot open {name}, and no other model could "
+                                        "read it. The run goes on without it.")
+        return readings[fid]
+
+    async def _fallback_helper(self, main: tuple[str, str], task: str) -> helper_models.Resolution:
+        """The helper for a fallback model. The primary has just failed, so it is not asked to help."""
+        primary = self._main_model()
+        async with session_scope() as s:
+            providers, keyed, choices, _ = await helper_models.context(s)
+        choice = choices.get(task) or {}
+        if choice.get("main") or (choice.get("provider"), choice.get("model")) == primary:
+            choice = {}
+        pools = [[replace(p, models=tuple(m for m in p.models if (p.id, m) != primary)) for p in providers]]
+        if main[0] != primary[0]:
+            pools.insert(0, [p for p in providers if p.id != primary[0]])
+        for pool in pools:
+            found = await asyncio.to_thread(helper_models.resolve_helper, task, main=main, providers=pool,
+                                            keyed=keyed, choice=choice)
+            if found.available:
+                break
+        return replace(found, native=False)
 
     async def _stage_operator_files(self, atts: list[dict]) -> set[str]:
         staged: set[str] = set()
