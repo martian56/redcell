@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
+from urllib.parse import quote
 
 from sqlalchemy.exc import DBAPIError
 
@@ -136,7 +137,7 @@ def proxy_url_with_creds(proxy, secret: str | None) -> str:
     user = getattr(proxy, "username", None)
     if user and secret and "@" not in url.split("://", 1)[1]:
         scheme, rest = url.split("://", 1)
-        return f"{scheme}://{user}:{secret}@{rest}"
+        return scheme + "://" + quote(user, safe="") + ":" + quote(secret, safe="") + "@" + rest
     return url
 
 
