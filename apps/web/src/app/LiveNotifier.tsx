@@ -104,6 +104,10 @@ export function LiveNotifier() {
         if (sev === 'critical' || sev === 'high') {
           browserNotify(`REDCELL: ${sev} finding`, { body: text, tag: `f-${e.id}`, onClick: focusSession });
         }
+      } else if (e.type === 'net' && text.startsWith('intel: ')) {
+        void qc.invalidateQueries({ queryKey: ['intel', sessionId] });
+      } else if (e.type === 'net' && text.startsWith('saved file ')) {
+        void qc.invalidateQueries({ queryKey: ['files', sessionId] });
       }
     };
     const un1 = api.chat.subscribe(runId, onChat, (up) => up && onChat());
