@@ -73,7 +73,7 @@ def _title_params(title: str) -> set[str]:
 
 def _wanted(location: str, default_host: str) -> Place | None:
     text = _METHOD_RE.sub("", (location or "").strip())
-    text = text.split()[0] if text else ""
+    text = text.split()[0].rstrip(",;") if text else ""
     if not text:
         return None
     place = _place(text, sent=False)

@@ -32,6 +32,9 @@ def _sent(url, method="GET", body=None, response=None):
     ("SQL injection in `user` parameter", "/login", f"{HOST}/login", "user=a'&pw=b"),
     ("NoSQL injection in 'user' parameter", "/login", f"{HOST}/login", '{"user": {"$ne": 1}}'),
     ("Missing headers", HOST, f"{HOST}/", None),
+    ("Missing headers", f"{HOST}/login, {HOST}/register", f"{HOST}/login", None),
+    ("Missing headers", f"{HOST}/login; {HOST}/register", f"{HOST}/login", None),
+    ("Missing headers", f"{HOST}/a,b", f"{HOST}/a,b", None),
 ])
 def test_requests_that_show_the_finding(title, location, url, body):
     entry = _sent(url, "POST" if body else "GET", body)
@@ -48,6 +51,8 @@ def test_requests_that_show_the_finding(title, location, url, body):
     ("Hard coded key", "src/app.py:12", f"{HOST}/src/app.py"),
     ("Missing headers", HOST, f"{HOST}/robots.txt"),
     ("Anything", "", f"{HOST}/"),
+    ("Missing headers", f"{HOST}/a,b", f"{HOST}/a"),
+    ("Missing headers", f"{HOST}/login, {HOST}/register", f"{HOST}/register"),
 ])
 def test_requests_that_do_not(title, location, url):
     assert matching([_sent(url)], title, location, "10.0.0.5:5000") == []
