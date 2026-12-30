@@ -14,6 +14,7 @@ from arq.jobs import Job
 
 from .config import settings
 from .logs import get_logger
+from .steer import until_redis_answers
 
 BEAT_EVERY = 20
 BEAT_EXPIRES = 120
@@ -22,11 +23,18 @@ CHECK_EVERY = 60
 LEASE_TTL = 60
 LEASE_RENEW = 20
 LEASE_MARGIN = 10
+TAKEOVER_AFTER = LEASE_TTL + 5
+RESTART_EXPIRES = 3600
 REDIS_ANSWER = 5
 REDIS_RETRY = 2
 _CHECK_KEY = "run-lost-check"
 _RECOVERY_JOB = "resume-running:"
-_RENEW_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
+_HOLD_OWNER = """
+local holder = redis.call('get', KEYS[1])
+if holder and holder ~= ARGV[1] then return 0 end
+redis.call('set', KEYS[1], ARGV[1], 'ex', ARGV[2])
+return 1
+"""
 _RELEASE_OWNER = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
 _MARK_RESTART = "local cur = redis.call('get', KEYS[1]); if cur then redis.call('set', KEYS[2], cur, 'ex', ARGV[1]); return 1 end; return 0"
 _TAKE_RESTART = "if redis.call('get', KEYS[1]) == ARGV[1] then redis.call('del', KEYS[1]); return 1 end; return 0"
@@ -54,10 +62,6 @@ def _client(r=None):
 
 class RunOwnershipLost(Exception):
     """The worker lost its ownership lease for a run and stopped acting on it."""
-
-
-class LeaseAcquireTimeout(TimeoutError):
-    """Acquiring a run's ownership lease timed out before Redis answered."""
 
 
 class RunLease:
@@ -117,16 +121,23 @@ async def beating(run_id: str) -> AsyncIterator[None]:
                 await task
 
 
-async def acquire_owner(run_id: str, r=None) -> str | None:
+async def acquire_owner(run_id: str, r=None) -> tuple[str, float] | None:
+    """The owner token and the time it was asked for, or None when another worker owns the run.
+    Waits while Redis is down, and gives the lease back when the wait is cancelled."""
     client = _client(r)
+    clock = asyncio.get_running_loop().time
     token = uuid4().hex
+
+    async def ask() -> tuple[str, float] | None:
+        asked = clock()
+        taken = await client.eval(_HOLD_OWNER, 1, _owner_key(run_id), token, LEASE_TTL)
+        return (token, asked) if taken else None
+
     try:
-        async with asyncio.timeout(REDIS_ANSWER):
-            taken = await client.set(_owner_key(run_id), token, nx=True, ex=LEASE_TTL)
-    except TimeoutError as exc:
+        return await until_redis_answers(ask)
+    except asyncio.CancelledError:
         await release_owner(run_id, token, client)
-        raise LeaseAcquireTimeout(run_id) from exc
-    return token if taken else None
+        raise
 
 
 async def release_owner(run_id: str, token: str, r=None) -> None:
@@ -147,7 +158,7 @@ async def has_owner(run_id: str, r=None) -> bool:
 
 async def mark_restart(run_id: str, r=None) -> bool:
     client = _client(r)
-    return bool(await client.eval(_MARK_RESTART, 2, _owner_key(run_id), _restart_key(run_id), BEAT_EXPIRES))
+    return bool(await client.eval(_MARK_RESTART, 2, _owner_key(run_id), _restart_key(run_id), RESTART_EXPIRES))
 
 
 async def has_restart(run_id: str, r=None) -> bool:
@@ -186,12 +197,12 @@ async def owning(run_id: str, r=None) -> AsyncIterator[RunLease | None]:
     loop = asyncio.get_running_loop()
     clock = loop.time
     lease_time = LEASE_TTL - LEASE_MARGIN
-    started = clock()
-    token = await acquire_owner(run_id, client)
-    if token is None:
+    held = await acquire_owner(run_id, client)
+    if held is None:
         yield None
         return
-    deadline = started + lease_time
+    token, asked_at = held
+    deadline = asked_at + lease_time
     run_lease = RunLease(run_id, token)
     if clock() >= deadline:
         run_lease._lost = True
@@ -214,7 +225,7 @@ async def owning(run_id: str, r=None) -> AsyncIterator[RunLease | None]:
             asked = clock()
             try:
                 async with asyncio.timeout(REDIS_ANSWER):
-                    kept = await client.eval(_RENEW_OWNER, 1, _owner_key(run_id), token, LEASE_TTL)
+                    kept = await client.eval(_HOLD_OWNER, 1, _owner_key(run_id), token, LEASE_TTL)
             except Exception as exc:
                 get_logger("liveness").warning("could not renew ownership of run %s: %s", run_id, exc)
                 delay = REDIS_RETRY

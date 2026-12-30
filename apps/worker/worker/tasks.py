@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from redcell_core import liveness
+from redcell_core import liveness, steer
 from redcell_core.bus import bus, chat_channel
 from redcell_core.config import settings
 from redcell_core.db import session_scope
@@ -42,22 +42,24 @@ class RetestResult:
     problem: str = ""
 
 
-async def run_engagement(ctx, run_id: str) -> None:
+async def _check_owner_later(redis_client, run_id: str) -> None:
+    if redis_client is not None:
+        await steer.until_redis_answers(lambda: redis_client.enqueue_job(
+            "run_engagement", run_id, True, _defer_by=liveness.TAKEOVER_AFTER))
+
+
+async def run_engagement(ctx, run_id: str, owner_checked: bool = False) -> None:
+    """Run the engagement if no other worker owns it. A job that finds an owner looks once more after that
+    lease would have expired, so a dead worker's lease never leaves the run without a job."""
     redis_client = ctx.get("redis") if isinstance(ctx, dict) else None
     claimed = False
     lease_token: str | None = None
     try:
         async with liveness.owning(run_id, redis_client) as lease:
             if lease is None:
-                if (
-                    redis_client is not None
-                    and await liveness.has_restart(run_id, redis_client)
-                    and run_id not in await liveness.waiting_for_worker(redis_client)
-                ):
-                    await redis_client.enqueue_job("run_engagement", run_id, _defer_by=liveness.LEASE_TTL)
-                    _log.info("run %s has a restart pending while its previous owner exits, deferred takeover", run_id)
-                    return
-                _log.info("run %s already has a live owner, skipping duplicate job", run_id)
+                _log.info("run %s already has an owner, skipping this job", run_id)
+                if not owner_checked or await liveness.has_restart(run_id, redis_client):
+                    await _check_owner_later(redis_client, run_id)
                 return
             lease_token = lease.token
             await liveness.clear_restart(run_id, redis_client, except_token=lease_token)
@@ -71,13 +73,9 @@ async def run_engagement(ctx, run_id: str) -> None:
                     await LiveRunner(bus, run_id, lease=lease).run()
                 else:
                     await Simulator(bus).run_one(run_id)
-    except liveness.LeaseAcquireTimeout:
-        _log.warning("timed out acquiring ownership of run %s, re-enqueueing", run_id)
-        if redis_client is not None:
-            await redis_client.enqueue_job("run_engagement", run_id, _defer_by=liveness.REDIS_RETRY)
-        return
     except liveness.RunOwnershipLost:
         _log.warning("lost ownership of run %s, stopping its job", run_id)
+        await _check_owner_later(redis_client, run_id)
         return
     if (
         redis_client is not None
@@ -118,16 +116,7 @@ async def resume_running(ctx) -> None:
         return
     redis_client = ctx["redis"]
     waiting = await liveness.waiting_for_worker(redis_client)
-    for r in running:
-        if r.id in waiting:
-            continue
-        if await liveness.has_owner(r.id, redis_client):
-            await redis_client.enqueue_job("run_engagement", r.id, _defer_by=liveness.LEASE_TTL)
-            continue
-        await redis_client.enqueue_job("run_engagement", r.id)
-    for r in queued:
-        if r.id in waiting or await liveness.has_owner(r.id, redis_client):
-            continue
+    for r in [*running, *(q for q in queued if q.id not in waiting)]:
         await redis_client.enqueue_job("run_engagement", r.id)
 
 

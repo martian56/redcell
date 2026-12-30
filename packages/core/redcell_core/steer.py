@@ -349,13 +349,13 @@ def _planning_dirty_key(run_id: str) -> str:
     return f"planning-dirty:{run_id}"
 
 
-async def _until_redis_answers[T](ask: Callable[[], Awaitable[T]]) -> T:
+async def until_redis_answers[T](ask: Callable[[], Awaitable[T]]) -> T:
     while True:
         try:
             async with asyncio.timeout(REDIS_ANSWER):
                 return await ask()
         except Exception as exc:
-            get_logger("steer").warning("planning waits for Redis: %s", exc)
+            get_logger("steer").warning("waiting for Redis: %s", exc)
         await asyncio.sleep(REDIS_RETRY)
 
 
@@ -363,7 +363,7 @@ async def acquire_planning(run_id: str) -> str | None:
     """The owner token of the planning lock, or None when another turn holds it. Waits while Redis is down.
     The run counts as pending from here until its turn releases the lock."""
     token = uuid.uuid4().hex
-    taken = await _until_redis_answers(lambda: _r.eval(
+    taken = await until_redis_answers(lambda: _r.eval(
         _TAKE_PLANNING, 2, _planning_lock_key(run_id), _PENDING_PLANNING_KEY, token, PLANNING_LOCK_TTL, run_id))
     return token if taken else None
 
@@ -425,7 +425,7 @@ async def pending_planning() -> list[str]:
 
 async def mark_planning_dirty(run_id: str, only_if_marked: bool = False) -> bool:
     """Say that operator input is waiting. With only_if_marked, False when a turn has already taken it."""
-    return bool(await _until_redis_answers(lambda: _r.set(
+    return bool(await until_redis_answers(lambda: _r.set(
         _planning_dirty_key(run_id), "1", ex=PLANNING_DIRTY_TTL, xx=only_if_marked)))
 
 
