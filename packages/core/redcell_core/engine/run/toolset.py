@@ -131,9 +131,13 @@ class ToolsetMixin:
         if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
             return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
-        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20]}
-                   for h in hosts[:20]]
-        return {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
+        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20],
+                    "timed_out": h["timed_out"]} for h in hosts[:20]]
+        result = {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
+        if timed_out := [h["ip"] or "".join(h["hostnames"][:1]) for h in hosts if h["timed_out"]]:
+            result |= {"timed_out": timed_out, "note": "nmap ran out of time on these hosts, so their open ports "
+                                                       "are incomplete or unknown. Scan them again, one at a time."}
+        return result
 
     async def _run_nuclei(self, args: dict[str, Any]) -> dict[str, Any]:
         target = str(args.get("target", "")).strip()
