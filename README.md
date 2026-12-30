@@ -183,7 +183,7 @@ It downloads REDCELL into `~/redcell`, installs git and Docker if they are missi
 2. **A domain pointed straight at this server** - Caddy provisions a Let's Encrypt certificate automatically (point an A or AAAA record at the server first) and serves `https://your-domain`.
 3. **A domain behind Cloudflare, Coolify, or another proxy or CDN** - the proxy provides the public HTTPS certificate and forwards to this server. The origin serves both plain HTTP (:80) and a self-signed HTTPS (:443), so it works with a proxy that connects over HTTP or one that accepts the origin's certificate (for Cloudflare, SSL mode Full; Full (strict) needs a Cloudflare Origin Certificate).
 
-It writes your answers to `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. Sign in as `admin` and change it. To change how it is reached later, run `./deploy.sh` in `~/redcell` and pick a different option. Running the one-liner again updates the copy and redeploys.
+It writes your answers to `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. Sign in as `admin` and change it. If you set `REDCELL_ADMIN_USERNAME` or `REDCELL_ADMIN_PASSWORD` before the first deploy, sign in with those instead; the script does not print a password you chose. To change how it is reached later, run `./deploy.sh` in `~/redcell` and pick a different option. Running the one-liner again updates the copy and redeploys.
 
 To skip the questions, for example from a provisioning script, give the answers up front:
 
