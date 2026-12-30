@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Session, SessionSettingsValues } from '@redcell/api-client';
 import { useRuns, useSession, useUpdateSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
@@ -35,6 +35,11 @@ export function SessionSettingsPanel() {
   const [values, setValues] = useState<SessionSettingsValues | null>(null);
   const [saved, setSaved] = useState<SessionSettingsValues | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (error) alertRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
 
   const server = session ? valuesOf(session) : null;
   if (server && (!saved || !same(server, saved))) {
@@ -90,7 +95,11 @@ export function SessionSettingsPanel() {
           />
           <AssessmentFiles sessionId={session.id} />
           {error ? (
-            <div role="alert" className="mb-3 rounded-[var(--radius)] border border-crit bg-panel2 px-3 py-2 text-[11.5px] text-crit">
+            <div
+              ref={alertRef}
+              role="alert"
+              className="mb-3 rounded-[var(--radius)] border border-crit bg-panel2 px-3 py-2 text-[11.5px] text-crit"
+            >
               {error}
             </div>
           ) : null}

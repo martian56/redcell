@@ -388,4 +388,25 @@ describe('Session settings exclusions', () => {
     expect(field.value).toBe('payroll intranet');
     await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).not.toBeDisabled());
   });
+
+  it('scrolls the refusal into view and keeps what was typed', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      vi.spyOn(h.client.sessions, 'update').mockRejectedValue(
+        Object.assign(new Error('422'), { status: 422, detail: 'Refused.' }),
+      );
+      renderPanel();
+      const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+      fireEvent.change(field, { target: { value: 'payroll intranet' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      const alert = await screen.findByRole('alert');
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+      expect(scrollIntoView.mock.instances[0]).toBe(alert);
+      expect(field.value).toBe('payroll intranet');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
 });
