@@ -58,12 +58,16 @@ async def test_calls_far_below_a_cent_still_add_up(session):
     assert (await _booked(rid))[3] == pytest.approx(0.0001)
 
 
-@pytest.mark.parametrize("content", [json.dumps({"executive_summary": "Tested."}), "not json", ""])
-async def test_the_report_text_is_booked_even_when_it_cannot_be_used(session, content):
+@pytest.mark.parametrize(("content", "booked"), [
+    (json.dumps({"executive_summary": "Tested."}), (120, 100, 20, 0.25)),
+    ("not json", (240, 200, 40, 0.5)),
+    ("", (240, 200, 40, 0.5)),
+])
+async def test_every_report_call_is_booked_including_the_retry_after_bad_output(session, content, booked):
     rid = await _run(session.id, 1)
     out = await write_narrative(ReportLLM({"content": content, **USED}), session, [], [], [])
     assert out["executive_summary"]
-    assert await _booked(rid) == (120, 100, 20, 0.25)
+    assert await _booked(rid) == booked
 
 
 async def test_a_failed_report_call_books_nothing(session):
