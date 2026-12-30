@@ -308,6 +308,10 @@ export function EgressNote({
     }
   } else if (proxyId) {
     notes.push({ text: "The egress proxy carries this session's traffic, so the VPN is off. Set the proxy to Direct to pick a VPN." });
+    notes.push({
+      text: 'The proxy is set through environment variables, so tools that read them go through it. Raw tools such as nmap, netcat, hydra and ssh ignore those variables and connect from this host address.',
+      warn: true,
+    });
   }
   if (!notes.length) return null;
   return (

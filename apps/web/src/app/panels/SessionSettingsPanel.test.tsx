@@ -55,6 +55,16 @@ describe('Session settings egress', () => {
     expect(screen.getByText(/so the egress proxy is off/)).toBeInTheDocument();
   });
 
+  it('warns that raw tools bypass the egress proxy', async () => {
+    renderPanel();
+    await waitFor(() => expect(trigger('No VPN')).toBeTruthy());
+    expect(screen.queryByText(/ignore those variables/)).not.toBeInTheDocument();
+    await pick('Direct (no proxy)', 'residential-eu-1');
+    expect(screen.getByText(/nmap, netcat, hydra and ssh ignore those variables/)).toBeInTheDocument();
+    await pick('residential-eu-1', 'Direct (no proxy)');
+    expect(screen.queryByText(/ignore those variables/)).not.toBeInTheDocument();
+  });
+
   it('saves only what changed and never a proxy next to the VPN', async () => {
     const update = vi.spyOn(h.client.sessions, 'update');
     renderPanel();
