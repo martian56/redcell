@@ -22,6 +22,14 @@ def test_parse_filters_out_of_scope_and_junk():
     assert ot.parse_subdomains(out, root="example.com") == ["api.example.com"]
 
 
+def test_parse_keeps_punycode_tld_subdomains():
+    out = "www.xn--e1afmkfd.xn--p1ai\n10.0.0.5\na.example.123\n"
+    assert ot.parse_subdomains(out, root="xn--e1afmkfd.xn--p1ai") == [
+        "www.xn--e1afmkfd.xn--p1ai",
+    ]
+    assert ot.parse_subdomains(out) == ["www.xn--e1afmkfd.xn--p1ai"]
+
+
 def test_parse_without_root_keeps_all_valid_hostnames():
     out = "a.example.com\nb.other.org\n"
     assert ot.parse_subdomains(out) == ["a.example.com", "b.other.org"]
