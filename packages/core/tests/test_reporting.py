@@ -215,10 +215,21 @@ def test_findings_index_shows_the_whole_finding_id_on_one_line():
     assert all(len(c.blPara.lines) == 1 for c in cells)
 
 
-def test_build_pdf_with_no_findings_still_renders():
+def test_build_pdf_with_no_findings_still_renders(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+
     data = build_pdf(_base_ctx([], _narrative(with_findings=False)))
+
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+    assert "No findings were recorded for this engagement." in shown
+    assert "Detailed Findings" not in shown
+
+    finding = _finding(remediation=None, evidence_request=None, evidence_response=None)
+    build_pdf(_base_ctx([finding], _narrative()))
+    assert "Detailed Findings" in shown
 
 
 @pytest.mark.parametrize("count, cover", [
