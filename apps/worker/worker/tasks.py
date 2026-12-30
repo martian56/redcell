@@ -19,6 +19,7 @@ _log = get_logger("worker.tasks")
 
 LOST_RUN = "The worker behind this run is gone. It crashed, or the run passed the 24 hour limit."
 RETEST_CONCURRENCY = 5
+PLANNING_RETRY = 10
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
 _VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|\w+n['\u2019]t)\b", re.I)
@@ -63,9 +64,11 @@ async def compact_run(ctx, run_id: str) -> None:
         _log.exception("could not compact the context of run %s", run_id)
 
 
-async def plan_turn(ctx, run_id: str) -> None:
+async def plan_turn(ctx, run_id: str, again: bool = False) -> None:
     from redcell_core.engine.planning.runner import run_planning_turn
-    await run_planning_turn(bus, run_id)
+    if not await run_planning_turn(bus, run_id, again=again):
+        await ctx["redis"].enqueue_job("plan_turn", run_id, True, _defer_by=PLANNING_RETRY)
+        return
     await compact_run(ctx, run_id)
 
 

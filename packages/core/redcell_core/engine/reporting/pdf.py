@@ -246,14 +246,14 @@ def _findings_index(st, findings, kind: str = "") -> Table:
     for f in findings:
         verified = f.status == "verified"
         rows.append([
-            _p(f.id.replace("finding-", "")[:8], st["small"]),
+            _p(f.id, st["small"]),
             _p(f.title, st["meta"]),
             _Bar(f.severity, SEV.get(f.severity, MUTED), width=22 * mm),
             _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"]),
             _p(_status_label(f.status, kind), st["verified"] if verified else st["small"]),
         ])
     status_w = 28 * mm if kind == "code" else 20 * mm
-    t = Table(rows, colWidths=[21 * mm, None, 26 * mm, 14 * mm, status_w], repeatRows=1)
+    t = Table(rows, colWidths=[26 * mm, None, 26 * mm, 14 * mm, status_w], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
 
