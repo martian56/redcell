@@ -677,3 +677,40 @@ async def test_newly_excluded_pages_are_left(tmp_path):
     mod.write_exclusions(["b.test"], path)
     await netlog._apply_changes(browser, guard, proxy, applied)
     assert left == ["https://b.test/ about:blank"]
+
+
+async def test_browser_manager_explains_an_old_image_that_has_no_running_browser():
+    be = _FakeBackend(responses=['{"ok": false, "error": "BrowserType.connect_over_cdp: connect ECONNREFUSED"}'])
+    out = await BrowserManager(be, "ses-1", exclusions=["admin.test"]).open("https://app.test/")
+    assert out["ok"] is False and "pull the latest redcell-kali image" in out["error"]
+    assert len(be.commands) == 1
+
+
+async def test_browser_manager_still_opens_on_an_old_image_without_exclusions():
+    be = _FakeBackend(responses=['{"ok": false, "error": "unknown action exclusions"}', "ready",
+                                 '{"ok": true, "url": "https://app.test/"}'])
+    assert (await BrowserManager(be, "ses-1").open("https://app.test/"))["ok"] is True
+
+
+async def test_browser_manager_sets_the_list_again_when_the_helper_cannot_read_it():
+    be = _FakeBackend(responses=[
+        '{"ok": true}', "ready",
+        '{"ok": false, "error": "the exclusion list could not be read, so every browser request is blocked"}',
+        '{"ok": true}', '{"ok": true, "url": "https://app.test/"}'])
+    out = await BrowserManager(be, "ses-1", exclusions=["admin.test"]).open("https://app.test/")
+    assert out["ok"] is True
+    assert [c.split()[1] for c in be.commands] == ["exclusions", "start", "open", "exclusions", "open"]
+
+
+async def test_browser_manager_reports_a_browser_that_did_not_start():
+    class _Failing(_FakeBackend):
+        async def run(self, cmd: str, **kw):
+            res = await super().run(cmd, **kw)
+            if cmd == "rc-browserd start":
+                return SimpleNamespace(exit_code=1, output="browser request guard failed to start")
+            return res
+
+    be = _Failing()
+    out = await BrowserManager(be, "ses-1").open("https://app.test/")
+    assert out["ok"] is False and "guard failed to start" in out["error"]
+    assert not any(c.startswith("rc-browser open") for c in be.commands)

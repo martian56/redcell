@@ -21,6 +21,7 @@ from redcell_core.bus import (
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
+from redcell_core.engine.browser import exclusion_error
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.source_folder import source_problem
@@ -559,17 +560,12 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
         return {"ok": False, "detail": "live browser view is local-only for now"}
     container = f"redcell-exec-{session.id[:12]}"
     exclusions = [str(e).strip() for e in (session.exclusions or []) if str(e).strip()]
-    if exclusions:
-        ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
-        if not ok:
-            return {"ok": False, "detail": raw[-200:]}
-        parsed = _last_json_object(raw)
-        if not parsed.get("ok"):
-            err = str(parsed.get("error") or raw[-200:] or "failed to apply browser exclusions")
-            if err.startswith("unknown action"):
-                err = ("the browser helper in this Kali image does not support exclusions; "
-                       "pull the latest redcell-kali image")
-            return {"ok": False, "detail": err[:200]}
+    ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
+    parsed = _last_json_object(raw) if ok else {}
+    if exclusions and not ok:
+        return {"ok": False, "detail": raw[-200:]}
+    if exclusions and not parsed.get("ok"):
+        return {"ok": False, "detail": exclusion_error(parsed.get("error") or raw[-200:])[:200]}
     ok, raw = await _docker_exec(container, "rc-browserd", "start")
     return {"ok": ok, "detail": raw[-200:]}
 

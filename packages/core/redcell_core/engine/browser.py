@@ -252,6 +252,19 @@ def _clean_exclusions(exclusions: list[str] | None) -> list[str]:
     return out
 
 
+NO_EXCLUSION_SUPPORT = ("the browser helper in this Kali image does not support exclusions; "
+                        "pull the latest redcell-kali image")
+
+
+def exclusion_error(error: Any) -> str:
+    """Why handing the exclusions to the browser helper failed. An image from before the exclusions action
+    connects to the browser first, so it can also fail on that connection."""
+    text = str(error or "")
+    if text.startswith("unknown action") or "connect_over_cdp" in text:
+        return NO_EXCLUSION_SUPPORT
+    return text or "failed to apply browser exclusions"
+
+
 class BrowserManager:
     def __init__(
         self,
@@ -287,12 +300,7 @@ class BrowserManager:
                 self._synced_exclusions = list(clean)
                 return out
             self._synced_exclusions = None
-            if str(out.get("error") or "").startswith("unknown action"):
-                out["error"] = (
-                    "the browser helper in this Kali image does not support exclusions; "
-                    "pull the latest redcell-kali image"
-                )
-            return out
+            return {**out, "ok": False, "error": exclusion_error(out.get("error"))}
 
     async def ensure_started(self) -> None:
         if self._exclusions and self._synced_exclusions != self._exclusions:
@@ -301,7 +309,11 @@ class BrowserManager:
                 raise RuntimeError(str(sync.get("error") or "failed to apply browser exclusions"))
         if self._started:
             return
-        await self.backend.run("rc-browserd start")
+        if self._synced_exclusions is None:
+            await self.sync_exclusions(self._exclusions, force=True)
+        res = await self.backend.run("rc-browserd start")
+        if getattr(res, "exit_code", 0):
+            raise RuntimeError(f"the browser did not start: {str(getattr(res, 'output', '')).strip()[-200:]}")
         self._started = True
         if self._synced_exclusions is None and not self._exclusions:
             self._synced_exclusions = []
@@ -337,9 +349,18 @@ class BrowserManager:
             sync = await self.sync_exclusions(self._exclusions)
             if sync is not None and not sync.get("ok"):
                 return sync
-        await self.ensure_started()
+        try:
+            await self.ensure_started()
+        except RuntimeError as exc:
+            return {"ok": False, "error": str(exc)}
         out = await self._run_helper(*parts, timeout=timeout)
-        if "browser exclusion guard is not running" in str(out.get("error") or ""):
+        error = str(out.get("error") or "")
+        if "exclusion list could not be read" in error:
+            sync = await self.sync_exclusions(self._exclusions, force=True)
+            if sync is not None and not sync.get("ok"):
+                return sync
+            out = await self._run_helper(*parts, timeout=timeout)
+        elif "browser exclusion guard is not running" in error:
             await self.backend.run("rc-browserd start")
             out = await self._run_helper(*parts, timeout=timeout)
         return out
