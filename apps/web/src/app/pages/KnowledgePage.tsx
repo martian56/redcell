@@ -657,12 +657,14 @@ export function KnowledgePage() {
 
       {openMemory && <EngagementDialog memory={openMemory} sessions={sessions} onClose={() => setOpenMemory(null)} />}
 
-      <KnowledgeDialog
-        open={adding}
-        onClose={() => setAdding(false)}
-        onSave={handleCreate}
-        saving={createKnowledge.isPending}
-      />
+      {adding && (
+        <KnowledgeDialog
+          open
+          onClose={() => setAdding(false)}
+          onSave={handleCreate}
+          saving={createKnowledge.isPending}
+        />
+      )}
 
       {editing && (
         <KnowledgeDialog

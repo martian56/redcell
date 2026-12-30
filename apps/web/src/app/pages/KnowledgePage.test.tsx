@@ -184,6 +184,25 @@ describe('KnowledgePage origins', () => {
     expect(within(dialog).getByLabelText('Confidence (0.0 to 1.0)')).toHaveClass('input');
   });
 
+  it('opens an empty form again after saving a new entry', async () => {
+    renderAt('/knowledge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Content'), { target: { value: 'Use a fresh token.' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'vulnerability' }));
+    fireEvent.change(within(dialog).getByLabelText('Tags (comma-separated)'), { target: { value: 'auth, token' } });
+    fireEvent.change(within(dialog).getByLabelText('Confidence (0.0 to 1.0)'), { target: { value: '0.4' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByLabelText('Content')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Tags (comma-separated)')).toHaveValue('');
+    expect(within(dialog).getByLabelText('Confidence (0.0 to 1.0)')).toHaveValue(1);
+    expect(within(dialog).getByText('technique')).toHaveClass('active');
+  });
+
   it('still edits and deletes entries', async () => {
     renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
