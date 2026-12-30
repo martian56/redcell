@@ -1529,6 +1529,7 @@ svg.chart {
   font-size: 12.5px;
 }
 .kv .k {
+  flex-shrink: 0;
   color: var(--tx-3);
   flex-shrink: 0;
 }

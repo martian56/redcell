@@ -76,3 +76,13 @@ async def test_line_mode_echo_is_published_before_the_input(monkeypatch):
 async def test_shells_that_echo_themselves_get_no_local_echo(monkeypatch, kind):
     shell_id, published = await _published_by_write(monkeypatch, kind, "id\r")
     assert published == [(shell_input_channel(shell_id), "id\r")]
+
+
+@pytest.mark.asyncio
+async def test_write_to_a_terminal_that_failed_to_open_is_refused():
+    shell_id = await _session_shell("interactive")
+    async with session_scope() as s:
+        await shells_repo.set_status(s, shell_id, "closed")
+        with pytest.raises(HTTPException) as exc:
+            await write_shell(shell_id, ShellWriteInput(data="id\n"), s)
+    assert exc.value.status_code == 409

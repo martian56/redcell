@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useUI } from '@/store/ui';
-import { useRunEvents } from '@/features/hooks';
+import { useRunEventLog } from '@/features/hooks';
 import { hhmmss } from '@/lib/format';
 import { cn } from '@/lib/cn';
+import { LoadError } from '@/components/ui/LoadError';
 import { eventText, isFeedEvent } from '@/lib/plan';
 import { Empty } from '@/components/ui/primitives';
 import type { EventMsg, EventType } from '@redcell/api-client';
@@ -76,9 +77,11 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
 
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
-  const events = useRunEvents(runId, 80).filter(isFeedEvent);
+  const log = useRunEventLog(runId, 80);
+  const events = log.events.filter(isFeedEvent);
 
   if (!runId) return <Empty>No active run.</Empty>;
+  if (events.length === 0 && log.failed) return <LoadError what="the activity" onRetry={log.retry} />;
   if (events.length === 0) return <Empty>Waiting for activity…</Empty>;
 
   return (

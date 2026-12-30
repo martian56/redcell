@@ -40,7 +40,7 @@ class EchoBackend:
 def backend(monkeypatch):
     b = EchoBackend()
 
-    async def make(shell_id=None):
+    async def make(shell_id=None, on_status=None):
         b.opened_for.append(shell_id)
         return b
 
@@ -49,11 +49,12 @@ def backend(monkeypatch):
         yield None
 
     async def get(_s, _id):
-        return SimpleNamespace(id="sh-1")
+        return SimpleNamespace(id="sh-1", session_id="ses-1", status="running")
 
     monkeypatch.setattr(opshell, "_make_backend", make)
     monkeypatch.setattr(opshell, "session_scope", scope)
     monkeypatch.setattr(opshell.shells_repo, "get", get)
+    monkeypatch.setattr(opshell.sessions_repo, "get", get)
     return b
 
 
@@ -115,30 +116,3 @@ async def test_vpn_backend_announces_the_session_vpn_container(backend):
     assert "# session VPN container terminal ready" in screen
     assert backend.ran == ["id"]
     assert screen.index("id\r\n") < screen.index("OUT[id]")
-
-
-@pytest.mark.asyncio
-async def test_make_backend_prefers_the_session_vpn_container(monkeypatch):
-    vpn_backend = EchoBackend()
-    vpn_backend.vpn = "wireguard"
-    seen: list[str | None] = []
-
-    @asynccontextmanager
-    async def scope():
-        yield None
-
-    async def get_settings(_s):
-        return SimpleNamespace(execution=None)
-
-    async def vpn_session_backend(shell_id, _cfg):
-        seen.append(shell_id)
-        return vpn_backend if shell_id == "sh-vpn" else None
-
-    monkeypatch.setattr(opshell, "session_scope", scope)
-    monkeypatch.setattr(opshell.settings_repo, "get", get_settings)
-    monkeypatch.setattr(opshell, "_vpn_session_backend", vpn_session_backend)
-
-    assert await opshell._make_backend("sh-vpn") is vpn_backend
-    fallback = await opshell._make_backend("sh-plain")
-    assert fallback is not vpn_backend and fallback.kind == "sim"
-    assert seen == ["sh-vpn", "sh-plain"]

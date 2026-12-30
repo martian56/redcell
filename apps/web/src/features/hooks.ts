@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
@@ -863,31 +863,58 @@ export function mergeChat(prev: ChatMessage[], incoming: ChatMessage[]): ChatMes
     .map((x) => x.m);
 }
 
+function useHistoryRetry() {
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const waiting = useRef<(() => void) | null>(null);
+  const settle = useCallback((worked: boolean) => {
+    setFailed(!worked);
+    waiting.current?.();
+    waiting.current = null;
+  }, []);
+  const retry = useCallback(
+    () =>
+      new Promise<void>((done) => {
+        waiting.current = done;
+        setAttempt((n) => n + 1);
+      }),
+    [],
+  );
+  return { failed, setFailed, attempt, retry, settle };
+}
+
 export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
   const shownSession = useRef(sessionId);
   shownSession.current = sessionId;
 
   useEffect(() => {
-    let active = true;
     setMessages([]);
     setLoaded(false);
+    setFailed(false);
+  }, [api, sessionId, setFailed]);
+
+  useEffect(() => {
+    let active = true;
     if (!sessionId) return;
     api.chat
       .sessionHistory(sessionId)
       .then((h) => {
-        if (active) setMessages((live) => mergeChat(h, live));
+        if (!active) return;
+        setMessages((live) => mergeChat(h, live));
+        setLoaded(true);
+        settle(true);
       })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoaded(true);
+      .catch(() => {
+        if (active) settle(false);
       });
     return () => {
       active = false;
     };
-  }, [api, sessionId]);
+  }, [api, sessionId, attempt, settle]);
 
   useEffect(() => {
     if (!runId) return;
@@ -913,16 +940,33 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
     if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
   };
 
-  return { messages, send, loaded };
+  return { messages, send, loaded, failed, retry };
+}
+
+const eventTime = (e: EventMsg) => {
+  const t = Date.parse(e.ts);
+  return Number.isNaN(t) ? Number.MAX_VALUE : t;
+};
+
+function mergeEvents(live: EventMsg[], history: EventMsg[], max: number): EventMsg[] {
+  const seen = new Set(live.map((e) => e.id));
+  return [...live, ...history.filter((e) => !seen.has(e.id))]
+    .sort((a, b) => eventTime(b) - eventTime(a))
+    .slice(0, max);
 }
 
 /** Run event stream, newest first, capped. Loads durable history on mount, then merges live events. */
-export function useRunEvents(runId: string | null, max = 60) {
+export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
-  const [events, setEvents] = useState<import('@redcell/api-client').EventMsg[]>([]);
+  const [events, setEvents] = useState<EventMsg[]>([]);
+  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
+  useEffect(() => {
+    setEvents([]);
+    setFailed(false);
+  }, [api, runId, max, setFailed]);
+
   useEffect(() => {
     let active = true;
-    setEvents([]);
     if (!runId) return;
     // Subscribe first so no live event is lost while history loads.
     const unsub = api.events.subscribe(runId, (e) => {
@@ -932,18 +976,22 @@ export function useRunEvents(runId: string | null, max = 60) {
       .history(runId, { limit: max })
       .then((h) => {
         if (!active) return;
-        setEvents((live) => {
-          const seen = new Set(live.map((e) => e.id));
-          return [...live, ...h.filter((e) => !seen.has(e.id))].slice(0, max);
-        });
+        setEvents((live) => mergeEvents(live, h, max));
+        settle(true);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) settle(false);
+      });
     return () => {
       active = false;
       unsub();
     };
-  }, [api, runId, max]);
-  return events;
+  }, [api, runId, max, attempt, settle]);
+  return { events, failed, retry };
+}
+
+export function useRunEvents(runId: string | null, max = 60): EventMsg[] {
+  return useRunEventLog(runId, max).events;
 }
 
 const byTime = (a: KnowledgeUse, b: KnowledgeUse) => Date.parse(a.ts) - Date.parse(b.ts);
