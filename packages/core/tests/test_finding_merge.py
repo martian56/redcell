@@ -1,12 +1,14 @@
 """A run records one finding per weakness and merges restatements (issue #454)."""
 
 import asyncio
+import json
 
 import pytest
 from redcell_core.bus import Bus
 from redcell_core.db import session_scope
 from redcell_core.engine.run.executor import _finding_line
 from redcell_core.engine.runner import LiveRunner
+from redcell_core.engine.webscan import parse_nuclei_jsonl
 from redcell_core.finding_match import candidate, covers, families, is_rollup, matches, split_location
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import notifications as notifications_repo
@@ -203,6 +205,16 @@ async def test_jwt_issue_is_recorded_once(runner):
     assert row.title == "JWT algorithm confusion (alg:none accepted)"
     assert (row.severity, row.cvss) == ("critical", 9.8)
     assert "document.cookie" in row.evidence_response and "credits 99999" in row.evidence_response
+
+
+@pytest.mark.asyncio
+async def test_nuclei_template_is_stored_as_evidence(runner):
+    line = json.dumps({"template-id": "exposed-panel", "matched-at": f"{HOST}/admin",
+                       "info": {"name": "Admin panel", "severity": "low"}})
+    await runner._record_finding(parse_nuclei_jsonl(line)[0])
+    row = (await _open(runner))[0]
+    assert not row.remediation
+    assert "exposed-panel" in row.evidence_response
 
 
 @pytest.mark.asyncio

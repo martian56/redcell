@@ -42,12 +42,20 @@ def seed_cmd(
 
 @db_app.command("upgrade")
 def db_upgrade() -> None:
+    """Migrate the database to the newest version."""
     subprocess.run(["alembic", "upgrade", "head"], cwd=str(_CORE_DIR), check=True)
 
 
 @db_app.command("downgrade")
 def db_downgrade(rev: str = typer.Argument("-1")) -> None:
+    """Go back to an earlier migration, one step by default."""
     subprocess.run(["alembic", "downgrade", rev], cwd=str(_CORE_DIR), check=True)
+
+
+@db_app.command("current")
+def db_current() -> None:
+    """Show the migration the database is on."""
+    subprocess.run(["alembic", "current"], cwd=str(_CORE_DIR), check=True)
 
 
 _CORPUS_FORMATS = ("attack", "wstg", "asvs", "jsonl")
