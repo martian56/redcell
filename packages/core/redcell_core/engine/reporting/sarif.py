@@ -194,6 +194,7 @@ def build_sarif(findings) -> dict:
             "message": {"text": f"{f.title} ({f.severity}, CVSS {f.cvss})"},
             "locations": _locations(f.location),
             "properties": props,
+            "suppressions": [],
         }
         if f.status == "fixed" and retest_status != "reproducible":
             result["kind"] = "pass"
