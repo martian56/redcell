@@ -3,7 +3,7 @@ import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
-import { timeAgo } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -168,7 +168,7 @@ export function ProxyPanel() {
                 </td>
                 <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Type">{p.contentType || ''}</td>
                 <td className="px-3 py-2 font-mono tabular-nums text-muted" data-label="Len">{p.length}</td>
-                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(p.ts)}</td>
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When"><TimeAgo iso={p.ts} /></td>
               </tr>
               {expandedId === p.id && engId && (
                 <EntryDetail entry={p} sessionId={engId} />
