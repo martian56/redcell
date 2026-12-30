@@ -193,9 +193,9 @@ def storage_view(res: dict[str, Any]) -> dict[str, Any]:
             "local_storage": local, "session_storage": session, "flagged": flagged}
 
 
-def _read_rows(rows: list[Any] | None) -> list[dict[str, Any]]:
-    return [{k: v[:NETWORK_URL_CHARS] if isinstance(v, str) else v for k, v in row.items()}
-            for row in rows or [] if isinstance(row, dict)]
+def _cap_row(row: dict[str, Any]) -> dict[str, Any]:
+    cut = [k for k, v in row.items() if isinstance(v, str) and len(v) > NETWORK_URL_CHARS]
+    return {**row, **{k: row[k][:NETWORK_URL_CHARS] for k in cut}, "truncated": cut} if cut else row
 
 
 def _json_prefix(text: str, budget: int) -> str:
@@ -220,13 +220,16 @@ def read_view(res: dict[str, Any]) -> dict[str, Any]:
         "ok": True,
         "url": str(res.get("url") or "")[:READ_PAGE_URL_CHARS],
         "title": str(res.get("title") or "")[:NETWORK_URL_CHARS],
-        "links": _read_rows(res.get("links")),
-        "inputs": _read_rows(res.get("inputs")),
+        "links": [r for r in res.get("links") or [] if isinstance(r, dict)],
+        "inputs": [r for r in res.get("inputs") or [] if isinstance(r, dict)],
         "text": "",
-        "text_length": len(raw_text),
+        "captured_text_length": len(raw_text),
         "text_truncated": False,
     }
     reserved = min(len(json.dumps(text)), READ_TEXT_MIN_CHARS)
+    if len(json.dumps(out)) + reserved > READ_RESULT_CHARS:
+        out["links"] = [_cap_row(r) for r in out["links"]]
+        out["inputs"] = [_cap_row(r) for r in out["inputs"]]
     while len(json.dumps(out)) + reserved > READ_RESULT_CHARS and (out["links"] or out["inputs"]):
         longest = max(("links", "inputs"), key=lambda k: len(json.dumps(out[k])))
         out[longest].pop()

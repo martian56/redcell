@@ -408,7 +408,7 @@ async def test_browser_read_keeps_links_and_inputs_within_result_limit():
     assert parsed["ok"] is True
     assert parsed["links"] == links
     assert parsed["inputs"] == inputs
-    assert parsed["text_length"] == 6000
+    assert parsed["captured_text_length"] == 6000
     assert parsed["text_truncated"] is True
 
 
@@ -450,10 +450,20 @@ def test_read_view_caps_one_very_long_link_and_keeps_the_rest():
                           "links": links, "inputs": inputs})
     assert len(json.dumps(res)) <= bmod.READ_RESULT_CHARS
     assert res["links"][0]["href"] == links[0]["href"][:bmod.NETWORK_URL_CHARS]
+    assert res["links"][0]["truncated"] == ["href"]
     assert res["links"][1:] == links[1:]
+    assert res["inputs"][0]["truncated"] == ["name", "id"]
     assert [len(res["inputs"][0][k]) for k in ("name", "id")] == [bmod.NETWORK_URL_CHARS] * 2
     assert res["inputs"][1] == inputs[1]
     assert res["text"] == "z" * 3000 and res["text_truncated"] is False
+
+
+def test_read_view_keeps_long_values_whole_when_they_fit():
+    links = [{"text": "Next", "href": "/next?state=" + "s" * 900}]
+    inputs = [{"name": "q", "type": "text", "id": "i" * 301}]
+    res = bmod.read_view({"ok": True, "url": "https://app.test/", "title": "App", "text": "w" * 6000,
+                          "links": links, "inputs": inputs})
+    assert res["links"] == links and res["inputs"] == inputs
 
 
 def test_read_view_keeps_some_text_links_and_inputs_when_all_are_long():
@@ -477,7 +487,7 @@ def test_read_view_keeps_short_page_unchanged():
         "inputs": [],
     })
     assert res["text"] == "hello world"
-    assert res["text_length"] == 11
+    assert res["captured_text_length"] == 11
     assert res["text_truncated"] is False
     assert res["links"] == [{"text": "Home", "href": "/"}]
     assert res["inputs"] == []
