@@ -707,6 +707,8 @@ class ExclusionProxy:
         for task, (host, address) in list(self.tunnels.items()):
             if self._refuse_reason(host, [address] if address else []) is not None:
                 task.cancel()
+            elif not address and _names_addresses(self.store.current()):
+                task.cancel()
 
     async def handle(self, reader: Any, writer: Any) -> None:
         upstream = None

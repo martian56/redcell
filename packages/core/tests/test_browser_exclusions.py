@@ -1190,3 +1190,26 @@ async def test_target_that_also_resolves_to_loopback_is_never_dialled_directly(t
     assert writer.data[3] == 0
     assert seen.dialled == [("egress.local", 8080)]
     await _drop_tunnel(task)
+
+
+@pytest.mark.parametrize("added, closed", [
+    ("10.0.0.5", True),
+    ("10.0.0.0/8", True),
+    ("10.0.0.1-10.0.0.9", True),
+    ("other.test", False),
+])
+async def test_tunnel_opened_by_name_closes_when_an_address_is_excluded_later(tmp_path, added, closed):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["admin.test"], {})
+    task, writer = await _open_tunnel(proxy, "internal.corp")
+    assert writer.data[3] == 0 and len(proxy.tunnels) == 1
+    mod.write_exclusions(["admin.test", added], seen.path)
+    proxy.close_excluded()
+    if closed:
+        await asyncio.wait_for(task, 2)
+        assert writer.closed and seen.writers[0].closed and proxy.tunnels == {}
+    else:
+        for _ in range(20):
+            await asyncio.sleep(0)
+        assert not task.done() and len(proxy.tunnels) == 1
+        await _drop_tunnel(task)
