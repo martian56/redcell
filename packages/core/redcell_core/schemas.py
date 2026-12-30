@@ -101,9 +101,11 @@ class Session(Camel):
     model: str | None = None
     noise_profile: str = "balanced"
     interception_mode: str = "autonomous"
+    last_active_at: str | None = None
     findings_count: int = 0
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
+    run_status: str | None = None
     waiting_run_id: str | None = None
     waiting_for_operator: OperatorWait | None = None
 
@@ -439,6 +441,7 @@ class Shell(Camel):
     remote_addr: str | None = None
     pty: bool = False
     buffer: str = ""
+    buffer_end: int | None = None
 
 
 class OpenShellInput(Camel):
@@ -966,9 +969,12 @@ class Report(Camel):
     created_at: str
 
 
+ReportFormat = Literal["pdf", "json", "sarif"]
+
+
 class CreateReportInput(Camel):
     title: str
-    formats: list[str] = ["pdf", "json", "sarif"]
+    formats: list[ReportFormat] = ["pdf", "json", "sarif"]
 
 
 # ---- provider keys / available models ----

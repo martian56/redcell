@@ -7,6 +7,11 @@ from ..models import Shell
 from . import ids
 
 
+def id_for_listener(listener_id: str) -> str:
+    """The id of the shell opened together with a remote listener, so each of the two can be found from the other."""
+    return f"sh-{listener_id.removeprefix('ls-')}"
+
+
 async def list_for_session(s: AsyncSession, sid: str, *, kind: str | None = None,
                            status: str | None = None, q: str | None = None,
                            limit: int | None = None, offset: int = 0) -> list[Shell]:

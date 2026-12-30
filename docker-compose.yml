@@ -141,6 +141,7 @@ services:
     entrypoint: ['sh', '-c']
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      REDCELL_ADMIN_PASSWORD: ${REDCELL_ADMIN_PASSWORD:-}
     command:
       - |
         set -e
@@ -175,8 +176,6 @@ services:
             echo "=================================================================="
           fi
         fi
-    environment:
-      REDCELL_ADMIN_PASSWORD: ${REDCELL_ADMIN_PASSWORD:-}
     volumes:
       - redcell_secrets:/run/redcell
     restart: 'no'

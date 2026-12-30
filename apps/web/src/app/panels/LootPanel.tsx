@@ -1,12 +1,14 @@
-import { useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useLoot } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
 import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
+
+const LOOT_KINDS = ['credential', 'token', 'hash', 'file'];
 
 async function copyValue(value: string) {
   if (!value) return;
@@ -25,7 +27,7 @@ export function LootPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const query = useLoot(engId);
   const { data, isLoading } = query;
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useUrlState('lootKind', { default: '', parse: oneOf(LOOT_KINDS), history: 'replace' });
 
   if (loadFailed(query)) return <LoadError what="the loot" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -45,7 +47,7 @@ export function LootPanel() {
             className="!h-7 !py-0 !text-[11px]"
             options={[
               { value: '', label: 'All kinds' },
-              ...['credential', 'token', 'hash', 'file'].map((k) => ({ value: k, label: k })),
+              ...LOOT_KINDS.map((k) => ({ value: k, label: k })),
             ]}
           />
         </div>

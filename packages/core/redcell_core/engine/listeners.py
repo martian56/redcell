@@ -9,7 +9,9 @@ import asyncio
 from ..bus import Bus, shell_channel, shell_input_channel
 from ..db import session_scope
 from ..logs import get_logger
+from ..models import Run
 from ..repositories import listeners as listeners_repo
+from ..repositories import runs as runs_repo
 from ..repositories import sessions as sessions_repo
 from ..repositories import shells as shells_repo
 from ..shell_output import persist as persist_shell_output
@@ -148,7 +150,23 @@ class ListenerManager:
             return
         from .. import events as events_bus
         await events_bus.emit(self.bus, run_id, "listener", "net", text)
+        await self._enter_post_exploitation(run_id)
         await self._hint_terminals(run_id)
+
+    async def _enter_post_exploitation(self, run_id: str) -> None:
+        phase = "Post-Exploitation"
+        try:
+            async with session_scope() as s:
+                run = await s.get(Run, run_id, with_for_update=True)
+                if run is None or run.status not in runs_repo.LIVE_STATUSES:
+                    return
+                before = run.phase
+                after = await runs_repo.set_phase(s, run_id, phase)
+            if after == phase and before != phase:
+                from .. import events as events_bus
+                await events_bus.emit(self.bus, run_id, "orchestrator", "steer", f"phase: {phase}")
+        except Exception:
+            get_logger("engine.listeners").warning("could not move run %s to %s", run_id, phase, exc_info=True)
 
     async def _hint_terminals(self, run_id: str) -> None:
         if run_id in self._hinted_runs:

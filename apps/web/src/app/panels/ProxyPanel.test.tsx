@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { ProxyEntry } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -32,7 +33,9 @@ function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ProxyPanel />
+      <MemoryRouter>
+        <ProxyPanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -63,5 +66,18 @@ describe('ProxyPanel filters', () => {
     expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing-here' } });
     expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
+  });
+});
+
+describe('ProxyPanel rows', () => {
+  it('open and close with the keyboard', async () => {
+    renderPanel();
+    const row = (await screen.findByText('http://localhost:8081/rest/products')).closest('tr')!;
+    expect(row).toHaveAttribute('tabindex', '0');
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(row).toHaveAttribute('aria-expanded', 'false');
   });
 });

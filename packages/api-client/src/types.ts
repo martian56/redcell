@@ -65,6 +65,8 @@ export interface Session {
   roe?: string;
   brief?: string;
   createdAt: ISODate;
+  /** Latest run start, activity entry or chat message; the creation time before any run. */
+  lastActiveAt?: ISODate | null;
   activeRunId?: ID;
   /** Saved server where runs execute (undefined = local). */
   serverId?: ID;
@@ -81,6 +83,8 @@ export interface Session {
   severityCounts: Record<Severity, number>;
   /** Servers attached to this session by role. */
   servers: SessionServer[];
+  /** Status of the live run, or of the newest run when none is live. Empty before the first run. */
+  runStatus?: RunStatus | null;
   waitingRunId?: ID | null;
   waitingForOperator?: OperatorWait | null;
 }
@@ -349,6 +353,7 @@ export interface Shell {
   remoteAddr?: string;
   pty: boolean;
   buffer: string;
+  bufferEnd?: number | null;
 }
 
 export interface Listener {

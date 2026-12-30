@@ -18,6 +18,7 @@ from ...repositories import loot as loot_repo
 from ...repositories import notifications as notifications_repo
 from ...repositories import proxy_entries as proxy_repo
 from .. import context_window
+from ..host_merge import clean_ports, find_host, merge_host, merge_tech, split_host
 from ..scope import SHELLS, command_start, shell_c_script, shell_commands
 from .decisions import _current_decision
 from .evidence import matching
@@ -287,9 +288,12 @@ class RecordingMixin:
                 target = findings_repo.find_match(rows, title, loc, args.get("cwe"), default)
             if target is not None:
                 target = await findings_repo.lock(s, target.id)
+                before = findings_repo.severity_rank(target.severity)
                 rating = await self._merge_finding(s, target, args, rating, correct=bool(wanted))
                 await self._bind_traffic(s, target, title, loc, fresh=False)
                 fid, sev, kept = target.id, target.severity, target.title
+                if findings_repo.severity_rank(sev) > before:
+                    await self._notify_severe(s, fid, sev, kept)
             else:
                 finding = await findings_repo.create(s, {
                     "session_id": self.session_id, "run_id": self.run_id,
@@ -306,14 +310,7 @@ class RecordingMixin:
                 if args.get("evidence"):
                     finding.evidence_response = _append_evidence(finding.evidence_response, str(args["evidence"]))
                     await s.flush()
-                if str(sev).lower() in ("critical", "high"):
-                    await notifications_repo.notify(
-                        s,
-                        kind="finding",
-                        title=f"{str(sev).capitalize()} finding",
-                        body=notifications_repo.short(title),
-                        link=notifications_repo.finding_link(self.session_id, fid),
-                    )
+                await self._notify_severe(s, fid, sev, title)
         await self._hint_panel("findings", "the agent recorded a finding")
         if target is not None:
             await self._event("orchestrator", "finding", f"[{sev}] merged into {fid}: {title} @ {loc}")
@@ -325,6 +322,17 @@ class RecordingMixin:
         if self._kindspec.exploits and str(sev).lower() != "info":
             await self._advance_phase("Exploitation")
         return _with_rating({"id": fid, "recorded": True}, rating)
+
+    async def _notify_severe(self, s, finding_id: str, severity: str, title: str) -> None:
+        if str(severity).lower() not in ("critical", "high"):
+            return
+        await notifications_repo.notify(
+            s,
+            kind="finding",
+            title=f"{str(severity).capitalize()} finding",
+            body=notifications_repo.short(title),
+            link=notifications_repo.finding_link(self.session_id, finding_id),
+        )
 
     async def _merge_finding(self, s, target, args: dict[str, Any], rating: Rating, correct: bool = False) -> Rating:
         title = str(args.get("title") or "")
@@ -445,16 +453,27 @@ class RecordingMixin:
         await self._event("orchestrator", "net", f"loot: {args.get('kind', 'item')} {label}")
         return {"recorded": True}
 
-    async def _record_host(self, args: dict[str, Any]) -> dict[str, Any]:
-        host = args.get("host", "")
+    async def _record_host(self, args: dict[str, Any], *, by_address: bool = False) -> dict[str, Any]:
+        host, port = split_host(args.get("host", ""))
         if not host:
             return {"recorded": False}
+        ip = args.get("ip")
+        ports = clean_ports(args.get("ports"))
+        if port is not None and all(p["port"] != port for p in ports):
+            ports.append({"port": port, "service": ""})
+        tech = merge_tech([], args.get("tech"))
         async with session_scope() as s:
-            if await hosts_repo.exists(s, self.session_id, host):
+            await hosts_repo.lock_session(s, self.session_id)
+            row = find_host(await hosts_repo.list_for_session(s, self.session_id), host, ip, by_address=by_address)
+            if row is None:
+                await hosts_repo.create(s, {"session_id": self.session_id, "host": host, "ip": ip,
+                                            "ports": ports, "tech": tech, "source": args.get("source", "")})
+            elif not merge_host(row, ip, ports, tech):
                 return {"recorded": False, "duplicate": True}
-            await hosts_repo.create(s, {"session_id": self.session_id, "host": host, "ip": args.get("ip"),
-                                        "ports": args.get("ports") or [], "tech": args.get("tech") or [],
-                                        "source": args.get("source", "")})
+            known, count = (row.host, len(row.ports or [])) if row is not None else (None, 0)
+        if known is not None:
+            await self._event("recon", "net", f"host updated: {known} ({count} ports known)")
+            return {"recorded": True, "merged_into": known}
         await self._event("recon", "net", f"host: {host}")
         return {"recorded": True}
 

@@ -148,6 +148,7 @@ Or by hand:
 ```bash
 docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs
 cp .env.example .env
+sed 's/^VITE_API_MODE=.*/VITE_API_MODE=http/' apps/web/.env.example > apps/web/.env
 uv sync --group live
 uv run rc db upgrade
 uv run rc seed
@@ -156,7 +157,7 @@ cd apps/worker && uv run arq worker.settings.WorkerSettings
 cd apps/web    && bun install && bun run dev
 ```
 
-Set `VITE_API_MODE=http` in `apps/web/.env` (see `apps/web/.env.example`) so the web app talks to the API. Do not run these next to the full dev stack: both use ports 8080 and 5183.
+`VITE_API_MODE=http` in `apps/web/.env` makes the web app talk to the API. Without it the web app shows demo data and accepts any login. `dev.sh` writes that file when it is missing and leaves an existing one alone. Do not run these next to the full dev stack: both use ports 8080 and 5183.
 
 ### Practice targets
 
@@ -171,7 +172,7 @@ They run as a separate compose project (`redcell-targets`), so starting, stoppin
 
 ## Deploy (self-host)
 
-Run REDCELL on a server with the published images behind a Caddy reverse proxy, so the web app and API share one origin (no CORS) and HTTPS is handled for you. On a fresh Linux server, one command does it:
+Run REDCELL on a server with the published images behind a Caddy reverse proxy, so the web app and API share one origin (no CORS) and HTTPS is handled for you. On a fresh Linux server with at least 20 GB of free disk and 2 GB of RAM (40 GB and 4 GB recommended), one command does it:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh | bash

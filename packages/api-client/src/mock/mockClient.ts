@@ -26,6 +26,7 @@ import type {
   ProviderCatalogEntry,
   RecentRun,
   Run,
+  RunStatus,
   Server,
   Session,
   SessionKind,
@@ -70,6 +71,7 @@ const FINDING_STATUSES: readonly FindingStatus[] = [
   'fixed',
   'accepted_risk',
 ];
+const CLOSED_FINDING_STATUSES: ReadonlySet<FindingStatus> = new Set(['dismissed', 'fixed', 'accepted_risk']);
 const EDITABLE_FINDING_FIELDS = [
   'title',
   'severity',
@@ -873,15 +875,23 @@ export function createMockClient(): ApiClient {
     return found;
   };
 
+  const latestRunStatus = (sessionId: string): RunStatus | null => {
+    const runs = db.runs
+      .filter((r) => r.sessionId === sessionId && r.kind !== 'planning')
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id));
+    const live = (['running', 'queued', 'paused'] as const).find((status) => runs.some((r) => r.status === status));
+    return live ?? runs[0]?.status ?? null;
+  };
+
   const sessionView = (session: Session): Session => {
     const severityCounts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
     let findingsCount = 0;
     for (const f of db.findings) {
-      if (f.sessionId !== session.id) continue;
+      if (f.sessionId !== session.id || CLOSED_FINDING_STATUSES.has(f.status)) continue;
       findingsCount += 1;
       severityCounts[f.severity] = (severityCounts[f.severity] ?? 0) + 1;
     }
-    return structuredClone({ ...session, findingsCount, severityCounts });
+    return structuredClone({ ...session, findingsCount, severityCounts, runStatus: latestRunStatus(session.id) });
   };
 
   const requireVpn = (id: string): VpnProfile => {

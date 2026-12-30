@@ -9,6 +9,8 @@ from typing import Any
 
 from ..provider_errors import describe_provider_error
 from ..usage import book_session_call
+from .footholds import where_left
+from .remediation import remediation_for
 from .text import humanize
 
 _SYSTEM = (
@@ -34,7 +36,8 @@ _SYSTEM = (
     '  "findings": {"<finding_id>": {"impact": "business/technical impact in 1-3 sentences", '
     '"remediation": "concrete remediation steps in 1-4 sentences"}}\n'
     "}\n"
-    "Provide a findings entry for every finding id given. Keep each field tight.\n\n"
+    "Provide a findings entry for every finding id given. Keep each field tight. Never say that the targets were "
+    "cleaned up or that access was removed: left_on_target lists what is still there, and a separate section shows it.\n\n"
     "STATUS AND RETEST RULES:\n"
     "- status is the operator's finding decision; retest_status is the latest automated retest result. "
     "They are separate facts. Never change or misstate the operator's reported status.\n"
@@ -86,13 +89,13 @@ def _default_remediation(f) -> str:
         return humanize(
             "Marked as fixed, but a later retest still reproduced this issue "
             "(conflict requiring operator attention). "
-            f"{f.remediation or 'Apply standard remediation for this issue class.'}"
+            f"{remediation_for(f)}"
         )
     if f.status == "fixed":
         return humanize("No further remediation required; finding is marked as fixed.")
     if f.status == "accepted_risk" and not f.remediation:
         return humanize("No remediation is planned because the risk was accepted.")
-    return humanize(f.remediation or "Apply standard remediation for this issue class.")
+    return humanize(remediation_for(f))
 
 
 _SENTENCE_SPLIT = re.compile(r"(?<=[.!?])\s+")
@@ -254,15 +257,30 @@ _FALLBACK_METHOD = {
 }
 
 
+def _count_sentence(findings, status_note: str = "") -> str:
+    n = len(findings)
+    if not n:
+        return "The engagement recorded no findings."
+    total = f"The engagement identified {n} {'finding' if n == 1 else 'findings'}{status_note}"
+    *_, crit, high = _resolution_groups(findings)
+    worst = [f"{c} unresolved {sev} severity {'issue' if c == 1 else 'issues'}"
+             for c, sev in ((crit, "critical"), (high, "high")) if c]
+    if worst:
+        return f"{total}, including {' and '.join(worst)}."
+    if any(f.severity in ("critical", "high") for f in findings):
+        return f"{total}, including 0 unresolved critical or high severity issues."
+    return f"{total}, none of them critical or high severity."
+
+
 def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
     """Deterministic prose when the model is unavailable or returns unusable output."""
-    n = len(findings)
     fixed, conflicts, unresolved, crit, high = _resolution_groups(findings)
     accepted = sum(1 for f in findings if f.status == "accepted_risk")
     if fixed and not unresolved and not accepted:
         executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
-            f"All {len(fixed)} recorded findings are marked as fixed, with no unresolved issues remaining."
+            f"{'The one recorded finding is' if len(fixed) == 1 else f'All {len(fixed)} recorded findings are'} "
+            "marked as fixed, with no unresolved issues remaining."
         )
         recommendations = [
             humanize("No outstanding remediation is required for the findings marked as fixed."),
@@ -275,15 +293,15 @@ def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
         status_note = f" ({', '.join([*status_parts, f'{len(unresolved)} unresolved'])})" if status_parts else ""
         retest_note = f" {_conflict_note(conflicts)}" if conflicts else ""
         priority_note = (
-            "Remediation of the unresolved high and critical items should be prioritized."
+            " Remediation of the unresolved high and critical items should be prioritized."
             if (crit or high)
-            else "Review the unresolved findings below." if unresolved or not accepted
-            else "Review the accepted risks below."
+            else " Review the unresolved findings below." if unresolved
+            else " Review the accepted risks below." if accepted
+            else ""
         )
         executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
-            f"The engagement identified {n} findings{status_note}, including {crit} unresolved critical "
-            f"and {high} unresolved high severity issues.{retest_note} {priority_note}"
+            f"{_count_sentence(findings, status_note)}{retest_note}{priority_note}"
         )
         recommendations = [
             humanize(
@@ -370,15 +388,15 @@ def _parse_narrative(content: str) -> dict | None:
 
 
 async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60,
-                          operator_fields: dict[str, set[str]] | None = None) -> dict:
-    data = await _write_narrative(llm, session, findings, hosts, loot, max_findings)
+                          operator_fields: dict[str, set[str]] | None = None, left_on_target=None) -> dict:
+    data = await _write_narrative(llm, session, findings, hosts, loot, max_findings, left_on_target)
     for f in findings:
         if "remediation" in (operator_fields or {}).get(f.id, ()):
             data["findings"][f.id]["remediation"] = f.remediation or ""
     return data
 
 
-async def _write_narrative(llm, session, findings, hosts, loot, max_findings: int) -> dict:
+async def _write_narrative(llm, session, findings, hosts, loot, max_findings: int, left_on_target) -> dict:
     if llm is None:
         return _fallback(session, findings, reason=NO_MODEL)
     subset = findings[:max_findings]
@@ -405,6 +423,7 @@ async def _write_narrative(llm, session, findings, hosts, loot, max_findings: in
         "findings": [_finding_brief(f) for f in subset],
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts[:40]],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot[:40]],
+        "left_on_target": [{"type": a.kind, "where": where_left(a), "why": a.note} for a in (left_on_target or [])[:20]],
     }
     messages = [
         {"role": "system", "content": _SYSTEM},
