@@ -1,4 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook, screen } from '@testing-library/react';
 import type { ChatMessage, EventMsg, LinkListener } from '@redcell/api-client';
 
@@ -22,6 +24,12 @@ const h = vi.hoisted(() => {
         return () => undefined;
       },
     },
+    runs: {
+      get: async () => ({ id: 'run-1', status: 'completed' }),
+      plan: async (): Promise<unknown> => 'old',
+      context: async () => ({ agent: null, pending: false }),
+      compactions: async (): Promise<unknown> => 'old',
+    },
   };
   return { api, store, chatLinks, eventLinks };
 });
@@ -31,7 +39,8 @@ vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
 import { LiveFeedPanel } from '@/app/panels/LiveFeedPanel';
 import { Reconnecting } from '@/components/ui/Reconnecting';
 import { useUI } from '@/store/ui';
-import { useSessionChat } from './hooks';
+import { useCompactions, useRunContext } from './contextHooks';
+import { usePlan, useSessionChat } from './hooks';
 
 const message = (id: string, ts: string) =>
   ({ id, runId: 'run-1', role: 'assistant', text: id, ts }) as unknown as ChatMessage;
@@ -154,5 +163,71 @@ it('clears a failed chat load once a reconnect brings the messages in', async ()
   await settle();
   expect(result.current.failed).toBe(false);
   expect(result.current.loaded).toBe(true);
+  load.mockRestore();
+});
+
+it('ignores a first activity load that fails after a reconnect already recovered', async () => {
+  let fail: (err: Error) => void = () => undefined;
+  const load = vi
+    .spyOn(h.api.events, 'history')
+    .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+  render(<LiveFeedPanel />);
+  act(() => h.eventLinks[0]!(false));
+  act(() => h.eventLinks[0]!(true));
+  await settle();
+  expect(screen.getByText('scan started')).toBeInTheDocument();
+  fail(new Error('504'));
+  await settle();
+  expect(screen.queryByRole('alert')).toBeNull();
+  load.mockRestore();
+});
+
+it('ignores a first chat load that fails after a reconnect already recovered', async () => {
+  let fail: (err: Error) => void = () => undefined;
+  const load = vi
+    .spyOn(h.api.chat, 'sessionHistory')
+    .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+  const { result } = renderHook(() => useSessionChat('ses-1', 'run-1'));
+  act(() => h.chatLinks[0]!(false));
+  act(() => h.chatLinks[0]!(true));
+  await settle();
+  expect(result.current.loaded).toBe(true);
+  fail(new Error('504'));
+  await settle();
+  expect(result.current.failed).toBe(false);
+  load.mockRestore();
+});
+
+it.each([
+  ['plan', () => usePlan('run-1')],
+  [
+    'compactions',
+    () => {
+      useRunContext('run-1');
+      return useCompactions('run-1');
+    },
+  ],
+] as const)('keeps trying to load the %s after a reconnect until it works', async (name, useData) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  vi.useFakeTimers();
+  const { result, unmount } = renderHook(() => useData(), { wrapper });
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(result.current.data).toBe('old');
+
+  const load = vi.spyOn(h.api.runs, name).mockRejectedValue(new Error('503'));
+  act(() => h.eventLinks.forEach((report) => report(false)));
+  act(() => h.eventLinks.forEach((report) => report(true)));
+  await act(() => vi.advanceTimersByTimeAsync(3500));
+  expect(load.mock.calls.length).toBeGreaterThan(2);
+  expect(result.current.data).toBe('old');
+
+  load.mockResolvedValue('new');
+  await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(result.current.data).toBe('new');
+  unmount();
+  vi.useRealTimers();
   load.mockRestore();
 });

@@ -37,9 +37,18 @@ export function useRunContext(runId: string | null) {
     if (!runId) return;
     const refresh = () => {
       void qc.invalidateQueries({ queryKey: ['context', runId] });
-      void qc.invalidateQueries({ queryKey: ['compactions', runId] });
+      return qc.invalidateQueries({ queryKey: ['compactions', runId] }, { throwOnError: true });
     };
-    return api.events.subscribe(runId, (e) => e.type === 'compaction' && refresh(), (up) => up && refresh());
+    const link = trackLink(`context:${runId}`, refresh);
+    const unsub = api.events.subscribe(
+      runId,
+      (e) => e.type === 'compaction' && void refresh().catch(() => undefined),
+      link.report,
+    );
+    return () => {
+      unsub();
+      link.release();
+    };
   }, [api, qc, runId]);
   return useQuery({
     queryKey: ['context', runId],

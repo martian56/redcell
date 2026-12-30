@@ -868,7 +868,10 @@ function useHistoryRetry() {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const waiting = useRef<(() => void) | null>(null);
-  const settle = useCallback((worked: boolean) => {
+  const loads = useRef(0);
+  const settle = useCallback((worked: boolean, since = loads.current) => {
+    if (worked) loads.current += 1;
+    else if (since !== loads.current) return;
     setFailed(!worked);
     waiting.current?.();
     waiting.current = null;
@@ -881,14 +884,14 @@ function useHistoryRetry() {
       }),
     [],
   );
-  return { failed, setFailed, attempt, retry, settle };
+  return { failed, setFailed, attempt, retry, settle, loads };
 }
 
 export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
-  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
+  const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   const shownSession = useRef(sessionId);
   shownSession.current = sessionId;
   const behind = useRef<string | null>(null);
@@ -902,6 +905,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   useEffect(() => {
     let active = true;
     if (!sessionId) return;
+    const since = loads.current;
     api.chat
       .sessionHistory(sessionId)
       .then((h) => {
@@ -911,12 +915,12 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
         settle(true);
       })
       .catch(() => {
-        if (active) settle(false);
+        if (active) settle(false, since);
       });
     return () => {
       active = false;
     };
-  }, [api, sessionId, attempt, settle]);
+  }, [api, sessionId, attempt, settle, loads]);
 
   useEffect(() => {
     if (!runId) return;
@@ -980,7 +984,7 @@ function mergeEvents(live: EventMsg[], history: EventMsg[], max: number): EventM
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
   const [events, setEvents] = useState<EventMsg[]>([]);
-  const { failed, setFailed, attempt, retry, settle } = useHistoryRetry();
+  const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   useEffect(() => {
     setEvents([]);
     setFailed(false);
@@ -1004,15 +1008,16 @@ export function useRunEventLog(runId: string | null, max = 60) {
       },
       link.report,
     );
+    const since = loads.current;
     load().catch(() => {
-      if (active) settle(false);
+      if (active) settle(false, since);
     });
     return () => {
       active = false;
       unsub();
       link.release();
     };
-  }, [api, runId, max, attempt, settle]);
+  }, [api, runId, max, attempt, settle, loads]);
   return { events, failed, retry };
 }
 
@@ -1061,8 +1066,17 @@ export function usePlan(runId: string | null) {
 
   useEffect(() => {
     if (!runId) return;
-    const refresh = () => void qc.invalidateQueries({ queryKey: ['plan', runId] });
-    return api.events.subscribe(runId, (e) => e.type === 'plan' && refresh(), (up) => up && refresh());
+    const queryKey = ['plan', runId];
+    const link = trackLink(`plan:${runId}`, () => qc.invalidateQueries({ queryKey }, { throwOnError: true }));
+    const unsub = api.events.subscribe(
+      runId,
+      (e) => e.type === 'plan' && void qc.invalidateQueries({ queryKey }),
+      link.report,
+    );
+    return () => {
+      unsub();
+      link.release();
+    };
   }, [api, qc, runId]);
 
   return useQuery({
