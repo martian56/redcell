@@ -97,6 +97,8 @@ def test_build_ffuf_command_vhost_host_header_uses_host_only():
         ("https://example.com/app/", "Host: FUZZ.example.com"),
         ("https://example.com:8443/", "Host: FUZZ.example.com:8443"),
         ("https://example.com:8443/app/", "Host: FUZZ.example.com:8443"),
+        ("example.com:8443", "Host: FUZZ.example.com:8443"),
+        ("example.com:8443/app", "Host: FUZZ.example.com:8443"),
     ]
     for url, header in cases:
         cmd = build_ffuf_command(url, vhost=True)
