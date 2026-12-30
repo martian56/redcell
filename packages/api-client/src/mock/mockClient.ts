@@ -548,11 +548,16 @@ const skillSlug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-
 function mockPluginSource(text: string): string {
   const raw = text.trim();
   const match =
-    /^([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(raw) ??
-    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
+    /^([A-Za-z\d][A-Za-z\d-]{0,38})\/([\w.-]{1,100})(?:@(.+))?$/.exec(raw) ??
+    /^(?:https:\/\/)?(?:www\.)?github\.com\/([A-Za-z\d][A-Za-z\d-]{0,38})\/([\w.-]{1,100})(?:\/tree\/(.+?))?\/?$/.exec(raw);
   if (!match) throw new Error('422 Enter a GitHub repository as owner/repo');
-  const [, owner, repo = '', ref] = match;
-  return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
+  const [, owner, rawRepo = '', ref] = match;
+  const repo = rawRepo.replace(/\.git$/, '');
+  if (['', '.', '..'].includes(repo)) throw new Error('422 That repository name is not valid.');
+  if (ref !== undefined && (!/^\w[\w./+-]{0,199}$/.test(ref) || /\.\.|\/\/|\/$/.test(ref))) {
+    throw new Error('422 That branch, tag or commit name is not valid.');
+  }
+  return `${owner}/${repo}${ref ? `@${ref}` : ''}`;
 }
 
 const MOCK_ENTRIES: PluginEntry[] = [
@@ -900,6 +905,15 @@ export function createMockClient(): ApiClient {
     return found;
   };
 
+  const refuseWhileUsed = (used: number, noun: string, other = noun) => {
+    if (used) {
+      throw Object.assign(new Error('409 Conflict'), {
+        status: 409,
+        detail: `${used} ${used === 1 ? 'session uses' : 'sessions use'} this ${noun}. Pick another ${other} for them first.`,
+      });
+    }
+  };
+
   const vpnView = (p: VpnProfile): VpnProfile =>
     structuredClone({
       ...p,
@@ -920,6 +934,14 @@ export function createMockClient(): ApiClient {
     }
     if (vpnProfileId && kind === 'mobile') reject('A VPN is not available for mobile sessions.');
     if (vpnProfileId && !db.vpnProfiles.some((p) => p.id === vpnProfileId)) reject('That VPN profile does not exist.');
+  };
+
+  const checkProxy = (id?: string | null) => {
+    if (id && !db.proxies.some((p) => p.id === id)) throw unprocessable(`There is no proxy with id ${id}.`);
+  };
+
+  const checkServer = (id: string) => {
+    if (!db.servers.some((x) => x.id === id)) throw unprocessable(`There is no server with id ${id}.`);
   };
 
   let qi = 0;
@@ -1090,6 +1112,9 @@ export function createMockClient(): ApiClient {
       async create(input) {
         await delay(200);
         checkEgress(input.kind ?? 'network', input.proxyId, input.vpnProfileId);
+        checkProxy(input.proxyId);
+        if (input.serverId) checkServer(input.serverId);
+        for (const extra of input.servers ?? []) checkServer(extra.serverId);
         const session: Session = {
           id: nid('ses'),
           name: input.name,
@@ -1182,6 +1207,7 @@ export function createMockClient(): ApiClient {
         const nextProxy = proxyId === undefined ? session.proxyId : (proxyId || undefined);
         const nextVpn = vpnProfileId === undefined ? session.vpnProfileId : (vpnProfileId || undefined);
         checkEgress(input.kind ?? session.kind, nextProxy, nextVpn);
+        checkProxy(proxyId);
         Object.assign(session, rest, { proxyId: nextProxy, vpnProfileId: nextVpn });
         if (serverId !== undefined) {
           session.serverId = serverId || undefined;
@@ -1225,6 +1251,7 @@ export function createMockClient(): ApiClient {
       async attach(sessionId, input) {
         await delay();
         const session = requireSession(sessionId);
+        checkServer(input.serverId);
         const singular = input.role === 'execution' || input.role === 'mobile';
         session.servers = session.servers.filter((sv) =>
           singular ? sv.role !== input.role : !(sv.role === input.role && sv.serverId === input.serverId),
@@ -1237,7 +1264,7 @@ export function createMockClient(): ApiClient {
         await delay();
         const session = requireSession(sessionId);
         session.servers = session.servers.filter((sv) => !(sv.serverId === serverId && sv.role === role));
-        if (role === 'execution') session.serverId = undefined;
+        if (role === 'execution' && session.serverId === serverId) session.serverId = undefined;
         return structuredClone(session.servers);
       },
     },
@@ -1873,6 +1900,10 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay();
+        refuseWhileUsed(
+          db.sessions.filter((s) => s.serverId === id || s.servers.some((x) => x.serverId === id)).length,
+          'server',
+        );
         const i = db.servers.findIndex((s) => s.id === id);
         if (i >= 0) db.servers.splice(i, 1);
       },
@@ -1940,6 +1971,7 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay();
+        refuseWhileUsed(db.sessions.filter((s) => s.proxyId === id).length, 'proxy');
         const i = db.proxies.findIndex((p) => p.id === id);
         if (i >= 0) db.proxies.splice(i, 1);
       },
@@ -2048,13 +2080,7 @@ export function createMockClient(): ApiClient {
       },
       async remove(id) {
         await delay();
-        const used = db.sessions.filter((s) => s.vpnProfileId === id).length;
-        if (used) {
-          throw Object.assign(new Error('409 Conflict'), {
-            status: 409,
-            detail: `${used} ${used === 1 ? 'session uses' : 'sessions use'} this VPN profile. Pick another VPN for them first.`,
-          });
-        }
+        refuseWhileUsed(db.sessions.filter((s) => s.vpnProfileId === id).length, 'VPN profile', 'VPN');
         const i = db.vpnProfiles.findIndex((p) => p.id === id);
         if (i >= 0) db.vpnProfiles.splice(i, 1);
       },
