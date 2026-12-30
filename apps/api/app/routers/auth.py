@@ -28,6 +28,7 @@ router = APIRouter(tags=["auth"])
 _LOGOUT_RELEASE_TIMEOUT_S = 3.0
 _LOGOUT_PUBLISH_TIMEOUT_S = 1.0
 _LOGOUT_PUBLISH_ATTEMPTS = 3
+_logout_releases: set[asyncio.Task[None]] = set()
 
 
 async def _publish_browser_release(sid: str, rev: int) -> None:
@@ -46,6 +47,18 @@ async def _publish_browser_release(sid: str, rev: int) -> None:
                     _LOGOUT_PUBLISH_ATTEMPTS,
                     exc_info=True,
                 )
+
+
+async def _release_browser_control(login_id: str) -> None:
+    try:
+        for sid, rev in await steer.release_browser_for_login_with_rev(login_id):
+            await _publish_browser_release(sid, rev)
+    except Exception:
+        get_logger("api.auth").warning(
+            "could not release browser control for login %s on logout",
+            login_id,
+            exc_info=True,
+        )
 
 
 @router.get("/auth/first-run", response_model=FirstRun)
@@ -75,17 +88,9 @@ async def logout(
 ) -> dict[str, bool]:
     login_id = login_id_from_token(rc_session, allow_expired=True)
     if login_id:
-        released: list[tuple[str, int]] = []
-        try:
-            async with asyncio.timeout(_LOGOUT_RELEASE_TIMEOUT_S):
-                released = await steer.release_browser_for_login_with_rev(login_id)
-        except Exception:
-            get_logger("api.auth").warning(
-                "could not release browser control for login %s on logout",
-                login_id,
-                exc_info=True,
-            )
-        for sid, rev in released:
-            await _publish_browser_release(sid, rev)
+        release = asyncio.create_task(_release_browser_control(login_id))
+        _logout_releases.add(release)
+        release.add_done_callback(_logout_releases.discard)
+        await asyncio.wait({release}, timeout=_LOGOUT_RELEASE_TIMEOUT_S)
     clear_cookie(response)
     return {"ok": True}
