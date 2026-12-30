@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from ...cwe import normalize_cwe_id, validate_cwe
 
@@ -15,7 +15,7 @@ _LEVEL_ORDER = ("note", "warning", "error")
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
-_WEB_LINK = re.compile(r"https?://[^\s/?#]\S*", re.I)
+_WEB_LINK = re.compile(r"https?://\S+", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
 _SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
 _LINE_MARK = (
@@ -142,6 +142,15 @@ def _locations(location: str | None) -> list[dict]:
     return [{"message": {"text": text}}]
 
 
+def _is_web_link(reference: str) -> bool:
+    if not _WEB_LINK.fullmatch(reference):
+        return False
+    try:
+        return bool(urlsplit(reference).hostname)
+    except ValueError:
+        return False
+
+
 def build_sarif(findings) -> dict:
     rules: dict[str, dict] = {}
     results = []
@@ -170,7 +179,7 @@ def build_sarif(findings) -> dict:
         config = rule["defaultConfiguration"]
         config["level"] = max(config["level"], level, key=_LEVEL_ORDER.index)
         if references:
-            link = next((r for r in references if _WEB_LINK.fullmatch(r)), None)
+            link = next((r for r in references if _is_web_link(r)), None)
             if link:
                 rule.setdefault("helpUri", link)
             known = rule["properties"].setdefault("references", [])
