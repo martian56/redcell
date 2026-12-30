@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import ChatMessage, Event, Finding, Run, Session
 from . import ids
+from .findings import CLOSED_STATUSES
 
 
 async def list_all(s: AsyncSession, *, status: str | None = None, kind: str | None = None,
@@ -65,7 +66,7 @@ async def severity_counts(s: AsyncSession, sid: str) -> dict[str, int]:
     base = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
     rows = await s.execute(
         select(Finding.severity, func.count())
-        .where(Finding.session_id == sid, Finding.status != "dismissed").group_by(Finding.severity))
+        .where(Finding.session_id == sid, Finding.status.not_in(CLOSED_STATUSES)).group_by(Finding.severity))
     for sev, n in rows.all():
         if sev in base:
             base[sev] = int(n)
@@ -75,7 +76,7 @@ async def severity_counts(s: AsyncSession, sid: str) -> dict[str, int]:
 async def findings_count(s: AsyncSession, sid: str) -> int:
     return int(await s.scalar(
         select(func.count()).select_from(Finding)
-        .where(Finding.session_id == sid, Finding.status != "dismissed")) or 0)
+        .where(Finding.session_id == sid, Finding.status.not_in(CLOSED_STATUSES))) or 0)
 
 
 async def last_activity(s: AsyncSession, sids: list[str]) -> dict[str, str]:
