@@ -15,6 +15,7 @@ _LEVEL_ORDER = ("note", "warning", "error")
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
+_WEB_LINK = re.compile(r"https?://\S+", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
 _SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
 _LINE_MARK = (
@@ -169,7 +170,9 @@ def build_sarif(findings) -> dict:
         config = rule["defaultConfiguration"]
         config["level"] = max(config["level"], level, key=_LEVEL_ORDER.index)
         if references:
-            rule.setdefault("helpUri", references[0])
+            link = next((r for r in references if _WEB_LINK.fullmatch(r)), None)
+            if link:
+                rule.setdefault("helpUri", link)
             known = rule["properties"].setdefault("references", [])
             for ref in references:
                 if ref not in known and len(known) < 10:

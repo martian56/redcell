@@ -275,6 +275,22 @@ def test_sarif_carries_vector_and_references():
     assert rule["properties"]["references"] == refs
 
 
+def test_sarif_help_link_is_the_first_reference_that_is_a_url():
+    refs = ["RFC 6265 section 5.3", "https://example.com is the vendor", "https://example.com/advisory"]
+    run = _run([_finding(cwe=None, title="Weak cookie", references=refs)])
+    rule = run["tool"]["driver"]["rules"][0]
+    assert rule["helpUri"] == "https://example.com/advisory"
+    assert rule["properties"]["references"] == refs
+
+
+def test_sarif_has_no_help_link_when_no_reference_is_a_url():
+    refs = ["RFC 6265 section 5.3", "OWASP ASVS 3.4"]
+    run = _run([_finding(cwe=None, title="Weak cookie", references=refs)])
+    rule = run["tool"]["driver"]["rules"][0]
+    assert "helpUri" not in rule
+    assert rule["properties"]["references"] == refs
+
+
 def test_cwe_rule_links_to_mitre_and_keeps_references_in_properties():
     run = _run([_finding(references=["https://example.test/advisory"])])
     rule = run["tool"]["driver"]["rules"][0]
