@@ -134,6 +134,25 @@ def test_api_smoke():
         check("proxy-create", r.status_code == 200)
         check("proxy-delete", c.delete(f"/api/v1/proxies/{r.json()['id']}").status_code == 204)
 
+        fresh = {"name": "Smoke", "client": "QA", "scope": ["*.t"], "targets": ["https://t"]}
+        count = len(c.get("/api/v1/sessions").json())
+        bad_server = c.post("/api/v1/sessions", json={**fresh, "serverId": "srv-missing"})
+        check("session-unknown-server", bad_server.status_code == 422 and "srv-missing" in bad_server.json()["detail"])
+        bad_host = c.post("/api/v1/sessions", json={**fresh, "servers": [{"serverId": "srv-gone", "role": "pivot"}]})
+        check("session-unknown-host", bad_host.status_code == 422 and "srv-gone" in bad_host.json()["detail"])
+        empty_host = c.post("/api/v1/sessions", json={**fresh, "servers": [{"serverId": "", "role": "pivot"}]})
+        check("session-empty-host", empty_host.status_code == 422)
+        bad_proxy = c.post("/api/v1/sessions", json={**fresh, "proxyId": "px-missing"})
+        check("session-unknown-proxy", bad_proxy.status_code == 422 and "px-missing" in bad_proxy.json()["detail"])
+        check("session-unknown-nothing-saved", len(c.get("/api/v1/sessions").json()) == count)
+        plain = c.post("/api/v1/sessions", json={**fresh, "serverId": "", "proxyId": ""})
+        check("session-without-server-or-proxy", plain.status_code == 200 and plain.json()["servers"] == [])
+        check("session-without-server-delete", c.delete(f"/api/v1/sessions/{plain.json()['id']}").status_code == 204)
+        attached = c.get(f"/api/v1/sessions/{sid}/servers").json()
+        bad_attach = c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": "srv-missing", "role": "execution"})
+        check("attach-unknown-server", bad_attach.status_code == 422 and "srv-missing" in bad_attach.json()["detail"])
+        check("attach-unknown-nothing-saved", c.get(f"/api/v1/sessions/{sid}/servers").json() == attached)
+
         # files: proxied upload -> streamed download -> delete
         r = c.post(f"/api/v1/sessions/{sid}/files", files={"file": ("t.txt", b"hello", "text/plain")})
         check("file-upload", r.status_code == 200 and r.json()["filename"] == "t.txt")

@@ -931,6 +931,14 @@ export function createMockClient(): ApiClient {
     if (vpnProfileId && !db.vpnProfiles.some((p) => p.id === vpnProfileId)) reject('That VPN profile does not exist.');
   };
 
+  const checkProxy = (id?: string | null) => {
+    if (id && !db.proxies.some((p) => p.id === id)) throw unprocessable(`There is no proxy with id ${id}.`);
+  };
+
+  const checkServer = (id: string) => {
+    if (!db.servers.some((x) => x.id === id)) throw unprocessable(`There is no server with id ${id}.`);
+  };
+
   let qi = 0;
   const QUESTIONS: Array<{ text: string; options: string[] }> = [
     {
@@ -1099,6 +1107,9 @@ export function createMockClient(): ApiClient {
       async create(input) {
         await delay(200);
         checkEgress(input.kind ?? 'network', input.proxyId, input.vpnProfileId);
+        checkProxy(input.proxyId);
+        if (input.serverId) checkServer(input.serverId);
+        for (const extra of input.servers ?? []) checkServer(extra.serverId);
         const session: Session = {
           id: nid('ses'),
           name: input.name,
@@ -1191,6 +1202,7 @@ export function createMockClient(): ApiClient {
         const nextProxy = proxyId === undefined ? session.proxyId : (proxyId || undefined);
         const nextVpn = vpnProfileId === undefined ? session.vpnProfileId : (vpnProfileId || undefined);
         checkEgress(input.kind ?? session.kind, nextProxy, nextVpn);
+        checkProxy(proxyId);
         Object.assign(session, rest, { proxyId: nextProxy, vpnProfileId: nextVpn });
         if (serverId !== undefined) {
           session.serverId = serverId || undefined;
@@ -1228,6 +1240,7 @@ export function createMockClient(): ApiClient {
       async attach(sessionId, input) {
         await delay();
         const session = requireSession(sessionId);
+        checkServer(input.serverId);
         const singular = input.role === 'execution' || input.role === 'mobile';
         session.servers = session.servers.filter((sv) =>
           singular ? sv.role !== input.role : !(sv.role === input.role && sv.serverId === input.serverId),
