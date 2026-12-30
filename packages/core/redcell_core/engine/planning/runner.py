@@ -446,6 +446,9 @@ class PlanningRunner(LiveRunner):
             return None
         if self._probe_error:
             return self._probe_error
+        if self._infra_missing:
+            self._probe_error = f"No lookups can run. {self._infra_missing}."
+            return self._probe_error
         try:
             self.backend = await self._probe_backend()
             await self.backend.start(on_status=self._status)
