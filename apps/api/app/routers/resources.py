@@ -307,6 +307,7 @@ async def disconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
     if await sessions_repo.get(s, sid) is None:
         raise HTTPException(404, "session not found")
+    await _refuse_live_runs(s, sid)
     kept: set[str] = set()
     failed: set[tuple[str, str]] = set()
     removed: set[tuple[str, str]] = set()
@@ -339,7 +340,7 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
     await s.commit()
     if kept:
         raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
-    await _lock_session(s, sid)
+    await _refuse_live_runs(s, sid)
     await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
     await sessions_repo.delete(s, sid)
     await _release_kept_vpn(sid, "the session was deleted")
@@ -403,6 +404,12 @@ async def get_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 
 async def _lock_session(s: AsyncSession, sid: str) -> None:
     await s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+
+
+async def _refuse_live_runs(s: AsyncSession, sid: str) -> None:
+    await _lock_session(s, sid)
+    if await runs_repo.live_for_session(s, sid):
+        raise HTTPException(409, "This session has a run in progress. Stop it before deleting the session.")
 
 
 async def _ensure_no_other_live_run(s: AsyncSession, sid: str, allowed: str | None = None) -> None:

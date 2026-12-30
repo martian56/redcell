@@ -1102,6 +1102,7 @@ export function useDeleteSession() {
       forgetDraftFiles(id);
       return qc.invalidateQueries({ queryKey: ['sessions'] });
     },
+    onError: (err) => toast(errorDetail(err) ?? 'The session could not be deleted.', 'error'),
   });
 }
 
