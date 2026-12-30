@@ -23,6 +23,7 @@ import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '@/lib/notify';
 import { EmbeddingModel } from './EmbeddingModel';
 import { HelperModels } from './HelperModels';
 import { ContextLimits } from './ContextLimits';
@@ -80,6 +81,7 @@ export function SettingsPage() {
   const [confirm, confirmDialog] = useConfirm();
   const autoOpenPanels = useUI((s) => s.autoOpenPanels);
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
+  const [notifPerm, setNotifPerm] = useState<NotifyPermission>(() => notifyPermission());
 
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
   const [draft, setDraft] = useState<Settings | null>(null);
@@ -502,6 +504,39 @@ export function SettingsPage() {
                     onChange={setAutoOpenPanels}
                     label="Open panels when the agent starts using them"
                   />
+                </div>
+                <div className="formrow">
+                  <div>
+                    <div className="ft">Browser notifications</div>
+                    <div className="fd">
+                      {notifPerm === 'granted'
+                        ? 'On — browser alerts are enabled when a run waits for your answer.'
+                        : notifPerm === 'denied'
+                          ? 'Blocked by this browser — allow notifications in your browser site settings.'
+                          : notifPerm === 'unsupported'
+                            ? 'Not supported in this browser.'
+                            : 'Off — click to allow browser alerts when a run waits for your answer.'}
+                    </div>
+                  </div>
+                  {notifPerm === 'default' ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        void requestNotifyPermission().then((next) => setNotifPerm(next));
+                      }}
+                    >
+                      Enable browser notifications
+                    </button>
+                  ) : (
+                    <span className="cs">
+                      {notifPerm === 'granted'
+                        ? 'Enabled'
+                        : notifPerm === 'denied'
+                          ? 'Blocked'
+                          : 'Not supported'}
+                    </span>
+                  )}
                 </div>
                 <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save notifications
