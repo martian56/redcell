@@ -267,13 +267,13 @@ def _findings_index(st, findings) -> Table:
     ]
     for f in findings:
         rows.append([
-            _p(f.id.replace("finding-", "")[:8], st["small"]),
+            _p(f.id, st["small"]),
             _p(f.title, st["meta"]),
             _Bar(f.severity, SEV.get(f.severity, MUTED), width=22 * mm),
             _p(f"{f.cvss:.1f}" if f.cvss else "-", st["meta"]),
             _p(_status_label(f.status), _status_style(st, f.status)),
         ])
-    t = Table(rows, colWidths=[21 * mm, None, 26 * mm, 14 * mm, 24 * mm], repeatRows=1)
+    t = Table(rows, colWidths=[26 * mm, None, 26 * mm, 14 * mm, 24 * mm], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
 
