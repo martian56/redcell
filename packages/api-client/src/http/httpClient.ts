@@ -290,6 +290,49 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
           keepalive: true,
           signal: AbortSignal.timeout(10_000),
         }),
+      subscribe: (sessionId, cb) => {
+        let ws: WebSocket | null = null;
+        let closed = false;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        let delay = 1000;
+        const url = `${wsUrl}/browser/${encodeURIComponent(sessionId)}/control`;
+        const open = () => {
+          if (closed) return;
+          const sock = new WebSocket(url);
+          ws = sock;
+          sock.onopen = () => {
+            delay = 1000;
+          };
+          sock.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(ev.data as string) as { owner?: unknown; claim?: unknown; rev?: unknown };
+              if (msg.owner === 'operator' || msg.owner === 'agent') {
+                const claim = typeof msg.claim === 'string' ? msg.claim : msg.claim === null ? null : undefined;
+                const rev = typeof msg.rev === 'number' && Number.isInteger(msg.rev) ? msg.rev : undefined;
+                cb({
+                  owner: msg.owner,
+                  ...(claim === undefined ? {} : { claim }),
+                  ...(rev === undefined ? {} : { rev }),
+                });
+              }
+            } catch {
+              return;
+            }
+          };
+          sock.onclose = (ev) => {
+            if (closed || ws !== sock) return;
+            if (ev?.code === 4401 || ev?.code === 4404) return;
+            retry = setTimeout(open, delay);
+            delay = Math.min(delay * 2, 30_000);
+          };
+        };
+        open();
+        return () => {
+          closed = true;
+          clearTimeout(retry);
+          ws?.close();
+        };
+      },
       vncUrl: (sessionId) => `${wsUrl}/browser/${encodeURIComponent(sessionId)}`,
     },
     device: {

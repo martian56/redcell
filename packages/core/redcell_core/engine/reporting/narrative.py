@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from ..provider_errors import describe_provider_error
 from ..usage import book_session_call
 from .text import humanize
 
@@ -23,12 +24,12 @@ _SYSTEM = (
     "affected locations. Write the way an experienced consultant writes for a technical client.\n\n"
     "Return ONLY valid JSON, no markdown fences, matching exactly this schema:\n"
     "{\n"
-    '  "executive_summary": "2-4 short paragraphs for a non-technical executive: what was tested, the '
-    'headline risk, and the overall security posture.",\n'
+    '  "executive_summary": "2-4 short paragraphs for a non-technical executive: what was tested and the '
+    'headline risk.",\n'
     '  "overview": "1-2 paragraphs on the engagement approach and what the team did.",\n'
     '  "methodology": "1 paragraph describing the methodology appropriate to the engagement kind '
     '(see the framework hint), not a generic pentest description.",\n'
-    '  "posture": "1 short paragraph summarizing overall risk posture.",\n'
+    '  "posture": "1 short paragraph summarizing overall risk posture without repeating the executive summary.",\n'
     '  "recommendations": ["prioritized strategic recommendation", "..."],\n'
     '  "findings": {"<finding_id>": {"impact": "business/technical impact in 1-3 sentences", '
     '"remediation": "concrete remediation steps in 1-4 sentences"}}\n'
@@ -50,6 +51,10 @@ _SYSTEM = (
     "counts_by_status so reported totals match the underlying data."
 )
 
+
+NO_MODEL = "no_model"
+BAD_OUTPUT = "bad_output"
+MODEL_ERROR = "model_error"
 
 _KIND_HINT = {
     "network": "Engagement kind: network/host penetration test. Frame methodology around PTES and OWASP "
@@ -249,8 +254,8 @@ _FALLBACK_METHOD = {
 }
 
 
-def _fallback(session, findings) -> dict:
-    """Deterministic prose when no LLM key is configured."""
+def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
+    """Deterministic prose when the model is unavailable or returns unusable output."""
     n = len(findings)
     fixed, conflicts, unresolved, crit, high = _resolution_groups(findings)
     accepted = sum(1 for f in findings if f.status == "accepted_risk")
@@ -312,12 +317,61 @@ def _fallback(session, findings) -> dict:
             }
             for f in findings
         },
+        "fallback": True,
+        "fallback_reason": reason,
+        "fallback_detail": detail,
     }
+
+
+def _parse_narrative(content: str) -> dict | None:
+    text = (content or "").strip()
+    if text.startswith("```"):
+        text = text.strip("`")
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            return None
+        text = text[start:end + 1]
+    try:
+        data = json.loads(text)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    summary = data.get("executive_summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return None
+    raw_findings = data.get("findings")
+    if raw_findings is None:
+        normalized_findings: dict[str, dict[str, Any]] = {}
+    elif isinstance(raw_findings, dict):
+        normalized_findings = {
+            str(k): v for k, v in raw_findings.items() if isinstance(v, dict)
+        }
+    elif isinstance(raw_findings, list):
+        normalized_findings = {}
+        for item in raw_findings:
+            if not isinstance(item, dict):
+                return None
+            fid = item.get("id") or item.get("finding_id")
+            if not isinstance(fid, str) or not fid:
+                return None
+            normalized_findings[fid] = {k: v for k, v in item.items() if k not in ("id", "finding_id")}
+    else:
+        return None
+    data["findings"] = normalized_findings
+    for key in ("fallback", "fallback_reason", "fallback_detail"):
+        data.pop(key, None)
+    recs = data.get("recommendations")
+    if isinstance(recs, str):
+        data["recommendations"] = [recs]
+    elif recs is not None and not isinstance(recs, list):
+        data.pop("recommendations", None)
+    return data
 
 
 async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60) -> dict:
     if llm is None:
-        return _fallback(session, findings)
+        return _fallback(session, findings, reason=NO_MODEL)
     subset = findings[:max_findings]
     status_counts: dict[str, int] = {}
     for f in findings:
@@ -348,21 +402,26 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         {"role": "user", "content": _KIND_HINT.get(session.kind or "network", _KIND_HINT["network"])},
         {"role": "user", "content": "Engagement data:\n" + json.dumps(payload, default=str)},
     ]
-    try:
-        out = await llm.complete(messages)
-    except Exception:
-        return _fallback(session, findings)
-    await book_session_call(session.id, out, messages, (llm.cfg.provider, llm.cfg.model))
-    try:
-        content = (out.get("content") or "").strip()
-        if content.startswith("```"):
-            content = content.strip("`")
-            content = content[content.find("{"):content.rfind("}") + 1]
-        data = json.loads(content)
-    except Exception:
-        return _fallback(session, findings)
-    if not isinstance(data, dict):
-        return _fallback(session, findings)
+    data: dict | None = None
+    for _ in range(2):
+        try:
+            out = await llm.complete(messages)
+        except Exception as exc:
+            info = describe_provider_error(exc, secrets=[getattr(llm.cfg, "api_key", None) or ""])
+            return _fallback(session, findings, reason=MODEL_ERROR, detail=info.summary())
+        await book_session_call(session.id, out, messages, (llm.cfg.provider, llm.cfg.model))
+        data = _parse_narrative(out.get("content") or "")
+        if data is not None:
+            break
+        messages = [
+            *messages,
+            {"role": "user", "content": (
+                "Your previous reply was not valid JSON matching the schema. "
+                "Return only a single JSON object with an executive_summary and findings keyed by finding id."
+            )},
+        ]
+    if data is None:
+        return _fallback(session, findings, reason=BAD_OUTPUT)
 
     def h(v: Any) -> Any:
         if isinstance(v, str):
@@ -380,8 +439,6 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
             data.get("posture"), conflicts, note=_posture_conflict_note(conflicts),
         )
         data["recommendations"] = _enforce_conflict_recommendations(data.get("recommendations"), conflicts)
-    # Guarantee every finding has an entry.
-    data.setdefault("findings", {})
     for f in findings:
         entry = data["findings"].get(f.id)
         if not isinstance(entry, dict):

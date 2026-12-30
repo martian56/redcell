@@ -305,7 +305,7 @@ def test_narrative_brief_includes_description_and_handles_missing():
     assert brief_without["status"] == "accepted_risk"
     sess = _session()
     sess.kind = "network"
-    fallback = narrative_mod._fallback(sess, [f_with, f_without])
+    fallback = narrative_mod._fallback(sess, [f_with, f_without], reason=narrative_mod.NO_MODEL)
     assert "f-1" in fallback["findings"] and "f-2" in fallback["findings"]
 
 
@@ -322,18 +322,20 @@ async def test_narrative_fallback_distinguishes_fixed_and_unresolved_findings():
         remediation="Add CSRF token.", evidence_request=None, evidence_response=None,
     )
 
-    only_fixed = narrative_mod._fallback(sess, [fixed_crit])
+    only_fixed = narrative_mod._fallback(sess, [fixed_crit], reason=narrative_mod.NO_MODEL)
     assert "marked as fixed" in only_fixed["executive_summary"]
     assert "No outstanding remediation" in only_fixed["recommendations"][0]
     assert "marked as fixed" in only_fixed["findings"]["f-fixed"]["remediation"]
 
-    mixed = narrative_mod._fallback(sess, [fixed_crit, open_med])
+    mixed = narrative_mod._fallback(sess, [fixed_crit, open_med], reason=narrative_mod.NO_MODEL)
     assert "1 fixed, 1 unresolved" in mixed["executive_summary"]
     assert "0 unresolved critical" in mixed["executive_summary"]
     assert "marked as fixed" in mixed["findings"]["f-fixed"]["remediation"]
     assert mixed["findings"]["f-open"]["remediation"] == "Add CSRF token."
 
     class FailingLlm:
+        cfg = SimpleNamespace(provider="fake", model="fake-1")
+
         async def complete(self, _messages):
             raise RuntimeError("provider unavailable")
 
@@ -350,13 +352,13 @@ def test_narrative_fallback_keeps_accepted_risk_apart_from_unresolved():
     fixed = _finding(id="f-fixed", severity="high", status="fixed",
                      evidence_request=None, evidence_response=None)
 
-    only_accepted = narrative_mod._fallback(sess, [accepted])
+    only_accepted = narrative_mod._fallback(sess, [accepted], reason=narrative_mod.NO_MODEL)
     assert "1 accepted risk, 0 unresolved" in only_accepted["executive_summary"]
     assert "0 unresolved critical" in only_accepted["executive_summary"]
     assert not any("Prioritize" in r or "unresolved" in r for r in only_accepted["recommendations"])
     assert "risk was accepted" in only_accepted["findings"]["f-acc"]["remediation"]
 
-    mixed = narrative_mod._fallback(sess, [accepted, fixed])
+    mixed = narrative_mod._fallback(sess, [accepted, fixed], reason=narrative_mod.NO_MODEL)
     assert "1 fixed, 1 accepted risk, 0 unresolved" in mixed["executive_summary"]
     assert "All 1 recorded findings" not in mixed["executive_summary"]
 
@@ -376,7 +378,7 @@ def test_reports_surface_reproducible_retest_conflict_on_fixed_finding(monkeypat
     brief = narrative_mod._finding_brief(f)
     assert brief["retest_status"] == "reproducible"
 
-    fallback = narrative_mod._fallback(sess, [f])
+    fallback = narrative_mod._fallback(sess, [f], reason=narrative_mod.NO_MODEL)
     assert "1 unresolved critical" in fallback["executive_summary"]
     assert "still reproduced on retest" in fallback["executive_summary"]
     assert "conflict requiring operator attention" in fallback["executive_summary"]
@@ -859,7 +861,7 @@ async def test_narrative_falls_back_on_non_dict_json_responses(monkeypatch):
         return None
 
     monkeypatch.setattr(narrative_mod, "book_session_call", noop_book)
-    expected_fallback = narrative_mod._fallback(sess, [finding])
+    expected_fallback = narrative_mod._fallback(sess, [finding], reason=narrative_mod.BAD_OUTPUT)
 
     for raw in ("[]", "null", json.dumps("plain text")):
         result = await narrative_mod.write_narrative(make_llm(raw), sess, [finding], [], [])
@@ -878,3 +880,25 @@ async def test_narrative_falls_back_on_non_dict_json_responses(monkeypatch):
     ok = await narrative_mod.write_narrative(make_llm(valid), sess, [finding], [], [])
     assert ok["executive_summary"] == "Valid summary."
     assert ok["findings"]["f-1"] == {"impact": "Session hijack.", "remediation": "Escape HTML."}
+
+
+def test_code_review_labels_verified_findings_as_confirmed_in_code(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    finding = _finding(evidence_request="app.py:12", evidence_response="raw SQL", remediation="Parameterize.")
+    build_pdf(_base_ctx([finding], _narrative(), kind="code"))
+    assert shown.count("Confirmed in Code") == 2
+    assert "Verified" not in shown
+
+    shown.clear()
+    build_pdf(_base_ctx([finding], _narrative(), kind="network"))
+    assert shown.count("Verified") == 2
+    assert "Confirmed in Code" not in shown
+
+
+def test_narrative_prompt_does_not_ask_for_posture_twice():
+    from redcell_core.engine.reporting.narrative import _SYSTEM
+
+    assert "headline risk, and the overall security posture" not in _SYSTEM
+    assert "without repeating the executive summary" in _SYSTEM

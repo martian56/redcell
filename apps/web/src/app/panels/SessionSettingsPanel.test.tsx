@@ -259,3 +259,154 @@ describe('Session settings VPN on a phone', () => {
     expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
   });
 });
+
+describe('Session settings exclusions', () => {
+  it('loads, edits and saves exclusions and keeps them on reopen', async () => {
+    await h.client.sessions.update('ses-initech', { exclusions: ['admin.example.com'] });
+    const update = vi.spyOn(h.client.sessions, 'update');
+    const { unmount } = renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    expect(field.value).toBe('admin.example.com');
+    expect(screen.getByText(/exclusions and interception mode apply right away/i)).toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: ' admin.example.com:8443 \n\n10.0.0.5\n10.0.0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('ses-initech', { exclusions: ['admin.example.com:8443', '10.0.0.5'] }),
+    );
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Settings saved', 'success'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    unmount();
+    renderPanel();
+    expect(((await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement).value).toBe(
+      'admin.example.com:8443\n10.0.0.5',
+    );
+  });
+
+  it('clears exclusions to an empty list and restores saved values on discard', async () => {
+    await h.client.sessions.update('ses-initech', { exclusions: ['admin.example.com', '10.0.0.5'] });
+    const update = vi.spyOn(h.client.sessions, 'update');
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    expect(field.value).toBe('admin.example.com\n10.0.0.5');
+
+    fireEvent.change(field, { target: { value: 'payroll' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(field.value).toBe('admin.example.com\n10.0.0.5');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('ses-initech', { exclusions: [] }));
+    await waitFor(async () => expect((await h.client.sessions.get('ses-initech')).exclusions).toEqual([]));
+  });
+
+  it('hides exclusions on code and mobile sessions and shows them on general, network and osint', async () => {
+    renderPanel();
+    expect(await screen.findByLabelText(/^Exclusions/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    expect(screen.queryByLabelText(/^Exclusions/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile' }));
+    expect(screen.queryByLabelText(/^Exclusions/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'General' }));
+    expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'OSINT' }));
+    expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Network' }));
+    expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
+  });
+
+  it('saves exclusions alongside scope and targets when starting a planning session', async () => {
+    const draft = await h.client.sessions.createDraft({});
+    h.ui.activeSessionId = draft.id;
+    const update = vi.spyOn(h.client.sessions, 'update');
+    renderPanel();
+    await screen.findByRole('button', { name: 'Start run' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Network' }));
+    fireEvent.change(screen.getByPlaceholderText(/example\.com 10\.0\.0\.0/), { target: { value: '*.acme.com' } });
+    fireEvent.change(screen.getByPlaceholderText('https://app.example.com'), { target: { value: 'https://app.acme.com' } });
+    fireEvent.change(screen.getByLabelText(/^Exclusions/), { target: { value: 'admin.acme.com\n10.0.0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(draft.id, {
+        kind: 'network',
+        scope: ['*.acme.com'],
+        targets: ['https://app.acme.com'],
+        exclusions: ['admin.acme.com', '10.0.0.5'],
+      }),
+    );
+    await waitFor(async () => expect((await h.client.sessions.get(draft.id)).exclusions).toEqual(['admin.acme.com', '10.0.0.5']));
+  });
+
+  it('shows inline validation feedback when exclusions are refused and clears it on edit or discard', async () => {
+    const detail =
+      'These exclusions are not a host, wildcard, IP, range, CIDR or URL: payroll intranet. Put other limits in the rules of engagement.';
+    vi.spyOn(h.client.sessions, 'update').mockRejectedValue(
+      Object.assign(new Error('422'), { status: 422, detail }),
+    );
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(field.value).toBe('');
+
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+
+    fireEvent.change(field, { target: { value: 'payroll' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not let a save in progress be discarded', async () => {
+    let refuse: (err: unknown) => void = () => undefined;
+    vi.spyOn(h.client.sessions, 'update').mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled());
+
+    refuse(Object.assign(new Error('422'), { status: 422, detail: 'Refused.' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused.');
+    expect(field.value).toBe('payroll intranet');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).not.toBeDisabled());
+  });
+
+  it('scrolls the refusal into view and keeps what was typed', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      vi.spyOn(h.client.sessions, 'update').mockRejectedValue(
+        Object.assign(new Error('422'), { status: 422, detail: 'Refused.' }),
+      );
+      renderPanel();
+      const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+      fireEvent.change(field, { target: { value: 'payroll intranet' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      const alert = await screen.findByRole('alert');
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+      expect(scrollIntoView.mock.instances[0]).toBe(alert);
+      expect(field.value).toBe('payroll intranet');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+});
