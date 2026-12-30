@@ -113,4 +113,21 @@ describe('DevicePanel', () => {
       { type: 'text', text: '@' },
     ]);
   });
+
+  it('ends control when its own socket closes', () => {
+    takeControl();
+    expect(screen.getByText(/you have control/)).toBeInTheDocument();
+
+    act(() => {
+      socket(0).close();
+      socket(0).onclose?.();
+    });
+    expect(screen.queryByText(/you have control/)).not.toBeInTheDocument();
+    expect(typeKey()).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: /reconnect/i }));
+    act(() => socket(1).onopen?.());
+    typeKey();
+    expect(socket(1).sent).toEqual([]);
+  });
 });

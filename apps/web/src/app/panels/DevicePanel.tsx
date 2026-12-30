@@ -43,7 +43,10 @@ export function DevicePanel() {
       if (wsRef.current === ws) setStatus('error');
     };
     ws.onclose = () => {
-      if (wsRef.current === ws) setStatus('disconnected');
+      if (wsRef.current !== ws) return;
+      operatorRef.current = false;
+      setOperator(false);
+      setStatus('disconnected');
     };
     ws.onmessage = (ev) => {
       if (wsRef.current !== ws || !(ev.data instanceof ArrayBuffer) || !imgRef.current) return;
