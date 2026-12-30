@@ -165,9 +165,10 @@ rule has four fields:
   `allow` rule does not skip the approval.
 
 **Approvals.** A paused call appears as a "Waiting for approval" card in the
-run chat and on the Pending tab of the Interception panel, with its tool,
-arguments and the rule that matched. The run feed shows that it is awaiting
-operator approval, and you get an "A run is waiting for approval"
+run chat and on the Pending tab of the Interception panel, with its tool and
+arguments. It also shows the ID of the `pause` rule that matched, or
+`supervised` when the mode itself asked. The run feed shows that it is
+awaiting operator approval, and you get an "A run is waiting for approval"
 notification that links to the session. In the chat or the panel you can
 Approve the call, Deny it, or choose "Approve all of this kind for this run".
 That also approves every other pending call of the same tool in the run, and
