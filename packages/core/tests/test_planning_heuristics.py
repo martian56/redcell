@@ -78,6 +78,8 @@ def test_mobile_kind_is_preserved():
 
 def test_provisional_name_follows_the_target_or_the_first_words():
     assert provisional_name("pentest https://shop.acme.io please") == "Acme assessment"
+    assert provisional_name("Test https://shop.example.co.uk/login") == "Example assessment"
+    assert provisional_name("pentest example.com.au") == "Example assessment"
     assert provisional_name("HTB box at 10.10.11.5") == "10.10.11.5 assessment"
     assert provisional_name("look into the phishing campaign against our finance team now") == (
         "Look into the phishing campaign against...")

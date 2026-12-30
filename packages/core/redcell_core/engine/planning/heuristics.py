@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
+from ...attachments import SECOND_LEVEL
 from ...schemas import SessionProposal
 
 URL_RE = re.compile(r"https?://[^\s<>()\"'`]+", re.I)
@@ -38,6 +39,8 @@ def name_from_host(host: str) -> str | None:
         return None
     if all(x.isdigit() for x in labels):
         return f"{host.strip()} assessment"
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL:
+        labels.pop()
     sld = labels[-2] if len(labels) >= 2 else labels[0]
     return f"{sld.capitalize()} assessment"
 
