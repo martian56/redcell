@@ -1,5 +1,6 @@
+import { keepTabInside, useRestoreFocusOnClose } from '@/components/ui/Dialog';
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { NavLink } from 'react-router-dom';
 import { DRAWER_NAV, NOTIFICATIONS_NAV, SECONDARY_NAV } from './nav';
 
@@ -9,15 +10,7 @@ interface VersionInfo {
   updateAvailable?: boolean;
 }
 
-export function MobileDrawer({
-  open,
-  onClose,
-  version,
-  unread = 0,
-  onUpdate,
-  onToggleTheme,
-  onSignOut,
-}: {
+interface MobileDrawerProps {
   open: boolean;
   onClose: () => void;
   version?: VersionInfo;
@@ -25,9 +18,28 @@ export function MobileDrawer({
   onUpdate: () => void;
   onToggleTheme: () => void;
   onSignOut: () => void;
-}) {
+}
+
+export function MobileDrawer({ open, ...panel }: MobileDrawerProps) {
+  return open ? <MobileDrawerPanel {...panel} /> : null;
+}
+
+function MobileDrawerPanel({
+  onClose,
+  version,
+  unread = 0,
+  onUpdate,
+  onToggleTheme,
+  onSignOut,
+}: Omit<MobileDrawerProps, 'open'>) {
+  const panelRef = useRef<HTMLElement>(null);
+  useRestoreFocusOnClose(panelRef);
+
   useEffect(() => {
-    if (!open) return;
+    if (!panelRef.current?.contains(document.activeElement)) panelRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -38,18 +50,27 @@ export function MobileDrawer({
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = prevOverflow;
     };
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [onClose]);
 
   return (
-    <div className="mdrawer-backdrop" onMouseDown={onClose}>
+    <div
+      className="mdrawer-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+    >
       <aside
+        ref={panelRef}
         className="mdrawer"
         role="dialog"
         aria-modal="true"
         aria-label="Menu"
+        tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={keepTabInside}
       >
         <div className="mdrawer-head">
           <LogoMark size={20} className="logo" />

@@ -1,4 +1,13 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 
 const FOCUSABLE =
@@ -10,7 +19,7 @@ function tabStops(panel: HTMLElement): HTMLElement[] {
   );
 }
 
-function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
+export function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
   const from = e.target as HTMLElement;
   if (e.key !== 'Tab' || e.defaultPrevented) return;
   const area = e.currentTarget.contains(from) ? e.currentTarget : from.closest<HTMLElement>('[data-popover]');
@@ -22,6 +31,21 @@ function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
   if (!leaving) return;
   e.preventDefault();
   (e.shiftKey ? last : first)?.focus();
+}
+
+export function useRestoreFocusOnClose(panelRef: RefObject<HTMLElement | null>) {
+  const [focusedAtOpen] = useState(() => document.activeElement);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const active = document.activeElement;
+    const opener = active === document.body || panel.contains(active) ? focusedAtOpen : active;
+    return () => {
+      if (panel.isConnected || document.activeElement !== document.body) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [focusedAtOpen, panelRef]);
 }
 
 interface PanelProps {
@@ -39,18 +63,7 @@ export function Dialog({ open, ...panel }: PanelProps & { open: boolean }) {
 function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [focusedAtOpen] = useState(() => document.activeElement);
-
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const active = document.activeElement;
-    const opener = active === document.body || panel.contains(active) ? focusedAtOpen : active;
-    return () => {
-      if (panel.isConnected || document.activeElement !== document.body) return;
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, [focusedAtOpen]);
+  useRestoreFocusOnClose(panelRef);
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -69,7 +82,7 @@ function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelPro
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       className="rc-modal fixed inset-0 z-[90] grid place-items-center bg-[var(--overlay)] p-4"
       onMouseDown={onClose}
@@ -85,19 +98,20 @@ function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelPro
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={keepTabInside}
       >
-        <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+        <div className="rc-modal-head flex items-center gap-2 border-b border-border px-4 py-3">
           <h2 id={titleId} className="min-w-0 truncate text-sm font-bold">{title}</h2>
           <button type="button" className="-my-3 -mr-3 ml-auto shrink-0 p-3 text-faint -outline-offset-2 hover:text-text" onClick={onClose} aria-label="Close">
             <Icon name="close" size={16} />
           </button>
         </div>
-        <div ref={bodyRef} className="p-4">
+        <div ref={bodyRef} className="rc-modal-body p-4">
           {children}
         </div>
         {footer ? (
-          <div className="flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>
+          <div className="rc-modal-foot flex justify-end gap-2 border-t border-border px-4 py-3">{footer}</div>
         ) : null}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -45,6 +45,7 @@ export const FIELD_LABELS: Record<SettingsField, string> = {
   source: 'Source',
   scope: 'Scope',
   targets: 'Targets',
+  exclusions: 'Exclusions',
   serverId: 'Execution server',
   proxyId: 'Egress proxy',
   vpnProfileId: 'VPN',
@@ -57,7 +58,7 @@ export const FIELD_LABELS: Record<SettingsField, string> = {
   brief: 'Engagement brief',
 };
 
-export const APPLY_NOW: SettingsField[] = ['name', 'client', 'interceptionMode'];
+export const APPLY_NOW: SettingsField[] = ['name', 'client', 'exclusions', 'interceptionMode'];
 
 export function noiseHint(n: NoiseProfile): string {
   if (n === 'quiet') return 'Slow, stealthy pacing. Best for avoiding detection on monitored targets.';
@@ -77,6 +78,7 @@ export function valuesOf(s: Session): SessionSettingsValues {
     source: s.source ?? '',
     scope: [...(s.scope ?? [])],
     targets: [...(s.targets ?? [])],
+    exclusions: [...(s.exclusions ?? [])],
     serverId: s.serverId ?? '',
     proxyId: s.proxyId ?? '',
     vpnProfileId: s.vpnProfileId ?? '',

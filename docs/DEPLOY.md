@@ -27,7 +27,7 @@ Stored files (reports, loot, uploads) are streamed through the API, so SeaweedFS
 
 ## Prerequisites
 
-- A Linux server you can SSH into as root (or a sudo user). 2 GB RAM is enough to start; more helps when engagements run.
+- A Linux server (amd64 or arm64) you can SSH into as root (or a sudo user). 2 GB RAM is enough to start; more helps when engagements run.
 - Docker Engine with the Compose plugin. `deploy.sh` installs both if they are missing.
 - Ports 80 and 443 free on the host (nothing else bound to them).
 
@@ -44,6 +44,8 @@ curl -fsSL https://raw.githubusercontent.com/martian56/redcell/main/install.sh |
 `install.sh` downloads the repository into `~/redcell` (set `REDCELL_DIR` to change that), installs git if needed and runs `deploy.sh`. `deploy.sh` installs Docker if needed, asks how REDCELL will be reached, writes `.env`, pulls the images, starts the stack, and prints the address and the generated admin password. You can also clone the repository and run `./deploy.sh` yourself.
 
 To run it without questions, set the answers in the environment: `REDCELL_DEPLOY_MODE` (`ip`, `domain` or `proxy`), `REDCELL_DOMAIN` for the two domain modes, `REDCELL_ACCEPT_HTTP=1` to accept plain HTTP in `ip` mode, and `REDCELL_INSTALL_DOCKER=1` to install Docker without asking.
+
+To install a certain release and stay on it, add `REDCELL_REF=vX.Y.Z`. See [Staying on a version](UPDATING.md#staying-on-a-version).
 
 ## Deployment modes
 
@@ -321,7 +323,7 @@ REDCELL runs offensive tooling. Only point it at systems you are authorized to t
 
 **Sim vs live?** Set `REDCELL_RUN_MODE=sim` in `.env` to replay canned output and run no real tools; `live` (default) runs tools in the Kali container.
 
-**Where do the images come from?** They are published to GHCR from tagged releases; `docker compose pull` fetches the latest.
+**Where do the images come from?** Multi-arch images (`linux/amd64` and `linux/arm64`) are published to GHCR from tagged releases; `docker compose pull` fetches the image for your host architecture.
 
 **How do I move to a new domain?** Re-run `./deploy.sh`, choose the mode, and enter the new domain. The stack restarts with the new certificate.
 

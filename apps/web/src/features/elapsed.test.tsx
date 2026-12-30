@@ -42,4 +42,29 @@ describe('useElapsed', () => {
     expect(renderHook(() => useElapsed(undefined)).result.current).toBe(0);
     expect(renderHook(() => useElapsed(run({ activeSince: at(30) }))).result.current).toBe(0);
   });
+
+  it('stops counting while waiting for operator approval', () => {
+    const { result, rerender } = renderHook(({ r }: { r: Run }) => useElapsed(r), {
+      initialProps: { r: run({ activeSince: at(0) }) },
+    });
+    act(() => { vi.advanceTimersByTime(45_000); });
+    expect(result.current).toBe(45);
+
+    rerender({
+      r: run({
+        activeSince: at(0),
+        waitingForOperator: {
+          kind: 'approval',
+          messageId: null,
+          askedAt: at(45),
+          question: '',
+          eventId: 'ie-1',
+          toolName: 'shell_exec',
+          pendingCount: 1,
+        },
+      }),
+    });
+    act(() => { vi.advanceTimersByTime(120_000); });
+    expect(result.current).toBe(45);
+  });
 });

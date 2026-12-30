@@ -17,6 +17,7 @@ const KINDS: Record<string, { label: string; kinds?: string }> = {
   all: { label: 'All' },
   runs: { label: 'Runs', kinds: 'run_completed,run_failed' },
   questions: { label: 'Questions', kinds: 'operator_question' },
+  approvals: { label: 'Approvals', kinds: 'operator_approval' },
   findings: { label: 'Findings', kinds: 'finding' },
   reports: { label: 'Reports', kinds: 'report_ready,report_failed' },
   infrastructure: { label: 'Infrastructure', kinds: 'infra' },

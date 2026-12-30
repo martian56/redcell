@@ -1,0 +1,113 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { useUI } from '@/store/ui';
+
+const h = vi.hoisted(() => ({
+  client: null as unknown as ApiClient,
+  toast: vi.fn(),
+}));
+vi.mock('@/lib/api', async (original) => ({
+  ...(await original<typeof import('@/lib/api')>()),
+  useApi: () => h.client,
+}));
+vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
+
+import { FindingsPanel } from './FindingsPanel';
+
+function show() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <FindingsPanel />
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  h.client = createMockClient();
+  useUI.setState({ activeSessionId: 'ses-acme', selection: null });
+});
+
+describe('FindingsPanel', () => {
+  it('keeps the toolbar and New Finding button visible when there are zero findings', async () => {
+    const base = createMockClient();
+    h.client = {
+      ...base,
+      findings: { ...base.findings, list: async () => [] },
+    };
+    show();
+    expect(await screen.findByText('No findings yet. Create a finding to get started.')).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('Filter findings...')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New Finding' })).toBeEnabled();
+  });
+
+  it('supports creating, editing, status changes, and viewing audit history', async () => {
+    show();
+    await screen.findByText('RC-001');
+    expect(screen.getAllByText('Fixed').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Accepted Risk').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Finding' }));
+    expect(await screen.findByRole('dialog', { name: 'New finding' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Open redirect' } });
+    fireEvent.change(screen.getByLabelText('Location'), { target: { value: '/next' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create finding' }));
+
+    const rowTitle = await screen.findByText('Open redirect');
+    const row = rowTitle.closest('tr') as HTMLElement;
+    expect(await screen.findByText('Created finding')).toBeInTheDocument();
+
+    const rowButtons = Array.from(row.querySelectorAll('button'));
+    const markFixed = rowButtons.find((b) => b.textContent === 'Fixed');
+    expect(markFixed).toBeTruthy();
+    fireEvent.click(markFixed as HTMLButtonElement);
+    await waitFor(() => expect(screen.getByText('Status changed')).toBeInTheDocument());
+
+    const editBtn = rowButtons.find((b) => b.textContent === 'Edit');
+    expect(editBtn).toBeTruthy();
+    fireEvent.click(editBtn as HTMLButtonElement);
+    expect(await screen.findByRole('dialog', { name: 'Edit finding' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Title')).toHaveValue('Open redirect');
+  });
+
+  it('shows error toast when Fixed or Accept Risk status mutation fails', async () => {
+    h.toast.mockReset();
+    const base = createMockClient();
+    h.client = {
+      ...base,
+      findings: {
+        ...base.findings,
+        setStatus: vi.fn(async () => {
+          throw Object.assign(new Error('500 Internal Server Error'), { status: 500, detail: 'Status update rejected' });
+        }),
+      },
+    };
+    show();
+    const row = (await screen.findByText('RC-001')).closest('tr') as HTMLElement;
+    const fixedBtn = Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'Fixed');
+    fireEvent.click(fixedBtn as HTMLButtonElement);
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Status update rejected', 'error'));
+
+    const acceptBtn = Array.from(row.querySelectorAll('button')).find((b) => b.textContent === 'Accept Risk');
+    fireEvent.click(acceptBtn as HTMLButtonElement);
+    await waitFor(() => expect(h.toast).toHaveBeenCalledTimes(2));
+  });
+
+  it('clears incompatible search, severity, and status filters after creating a finding', async () => {
+    show();
+    await screen.findByText('RC-001');
+    const search = screen.getByPlaceholderText('Filter findings...');
+    fireEvent.change(search, { target: { value: 'does-not-match' } });
+    expect(await screen.findByText('No findings match the filter.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'New Finding' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Visible new finding' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create finding' }));
+
+    expect(await screen.findByText('Visible new finding')).toBeInTheDocument();
+    expect(search).toHaveValue('');
+    expect(await screen.findByText('Created finding')).toBeInTheDocument();
+  });
+});

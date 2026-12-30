@@ -34,6 +34,7 @@ export function readyProviders(
 ): ProviderRef[] {
   const ready = (p: ProviderCatalogEntry) => {
     const stored = keys.find((k) => k.providerId === p.id);
+    if (stored?.unreadable) return false;
     const own = llm?.provider === p.id ? llm : undefined;
     if (p.id === 'custom') return !!(stored?.apiBase || own?.apiBase);
     return !p.needsKey || !!stored?.hasKey || !!own?.apiKey;

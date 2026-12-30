@@ -7,10 +7,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import secrets
 import time
 import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
 
 import redis.asyncio as redis
 
@@ -33,6 +36,39 @@ def _reports_key(run_id: str) -> str:
 
 def _awaiting_key(run_id: str) -> str:
     return f"awaiting:{run_id}"
+
+
+def _approved_tools_key(run_id: str) -> str:
+    return f"run-approved-tools:{run_id}"
+
+
+async def approve_tool_for_run(run_id: str, tool_name: str) -> None:
+    if not run_id or not tool_name:
+        return
+    try:
+        key = _approved_tools_key(run_id)
+        await _r.sadd(key, tool_name)
+        await _r.expire(key, 86400)
+    except Exception:
+        pass
+
+
+async def is_tool_approved_for_run(run_id: str, tool_name: str) -> bool:
+    if not run_id or not tool_name:
+        return False
+    try:
+        return bool(await _r.sismember(_approved_tools_key(run_id), tool_name))
+    except Exception:
+        return False
+
+
+async def clear_approved_tools(run_id: str) -> None:
+    if not run_id:
+        return
+    try:
+        await _r.delete(_approved_tools_key(run_id))
+    except Exception:
+        pass
 
 
 async def push_steer(run_id: str, text: str, *,
@@ -191,18 +227,192 @@ async def awaiting_many(run_ids: list[str]) -> dict[str, dict]:
     return out
 
 
+_BROWSER_TTL = 86400
+_BROWSER_REV_TTL = 30 * 24 * 3600
+
+
 def _browser_owner_key(session_id: str) -> str:
     return f"browser_owner:{session_id}"
 
 
-async def set_browser_owner(session_id: str, owner: str) -> bool:
-    """Persist who holds the browser (operator/agent). Returns False on failure so
-    the caller does not report a successful take/release that was never stored."""
+def _browser_holder_key(session_id: str) -> str:
+    return f"browser_holder:{session_id}"
+
+
+def _browser_holder_login_key(session_id: str) -> str:
+    return f"browser_holder_login:{session_id}"
+
+
+def _browser_rev_key(session_id: str) -> str:
+    return f"browser_rev:{session_id}"
+
+
+def _browser_released_key(session_id: str, claim: str) -> str:
+    return f"browser_released:{session_id}:{claim}"
+
+
+def _browser_login_sessions_key(login_id: str) -> str:
+    return f"browser_login_sessions:{login_id}"
+
+
+def _browser_login_ended_key(login_id: str) -> str:
+    return f"browser_login_ended:{login_id}"
+
+
+_TAKE_BROWSER = """
+if (ARGV[1] ~= '' and redis.call('exists', KEYS[3]) == 1)
+   or (ARGV[4] ~= '' and redis.call('exists', KEYS[6]) == 1) then
+  return {
+    redis.call('get', KEYS[1]) or 'agent',
+    redis.call('get', KEYS[2]) or '',
+    tonumber(redis.call('get', KEYS[7]) or '0')
+  }
+end
+redis.call('set', KEYS[1], 'operator', 'ex', ARGV[2])
+if ARGV[1] == '' then
+  redis.call('del', KEYS[2])
+else
+  redis.call('set', KEYS[2], ARGV[1], 'ex', ARGV[2])
+end
+if ARGV[4] == '' then
+  redis.call('del', KEYS[4])
+else
+  redis.call('set', KEYS[4], ARGV[4], 'ex', ARGV[2])
+  redis.call('sadd', KEYS[5], ARGV[5])
+  redis.call('expire', KEYS[5], ARGV[2])
+end
+local rev = redis.call('incr', KEYS[7])
+redis.call('expire', KEYS[7], ARGV[6])
+return {'operator', ARGV[1], rev}
+"""
+
+_RELEASE_BROWSER = """
+if ARGV[1] ~= '' then
+  redis.call('set', KEYS[3], '1', 'ex', ARGV[2])
+end
+if ARGV[3] == '1' and redis.call('get', KEYS[2]) ~= ARGV[1] then
+  return {
+    redis.call('get', KEYS[1]) or 'agent',
+    redis.call('get', KEYS[2]) or '',
+    tonumber(redis.call('get', KEYS[7]) or '0')
+  }
+end
+redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
+redis.call('del', KEYS[2])
+redis.call('del', KEYS[4])
+local rev = redis.call('incr', KEYS[7])
+redis.call('expire', KEYS[7], ARGV[6])
+return {'agent', '', rev}
+"""
+
+_RELEASE_BROWSER_FOR_LOGIN = """
+if redis.call('get', KEYS[3]) ~= ARGV[1] then
+  return {0, tonumber(redis.call('get', KEYS[4]) or '0')}
+end
+redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
+redis.call('del', KEYS[2])
+redis.call('del', KEYS[3])
+local rev = redis.call('incr', KEYS[4])
+redis.call('expire', KEYS[4], ARGV[3])
+return {1, rev}
+"""
+
+
+async def set_browser_state_with_rev(
+    session_id: str,
+    owner: str,
+    claim: str | None = None,
+    *,
+    if_held: bool = False,
+    login_id: str | None = None,
+) -> tuple[str, str | None, int] | None:
+    """Persist who holds the browser (operator/agent) and return the stored (owner, claim, rev),
+    or None on failure so the caller does not report a take/release that was never stored.
+
+    A claim names one take. Once a claim is released or its login ended, a late take with it
+    changes nothing. With if_held, a release only applies while that claim holds the browser."""
+    script = _TAKE_BROWSER if owner == "operator" else _RELEASE_BROWSER
+    held_by = claim or ""
+    login = login_id or ""
     try:
-        await _r.set(_browser_owner_key(session_id), owner, ex=86400)
-        return True
+        result = await _r.eval(
+            script,
+            7,
+            _browser_owner_key(session_id),
+            _browser_holder_key(session_id),
+            _browser_released_key(session_id, held_by),
+            _browser_holder_login_key(session_id),
+            _browser_login_sessions_key(login),
+            _browser_login_ended_key(login),
+            _browser_rev_key(session_id),
+            held_by,
+            _BROWSER_TTL,
+            "1" if if_held else "0",
+            login,
+            session_id,
+            _BROWSER_REV_TTL,
+        )
     except Exception:
-        return False
+        return None
+    if not isinstance(result, (list, tuple)) or len(result) < 3:
+        return None
+    try:
+        stored_rev = int(result[2])
+    except (TypeError, ValueError):
+        return None
+    stored_owner = str(result[0] or "agent")
+    stored_claim = str(result[1]) if result[1] else None
+    return stored_owner, stored_claim, stored_rev
+
+
+async def set_browser_state(
+    session_id: str,
+    owner: str,
+    claim: str | None = None,
+    *,
+    if_held: bool = False,
+    login_id: str | None = None,
+) -> tuple[str, str | None] | None:
+    """Persist who holds the browser and return the stored (owner, claim), or None on failure."""
+    state = await set_browser_state_with_rev(
+        session_id, owner, claim, if_held=if_held, login_id=login_id,
+    )
+    if state is None:
+        return None
+    return state[0], state[1]
+
+
+async def set_browser_owner(
+    session_id: str,
+    owner: str,
+    claim: str | None = None,
+    *,
+    if_held: bool = False,
+    login_id: str | None = None,
+) -> str | None:
+    state = await set_browser_state(session_id, owner, claim, if_held=if_held, login_id=login_id)
+    return state[0] if state is not None else None
+
+
+async def get_browser_state_snapshot(session_id: str) -> tuple[str, str | None, int] | None:
+    """Read (owner, claim, rev) for a session, or None if Redis could not be read."""
+    try:
+        owner, holder, rev_raw = await _r.mget([
+            _browser_owner_key(session_id),
+            _browser_holder_key(session_id),
+            _browser_rev_key(session_id),
+        ])
+        rev = int(rev_raw) if rev_raw is not None else 0
+        return (owner or "agent", holder or None, rev)
+    except Exception:
+        return None
+
+
+async def get_browser_state(session_id: str) -> tuple[str, str | None]:
+    snapshot = await get_browser_state_snapshot(session_id)
+    if snapshot is None:
+        return ("agent", None)
+    return snapshot[0], snapshot[1]
 
 
 async def get_browser_owner(session_id: str) -> str:
@@ -210,6 +420,57 @@ async def get_browser_owner(session_id: str) -> str:
         return (await _r.get(_browser_owner_key(session_id))) or "agent"
     except Exception:
         return "agent"
+
+
+async def release_browser_for_login_with_rev(login_id: str) -> list[tuple[str, int]]:
+    """Release all browser sessions held by login_id, returning (session_id, rev) for each change.
+
+    Only sessions whose eval succeeded are removed from the login's tracked set so failed
+    sessions remain available for retry."""
+    if not login_id:
+        return []
+    ended_ttl = max(_BROWSER_TTL, settings.jwt_ttl_hours * 3600)
+    sessions_key = _browser_login_sessions_key(login_id)
+    try:
+        await _r.set(_browser_login_ended_key(login_id), "1", ex=ended_ttl)
+        session_ids = list(await _r.smembers(sessions_key) or ())
+    except Exception:
+        return []
+    released: list[tuple[str, int]] = []
+    processed: list[str] = []
+    for sid in session_ids:
+        try:
+            result = await _r.eval(
+                _RELEASE_BROWSER_FOR_LOGIN,
+                4,
+                _browser_owner_key(sid),
+                _browser_holder_key(sid),
+                _browser_holder_login_key(sid),
+                _browser_rev_key(sid),
+                login_id,
+                _BROWSER_TTL,
+                _BROWSER_REV_TTL,
+            )
+        except Exception:
+            continue
+        if not isinstance(result, (list, tuple)) or len(result) < 2:
+            continue
+        changed, rev_raw = result[0], result[1]
+        try:
+            rev = int(rev_raw)
+        except (TypeError, ValueError):
+            continue
+        processed.append(sid)
+        if changed:
+            released.append((sid, rev))
+    if processed:
+        with contextlib.suppress(Exception):
+            await _r.srem(sessions_key, *processed)
+    return released
+
+
+async def release_browser_for_login(login_id: str) -> list[str]:
+    return [sid for sid, _rev in await release_browser_for_login_with_rev(login_id)]
 
 
 def _compact_key(run_id: str) -> str:
@@ -268,6 +529,33 @@ async def compacting(run_id: str) -> bool:
         return False
 
 
+PLANNING_LOCK_TTL = 60
+PLANNING_LOCK_RENEW = 20
+PLANNING_LOCK_MARGIN = 10
+PLANNING_DIRTY_TTL = 900
+REDIS_ANSWER = 5
+REDIS_RETRY = 2
+_PENDING_PLANNING_KEY = "planning-pending"
+_TAKE_PLANNING = """
+local holder = redis.call('get', KEYS[1])
+if holder and holder ~= ARGV[1] then return 0 end
+redis.call('set', KEYS[1], ARGV[1], 'ex', ARGV[2])
+redis.call('sadd', KEYS[2], ARGV[3])
+return 1
+"""
+_RELEASE_PLANNING = """
+if redis.call('get', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('del', KEYS[1])
+redis.call('srem', KEYS[2], ARGV[2])
+return 1
+"""
+_EXPIRE_IF_SAME = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], ARGV[2]) end return 0"
+
+
+class PlanningLockLost(Exception):
+    """The planning lock could not be kept, so the turn that held it was stopped."""
+
+
 def _planning_lock_key(run_id: str) -> str:
     return f"planning-lock:{run_id}"
 
@@ -276,25 +564,84 @@ def _planning_dirty_key(run_id: str) -> str:
     return f"planning-dirty:{run_id}"
 
 
-async def acquire_planning(run_id: str) -> bool:
+async def until_redis_answers[T](ask: Callable[[], Awaitable[T]]) -> T:
+    while True:
+        try:
+            async with asyncio.timeout(REDIS_ANSWER):
+                return await ask()
+        except Exception as exc:
+            get_logger("steer").warning("waiting for Redis: %s", exc)
+        await asyncio.sleep(REDIS_RETRY)
+
+
+async def acquire_planning(run_id: str) -> str | None:
+    """The owner token of the planning lock, or None when another turn holds it. Waits while Redis is down.
+    The run counts as pending from here until its turn releases the lock."""
+    token = uuid.uuid4().hex
+    taken = await until_redis_answers(lambda: _r.eval(
+        _TAKE_PLANNING, 2, _planning_lock_key(run_id), _PENDING_PLANNING_KEY, token, PLANNING_LOCK_TTL, run_id))
+    return token if taken else None
+
+
+@contextlib.asynccontextmanager
+async def keeping_planning(run_id: str, token: str) -> AsyncIterator[None]:
+    """Renew the planning lock while the block runs. The block is cancelled and PlanningLockLost raised when
+    someone else has the lock, or before it can expire because Redis did not renew it."""
+    clock = asyncio.get_running_loop().time
+    lease_time = PLANNING_LOCK_TTL - PLANNING_LOCK_MARGIN
+
+    async def renew(lease: asyncio.Timeout) -> None:
+        delay = PLANNING_LOCK_RENEW
+        while True:
+            await asyncio.sleep(delay)
+            asked = clock()
+            try:
+                async with asyncio.timeout(REDIS_ANSWER):
+                    kept = await _r.eval(_EXPIRE_IF_SAME, 1, _planning_lock_key(run_id), token, PLANNING_LOCK_TTL)
+            except Exception as exc:
+                get_logger("steer").warning("could not renew the planning lock of run %s: %s", run_id, exc)
+                delay = REDIS_RETRY
+                continue
+            if lease.expired():
+                return
+            if not kept:
+                lease.reschedule(clock())
+                return
+            lease.reschedule(asked + lease_time)
+            delay = PLANNING_LOCK_RENEW
+
+    lease = asyncio.timeout(lease_time)
     try:
-        return bool(await _r.set(_planning_lock_key(run_id), "1", nx=True, ex=900))
-    except Exception:
-        return True
+        async with lease:
+            task = asyncio.create_task(renew(lease))
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    except TimeoutError as exc:
+        if lease.expired():
+            raise PlanningLockLost(run_id) from exc
+        raise
 
 
-async def release_planning(run_id: str) -> None:
+async def release_planning(run_id: str, token: str) -> None:
     try:
-        await _r.delete(_planning_lock_key(run_id))
-    except Exception:
-        pass
+        async with asyncio.timeout(REDIS_ANSWER):
+            await _r.eval(_RELEASE_PLANNING, 2, _planning_lock_key(run_id), _PENDING_PLANNING_KEY, token, run_id)
+    except Exception as exc:
+        get_logger("steer").warning("could not release the planning lock of run %s: %s", run_id, exc)
 
 
-async def mark_planning_dirty(run_id: str) -> None:
-    try:
-        await _r.set(_planning_dirty_key(run_id), "1", ex=900)
-    except Exception:
-        pass
+async def pending_planning() -> list[str]:
+    """The runs whose planning turn has not finished, including those whose worker died."""
+    return sorted(await _r.smembers(_PENDING_PLANNING_KEY))
+
+
+async def mark_planning_dirty(run_id: str, only_if_marked: bool = False) -> bool:
+    """Say that operator input is waiting. With only_if_marked, False when a turn has already taken it."""
+    return bool(await until_redis_answers(lambda: _r.set(
+        _planning_dirty_key(run_id), "1", ex=PLANNING_DIRTY_TTL, xx=only_if_marked)))
 
 
 async def clear_planning_dirty(run_id: str) -> None:

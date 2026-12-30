@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 
 from arq import cron
-from redcell_core import liveness, shell_output
+from redcell_core import liveness, shell_output, steer
 from redcell_core.bus import bus
 from redcell_core.config import settings
 from redcell_core.logs import configure as configure_logging
@@ -34,6 +34,8 @@ async def on_startup(ctx) -> None:
     from redcell_core.engine.live import reconcile_live_connections
     await reconcile_live_connections()
     await bus.mark_buffered_shells_dirty()
+    for run_id in await steer.pending_planning():
+        await ctx["redis"].enqueue_job("plan_turn", run_id)
     ctx["shell_flush"] = asyncio.create_task(shell_output.flush_forever(bus))
     await liveness.queue_recovery(ctx["redis"])
     ctx["lost_runs"] = asyncio.create_task(watch_for_lost_runs(ctx))

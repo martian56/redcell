@@ -17,12 +17,13 @@ import { fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { costUnknown } from '@/lib/modelMeta';
+import { phaseLabel } from '@/lib/phases';
 import { NewRunDialog } from './NewRunDialog';
 import { useStartRun } from './session/useStartRun';
 import { VPN_WORD, VpnDetails, useSessionVpn } from './session/VpnDetails';
 import { RunSwitcher, runStatusWord } from './RunSwitcher';
 import { liveRunOf } from './useConsoleRun';
-import { useJumpToQuestion } from './useJumpToQuestion';
+import { useJumpToApproval, useJumpToQuestion } from './useJumpToQuestion';
 import { Icon } from '@/components/ui/Icon';
 import type { OperatorWait, Session } from '@redcell/api-client';
 
@@ -87,18 +88,25 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
 }
 
 export function WaitingPill({ wait, onOpen }: { wait: OperatorWait; onOpen: () => void }) {
+  const approval = wait.kind === 'approval';
   const asked = wait.askedAt ? `Asked ${timeAgo(wait.askedAt)}. ` : '';
+  const tip = approval
+    ? `${wait.toolName ? `Approve ${wait.toolName}. ` : ''}${asked}Open the approval in Chat`
+    : `${asked}Open the question in Chat`;
+  const aria = approval
+    ? 'The run is waiting for your approval. Open the approval in Chat'
+    : 'The run is waiting for your answer. Open the question in Chat';
   return (
     <button
       type="button"
       className="pill waiting"
-      data-tip={`${asked}Open the question in Chat`}
-      aria-label="The run is waiting for your answer. Open the question in Chat"
+      data-tip={tip}
+      aria-label={aria}
       onClick={onOpen}
     >
       <span className="d" />
       <span>
-        Waiting<span className="mobile-hide"> for you</span>
+        Waiting<span className="mobile-hide">{approval ? ' for approval' : ' for you'}</span>
       </span>
     </button>
   );
@@ -179,7 +187,17 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const cost = noCost ? 'cost unknown' : `$${(run?.costUsd ?? 0).toFixed(2)}`;
   const controls = useRunControls();
   const jumpToQuestion = useJumpToQuestion();
+  const jumpToApproval = useJumpToApproval();
   const wait = controlRun && !planning ? (controlRun.waitingForOperator ?? null) : null;
+  const waitKind = wait?.kind ?? null;
+  useEffect(() => {
+    if (!wait) return;
+    const prev = document.title;
+    document.title = waitKind === 'approval' ? 'Waiting for approval - REDCELL' : 'Waiting for you - REDCELL';
+    return () => {
+      document.title = prev;
+    };
+  }, [wait, waitKind]);
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
   const popped = useWorkspace((s) => s.popped);
@@ -209,7 +227,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const stopping = !!controlRunId && controls.stopping.includes(controlRunId);
   const busy = controls.pause.isPending || controls.resume.isPending || stopping;
   const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
-  const pillTxt = shownStatus === 'running' ? (run?.phase ?? 'Live') : runStatusWord(shownStatus);
+  const pillTxt = shownStatus === 'running' ? (run ? phaseLabel(run.phase, session?.kind) : 'Live') : runStatusWord(shownStatus);
   const pauseLabel = `${isRunning ? 'Pause' : 'Resume'}${otherLive ? ' live run' : ''}`;
   const stopLabel = `${stopping ? 'Stopping' : 'Stop'}${otherLive ? ' live run' : ''}`;
   const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
@@ -232,7 +250,16 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           {pillTxt}
         </span>
       )}
-      {wait && <WaitingPill wait={wait} onOpen={() => jumpToQuestion(wait.messageId, controlRunId)} />}
+      {wait && (
+        <WaitingPill
+          wait={wait}
+          onOpen={() =>
+            wait.kind === 'approval'
+              ? jumpToApproval(wait.eventId, controlRunId)
+              : jumpToQuestion(wait.messageId, controlRunId)
+          }
+        />
+      )}
       <div className="grow" />
       {session?.vpnProfileId ? <VpnStatus session={session} live={status === 'running' || status === 'paused'} /> : null}
       {run && (

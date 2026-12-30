@@ -107,6 +107,35 @@ describe('placePanel', () => {
     expect(placePanel({ a: { panels: ['chat', 'browser'], active: 'chat' } }, 'browser')).toEqual({ action: 'skip' });
     expect(placePanel({ a: { panels: ['chat', 'context'], active: 'chat' } }, 'plan')).toEqual({ action: 'tile' });
   });
+
+  it('tabs onto an existing non-feed tile instead of adding a fourth tile', () => {
+    expect(
+      placePanel(
+        {
+          a: { panels: ['chat'], active: 'chat' },
+          b: { panels: ['feed'], active: 'feed' },
+          c: { panels: ['plan'], active: 'plan' },
+        },
+        'terminals',
+      ),
+    ).toEqual({ action: 'tab', tileId: 'c' });
+  });
+
+  it('protects the displayed panel when the stored active panel is popped out', () => {
+    const popped = { agents: { sessionId: 'ses-1' } };
+    expect(
+      placePanel(
+        {
+          a: { panels: ['chat', 'agents'], active: 'agents' },
+          b: { panels: ['feed'], active: 'feed' },
+          c: { panels: ['plan'], active: 'plan' },
+        },
+        'reports',
+        popped,
+        'ses-1',
+      ),
+    ).toEqual({ action: 'tab', tileId: 'c' });
+  });
 });
 
 describe('usePanelHints', () => {

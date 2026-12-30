@@ -90,8 +90,19 @@ OPENROUTER = [hm.ProviderInfo("openrouter", "OpenRouter", ("deepseek/deepseek-v4
                                                           "meta/muse-ember", "openrouter/auto"))]
 
 
-def test_cheaper_capable_model_wins_on_synced_prices():
+def test_cheaper_capable_model_wins_on_synced_prices(monkeypatch):
+    from redcell_core.engine import pricing
     from redcell_core.engine.pricing import exact_price
+
+    monkeypatch.setitem(
+        pricing.SYNCED,
+        "openrouter",
+        {
+            **pricing.SYNCED.get("openrouter", {}),
+            "meta/muse-ember": (0.1, 0.5),
+            "google/gemini-3.1-flash-lite": (0.25, 1.5),
+        },
+    )
     assert exact_price("meta/muse-ember", "openrouter") == (0.1, 0.5)
     assert exact_price("google/gemini-3.1-flash-lite", "openrouter") == (0.25, 1.5)
     r = hm.resolve_helper("see_image", main=("openrouter", "deepseek/deepseek-v4-pro"), providers=OPENROUTER,

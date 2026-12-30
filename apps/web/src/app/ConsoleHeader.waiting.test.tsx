@@ -6,8 +6,17 @@ import type { Run } from '@redcell/api-client';
 const h = vi.hoisted(() => {
   const base = { sessionId: 'ses-1', elapsedSec: 0, tokens: 0, costUsd: 0, model: 'm', phase: 'Exploitation' };
   const wait = { messageId: 'msg-q', askedAt: '2026-12-02T10:05:00Z', question: 'Raise to full?' };
+  const approvalWait = {
+    kind: 'approval' as const,
+    messageId: null,
+    askedAt: '2026-12-02T10:05:00Z',
+    question: '',
+    eventId: 'ie-1',
+    toolName: 'shell_exec',
+    pendingCount: 1,
+  };
   const state: { runs: Run[] } = { runs: [] };
-  const make = (waiting: boolean) =>
+  const make = (waiting: boolean | 'approval') =>
     [
       {
         ...base,
@@ -15,7 +24,7 @@ const h = vi.hoisted(() => {
         name: 'Retest',
         status: 'running',
         startedAt: '2026-12-02T10:00:00Z',
-        waitingForOperator: waiting ? wait : null,
+        waitingForOperator: waiting === 'approval' ? approvalWait : waiting ? wait : null,
       },
       { ...base, id: 'run-1', name: 'Full assessment', status: 'completed', startedAt: '2026-12-01T09:00:00Z' },
     ] as Run[];
@@ -76,9 +85,13 @@ function renderHeader() {
 describe('ConsoleHeader waiting for the operator', () => {
   beforeEach(() => {
     h.mobile.on = false;
-    useUI.setState({ activeSessionId: 'ses-1', activeRunId: 'run-2', questionFocus: null });
+    document.title = 'REDCELL';
+    useUI.setState({ activeSessionId: 'ses-1', activeRunId: 'run-2', questionFocus: null, approvalFocus: null });
   });
-  afterEach(() => useUI.setState({ activeRunId: null, activeSessionId: null, questionFocus: null }));
+  afterEach(() => {
+    document.title = 'REDCELL';
+    useUI.setState({ activeRunId: null, activeSessionId: null, questionFocus: null, approvalFocus: null });
+  });
 
   it('shows the phase while the run works', () => {
     h.state.runs = h.make(false);
@@ -129,5 +142,34 @@ describe('ConsoleHeader waiting for the operator', () => {
     renderHeader();
     expect(screen.getByText('completed')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /waiting for your answer/i })).toBeInTheDocument();
+  });
+
+  it('shows Waiting for approval, updates the tab title, and focuses the approval in Chat', () => {
+    h.state.runs = h.make('approval');
+    const reveal = vi.spyOn(useWorkspace.getState(), 'revealPanel');
+    useWorkspace.setState({ revealPanel: reveal });
+    const { unmount } = renderHeader();
+    expect(screen.queryByText('Exploitation')).toBeNull();
+    const pill = screen.getByRole('button', { name: /waiting for your approval/i });
+    expect(pill).toHaveTextContent('Waiting for approval');
+    expect(pill).toHaveClass('pill', 'waiting');
+    expect(document.title).toBe('Waiting for approval - REDCELL');
+    fireEvent.click(pill);
+    expect(reveal).toHaveBeenCalledWith('chat');
+    expect(useUI.getState().approvalFocus).toMatchObject({ eventId: 'ie-1' });
+    unmount();
+    expect(document.title).toBe('REDCELL');
+  });
+
+  it('opens the approval in a popped-out Chat window', () => {
+    h.state.runs = h.make('approval');
+    useWorkspace.setState({ popped: { chat: { sessionId: 'ses-1' } } as never });
+    try {
+      renderHeader();
+      fireEvent.click(screen.getByRole('button', { name: /waiting for your approval/i }));
+      expect(h.openPanel).toHaveBeenCalledWith('ses-1', 'chat', 'run-2', undefined, null, 'ie-1');
+    } finally {
+      useWorkspace.setState({ popped: {} });
+    }
   });
 });

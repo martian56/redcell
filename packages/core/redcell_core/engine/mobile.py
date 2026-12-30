@@ -83,6 +83,11 @@ def objection_exit_ok(exit_code: int) -> bool:
     return exit_code in (0, 124)
 
 
+def pick_apk(folder: str) -> str:
+    return (f"apk=$(ls {folder}/*.apk 2>/dev/null | head -1); "
+            f"[ -n \"$apk\" ] || {{ echo 'no APK staged in {folder} (adb cannot install an AAB)'; exit 2; }}")
+
+
 def install(remote_apk: str) -> str:
     return adb(f"install -r -g {_q(remote_apk)}")
 

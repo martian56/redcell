@@ -1,3 +1,5 @@
+import subprocess
+
 from redcell_core.engine import mobile
 
 
@@ -59,3 +61,11 @@ def test_objection_exit_status_accepts_only_success_or_expected_timeout():
     assert mobile.objection_exit_ok(124)
     assert not mobile.objection_exit_ok(1)
     assert not mobile.objection_exit_ok(2)
+
+
+def test_pick_apk_skips_an_aab_that_sorts_first(tmp_path):
+    (tmp_path / "app.aab").write_bytes(b"")
+    (tmp_path / "app.apk").write_bytes(b"")
+    script = mobile.pick_apk('.') + '; echo "$apk"'
+    out = subprocess.run(["sh", "-c", script], cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+    assert out.strip().endswith("/app.apk")

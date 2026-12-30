@@ -14,6 +14,9 @@ interface UIState {
   questionFocus: { messageId: string; n: number } | null;
   focusQuestion: (messageId: string) => void;
   questionHandled: (n: number) => void;
+  approvalFocus: { eventId: string; n: number } | null;
+  focusApproval: (eventId: string) => void;
+  approvalHandled: (n: number) => void;
   selection: Selection;
   select: (s: Selection) => void;
   autoOpenPanels: boolean;
@@ -35,6 +38,10 @@ export const useUI = create<UIState>()(
       focusQuestion: (messageId) =>
         set(() => ({ questionFocus: { messageId, n: ++focusSeq } })),
       questionHandled: (n) => set((s) => (s.questionFocus?.n === n ? { questionFocus: null } : {})),
+      approvalFocus: null,
+      focusApproval: (eventId) =>
+        set(() => ({ approvalFocus: { eventId, n: ++focusSeq } })),
+      approvalHandled: (n) => set((s) => (s.approvalFocus?.n === n ? { approvalFocus: null } : {})),
       selection: null,
       select: (selection) => set({ selection }),
       autoOpenPanels: true,

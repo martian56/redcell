@@ -5,6 +5,7 @@ import type { Session } from '@redcell/api-client';
 vi.mock('@/features/hooks', () => ({
   useUpdateSession: () => ({ mutate: vi.fn() }),
   useDeleteSession: () => ({ mutate: vi.fn() }),
+  useSettings: () => ({ data: undefined, isPending: false }),
 }));
 vi.mock('@/features/ModelFacts', () => ({ ModelFactsLine: () => null }));
 
@@ -55,5 +56,25 @@ describe('SessionRow waiting for the operator', () => {
     expect(screen.getByText('Waiting for you')).toHaveClass('status', 'waiting');
     expect(container.querySelector('.sd')).toHaveClass('waiting');
     expect(sessionHref(waiting)).toBe('/sessions/ses-1?run=run-2&ask=msg-q');
+  });
+
+  it('shows Waiting for approval and opens the pending approval', () => {
+    const approvalSession = {
+      ...base,
+      waitingRunId: 'run-2',
+      waitingForOperator: {
+        kind: 'approval' as const,
+        messageId: null,
+        askedAt: '2026-12-01T10:00:00Z',
+        question: '',
+        eventId: 'ie-7',
+        toolName: 'shell_exec',
+        pendingCount: 1,
+      },
+    } as Session;
+    const { container } = renderRow(approvalSession);
+    expect(screen.getByText('Waiting for approval')).toHaveClass('status', 'waiting');
+    expect(container.querySelector('.sd')).toHaveClass('waiting');
+    expect(sessionHref(approvalSession)).toBe('/sessions/ses-1?run=run-2&approve=ie-7');
   });
 });

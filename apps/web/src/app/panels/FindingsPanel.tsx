@@ -4,6 +4,13 @@ import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
+import { FindingFormDialog } from '@/features/FindingFormDialog';
+import { FindingHistory } from '@/features/FindingHistory';
+import {
+  FINDING_STATUSES,
+  findingStatusColor,
+  findingStatusLabel,
+} from '@/features/findingStatus';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
@@ -99,12 +106,12 @@ function FindingFilesSection({ sessionId, findingId }: { sessionId: string; find
         <a
           key={f.id}
           href={api.files.downloadUrl(f.id)}
-          className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-elev"
+          className="flex items-center gap-2 rounded px-2 py-1 text-xs hover:bg-elev phone:min-h-[var(--rc-tap-min)]"
           data-tip={f.filename}
         >
           <span className="min-w-0 flex-1 truncate font-mono text-text">{f.filename}</span>
-          <span className="font-mono text-[10px] uppercase text-faint">{f.source}</span>
-          <span className="font-mono text-[10px] text-faint">{formatBytes(f.size)}</span>
+          <span className="flex-none font-mono text-[10px] uppercase text-faint">{f.source}</span>
+          <span className="flex-none font-mono text-[10px] text-faint">{formatBytes(f.size)}</span>
         </a>
       ))}
     </div>
@@ -128,40 +135,40 @@ function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingI
           <button
             type="button"
             onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}
-            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-elev"
+            className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-elev phone:min-h-[var(--rc-tap-min)]"
           >
-            <span className="font-mono text-muted">{e.method}</span>
+            <span className="flex-none font-mono text-muted">{e.method}</span>
             <span className="min-w-0 flex-1 truncate font-mono text-faint">{e.url}</span>
-            <span className="font-mono text-faint">{e.status || ''}</span>
+            <span className="flex-none font-mono text-faint">{e.status || ''}</span>
           </button>
           {expandedId === e.id && (
-            <div className="ml-2 mt-1 grid grid-cols-2 gap-3 rounded border border-border bg-bg p-2">
+            <div className="ml-2 mt-1 grid grid-cols-2 gap-3 rounded border border-border bg-bg p-2 phone:ml-0 phone:grid-cols-1">
               {e.requestHeaders && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Req Headers</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.requestHeaders}</pre>
                 </div>
               )}
               {e.requestBody && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Req Body</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.requestBody}</pre>
                 </div>
               )}
               {e.responseHeaders && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Resp Headers</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.responseHeaders}</pre>
                 </div>
               )}
               {e.responseBody && (
-                <div>
+                <div className="min-w-0">
                   <div className="mb-1 font-mono text-[9px] font-bold uppercase text-faint">Resp Body</div>
                   <pre className="max-h-32 overflow-auto font-mono text-[10px] text-muted whitespace-pre-wrap break-all">{e.responseBody}</pre>
                 </div>
               )}
               {!e.requestHeaders && !e.requestBody && !e.responseHeaders && !e.responseBody && (
-                <div className="col-span-2 text-xs text-faint">No detailed traffic data.</div>
+                <div className="col-span-2 text-xs text-faint phone:col-span-1">No detailed traffic data.</div>
               )}
             </div>
           )}
@@ -186,6 +193,7 @@ export function FindingsPanel() {
   const [q, setQ] = useState('');
   const [sev, setSev] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const { dupsOf, isDup } = useMemo(() => duplicateGroups(data ?? []), [data]);
   const filtered = useMemo(
@@ -200,7 +208,7 @@ export function FindingsPanel() {
   );
 
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
-  if (!data || data.length === 0) return <Empty>No findings yet.</Empty>;
+  const rows = data ?? [];
 
   const th = 'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
 
@@ -251,7 +259,7 @@ export function FindingsPanel() {
             ]}
           />
         </div>
-        <div className="w-28 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
+        <div className="w-32 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
           <Select
             value={statusFilter}
             onChange={setStatusFilter}
@@ -259,15 +267,23 @@ export function FindingsPanel() {
             className="!h-7 !py-0 !text-[11px]"
             options={[
               { value: '', label: 'All statuses' },
-              ...['candidate', 'verified', 'dismissed'].map((s) => ({ value: s, label: s })),
+              ...FINDING_STATUSES.map((s) => ({ value: s, label: findingStatusLabel(s) })),
             ]}
           />
         </div>
+        <Button
+          variant="primary"
+          className="h-7 flex-none whitespace-nowrap px-2.5 text-[11px]"
+          disabled={!engId}
+          onClick={() => setDialog({ mode: 'create' })}
+        >
+          New Finding
+        </Button>
         {engId && (
           <Button
             variant="subtle"
             className="h-7 flex-none whitespace-nowrap px-2 text-[11px]"
-            disabled={busy}
+            disabled={busy || rows.length === 0}
             onClick={() => retestAll.mutate(engId)}
           >
             Retest All
@@ -275,7 +291,11 @@ export function FindingsPanel() {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-      <table className="w-full border-collapse text-xs">
+      {rows.length === 0 ? (
+        <Empty>No findings yet. Create a finding to get started.</Empty>
+      ) : (
+      <>
+      <table className="w-full border-collapse text-xs tbl-cards panel-cards">
         <thead>
           <tr>
             <th className={th}>ID</th>
@@ -302,30 +322,34 @@ export function FindingsPanel() {
                     dismissed && 'opacity-50',
                   )}
                 >
-                <td className="px-3 py-2 font-mono text-[11px] text-faint">{f.id}</td>
-                <td className="px-3 py-2"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
-                <td className={cn('px-3 py-2 text-text', dismissed && 'line-through')}>{f.title}</td>
-                <td className="px-3 py-2 font-mono text-faint">{f.location}</td>
-                <td className="px-3 py-2 whitespace-nowrap">
-                  {f.status === 'verified' ? (
-                    <span className="font-mono text-[11px] font-bold text-live">verified</span>
-                  ) : dismissed ? (
-                    <span className="font-mono text-[11px] text-faint">dismissed</span>
-                  ) : (
-                    <span className="font-mono text-[11px] text-faint">{f.status}</span>
-                  )}
-                  {isDup.has(f.id) && (
-                    <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint">
-                      dup
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="ID">{f.id}</td>
+                <td className="px-3 py-2" data-label="Severity"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
+                <td className={cn('px-3 py-2 text-text panel-card-stack', dismissed && 'line-through')} data-label="Title">{f.title}</td>
+                <td className="px-3 py-2 font-mono text-faint panel-card-stack" data-label="Location">{f.location}</td>
+                <td className="px-3 py-2 whitespace-nowrap" data-label="Status">
+                  <span className="phone:inline-flex phone:flex-wrap phone:items-center phone:justify-end phone:gap-2">
+                    <span
+                      className={cn(
+                        'font-mono text-[11px]',
+                        (f.status === 'verified' || f.status === 'fixed' || f.status === 'accepted_risk') && 'font-bold',
+                      )}
+                      style={{ color: findingStatusColor(f.status) }}
+                    >
+                      {findingStatusLabel(f.status)}
                     </span>
-                  )}
-                  {f.evidenceRequest && (
-                    <span className="ml-2 rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink">
-                      evidence
-                    </span>
-                  )}
+                    {isDup.has(f.id) && (
+                      <span className="ml-2 rounded border border-border px-1 font-mono text-[9px] uppercase tracking-wider text-faint phone:ml-0">
+                        dup
+                      </span>
+                    )}
+                    {f.evidenceRequest && (
+                      <span className="ml-2 rounded border border-accent/30 bg-accent-dim px-1 font-mono text-[9px] uppercase tracking-wider text-accent-ink phone:ml-0">
+                        evidence
+                      </span>
+                    )}
+                  </span>
                 </td>
-                <td className="px-3 py-2 whitespace-nowrap">
+                <td className="px-3 py-2 whitespace-nowrap" data-label="Retest">
                   {f.retestStatus === 'reproducible' && (
                     <span className="rounded bg-red-500/20 px-1.5 py-0.5 font-mono text-[10px] font-bold text-red-400">
                       Reproducible
@@ -342,8 +366,18 @@ export function FindingsPanel() {
                     </span>
                   )}
                 </td>
-                <td className="px-3 py-2 text-right whitespace-nowrap">
-                  <div className="flex justify-end gap-1">
+                <td className="px-3 py-2 text-right whitespace-nowrap panel-card-actions">
+                  <div className="flex flex-wrap justify-end gap-1">
+                    <Button
+                      variant="subtle"
+                      className="h-6 px-2 text-[11px]"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDialog({ mode: 'edit', finding: f });
+                      }}
+                    >
+                      Edit
+                    </Button>
                     {!dismissed && engId && (
                       <Button
                         variant="subtle"
@@ -364,7 +398,7 @@ export function FindingsPanel() {
                         disabled={busy}
                         onClick={(e) => {
                           e.stopPropagation();
-                          askMerge(f, data.filter((d) => dupIds.includes(d.id)));
+                          askMerge(f, rows.filter((d) => dupIds.includes(d.id)));
                         }}
                         data-tip="Dismiss the likely duplicates of this finding"
                       >
@@ -375,6 +409,18 @@ export function FindingsPanel() {
                       <Button variant="subtle" className="h-6 px-2 text-[11px]" disabled={busy}
                         onClick={(e) => move(e, f.id, 'verified')}>
                         Verify
+                      </Button>
+                    )}
+                    {f.status !== 'fixed' && !dismissed && (
+                      <Button variant="subtle" className="h-6 px-2 text-[11px]" disabled={busy}
+                        onClick={(e) => move(e, f.id, 'fixed')}>
+                        Fixed
+                      </Button>
+                    )}
+                    {f.status !== 'accepted_risk' && !dismissed && (
+                      <Button variant="subtle" className="h-6 px-2 text-[11px]" disabled={busy}
+                        onClick={(e) => move(e, f.id, 'accepted_risk')}>
+                        Accept Risk
                       </Button>
                     )}
                     {!dismissed ? (
@@ -392,9 +438,9 @@ export function FindingsPanel() {
                 </td>
               </tr>
               {active && engId && (
-                <tr>
+                <tr className="panel-card-detail">
                   <td colSpan={7} className="border-b border-border bg-panel2 p-0">
-                    <div className="max-w-full overflow-hidden px-4 py-3">
+                    <div className="max-w-full overflow-hidden px-4 py-3 phone:px-3">
                       <div className="mb-2 flex items-center justify-between">
                         <span className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint">
                           {f.id}
@@ -405,13 +451,22 @@ export function FindingsPanel() {
                             e.stopPropagation();
                             select(null);
                           }}
-                          className="rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint hover:bg-elev hover:text-text"
+                          className="rounded px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-faint hover:bg-elev hover:text-text phone:min-h-[var(--rc-tap-min)]"
                         >
                           Collapse <Icon name="close" size={11} className="ml-1 inline" />
                         </button>
                       </div>
+                      {f.description && (
+                        <div className="mb-3">
+                          <div className="mb-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-accent">
+                            Description
+                          </div>
+                          <p className="m-0 whitespace-pre-wrap text-xs text-muted">{f.description}</p>
+                        </div>
+                      )}
                       <FindingFilesSection sessionId={engId} findingId={f.id} />
                       <EvidenceSection sessionId={engId} findingId={f.id} />
+                      <FindingHistory findingId={f.id} />
                     </div>
                   </td>
                 </tr>
@@ -422,7 +477,25 @@ export function FindingsPanel() {
         </tbody>
       </table>
       {filtered.length === 0 ? <Empty>No findings match the filter.</Empty> : null}
+      </>
+      )}
       </div>
+      <FindingFormDialog
+        open={dialog !== null}
+        onClose={() => setDialog(null)}
+        sessionId={engId}
+        finding={dialog?.mode === 'edit' ? dialog.finding : null}
+        onSaved={(saved) => {
+          if (dialog?.mode === 'create') {
+            if (sev && sev !== saved.severity) setSev('');
+            if (statusFilter && statusFilter !== saved.status) setStatusFilter('');
+            if (q && !`${saved.title} ${saved.location} ${saved.id}`.toLowerCase().includes(q.toLowerCase())) {
+              setQ('');
+            }
+            select({ type: 'finding', id: saved.id });
+          }
+        }}
+      />
     </div>
   );
 }
