@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
     createdAt: '2026-12-01T00:00:00Z',
   });
   const findings = [
-    finding('find-1', 'SQL injection', 8.8),
+    { ...finding('find-1', 'SQL injection', 8.8), runId: 'run-7' },
     finding('find-2', 'Weak TLS', 7.1),
     { ...finding('find-3', 'Missing HSTS', 3.7), severity: 'low', status: 'fixed' },
     { ...finding('find-4', 'Server banner', 0.0), severity: 'info', status: 'accepted_risk' },
@@ -84,6 +84,16 @@ describe('FindingsPage', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toHaveClass('detail');
     expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
+  });
+
+  it('links a finding to the run that found it, and shows no run for one without', async () => {
+    const other = await openPage();
+    const link = screen.getByRole('link', { name: 'Open run' });
+    expect(link).toHaveAttribute('href', '/sessions/s1?run=run-7');
+    expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+    fireEvent.click(other);
+    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+    expect(screen.queryByRole('link', { name: 'Open run' })).toBeNull();
   });
 
   it('does not scroll on a desktop', async () => {
