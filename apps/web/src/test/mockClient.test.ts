@@ -24,6 +24,22 @@ describe('sessions', () => {
     }
   });
 
+  it('refuses to delete the seeded demo session while its run is live', async () => {
+    await expect(client.sessions.remove('ses-acme')).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    const sessions = await client.sessions.list();
+    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(true);
+  });
+
+  it('deletes the seeded demo session once its run has stopped', async () => {
+    await client.runs.stop('run-acme-1');
+    await client.sessions.remove('ses-acme');
+    const sessions = await client.sessions.list();
+    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(false);
+  });
+
   it('creates a session and makes it retrievable', async () => {
     const created = await client.sessions.create({
       name: 'Acme test',
@@ -39,22 +55,6 @@ describe('sessions', () => {
 
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
-  });
-
-  it('refuses to delete a session that has a run in progress', async () => {
-    await expect(client.sessions.remove('ses-acme')).rejects.toMatchObject({
-      status: 409,
-      detail: 'This session has a run in progress. Stop it before deleting the session.',
-    });
-    const sessions = await client.sessions.list();
-    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(true);
-  });
-
-  it('deletes a session once its run has stopped', async () => {
-    await client.runs.stop('run-acme-1');
-    await client.sessions.remove('ses-acme');
-    const sessions = await client.sessions.list();
-    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(false);
   });
 
   it('takes the run status from the highest id when runs start together', async () => {
