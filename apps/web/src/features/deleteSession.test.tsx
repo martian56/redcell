@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, it, vi } from 'vitest';
 import { useDraftFiles } from '@/app/panels/chat/pending';
 import { useWorkspace } from '@/store/workspace';
+import { mutationCache } from '@/lib/query';
 
 const h = vi.hoisted(() => ({ api: { sessions: { remove: vi.fn(async (_id: string) => undefined) } }, toast: vi.fn() }));
 
@@ -13,7 +14,7 @@ vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 import { useDeleteSession } from './hooks';
 
 async function deleteSession(id: string) {
-  const qc = new QueryClient();
+  const qc = new QueryClient({ mutationCache });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
