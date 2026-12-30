@@ -43,9 +43,11 @@ from redcell_core.repositories import intel as intel_repo
 from redcell_core.repositories import interceptions as interceptions_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
+from redcell_core.repositories import proxies as proxies_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
 from redcell_core.repositories import reports as reports_repo
 from redcell_core.repositories import runs as runs_repo
+from redcell_core.repositories import servers as servers_repo
 from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
@@ -215,11 +217,21 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
             raise HTTPException(422, "A VPN is not available for mobile sessions.")
         if await vpn_repo.get(s, vpn_profile_id) is None:
             raise HTTPException(422, "That VPN profile does not exist.")
+    if proxy_id and await proxies_repo.get(s, proxy_id) is None:
+        raise HTTPException(422, f"There is no proxy with id {proxy_id}.")
+
+
+async def _check_server(s: AsyncSession, server_id: str) -> None:
+    if await servers_repo.get(s, server_id) is None:
+        raise HTTPException(422, f"There is no server with id {server_id}.")
 
 
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    for server_id in (body.server_id, *(sv.server_id for sv in body.servers)):
+        if server_id:
+            await _check_server(s, server_id)
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
     exclusions = [e.strip() for e in body.exclusions if e.strip()]
@@ -379,6 +391,7 @@ async def list_session_servers(sid: str, s: AsyncSession = Depends(db)) -> list[
 async def attach_session_server(sid: str, body: AttachServerInput,
                                 s: AsyncSession = Depends(db)) -> list[SessionServer]:
     await _get_session(s, sid)
+    await _check_server(s, body.server_id)
     try:
         await session_servers_repo.attach(s, sid, body.server_id, body.role)
     except ValueError as exc:
