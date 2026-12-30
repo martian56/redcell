@@ -1150,8 +1150,8 @@ def parse_dns(output: str) -> dict[str, Any]:
 
 
 def parse_whois(output: str) -> dict[str, Any]:
-    keep = re.compile(r"^\s*(registrar|registrant (?:organization|country)|org(?:name|anization)?|netname|"
-                      r"country|creation date|created|registry expiry date|name server|cidr|netrange|"
+    keep = re.compile(r"^\s*(registrar|registrant (?:organization|country)|org(?:-?name|anization)?|netname|"
+                      r"country|creation date|created|registry expiry date|name server|cidr|netrange|inet6?num|"
                       r"\"(?:name|handle|startAddress|endAddress|country)\")\s*[:=]", re.I)
     lines = [ln.strip()[:200] for ln in (output or "").splitlines() if keep.match(ln)]
     return {"summary": lines[:30] or [(output or "").strip()[:800]]}
