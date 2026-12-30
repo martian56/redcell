@@ -333,3 +333,9 @@ describe('Workspace pop out', () => {
     sessionData.current = undefined;
   });
 });
+
+it('names the add and close buttons of a panel header', () => {
+  render(<Workspace />);
+  expect(screen.getAllByRole('button', { name: 'Add a tab to this panel' }).length).toBeGreaterThan(0);
+  expect(screen.getAllByRole('button', { name: 'Close panel' }).length).toBeGreaterThan(0);
+});

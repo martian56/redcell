@@ -140,8 +140,9 @@ describe('screens after a refused action', () => {
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(toasts()).toEqual(['Could not save the server.']));
+    expect(await screen.findByText('Could not save the server.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(toasts()).toEqual([]);
   });
 
   it('says so when a session could not be archived', async () => {

@@ -3,6 +3,7 @@ import { useUI } from '@/store/ui';
 import { useLoot } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
 import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
@@ -22,9 +23,11 @@ const th =
 
 export function LootPanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data, isLoading } = useLoot(engId);
+  const query = useLoot(engId);
+  const { data, isLoading } = query;
   const [kind, setKind] = useState('');
 
+  if (loadFailed(query)) return <LoadError what="the loot" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No loot collected yet.</Empty>;
 

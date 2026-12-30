@@ -4,6 +4,7 @@ import { useUI } from '@/store/ui';
 import { usePlan, useRun } from '@/features/hooks';
 import { planSummary } from '@/lib/plan';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Icon, type IconName } from '@/components/ui/Icon';
 
 const MARK: Record<PlanTaskStatus, { icon: IconName; label: string; className: string }> = {
@@ -57,10 +58,12 @@ function TaskRow({ task }: { task: PlanTask }) {
 export function PlanPanel() {
   const runId = useUI((s) => s.activeRunId);
   const { data: run } = useRun(runId);
-  const { data, isLoading } = usePlan(runId);
+  const query = usePlan(runId);
+  const { data, isLoading } = query;
   const tasks = data ?? run?.plan;
 
   if (!runId) return <Empty>No active run.</Empty>;
+  if (loadFailed(query) && !tasks) return <LoadError what="the plan" onRetry={query.refetch} />;
   if (isLoading && !tasks) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!tasks || tasks.length === 0) {
     return <Empty>No plan yet. The orchestrator writes one when a run starts.</Empty>;

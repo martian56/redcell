@@ -28,6 +28,8 @@ export const queryClient = new QueryClient({
   mutationCache,
   defaultOptions: {
     queries: {
+      networkMode: 'always',
+      refetchOnReconnect: true,
       staleTime: 5_000,
       refetchOnWindowFocus: false,
       retry: 1,
