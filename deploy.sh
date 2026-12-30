@@ -13,6 +13,22 @@ set -euo pipefail
 #   REDCELL_INSTALL_DOCKER 1 to install Docker without asking
 #   REDCELL_DEPLOY_VERSION image version to pin, such as 1.2.3; empty removes the pin
 
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+  cat <<'EOF'
+Usage: deploy.sh [-h|--help]
+
+Deploy or update the REDCELL stack with a Caddy reverse proxy.
+
+Environment variables:
+  REDCELL_DEPLOY_MODE    ip | domain | proxy   (or 1 | 2 | 3)
+  REDCELL_DOMAIN         the domain, for the domain and proxy modes
+  REDCELL_ACCEPT_HTTP    1 to accept plain HTTP in ip mode
+  REDCELL_INSTALL_DOCKER 1 to install Docker without asking
+  REDCELL_DEPLOY_VERSION image version to pin, such as 1.2.3; empty removes the pin
+EOF
+  exit 0
+fi
+
 cd "$(dirname "$0")"
 ENV_FILE=".env"
 DISK_GB_FIRST_RUN=20
