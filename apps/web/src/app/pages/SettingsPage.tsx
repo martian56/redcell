@@ -136,9 +136,10 @@ export function SettingsPage() {
     setDraft((d) => (d ? { ...d, notifications: { ...d.notifications, ...p } } : d));
 
   const onSave = async () => {
+    const before = saved;
     try {
       await save.mutateAsync(draft);
-      setSaved(draft);
+      setSaved((s) => (s === before ? draft : s));
       toast('Settings saved', 'success');
     } catch (err) {
       toast(errorDetail(err) ?? 'Could not save settings', 'error');

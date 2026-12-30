@@ -110,6 +110,38 @@ describe('SettingsPage settings changed elsewhere', () => {
     save.mockRestore();
   });
 
+  it('does not treat values saved before a refetch as edits afterwards', async () => {
+    const original = h.settings;
+    let finish = () => {};
+    const save = vi.spyOn(h.mutation, 'mutateAsync').mockImplementation(
+      () => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }),
+    );
+    const page = () => (
+      <MemoryRouter initialEntries={['/settings?tab=execution']}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
+    const view = render(page());
+    const serve = (dockerImage: string) => {
+      h.settings = { ...original, execution: { ...original.execution, dockerImage } };
+      view.rerender(page());
+    };
+    fireEvent.click(screen.getByRole('switch', { name: 'Learn from runs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    serve('during-save');
+    await act(async () => finish());
+    serve('after-save');
+    serve('latest');
+    save.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ execution: expect.objectContaining({ dockerImage: 'latest' }) as unknown }),
+    );
+    await act(async () => finish());
+    h.settings = original;
+    save.mockRestore();
+  });
+
   it('keeps an edit to a field the server had not sent', () => {
     const save = vi.spyOn(h.mutation, 'mutateAsync');
     save.mockClear();
