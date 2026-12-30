@@ -24,6 +24,22 @@ describe('sessions', () => {
     }
   });
 
+  it('refuses to delete the seeded demo session while its run is live', async () => {
+    await expect(client.sessions.remove('ses-acme')).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    const sessions = await client.sessions.list();
+    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(true);
+  });
+
+  it('deletes the seeded demo session once its run has stopped', async () => {
+    await client.runs.stop('run-acme-1');
+    await client.sessions.remove('ses-acme');
+    const sessions = await client.sessions.list();
+    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(false);
+  });
+
   it('creates a session and makes it retrievable', async () => {
     const created = await client.sessions.create({
       name: 'Acme test',
@@ -63,6 +79,25 @@ describe('sessions', () => {
 
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
+  });
+
+  it('refuses to delete a session while a run is in progress', async () => {
+    const session = await client.sessions.create({ name: 'busy', client: 'Acme', scope: ['*.acme.test'], targets: ['https://acme.test'] });
+    const run = await client.runs.create(session.id, { name: 'r', model: 'kimi-k3' });
+    expect(run.status).toBe('running');
+    await expect(client.sessions.remove(session.id)).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    await expect(client.sessions.get(session.id)).resolves.toMatchObject({ id: session.id });
+  });
+
+  it('deletes a session once its run is stopped', async () => {
+    const session = await client.sessions.create({ name: 'done', client: 'Acme', scope: ['*.acme.test'], targets: ['https://acme.test'] });
+    const run = await client.runs.create(session.id, { name: 'r', model: 'kimi-k3' });
+    await client.runs.stop(run.id);
+    await client.sessions.remove(session.id);
+    await expect(client.sessions.get(session.id)).rejects.toThrow();
   });
 
   it('takes the run status from the highest id when runs start together', async () => {
