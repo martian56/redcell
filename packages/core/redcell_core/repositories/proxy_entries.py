@@ -56,10 +56,9 @@ async def for_finding(s: AsyncSession, finding_id: str) -> list[ProxyEntry]:
     return list((await s.scalars(stmt)).all())
 
 
-async def recent_for_host(s: AsyncSession, session_id: str, host: str, *, limit: int = 20,
-                          unbound_only: bool = False) -> list[ProxyEntry]:
-    stmt = select(ProxyEntry).where(ProxyEntry.session_id == session_id, ProxyEntry.url.ilike(f"%{host}%"))
-    if unbound_only:
-        stmt = stmt.where(ProxyEntry.finding_id.is_(None))
-    stmt = stmt.order_by(ProxyEntry.ts.desc()).limit(limit)
+async def unbound(s: AsyncSession, session_id: str, entry_ids: list[str]) -> list[ProxyEntry]:
+    """Those of the entries that belong to no finding yet, newest first."""
+    stmt = (select(ProxyEntry)
+            .where(ProxyEntry.session_id == session_id, ProxyEntry.id.in_(entry_ids), ProxyEntry.finding_id.is_(None))
+            .order_by(ProxyEntry.ts.desc()))
     return list((await s.scalars(stmt)).all())

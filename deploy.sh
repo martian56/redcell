@@ -39,6 +39,12 @@ set_env() {
   fi
 }
 
+env_value() {
+  [ -f "$ENV_FILE" ] || return 0
+  sed -n "s/^[[:space:]]*\(export[[:space:]][[:space:]]*\)\{0,1\}$1[[:space:]]*=//p" "$ENV_FILE" | tail -n 1 \
+    | sed -e 's/[[:space:]]#.*$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s/^[\"']//" -e "s/[\"']\$//"
+}
+
 ask_domain() {
   local d="${REDCELL_DOMAIN:-}"
   if [ -n "$d" ] && ! valid_domain "$d"; then
@@ -58,6 +64,13 @@ ask_domain() {
 server_ip() {
   curl -fsS --connect-timeout 5 --max-time 8 https://api.ipify.org 2>/dev/null || hostname -I 2>/dev/null | awk '{print $1}' || echo "your-server-ip"
 }
+
+admin_password="${REDCELL_ADMIN_PASSWORD-$(env_value REDCELL_ADMIN_PASSWORD)}"
+if [ "$admin_password" = "admin" ]; then
+  say "REDCELL_ADMIN_PASSWORD is set to \"admin\", which only works in development." >&2
+  say "Set your own password in .env, or remove the line to have one generated, and run this again." >&2
+  exit 1
+fi
 
 if ! command -v docker >/dev/null 2>&1; then
   say "Docker is not installed."
@@ -160,6 +173,13 @@ docker compose pull
 say "Starting the stack..."
 docker compose up -d
 
+api_id=$(docker compose ps -a -q api 2>/dev/null || true)
+app_env=$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$api_id" 2>/dev/null || true)
+app_value() { printf '%s\n' "$app_env" | sed -n "s/^$1=//p"; }
+username=$(app_value REDCELL_ADMIN_USERNAME)
+username="${username:-admin}"
+own_password=$(app_value REDCELL_ADMIN_PASSWORD | tr -d '[:space:]')
+
 password=$(docker compose logs --no-log-prefix init-secrets 2>/dev/null \
   | awk '/generated an admin password/ {getline; gsub(/^[ \t]+|[ \t]+$/, ""); print; exit}' || true)
 
@@ -167,8 +187,11 @@ say ""
 say "=================================================="
 say " REDCELL is starting at: ${url}"
 say ""
-if [ -n "$password" ]; then
-  say " Username: admin"
+say " Username: ${username}"
+if [ -n "$own_password" ]; then
+  say " Password: using the password from REDCELL_ADMIN_PASSWORD"
+  say " It is set when the account is first created. If you have changed it since, use your own."
+elif [ -n "$password" ]; then
   say " Password: ${password}"
   say " Log in and change the password in Settings."
 else
