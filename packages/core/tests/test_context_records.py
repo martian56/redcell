@@ -241,8 +241,9 @@ async def test_each_plan_step_prunes_the_saved_checkpoints(monkeypatch):
     assert saver.pruned and all(ids == [rid] for ids in saver.pruned)
 
 
-async def test_an_idle_run_is_compacted_in_its_saved_conversation(monkeypatch):
-    _, rid = await _run(status="completed")
+@pytest.mark.parametrize("gone", [{}, {"proxy_id": "gone"}, {"server_id": "gone"}])
+async def test_an_idle_run_is_compacted_in_its_saved_conversation(monkeypatch, gone):
+    _, rid = await _run(status="completed", **gone)
     saver = MemorySaver()
 
     async def checkpointer():
@@ -296,6 +297,15 @@ async def test_the_planning_chat_has_an_agent_and_can_be_compacted(monkeypatch):
     text = json.dumps(run.planner["messages"])
     assert "Only test the shop, not the blog." in text and "brute forcing /admin" in text
     assert rows[0].agent == "planner" and (await _agent(rid)).name == "planner"
+
+
+async def test_planning_looks_nothing_up_when_the_proxy_is_gone():
+    _, rid = await _run(status="planning", kind="planning", proxy_id="gone")
+    r = PlanningRunner(_Bus(), rid)
+    await r._load()
+    before = r.backend
+    assert "The proxy picked for this session no longer exists" in await r._ready_probe()
+    assert r.backend is before
 
 
 async def test_the_simulator_books_context_and_honours_a_request():
