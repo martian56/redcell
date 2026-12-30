@@ -406,6 +406,23 @@ describe('browser', () => {
   });
 });
 
+describe('session servers', () => {
+  it('clears the execution server only when that server is detached', async () => {
+    const a = await client.servers.create({ name: 'a', host: '10.0.0.8', username: 'root', authMethod: 'key' });
+    const b = await client.servers.create({ name: 'b', host: '10.0.0.9', username: 'root', authMethod: 'key' });
+    const s = await client.sessions.create({ name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] });
+    await client.sessionServers.attach(s.id, { serverId: a.id, role: 'execution' });
+
+    await client.sessionServers.detach(s.id, b.id, 'execution');
+    expect((await client.sessions.get(s.id)).serverId).toBe(a.id);
+    expect(await client.sessionServers.list(s.id)).toEqual([{ serverId: a.id, role: 'execution' }]);
+
+    await client.sessionServers.detach(s.id, a.id, 'execution');
+    expect((await client.sessions.get(s.id)).serverId).toBeUndefined();
+    expect(await client.sessionServers.list(s.id)).toEqual([]);
+  });
+});
+
 describe('servers and proxies in use', () => {
   const base = { name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] };
 

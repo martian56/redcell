@@ -1258,7 +1258,7 @@ export function createMockClient(): ApiClient {
         await delay();
         const session = requireSession(sessionId);
         session.servers = session.servers.filter((sv) => !(sv.serverId === serverId && sv.role === role));
-        if (role === 'execution') session.serverId = undefined;
+        if (role === 'execution' && session.serverId === serverId) session.serverId = undefined;
         return structuredClone(session.servers);
       },
     },
