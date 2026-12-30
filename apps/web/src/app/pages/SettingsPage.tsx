@@ -84,6 +84,30 @@ export function SettingsPage() {
   const [notifPerm, setNotifPerm] = useState<NotifyPermission>(() => notifyPermission());
 
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
+
+  useEffect(() => {
+    setNotifPerm(notifyPermission());
+    if (tab !== 'notifications') return;
+    const refresh = () => setNotifPerm(notifyPermission());
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    let permStatus: PermissionStatus | undefined;
+    let cancelled = false;
+    navigator.permissions
+      ?.query({ name: 'notifications' as PermissionName })
+      .then((status) => {
+        if (cancelled) return;
+        permStatus = status;
+        status.addEventListener('change', refresh);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      permStatus?.removeEventListener('change', refresh);
+    };
+  }, [tab]);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [saved, setSaved] = useState<Settings | null>(null);
   const [keyFor, setKeyFor] = useState<ProviderCatalogEntry | null>(null);
