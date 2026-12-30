@@ -5,8 +5,6 @@ const NOT_TYPED = ['checkbox', 'radio', 'file'];
 const isField = (el: EventTarget | null): el is Field =>
   el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && !NOT_TYPED.includes(el.type));
 
-const holdsNoEdit = (el: Field) => el.closest('[data-unsaved]')?.getAttribute('data-unsaved') === 'false';
-
 export function trackUnsavedInput(): () => boolean {
   const touched = new Set<Field>();
   document.addEventListener(
@@ -18,7 +16,10 @@ export function trackUnsavedInput(): () => boolean {
   );
   return () => {
     for (const el of touched) if (!el.isConnected || !el.value) touched.delete(el);
-    return [...touched].some((el) => !holdsNoEdit(el)) || !!document.querySelector('[role="dialog"][aria-modal="true"]');
+    return (
+      [...touched].some((el) => !el.closest('[data-unsaved]')) ||
+      !!document.querySelector('[data-unsaved="true"], [role="dialog"][aria-modal="true"]')
+    );
   };
 }
 
@@ -35,4 +36,18 @@ export function whenFree(busy: () => boolean, run: () => void, every = 3000) {
     clearInterval(waiting);
     run();
   }, every);
+}
+
+export function appUpdateOptions(busy: () => boolean, reload: () => void = () => window.location.reload()) {
+  return {
+    immediate: true,
+    onRegisteredSW(_swUrl: string, registration: ServiceWorkerRegistration | undefined) {
+      if (registration) {
+        setInterval(() => void registration.update(), 60_000);
+      }
+    },
+    onNeedReload() {
+      whenFree(busy, reload);
+    },
+  };
 }

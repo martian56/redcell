@@ -179,7 +179,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="wrap" data-unsaved={JSON.stringify(draft) !== JSON.stringify(saved)}>
+    <div className="wrap" data-unsaved={ngrokInput !== '' || JSON.stringify(draft) !== JSON.stringify(saved)}>
       <div className="settings">
         <div className="subnav">
           {TABS.map((t) => (
@@ -550,7 +550,6 @@ export function SettingsPage() {
                   <input
                     className="input mono"
                     type="password"
-                    data-unsaved
                     value={ngrokInput}
                     placeholder="2a…"
                     onChange={(e) => setNgrokInput(e.target.value)}

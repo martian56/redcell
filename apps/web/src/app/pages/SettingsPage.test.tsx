@@ -188,6 +188,18 @@ describe('SettingsPage unsaved changes', () => {
   });
 });
 
+describe('SettingsPage unsaved ngrok token', () => {
+  it('stays unsaved after the tab was left and opened again', () => {
+    renderPage('/settings?tab=integrations');
+    fireEvent.change(screen.getByPlaceholderText('2a…'), { target: { value: 'token' } });
+    fireEvent.click(tab('Execution'));
+    fireEvent.click(tab('Integrations'));
+    const field = screen.getByPlaceholderText('2a…');
+    expect(field).toHaveValue('token');
+    expect(field.closest('[data-unsaved]')).toHaveAttribute('data-unsaved', 'true');
+  });
+});
+
 describe('SettingsPage phone layout', () => {
   it('wraps the subnav, shrinks grid columns to fit, and wraps form rows on a phone', () => {
     const style = document.createElement('style');

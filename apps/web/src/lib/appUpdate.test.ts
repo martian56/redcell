@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { trackUnsavedInput, whenFree } from './appUpdate';
+import { appUpdateOptions, trackUnsavedInput, whenFree } from './appUpdate';
 
 const unsaved = trackUnsavedInput();
 
@@ -37,18 +37,37 @@ it('waits while a form holds typed text and updates once it is gone', () => {
 
 it('does not wait for a filter or for a form that has been saved', () => {
   document.body.innerHTML =
-    '<input data-unsaved="false" /><section data-unsaved="true"><input /><input data-unsaved="true" /></section>';
-  const [filter, field, separate] = document.querySelectorAll('input');
+    '<input data-unsaved="false" /><section data-unsaved="false"><input /></section>';
+  const [filter, field] = document.querySelectorAll('input');
   type(filter!, 'sql');
   expect(unsaved()).toBe(false);
 
   type(field!, 'Initech');
+  document.querySelector('section')!.dataset.unsaved = 'true';
   expect(unsaved()).toBe(true);
   document.querySelector('section')!.dataset.unsaved = 'false';
   expect(unsaved()).toBe(false);
+});
 
-  type(separate!, 'token');
+it('still waits for a form with unsaved changes after its fields were drawn again', () => {
+  document.body.innerHTML = '<section data-unsaved="true"><input /></section>';
+  type(document.querySelector('input')!, 'kali:dev');
+  document.querySelector('section')!.innerHTML = '<input value="kali:dev" />';
   expect(unsaved()).toBe(true);
+});
+
+it('holds back the reload of a new version until the edit is gone', () => {
+  document.body.innerHTML = '<textarea></textarea>';
+  const brief = document.querySelector('textarea')!;
+  brief.value = 'half a brief';
+  brief.dispatchEvent(new Event('input', { bubbles: true }));
+  const reload = vi.fn();
+  appUpdateOptions(unsaved, reload).onNeedReload();
+  vi.advanceTimersByTime(60_000);
+  expect(reload).not.toHaveBeenCalled();
+  brief.value = '';
+  vi.advanceTimersByTime(3000);
+  expect(reload).toHaveBeenCalledTimes(1);
 });
 
 it('does not wait for a checkbox', () => {
