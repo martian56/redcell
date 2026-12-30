@@ -99,6 +99,18 @@ def test_specialists_come_from_the_full_list_with_voices():
     assert table["acme/stt"]["kind"] == "transcription" and table["acme/img"]["price"] == {"per_image": 0.01}
 
 
+def test_voices_on_file_stay_when_the_speech_models_request_returns_nothing():
+    live = [{"id": "acme/tts", "architecture": {"output_modalities": ["speech"]}, "pricing": {"prompt": "0.00001"}},
+            {"id": "acme/new-tts", "architecture": {"output_modalities": ["speech"]}, "pricing": {"prompt": "0.00001"}}]
+    old = {"acme/tts": {"kind": "speech", "voices": ["nova", "echo"], "formats": ["mp3"]}}
+    table = sync.specialists(live, [], old)
+    assert table["acme/tts"]["voices"] == ["nova", "echo"] and table["acme/tts"]["formats"] == ["mp3"]
+    assert table["acme/new-tts"]["voices"] == [] and table["acme/new-tts"]["formats"] == []
+    speech = [{"id": "acme/tts", "output_modalities": [{"type": "speech", "supported_parameters": {
+        "voice": {"type": "enum", "values": ["alloy"]}, "response_format": {"type": "enum", "values": ["wav"]}}}]}]
+    assert sync.specialists(live, speech, old)["acme/tts"]["voices"] == ["alloy"]
+
+
 def _snapshot(mid: str, slug: str, age_days: int) -> dict:
     return {**_model(mid, age_days=age_days), "canonical_slug": slug}
 

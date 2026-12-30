@@ -12,6 +12,10 @@ from redcell_core.engine.runner import LiveRunner
 from redcell_core.engine.webscan import build_ffuf_command
 from test_toolset import FFUF_JSON, NMAP_XML, NUCLEI_JSONL
 
+TIMED_OUT_HOST_BODY = (
+    '<host timedout="true"><status state="up"/><address addr="10.0.0.9" addrtype="ipv4"/></host>'
+    '<runstats><hosts up="2" down="0" total="2"/></runstats>')
+TIMED_OUT_HOST = f'<?xml version="1.0"?>\n<nmaprun>{TIMED_OUT_HOST_BODY}</nmaprun>'
 EMPTY_SCAN = '<?xml version="1.0"?>\n<nmaprun><runstats><hosts up="0" down="0" total="0"/></runstats></nmaprun>'
 
 
@@ -60,6 +64,38 @@ async def test_an_unreadable_report_is_an_error(monkeypatch, tool, args):
 async def test_a_target_nmap_could_not_resolve_is_an_error(monkeypatch):
     r, _ = _runner(0, f'Failed to resolve "nope.lan".\n{EMPTY_SCAN}', monkeypatch)
     assert "did not resolve" in (await r._run_nmap({"target": "nope.lan"}))["error"]
+
+
+async def test_a_scan_where_every_host_timed_out_is_an_error(monkeypatch):
+    r, _ = _runner(0, TIMED_OUT_HOST, monkeypatch)
+    out = await r._run_nmap({"target": "10.0.0.5"})
+    assert "ran out of time on every host" in out["error"] and "ok" not in out
+    assert scan_problem(TIMED_OUT_HOST) and parse_nmap_xml(TIMED_OUT_HOST)[0]["timed_out"] is True
+
+
+async def test_a_host_that_timed_out_is_named_next_to_one_that_finished(monkeypatch):
+    mixed = NMAP_XML.replace("</nmaprun>", TIMED_OUT_HOST_BODY + "</nmaprun>")
+    r, recorded = _runner(0, mixed, monkeypatch)
+    out = await r._run_nmap({"target": "10.0.0.0/24"})
+    assert out["ok"] is True and out["timed_out"] == ["10.0.0.9"] and "incomplete or unknown" in out["note"]
+    assert out["open_ports"] == 2 and [h["timed_out"] for h in out["hosts"]] == [False, True]
+    assert "fewer ports" in out["note"] and "more" not in out["note"]
+    assert len(recorded) == 2
+
+
+async def test_a_long_list_of_timed_out_hosts_is_capped_and_counted(monkeypatch):
+    slow = "".join(f'<host timedout="true"><status state="up"/><address addr="10.0.1.{i}" addrtype="ipv4"/></host>'
+                   for i in range(25))
+    r, _ = _runner(0, NMAP_XML.replace("</nmaprun>", slow + "</nmaprun>"), monkeypatch)
+    out = await r._run_nmap({"target": "10.0.0.0/16"})
+    assert out["timed_out"] == [f"10.0.1.{i}" for i in range(20)]
+    assert "these hosts and 5 more" in out["note"]
+
+
+async def test_a_clean_scan_names_no_timed_out_host(monkeypatch):
+    r, _ = _runner(0, NMAP_XML, monkeypatch)
+    out = await r._run_nmap({"target": "10.0.0.5"})
+    assert "timed_out" not in out and "note" not in out
 
 
 async def test_what_a_failed_scan_did_find_is_kept(monkeypatch):
