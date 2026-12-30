@@ -1,4 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
+import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/panelFilters';
@@ -91,8 +92,8 @@ export function ProxyPanel() {
   const query = useProxy(engId);
   const { data, isLoading } = query;
   const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [q, setQ] = useState('');
-  const [method, setMethod] = useState('');
+  const [q, setQ] = useUrlState('proxyQuery', { default: '', debounce: 250 });
+  const [method, setMethod] = useUrlState('proxyMethod', { default: '', parse: oneOf(METHOD_OPTIONS.map((o) => o.value)), history: 'replace' });
 
   const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
 
@@ -106,6 +107,7 @@ export function ProxyPanel() {
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
           placeholder="Filter by URL..."
           aria-label="Filter by URL"
           className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"

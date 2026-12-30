@@ -67,6 +67,7 @@ import type { KnowledgeUse } from '@/lib/knowledge';
 import { compactCommand, type ChatCompaction } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
 import { useReadAloud } from '@/store/readAloud';
+import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const MAX_FOCUS = 1000;
@@ -678,6 +679,7 @@ export function ChatPanel() {
     el.scrollTo({ top: Math.max(0, top - 16), behavior: 'auto' });
   }, [questionFocus, runId, revealN, loaded, runs, messages.length, scrollerEl, toBottom]);
 
+  const answering = useRef(new Set<string>());
   const focusedFor = useRef(0);
   const [flash, setFlash] = useState<string | null>(null);
   useEffect(() => {
@@ -1028,6 +1030,10 @@ export function ChatPanel() {
     const draftPriority = priority;
     const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
+    if (!fromComposer) {
+      if (answering.current.has(sentFrom)) return;
+      answering.current.add(sentFrom);
+    }
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
       setText('');
@@ -1043,6 +1049,8 @@ export function ChatPanel() {
       ...(attachments ? { attachments } : {}),
       ...(priority ? { priority: true } : {}),
       ...(attached.length ? { playbooks: attached } : {}),
+    }).finally(() => {
+      if (!fromComposer) answering.current.delete(sentFrom);
     }).then(() => pendingFiles.settle(ready), (err: unknown) => {
       setPending(false);
       toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
@@ -1143,6 +1151,7 @@ export function ChatPanel() {
         }}
       />
       <ReadAloudBar />
+      <Reconnecting link={`chat:${chatRunId}`} />
       {otherLive ? (
         <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
