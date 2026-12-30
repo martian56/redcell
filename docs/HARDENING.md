@@ -57,7 +57,9 @@ address each.
   the scope, and it also applies when the scope is empty. A range that overlaps an
   excluded address is refused as a whole. The list is read again before each check, so
   a change also counts for a run that is already going. It does not stop a command that
-  has already passed its check: stop the run if that command must not continue.
+  has already passed its check: stop the run if that command must not continue. Stopping
+  the run does not end a command already sent to a reverse shell, so end that one on the
+  target.
 - **Rotate provider keys** you add in Settings if the host is ever compromised;
   they are encrypted at rest with `REDCELL_SECRET_KEY`, so that key is as sensitive
   as the keys themselves.
