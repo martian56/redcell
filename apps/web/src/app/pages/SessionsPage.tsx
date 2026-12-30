@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { useSessions } from '@/features/hooks';
+import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
@@ -82,7 +83,7 @@ export function SessionsPage() {
                   </td>
                 </tr>
               ) : (
-                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
+                newestActivityFirst(rows).map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
               )}
             </tbody>
           </table>

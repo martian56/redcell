@@ -14,6 +14,16 @@ describe('sessions', () => {
     expect(sessions.length).toBeGreaterThan(0);
   });
 
+  it('never reports activity older than the runs and messages of a session', async () => {
+    for (const session of await client.sessions.list()) {
+      const runs = await client.runs.list(session.id);
+      const messages = (await Promise.all(runs.map((run) => client.chat.history(run.id)))).flat();
+      const times = [session.createdAt, ...runs.map((run) => run.startedAt), ...messages.map((m) => m.ts)];
+      const newest = Math.max(...times.map((at) => Date.parse(at)));
+      expect(Date.parse(session.lastActiveAt ?? session.createdAt), session.name).toBeGreaterThanOrEqual(newest);
+    }
+  });
+
   it('creates a session and makes it retrievable', async () => {
     const created = await client.sessions.create({
       name: 'Acme test',

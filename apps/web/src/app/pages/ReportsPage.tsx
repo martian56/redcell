@@ -41,9 +41,12 @@ export function ReportsPage() {
   const create = useCreateReport(sessionId || null);
   const session = list.find((s) => s.id === sessionId);
 
+  const recorded = useMemo(() => findings?.filter((f) => f.status !== 'dismissed'), [findings]);
+  const severe = recorded?.filter((f) => f.severity === 'critical' || f.severity === 'high').length ?? 0;
+
   const top = useMemo(
-    () => [...(findings ?? [])].sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || b.cvss - a.cvss).slice(0, 6),
-    [findings],
+    () => [...(recorded ?? [])].sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || b.cvss - a.cvss).slice(0, 6),
+    [recorded],
   );
 
   const generate = async () => {
@@ -156,14 +159,14 @@ export function ReportsPage() {
         <div className="doc">
           <h4>{session ? `${session.client} / ${session.name}` : 'Assessment report'}</h4>
           <div className="by">
-            Prepared by REDCELL · {session ? `${session.findingsCount} findings` : '-'}
+            Prepared by REDCELL · {recorded ? `${recorded.length} findings` : '-'}
           </div>
           <h5>Executive summary</h5>
-          {session && session.findingsCount > 0
-            ? `The assessment recorded ${session.findingsCount} findings across ${session.targets.length || 'the'} target(s), including ${
-                session.severityCounts.critical + session.severityCounts.high
-              } of critical or high severity that warrant prompt remediation.`
-            : 'No findings recorded for this session yet.'}
+          {!recorded
+            ? '-'
+            : recorded.length > 0
+              ? `The assessment recorded ${recorded.length} findings across ${session?.targets.length || 'the'} target(s), including ${severe} of critical or high severity that warrant prompt remediation.`
+              : 'No findings recorded for this session yet.'}
           <h5>Findings by priority</h5>
           {loadFailed(findingsQuery) ? (
             <LoadError what="the findings" onRetry={findingsQuery.refetch} />

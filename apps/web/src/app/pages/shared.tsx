@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
+import { lastActive } from '@/lib/lastActive';
 import { onActivate } from '@/lib/onActivate';
 import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
@@ -111,7 +112,7 @@ function SessionCells({
         </div>
       </td>
       <td className="tright meta" data-label="Last active">
-        {timeAgo(s.createdAt)}
+        {timeAgo(lastActive(s))}
       </td>
       <td className="tright" data-label="Actions">
         <div className="row-actions flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>

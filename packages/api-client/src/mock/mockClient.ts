@@ -70,6 +70,7 @@ const FINDING_STATUSES: readonly FindingStatus[] = [
   'fixed',
   'accepted_risk',
 ];
+const CLOSED_FINDING_STATUSES: ReadonlySet<FindingStatus> = new Set(['dismissed', 'fixed', 'accepted_risk']);
 const EDITABLE_FINDING_FIELDS = [
   'title',
   'severity',
@@ -877,7 +878,7 @@ export function createMockClient(): ApiClient {
     const severityCounts: Record<Severity, number> = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
     let findingsCount = 0;
     for (const f of db.findings) {
-      if (f.sessionId !== session.id) continue;
+      if (f.sessionId !== session.id || CLOSED_FINDING_STATUSES.has(f.status)) continue;
       findingsCount += 1;
       severityCounts[f.severity] = (severityCounts[f.severity] ?? 0) + 1;
     }
