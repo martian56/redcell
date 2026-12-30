@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import steer
 from redcell_core.bus import bus, interception_channel
 from redcell_core.repositories import interceptions as interceptions_repo
+from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.schemas import (
     CreateInterceptionRuleInput,
@@ -81,11 +82,21 @@ async def decide_event(
     existing = await interceptions_repo.get_event(s, event_id)
     if existing is None or existing.session_id != sid:
         raise HTTPException(404, "event not found")
-    row = await interceptions_repo.decide_event(s, event_id, body.status, body.decided_by)
+    if body.approve_tool_for_run:
+        run = await runs_repo.get(s, existing.run_id)
+        if run is not None:
+            await s.refresh(run, with_for_update=True)
+        if run is None or run.status not in runs_repo.LIVE_STATUSES:
+            raise HTTPException(409, "This run is no longer active, so its tools cannot be approved.")
+    row = await interceptions_repo.lock_event(s, event_id)
     if row is None:
         raise HTTPException(404, "event not found")
+    if row.status != "pending":
+        raise HTTPException(409, f"This call was already {row.status}.")
+    row = await interceptions_repo.decide_event(s, event_id, body.status, body.decided_by)
     extra_rows = []
     if body.approve_tool_for_run:
+        await steer.approve_tool_for_run(row.run_id, row.tool_name)
         extra_rows = await interceptions_repo.decide_pending_for_run(
             s,
             row.run_id,
@@ -96,8 +107,6 @@ async def decide_event(
         )
     schema = InterceptionEvent.model_validate(row)
     await s.commit()
-    if body.approve_tool_for_run:
-        await steer.approve_tool_for_run(row.run_id, row.tool_name)
     payload = {"status": body.status, "approveToolForRun": body.approve_tool_for_run}
     channel = interception_channel(event_id)
     await bus.publish_json(channel, signed(channel, payload))

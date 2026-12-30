@@ -2010,6 +2010,12 @@ export function createMockClient(): ApiClient {
           await delay(100);
           const ev = events.find((e) => e.id === eventId);
           if (!ev) throw new Error('event not found');
+          if (ev.status !== 'pending') {
+            throw Object.assign(new Error('409 Conflict'), {
+              status: 409,
+              detail: `This call was already ${ev.status}.`,
+            });
+          }
           const decidedAt = new Date().toISOString();
           ev.status = input.status as InterceptionEvent['status'];
           ev.decidedBy = (input.decidedBy ?? 'human') as InterceptionEvent['decidedBy'];

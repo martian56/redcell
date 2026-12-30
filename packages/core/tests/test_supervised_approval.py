@@ -365,6 +365,20 @@ async def test_fast_decision_published_during_notify_is_not_missed(monkeypatch):
     assert state["timer_events"] == [("pause", "run-1"), ("resume", "run-1")]
 
 
+async def test_a_denial_saved_as_the_wait_times_out_is_kept(monkeypatch):
+    _setup_fakes(monkeypatch, mode="supervised")
+    runner = _FakeRunner(_FakeBus(), mode="supervised")
+    runner._interception_timeout = 0.01
+
+    async def already_denied(_s, event_id, status, decided_by, *, only_pending=False):
+        assert only_pending
+        return SimpleNamespace(id=event_id, status="denied", decided_by="human")
+
+    monkeypatch.setattr(gating_mod.interceptions_repo, "decide_event", already_denied)
+    res = await asyncio.wait_for(runner._intercept_tool("shell_exec", {"command": "id"}), 2)
+    assert res == {"error": "tool call 'shell_exec' denied by operator"}
+
+
 def test_operator_wait_and_decide_schemas_support_approvals():
     question = OperatorWait(message_id="msg-1", asked_at="2026-12-01T10:00:00Z", question="Continue?")
     assert question.kind == "question"

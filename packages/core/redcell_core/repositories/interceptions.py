@@ -68,10 +68,14 @@ async def get_event(s: AsyncSession, event_id: str) -> InterceptionEvent | None:
     return await s.get(InterceptionEvent, event_id)
 
 
+async def lock_event(s: AsyncSession, event_id: str) -> InterceptionEvent | None:
+    return await s.get(InterceptionEvent, event_id, with_for_update=True, populate_existing=True)
+
+
 async def decide_event(
     s: AsyncSession, event_id: str, status: str, decided_by: str, *, only_pending: bool = False
 ) -> InterceptionEvent | None:
-    row = await s.get(InterceptionEvent, event_id)
+    row = await lock_event(s, event_id)
     if not row:
         return None
     if only_pending and row.status != "pending":
@@ -124,6 +128,7 @@ async def decide_pending_for_run(
         stmt = stmt.where(InterceptionEvent.tool_name == tool_name)
     if exclude_event_id is not None:
         stmt = stmt.where(InterceptionEvent.id != exclude_event_id)
+    stmt = stmt.order_by(InterceptionEvent.id).with_for_update().execution_options(populate_existing=True)
     rows = list((await s.scalars(stmt)).all())
     if not rows:
         return []

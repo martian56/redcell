@@ -298,7 +298,10 @@ class GatingMixin:
                 return {"error": f"tool call '{tool_name}' cancelled because the run stopped"}
             else:
                 async with session_scope() as s:
-                    await interceptions_repo.decide_event(s, event_id, "approved", "timeout", only_pending=True)
+                    row = await interceptions_repo.decide_event(
+                        s, event_id, "approved", "timeout", only_pending=True)
+                if row is not None and row.status == "denied":
+                    return {"error": f"tool call '{tool_name}' denied by operator"}
                 await self._event("orchestrator", "steer",
                                   f"interception timeout for {tool_name}; auto-approving")
                 return None
