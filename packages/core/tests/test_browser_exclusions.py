@@ -1255,3 +1255,14 @@ async def test_upstream_failure_is_printed_without_credentials(tmp_path, capsys,
     assert writer.data[3] == 5
     assert reason in err and "app.test:443" in err and "egress.local:8080" in err
     assert "alice" not in err and "s3cr3t" not in err
+
+
+@pytest.mark.parametrize("scheme", ["http", "socks5"])
+@pytest.mark.parametrize("host", ["evil.test\r\nX-Injected: 1", "admin.test\x00.evil.test", "user@admin.test", ""])
+async def test_malformed_socks_host_is_dropped_before_the_upstream_is_contacted(tmp_path, scheme, host):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, ["admin.test"], {}, scheme=scheme)
+    reader, writer = _socks_client(host)
+    await asyncio.wait_for(proxy.handle(reader, writer), 2)
+    assert writer.data == b"\x05\x00" and writer.closed
+    assert seen.dialled == [] and seen.resolved == []

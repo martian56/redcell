@@ -30,6 +30,7 @@ NO_PROXY_VARIABLES = ("no_proxy", "NO_PROXY")
 _UPSTREAM_ENV_ORDER = ("all_proxy", "ALL_PROXY", "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY")
 _UPSTREAM_DEFAULT_PORTS = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}
 _MAX_PROXY_RESPONSE_BYTES = 65536
+_SOCKS_HOST_RE = re.compile(r"[A-Za-z0-9._:\[\]-]+")
 
 _NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
@@ -753,6 +754,8 @@ class ExclusionProxy:
         elif kind in (1, 4):
             host = str(ipaddress.ip_address(await reader.readexactly(4 if kind == 1 else 16)))
         else:
+            return None
+        if _SOCKS_HOST_RE.fullmatch(host) is None:
             return None
         return host.strip("[]"), int.from_bytes(await reader.readexactly(2), "big")
 
