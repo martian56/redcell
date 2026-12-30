@@ -6,6 +6,7 @@ import { useApi } from '@/lib/api';
 import { useMe, useNotifications, useVersion } from '@/features/hooks';
 import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
+import { runBeforeSignOut } from '@/lib/beforeSignOut';
 import { CommandPalette } from './CommandPalette';
 import { ConsoleHeader } from './ConsoleHeader';
 import { MobileNav } from './MobileNav';
@@ -97,6 +98,7 @@ export function DashboardShell() {
   }, [menu]);
 
   const onSignOut = async () => {
+    await runBeforeSignOut();
     await api.auth.logout().catch(() => undefined);
     signOut();
     qc.clear();
@@ -257,7 +259,13 @@ export function DashboardShell() {
               <NotificationsBell below />
             </span>
           ) : null}
-          <button type="button" className="iconbtn" onClick={flipTheme} data-tip="Toggle theme" aria-label="Toggle theme">
+          <button
+            type="button"
+            className={`iconbtn${consoleId ? ' mobile-hide' : ''}`}
+            onClick={flipTheme}
+            data-tip="Toggle theme"
+            aria-label="Toggle theme"
+          >
             <Icon name="theme" />
           </button>
         </header>
@@ -282,6 +290,7 @@ export function DashboardShell() {
         open={drawer}
         onClose={() => setDrawer(false)}
         version={version}
+        unread={notifUnread}
         onUpdate={() => navigate('/updates')}
         onToggleTheme={flipTheme}
         onSignOut={onSignOut}

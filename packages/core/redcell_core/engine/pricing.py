@@ -2,7 +2,8 @@
 
 Prices are USD per 1M tokens as (input, output). LiteLLM is tried first in the
 client. The synced provider price file is checked next, then the table below
-(and future variants via a family match). Local providers cost nothing.
+(and future variants via a family match). Local providers cost nothing. A custom
+endpoint can serve any model, so only a listed name is priced there, never a guess.
 """
 
 from __future__ import annotations
@@ -73,6 +74,7 @@ PRICES: dict[str, tuple[float, float]] = {
 }
 
 _FREE_PROVIDERS = {"ollama"}
+_NO_GUESS_PROVIDERS = {"custom"}
 
 
 def _norm(model: str) -> str:
@@ -86,6 +88,8 @@ def price_for(model: str, provider: str | None = None) -> tuple[float, float] | 
     if listed is not None:
         return listed
     n = _norm(model)
+    if provider in _NO_GUESS_PROVIDERS:
+        return nearest_listed(PRICES, n)
     if n in PRICES:
         return PRICES[n]
     for key, val in PRICES.items():

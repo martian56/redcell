@@ -26,19 +26,22 @@ async def upsert_many(s: AsyncSession, entries: list[dict]) -> None:
 
 
 async def ready_ids(s: AsyncSession) -> set[str]:
-    """Providers the operator can use now: they have a key, need none, or are a custom endpoint with an address."""
+    """Providers the operator can use now: they have a key, need none, or are a custom endpoint with an address.
+    A saved key that cannot be read rules a provider out, because a run would stop on it."""
     from . import provider_credentials as creds_repo
     from . import settings as settings_repo
     stored = await creds_repo.list_status(s)
     keyed = {c["provider_id"] for c in stored if c["has_key"]}
     bases = {c["provider_id"] for c in stored if c["api_base"]}
+    unreadable = {c["provider_id"] for c in stored if c["unreadable"]}
     base = (await settings_repo.get(s)).llm or {}
     if base.get("api_key") and base.get("provider"):
         keyed.add(base["provider"])
     if base.get("api_base") and base.get("provider"):
         bases.add(base["provider"])
     return {p.id for p in await list_all(s)
-            if (p.id in bases if p.id == CUSTOM else p.id in keyed or not p.needs_key)}
+            if p.id not in unreadable
+            and (p.id in bases if p.id == CUSTOM else p.id in keyed or not p.needs_key)}
 
 
 async def available(s: AsyncSession) -> list[tuple[str, str, str]]:

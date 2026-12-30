@@ -4,19 +4,24 @@ import type { EngagementMemory, KnowledgeEntry, Session } from '@redcell/api-cli
 import {
   useCreateKnowledge,
   useDeleteKnowledge,
-  useEngagementMemories,
+  useEngagementCount,
+  useEngagementHistory,
   useKnowledge,
+  useKnowledgeCount,
   useKnowledgeEntry,
   useMemorySearch,
   useSessions,
   useUpdateKnowledge,
 } from '@/features/hooks';
 import { KNOWLEDGE_ORIGINS, knowledgeOrigin, originLabel, type KnowledgeOrigin } from '@/lib/knowledge';
+import { cn } from '@/lib/cn';
 import { errorStatus } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
 import { toast } from '@/components/ui/toast';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { errorDetail } from '@/lib/errors';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { runPath, sessionPath } from '../useConsoleRun';
@@ -151,7 +156,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Content
           <textarea
-            className="field"
+            className="textarea"
             rows={4}
             value={content}
             onChange={(e) => setContent(e.target.value)}
@@ -176,7 +181,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Tags (comma-separated)
           <input
-            className="field"
+            className="input"
             value={tags}
             onChange={(e) => setTags(e.target.value)}
             placeholder="e.g. sqli, auth-bypass"
@@ -185,7 +190,7 @@ function KnowledgeDialog({
         <label className="flex flex-col gap-1 text-xs font-medium">
           Confidence (0.0 to 1.0)
           <input
-            className="field"
+            className="input"
             type="number"
             step="0.1"
             min="0"
@@ -196,6 +201,69 @@ function KnowledgeDialog({
         </label>
       </div>
     </Dialog>
+  );
+}
+
+function EngagementDialog({ memory, sessions, onClose }: {
+  memory: EngagementMemory;
+  sessions: Session[] | undefined;
+  onClose: () => void;
+}) {
+  const session = sessions?.find((s) => s.id === memory.sessionId);
+  const summaryRef = useRef<HTMLDivElement>(null);
+  const [opener] = useState(() => document.activeElement);
+  useEffect(() => {
+    summaryRef.current?.focus();
+    return () => {
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, [opener]);
+  return (
+    <Dialog open onClose={onClose} title="Engagement summary" width={680}>
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2" style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+          <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{memory.category}</span>
+          <span>{timeAgo(memory.createdAt)}</span>
+          <Link className="underline hover:text-text" to={runLink(memory.sessionId, memory.runId)}>
+            {session?.name ?? 'Open run'}
+          </Link>
+          {memory.tags.length > 0 && <span>{memory.tags.join(', ')}</span>}
+        </div>
+        <div
+          ref={summaryRef}
+          tabIndex={0}
+          role="region"
+          aria-label="Full summary"
+          className="max-h-[60vh] overflow-y-auto phone:max-h-none phone:overflow-visible"
+          style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontSize: 13 }}
+        >
+          {memory.summary}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
+function ListFooter({ shown, total, more, loading, failed, onMore }: {
+  shown: number;
+  total: number | undefined;
+  more: boolean;
+  loading: boolean;
+  failed: boolean;
+  onMore: () => void;
+}) {
+  return (
+    <div className="flex items-center justify-center gap-3" style={{ padding: '10px 14px' }}>
+      <span role="status" className="meta">
+        {total === undefined ? `Showing ${shown}` : `Showing ${shown} of ${Math.max(shown, total)}`}
+      </span>
+      {failed && <span role="alert" className="meta">Could not load more.</span>}
+      {more && (total === undefined || shown < total) && (
+        <button type="button" className="btn sm" disabled={loading} onClick={onMore}>
+          {loading ? 'Loading...' : 'Load more'}
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -211,13 +279,20 @@ export function KnowledgePage() {
   const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
   const [adding, setAdding] = useState(false);
 
-  const { data: engagements, isLoading: loadingEng } = useEngagementMemories();
-  const { data: knowledge, isLoading: loadingKnow } = useKnowledge(origin === 'all' ? undefined : origin);
+  const [openMemory, setOpenMemory] = useState<EngagementMemory | null>(null);
+
+  const engagementsQuery = useEngagementHistory();
+  const { data: engagementCount } = useEngagementCount();
+  const { data: engagements, isLoading: loadingEng } = engagementsQuery;
+  const knowledgeQuery = useKnowledge(origin === 'all' ? undefined : origin);
+  const { data: knowledge, isLoading: loadingKnow } = knowledgeQuery;
+  const { data: knowledgeCount } = useKnowledgeCount(origin === 'all' ? undefined : origin);
   const { data: sessions } = useSessions();
   const createKnowledge = useCreateKnowledge();
   const updateKnowledge = useUpdateKnowledge();
   const deleteKnowledge = useDeleteKnowledge();
   const searchMutation = useMemorySearch();
+  const [confirm, confirmDialog] = useConfirm();
 
   const searchResults = searchMutation.data;
   const isSearching = searchMutation.isPending;
@@ -299,8 +374,17 @@ export function KnowledgePage() {
     }
   };
 
+  const askDelete = (entry: { id: string; content: string }) =>
+    confirm({
+      title: 'Delete knowledge entry',
+      body: `Delete "${entry.content.length > 160 ? `${entry.content.slice(0, 160).trimEnd()}...` : entry.content}"? This cannot be undone.`,
+      action: 'Delete',
+      run: () => void handleDelete(entry.id),
+    });
+
   return (
     <div className="wrap">
+      {confirmDialog}
       <div className="filters">
         <div className="flex gap-2">
           <button
@@ -387,14 +471,16 @@ export function KnowledgePage() {
       {tab === 'engagements' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
-            {loadingEng ? (
+            {loadFailed(engagementsQuery) ? (
+              <LoadError what="the engagement history" onRetry={engagementsQuery.refetch} />
+            ) : loadingEng ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : engList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
                 No engagement memories yet. Memories are captured automatically when runs complete.
               </div>
             ) : (
-              <table className="tbl">
+              <table className="tbl tbl-cards panel-cards">
                 <thead>
                   <tr>
                     <th>Summary</th>
@@ -406,37 +492,51 @@ export function KnowledgePage() {
                 <tbody>
                   {engList.map((m) => (
                     <tr key={m.id} className="row">
-                      <td>
-                        <span style={{ display: 'block', maxWidth: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {m.summary.split('\n')[0]}
-                        </span>
-                        {m.summary.split('\n').length > 1 && (
-                          <span style={{ fontSize: 11, color: 'var(--tx-4)' }}>
-                            +{m.summary.split('\n').length - 1} more lines
+                      <td className="panel-card-stack">
+                        <button type="button" aria-haspopup="dialog" className="block text-left" onClick={() => setOpenMemory(m)}>
+                          <span className="block max-w-[500px] truncate phone:line-clamp-3 phone:max-w-none phone:whitespace-normal">
+                            {m.summary.split('\n')[0]}
+                          </span>
+                          {m.summary.split('\n').length > 1 && (
+                            <span style={{ fontSize: 11, color: 'var(--tx-4)' }}>
+                              +{m.summary.split('\n').length - 1} more lines
+                            </span>
+                          )}
+                        </button>
+                      </td>
+                      <td data-label="Category">
+                        <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{m.category}</span>
+                      </td>
+                      <td data-label="Tags">
+                        {m.tags.length > 0 && (
+                          <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+                            {m.tags.slice(0, 3).join(', ')}
+                            {m.tags.length > 3 && ` +${m.tags.length - 3}`}
                           </span>
                         )}
                       </td>
-                      <td>
-                        <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{m.category}</span>
-                      </td>
-                      <td>
-                        <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
-                          {m.tags.slice(0, 3).join(', ')}
-                          {m.tags.length > 3 && ` +${m.tags.length - 3}`}
-                        </span>
-                      </td>
-                      <td className="meta">{timeAgo(m.createdAt)}</td>
+                      <td className="meta" data-label="Date">{timeAgo(m.createdAt)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            )}
+            {engList.length > 0 && (
+              <ListFooter
+                shown={engList.length}
+                total={engagementCount?.total}
+                more={engagementsQuery.hasNextPage}
+                loading={engagementsQuery.isFetchingNextPage}
+                failed={engagementsQuery.isFetchNextPageError}
+                onMore={() => void engagementsQuery.fetchNextPage()}
+              />
             )}
           </div>
         </div>
       )}
 
       {tab === 'knowledge' && (
-        <div className="seg" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
+        <div className="seg flex-wrap" style={{ width: 'fit-content', marginBottom: 14 }} role="group" aria-label="Origin">
           {ORIGIN_FILTERS.map((f) => (
             <button
               key={f.id}
@@ -460,14 +560,16 @@ export function KnowledgePage() {
       {tab === 'knowledge' && (
         <div className="card">
           <div className="card-b" style={{ padding: 0 }}>
-            {loadingKnow ? (
+            {loadFailed(knowledgeQuery) ? (
+              <LoadError what="the knowledge entries" onRetry={knowledgeQuery.refetch} />
+            ) : loadingKnow ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>Loading...</div>
             ) : knowList.length === 0 ? (
               <div className="meta" style={{ padding: 22, textAlign: 'center' }}>
                 {NOTHING_FROM[origin]}
               </div>
             ) : (
-              <table className="tbl">
+              <table className="tbl tbl-cards panel-cards">
                 <thead>
                   <tr>
                     <th>Content</th>
@@ -487,33 +589,35 @@ export function KnowledgePage() {
                       className={`row${k.id === selected ? ' sel' : ''}`}
                       aria-current={k.id === selected ? 'true' : undefined}
                     >
-                      <td>
+                      <td className="panel-card-stack">
                         <button
                           type="button"
                           aria-expanded={k.id === selected}
-                          className="block text-left"
-                          style={
+                          className={cn(
+                            'block max-w-[400px] text-left phone:max-w-none',
                             k.id === selected
-                              ? { maxWidth: 400, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }
-                              : { maxWidth: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }
-                          }
+                              ? 'whitespace-pre-wrap [overflow-wrap:anywhere]'
+                              : 'truncate phone:line-clamp-3 phone:whitespace-normal',
+                          )}
                           onClick={() => setSelected(k.id === selected ? '' : k.id)}
                         >
                           {k.content}
                         </button>
                       </td>
-                      <td>
+                      <td data-label="Category">
                         <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px' }}>{k.category}</span>
                       </td>
-                      <td><Origin entry={k} sessions={sessions} /></td>
-                      <td><ConfidenceBar value={k.confidence} /></td>
-                      <td>
-                        <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
-                          {k.tags.slice(0, 3).join(', ')}
-                        </span>
+                      <td data-label="Origin"><Origin entry={k} sessions={sessions} /></td>
+                      <td data-label="Confidence"><ConfidenceBar value={k.confidence} /></td>
+                      <td data-label="Tags">
+                        {k.tags.length > 0 && (
+                          <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
+                            {k.tags.slice(0, 3).join(', ')}
+                          </span>
+                        )}
                       </td>
-                      <td className="meta">{timeAgo(k.updatedAt)}</td>
-                      <td>
+                      <td className="meta" data-label="Updated">{timeAgo(k.updatedAt)}</td>
+                      <td className="panel-card-actions">
                         <div className="flex gap-2">
                           <button
                             type="button"
@@ -525,7 +629,7 @@ export function KnowledgePage() {
                           <button
                             type="button"
                             className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
-                            onClick={() => handleDelete(k.id)}
+                            onClick={() => askDelete(k)}
                           >
                             Delete
                           </button>
@@ -536,9 +640,21 @@ export function KnowledgePage() {
                 </tbody>
               </table>
             )}
+            {knowList.length > 0 && (
+              <ListFooter
+                shown={knowList.length}
+                total={knowledgeCount?.total}
+                more={knowledgeQuery.hasNextPage}
+                loading={knowledgeQuery.isFetchingNextPage}
+                failed={knowledgeQuery.isFetchNextPageError}
+                onMore={() => void knowledgeQuery.fetchNextPage()}
+              />
+            )}
           </div>
         </div>
       )}
+
+      {openMemory && <EngagementDialog memory={openMemory} sessions={sessions} onClose={() => setOpenMemory(null)} />}
 
       <KnowledgeDialog
         open={adding}

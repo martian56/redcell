@@ -541,3 +541,127 @@ def test_parsers_return_compact_facts():
     ct = gate.parse_ct('[{"name_value":"a.acme.com\\nwww.acme.com"},{"name_value":"*.acme.com"},'
                        '{"name_value":"evil.net"}]', "acme.com")
     assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]
+
+
+@pytest.mark.parametrize("text,excluded,hosts", [
+    ("Out of scope:\n- a.example.com\nDatabases:\n- b.example.com", {"a.example.com", "b.example.com"}, set()),
+    ("leave db01 alone", {"db01"}, set()),
+    ("Out of scope: https://a.example.com/x,b.example.com", {"a.example.com", "b.example.com"}, set()),
+])
+def test_exclusion_phrasings_from_issue_735_are_read(text, excluded, hosts):
+    n = _named(text)
+    assert n.excluded_hosts == excluded
+    n.add_values([*sorted(excluded), "app.example.com"])
+    assert n.hosts == {"app.example.com"} | hosts
+
+
+def test_a_targets_heading_still_ends_an_exclusion_list():
+    n = _named("Out of scope:\n- a.example.com\nTargets:\n- b.example.com")
+    assert n.excluded_hosts == {"a.example.com"} and n.hosts == {"b.example.com"}
+
+
+@pytest.mark.parametrize("text", ["leave me alone and scan app.example.com",
+                                  "leave me alone and you can scan app.example.com",
+                                  "leave us alone, you can scan app.example.com"])
+def test_leave_me_alone_in_planning_text_keeps_the_target(text):
+    n = _named(text)
+    assert n.excluded_hosts == set() and n.hosts == {"app.example.com"}
+
+
+def test_a_host_that_starts_like_a_pronoun_is_still_left_alone():
+    n = _named("leave us-east-1 alone")
+    assert n.excluded_hosts == {"us-east-1"}
+
+
+@pytest.mark.parametrize("host", ["b.company.md", "api.backup.zip", "company.md", "tools.sh", "192.0.2.9"])
+def test_a_host_after_a_comma_in_a_path_is_excluded_whatever_its_ending(host):
+    n = _named(f"Out of scope: https://a.example.com/x,{host}")
+    assert n.excluded_hosts == {"a.example.com", host}
+
+
+def test_a_file_name_after_a_comma_in_a_path_is_not_read_as_a_host():
+    n = _named("Out of scope: https://a.example.com/files/a,backup.zip")
+    assert n.excluded_hosts == {"a.example.com"}
+    n.add_values(["api.backup.zip"])
+    assert n.hosts == {"api.backup.zip"}
+
+
+def test_structured_exclusions_normalize_hosts_ignore_ports_and_beat_scope_and_targets():
+    n = Named()
+    n.exclude_values([
+        "http://admin.example.com:8443/panel",
+        "b.example.com:443",
+        "*.prod.example.com:8443",
+        "[2001:db8::1]:8443",
+        "10.0.0.0/24",
+        "payroll",
+    ])
+    n.add_values([
+        "https://admin.example.com:9000",
+        "https://b.example.com:80",
+        "api.prod.example.com",
+        "2001:db8::1",
+        "10.0.0.5",
+        "payroll",
+        "https://app.example.com",
+    ])
+    n.add_text("- Test b.example.com and app.example.com")
+    assert n.hosts == {"app.example.com"}
+    assert "admin.example.com" in n.excluded_hosts
+    assert "b.example.com" in n.excluded_hosts
+    assert "prod.example.com" in n.excluded_hosts
+    assert "2001:db8::1" in n.excluded_hosts
+    assert "payroll" in n.excluded_hosts
+    assert "10.0.0.0/24" in n.excluded_networks
+    assert "off limits" in _blocked(check("http_probe", {"url": "https://admin.example.com:443/"}, n, Budget()))
+    assert "off limits" in _blocked(check("dns_lookup", {"host": "b.example.com"}, n, Budget()))
+    assert "off limits" in _blocked(check("port_check", {"host": "10.0.0.5"}, n, Budget()))
+    assert _ok(check("dns_lookup", {"host": "app.example.com"}, n, Budget())).target == "app.example.com"
+
+
+def test_structured_exclusions_prune_already_named_hosts():
+    n = Named()
+    n.add_values(["https://admin.example.com:443", "https://app.example.com"])
+    assert "admin.example.com" in n.hosts
+    n.exclude_values(["admin.example.com:8443"])
+    assert n.hosts == {"app.example.com"}
+    assert all("admin.example.com" not in u for u in n.urls)
+
+
+def test_structured_exclusions_support_short_ipv4_ranges_single_label_wildcards_and_integer_ips():
+    ranged = Named()
+    ranged.exclude_values(["10.0.0.1-9"])
+    ranged.add_values(["10.0.0.1", "10.0.0.5", "10.0.0.9", "10.0.0.10"])
+    assert ranged.hosts == {"10.0.0.10"}
+    assert "off limits" in _blocked(check("port_check", {"host": "10.0.0.5"}, ranged, Budget()))
+
+    wild = Named()
+    wild.exclude_values(["*.internal"])
+    wild.add_values(["internal", "api.internal", "sub.api.internal", "api.external"])
+    assert wild.hosts == {"api.external"}
+    assert "off limits" in _blocked(check("dns_lookup", {"host": "api.internal"}, wild, Budget()))
+
+    plain_label = Named()
+    plain_label.exclude_values(["dev"])
+    plain_label.add_values(["dev", "app.dev"])
+    assert plain_label.hosts == set()
+
+    int_to_dotted = Named()
+    int_to_dotted.exclude_values(["2130706433"])
+    int_to_dotted.add_values(["127.0.0.1", "10.0.0.5"])
+    assert int_to_dotted.hosts == {"10.0.0.5"}
+    assert "off limits" in _blocked(check("port_check", {"host": "127.0.0.1"}, int_to_dotted, Budget()))
+
+    dotted_to_int = Named()
+    dotted_to_int.exclude_values(["127.0.0.1"])
+    dotted_to_int.add_values(["2130706433", "10.0.0.5"])
+    assert dotted_to_int.hosts == {"10.0.0.5"}
+    assert "off limits" in _blocked(check("port_check", {"host": "2130706433"}, dotted_to_int, Budget()))
+    assert "off limits" in _blocked(check("http_probe", {"url": "http://2130706433/"}, dotted_to_int, Budget()))
+
+
+def test_add_values_normalizes_bracketed_ipv6_with_port():
+    n = Named()
+    n.add_values(["[2001:db8::1]:8443", "[10.0.0.5]:8443"])
+    assert n.hosts == {"2001:db8::1"}
+    assert _ok(check("port_check", {"host": "2001:db8::1"}, n, Budget())).target == "2001:db8::1"

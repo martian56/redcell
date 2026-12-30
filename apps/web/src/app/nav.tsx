@@ -20,6 +20,7 @@ export const NAV_ICONS = {
   reports: <Icon name="reports" />,
   knowledge: <Icon name="knowledge" />,
   playbooks: <Icon name="playbooks" />,
+  notifications: <Icon name="bell" />,
   more: <Icon name="more" />,
 };
 
@@ -33,7 +34,9 @@ export const PRIMARY_NAV: NavItem[] = [
 
 export const PLAYBOOKS_NAV: NavItem = { to: '/playbooks', label: 'Playbooks', icon: NAV_ICONS.playbooks };
 
-export const DRAWER_NAV: NavItem[] = [PLAYBOOKS_NAV];
+export const NOTIFICATIONS_NAV: NavItem = { to: '/notifications', label: 'Notifications', icon: NAV_ICONS.notifications };
+
+export const DRAWER_NAV: NavItem[] = [PLAYBOOKS_NAV, NOTIFICATIONS_NAV];
 
 export const SECONDARY_NAV: NavItem[] = [
   { to: '/servers', label: 'Servers', icon: NAV_ICONS.servers },

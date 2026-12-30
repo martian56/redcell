@@ -2,31 +2,43 @@ import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveVpnProfile, useServers, useTestVpnProfile, useUpdateVpnProfile, useVpnProfile } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Field, TextInput } from '@/components/ui/fields';
 import { Select } from '@/components/ui/Dropdown';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
-import { errorDetail } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
 import { vpnTone } from './parts';
-import { ConfigField, ConfigInput, VPN_KIND_LABEL, vpnEndpoint } from './VpnPage';
+import {
+  ConfigField,
+  ConfigInput,
+  VPN_KIND_LABEL,
+  VPN_STATUS_REFRESH_MS,
+  VpnLastTest,
+  vpnEndpoint,
+  vpnLiveRoutes,
+  vpnLiveTunnels,
+  vpnSessionNames,
+} from './VpnPage';
 import type { VpnTestResult } from '@redcell/api-client';
 
 function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex flex-col gap-0.5">
+    <div className="flex min-w-0 flex-col gap-0.5">
       <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
-      <span className="font-mono text-[12px] text-text">{value}</span>
+      <span className="break-words font-mono text-[12px] text-text">{value}</span>
     </div>
   );
 }
 
-const STATUS_WORD = { connected: 'connected', failed: 'failed', unchecked: 'not tested' } as const;
-
 export function VpnDetailPage() {
   const { id = '' } = useParams();
   const nav = useNavigate();
-  const { data: profile, isLoading } = useVpnProfile(id);
+  const [confirm, confirmDialog] = useConfirm();
+  const query = useVpnProfile(id, VPN_STATUS_REFRESH_MS);
+  const { data: profile, isLoading, error } = query;
   const { data: servers } = useServers();
   const test = useTestVpnProfile();
   const update = useUpdateVpnProfile();
@@ -36,6 +48,7 @@ export function VpnDetailPage() {
   const [edit, setEdit] = useState(false);
   const [form, setForm] = useState({ name: '', username: '', password: '', config: '' });
 
+  if (loadFailed(query) && errorStatus(error) !== 404) return <LoadError what="the VPN profile" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!profile) return <Empty>VPN profile not found.</Empty>;
 
@@ -89,7 +102,16 @@ export function VpnDetailPage() {
   };
 
   const s = profile.summary;
-  const routes = result?.routes?.length ? result.routes : profile.routes;
+  const connected = profile.connectedSessions.length > 0;
+  const routes = connected ? vpnLiveRoutes(profile) : profile.routes;
+
+  const askDelete = () =>
+    confirm({
+      title: 'Delete VPN profile',
+      body: `Delete "${profile.name}"? Its saved config and credentials are removed too. This cannot be undone.`,
+      action: 'Delete',
+      run: () => void del(),
+    });
 
   return (
     <PageShell title={profile.name} subtitle={`${VPN_KIND_LABEL[profile.kind]} ${vpnEndpoint(profile)}`}>
@@ -106,18 +128,18 @@ export function VpnDetailPage() {
           <Button variant="primary" disabled={test.isPending} onClick={() => void runTest()}>
             {test.isPending ? 'Testing…' : 'Test connection'}
           </Button>
-          <Button onClick={() => void del()}>Delete</Button>
+          <Button onClick={askDelete}>Delete</Button>
         </div>
         <div className="rounded-[var(--radius)] border border-border bg-bg2 p-4">
           <div className="mb-3 flex items-center justify-between">
             <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Connection</div>
             <span className="inline-flex items-center gap-2 font-mono text-[11px]">
-              <StatusDot color={vpnTone(profile.status)} glow={profile.status === 'connected'} />
-              {STATUS_WORD[profile.status]}
+              <StatusDot color={vpnTone(profile)} glow={connected} />
+              {connected ? `Connected in ${vpnSessionNames(profile)}` : <VpnLastTest profile={profile} />}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <Fact label="Tunnel IP" value={profile.tunnelIp || '-'} />
+            <Fact label="Tunnel IP" value={(connected ? vpnLiveTunnels(profile) : profile.tunnelIp) || '-'} />
             <Fact label="Routes" value={routes.length ? routes.join(', ') : '-'} />
             <Fact label="Last check" value={profile.lastCheck ? new Date(profile.lastCheck).toLocaleString() : 'never'} />
             <Fact label="Sessions" value={String(profile.sessions)} />
@@ -228,6 +250,7 @@ export function VpnDetailPage() {
           )}
         </div>
       </div>
+      {confirmDialog}
     </PageShell>
   );
 }

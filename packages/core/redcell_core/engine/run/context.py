@@ -26,6 +26,9 @@ def _parse_tool_probe(output: str, candidates: tuple[str, ...]) -> list[str]:
     return [t for t in candidates if t in present]
 
 
+ASKED_MAX = 200
+
+
 class ContextMixin:
     async def _available_tools(self) -> str:
         """Probe the execution environment once for the common tools and cache the
@@ -47,9 +50,14 @@ class ContextMixin:
             hosts = await hosts_repo.list_for_session(s, self.session_id)
             events = await events_repo.list_for_run(s, self.run_id, limit=100)
 
-        summary_parts = [f"Objective: {self.run_name}"]
+        summary_parts = [f"Run: {self.run_name}"]
+        asked = self._objective_state().text or (self.instruction or "").strip() or (self.brief or "").strip()
+        if asked:
+            summary_parts.append(f"Asked for: {' '.join(asked.split())[:ASKED_MAX]}")
         summary_parts.append(f"Kind: {self.kind}")
         summary_parts.append(f"Scope: {', '.join(self.scope)}")
+        if getattr(self, "exclusions", None):
+            summary_parts.append(f"Exclusions: {', '.join(self.exclusions)}")
         if findings:
             summary_parts.append(
                 f"Findings ({len(findings)}): "
@@ -77,7 +85,7 @@ class ContextMixin:
                 "run_id": self.run_id,
                 "summary": summary,
                 "category": self.kind,
-                "tags": [f.severity for f in findings] if findings else [],
+                "tags": list(dict.fromkeys(f.severity for f in findings)) if findings else [],
                 "embedding": embedding,
             })
 

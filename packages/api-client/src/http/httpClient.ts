@@ -232,6 +232,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     findings: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/findings${qs(params)}`),
       get: (id) => req(`/findings/${id}`),
+      create: (sessionId, input) => req(`/sessions/${sessionId}/findings`, json(input)),
+      update: (id, input) => req(`/findings/${id}`, { method: 'PATCH', body: JSON.stringify(input) }),
+      history: (id) => req(`/findings/${id}/history`),
       verify: (id) => req(`/findings/${id}/verify`, { method: 'POST' }),
       setStatus: (id, status) => req(`/findings/${id}/status`, json({ status })),
       merge: (primaryId, duplicateIds) => req(`/findings/${primaryId}/merge`, json({ duplicateIds })),
@@ -246,7 +249,6 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     listeners: {
       list: (sessionId, params) => req(`/sessions/${sessionId}/listeners${qs(params)}`),
-      start: (sessionId, input) => req(`/sessions/${sessionId}/listeners`, json(input)),
     },
     proxy: {
       history: (sessionId, params) => req(`/sessions/${sessionId}/proxy${qs(params)}`),
@@ -366,7 +368,55 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     browser: {
       start: (sessionId) => req(`/sessions/${sessionId}/browser/start`, { method: 'POST' }),
-      control: (sessionId, owner) => req(`/sessions/${sessionId}/browser/control`, json({ owner })),
+      control: (sessionId, owner, options) =>
+        req(`/sessions/${sessionId}/browser/control`, {
+          ...json({ owner, ...options }),
+          keepalive: true,
+          signal: AbortSignal.timeout(10_000),
+        }),
+      subscribe: (sessionId, cb) => {
+        let ws: WebSocket | null = null;
+        let closed = false;
+        let retry: ReturnType<typeof setTimeout> | undefined;
+        let delay = 1000;
+        const url = `${wsUrl}/browser/${encodeURIComponent(sessionId)}/control`;
+        const open = () => {
+          if (closed) return;
+          const sock = new WebSocket(url);
+          ws = sock;
+          sock.onopen = () => {
+            delay = 1000;
+          };
+          sock.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(ev.data as string) as { owner?: unknown; claim?: unknown; rev?: unknown };
+              if (msg.owner === 'operator' || msg.owner === 'agent') {
+                const claim = typeof msg.claim === 'string' ? msg.claim : msg.claim === null ? null : undefined;
+                const rev = typeof msg.rev === 'number' && Number.isInteger(msg.rev) ? msg.rev : undefined;
+                cb({
+                  owner: msg.owner,
+                  ...(claim === undefined ? {} : { claim }),
+                  ...(rev === undefined ? {} : { rev }),
+                });
+              }
+            } catch {
+              return;
+            }
+          };
+          sock.onclose = (ev) => {
+            if (closed || ws !== sock) return;
+            if (ev?.code === 4401 || ev?.code === 4404) return;
+            retry = setTimeout(open, delay);
+            delay = Math.min(delay * 2, 30_000);
+          };
+        };
+        open();
+        return () => {
+          closed = true;
+          clearTimeout(retry);
+          ws?.close();
+        };
+      },
       vncUrl: (sessionId) => `${wsUrl}/browser/${encodeURIComponent(sessionId)}`,
     },
     device: {
@@ -382,6 +432,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
       updateStatus: () => req('/system/update/status'),
       updateHistory: () => req('/system/update/history'),
       kali: () => req('/system/kali'),
+      mobile: () => req('/system/mobile'),
     },
     notifications: {
       list: (params) => req(`/notifications${qs(params)}`),
@@ -408,7 +459,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
     },
     memory: {
       engagements: (params) => req(`/memory/engagements${qs(params)}`),
+      engagementCount: (params) => req(`/memory/engagements/count${qs(params)}`),
       knowledge: (params) => req(`/memory/knowledge${qs(params)}`),
+      knowledgeCount: (params) => req(`/memory/knowledge/count${qs(params)}`),
       knowledgeEntry: (id) => req(`/memory/knowledge/${encodeURIComponent(id)}`),
       createKnowledge: (input) => req('/memory/knowledge', json(input)),
       updateKnowledge: (id, input) => req(`/memory/knowledge/${id}`, { method: 'PUT', body: JSON.stringify(input) }),

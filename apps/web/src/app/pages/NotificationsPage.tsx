@@ -6,6 +6,7 @@ import {
   useNotificationList,
 } from '@/features/hooks';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { NotificationRow } from '../NotificationsBell';
 import { FilterMenu } from './shared';
 
@@ -16,6 +17,7 @@ const KINDS: Record<string, { label: string; kinds?: string }> = {
   all: { label: 'All' },
   runs: { label: 'Runs', kinds: 'run_completed,run_failed' },
   questions: { label: 'Questions', kinds: 'operator_question' },
+  approvals: { label: 'Approvals', kinds: 'operator_approval' },
   findings: { label: 'Findings', kinds: 'finding' },
   reports: { label: 'Reports', kinds: 'report_ready,report_failed' },
   infrastructure: { label: 'Infrastructure', kinds: 'infra' },
@@ -27,11 +29,12 @@ export function NotificationsPage() {
   const [kind, setKind] = useUrlState<string>('kind', { default: 'all', parse: oneOf(Object.keys(KINDS)), history: 'replace' });
   const [limit, setLimit] = useState(PAGE);
   const kinds = KINDS[kind]?.kinds;
-  const { data: feed, isLoading } = useNotificationList({
+  const query = useNotificationList({
     limit,
     ...(show === 'unread' ? { unread: true } : {}),
     ...(kinds ? { kind: kinds } : {}),
   });
+  const { data: feed, isLoading } = query;
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
   const navigate = useNavigate();
@@ -70,7 +73,9 @@ export function NotificationsPage() {
       </div>
       <div className="card">
         <div className="card-b" style={{ padding: 0 }}>
-          {isLoading ? (
+          {loadFailed(query) ? (
+            <LoadError what="the notifications" onRetry={query.refetch} />
+          ) : isLoading ? (
             <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
               Loading…
             </div>

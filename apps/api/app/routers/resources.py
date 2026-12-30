@@ -8,20 +8,24 @@ import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import attachments as attachment_files
-from redcell_core import queue, steer
+from redcell_core import liveness, queue, steer
 from redcell_core.bus import (
     browser_channel,
     bus,
     chat_channel,
     control_channel,
+    interception_channel,
     shell_channel,
     shell_input_channel,
     vpn_control_channel,
 )
 from redcell_core.config import settings
 from redcell_core.db import session_scope
+from redcell_core.engine import checkpoint
+from redcell_core.engine.browser import exclusion_error
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
+from redcell_core.engine.source_folder import source_problem
 from redcell_core.events import emit
 from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
@@ -32,9 +36,11 @@ from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import files as files_repo
+from redcell_core.repositories import finding_history as finding_history_repo
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import hosts as hosts_repo
 from redcell_core.repositories import intel as intel_repo
+from redcell_core.repositories import interceptions as interceptions_repo
 from redcell_core.repositories import listeners as listeners_repo
 from redcell_core.repositories import loot as loot_repo
 from redcell_core.repositories import proxy_entries as proxy_repo
@@ -60,6 +66,7 @@ from redcell_core.schemas import (
     ContextCompaction,
     CoverageHostEntry,
     CoverageStats,
+    CreateFindingInput,
     CreateRunInput,
     CreateSessionInput,
     Decision,
@@ -67,6 +74,7 @@ from redcell_core.schemas import (
     EvidenceEntry,
     ExecutionSettings,
     Finding,
+    FindingHistoryEntry,
     Host,
     IntelEntity,
     IntelGraph,
@@ -88,11 +96,13 @@ from redcell_core.schemas import (
     SetFindingStatusInput,
     Shell,
     ShellWriteInput,
-    StartListenerInput,
+    UpdateFindingInput,
     UpdateSessionInput,
+    User,
 )
-from redcell_core.security import current_user
+from redcell_core.security import current_login_id, current_user
 from redcell_core.shell_output import pick_buffer
+from redcell_core.signing import signed
 from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -108,6 +118,28 @@ router = APIRouter(tags=["resources"], dependencies=[Depends(current_user)])
 _WAITING_STATUSES = frozenset({"running", "paused", "queued"})
 
 
+async def _operator_waits(s: AsyncSession, run_ids: list[str]) -> dict[str, OperatorWait]:
+    if not run_ids:
+        return {}
+    questions = await steer.awaiting_many(run_ids)
+    approvals = await interceptions_repo.pending_by_runs(s, run_ids)
+    out: dict[str, OperatorWait] = {}
+    for rid in run_ids:
+        if rid in questions:
+            approval = approvals.get(rid)
+            out[rid] = OperatorWait(**questions[rid], pending_count=approval[1] if approval else 0)
+        elif rid in approvals:
+            ev, count = approvals[rid]
+            out[rid] = OperatorWait(
+                kind="approval",
+                asked_at=ev.created_at,
+                event_id=ev.id,
+                tool_name=ev.tool_name,
+                pending_count=count,
+            )
+    return out
+
+
 async def _session_schema(s: AsyncSession, row) -> Session:
     sch = Session.model_validate(row)
     sch.findings_count = await sessions_repo.findings_count(s, row.id)
@@ -115,11 +147,11 @@ async def _session_schema(s: AsyncSession, row) -> Session:
     attached = await session_servers_repo.list_for_session(s, row.id)
     sch.servers = [SessionServer(server_id=a.server_id, role=a.role) for a in attached]
     live = [r.id for r in await runs_repo.live_for_session(s, row.id) if r.status in _WAITING_STATUSES]
-    waits = await steer.awaiting_many(live)
+    waits = await _operator_waits(s, live)
     waiting = row.active_run_id if row.active_run_id in waits else next(iter(waits), None)
     if waiting is not None:
         sch.waiting_run_id = waiting
-        sch.waiting_for_operator = OperatorWait(**waits[waiting])
+        sch.waiting_for_operator = waits[waiting]
     return sch
 
 
@@ -146,14 +178,13 @@ async def _run_schemas(s: AsyncSession, rows) -> list[Run]:
     ids = [r.id for r in rows]
     finding_counts = await findings_repo.counts_by_run(s, ids)
     message_counts = await chat_repo.counts_by_run(s, ids)
-    waits = await steer.awaiting_many([r.id for r in rows if r.status in _WAITING_STATUSES])
+    waits = await _operator_waits(s, [r.id for r in rows if r.status in _WAITING_STATUSES])
     out = []
     for r in rows:
         sch = Run.model_validate(r)
         sch.finding_count = finding_counts.get(r.id, 0)
         sch.message_count = message_counts.get(r.id, 0)
-        wait = waits.get(r.id)
-        sch.waiting_for_operator = OperatorWait(**wait) if wait else None
+        sch.waiting_for_operator = waits.get(r.id)
         out.append(sch)
     return out
 
@@ -184,11 +215,17 @@ async def _check_egress(s: AsyncSession, kind: str, proxy_id: str | None, vpn_pr
 @router.post("/sessions", response_model=Session)
 async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     await _check_egress(s, body.kind, body.proxy_id, body.vpn_profile_id)
+    if problem := source_problem(body.kind, body.source):
+        raise HTTPException(422, problem)
+    exclusions = [e.strip() for e in body.exclusions if e.strip()]
+    if problem := draft.exclusion_problem(exclusions):
+        raise HTTPException(422, problem)
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
         "name": body.name, "client": body.client, "kind": body.kind, "source": body.source,
-        "scope": body.scope, "targets": body.targets, "roe": body.roe, "brief": body.brief,
+        "scope": body.scope, "targets": body.targets, "exclusions": exclusions,
+        "roe": body.roe, "brief": body.brief,
         "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id or None,
         "vpn_profile_id": body.vpn_profile_id or None,
         "provider": body.provider, "model": body.model,
@@ -201,13 +238,16 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
     return await _session_schema(s, row)
 
 
-_KEEP_ON_NULL = frozenset({"name", "client", "kind", "scope", "targets", "noise_profile", "interception_mode"})
+_KEEP_ON_NULL = frozenset({
+    "name", "client", "kind", "scope", "targets", "exclusions", "noise_profile", "interception_mode",
+})
 
 
 @router.patch("/sessions/{sid}", response_model=Session)
 async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     current = await _get_session(s, sid)
     current_vpn = current.vpn_profile_id
+    current_exclusions = list(current.exclusions or [])
     sent = body.model_fields_set
     values = body.model_dump()
     changes = {k: values[k] for k in draft.FIELDS
@@ -233,6 +273,9 @@ async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = D
         await _release_kept_vpn(sid, "the session was archived")
     elif row.vpn_profile_id != current_vpn:
         await _release_kept_vpn(sid, "the session's VPN changed")
+    next_exclusions = list(row.exclusions or [])
+    if next_exclusions != current_exclusions:
+        await _notify_browser_exclusions(sid, next_exclusions)
     return await _session_schema(s, row)
 
 
@@ -255,6 +298,13 @@ async def reconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 async def _release_kept_vpn(sid: str, reason: str) -> None:
     try:
         await bus.publish_json(vpn_control_channel(), {"sessionId": sid, "action": "disconnect", "reason": reason})
+    except Exception:
+        pass
+
+
+async def _notify_browser_exclusions(sid: str, exclusions: list[str]) -> None:
+    try:
+        await bus.publish_json(browser_channel(sid), {"exclusions": exclusions})
     except Exception:
         pass
 
@@ -303,9 +353,11 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
             await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
         else:
             await reports_repo.delete(s, report.id)
+    await s.commit()
     if kept:
-        await s.commit()
         raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
+    await _lock_session(s, sid)
+    await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
     await sessions_repo.delete(s, sid)
     await _release_kept_vpn(sid, "the session was deleted")
 
@@ -458,12 +510,19 @@ async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
         raise HTTPException(409, "A planning chat cannot be resumed as a run.")
     if run.status in _RESUMABLE_STATUSES:
         await _ensure_no_other_live_run(s, run.session_id, allowed=rid)
+    was_paused = run.status == "paused"
     await _change_run_status(s, run, "running", _RESUMABLE_STATUSES,
                              "Only a paused, stopped or failed run can be resumed.")
     schema = Run.model_validate(run)
     try:
         await bus.publish_json(control_channel(rid), {"action": "resume"})
-        await queue.enqueue("run_engagement", rid)
+        owned = await liveness.has_owner(rid)
+        if was_paused and owned:
+            await queue.enqueue("run_engagement", rid, defer_by=liveness.LEASE_TTL)
+        else:
+            if not was_paused and owned:
+                await liveness.mark_restart(rid)
+            await queue.enqueue("run_engagement", rid)
     except Exception as exc:
         get_logger("api.runs").exception("could not resume run %s", rid)
         raise HTTPException(503, _RESUME_LOST) from exc
@@ -476,9 +535,15 @@ async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     run = await _get_run(s, rid)
     await _change_run_status(s, run, "stopped", runs_repo.LIVE_STATUSES,
                              "Only a queued, running or paused run can be stopped.")
+    cancelled = await interceptions_repo.decide_pending_for_run(s, rid, "denied", "system")
     schema = Run.model_validate(run)
     await s.commit()
     await steer.set_awaiting(rid, False)
+    await steer.clear_approved_tools(rid)
+    for ev in cancelled:
+        channel = interception_channel(ev.id)
+        await bus.publish_json(channel, signed(channel, {"status": "denied"}))
+    await liveness.clear_restart(rid)
     await bus.publish_json(control_channel(rid), {"action": "stop"})
     return schema
 
@@ -489,18 +554,20 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     it even before the agent browses. Needs an active run (the container exists
     only while a run executes); local sessions only for now."""
     session = await _get_session(s, sid)
-    if session.server_id:
-        return {"ok": False, "detail": "live browser view is local-only for now"}
-    container = f"redcell-exec-{sid[:12]}"
+    started = await _start_browser(session)
+    return {**started, "owner": await steer.get_browser_owner(sid)}
+
+
+async def _docker_exec(container: str, *args: str, timeout: float = 30) -> tuple[bool, str]:
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "exec", container, "rc-browserd", "start",
+            "docker", "exec", container, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
     except Exception as exc:
-        return {"ok": False, "detail": str(exc)[:200]}
+        return False, str(exc)[:200]
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except TimeoutError:
         # wait_for cancels communicate() but leaves docker exec running; kill and reap it.
         try:
@@ -508,24 +575,59 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
         except Exception:
             pass
         await proc.wait()
-        return {"ok": False, "detail": "browser start timed out"}
+        return False, "browser start timed out"
     except Exception as exc:
-        return {"ok": False, "detail": str(exc)[:200]}
+        return False, str(exc)[:200]
     ok = proc.returncode == 0
-    detail = out.decode(errors="replace")[-200:] if out else ""
-    if not ok and "No such container" in detail:
-        detail = "no running container for this session; start a run first"
-    return {"ok": ok, "detail": detail}
+    raw = out.decode(errors="replace") if out else ""
+    if not ok and "No such container" in raw:
+        return False, "no running container for this session; start a run first"
+    return ok, raw
+
+
+def _last_json_object(text: str) -> dict[str, object]:
+    for line in reversed([ln for ln in text.splitlines() if ln.strip()]):
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return {}
+
+
+async def _start_browser(session: SessionRow) -> dict[str, object]:
+    if session.server_id:
+        return {"ok": False, "detail": "live browser view is local-only for now"}
+    container = f"redcell-exec-{session.id[:12]}"
+    exclusions = [str(e).strip() for e in (session.exclusions or []) if str(e).strip()]
+    ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
+    parsed = _last_json_object(raw) if ok else {}
+    if exclusions and not ok:
+        return {"ok": False, "detail": raw[-200:]}
+    if exclusions and not parsed.get("ok"):
+        return {"ok": False, "detail": exclusion_error(parsed.get("error") or raw[-200:])[:200]}
+    ok, raw = await _docker_exec(container, "rc-browserd", "start")
+    return {"ok": ok, "detail": raw[-200:]}
 
 
 @router.post("/sessions/{sid}/browser/control")
-async def browser_control(sid: str, body: BrowserControlInput, s: AsyncSession = Depends(db)) -> dict[str, str]:
+async def browser_control(
+    sid: str,
+    body: BrowserControlInput,
+    login_id: str | None = Depends(current_login_id),
+    s: AsyncSession = Depends(db),
+) -> dict[str, str | int | None]:
     await _get_session(s, sid)
-    if not await steer.set_browser_owner(sid, body.owner):
+    state = await steer.set_browser_state_with_rev(
+        sid, body.owner, body.claim, if_held=body.if_held, login_id=login_id,
+    )
+    if state is None:
         raise HTTPException(503, "could not persist browser control; retry")
+    owner, claim, rev = state
     # Publish only after the durable write succeeds (live update; the worker reads the durable value authoritatively).
-    await bus.publish_json(browser_channel(sid), {"owner": body.owner})
-    return {"owner": body.owner}
+    await bus.publish_json(browser_channel(sid), {"owner": owner, "claim": claim, "rev": rev})
+    return {"owner": owner, "claim": claim, "rev": rev}
 
 
 # ---- agents ----
@@ -601,6 +703,24 @@ async def list_findings(sid: str, s: AsyncSession = Depends(db), p: ListParams =
     return [Finding.model_validate(f) for f in rows]
 
 
+@router.post("/sessions/{sid}/findings", response_model=Finding)
+async def create_finding(
+    sid: str,
+    body: CreateFindingInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    await _get_session(s, sid)
+    data = body.model_dump()
+    data["session_id"] = sid
+    data["run_id"] = None
+    try:
+        row = await findings_repo.create(s, data, actor=user.username)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return Finding.model_validate(row)
+
+
 @router.get("/findings/{fid}", response_model=Finding)
 async def get_finding(fid: str, s: AsyncSession = Depends(db)) -> Finding:
     row = await findings_repo.get(s, fid)
@@ -609,19 +729,52 @@ async def get_finding(fid: str, s: AsyncSession = Depends(db)) -> Finding:
     return Finding.model_validate(row)
 
 
+@router.patch("/findings/{fid}", response_model=Finding)
+async def update_finding(
+    fid: str,
+    body: UpdateFindingInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    changes = {k: getattr(body, k) for k in body.model_fields_set}
+    try:
+        row = await findings_repo.update(s, fid, changes, actor=user.username)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if row is None:
+        raise HTTPException(404, "finding not found")
+    return Finding.model_validate(row)
+
+
+@router.get("/findings/{fid}/history", response_model=list[FindingHistoryEntry])
+async def finding_history(fid: str, s: AsyncSession = Depends(db)) -> list[FindingHistoryEntry]:
+    if await findings_repo.get(s, fid) is None:
+        raise HTTPException(404, "finding not found")
+    rows = await finding_history_repo.list_for_finding(s, fid)
+    return [FindingHistoryEntry.model_validate(r) for r in rows]
+
+
 @router.post("/findings/{fid}/verify", response_model=Finding)
-async def verify_finding(fid: str, s: AsyncSession = Depends(db)) -> Finding:
-    row = await findings_repo.verify(s, fid)
+async def verify_finding(
+    fid: str,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    row = await findings_repo.verify(s, fid, actor=user.username)
     if row is None:
         raise HTTPException(404, "finding not found")
     return Finding.model_validate(row)
 
 
 @router.post("/findings/{fid}/status", response_model=Finding)
-async def set_finding_status(fid: str, body: SetFindingStatusInput,
-                             s: AsyncSession = Depends(db)) -> Finding:
+async def set_finding_status(
+    fid: str,
+    body: SetFindingStatusInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
     try:
-        row = await findings_repo.set_status(s, fid, body.status)
+        row = await findings_repo.set_status(s, fid, body.status, actor=user.username)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     if row is None:
@@ -630,9 +783,13 @@ async def set_finding_status(fid: str, body: SetFindingStatusInput,
 
 
 @router.post("/findings/{fid}/merge", response_model=Finding)
-async def merge_findings(fid: str, body: MergeFindingsInput,
-                         s: AsyncSession = Depends(db)) -> Finding:
-    row = await findings_repo.merge(s, fid, body.duplicate_ids)
+async def merge_findings(
+    fid: str,
+    body: MergeFindingsInput,
+    user: User = Depends(current_user),
+    s: AsyncSession = Depends(db),
+) -> Finding:
+    row = await findings_repo.merge(s, fid, body.duplicate_ids, actor=user.username)
     if row is None:
         raise HTTPException(404, "finding not found")
     return Finding.model_validate(row)
@@ -719,14 +876,6 @@ async def list_listeners(sid: str, s: AsyncSession = Depends(db), p: ListParams 
     await _get_session(s, sid)
     rows = await listeners_repo.list_for_session(s, sid, status=status, q=p.q, limit=p.limit, offset=p.offset)
     return [_listener_schema(row) for row in rows]
-
-
-@router.post("/sessions/{sid}/listeners", response_model=Listener)
-async def start_listener(sid: str, body: StartListenerInput, s: AsyncSession = Depends(db)) -> Listener:
-    await _get_session(s, sid)
-    row = await listeners_repo.create(s, {"session_id": sid, "kind": body.kind, "bind": body.bind,
-                                          "status": "listening", "sessions_count": 0})
-    return _listener_schema(row)
 
 
 # ---- proxy history / hosts / loot ----
@@ -920,11 +1069,12 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                                              message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
     await s.commit()
-    await bus.publish_json(chat_channel(rid), {
+    channel = chat_channel(rid)
+    await bus.publish_json(channel, signed(channel, {
         "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
         "options": None, "attachments": att_dicts, "priority": body.priority,
         "playbooks": playbooks or None, "ts": msg.ts,
-    })
+    }))
 
     if awaiting:
         await steer.clear_awaiting_if(rid, answering)
@@ -1030,6 +1180,8 @@ async def _answer_chat(rid: str, text: str, *,
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
             if transitioned:
+                if await liveness.has_owner(rid):
+                    await liveness.mark_restart(rid)
                 await queue.enqueue("run_engagement", rid)
             else:
                 await bus.publish_json(control_channel(rid), {"action": "interrupt"})

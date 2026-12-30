@@ -8,6 +8,10 @@ DISPLAY_NUM=:99
 CDP_PORT=9222
 VNC_PORT=5900
 NETLOG_PID=/tmp/rc-netlog.pid
+GUARD_READY=/tmp/rc-browser-guard.ready
+BLOCKED_FILE=/tmp/rc-browser-blocked.json
+EXCLUSIONS_FILE=/tmp/rc-browser-exclusions.json
+PROXY_PORT=9223
 
 is_up() {
   curl -s "http://localhost:${CDP_PORT}/json/version" >/dev/null 2>&1
@@ -19,15 +23,62 @@ netlog_up() {
   [ -n "$pid" ] && [ -r "/proc/$pid/status" ] && ! grep -q '^State:.*Z' "/proc/$pid/status"
 }
 
+no_exclusions() {
+  grep -q '"exclusions": \[\]' "$EXCLUSIONS_FILE" 2>/dev/null
+}
+
+watch_guard() {
+  while [ "$(cat "$NETLOG_PID" 2>/dev/null)" = "$1" ] && is_up; do
+    if ! netlog_up && ! no_exclusions; then
+      echo "browser request guard stopped, closing the browser" >&2
+      teardown
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+
 start_netlog() {
-  netlog_up && return 0
-  rm -f /tmp/rc-netlog.json
+  if netlog_up && [ -f "$GUARD_READY" ]; then
+    return 0
+  fi
+  if [ -f "$NETLOG_PID" ]; then
+    kill "$(cat "$NETLOG_PID")" 2>/dev/null
+    rm -f "$NETLOG_PID"
+  fi
+  rm -f /tmp/rc-netlog.json "$GUARD_READY" "$BLOCKED_FILE"
   rc-browser-netlog >/tmp/rc-netlog.log 2>&1 &
   echo $! > "$NETLOG_PID"
+  j=0
+  while [ $j -lt 100 ]; do
+    if [ -f "$GUARD_READY" ] && netlog_up; then
+      watch_guard "$(cat "$NETLOG_PID")" >/tmp/rc-browser-watch.log 2>&1 &
+      return 0
+    fi
+    if ! netlog_up; then
+      echo "browser request guard failed to start" >&2
+      return 1
+    fi
+    sleep 0.1
+    j=$((j + 1))
+  done
+  echo "browser request guard timed out" >&2
+  return 1
 }
 
 start() {
-  if is_up; then start_netlog; echo "already running"; return 0; fi
+  if is_up; then
+    start_netlog || return 1
+    echo "already running"
+    return 0
+  fi
+  [ -f "$EXCLUSIONS_FILE" ] || echo '{"exclusions": []}' > "$EXCLUSIONS_FILE"
+  if [ -z "${http_proxy}${https_proxy}${all_proxy}${HTTP_PROXY}${HTTPS_PROXY}${ALL_PROXY}" ]; then
+    set -- "--proxy-server=socks5://127.0.0.1:${PROXY_PORT}" "--proxy-bypass-list=<-loopback>" \
+      "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"
+  else
+    set --
+  fi
   : > "$PIDFILE"
   Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
   echo $! >> "$PIDFILE"
@@ -36,7 +87,8 @@ start() {
     --remote-debugging-port="${CDP_PORT}" \
     --remote-debugging-address=127.0.0.1 \
     --no-sandbox --no-first-run --disable-gpu \
-    --disable-dev-shm-usage --window-size=1280,800 about:blank \
+    --disable-dev-shm-usage --window-size=1280,800 \
+    --disable-quic --webrtc-ip-handling-policy=disable_non_proxied_udp "$@" about:blank \
     >/tmp/chromium.log 2>&1 &
   echo $! >> "$PIDFILE"
   # x11vnc backgrounds itself; bind to loopback only, no password, no exposed port.
@@ -44,7 +96,11 @@ start() {
     -rfbport "${VNC_PORT}" -bg -o /tmp/x11vnc.log >/dev/null 2>&1
   i=0
   while [ $i -lt 30 ]; do
-    if is_up; then start_netlog; echo "ready"; return 0; fi
+    if is_up; then
+      start_netlog || return 1
+      echo "ready"
+      return 0
+    fi
     sleep 0.5
     i=$((i + 1))
   done
@@ -52,7 +108,7 @@ start() {
   return 1
 }
 
-stop() {
+teardown() {
   if [ -f "$PIDFILE" ]; then
     while read -r pid; do
       [ -n "$pid" ] && kill "$pid" 2>/dev/null
@@ -63,9 +119,14 @@ stop() {
     kill "$(cat "$NETLOG_PID")" 2>/dev/null
     rm -f "$NETLOG_PID"
   fi
-  rm -f /tmp/rc-netlog.json
+  rm -f /tmp/rc-netlog.json "$GUARD_READY" "$BLOCKED_FILE"
   pkill -f "x11vnc.*${VNC_PORT}" 2>/dev/null
   return 0
+}
+
+stop() {
+  teardown
+  rm -f "$EXCLUSIONS_FILE"
 }
 
 case "$1" in

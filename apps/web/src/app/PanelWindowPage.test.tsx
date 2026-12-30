@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 
@@ -70,9 +70,27 @@ describe('PanelWindowPage', () => {
     expect(useUI.getState().activeRunId).toBe('run-2');
   });
 
+  it('switches to the run the console asks for and keeps it when the session reloads', () => {
+    const view = renderAt('/sessions/ses-1/panel/chat?run=run-2');
+    const showRun = h.start.mock.calls[0]![3] as (runId: string) => void;
+    act(() => showRun('run-9'));
+    expect(useUI.getState().activeRunId).toBe('run-9');
+    h.session = { data: { ...SESSION }, isLoading: false, isError: false };
+    view.rerender(
+      <MemoryRouter>
+        <Routes>
+          <Route path="/sessions/:id/panel/:panel" element={<PanelWindowPage />} />
+          <Route path="/sessions/:id" element={<div data-testid="console" />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(useUI.getState().activeRunId).toBe('run-9');
+    expect(h.start).toHaveBeenCalledTimes(1);
+  });
+
   it('announces itself for its session and panel and stops on unmount', () => {
     const view = renderAt('/sessions/ses-1/panel/chat');
-    expect(h.start).toHaveBeenCalledWith('ses-1', 'chat');
+    expect(h.start).toHaveBeenCalledWith('ses-1', 'chat', undefined, expect.any(Function));
     view.unmount();
     expect(h.stop).toHaveBeenCalled();
     expect(document.title).toBe('REDCELL');
@@ -129,7 +147,7 @@ describe('PanelWindowPage', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(h.start).toHaveBeenCalledWith('ses-1', 'chat');
+    expect(h.start).toHaveBeenCalledWith('ses-1', 'chat', undefined, expect.any(Function));
   });
 
   it('says so when the session cannot be loaded', () => {

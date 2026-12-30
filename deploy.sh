@@ -11,6 +11,7 @@ set -euo pipefail
 #   REDCELL_DOMAIN        the domain, for the domain and proxy modes
 #   REDCELL_ACCEPT_HTTP   1 to accept plain HTTP in ip mode
 #   REDCELL_INSTALL_DOCKER 1 to install Docker without asking
+#   REDCELL_DEPLOY_VERSION image version to pin, such as 1.2.3; empty removes the pin
 
 cd "$(dirname "$0")"
 ENV_FILE=".env"
@@ -121,6 +122,8 @@ case "$mode" in
     say ""
     say "Point your proxy or CDN at this server. On Cloudflare, set the SSL mode to Full."
     say "The proxy provides the public certificate; the origin serves its own."
+    say "If the proxy connects from public addresses (a CDN such as Cloudflare), set"
+    say "TRUSTED_PROXIES in .env to its address ranges. See docs/DEPLOY.md."
     ;;
   *)
     say ""
@@ -146,6 +149,9 @@ case "$mode" in
 esac
 
 set_env REDCELL_COMPOSE_DIR "$(pwd)"
+if [ -n "${REDCELL_DEPLOY_VERSION+x}" ]; then
+  set_env REDCELL_VERSION "$REDCELL_DEPLOY_VERSION"
+fi
 
 say ""
 say "Pulling images..."

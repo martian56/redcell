@@ -130,6 +130,26 @@ describe('a layout per session', () => {
     expect(kept).not.toContain('s1');
   });
 
+  it.each([
+    ['is saved again when it is still edited', false],
+    ['stays gone when it was deleted as well', true],
+  ])('a session dropped for age %s', async (_, deleted) => {
+    visit('a');
+    const tabA = mod;
+    await reload();
+    for (let i = 0; i < 30; i++) ws().openSession(`s${i}`);
+    expect(stored().saved.a).toBeUndefined();
+    if (deleted) ws().forgetSession('a');
+    mod = tabA;
+    ws().revealPanel('findings');
+    const edited = live();
+    await reload();
+    ws().openSession('a');
+    expect(panels().includes('findings')).toBe(!deleted);
+    if (!deleted) expect(live()).toEqual(edited);
+    expect(Object.keys(stored().saved)).toHaveLength(30);
+  });
+
   it('forgets the layout of a deleted session', () => {
     visit('a');
     visit('b');
@@ -276,6 +296,52 @@ describe('session layouts across windows and tabs', () => {
       });
       ws().popOut('b', 'chat');
       expect(stored().saved.a).toMatchObject(oldLayout);
+    });
+
+    it('builds an edit on what another tab saved for the same session', () => {
+      visit('a');
+      savedUnheard((state) => {
+        state.saved.a = { ...oldLayout, at: state.saved.a.at };
+      });
+      ws().revealPanel('findings');
+      ws().revealPanel('files');
+      expect(stored().saved.a.tiles.a).toEqual(oldLayout.tiles.a);
+      expect(stored().saved.a.tiles.b).toEqual(oldLayout.tiles.b);
+      expect(panels().sort()).toEqual(
+        [...Object.values(oldLayout.tiles).flatMap((t) => t.panels), 'findings', 'files'].sort(),
+      );
+      expect(stored().saved.a).toMatchObject(live());
+    });
+
+    it('takes it over even when the edit changes nothing', () => {
+      visit('a');
+      savedUnheard((state) => {
+        state.saved.a = { ...oldLayout, at: state.saved.a.at };
+      });
+      ws().restore();
+      expect(live()).toEqual(oldLayout);
+      expect(stored().saved.a).toMatchObject(oldLayout);
+    });
+
+    it('keeps it when the edit names a tile only this tab had', () => {
+      visit('a');
+      const ownTile = Object.keys(ws().tiles)[0]!;
+      savedUnheard((state) => {
+        state.saved.a = { ...oldLayout, at: state.saved.a.at };
+      });
+      ws().setActive(ownTile, 'chat');
+      ws().closeTab(ownTile, 'chat');
+      expect(live()).toEqual(oldLayout);
+      expect(stored().saved.a).toMatchObject(oldLayout);
+    });
+
+    it('leaves the objects alone when nothing newer was saved', () => {
+      visit('a');
+      const { layout, tiles } = ws();
+      ws().restore();
+      ws().popOut('a', 'loot');
+      expect(ws().layout).toBe(layout);
+      expect(ws().tiles).toBe(tiles);
     });
 
     it('does not bring back sessions another tab deleted', () => {

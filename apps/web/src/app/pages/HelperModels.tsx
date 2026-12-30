@@ -65,7 +65,7 @@ export function HelperModels({
           const auto = status?.effective && !choice ? `Automatic (${status.effective.model})` : 'Automatic';
           return (
             <div className="formrow flex-wrap" key={row.task} data-helper={row.task}>
-              <div className="min-w-0 flex-1" style={{ minWidth: 220 }}>
+              <div className="min-w-0 flex-1 basis-56">
                 <div className="ft">{row.label}</div>
                 <div className="fd">{row.desc}</div>
                 {status ? (
@@ -113,7 +113,7 @@ export function HelperModels({
             </div>
           );
         })}
-        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} onClick={onSave}>
+        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} aria-busy={saving} onClick={onSave}>
           Save
         </button>
       </div>

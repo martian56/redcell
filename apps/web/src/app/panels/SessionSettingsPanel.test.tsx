@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
@@ -146,6 +146,7 @@ describe('Session settings save paths', () => {
     fireEvent.change(screen.getByLabelText('Add assessment files'), { target: { files: [file] } });
     expect(await screen.findByText('app.apk')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByText('app.apk')).toBeNull());
   });
 });
@@ -176,5 +177,236 @@ describe('Session settings model', () => {
     renderPanel();
     await waitFor(() => expect(trigger('vendor/text-model')).toBeTruthy());
     expect(await screen.findByText('Not in the catalog. Price and context size are unknown.')).toBeInTheDocument();
+  });
+});
+
+describe('Session settings VPN on a phone', () => {
+  const phone = (matches: boolean) =>
+    vi.spyOn(window, 'matchMedia').mockImplementation(
+      (query) => ({ matches, media: query, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList,
+    );
+
+  async function withFailedVpn(runStatus: 'running' | 'stopped' = 'running', tunnelProfile = 'vpn-1') {
+    await h.client.sessions.update('ses-initech', { vpnProfileId: 'vpn-1' });
+    const get = h.client.sessions.get;
+    vi.spyOn(h.client.sessions, 'get').mockImplementation(async (id) => {
+      const session = await get(id);
+      return {
+        ...session,
+        vpnState: session.vpnState ?? {
+          status: 'failed',
+          profileId: tunnelProfile,
+          routes: [],
+          error: 'The VPN server did not answer.',
+        },
+      };
+    });
+    const run = (await h.client.runs.list('ses-initech'))[0]!;
+    vi.spyOn(h.client.runs, 'list').mockResolvedValue([{ ...run, status: runStatus }]);
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it('shows the failed tunnel and reconnects or disconnects it', async () => {
+    phone(true);
+    await withFailedVpn();
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    expect(await section.findByText('Failed')).toBeInTheDocument();
+    expect(section.getByText('The VPN server did not answer.')).toBeInTheDocument();
+    fireEvent.click(section.getByRole('button', { name: 'Reconnect' }));
+    expect(await section.findByText('Connected')).toBeInTheDocument();
+    expect(section.queryByText('The VPN server did not answer.')).toBeNull();
+    fireEvent.click(section.getByRole('button', { name: 'Disconnect' }));
+    expect(await section.findByText('Off')).toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Reconnect' })).toBeDisabled();
+  });
+
+  it('still says that the tunnel failed after the run has ended', async () => {
+    phone(true);
+    await withFailedVpn('stopped');
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    expect(await section.findByText('The VPN server did not answer.')).toBeInTheDocument();
+    expect(section.getByText('Failed')).toBeInTheDocument();
+    expect(section.queryByText('Off')).toBeNull();
+  });
+
+  it('can still reconnect the tunnel of the run after another profile was picked', async () => {
+    phone(true);
+    await withFailedVpn('running', 'vpn-2');
+    const reconnect = vi.spyOn(h.client.vpn, 'reconnect');
+    renderPanel();
+    const section = within(await screen.findByRole('region', { name: 'VPN status' }));
+    const button = section.getByRole('button', { name: 'Reconnect' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    await waitFor(() => expect(reconnect).toHaveBeenCalledWith('ses-initech'));
+  });
+
+  it('is left out without a VPN profile and on a desktop, where the header has it', async () => {
+    const media = phone(true);
+    const { unmount } = renderPanel();
+    await screen.findByText(/Changes apply to the next run/);
+    expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
+    unmount();
+
+    media.mockRestore();
+    phone(false);
+    await withFailedVpn();
+    renderPanel();
+    await screen.findByText(/Changes apply to the next run/);
+    expect(screen.queryByRole('region', { name: 'VPN status' })).toBeNull();
+  });
+});
+
+describe('Session settings exclusions', () => {
+  it('loads, edits and saves exclusions and keeps them on reopen', async () => {
+    await h.client.sessions.update('ses-initech', { exclusions: ['admin.example.com'] });
+    const update = vi.spyOn(h.client.sessions, 'update');
+    const { unmount } = renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    expect(field.value).toBe('admin.example.com');
+    expect(screen.getByText(/exclusions and interception mode apply right away/i)).toBeInTheDocument();
+
+    fireEvent.change(field, { target: { value: ' admin.example.com:8443 \n\n10.0.0.5\n10.0.0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith('ses-initech', { exclusions: ['admin.example.com:8443', '10.0.0.5'] }),
+    );
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Settings saved', 'success'));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    unmount();
+    renderPanel();
+    expect(((await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement).value).toBe(
+      'admin.example.com:8443\n10.0.0.5',
+    );
+  });
+
+  it('clears exclusions to an empty list and restores saved values on discard', async () => {
+    await h.client.sessions.update('ses-initech', { exclusions: ['admin.example.com', '10.0.0.5'] });
+    const update = vi.spyOn(h.client.sessions, 'update');
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    expect(field.value).toBe('admin.example.com\n10.0.0.5');
+
+    fireEvent.change(field, { target: { value: 'payroll' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(field.value).toBe('admin.example.com\n10.0.0.5');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith('ses-initech', { exclusions: [] }));
+    await waitFor(async () => expect((await h.client.sessions.get('ses-initech')).exclusions).toEqual([]));
+  });
+
+  it('hides exclusions on code and mobile sessions and shows them on general, network and osint', async () => {
+    renderPanel();
+    expect(await screen.findByLabelText(/^Exclusions/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Code' }));
+    expect(screen.queryByLabelText(/^Exclusions/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Mobile' }));
+    expect(screen.queryByLabelText(/^Exclusions/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'General' }));
+    expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'OSINT' }));
+    expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Network' }));
+    expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
+  });
+
+  it('saves exclusions alongside scope and targets when starting a planning session', async () => {
+    const draft = await h.client.sessions.createDraft({});
+    h.ui.activeSessionId = draft.id;
+    const update = vi.spyOn(h.client.sessions, 'update');
+    renderPanel();
+    await screen.findByRole('button', { name: 'Start run' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Network' }));
+    fireEvent.change(screen.getByPlaceholderText(/example\.com 10\.0\.0\.0/), { target: { value: '*.acme.com' } });
+    fireEvent.change(screen.getByPlaceholderText('https://app.example.com'), { target: { value: 'https://app.acme.com' } });
+    fireEvent.change(screen.getByLabelText(/^Exclusions/), { target: { value: 'admin.acme.com\n10.0.0.5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith(draft.id, {
+        kind: 'network',
+        scope: ['*.acme.com'],
+        targets: ['https://app.acme.com'],
+        exclusions: ['admin.acme.com', '10.0.0.5'],
+      }),
+    );
+    await waitFor(async () => expect((await h.client.sessions.get(draft.id)).exclusions).toEqual(['admin.acme.com', '10.0.0.5']));
+  });
+
+  it('shows inline validation feedback when exclusions are refused and clears it on edit or discard', async () => {
+    const detail =
+      'These exclusions are not a host, wildcard, IP, range, CIDR or URL: payroll intranet. Put other limits in the rules of engagement.';
+    vi.spyOn(h.client.sessions, 'update').mockRejectedValue(
+      Object.assign(new Error('422'), { status: 422, detail }),
+    );
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(field.value).toBe('');
+
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(detail);
+
+    fireEvent.change(field, { target: { value: 'payroll' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('does not let a save in progress be discarded', async () => {
+    let refuse: (err: unknown) => void = () => undefined;
+    vi.spyOn(h.client.sessions, 'update').mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled());
+
+    refuse(Object.assign(new Error('422'), { status: 422, detail: 'Refused.' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused.');
+    expect(field.value).toBe('payroll intranet');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).not.toBeDisabled());
+  });
+
+  it('scrolls the refusal into view and keeps what was typed', async () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      vi.spyOn(h.client.sessions, 'update').mockRejectedValue(
+        Object.assign(new Error('422'), { status: 422, detail: 'Refused.' }),
+      );
+      renderPanel();
+      const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+      fireEvent.change(field, { target: { value: 'payroll intranet' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      const alert = await screen.findByRole('alert');
+      await waitFor(() => expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }));
+      expect(scrollIntoView.mock.instances[0]).toBe(alert);
+      expect(field.value).toBe('payroll intranet');
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 });

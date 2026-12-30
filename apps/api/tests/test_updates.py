@@ -1,7 +1,10 @@
 import asyncio
 import datetime as dt
+import os
+import shutil
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from app import kali as kali_mod
@@ -22,6 +25,7 @@ NOTES = """Container images on GHCR:
 | --- | --- | --- |
 | API | `ghcr.io/martian56/redcell-api` | 0.20.0 |
 | Kali | `ghcr.io/martian56/redcell-kali` | 1.4.0 |
+| Mobile | `ghcr.io/martian56/redcell-mobile` | 1.2.0 |
 
 ## What's Changed
 * feat: updates page
@@ -91,8 +95,15 @@ def test_refresh_parses_sorts_and_skips_prereleases(monkeypatch):
     ], {"etag": '"abc"'})])
     c = asyncio.run(rel.refresh())
     assert [r.tag for r in c.releases] == ["v0.20.0", "v0.19.2", "v0.9.0"]
-    assert c.releases[0].kali_version == "1.4.0"
+    assert c.releases[0].kali_version == "1.4.0" and c.releases[0].mobile_version == "1.2.0"
+    assert c.releases[1].kali_version is None and c.releases[1].mobile_version is None
     assert c.error is None and c.checked_at
+
+
+def test_image_versions_from_notes_accepts_a_v_prefix():
+    for shown in ("1.3.0", "v1.3.0", "V1.3.0"):
+        notes = f"| Kali | `ghcr.io/x/kali` | {shown} |\n| Mobile | `ghcr.io/x/mobile` | {shown} |\n"
+        assert rel.image_versions_from_notes(notes) == {"kali": "1.3.0", "mobile": "1.3.0"}
 
 
 def test_refresh_is_cached_and_check_now_sends_etag(monkeypatch):
@@ -160,6 +171,19 @@ def test_build_steps_from_marks():
     assert [(s["key"], s["state"]) for s in steps] == [("pull", "done"), ("migrate", "active"), ("restart", "pending")]
 
 
+def test_build_steps_starts_with_the_file_refresh():
+    steps = updater.build_steps([])
+    assert [s["key"] for s in steps] == ["files", "pull", "migrate", "restart"]
+    assert {s["state"] for s in steps} == {"pending"}
+
+
+def test_build_steps_reports_a_skipped_step():
+    steps = updater.build_steps([("t1", "files", "start"), ("t2", "files", "skip"), ("t3", "pull", "start")])
+    assert [(s["key"], s["state"]) for s in steps] == [
+        ("files", "skipped"), ("pull", "active"), ("migrate", "pending"), ("restart", "pending")]
+    assert steps[0]["startedAt"] == "t1" and steps[0]["finishedAt"] == "t2"
+
+
 def test_launch_runs_updater_with_state_volume(monkeypatch):
     monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/redcell")
     monkeypatch.setenv("HOSTNAME", "abc123")
@@ -175,10 +199,39 @@ def test_launch_runs_updater_with_state_volume(monkeypatch):
     assert asyncio.run(updater.launch("upd-0123abcd")) is True
     run = seen[-1]
     assert run[:4] == ("docker", "run", "-d", "--rm")
-    assert "redcell_redcell_data:/state" in run and "/srv/redcell:/repo" in run
+    assert "redcell_redcell_data:/state" in run and "/srv/redcell:/srv/redcell" in run
+    assert run[run.index("-w") + 1] == "/srv/redcell"
     assert "RC_UPDATE_ID=upd-0123abcd" in run and "RC_COMPOSE_DIR=/srv/redcell" in run
     with pytest.raises(ValueError):
         asyncio.run(updater.launch("upd-x; rm -rf /"))
+
+
+@pytest.mark.parametrize("path", ["redcell", "./redcell", "~/redcell", "/", ""])
+def test_launch_refuses_a_compose_dir_that_is_not_absolute(monkeypatch, path):
+    monkeypatch.setenv("REDCELL_COMPOSE_DIR", path)
+    seen = []
+
+    async def fake_exec(*cmd, timeout=60.0):
+        seen.append(cmd)
+        return 0, ""
+
+    monkeypatch.setattr(updater, "_exec", fake_exec)
+    with pytest.raises(ValueError, match="absolute path"):
+        asyncio.run(updater.launch("upd-0123abcd"))
+    assert seen == []
+
+
+def test_updater_script_covers_every_service():
+    lines = updater.SCRIPT.splitlines()
+    steps = [line for line in lines if line.startswith(("soft_step ", "step "))]
+    assert steps == [
+        "soft_step files refresh_files",
+        "step pull docker compose pull",
+        "step migrate docker compose run --rm -T migrate",
+        "step restart restart_all",
+    ]
+    assert "  docker compose up -d || return 1" in lines
+    assert any("--force-recreate --no-deps caddy" in line for line in lines)
 
 
 FAKE_DOCKER = """#!/bin/sh
@@ -220,6 +273,53 @@ def test_updater_script_keeps_the_worker_compose_files(tmp_path, worker_files, e
     subprocess.run(["sh", "-c", updater.SCRIPT], cwd=checkout, env=env, check=True)
     assert calls.read_text().splitlines() == [expected] * 3
     assert (tmp_path / "state/upd-0123abcd/steps").read_text().endswith("done ok\n")
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                   cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.mark.parametrize(("case", "mark", "content"), [
+    ("clean", "ok", "new"),
+    ("unrelated change", "ok", "new"),
+    ("conflicting change", "skip", "mine"),
+    ("no remote", "skip", "old"),
+    ("not a checkout", "skip", "old"),
+])
+def test_updater_script_refreshes_the_checkout(tmp_path, case, mark, content):
+    origin, checkout, bin_dir = tmp_path / "origin", tmp_path / "checkout", tmp_path / "bin"
+    origin.mkdir()
+    bin_dir.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    (origin / "docker-compose.yml").write_text("old")
+    (origin / "README.md").write_text("readme")
+    _git(origin, "add", ".")
+    _git(origin, "commit", "-q", "-m", "old")
+    _git(tmp_path, "clone", "-q", "origin", "checkout")
+    (origin / "docker-compose.yml").write_text("new")
+    _git(origin, "commit", "-q", "-am", "new")
+    if case == "unrelated change":
+        (checkout / "README.md").write_text("edited")
+    elif case == "conflicting change":
+        (checkout / "docker-compose.yml").write_text("mine")
+    elif case == "no remote":
+        _git(checkout, "remote", "set-url", "origin", str(tmp_path / "gone"))
+    elif case == "not a checkout":
+        (checkout / ".git").rename(tmp_path / "moved-git")
+    docker = bin_dir / "docker"
+    docker.write_text(FAKE_DOCKER)
+    docker.chmod(0o755)
+    git_dir = str(Path(shutil.which("git")).parent)
+    env = {"PATH": os.pathsep.join([str(bin_dir), git_dir, "/usr/bin", "/bin"]),
+           "RC_STATE": str(tmp_path / "state"), "RC_UPDATE_ID": "upd-0123abcd",
+           "RC_COMPOSE_DIR": str(checkout), "WORKER_FILES": "", "CALLS": str(tmp_path / "calls")}
+    subprocess.run(["sh", "-c", updater.SCRIPT], cwd=checkout, env=env, check=True)
+    marks = [line.split()[1:] for line in (tmp_path / "state/upd-0123abcd/steps").read_text().splitlines()]
+    assert marks[:2] == [["files", "start"], ["files", mark]]
+    assert marks[-1] == ["done", "ok"]
+    assert (checkout / "docker-compose.yml").read_text() == content
+    assert (tmp_path / "state/upd-0123abcd/files.log").read_text().strip()
 
 
 def _write_marks(update_id, lines, logs=None):
@@ -266,6 +366,15 @@ def test_reconcile_success_after_restart():
     status, error, steps = asyncio.run(_reconcile("0.20.0"))
     assert status == "succeeded" and error is None
     assert all(s["state"] == "done" for s in steps)
+
+
+def test_reconcile_success_with_skipped_files():
+    uid = asyncio.run(_new_update())
+    _write_marks(uid, [("t", "files", "start"), ("t", "files", "skip"), ("t", "pull", "ok"), ("t", "migrate", "ok"),
+                       ("t", "restart", "ok"), ("t", "done", "ok")])
+    status, error, steps = asyncio.run(_reconcile("0.20.0"))
+    assert status == "succeeded" and error is None
+    assert [s["state"] for s in steps] == ["skipped", "done", "done", "done"]
 
 
 def test_reconcile_done_but_old_version_fails():
@@ -328,9 +437,9 @@ def test_kali_version_detection(monkeypatch):
     assert kali_mod.split_image("ghcr.io/x/kali@sha256:ab") == ("ghcr.io/x/kali", None, "sha256:ab")
     assert kali_mod.split_image("ghcr.io/x/kali:1.3.0@sha256:ab") == ("ghcr.io/x/kali", "1.3.0", "sha256:ab")
     repo = "ghcr.io/martian56/redcell-kali"
-    assert kali_mod.version_from_inspect(repo, {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.3.0"}}}) == "1.3.0"
-    assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0", f"{repo}:1.3.0"]}) == "1.3.0"
-    assert kali_mod.version_from_inspect(repo, {"RepoTags": [f"{repo}:latest"]}) is None
+    assert kali_mod.version_from_inspect(kali_mod.KALI, repo, {"Config": {"Labels": {kali_mod.KALI.label: "1.3.0"}}}) == "1.3.0"
+    assert kali_mod.version_from_inspect(kali_mod.KALI, repo, {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0", f"{repo}:1.3.0"]}) == "1.3.0"
+    assert kali_mod.version_from_inspect(kali_mod.KALI, repo, {"RepoTags": [f"{repo}:latest"]}) is None
 
     monkeypatch.setenv("REDCELL_KALI_VERSION", "1.3.0")
 
@@ -338,7 +447,7 @@ def test_kali_version_detection(monkeypatch):
         return {"RepoTags": [f"{repo}:latest", f"{repo}:1.2.0"]}
 
     monkeypatch.setattr(kali_mod, "inspect_image", inspect_old)
-    out = asyncio.run(kali_mod.kali_status(f"{repo}:latest", "1.4.0"))
+    out = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:latest", "1.4.0"))
     assert out["in_use"] == "1.2.0" and out["expected"] == "1.3.0" and out["differs"] is True
     assert out["latest_release_expects"] == "1.4.0"
     assert out["pull_command"] == f"docker pull {repo}:latest"
@@ -347,23 +456,51 @@ def test_kali_version_detection(monkeypatch):
         return {}
 
     monkeypatch.setattr(kali_mod, "inspect_image", inspect_missing)
-    out = asyncio.run(kali_mod.kali_status(f"{repo}:latest", None))
+    out = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:latest", None))
     assert out["in_use"] is None and out["differs"] is None and "not on this host" in out["detail"]
 
-    pinned = asyncio.run(kali_mod.kali_status(f"{repo}:1.1.0", None))
+    pinned = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:1.1.0", None))
     assert pinned["differs"] is True and pinned["pull_command"] is None and "Settings" in pinned["detail"]
 
     async def inspect_digest(image):
-        return {"Config": {"Labels": {kali_mod.VERSION_LABEL: "1.2.0"}}}
+        return {"Config": {"Labels": {kali_mod.KALI.label: "1.2.0"}}}
 
     monkeypatch.setattr(kali_mod, "inspect_image", inspect_digest)
-    by_digest = asyncio.run(kali_mod.kali_status(f"{repo}@sha256:ab", None))
+    by_digest = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}@sha256:ab", None))
     assert by_digest["in_use"] == "1.2.0" and by_digest["pull_command"] is None and "sha256:ab" in by_digest["detail"]
 
+    tag_and_digest = asyncio.run(kali_mod.image_status(kali_mod.KALI, f"{repo}:1.3.0@sha256:ab", None))
+    assert tag_and_digest["in_use"] == "1.2.0" and tag_and_digest["differs"] is True
+    assert "pin the Kali image to sha256:ab" in tag_and_digest["detail"]
 
-def test_expected_kali_version_reads_repo_file(monkeypatch):
-    monkeypatch.delenv("REDCELL_KALI_VERSION", raising=False)
-    assert kali_mod.expected_version()
+
+def test_mobile_version_is_not_the_one_of_its_kali_base(monkeypatch):
+    repo = "ghcr.io/martian56/redcell-mobile"
+    monkeypatch.setenv("REDCELL_KALI_VERSION", "1.3.0")
+    monkeypatch.setenv("REDCELL_MOBILE_VERSION", "1.2.0")
+    labels = {kali_mod.KALI.label: "1.3.0"}
+
+    async def inspect(image):
+        return {"Config": {"Labels": labels}, "RepoTags": [f"{repo}:latest"]}
+
+    monkeypatch.setattr(kali_mod, "inspect_image", inspect)
+    unlabelled = asyncio.run(kali_mod.image_status(kali_mod.MOBILE, f"{repo}:latest", None))
+    assert unlabelled["in_use"] is None and unlabelled["differs"] is None and unlabelled["expected"] == "1.2.0"
+    assert f"docker pull {repo}:latest" in unlabelled["detail"]
+
+    labels[kali_mod.MOBILE.label] = "1.2.0"
+    current = asyncio.run(kali_mod.image_status(kali_mod.MOBILE, f"{repo}:latest", "1.3.0"))
+    assert current["in_use"] == "1.2.0" and current["differs"] is False
+    assert current["latest_release_expects"] == "1.3.0" and current["detail"] == ""
+
+    pinned = asyncio.run(kali_mod.image_status(kali_mod.MOBILE, f"{repo}:1.1.0", None))
+    assert pinned["differs"] is True and "pin the mobile image to 1.1.0" in pinned["detail"]
+
+
+def test_expected_image_versions_read_the_repo_files(monkeypatch):
+    for kind in (kali_mod.KALI, kali_mod.MOBILE):
+        monkeypatch.delenv(kind.env, raising=False)
+        assert kali_mod.expected_version(kind)
 
 
 async def _boot(updates_pref=True):
@@ -398,6 +535,16 @@ def _stub_github(monkeypatch, latest="v0.20.0"):
     monkeypatch.setattr(rel, "_get", fake_get)
 
 
+@pytest.mark.parametrize(("image", "expected"), [("kali", "1.4.0"), ("mobile", "1.2.0")])
+def test_image_status_loads_the_releases_when_none_are_cached(monkeypatch, image, expected):
+    _stub_github(monkeypatch)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        rel.reset()
+        assert c.get(f"/api/v1/system/{image}").json()["latestReleaseExpects"] == expected
+
+
 def test_release_notification_once_per_version(monkeypatch):
     monkeypatch.setenv("REDCELL_VERSION", "0.19.2")
     _stub_github(monkeypatch)
@@ -406,7 +553,9 @@ def test_release_notification_once_per_version(monkeypatch):
         _login(c)
         r = c.get("/api/v1/system/releases").json()
         assert r["latest"] == "v0.20.0" and r["updateAvailable"] is True
-        assert r["releases"][0]["kaliVersion"] == "1.4.0"
+        assert r["releases"][0]["kaliVersion"] == "1.4.0" and r["releases"][0]["mobileVersion"] == "1.2.0"
+        mobile = c.get("/api/v1/system/mobile").json()
+        assert "redcell-mobile" in mobile["image"] and mobile["latestReleaseExpects"] == "1.2.0"
         c.post("/api/v1/system/releases/check")
         c.get("/api/v1/system/version")
     rows = asyncio.run(_notifications())

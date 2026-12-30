@@ -1,10 +1,17 @@
 """Settings proposed by the planner or changed by the operator are checked the same way."""
 
+import asyncio
+import time
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 from redcell_core.engine.planning import prompt
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.planning.gate import Budget, Named
 from redcell_core.engine.planning.settings import Catalog, placeholder_errors, start_problems, validate
+from redcell_core.schemas import LlmSettings
 
 CAT = Catalog(
     servers={"srv-1": {"name": "edge", "status": "connected", "vpn_ready": True},
@@ -18,8 +25,8 @@ CAT = Catalog(
 )
 
 BASE = {"name": "Acme", "client": "", "kind": "network", "source": "", "scope": ["acme.com"],
-        "targets": ["https://acme.com"], "server_id": "", "proxy_id": "", "vpn_profile_id": "", "servers": [],
-        "provider": "", "model": "", "noise_profile": "balanced", "interception_mode": "autonomous",
+        "targets": ["https://acme.com"], "exclusions": [], "server_id": "", "proxy_id": "", "vpn_profile_id": "",
+        "servers": [], "provider": "", "model": "", "noise_profile": "balanced", "interception_mode": "autonomous",
         "roe": "", "brief": ""}
 
 
@@ -103,6 +110,18 @@ def test_start_needs_scope_targets_and_usable_settings():
     assert "no API key" in start_problems(BASE, no_keys, has_app_file=False)[0]
 
 
+@pytest.mark.parametrize("source", ["https://github.com/acme/app", "github.com/acme/app", "git@github.com:acme/app.git",
+                                    "/srv/app (old)", "C:\\code\\app", "C:/code/app"])
+def test_a_usable_source_can_start(source):
+    assert start_problems({**BASE, "kind": "code", "source": source}, CAT, has_app_file=False) == []
+
+
+@pytest.mark.parametrize("source", ["  ", "app", "./app", "~/app", "https://github.com/acme/app; id",
+                                    "https://github.com/acme/my app", "/srv/app:/etc"])
+def test_an_unusable_source_is_named_before_the_start(source):
+    assert len(start_problems({**BASE, "kind": "code", "source": source}, CAT, has_app_file=False)) == 1
+
+
 def test_card_values_are_camel_case_and_changes_are_listed():
     after = {**BASE, "targets": ["https://acme.com", "https://api.acme.com"], "vpn_profile_id": "vpn-1"}
     assert draft.changed_fields(BASE, after) == ["targets", "vpn_profile_id"]
@@ -133,10 +152,88 @@ def test_real_and_empty_values_are_not_placeholders():
                                "vpn_profile_id": "none"}) == []
 
 
+LOCAL = Catalog(models=[("ollama", "qwen3"), *CAT.models], default_model=("moonshot", "kimi-k3"),
+                keyless={"ollama": "http://localhost:11434"}, not_set_up=frozenset({"ollama"}))
+
+
+def test_a_local_provider_without_an_endpoint_is_not_offered_to_the_planner():
+    text = prompt.context(BASE, LOCAL, Named(), Budget(5), files=[], confirm_pending=False)
+    assert "- moonshot/kimi-k3" in text and "ollama" not in text
+    _, errors = validate({"model": "gpt-99"}, BASE, LOCAL)
+    assert "ollama" not in errors[0]
+    ready = replace(LOCAL, not_set_up=frozenset())
+    assert "- ollama/qwen3" in prompt.context(BASE, ready, Named(), Budget(5), files=[], confirm_pending=False)
+
+
+@pytest.mark.parametrize("provider,needs_key,stored,expected", [
+    ("custom", True, ("", "http://gpu:8080/v1"), "http://gpu:8080/v1"),
+    ("custom", True, ("sk-saved", "http://gpu:8080/v1"), None),
+    ("custom", True, ("", None), None),
+    ("ollama", False, ("", None), "http://localhost:11434"),
+])
+def test_the_endpoint_of_a_provider_used_without_a_key(provider, needs_key, stored, expected):
+    row = SimpleNamespace(id=provider, needs_key=needs_key)
+    base = LlmSettings(provider="openrouter", model="m", api_key="sk-default")
+    assert draft.keyless_endpoint(row, *stored, base) == expected
+
+
+NOTHING_THERE = "http://127.0.0.1:9"
+
+
+async def test_going_back_to_a_default_nothing_serves_is_refused():
+    cat = replace(CAT, default_model=("ollama", "qwen3"), keyless={"ollama": NOTHING_THERE})
+    current = {**BASE, "provider": "moonshot", "model": "kimi-k3"}
+    clean, errors = validate({"model": ""}, current, cat)
+    assert errors == []
+    assert "ollama/qwen3 cannot be used" in await draft.endpoint_error(clean, current, cat)
+    assert await draft.endpoint_error(clean, BASE, cat) is None
+    assert await draft.endpoint_error({"name": "Acme"}, current, cat) is None
+
+
+@asynccontextmanager
+async def _trickling(head):
+    async def answer(reader, writer):
+        try:
+            writer.write(head)
+            while True:
+                writer.write(b"x")
+                await writer.drain()
+                await asyncio.sleep(0.05)
+        except ConnectionError:
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+    finally:
+        server.close()
+
+
+@pytest.mark.parametrize("head,limit,refused", [
+    (b"HTTP/1.1 200 OK\r\nX-Slow: ", 0.5, True),
+    (b"HTTP/1.1 200 OK\r\nContent-Length: 1000000\r\n\r\n", 5.0, False),
+])
+async def test_a_trickling_endpoint_does_not_hold_the_planner(monkeypatch, head, limit, refused):
+    monkeypatch.setattr(draft, "PROBE_SECONDS", limit)
+    async with _trickling(head) as url:
+        started = time.monotonic()
+        error = await asyncio.wait_for(
+            draft.endpoint_error({"provider": "ollama", "model": "qwen3"}, BASE,
+                                 replace(CAT, keyless={"ollama": url})), 10)
+    assert bool(error) is refused
+    assert time.monotonic() - started < 4
+
+
+def test_the_planner_is_told_to_leave_the_model_alone():
+    assert "Leave provider and model out of propose_settings" in prompt.SYSTEM
+
+
 def test_empty_settings_are_shown_without_a_value_to_copy():
-    snap = {**BASE, "scope": [], "targets": []}
+    snap = {**BASE, "scope": [], "targets": [], "exclusions": []}
     lines = prompt.context(snap, CAT, Named(), Budget(5), files=[], confirm_pending=False).splitlines()
-    assert "- still empty: client, source, scope, targets, additional hosts, rules of engagement, brief" in lines
+    assert "- still empty: client, source, scope, targets, exclusions, additional hosts, rules of engagement, brief" in lines
     assert "- name: Acme" in lines
     assert not any(line.startswith(("- client:", "- scope:", "- brief:")) for line in lines)
     assert not any("not set" in line for line in lines)
@@ -169,3 +266,50 @@ def test_an_unlisted_model_needs_a_provider_that_is_set_up_and_a_clean_id(change
 def test_a_saved_model_of_a_provider_that_is_not_set_up_cannot_start():
     problems = start_problems({**BASE, "provider": "openai", "model": "text-model"}, CAT, has_app_file=False)
     assert len(problems) == 1 and "no API key" in problems[0]
+
+
+def test_exclusions_validate_and_appear_in_planner_tool_and_context():
+    assert "exclusions" in draft.FIELDS
+    assert "exclusions" in prompt.PROPOSE["function"]["parameters"]["properties"]
+
+    clean, errors = validate({
+        "exclusions": "http://admin.example.com:8443\n[2001:db8::1]:8443\n10.0.0.5:8443\npayroll\nadmin.example.com:443",
+    }, BASE, CAT)
+    assert errors == []
+    assert clean["exclusions"] == [
+        "http://admin.example.com:8443", "[2001:db8::1]:8443", "10.0.0.5:8443", "payroll", "admin.example.com:443",
+    ]
+    _, bad_errors = validate({"exclusions": ["not a host!"]}, BASE, CAT)
+    assert bad_errors and "exclusions" in bad_errors[0]
+    _, bracketed_v4_errors = validate({"exclusions": ["[10.0.0.5]:8443"]}, BASE, CAT)
+    assert bracketed_v4_errors and "exclusions" in bracketed_v4_errors[0]
+    assert len(placeholder_errors({"exclusions": ["none"]})) == 1
+
+    for kind in ("general", "osint", "network"):
+        for entry in ("payroll intranet", "[10.0.0.5]:8443", "10.0.0.9-1", "10.0.0.5/33"):
+            clean, errors = validate({"kind": kind, "exclusions": [entry]}, BASE, CAT)
+            assert clean == {} and "exclusions" in errors[0]
+        clean, errors = validate({"kind": kind, "exclusions": ["10.0.0.1-9", "payroll"]}, BASE, CAT)
+        assert errors == [] and clean["exclusions"] == ["10.0.0.1-9", "payroll"]
+
+    text = prompt.context({**BASE, "exclusions": ["admin.example.com:8443"]}, CAT, Named(), Budget(5),
+                          files=[], confirm_pending=False)
+    assert "- exclusions: admin.example.com:8443" in text
+
+
+def test_planning_runner_rebuild_named_applies_exclusions_before_scope_and_keeps_exclude_text():
+    from redcell_core.engine.planning.runner import PlanningRunner
+
+    runner = PlanningRunner(object(), "run-plan-excl")
+    runner._snap = {
+        **BASE,
+        "scope": ["*.example.com", "b.example.com", "admin.example.com:9000", "payroll"],
+        "targets": ["https://admin.example.com:443", "https://app.example.com", "https://b.example.com"],
+        "exclusions": ["http://admin.example.com:8443", "b.example.com", "payroll"],
+        "roe": "Do not touch legacy.example.com.",
+    }
+    runner._operator_texts = ["skip payroll intranet and leave db01 alone\nOut of scope:\n- Test b.example.com"]
+    runner._fresh_texts = ["Test app.example.com, admin.example.com, db01 and legacy.example.com"]
+    runner._rebuild_named()
+    assert runner._named.hosts == {"app.example.com", "example.com"}
+    assert {"admin.example.com", "b.example.com", "payroll", "db01", "legacy.example.com"} <= runner._named.excluded_hosts

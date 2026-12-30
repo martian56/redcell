@@ -33,6 +33,7 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
         <Icon name="reports" />
       );
     case 'operator_question':
+    case 'operator_approval':
       return (
         <Icon name="user" />
       );
@@ -131,6 +132,7 @@ export function NotificationsBell({ below = false }: { below?: boolean }) {
         type="button"
         className={`ntf-btn${open ? ' on' : ''}`}
         aria-label={unread ? `${unread} unread notifications` : 'Notifications'}
+        aria-haspopup="dialog"
         aria-expanded={open}
         data-tip={unread ? `${unread} unread` : 'Notifications'}
         onClick={() => (open ? close() : place())}

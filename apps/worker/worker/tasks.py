@@ -7,7 +7,8 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
-from redcell_core.bus import bus
+from redcell_core import liveness, steer
+from redcell_core.bus import bus, chat_channel
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.simulator import Simulator
@@ -16,7 +17,9 @@ from redcell_core.repositories import runs as runs_repo
 
 _log = get_logger("worker.tasks")
 
+LOST_RUN = "The worker behind this run is gone. It crashed, or the run passed the 24 hour limit."
 RETEST_CONCURRENCY = 5
+PLANNING_RETRY = 10
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
 _VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
 _NEGATION = re.compile(r"\b(?:not|no|never|cannot|\w+n['\u2019]t)\b", re.I)
@@ -39,17 +42,50 @@ class RetestResult:
     problem: str = ""
 
 
-async def run_engagement(ctx, run_id: str) -> None:
-    async with session_scope() as s:
-        if not await runs_repo.claim(s, run_id):
-            _log.info("run %s is not waiting to start, skipping its job", run_id)
-            return
-    if settings.run_mode == "live":
-        from redcell_core.engine.runner import LiveRunner  # lazy: pulls litellm/langgraph
-        await LiveRunner(bus, run_id).run()
-    else:
-        await Simulator(bus).run_one(run_id)
-    await compact_run(ctx, run_id)
+async def _check_owner_later(redis_client, run_id: str) -> None:
+    if redis_client is not None:
+        await steer.until_redis_answers(lambda: redis_client.enqueue_job(
+            "run_engagement", run_id, True, _defer_by=liveness.TAKEOVER_AFTER))
+
+
+async def run_engagement(ctx, run_id: str, owner_checked: bool = False) -> None:
+    """Run the engagement if no other worker owns it. A job that finds an owner looks once more after that
+    lease would have expired, so a dead worker's lease never leaves the run without a job."""
+    redis_client = ctx.get("redis") if isinstance(ctx, dict) else None
+    claimed = False
+    lease_token: str | None = None
+    try:
+        async with liveness.owning(run_id, redis_client) as lease:
+            if lease is None:
+                _log.info("run %s already has an owner, skipping this job", run_id)
+                if not owner_checked or await liveness.has_restart(run_id, redis_client):
+                    await _check_owner_later(redis_client, run_id)
+                return
+            lease_token = lease.token
+            await liveness.clear_restart(run_id, redis_client, except_token=lease_token)
+            async with liveness.beating(run_id):
+                async with session_scope() as s:
+                    claimed = await runs_repo.claim(s, run_id)
+                if not claimed:
+                    _log.info("run %s is not waiting to start, skipping its job", run_id)
+                elif settings.run_mode == "live":
+                    from redcell_core.engine.runner import LiveRunner
+                    await LiveRunner(bus, run_id, lease=lease).run()
+                else:
+                    await Simulator(bus).run_one(run_id)
+    except liveness.RunOwnershipLost:
+        _log.warning("lost ownership of run %s, stopping its job", run_id)
+        await _check_owner_later(redis_client, run_id)
+        return
+    if (
+        redis_client is not None
+        and lease_token is not None
+        and await liveness.take_restart(run_id, lease_token, redis_client)
+    ):
+        await redis_client.enqueue_job("run_engagement", run_id)
+        return
+    if claimed:
+        await compact_run(ctx, run_id)
 
 
 async def compact_run(ctx, run_id: str) -> None:
@@ -60,17 +96,70 @@ async def compact_run(ctx, run_id: str) -> None:
         _log.exception("could not compact the context of run %s", run_id)
 
 
-async def plan_turn(ctx, run_id: str) -> None:
+async def plan_turn(ctx, run_id: str, again: bool = False) -> None:
     from redcell_core.engine.planning.runner import run_planning_turn
-    await run_planning_turn(bus, run_id)
+    if not await run_planning_turn(bus, run_id, again=again):
+        await ctx["redis"].enqueue_job("plan_turn", run_id, True, _defer_by=PLANNING_RETRY)
+        return
     await compact_run(ctx, run_id)
 
 
 async def resume_running(ctx) -> None:
     async with session_scope() as s:
-        running = await runs_repo.list_by_status(s, "running")
-    for r in running:
-        await ctx["redis"].enqueue_job("run_engagement", r.id)
+        running = [r for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
+        seen = {r.id for r in running}
+        queued = [
+            r for r in await runs_repo.list_by_status(s, "queued")
+            if r.kind != runs_repo.PLANNING and r.id not in seen
+        ]
+    if not running and not queued:
+        return
+    redis_client = ctx["redis"]
+    waiting = await liveness.waiting_for_worker(redis_client)
+    for r in [*running, *(q for q in queued if q.id not in waiting)]:
+        await redis_client.enqueue_job("run_engagement", r.id)
+
+
+async def fail_lost_runs(ctx) -> None:
+    async with session_scope() as s:
+        running = [r.id for r in await runs_repo.list_by_status(s, "running") if r.kind != runs_repo.PLANNING]
+    for run_id in await liveness.lost(ctx["redis"], running):
+        await _fail_lost_run(ctx["redis"], run_id)
+
+
+async def watch_for_lost_runs(ctx) -> None:
+    while True:
+        await asyncio.sleep(liveness.CHECK_EVERY)
+        try:
+            if await liveness.my_turn_to_check(ctx["redis"]):
+                await fail_lost_runs(ctx)
+        except Exception:
+            _log.exception("could not check for runs without a worker")
+
+
+async def _fail_lost_run(redis, run_id: str) -> None:
+    from redcell_core.repositories import agents as agents_repo
+    from redcell_core.repositories import chat as chat_repo
+    from redcell_core.repositories import notifications as notifications_repo
+    from redcell_core.repositories import sessions as sessions_repo
+
+    async with session_scope() as s:
+        if not await runs_repo.change_status(s, run_id, "failed", allowed=("running",)):
+            return
+        if await liveness.alive(redis, run_id):
+            await s.rollback()
+            return
+        run = await runs_repo.set_failed(s, run_id, LOST_RUN)
+        await agents_repo.close_open(s, run_id, "failed")
+        msg = await chat_repo.create(s, run_id, "assistant", f"{LOST_RUN} Press Resume to continue it.")
+        session = await sessions_repo.get(s, run.session_id)
+        await notifications_repo.notify(
+            s, kind="run_failed", title="Run failed",
+            body=f"{session.name if session else 'A run'} run failed: {LOST_RUN}", link=f"sessions/{run.session_id}")
+        payload = {"id": msg.id, "runId": run_id, "role": "assistant", "text": msg.text, "options": None,
+                   "ts": msg.ts}
+    _log.error("run %s had no worker behind it and was marked as failed", run_id)
+    await bus.publish_json(chat_channel(run_id), payload)
 
 
 async def reindex_embeddings(ctx) -> None:
@@ -114,6 +203,7 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
 
 async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
     from redcell_core.engine.llm import LlmClient, has_usable_credentials, resolve_provider_credentials
+    from redcell_core.engine.usage import book_session_call
     from redcell_core.repositories import findings as findings_repo
     from redcell_core.repositories import provider_credentials as creds_repo
     from redcell_core.repositories import sessions as sessions_repo
@@ -158,14 +248,16 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
 
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
                                  api_base=api_base, reasoning_effort=base.reasoning_effort))
+    messages = [{"role": "user", "content": prompt}]
     try:
-        out = await llm.complete([{"role": "user", "content": prompt}])
+        out = await llm.complete(messages)
     except Exception as exc:
         _log.exception("retest LLM call failed for %s", finding_id)
         problem = f"LLM call failed: {exc}"
         return await _save_retest(finding_id, "inconclusive", problem, f"Retest failed: {finding.title}",
                                   str(exc)[:200], announce=announce, problem=problem)
 
+    await book_session_call(finding.session_id, out, messages, (provider, model), finding.run_id)
     content = (out.get("content") or "").strip()
     status = _verdict(content)
 

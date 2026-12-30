@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from collections.abc import AsyncIterator
 from contextlib import aclosing
 
 import jwt
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from redcell_core import steer
 from redcell_core.bus import (
     agents_channel,
+    browser_channel,
     bus,
     chat_channel,
     events_channel,
@@ -84,7 +87,11 @@ async def _pump_shell(ws: WebSocket, shell_id: str, announce: bool = False) -> N
 
 
 async def _relay(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.Event, announce: bool) -> None:
-    forward = asyncio.create_task(_forward(ws, frames, subscribed, announce))
+    await _pump_stream(ws, _forward(ws, frames, subscribed, announce))
+
+
+async def _pump_stream(ws: WebSocket, stream) -> None:
+    forward = asyncio.create_task(stream)
     drain = asyncio.create_task(_drain(ws))
     _, pending = await asyncio.wait({forward, drain}, return_when=asyncio.FIRST_COMPLETED)
     for t in pending:
@@ -94,6 +101,60 @@ async def _relay(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.
             await t
         except (asyncio.CancelledError, Exception):
             pass
+
+
+def _parse_browser_rev(payload: str) -> int | None:
+    try:
+        parsed = json.loads(payload)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    rev = parsed.get("rev")
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        return None
+    return rev
+
+
+async def _forward_browser_control(ws: WebSocket, session_id: str) -> None:
+    ready = asyncio.Event()
+    queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+    async def _collect() -> None:
+        try:
+            async for payload in bus.subscribe(browser_channel(session_id), ready=ready):
+                queue.put_nowait(payload)
+        finally:
+            ready.set()
+            queue.put_nowait(None)
+
+    collector = asyncio.create_task(_collect())
+    try:
+        await ready.wait()
+        if collector.done():
+            await collector
+            return
+        snapshot = await steer.get_browser_state_snapshot(session_id)
+        if snapshot is None:
+            await ws.close(code=1011)
+            return
+        owner, claim, last_rev = snapshot
+        await ws.send_text(json.dumps({"owner": owner, "claim": claim, "rev": last_rev}))
+        while True:
+            payload = await queue.get()
+            if payload is None:
+                await collector
+                return
+            msg_rev = _parse_browser_rev(payload)
+            if msg_rev is not None:
+                if msg_rev <= last_rev:
+                    continue
+                last_rev = msg_rev
+            await ws.send_text(payload)
+    finally:
+        collector.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await collector
 
 
 @router.websocket("/ws/events/{run_id}")
@@ -181,6 +242,20 @@ async def _bridge(ws: WebSocket, proc: asyncio.subprocess.Process) -> None:
             await proc.wait()
         except Exception:
             pass
+
+
+@router.websocket("/ws/browser/{session_id}/control")
+async def ws_browser_control(ws: WebSocket, session_id: str) -> None:
+    if not _authed(ws):
+        await ws.close(code=4401)
+        return
+    async with session_scope() as s:
+        session = await sessions_repo.get(s, session_id)
+    if session is None:
+        await ws.close(code=4404)
+        return
+    await ws.accept()
+    await _pump_stream(ws, _forward_browser_control(ws, session_id))
 
 
 @router.websocket("/ws/browser/{session_id}")

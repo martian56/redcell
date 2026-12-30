@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 from redcell_core import shell_output
-from redcell_core.bus import SHELL_BUFFER_MAX, Bus, bus, shell_channel
+from redcell_core.bus import SHELL_BUFFER_MAX, Bus, _MemoryBackend, bus, shell_channel
+from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine import live as live_mod
 from redcell_core.engine.listeners import ListenerManager
@@ -155,6 +156,106 @@ async def test_memory_backend_tracks_changes_and_history():
     assert await mem.take_dirty_shells(10) == []
     assert await mem.shell_buffer_with_history("sh-m", "old ") == "old new"
     assert await mem.shell_buffer_with_history("sh-m", "old ") == "old new"
+
+
+@pytest.fixture
+async def fallback_bus(redis_bus):
+    mem = Bus(settings.redis_url)
+    mem._memory = _MemoryBackend()
+    mem._fallback = True
+    return mem
+
+
+async def _move(mem: Bus, redis_bus: Bus) -> None:
+    await mem._move_shell_output(redis_bus._redis, mem._memory)
+
+
+async def test_move_does_not_repeat_history_that_redis_still_has(redis_bus, fallback_bus):
+    shell_id = await _shell("move-history")
+    await redis_bus.publish(shell_channel(shell_id), "db-")
+    await shell_output.flush_pending(redis_bus)
+
+    await fallback_bus.publish(shell_channel(shell_id), "out")
+    await shell_output.flush_pending(fallback_bus)
+    assert await _stored(shell_id) == "db-out"
+    await _move(fallback_bus, redis_bus)
+
+    assert await redis_bus.get_shell_buffer(shell_id) == "db-out"
+
+
+@pytest.mark.parametrize("flushed", [False, True])
+async def test_move_restores_full_history_when_redis_lost_the_buffer(redis_bus, fallback_bus, flushed):
+    shell_id = await _shell(f"move-lost-{flushed}")
+    await redis_bus.publish(shell_channel(shell_id), "db-")
+    await shell_output.flush_pending(redis_bus)
+    await redis_bus._redis.delete(f"shellbuf:{shell_id}")
+
+    await fallback_bus.publish(shell_channel(shell_id), "out")
+    if flushed:
+        await shell_output.flush_pending(fallback_bus)
+    await _move(fallback_bus, redis_bus)
+    await redis_bus.publish(shell_channel(shell_id), "-more")
+    await shell_output.flush_pending(redis_bus)
+
+    assert await redis_bus.get_shell_buffer(shell_id) == "db-out-more"
+    assert await _stored(shell_id) == "db-out-more"
+
+
+async def test_move_can_be_repeated_after_it_already_reached_redis(redis_bus, fallback_bus):
+    shell_id = await _shell("move-twice")
+    async with session_scope() as s:
+        (await shells_repo.get(s, shell_id)).buffer = "db-"
+    await fallback_bus.publish(shell_channel(shell_id), "é")
+    await _move(fallback_bus, redis_bus)
+    await _move(fallback_bus, redis_bus)
+    assert await redis_bus.get_shell_buffer(shell_id) == "é"
+
+    await shell_output.flush_pending(fallback_bus)
+    await fallback_bus.publish(shell_channel(shell_id), "B")
+    await _move(fallback_bus, redis_bus)
+    await _move(fallback_bus, redis_bus)
+    await shell_output.flush_pending(redis_bus)
+
+    assert await redis_bus.get_shell_buffer(shell_id) == "db-éB"
+    assert await _stored(shell_id) == "db-éB"
+
+
+async def test_move_applies_a_clear_from_the_fallback_once(redis_bus, fallback_bus):
+    shell_id = await _shell("move-clear")
+    await redis_bus.publish(shell_channel(shell_id), "old-output")
+    await fallback_bus.clear_shell_buffer(shell_id)
+    await _move(fallback_bus, redis_bus)
+    assert await redis_bus.get_shell_buffer(shell_id) == ""
+    assert not await redis_bus._redis.sismember("shelldirty", shell_id)
+
+    await redis_bus.publish(shell_channel(shell_id), "new")
+    await _move(fallback_bus, redis_bus)
+    assert await redis_bus.get_shell_buffer(shell_id) == "new"
+
+
+async def test_move_carries_the_output_position_over_to_redis(redis_bus, fallback_bus):
+    shell_id = await _shell("move-position")
+    await redis_bus.publish(shell_channel(shell_id), "before-")
+    _, before = await redis_bus.shell_snapshot(shell_id)
+    await fallback_bus.publish(shell_channel(shell_id), "during")
+    _, during = await fallback_bus.shell_snapshot(shell_id)
+    await _move(fallback_bus, redis_bus)
+    await _move(fallback_bus, redis_bus)
+
+    text, moved = await redis_bus.shell_snapshot(shell_id)
+    assert text == "before-during"
+    assert moved == max(before + len("during"), during)
+    await redis_bus.publish(shell_channel(shell_id), "-after")
+    assert await redis_bus.shell_snapshot(shell_id) == ("before-during-after", moved + len("-after"))
+
+
+async def test_move_keeps_the_changed_marker_of_newer_redis_output(redis_bus, fallback_bus):
+    shell_id = await _shell("move-dirty")
+    await fallback_bus.publish(shell_channel(shell_id), "A")
+    await shell_output.flush_pending(fallback_bus)
+    await redis_bus.publish(shell_channel(shell_id), "B")
+    await _move(fallback_bus, redis_bus)
+    assert await redis_bus._redis.sismember("shelldirty", shell_id)
 
 
 def test_pick_buffer_prefers_live_buffer():
