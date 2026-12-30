@@ -188,13 +188,20 @@ def build_sarif(findings) -> dict:
                 props["retestConflict"] = True
         if retest_at:
             props["retestAt"] = retest_at
-        results.append({
+        result: dict = {
             "ruleId": rule_id,
             "level": level,
             "message": {"text": f"{f.title} ({f.severity}, CVSS {f.cvss})"},
             "locations": _locations(f.location),
             "properties": props,
-        })
+            "suppressions": [],
+        }
+        if f.status == "fixed" and retest_status != "reproducible":
+            result["kind"] = "pass"
+            result["level"] = "none"
+        elif f.status == "accepted_risk":
+            result["suppressions"] = [{"kind": "external", "status": "accepted"}]
+        results.append(result)
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",

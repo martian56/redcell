@@ -70,7 +70,7 @@ class FootholdRunner:
 
     async def run(self, command: str, *, timeout: float = 30.0) -> FootholdResult:
         marker = "RC" + secrets.token_hex(6)
-        pattern = re.compile(re.escape(marker) + r":(-?\d+)")
+        pattern = re.compile(re.escape(marker) + r":(-?\d+)[\r\n]")
         collected: list[str] = []
 
         async def reader() -> int | None:
