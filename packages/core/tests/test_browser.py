@@ -301,6 +301,56 @@ async def test_storage_truncates_and_flags():
     assert out["flagged"] == ["localStorage:auth", "sessionStorage:state"]
 
 
+async def test_storage_keeps_flagged_entries_within_the_result_limit():
+    cache = [{"key": f"cache{i}", "value": "x" * 300, "length": 300} for i in range(45)]
+    token = {"key": "access_token", "value": "abc", "length": 3}
+    raw = {"ok": True, "url": "https://app.test/", "origin": "https://app.test",
+           "local": {"count": 46, "items": [*cache, token]}, "session": {"count": 0, "items": []}}
+    m, _ = _mgr(json.dumps(raw))
+    out = await m.storage()
+    local = out["local_storage"]
+    assert len(json.dumps(out)) <= bmod.result_limit("browser_storage")
+    assert out["flagged"] == ["localStorage:access_token"]
+    assert local["items"][0]["key"] == "access_token"
+    assert local["omitted"] == local["count"] - len(local["items"]) > 0
+
+
+async def test_storage_fits_when_every_entry_is_flagged():
+    items = [{"key": f"token{i}" + "k" * 200, "value": "y" * 300, "length": 300} for i in range(50)]
+    raw = {"ok": True, "url": "https://app.test/", "origin": "https://app.test",
+           "local": {"count": 50, "items": items}, "session": {"count": 50, "items": items}}
+    m, _ = _mgr(json.dumps(raw))
+    out = await m.storage()
+    assert len(json.dumps(out)) <= bmod.result_limit("browser_storage")
+    rows = out["local_storage"]["items"] + out["session_storage"]["items"]
+    assert rows and len(out["flagged"]) == len(rows)
+    assert len(out["flagged"]) + out["flagged_omitted"] == 100
+
+
+async def test_storage_keeps_a_token_past_the_item_limit():
+    cache = [{"key": f"cache{i}", "value": "v", "length": 1} for i in range(60)]
+    token = {"key": "access_token", "value": "abc", "length": 3}
+    raw = {"ok": True, "url": "https://app.test/", "origin": "https://app.test",
+           "local": {"count": 61, "items": [*cache, token]}, "session": {"count": 0, "items": []}}
+    m, _ = _mgr(json.dumps(raw))
+    out = await m.storage()
+    local = out["local_storage"]
+    assert out["flagged"] == ["localStorage:access_token"]
+    assert local["items"][0]["key"] == "access_token"
+    assert len(local["items"]) + local["omitted"] == local["count"]
+
+
+async def test_storage_counts_sensitive_entries_past_the_item_limit():
+    items = [{"key": f"token{i}", "value": "v", "length": 1} for i in range(60)]
+    raw = {"ok": True, "url": "https://app.test/", "origin": "https://app.test",
+           "local": {"count": 60, "items": items}, "session": {"count": 0, "items": []}}
+    m, _ = _mgr(json.dumps(raw))
+    out = await m.storage()
+    local = out["local_storage"]
+    assert len(local["items"]) + local["omitted"] == 60
+    assert len(out["flagged"]) + out["flagged_omitted"] == 60
+
+
 async def test_eval_result_is_capped():
     raw = {"ok": True, "url": "https://app.test/", "type": "string", "result": "z" * 4100, "length": 9000}
     m, be = _mgr(json.dumps(raw))

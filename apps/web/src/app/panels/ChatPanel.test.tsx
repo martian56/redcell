@@ -1429,3 +1429,13 @@ describe('replies for screen readers', () => {
     await waitFor(() => expect(announcer()).toBeEmptyDOMElement());
   });
 });
+
+describe('copy without a clipboard', () => {
+  it('says so when the message could not be copied', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    useToasts.setState({ toasts: [] });
+    renderPanel();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Copy message' }))[0]!);
+    await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
+  });
+});

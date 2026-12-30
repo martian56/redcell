@@ -2,6 +2,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useConsoleNavigate } from '@/lib/popout';
+import { copyText } from '@/lib/clipboard';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { Button, Spinner } from '@/components/ui/primitives';
@@ -108,7 +109,8 @@ function CopyButton({ text }: { text: string }) {
       aria-label={copied ? 'Copied' : 'Copy message'}
       className="flex h-6 w-6 items-center justify-center rounded text-faint transition-colors hover:bg-elev hover:text-text"
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
+        void copyText(text).then((ok) => {
+          if (!ok) return;
           setCopied(true);
           setTimeout(() => setCopied(false), 1500);
         });

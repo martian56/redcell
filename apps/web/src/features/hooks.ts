@@ -6,6 +6,7 @@ import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
+import { serverNow } from '@redcell/api-client';
 import { trackLink } from '@/lib/liveLink';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
@@ -158,12 +159,12 @@ export function useElapsed(run: Run | undefined): number {
   const approvalWait = run?.waitingForOperator?.kind === 'approval' ? run.waitingForOperator : null;
   const frozenAt = approvalWait?.askedAt ? new Date(approvalWait.askedAt).getTime() : Number.NaN;
   const pausedForApproval = !!approvalWait;
-  const [now, setNow] = useState(Date.now);
+  const [now, setNow] = useState(serverNow);
 
   useEffect(() => {
     if (!sinceMs || pausedForApproval) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
+    setNow(serverNow());
+    const id = setInterval(() => setNow(serverNow()), 1000);
     return () => clearInterval(id);
   }, [sinceMs, pausedForApproval]);
 
