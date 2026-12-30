@@ -28,6 +28,13 @@ class TestCanonicalLocation:
         assert c("::1") == "127.0.0.1"
         assert c("::1") == c("localhost") == c("127.0.0.1")
         assert c("::1/admin/") == c("http://localhost/admin")
+        assert c("::1?at=12:34") == c("localhost?at=12:34") == "127.0.0.1?at=12:34"
+
+    def test_colons_after_the_host_do_not_hide_a_loopback_alias(self):
+        c = findings_repo.canonical_location
+        assert c("http://localhost:8080?at=12:34") == "127.0.0.1:8080?at=12:34"
+        assert c("localhost:8080#a:b") == "127.0.0.1:8080#a:b"
+        assert c("localhost:8080 (header x: y)") == "127.0.0.1:8080 (header x: y)"
 
     def test_distinct_hosts_stay_distinct(self):
         c = findings_repo.canonical_location
