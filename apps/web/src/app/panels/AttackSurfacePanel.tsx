@@ -67,7 +67,7 @@ export function AttackSurfacePanel() {
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
-      <table className="w-full border-collapse text-xs">
+      <table className="w-full border-collapse text-xs tbl-cards panel-cards">
         <thead>
           <tr>
             <th className={th}>Host</th>
@@ -96,18 +96,20 @@ export function AttackSurfacePanel() {
               className="cursor-pointer border-b border-border align-top hover:bg-panel2 focus-visible:bg-panel2 focus-visible:outline-offset-[-2px]"
             >
               <td className="px-3 py-2 font-mono text-text">{h.host}</td>
-              <td className="px-3 py-2 font-mono text-faint">{h.ip ?? '-'}</td>
-              <td className="px-3 py-2 font-mono text-muted">{h.ports.map((p) => p.port).join(', ')}</td>
-              <td className="px-3 py-2">
-                <div className="flex flex-wrap gap-1">
-                  {h.tech.map((t) => (
-                    <span key={t} className="rounded bg-elev px-1.5 py-0.5 text-[10px] text-muted">
-                      {t}
-                    </span>
-                  ))}
-                </div>
+              <td className="px-3 py-2 font-mono text-faint" data-label="IP">{h.ip ?? '-'}</td>
+              <td className="px-3 py-2 font-mono text-muted" data-label="Ports">{h.ports.map((p) => p.port).join(', ')}</td>
+              <td className="px-3 py-2" data-label="Tech">
+                {h.tech.length > 0 ? (
+                  <div className="flex flex-wrap gap-1 phone:justify-end">
+                    {h.tech.map((t) => (
+                      <span key={t} className="rounded bg-elev px-1.5 py-0.5 text-[10px] text-muted">
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
               </td>
-              <td className="px-3 py-2 font-mono text-[11px] text-faint">{h.source}</td>
+              <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Source">{h.source}</td>
             </tr>
           ))}
         </tbody>

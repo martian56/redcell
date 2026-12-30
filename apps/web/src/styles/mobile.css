@@ -16,6 +16,10 @@
   display: none;
 }
 
+.btn-phone-icon {
+  display: none;
+}
+
 :where(.rc-phone) .mobile-hide {
   display: none !important;
 }
@@ -23,8 +27,39 @@
 :where(.rc-phone) .head .spend {
   display: none;
 }
+:where(.rc-phone) .btn-phone-icon {
+  display: block;
+}
 :where(.rc-phone) .head .crumb {
+  flex-shrink: 1000;
   min-width: 0;
+}
+:where(.rc-phone) .head > .menu-wrap {
+  min-width: 0;
+}
+:where(.rc-phone) .head > .menu-wrap > .chip {
+  max-width: 100%;
+  padding: 0 5px;
+}
+:where(.rc-phone) .head > .menu-wrap > .chip > .caret {
+  flex: none;
+}
+:where(.rc-phone) .head > .menu-wrap > .chip > .truncate {
+  min-width: 0;
+}
+:where(.rc-phone) .head > .btn,
+:where(.rc-phone) .head > .iconbtn {
+  flex: none;
+}
+:where(.rc-phone) .head > .btn:has(> .btn-phone-icon) {
+  position: relative;
+  min-width: 38px;
+  justify-content: center;
+}
+:where(.rc-phone) .head > .btn:has(> .btn-phone-icon)::after {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--rc-tap-min)) / 2);
 }
 :where(.rc-phone) .head .crumb .s,
 :where(.rc-phone) .head .crumb .cl {
@@ -125,23 +160,48 @@
   grid-template-columns: 1fr;
   gap: 12px;
 }
+:where(.rc-phone) .settings > * {
+  min-width: 0;
+}
 :where(.rc-phone) .subnav {
   flex-direction: row;
+  flex-wrap: wrap;
   position: static;
   top: auto;
-  overflow-x: auto;
-  gap: 4px;
-  scrollbar-width: none;
-}
-:where(.rc-phone) .subnav::-webkit-scrollbar {
-  display: none;
+  min-width: 0;
+  gap: 6px;
 }
 :where(.rc-phone) .subnav button {
   flex: none;
   white-space: nowrap;
 }
+:where(.rc-phone) .card-b {
+  overflow-wrap: anywhere;
+}
+:where(.rc-phone) .field {
+  min-width: 0;
+}
+:where(.rc-phone) .seg {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+:where(.rc-phone) .formrow {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+:where(.rc-phone) .formrow > div:first-child {
+  min-width: 0;
+  flex: 1 1 200px;
+}
 :where(.rc-phone) .prow {
   flex-wrap: wrap;
+}
+:where(.rc-phone) .prow > div {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+:where(.rc-phone) .prow .pm {
+  overflow-wrap: anywhere;
 }
 :where(.rc-phone) .chatcard {
   height: 420px;
@@ -203,6 +263,12 @@
   text-align: center;
   border-bottom: none;
 }
+:where(.rc-phone) .tbl-cards .row-actions button {
+  min-width: var(--rc-tap-min);
+  min-height: var(--rc-tap-min);
+  padding: 0 12px;
+  font-size: 12px;
+}
 
 
 :where(.rc-phone) .mnav {
@@ -242,17 +308,41 @@
 }
 
 
+:where(.rc-phone) .rc-modal-body,
+:where(.rc-phone) .palette-list,
+:where(.rc-phone) .mdrawer-nav {
+  overscroll-behavior: contain;
+}
+:where(.rc-phone):has([aria-modal='true']) .body-normal,
+:where(.rc-phone):has([aria-modal='true']) .mws-body {
+  overflow: hidden;
+}
+
 :where(.rc-phone) .rc-modal {
   place-items: end center;
   padding: 0;
 }
 :where(.rc-phone) .rc-modal-panel {
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 100% !important;
   max-height: 92vh;
-  overflow-y: auto;
+  max-height: 92dvh;
+  overflow: hidden;
   border-radius: var(--radius) var(--radius) 0 0;
   padding-bottom: var(--rc-safe-bottom);
+}
+:where(.rc-phone) .rc-modal-head {
+  flex: none;
+}
+:where(.rc-phone) .rc-modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+:where(.rc-phone) .rc-modal-foot {
+  flex: none;
 }
 :where(.rc-phone) .overlay {
   padding: 0;
@@ -282,11 +372,23 @@
   width: 38px;
   height: 38px;
 }
+:where(.rc-phone) .tiletb-btn {
+  width: var(--rc-tap-min);
+  height: var(--rc-tap-min);
+}
 :where(.rc-phone) .btn {
   min-height: 38px;
 }
+:where(.rc-phone) .input {
+  min-height: 40px;
+}
 :where(.rc-phone) .chip {
   min-height: 36px;
+}
+:where(.rc-phone) .toggle::after {
+  content: '';
+  position: absolute;
+  inset: calc((100% - var(--rc-tap-min)) / 2) -6px;
 }
 :where(.rc-phone) .fitem {
   height: auto;
@@ -403,6 +505,7 @@
   }
 }
 .mdrawer-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 9px;
@@ -410,11 +513,14 @@
 }
 .mdrawer-nav {
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 .mdrawer-foot {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -422,6 +528,7 @@
   padding-top: 8px;
 }
 .mdrawer-item {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -444,6 +551,12 @@
   stroke: currentcolor;
   fill: none;
   stroke-width: 1.6;
+}
+.mdrawer-count {
+  margin-left: auto;
+  color: var(--tx-3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .mdrawer-item.on {
   background: var(--bg-active);
@@ -483,4 +596,80 @@
 }
 :where(.rc-phone) .tbl-cards tbody tr.upd-hist-err .upd-error {
   margin: 0;
+}
+
+:where(.rc-phone) .panel-cards {
+  display: block;
+  padding: 8px;
+}
+:where(.rc-phone) .panel-cards tbody tr {
+  grid-template-columns: minmax(0, 1fr);
+}
+:where(.rc-phone) .panel-cards tbody tr:last-child {
+  margin-bottom: 0;
+}
+:where(.rc-phone) .panel-cards tbody tr:has(+ tr.panel-card-detail) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+:where(.rc-phone) .panel-cards tbody tr td {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+:where(.rc-phone) .panel-cards tbody tr td[data-label]::before {
+  flex: none;
+}
+:where(.rc-phone) .panel-cards tbody tr td:not([data-label]) {
+  text-align: left;
+}
+:where(.rc-phone) .panel-cards tbody tr td:empty {
+  display: none;
+}
+:where(.rc-phone) .panel-cards tbody tr td.panel-card-stack {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+}
+:where(.rc-phone) .panel-cards tbody tr td.panel-card-val {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+:where(.rc-phone) .panel-cards tbody tr td.panel-card-actions {
+  justify-content: flex-start;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+:where(.rc-phone) .panel-cards tbody tr td.panel-card-actions > div,
+:where(.rc-phone) .panel-cards tbody tr td.panel-card-actions > span {
+  width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  gap: 6px;
+}
+:where(.rc-phone) .panel-cards tbody tr td.panel-card-actions button {
+  height: auto;
+  min-height: var(--rc-tap-min);
+  padding: 0 12px;
+  font-size: 12px;
+}
+:where(.rc-phone) .panel-cards tbody tr.panel-card-detail {
+  margin-top: -8px;
+  padding: 0;
+  overflow: hidden;
+  border-top: none;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+:where(.rc-phone) .panel-cards tbody tr.panel-card-detail td[colspan] {
+  min-width: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+  text-align: left;
 }

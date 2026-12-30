@@ -5,11 +5,13 @@ import json
 
 import pytest
 from redcell_core import steer
+from redcell_core.bus import chat_channel
 from redcell_core.db import session_scope
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import skills as skills_repo
+from redcell_core.signing import signed
 from redcell_core.skills import clear_cache
 
 SQLI = "SQL injection testing"
@@ -82,7 +84,7 @@ def _plan_hooks(monkeypatch, r: LiveRunner, directives: list[dict]) -> list[list
     async def quiet_event(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(steer, "drain_steer", fake_drain)
+    monkeypatch.setattr(steer, "read_steer", fake_drain)
     r._event = quiet_event
     r._complete = fake_complete
     r._stall_nudge = no_nudge
@@ -166,7 +168,8 @@ async def test_a_restarted_runner_still_applies_the_playbooks_from_state(monkeyp
 @pytest.mark.asyncio
 async def test_an_answer_with_new_playbooks_does_not_rearm_carried_ones(monkeypatch):
     r = await _runner()
-    r.bus = _ChatBus([{"role": "operator", "text": "use uploads too", "playbooks": [UPLOAD]}])
+    r.bus = _ChatBus([signed(chat_channel(r.run_id), {
+        "role": "operator", "text": "use uploads too", "playbooks": [UPLOAD]})])
     after = await r._act({"messages": [], "operator_playbooks": [SQLI], "pending": _turn(
         _call(0, "delegate", agent="executor", objective="map the open ports"),
         _call(1, "ask_operator", question="Anything else?"),
@@ -191,10 +194,12 @@ async def test_an_answer_with_new_playbooks_does_not_rearm_carried_ones(monkeypa
 @pytest.mark.asyncio
 async def test_steer_round_trip_keeps_playbooks():
     r = await _runner()
-    await steer.drain_steer(r.run_id)
+    await steer.read_steer(r.run_id)
     await steer.push_steer(r.run_id, "go", playbooks=[SQLI])
-    drained = await steer.drain_steer(r.run_id)
-    assert drained and drained[0]["playbooks"] == [SQLI]
+    queued = await steer.read_steer(r.run_id)
+    assert queued and queued[-1]["playbooks"] == [SQLI]
+    await steer.ack_steer(r.run_id, [d["id"] for d in queued])
+    assert await steer.read_steer(r.run_id) == []
 
 
 class _BrokenRedis:

@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
 import { onActivate } from '@/lib/onActivate';
-import { useDeleteSession, useUpdateSession } from '@/features/hooks';
+import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
 import { runPath, sessionPath } from '../useConsoleRun';
-import { ASK_PARAM } from '../useJumpToQuestion';
+import { APPROVE_PARAM, ASK_PARAM } from '../useJumpToQuestion';
+import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
 
 export { onActivate };
 
@@ -23,16 +24,41 @@ export function sessionHref(s: Session): string {
   const wait = s.waitingForOperator;
   if (!s.waitingRunId) return sessionPath(s.id);
   const path = runPath(s.id, s.waitingRunId);
+  if (wait?.kind === 'approval') {
+    return wait.eventId ? `${path}&${APPROVE_PARAM}=${encodeURIComponent(wait.eventId)}` : path;
+  }
   return wait?.messageId ? `${path}&${ASK_PARAM}=${encodeURIComponent(wait.messageId)}` : path;
 }
 
 export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
+  const [confirm, confirmDialog] = useConfirm();
+  return (
+    <>
+      <SessionCells s={s} onOpen={onOpen} confirm={confirm} />
+      {confirmDialog}
+    </>
+  );
+}
+
+function SessionCells({
+  s,
+  onOpen,
+  confirm,
+}: {
+  s: Session;
+  onOpen: () => void;
+  confirm: (confirmation: Confirmation) => void;
+}) {
   const waiting = !!s.waitingRunId;
   const dot = waiting ? 'waiting' : s.status === 'active' ? 'live' : 'done';
   const update = useUpdateSession();
   const remove = useDeleteSession();
+  const { data: settings, isPending: settingsPending } = useSettings();
   const archived = s.status === 'archived';
   const planning = s.status === 'planning';
+  const usingDefault = !s.model;
+  const model = s.model || settings?.llm.model || null;
+  const provider = s.model ? s.provider : settings?.llm.provider;
   return (
     <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
       <td>
@@ -51,7 +77,9 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
       </td>
       <td data-label="Status">
         {waiting ? (
-          <span className="status waiting">Waiting for you</span>
+          <span className="status waiting">
+            {s.waitingForOperator?.kind === 'approval' ? 'Waiting for approval' : 'Waiting for you'}
+          </span>
         ) : (
           <span className={`status${s.status === 'active' ? ' live' : ''}`} style={{ textTransform: 'capitalize' }}>
             {s.status}
@@ -65,14 +93,28 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
         {s.targets.length || '-'}
       </td>
       <td data-label="Model">
-        <span className="model">{s.model ?? '-'}</span>
-        {s.model ? <ModelFactsLine provider={s.provider} model={s.model} className="block" /> : null}
+        <div className="phone:text-right">
+          {model ? (
+            <>
+              <span className="model">{model}</span>
+              {usingDefault ? (
+                <>
+                  {' '}
+                  <span className="text-[11px] text-faint">(default)</span>
+                </>
+              ) : null}
+              <ModelFactsLine provider={provider} model={model} className="block" />
+            </>
+          ) : usingDefault && settingsPending ? null : (
+            <span className="model">-</span>
+          )}
+        </div>
       </td>
       <td className="tright meta" data-label="Last active">
         {timeAgo(s.createdAt)}
       </td>
       <td className="tright" data-label="Actions">
-        <div className="flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
+        <div className="row-actions flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
           {planning ? null : (
           <button
             type="button"
@@ -92,7 +134,12 @@ export function SessionRow({ s, onOpen }: { s: Session; onOpen: () => void }) {
             data-tip="Delete session"
             onClick={(e) => {
               e.stopPropagation();
-              if (confirm(`Delete session "${s.name}"? This cannot be undone.`)) remove.mutate(s.id);
+              confirm({
+                title: 'Delete session',
+                body: `Delete session "${s.name}"? This cannot be undone.`,
+                action: 'Delete',
+                run: () => remove.mutate(s.id),
+              });
             }}
           >
             Delete

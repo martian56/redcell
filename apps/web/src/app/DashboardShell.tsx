@@ -6,6 +6,7 @@ import { useApi } from '@/lib/api';
 import { useMe, useNotifications, useVersion } from '@/features/hooks';
 import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
+import { runBeforeSignOut } from '@/lib/beforeSignOut';
 import { CommandPalette } from './CommandPalette';
 import { ConsoleHeader } from './ConsoleHeader';
 import { MobileNav } from './MobileNav';
@@ -97,6 +98,7 @@ export function DashboardShell() {
   }, [menu]);
 
   const onSignOut = async () => {
+    await runBeforeSignOut();
     await api.auth.logout().catch(() => undefined);
     signOut();
     qc.clear();
@@ -122,7 +124,7 @@ export function DashboardShell() {
 
   return (
     <div className={`app-shell${collapsed ? ' collapsed' : ''}`}>
-      <aside className="side">
+      <aside className="side" inert={collapsed}>
         <div className="ws">
           <LogoMark size={20} className="logo" />
           <Wordmark height={11} className="nm" />
@@ -213,7 +215,7 @@ export function DashboardShell() {
               </button>
             </div>
           </span>
-          <NotificationsBell />
+          {collapsed ? null : <NotificationsBell />}
         </div>
       </aside>
 
@@ -252,7 +254,18 @@ export function DashboardShell() {
           >
             <Icon name="search" />
           </button>
-          <button type="button" className="iconbtn" onClick={flipTheme} data-tip="Toggle theme" aria-label="Toggle theme">
+          {collapsed ? (
+            <span className="mobile-hide">
+              <NotificationsBell below />
+            </span>
+          ) : null}
+          <button
+            type="button"
+            className={`iconbtn${consoleId ? ' mobile-hide' : ''}`}
+            onClick={flipTheme}
+            data-tip="Toggle theme"
+            aria-label="Toggle theme"
+          >
             <Icon name="theme" />
           </button>
         </header>
@@ -277,6 +290,7 @@ export function DashboardShell() {
         open={drawer}
         onClose={() => setDrawer(false)}
         version={version}
+        unread={notifUnread}
         onUpdate={() => navigate('/updates')}
         onToggleTheme={flipTheme}
         onSignOut={onSignOut}

@@ -7,6 +7,7 @@ import { onActivate } from '@/lib/onActivate';
 import { useUI } from '@/store/ui';
 import { useWorkspace } from '@/store/workspace';
 import { useCoverageHosts, useFindings, useLoot } from '@/features/hooks';
+import { findingStatusLabel } from '@/features/findingStatus';
 import { coverageForHost, findingsForHost, lootForHost } from '@/features/hostMatch';
 import { SeverityTag } from '@/components/ui/primitives';
 import { Icon } from '@/components/ui/Icon';
@@ -168,7 +169,7 @@ export function HostDetail({ host, sessionId, onBack }: { host: Host; sessionId:
                       <div className="truncate font-mono text-[11px] text-faint">{f.location}</div>
                     </td>
                     <td className={cn('px-3 py-2 font-mono text-[11px]', f.status === 'verified' ? 'font-bold text-live' : 'text-faint')}>
-                      {f.status}
+                      {findingStatusLabel(f.status)}
                     </td>
                   </tr>
                 );

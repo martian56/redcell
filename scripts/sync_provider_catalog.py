@@ -5,6 +5,8 @@ to directly (OpenAI, Anthropic, Google and so on), whose model ids differ from
 the OpenRouter ones. Standard library only, so CI runs it with a bare `python`.
 Exits 0 whether or not the catalog changed; a non-zero exit means the fetch or
 parse failed. A provider whose refreshed list comes back empty keeps its old one.
+Every chat model released in the last two years stays listed until models.dev marks it
+deprecated or removes it. There is no limit on how many models a provider can have.
 Prices (USD per 1M input and output tokens) are written next to the model lists.
 """
 
@@ -52,8 +54,7 @@ SOURCES = {
 
 NO_TOOL_FILTER = {"perplexity"}
 
-RECENT_DAYS = 365
-MAX_MODELS = 24
+RECENT_DAYS = 730
 MIN_MODELS = 4
 
 EXCLUDE_MARKERS = (
@@ -112,7 +113,7 @@ def select(provider: str, models: dict, today: dt.date) -> list[str]:
             continue
         seen.add(norm)
         ids.append(mid)
-    return ids[:MAX_MODELS]
+    return ids
 
 
 def build(payload: dict, old: dict, today: dt.date) -> dict:

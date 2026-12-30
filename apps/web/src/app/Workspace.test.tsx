@@ -13,10 +13,11 @@ vi.mock('./panels/PanelView', () => ({
 const run = { id: 'run-1', status: 'running', phase: 'Recon', model: 'm', tokens: 10, costUsd: 0.5 };
 const idle = { mutate: vi.fn(), isPending: false };
 
-const sessionData = vi.hoisted(() => ({ current: undefined as unknown }));
+const sessionData = vi.hoisted(() => ({ current: undefined as unknown, pendingApprovals: 0 }));
 
 vi.mock('@/features/hooks', () => ({
   useSession: () => ({ data: sessionData.current }),
+  usePendingApprovalCount: () => sessionData.pendingApprovals,
   useRun: () => ({ data: run }),
   useRuns: () => ({ data: undefined }),
   useElapsed: () => 0,
@@ -48,6 +49,7 @@ function buttonFor(tileId: string, name: string): HTMLElement {
 }
 
 beforeEach(() => {
+  sessionData.pendingApprovals = 0;
   useWorkspace.setState({ popped: {} });
   useWorkspace.getState().applyKind('network');
   useWorkspace.getState().reset();
@@ -97,6 +99,20 @@ describe('Workspace maximize', () => {
     fireEvent.click(buttonFor(id, 'Maximize panel'));
     fireEvent.keyDown(screen.getByTestId('panel-chat'), { key: 'Escape' });
     expect(useWorkspace.getState().maximized).toBe(id);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(useWorkspace.getState().maximized).toBeNull();
+  });
+
+  it('restores on Escape while a section on the page is expanded', () => {
+    render(
+      <>
+        <button type="button" aria-expanded="true">
+          Done
+        </button>
+        <Workspace />
+      </>,
+    );
+    fireEvent.click(buttonFor(chatTile(), 'Maximize panel'));
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(useWorkspace.getState().maximized).toBeNull();
   });
@@ -300,6 +316,21 @@ describe('Workspace pop out', () => {
     const win = screen.getByTestId('panel-surface').closest('.mosaic-window') as HTMLElement;
     fireEvent.click(win.querySelector('[data-tip="Close panel"]')!);
     expect(useWorkspace.getState().tiles[id]!.panels).toEqual(['loot']);
+  });
+
+  it('shows a badge on the Interceptions tab when approvals are pending', () => {
+    sessionData.current = { id: 'ses-1', kind: 'network', status: 'active' };
+    sessionData.pendingApprovals = 2;
+    useUI.setState({ activeSessionId: 'ses-1' });
+    const { rerender } = render(<Workspace />);
+    const badge = screen.getByLabelText('2 pending approvals');
+    expect(badge).toHaveTextContent('2');
+    expect(badge.closest('.ptab-label')).toHaveTextContent('Interceptions');
+
+    sessionData.pendingApprovals = 0;
+    rerender(<Workspace />);
+    expect(screen.queryByLabelText(/pending approvals/)).toBeNull();
+    sessionData.current = undefined;
   });
 });
 

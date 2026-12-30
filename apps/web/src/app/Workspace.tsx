@@ -24,7 +24,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Empty } from '@/components/ui/primitives';
 import { useIsMobile } from '@/lib/useIsMobile';
 import { useUI } from '@/store/ui';
-import { useSession } from '@/features/hooks';
+import { usePendingApprovalCount, useSession } from '@/features/hooks';
 import { PanelView } from './panels/PanelView';
 import { MobileWorkspace } from './MobileWorkspace';
 
@@ -38,7 +38,7 @@ function isTyping(el: Element | null): boolean {
 }
 
 function popupOpen(): boolean {
-  if (document.querySelector('[aria-expanded="true"], [aria-modal="true"]')) return true;
+  if (document.querySelector('[aria-haspopup][aria-expanded="true"], [aria-modal="true"]')) return true;
   return Array.from(document.querySelectorAll(OPEN_POPUP)).some((el) => el.getClientRects().length > 0);
 }
 
@@ -69,6 +69,7 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
   const runId = useUI((s) => s.activeRunId);
   const isMobile = useIsMobile();
   const { data: session } = useSession(sessionId);
+  const pendingApprovals = usePendingApprovalCount(session && session.status !== 'planning' ? sessionId : null);
   const deviceAvailable = session?.kind === 'mobile';
   const kindPanels = panelsFor(session);
   const tile = tiles[tileId];
@@ -118,6 +119,11 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
               onClick={() => setActive(tileId, p)}
             >
               {PANEL_LABELS[p]}
+              {p === 'interceptions' && pendingApprovals > 0 ? (
+                <span className="ptab-badge" aria-label={`${pendingApprovals} pending approvals`}>
+                  {pendingApprovals}
+                </span>
+              ) : null}
             </button>
             <button type="button"
 

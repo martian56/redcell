@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import type { KaliInfo, ReleaseNote, UpdateCheck, UpdateChecks, UpdateRecord } from '@redcell/api-client';
+import type { ImageInfo, ReleaseNote, UpdateCheck, UpdateChecks, UpdateRecord } from '@redcell/api-client';
 import {
   useCheckReleases,
   useKaliInfo,
+  useMobileInfo,
   useMe,
   useReleases,
   useSelfUpdate,
@@ -13,6 +14,7 @@ import {
 } from '@/features/hooks';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Markdown } from '@/components/ui/Markdown';
 import { Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
@@ -117,7 +119,8 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
   const running = rec.status === 'running';
   const unconfirmed = rec.status === 'unconfirmed';
   const noMarks = rec.steps.every((s) => s.state === 'pending');
-  const rows: { key: string; label: string; state: 'idle' | 'active' | 'done' | 'err' }[] = [
+  const filesSkipped = rec.steps.some((s) => s.key === 'files' && s.state === 'skipped');
+  const rows: { key: string; label: string; state: 'idle' | 'active' | 'done' | 'err' | 'skipped' }[] = [
     { key: 'start', label: 'Start the updater', state: 'done' },
     ...rec.steps.map((s) => ({
       key: s.key,
@@ -127,11 +130,13 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
           ? ('done' as const)
           : s.state === 'failed'
             ? ('err' as const)
-            : s.state === 'active' && running
-              ? ('active' as const)
-              : rec.status === 'succeeded'
-                ? ('done' as const)
-                : ('idle' as const),
+            : s.state === 'skipped'
+              ? ('skipped' as const)
+              : s.state === 'active' && running
+                ? ('active' as const)
+                : rec.status === 'succeeded'
+                  ? ('done' as const)
+                  : ('idle' as const),
     })),
   ];
   if (running && lost) rows.push({ key: 'reconnect', label: 'Wait for REDCELL to come back', state: 'active' });
@@ -155,9 +160,15 @@ function Progress({ rec, lost }: { rec: UpdateRecord; lost: boolean }) {
               )}
             </span>
             <span className="updstep-label">{r.label}</span>
+            {r.state === 'skipped' ? <span className="badge off">Skipped</span> : null}
           </div>
         ))}
       </div>
+      {filesSkipped ? (
+        <p className="fd upd-note">
+          The install files could not be refreshed, so this update used the files already on the server.
+        </p>
+      ) : null}
       {running && noMarks && !lost ? (
         <p className="fd upd-note">Waiting for the updater to report its first step.</p>
       ) : null}
@@ -287,62 +298,87 @@ function UpdateCard({
   );
 }
 
-function KaliCard({ kali }: { kali: KaliInfo | undefined }) {
-  if (!kali) return null;
-  const badge =
-    kali.differs === true ? (
-      <span className="badge warn">
-        <span className="hd warn" />
-        Different version
-      </span>
-    ) : kali.differs === false ? (
-      <span className="badge ok">
-        <span className="hd ok" />
-        Matches
-      </span>
-    ) : (
-      <span className="badge off">
-        <span className="hd un" />
-        Unknown
-      </span>
-    );
+function ImageBadge({ info }: { info: ImageInfo }) {
+  return info.differs === true ? (
+    <span className="badge warn">
+      <span className="hd warn" />
+      Different version
+    </span>
+  ) : info.differs === false ? (
+    <span className="badge ok">
+      <span className="hd ok" />
+      Matches
+    </span>
+  ) : (
+    <span className="badge off">
+      <span className="hd un" />
+      Unknown
+    </span>
+  );
+}
+
+function ImageStatus({ info }: { info: ImageInfo }) {
   const nextDiffers =
-    kali.latestReleaseExpects && kali.expected && compareVersions(kali.latestReleaseExpects, kali.expected) !== 0;
+    info.latestReleaseExpects && info.expected && compareVersions(info.latestReleaseExpects, info.expected) !== 0;
+  return (
+    <>
+      <div className="upd-kv">
+        <div>
+          <span className="k">Image</span>
+          <span className="v mono">{info.image}</span>
+        </div>
+        <div>
+          <span className="k">In use</span>
+          <span className="v mono">{info.inUse ?? 'Unknown'}</span>
+        </div>
+        <div>
+          <span className="k">This release expects</span>
+          <span className="v mono">{info.expected ?? 'Unknown'}</span>
+        </div>
+        {nextDiffers ? (
+          <div>
+            <span className="k">The latest release expects</span>
+            <span className="v mono">{info.latestReleaseExpects}</span>
+          </div>
+        ) : null}
+      </div>
+      {info.detail ? <p className="fd upd-note">{info.detail}</p> : null}
+      {info.differs && info.pullCommand ? (
+        <div className="upd-manual">
+          <p className="fd">Pull the image again on the server to get the expected version:</p>
+          <CommandBlock command={info.pullCommand} />
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function ImageCard({
+  title,
+  about,
+  what,
+  query,
+}: {
+  title: string;
+  about: string;
+  what: string;
+  query: ReturnType<typeof useKaliInfo>;
+}) {
   return (
     <div className="card">
       <div className="card-h">
-        <h3>Kali image</h3>
-        <span className="cs">· runs the tools for local sessions</span>
-        <span className="rt">{badge}</span>
+        <h3>{title}</h3>
+        <span className="cs">· {about}</span>
+        <span className="rt">{query.data ? <ImageBadge info={query.data} /> : null}</span>
       </div>
       <div className="card-b">
-        <div className="upd-kv">
-          <div>
-            <span className="k">Image</span>
-            <span className="v mono">{kali.image}</span>
-          </div>
-          <div>
-            <span className="k">In use</span>
-            <span className="v mono">{kali.inUse ?? 'Unknown'}</span>
-          </div>
-          <div>
-            <span className="k">This release expects</span>
-            <span className="v mono">{kali.expected ?? 'Unknown'}</span>
-          </div>
-          {nextDiffers ? (
-            <div>
-              <span className="k">The latest release expects</span>
-              <span className="v mono">{kali.latestReleaseExpects}</span>
-            </div>
-          ) : null}
-        </div>
-        {kali.detail ? <p className="fd upd-note">{kali.detail}</p> : null}
-        {kali.differs && kali.pullCommand ? (
-          <div className="upd-manual">
-            <p className="fd">Pull the image again on the server to get the expected version:</p>
-            <CommandBlock command={kali.pullCommand} />
-          </div>
-        ) : null}
+        {query.data ? (
+          <ImageStatus info={query.data} />
+        ) : loadFailed(query) ? (
+          <LoadError what={what} onRetry={query.refetch} />
+        ) : (
+          <p className="fd">Loading…</p>
+        )}
       </div>
     </div>
   );
@@ -377,6 +413,7 @@ export function UpdatesPage() {
   const checks = useUpdateChecks();
   const history = useUpdateHistory();
   const kali = useKaliInfo();
+  const mobile = useMobileInfo();
   const start = useSelfUpdate();
 
   const [startedId, setStartedId] = useState<string | null>(null);
@@ -537,7 +574,18 @@ export function UpdatesPage() {
         </div>
       ) : null}
 
-      <KaliCard kali={kali.data} />
+      <ImageCard
+        title="Kali image"
+        about="runs the tools for local sessions"
+        what="the Kali image status"
+        query={kali}
+      />
+      <ImageCard
+        title="Mobile image"
+        about="runs the tools for mobile sessions on this server"
+        what="the mobile image status"
+        query={mobile}
+      />
 
       {older.length ? (
         <div className="card">
@@ -589,7 +637,13 @@ export function UpdatesPage() {
               </tr>
             </thead>
             <tbody>
-              {(history.data ?? []).length === 0 ? (
+              {loadFailed(history) ? (
+                <tr>
+                  <td colSpan={5}>
+                    <LoadError what="the update history" onRetry={history.refetch} />
+                  </td>
+                </tr>
+              ) : (history.data ?? []).length === 0 ? (
                 <tr>
                   <td colSpan={5} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     {history.isLoading ? 'Loading…' : 'No updates from the console yet.'}

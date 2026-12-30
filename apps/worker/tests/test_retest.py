@@ -5,6 +5,7 @@ from redcell_core.models import Notification
 from redcell_core.repositories import findings as findings_repo
 from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import provider_credentials as creds_repo
+from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
 from sqlalchemy import select
@@ -43,7 +44,7 @@ async def _session(*titles, severity="info"):
 
 async def _notes(sid):
     async with session_scope() as s:
-        stmt = select(Notification).where(Notification.link == f"sessions/{sid}").order_by(Notification.created_at)
+        stmt = select(Notification).where(Notification.link.startswith(f"findings?session={sid}")).order_by(Notification.created_at)
         return list((await s.scalars(stmt)).all())
 
 
@@ -98,7 +99,7 @@ async def test_a_single_retest_only_reports_a_change(model):
         model["one"] = answer
         await tasks.retest_finding({}, fid)
         assert len(await _notes(sid)) == expected
-    assert [n.title for n in await _notes(sid)] == ["Retest: one is reproducible", "Retest: one is fixed"]
+    assert [n.title for n in await _notes(sid)] == ["Retest reproducible: one", "Retest fixed: one"]
 
 
 @pytest.mark.parametrize("reply,status", [
@@ -140,7 +141,7 @@ async def test_an_overlapping_retest_is_compared_with_the_status_it_replaces(mod
     monkeypatch.setattr(llm.LlmClient, "complete", overtaken)
     await tasks.retest_finding({}, fid)
     assert await _status(fid) == "fixed"
-    assert [n.title for n in await _notes(sid)] == ["Retest: one is reproducible", "Retest: one is fixed"]
+    assert [n.title for n in await _notes(sid)] == ["Retest reproducible: one", "Retest fixed: one"]
 
 
 @pytest.mark.parametrize("answer", ["FIXED", RuntimeError("model offline")])
@@ -168,5 +169,36 @@ async def test_a_single_retest_that_keeps_failing_is_reported_once(model):
     assert [n.title for n in await _notes(sid)] == ["Retest failed: one"]
 
 
+async def test_a_retest_notification_leaves_the_model_reply_out(model):
+    model["one"] = 'INCONCLUSIVE **:{"analysis":{"summary":"Review the source code'
+    sid, (fid,) = await _session("one")
+    await tasks.retest_finding({}, fid)
+    (note,) = await _notes(sid)
+    assert note.body == tasks.RETEST_BODY["inconclusive"]
+    assert note.link == f"findings?session={sid}&finding={fid}"
+
+
 def test_the_worker_runs_bulk_retests():
     assert tasks.retest_findings in WorkerSettings.functions
+
+
+async def test_every_retest_is_booked_on_the_run_that_found_it(model, monkeypatch):
+    answered = llm.LlmClient.complete
+
+    async def complete(self, *args, **kwargs):
+        return {**await answered(self, *args, **kwargs), "usage_tokens": 12, "input_tokens": 10,
+                "output_tokens": 2, "cost": 0.5}
+
+    monkeypatch.setattr(llm.LlmClient, "complete", complete)
+    model.update({"one": "FIXED", "two": "no verdict", "three": RuntimeError("model offline")})
+    sid, fids = await _session(*model)
+    async with session_scope() as s:
+        found, later = [(await runs_repo.create(s, {"session_id": sid, "name": "r", "status": "completed",
+                                                    "model": "kimi-k3", "started_at": at})).id
+                        for at in ("2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z")]
+        for fid in fids:
+            (await findings_repo.get(s, fid)).run_id = found
+    await tasks.retest_findings({}, sid, fids)
+    async with session_scope() as s:
+        runs = [await runs_repo.get(s, rid) for rid in (found, later)]
+        assert [(r.tokens, r.cost_usd) for r in runs] == [(24, 1.0), (0, 0.0)]

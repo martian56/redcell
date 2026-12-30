@@ -277,7 +277,11 @@ _SHAPES = {
     "embedding": (["text"], [], ["embeddings"]),
 }
 _DEFAULT_VOICE = {"openai": "alloy", "google": "Kore", "qwen": "Cherry", "mistral": "en_paul_neutral",
-                  "groq": "troy"}
+                  "groq": "troy", "custom": "alloy"}
+
+
+def default_voice(provider: str) -> str | None:
+    return _DEFAULT_VOICE.get(provider)
 
 
 @lru_cache(maxsize=1)
