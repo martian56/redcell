@@ -1265,3 +1265,32 @@ async def test_malformed_socks_host_is_dropped_before_the_upstream_is_contacted(
     await asyncio.wait_for(proxy.handle(reader, writer), 2)
     assert writer.data == b"\x05\x00" and writer.closed
     assert seen.dialled == [] and seen.resolved == []
+
+
+async def test_api_browser_start_refuses_when_the_session_proxy_is_gone(monkeypatch):
+    from app.routers import resources
+
+    calls: list[tuple[str, ...]] = []
+
+    async def fake_exec(*args, **_kw):
+        calls.append(args)
+        raise AssertionError("docker must not run")
+
+    async def fake_get_session(_s, _sid):
+        return SimpleNamespace(id="ses-999999999999", server_id=None, exclusions=[], proxy_id="prx-gone")
+
+    async def no_proxy(_s, _pid):
+        return None
+
+    async def fake_owner(_sid):
+        return "agent"
+
+    monkeypatch.setattr(resources.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(resources, "_get_session", fake_get_session)
+    monkeypatch.setattr(resources.proxies_repo, "get", no_proxy)
+    monkeypatch.setattr(resources.steer, "get_browser_owner", fake_owner)
+
+    res = await resources.browser_start("ses-999999999999", s=SimpleNamespace())
+    assert res["ok"] is False and res["owner"] == "agent"
+    assert "proxy picked for this session no longer exists" in str(res["detail"])
+    assert calls == []

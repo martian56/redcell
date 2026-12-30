@@ -579,9 +579,14 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     proxy_env: dict[str, str] = {}
     if session.proxy_id:
         proxy = await proxies_repo.get(s, session.proxy_id)
-        if proxy is not None:
-            secret = await proxies_repo.get_secret(s, session.proxy_id)
-            proxy_env = proxy_env_from_url(proxy_url_with_creds(proxy, secret))
+        if proxy is None:
+            return {
+                "ok": False,
+                "detail": "The proxy picked for this session no longer exists. Pick another one in the session settings.",
+                "owner": await steer.get_browser_owner(sid),
+            }
+        secret = await proxies_repo.get_secret(s, session.proxy_id)
+        proxy_env = proxy_env_from_url(proxy_url_with_creds(proxy, secret))
     started = await _start_browser(session, proxy_env=proxy_env)
     return {**started, "owner": await steer.get_browser_owner(sid)}
 
