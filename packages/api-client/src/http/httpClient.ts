@@ -14,6 +14,22 @@ function resolveWsUrl(url: string): string {
   return `${scheme}//${window.location.host}${path}`;
 }
 
+function extractDetail(body: { detail?: unknown } | null | undefined): string | undefined {
+  const raw = body?.detail;
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    const msgs = raw
+      .map((item) =>
+        typeof item === 'object' && item !== null && typeof (item as { msg?: unknown }).msg === 'string'
+          ? (item as { msg: string }).msg
+          : '',
+      )
+      .filter(Boolean);
+    if (msgs.length > 0) return msgs.join('; ');
+  }
+  return undefined;
+}
+
 export interface HttpClientOptions {
   onUnauthorized?: () => void;
 }
@@ -41,7 +57,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
       let detail: string | undefined;
       try {
         const body = (await res.json()) as { detail?: unknown };
-        if (typeof body?.detail === 'string') detail = body.detail;
+        detail = extractDetail(body);
       } catch {
         detail = undefined;
       }
@@ -208,7 +224,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
           let detail: string | undefined;
           try {
             const body = (await res.json()) as { detail?: unknown };
-            if (typeof body?.detail === 'string') detail = body.detail;
+            detail = extractDetail(body);
           } catch {
             detail = undefined;
           }
@@ -350,7 +366,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
           let detail: string | undefined;
           try {
             const body = (await res.json()) as { detail?: unknown };
-            if (typeof body?.detail === 'string') detail = body.detail;
+            detail = extractDetail(body);
           } catch {
             detail = undefined;
           }

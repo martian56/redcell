@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from ...repositories.findings import severity_rank
 from ..provider_errors import describe_provider_error
 from ..usage import book_session_call
 from .footholds import where_left
@@ -399,7 +400,7 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
 async def _write_narrative(llm, session, findings, hosts, loot, max_findings: int, left_on_target) -> dict:
     if llm is None:
         return _fallback(session, findings, reason=NO_MODEL)
-    subset = findings[:max_findings]
+    subset = sorted(findings, key=lambda f: (-severity_rank(f.severity), -(f.cvss or 0)))[:max_findings]
     status_counts: dict[str, int] = {}
     for f in findings:
         status_counts[f.status] = status_counts.get(f.status, 0) + 1
