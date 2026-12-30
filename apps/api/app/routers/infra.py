@@ -27,6 +27,12 @@ from ..deps import ListParams, db, list_params
 router = APIRouter(tags=["infra"], dependencies=[Depends(current_user)])
 
 
+def _refuse_while_used(used: int, noun: str) -> None:
+    if used:
+        who = "session uses" if used == 1 else "sessions use"
+        raise HTTPException(409, f"{used} {who} this {noun}. Pick another {noun} for them first.")
+
+
 # ---- servers ----
 @router.get("/servers", response_model=list[Server])
 async def list_servers(s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
@@ -100,6 +106,7 @@ async def test_server(sid: str, s: AsyncSession = Depends(db)) -> ServerTestResu
 
 @router.delete("/servers/{sid}", status_code=204)
 async def remove_server(sid: str, s: AsyncSession = Depends(db)) -> None:
+    _refuse_while_used(await servers_repo.sessions_using(s, sid), "server")
     if not await servers_repo.delete(s, sid):
         raise HTTPException(404, "server not found")
 
@@ -184,5 +191,6 @@ async def test_proxy(pid: str, s: AsyncSession = Depends(db)) -> ProxyTestResult
 
 @router.delete("/proxies/{pid}", status_code=204)
 async def remove_proxy(pid: str, s: AsyncSession = Depends(db)) -> None:
+    _refuse_while_used(await proxies_repo.sessions_using(s, pid), "proxy")
     if not await proxies_repo.delete(s, pid):
         raise HTTPException(404, "proxy not found")

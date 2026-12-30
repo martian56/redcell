@@ -129,6 +129,10 @@ def _newest_per_filename(rows: list[Any]) -> list[Any]:
     return [row for row in rows if id(row) in keep]
 
 
+def _missing(noun: str) -> RuntimeError:
+    return RuntimeError(f"The {noun} picked for this session no longer exists, so pick another {noun} or clear it")
+
+
 class _State(TypedDict, total=False):
     messages: list[dict[str, Any]]
     steps: int
@@ -591,21 +595,24 @@ class LiveRunner(
             exec_server_id = exec_server_id or session.server_id
             if exec_server_id:
                 server = await servers_repo.get(s, exec_server_id)
-                if server is not None:
-                    server_secret = await servers_repo.get_secret(s, exec_server_id)
+                if server is None:
+                    raise _missing("server")
+                server_secret = await servers_repo.get_secret(s, exec_server_id)
             for a in attached:
                 if a.role == "execution":
                     continue
                 role_server = await servers_repo.get(s, a.server_id)
-                if role_server is not None:
-                    secret = await servers_repo.get_secret(s, a.server_id)
-                    self.role_servers.setdefault(a.role, []).append({"server": role_server, "secret": secret})
+                if role_server is None:
+                    raise _missing("server")
+                secret = await servers_repo.get_secret(s, a.server_id)
+                self.role_servers.setdefault(a.role, []).append({"server": role_server, "secret": secret})
             self.server = server
             if session.proxy_id:
                 proxy = await proxies_repo.get(s, session.proxy_id)
-                if proxy is not None:
-                    secret = await proxies_repo.get_secret(s, session.proxy_id)
-                    proxy_url = _proxy_url_with_creds(proxy, secret)
+                if proxy is None:
+                    raise _missing("proxy")
+                secret = await proxies_repo.get_secret(s, session.proxy_id)
+                proxy_url = _proxy_url_with_creds(proxy, secret)
             await self._load_vpn(s, session, proxy_url)
             self.governor = NoiseGovernor(session.noise_profile or "balanced")
             self.orch_id = await self._ensure_orchestrator(s)
