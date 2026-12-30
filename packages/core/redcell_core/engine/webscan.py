@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 from typing import Any
+from urllib.parse import urlparse
 
 from ..repositories.findings import normalize_references
 
@@ -80,7 +81,8 @@ def build_ffuf_command(url: str, wordlist: str | None = None, vhost: bool = Fals
     out, log = f"{base_path}.json", f"{base_path}.log"
     if vhost:
         base = url.rstrip("/")
-        host = re.sub(r"^https?://", "", base)
+        parsed = urlparse(base)
+        host = parsed.netloc.rsplit("@", 1)[-1] or parsed.path.split("/")[0]
         target = ["-u", base, "-H", f"Host: FUZZ.{host}"]
     else:
         target = ["-u", url.rstrip("/") + "/FUZZ"]

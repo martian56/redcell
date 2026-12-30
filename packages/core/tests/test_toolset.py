@@ -6,6 +6,7 @@ from redcell_core.engine.msf import build_msf_run, parse_msf_search, valid_modul
 from redcell_core.engine.nmap import build_nmap_command, parse_nmap_xml
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.engine.webscan import (
+    build_ffuf_command,
     parse_ffuf_json,
     parse_gobuster_text,
     parse_nuclei_jsonl,
@@ -89,6 +90,19 @@ def test_parse_nuclei_jsonl():
     assert len(fs) == 2
     hi = next(f for f in fs if f["severity"] == "high")
     assert hi["cvss"] == 8.2 and hi["cwe"] == "CWE-89" and hi["location"] == "https://x/search"
+
+
+def test_build_ffuf_command_vhost_host_header_uses_host_only():
+    cases = [
+        ("https://example.com/app/", "Host: FUZZ.example.com"),
+        ("https://example.com:8443/", "Host: FUZZ.example.com:8443"),
+        ("https://example.com:8443/app/", "Host: FUZZ.example.com:8443"),
+    ]
+    for url, header in cases:
+        cmd = build_ffuf_command(url, vhost=True)
+        assert header in cmd
+        assert f"{header}/" not in cmd
+        assert f"-u {url.rstrip('/')}" in cmd
 
 
 def test_parse_ffuf_json():
