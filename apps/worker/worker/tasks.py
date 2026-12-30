@@ -44,17 +44,27 @@ class RetestResult:
 
 async def run_engagement(ctx, run_id: str) -> None:
     redis_client = ctx.get("redis") if isinstance(ctx, dict) else None
+    claimed = False
     try:
         async with liveness.owning(run_id, redis_client) as lease:
             if lease is None:
+                if (
+                    redis_client is not None
+                    and await liveness.has_restart(run_id, redis_client)
+                    and run_id not in await liveness.waiting_for_worker(redis_client)
+                ):
+                    await redis_client.enqueue_job("run_engagement", run_id, _defer_by=liveness.LEASE_TTL)
+                    _log.info("run %s has a restart pending while its previous owner exits, deferred takeover", run_id)
+                    return
                 _log.info("run %s already has a live owner, skipping duplicate job", run_id)
                 return
+            await liveness.clear_restart(run_id, redis_client)
             async with liveness.beating(run_id):
                 async with session_scope() as s:
-                    if not await runs_repo.claim(s, run_id):
-                        _log.info("run %s is not waiting to start, skipping its job", run_id)
-                        return
-                if settings.run_mode == "live":
+                    claimed = await runs_repo.claim(s, run_id)
+                if not claimed:
+                    _log.info("run %s is not waiting to start, skipping its job", run_id)
+                elif settings.run_mode == "live":
                     from redcell_core.engine.runner import LiveRunner
                     await LiveRunner(bus, run_id, lease=lease).run()
                 else:
@@ -62,7 +72,11 @@ async def run_engagement(ctx, run_id: str) -> None:
     except liveness.RunOwnershipLost:
         _log.warning("lost ownership of run %s, stopping its job", run_id)
         return
-    await compact_run(ctx, run_id)
+    if redis_client is not None and await liveness.take_restart(run_id, redis_client):
+        await redis_client.enqueue_job("run_engagement", run_id)
+        return
+    if claimed:
+        await compact_run(ctx, run_id)
 
 
 async def compact_run(ctx, run_id: str) -> None:

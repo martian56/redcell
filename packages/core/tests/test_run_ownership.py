@@ -42,6 +42,10 @@ class _FakeRedis:
         self.keys[key] = value
         return True
 
+    async def getdel(self, key: str) -> str | None:
+        self._check()
+        return self.keys.pop(key, None)
+
     async def delete(self, *keys: str) -> None:
         self._check()
         for key in keys:
@@ -400,8 +404,8 @@ async def test_resume_api_skips_enqueue_only_when_paused_run_has_live_owner(
     async def fake_publish(channel, payload):
         published.append((channel, payload))
 
-    async def fake_enqueue(func, *args):
-        queued.append((func, *args))
+    async def fake_enqueue(func, *args, defer_by=None):
+        queued.append((func, args, defer_by))
 
     if owned:
         fake_redis.keys["run-owner:run-api-1"] = "live-worker"
@@ -420,7 +424,11 @@ async def test_resume_api_skips_enqueue_only_when_paused_run_has_live_owner(
     assert out.status == "running"
     assert db.committed is True
     assert published == [("control:run-api-1", {"action": "resume"})]
-    assert queued == ([("run_engagement", "run-api-1")] if should_enqueue else [])
+    if should_enqueue:
+        assert queued == [("run_engagement", ("run-api-1",), None)]
+    else:
+        assert queued == [("run_engagement", ("run-api-1",), liveness.LEASE_TTL)]
+    assert ("run-restart:run-api-1" in fake_redis.keys) is (status == "stopped" and owned)
 
 
 async def test_saved_stop_cancels_running_command_without_control_message(monkeypatch):
@@ -548,3 +556,197 @@ def test_default_liveness_client_is_isolated_per_event_loop():
     loop_a = asyncio.run(grab())
     loop_b = asyncio.run(grab())
     assert loop_a is not loop_b
+
+
+async def test_restart_request_during_previous_owner_cleanup_is_preserved(fake_redis, monkeypatch):
+    entered = asyncio.Event()
+    finish_cleanup = asyncio.Event()
+    claims = []
+    compacts = []
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_claim(s, run_id):
+        claims.append(run_id)
+        return True
+
+    async def fake_run_one(self, run_id):
+        entered.set()
+        await finish_cleanup.wait()
+
+    async def fake_compact(ctx, run_id):
+        compacts.append(run_id)
+
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    monkeypatch.setattr(tasks, "session_scope", fake_scope)
+    monkeypatch.setattr(tasks.runs_repo, "claim", fake_claim)
+    monkeypatch.setattr(tasks.Simulator, "run_one", fake_run_one)
+    monkeypatch.setattr(tasks, "compact_run", fake_compact)
+
+    first = asyncio.create_task(tasks.run_engagement({"redis": fake_redis}, "run-restart"))
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        await liveness.mark_restart("run-restart", fake_redis)
+        await tasks.run_engagement({"redis": fake_redis}, "run-restart")
+        await tasks.run_engagement({"redis": fake_redis}, "run-restart")
+        assert claims == ["run-restart"]
+        assert fake_redis.enqueued == [
+            ("run_engagement", ("run-restart",), {"_defer_by": liveness.LEASE_TTL}),
+        ]
+
+        finish_cleanup.set()
+        await asyncio.wait_for(first, timeout=2)
+    finally:
+        finish_cleanup.set()
+        if not first.done():
+            first.cancel()
+            await asyncio.gather(first, return_exceptions=True)
+
+    assert compacts == []
+    assert "run-restart:run-restart" not in fake_redis.keys
+    assert fake_redis.enqueued == [
+        ("run_engagement", ("run-restart",), {"_defer_by": liveness.LEASE_TTL}),
+        ("run_engagement", ("run-restart",), {}),
+    ]
+
+
+async def test_exec_reraises_cancellation_when_ownership_is_lost(fake_redis):
+    backend = _SleepBackend()
+    returned = []
+
+    with pytest.raises(liveness.RunOwnershipLost):
+        async with liveness.owning("run-exec-lost", fake_redis) as lease:
+            assert lease is not None
+            runner = LiveRunner(bus=None, run_id="run-exec-lost", lease=lease)
+            runner.backend = backend
+
+            async def steal():
+                for _ in range(50):
+                    if runner._cmd_tasks:
+                        break
+                    await asyncio.sleep(0.01)
+                fake_redis.keys["run-owner:run-exec-lost"] = "other-worker"
+
+            stealer = asyncio.create_task(steal())
+            try:
+                res = await runner._exec("sleep 30")
+                returned.append(res)
+            finally:
+                stealer.cancel()
+                await asyncio.gather(stealer, return_exceptions=True)
+
+    assert returned == []
+    assert backend.cancelled is True
+
+
+async def test_lost_ownership_cancels_vpn_bridge_tasks_without_disconnecting_tunnel(fake_redis, monkeypatch):
+    backend = _SleepBackend()
+    bridge_cancelled = False
+    disconnects = []
+    handovers = []
+
+    async def bridge_loop():
+        nonlocal bridge_cancelled
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            bridge_cancelled = True
+            raise
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_claim(s, run_id):
+        return True
+
+    async def fake_load(self):
+        self.session_id = "ses-vpn"
+        self.backend = backend
+        self._vpn_tasks().append(asyncio.create_task(bridge_loop()))
+
+    async def fake_noop(self, *args, **kwargs):
+        return False
+
+    async def fake_disconnect(self, *args, **kwargs):
+        disconnects.append(True)
+
+    async def fake_handover(self):
+        handovers.append(True)
+        return True
+
+    async def fake_orchestrate(self):
+        fake_redis.keys["run-owner:run-vpn-lost"] = "new-worker"
+        await asyncio.sleep(2)
+
+    async def fake_watch(self):
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(settings, "run_mode", "live")
+    monkeypatch.setattr(tasks, "session_scope", fake_scope)
+    monkeypatch.setattr(tasks.runs_repo, "claim", fake_claim)
+    monkeypatch.setattr(tasks, "compact_run", AsyncMock())
+    monkeypatch.setattr(LiveRunner, "_load", fake_load)
+    monkeypatch.setattr(LiveRunner, "_announce_engagement", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_seed_targets", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_adopt_kept_vpn", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_decide_objective", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_connect_vpn", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_stage_artifacts", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_seed_hosts", fake_noop)
+    monkeypatch.setattr(LiveRunner, "_orchestrate", fake_orchestrate)
+    monkeypatch.setattr(LiveRunner, "_disconnect_vpn", fake_disconnect)
+    monkeypatch.setattr(LiveRunner, "_hand_over_vpn", fake_handover)
+    monkeypatch.setattr(LiveRunner, "_close_agents", AsyncMock())
+    monkeypatch.setattr(LiveRunner, "_forget_if_deleted", AsyncMock())
+    monkeypatch.setattr(LiveRunner, "_watch_control", fake_watch)
+    monkeypatch.setattr(LiveRunner, "_watch_status", fake_watch)
+    backend.start = AsyncMock()
+
+    await tasks.run_engagement({"redis": fake_redis}, "run-vpn-lost")
+
+    assert bridge_cancelled is True
+    assert disconnects == []
+    assert handovers == []
+    assert backend.closed is False
+
+
+async def test_slow_acquire_past_lease_deadline_raises_without_starting_body(fake_redis):
+    entered = []
+    real_set = fake_redis.set
+
+    async def slow_set(key, value, nx=False, ex=None):
+        await asyncio.sleep(0.25)
+        return await real_set(key, value, nx=nx, ex=ex)
+
+    fake_redis.set = slow_set
+
+    with pytest.raises(liveness.RunOwnershipLost):
+        async with liveness.owning("run-slow-set", fake_redis) as lease:
+            entered.append(lease)
+
+    assert entered == []
+    assert "run-owner:run-slow-set" not in fake_redis.keys
+
+
+async def test_slow_acquire_shortens_remaining_local_deadline(fake_redis):
+    real_set = fake_redis.set
+
+    async def delayed_set(key, value, nx=False, ex=None):
+        await asyncio.sleep(0.12)
+        return await real_set(key, value, nx=nx, ex=ex)
+
+    fake_redis.set = delayed_set
+    loop = asyncio.get_running_loop()
+
+    with pytest.raises(liveness.RunOwnershipLost):
+        async with liveness.owning("run-short-deadline", fake_redis) as lease:
+            assert lease is not None
+            body_entered = loop.time()
+            fake_redis.down = True
+            await asyncio.sleep(2)
+
+    elapsed_in_body = loop.time() - body_entered
+    assert elapsed_in_body < 0.15

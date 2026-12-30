@@ -392,7 +392,13 @@ class LiveRunner(
                 t.cancel()
             for t in list(self._cmd_tasks):
                 t.cancel()
-            if not self._lost_ownership():
+            if self._lost_ownership():
+                bridges = list(self._vpn_tasks())
+                for t in bridges:
+                    t.cancel()
+                if bridges:
+                    await asyncio.gather(*bridges, return_exceptions=True)
+            else:
                 handed_over = False
                 try:
                     handed_over = await self._hand_over_vpn()
@@ -1072,8 +1078,10 @@ class LiveRunner(
         try:
             return await task
         except asyncio.CancelledError:
-            if task.cancelled():
+            if task.cancelled() and not self._lost_ownership():
                 return ExecResult(exit_code=130, output=self._INTERRUPT_MARK)
+            if not task.done():
+                task.cancel()
             raise
         finally:
             self._cmd_tasks.discard(task)

@@ -476,7 +476,12 @@ async def resume_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     schema = Run.model_validate(run)
     try:
         await bus.publish_json(control_channel(rid), {"action": "resume"})
-        if not (was_paused and await liveness.has_owner(rid)):
+        owned = await liveness.has_owner(rid)
+        if was_paused and owned:
+            await queue.enqueue("run_engagement", rid, defer_by=liveness.LEASE_TTL)
+        else:
+            if not was_paused and owned:
+                await liveness.mark_restart(rid)
             await queue.enqueue("run_engagement", rid)
     except Exception as exc:
         get_logger("api.runs").exception("could not resume run %s", rid)
@@ -493,6 +498,7 @@ async def stop_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
     schema = Run.model_validate(run)
     await s.commit()
     await steer.set_awaiting(rid, False)
+    await liveness.clear_restart(rid)
     await bus.publish_json(control_channel(rid), {"action": "stop"})
     return schema
 
@@ -1042,6 +1048,8 @@ async def _answer_chat(rid: str, text: str, *,
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
             if transitioned:
+                if await liveness.has_owner(rid):
+                    await liveness.mark_restart(rid)
                 await queue.enqueue("run_engagement", rid)
             else:
                 await bus.publish_json(control_channel(rid), {"action": "interrupt"})

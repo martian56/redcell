@@ -72,6 +72,10 @@ def _owner_key(run_id: str) -> str:
     return f"run-owner:{run_id}"
 
 
+def _restart_key(run_id: str) -> str:
+    return f"run-restart:{run_id}"
+
+
 def _suspect_key(run_id: str) -> str:
     return f"run-suspect:{run_id}"
 
@@ -109,7 +113,12 @@ async def beating(run_id: str) -> AsyncIterator[None]:
 async def acquire_owner(run_id: str, r=None) -> str | None:
     client = _client(r)
     token = uuid4().hex
-    taken = await client.set(_owner_key(run_id), token, nx=True, ex=LEASE_TTL)
+    try:
+        async with asyncio.timeout(REDIS_ANSWER):
+            taken = await client.set(_owner_key(run_id), token, nx=True, ex=LEASE_TTL)
+    except TimeoutError:
+        await release_owner(run_id, token, client)
+        raise
     return token if taken else None
 
 
@@ -129,28 +138,63 @@ async def has_owner(run_id: str, r=None) -> bool:
     return bool(await client.exists(_owner_key(run_id)))
 
 
+async def mark_restart(run_id: str, r=None) -> None:
+    client = _client(r)
+    await client.set(_restart_key(run_id), "1", ex=BEAT_EXPIRES)
+
+
+async def has_restart(run_id: str, r=None) -> bool:
+    client = _client(r)
+    try:
+        return bool(await client.exists(_restart_key(run_id)))
+    except Exception:
+        return False
+
+
+async def take_restart(run_id: str, r=None) -> bool:
+    client = _client(r)
+    try:
+        return bool(await client.getdel(_restart_key(run_id)))
+    except Exception:
+        return False
+
+
+async def clear_restart(run_id: str, r=None) -> None:
+    client = _client(r)
+    try:
+        await client.delete(_restart_key(run_id))
+    except Exception:
+        pass
+
+
 @contextlib.asynccontextmanager
 async def owning(run_id: str, r=None) -> AsyncIterator[RunLease | None]:
     """Hold the single-owner lease for a run with heartbeat renewal, releasing it on clean exit.
     Yields None when another live worker already owns the run, and raises RunOwnershipLost if the
     lease is taken over or cannot be renewed before expiry."""
     client = _client(r)
+    loop = asyncio.get_running_loop()
+    clock = loop.time
+    lease_time = LEASE_TTL - LEASE_MARGIN
+    started = clock()
     token = await acquire_owner(run_id, client)
     if token is None:
         yield None
         return
-    _owned[run_id] = token
-    loop = asyncio.get_running_loop()
-    clock = loop.time
-    lease_time = LEASE_TTL - LEASE_MARGIN
+    deadline = started + lease_time
     run_lease = RunLease(run_id, token)
-    lease = asyncio.timeout_at(clock() + lease_time + 1)
+    if clock() >= deadline:
+        run_lease._lost = True
+        await release_owner(run_id, token, client)
+        raise RunOwnershipLost(run_id)
+    _owned[run_id] = token
+    lease = asyncio.timeout_at(deadline + 1)
 
     def on_expire() -> None:
         run_lease._lost = True
         lease.reschedule(clock())
 
-    timer = loop.call_at(clock() + lease_time, on_expire)
+    timer = loop.call_at(deadline, on_expire)
 
     async def renew() -> None:
         nonlocal timer
