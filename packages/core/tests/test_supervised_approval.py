@@ -272,6 +272,47 @@ async def test_rules_mode_deny_still_blocks_even_if_tool_approved_for_run(monkey
     assert state["created"] == []
 
 
+def _rule(action: str, tool: str, pattern: str = "") -> SimpleNamespace:
+    return SimpleNamespace(id=f"ir-{action}", tool_filter=tool, pattern_type="literal", pattern=pattern, action=action)
+
+
+async def test_supervised_deny_rule_blocks_a_tool_that_skips_approval(monkeypatch):
+    state, _ = _setup_fakes(monkeypatch, rules=[_rule("deny", "record_loot", "password")])
+    runner = _FakeRunner(_FakeBus())
+    res = await runner._intercept_tool("record_loot", {"label": "password"})
+    assert res == {"error": "tool call 'record_loot' denied by interception rule"}
+    assert await runner._intercept_tool("record_loot", {"label": "flag"}) is None
+    assert state["created"] == []
+
+
+async def test_supervised_deny_rule_blocks_a_tool_approved_for_the_run(monkeypatch):
+    state, fake_steer = _setup_fakes(monkeypatch, rules=[_rule("deny", "shell_exec", "rm -rf")])
+    await fake_steer.approve_tool_for_run("run-1", "shell_exec")
+    runner = _FakeRunner(_FakeBus())
+    res = await runner._intercept_tool("shell_exec", {"command": "rm -rf /tmp/x"})
+    assert res == {"error": "tool call 'shell_exec' denied by interception rule"}
+    assert await runner._intercept_tool("shell_exec", {"command": "id"}) is None
+    assert state["created"] == []
+
+
+@pytest.mark.parametrize(("action", "tool_name", "rule_id"), [
+    ("pause", "record_loot", "ir-pause"),
+    ("allow", "shell_exec", None),
+])
+async def test_supervised_still_asks_with_a_pause_or_allow_rule(monkeypatch, action, tool_name, rule_id):
+    state, _ = _setup_fakes(monkeypatch, rules=[_rule(action, tool_name)])
+    bus = _FakeBus()
+    task = asyncio.create_task(_FakeRunner(bus)._intercept_tool(tool_name, {"x": 1}))
+    async with asyncio.timeout(2):
+        while not state["created"]:
+            await asyncio.sleep(0.01)
+    event = state["created"][0]
+    assert event.rule_id == rule_id
+    channel = interception_channel(event.id)
+    await bus.publish_json(channel, signed(channel, {"status": "denied"}))
+    assert await asyncio.wait_for(task, 2) == {"error": f"tool call '{tool_name}' denied by operator"}
+
+
 async def test_stop_requested_unblocks_pending_approval_and_resolves_event(monkeypatch):
     state, _ = _setup_fakes(monkeypatch, mode="supervised")
     bus = _FakeBus()

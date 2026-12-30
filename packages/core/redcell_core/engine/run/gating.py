@@ -217,10 +217,8 @@ class GatingMixin:
         self._interception_mode = mode
         if mode == "autonomous":
             return None
-        if mode == "supervised" and tool_name in NON_ACTION_TOOLS:
-            return None
         matched_rule = None
-        if mode == "rules":
+        if mode in ("rules", "supervised"):
             async with session_scope() as s:
                 rules = await interceptions_repo.list_rules(s, self.session_id)
             for rule in rules:
@@ -240,12 +238,12 @@ class GatingMixin:
                             break
                     except _re.error:
                         continue
-            if matched_rule is None:
-                return None
-            if matched_rule.action == "allow":
-                return None
-            if matched_rule.action == "deny":
+            if matched_rule is not None and matched_rule.action == "deny":
                 return {"error": f"tool call '{tool_name}' denied by interception rule"}
+            if matched_rule is None or matched_rule.action == "allow":
+                if mode == "rules" or tool_name in NON_ACTION_TOOLS:
+                    return None
+                matched_rule = None
         approved_tools = self.__dict__.setdefault("_approved_tools_for_run", set())
         if tool_name in approved_tools or await steer.is_tool_approved_for_run(self.run_id, tool_name):
             approved_tools.add(tool_name)
