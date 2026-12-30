@@ -186,11 +186,15 @@ def embedding_details(mid: str, model: dict) -> dict:
     return out
 
 
-def specialists(payload: dict) -> dict:
-    """Speech, transcription, image generation and embedding models models.dev lists for each provider."""
+def specialists(payload: dict, old: dict | None = None) -> dict:
+    """Speech, transcription, image generation and embedding models models.dev lists for each provider.
+    A provider models.dev lists no models for keeps its entries from old."""
     out: dict[str, dict[str, dict]] = {}
     for provider, source in SOURCES.items():
         models = (payload.get(source) or {}).get("models") or {}
+        if not models:
+            out[provider] = dict((old or {}).get(provider) or {})
+            continue
         table: dict[str, dict] = {}
         for mid, model in models.items():
             if not isinstance(model, dict) or model.get("status") == "deprecated":
@@ -209,8 +213,12 @@ def specialists(payload: dict) -> dict:
     return out
 
 
+def read_specialists() -> dict:
+    return json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+
+
 def write_specialists(tables: dict) -> None:
-    current = json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+    current = read_specialists()
     current.update(tables)
     SPECIALISTS.write_text(model_caps.dump(dict(sorted(current.items()))), encoding="utf-8")
 
@@ -254,7 +262,7 @@ def main() -> int:
     PRICES.write_text(serialize(prices(payload, new, old_prices)), encoding="utf-8")
     old_caps = json.loads(CAPABILITIES.read_text(encoding="utf-8")) if CAPABILITIES.exists() else {}
     write_capabilities(capabilities(payload, new, old_caps))
-    special = specialists(payload)
+    special = specialists(payload, read_specialists())
     write_specialists(special)
     print("specialists: " + ", ".join(f"{p} {len(t)}" for p, t in special.items() if t))
 

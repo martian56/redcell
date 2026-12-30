@@ -82,6 +82,7 @@ export function DevicePanel() {
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!operatorRef.current) return;
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState('AltGraph')) return;
     if (e.key === 'Backspace') send({ type: 'key', key: 'KEYCODE_DEL' });
     else if (e.key === 'Enter') send({ type: 'key', key: 'KEYCODE_ENTER' });
     else if (e.key.length === 1) send({ type: 'text', text: e.key });

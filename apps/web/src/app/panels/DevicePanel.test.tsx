@@ -121,4 +121,32 @@ describe('DevicePanel', () => {
     act(() => socket(0).onclose?.());
     expect(screen.getByText(/device not up yet/)).toBeInTheDocument();
   });
+
+  const takeControl = () => {
+    render(<DevicePanel />);
+    act(() => socket(0).onopen?.());
+    fireEvent.click(screen.getByRole('button', { name: /take control/i }));
+  };
+  const press = (init: KeyboardEventInit) => fireEvent.keyDown(screen.getByAltText('Android device screen'), init);
+
+  it.each([
+    ['Ctrl', { key: 'r', ctrlKey: true }],
+    ['Cmd', { key: 'v', metaKey: true }],
+    ['Alt', { key: 'd', altKey: true }],
+    ['Ctrl', { key: 'Backspace', ctrlKey: true }],
+  ])('leaves a key held with %s to the browser', (_name, init) => {
+    takeControl();
+    expect(press(init)).toBe(true);
+    expect(socket(0).sent).toEqual([]);
+  });
+
+  it('sends plain keys and characters typed with AltGr to the device', () => {
+    takeControl();
+    expect(press({ key: 'r' })).toBe(false);
+    expect(press({ key: '@', ctrlKey: true, altKey: true, modifierAltGraph: true })).toBe(false);
+    expect(socket(0).sent.map((sent) => JSON.parse(sent))).toEqual([
+      { type: 'text', text: 'r' },
+      { type: 'text', text: '@' },
+    ]);
+  });
 });
