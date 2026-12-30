@@ -742,6 +742,31 @@ describe('read aloud', () => {
   });
 });
 
+describe('add context menu', () => {
+  it('loads findings and loot only once it is opened', async () => {
+    h.api.findings.list.mockClear();
+    h.api.loot.list.mockClear();
+    h.api.findings.list.mockResolvedValue([
+      { id: 'f-1', title: 'SQL injection in login', severity: 'high', location: '/login' },
+    ] as never);
+    h.api.loot.list.mockResolvedValue([{ id: 'l-1', kind: 'password', label: 'admin login', value: 'x' }] as never);
+    try {
+      await composer();
+      expect(h.api.findings.list).not.toHaveBeenCalled();
+      expect(h.api.loot.list).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Add context' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Reference a finding\s*1/ }));
+      expect(screen.getByRole('button', { name: /SQL injection in login/ })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Reference loot\s*1/ }));
+      expect(screen.getByRole('button', { name: /admin login/ })).toBeInTheDocument();
+    } finally {
+      h.api.findings.list.mockResolvedValue([]);
+      h.api.loot.list.mockResolvedValue([]);
+    }
+  });
+});
+
 describe('slash menu', () => {
   it('opens on a slash with commands and playbooks for the session kind', async () => {
     const box = await composer();
