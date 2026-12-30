@@ -1012,10 +1012,6 @@ export function ChatPanel() {
   };
 
   const submit = async (value?: string) => {
-    if (value !== undefined) {
-      if (answering.current) return;
-      answering.current = true;
-    }
     const t = (value ?? text).trim();
     const fromComposer = value === undefined;
     const attached = fromComposer ? playbooks : [];
@@ -1033,6 +1029,10 @@ export function ChatPanel() {
     const draftPriority = priority;
     const sentFrom = draftKey;
     if (!t && !(fromComposer && pendingFiles.ready) && !attached.length) return;
+    if (!fromComposer) {
+      if (answering.current) return;
+      answering.current = true;
+    }
     const ready = fromComposer ? pendingFiles.take() : [];
     if (fromComposer) {
       setText('');

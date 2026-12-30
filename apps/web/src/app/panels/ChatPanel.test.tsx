@@ -228,6 +228,20 @@ describe('session thread', () => {
     expect(h.send).toHaveBeenCalledTimes(2);
   });
 
+  it('still takes an answer after a blank option was clicked', async () => {
+    const thread = await h.sessionHistory();
+    h.sessionHistory.mockResolvedValueOnce(
+      thread.map((m) => (m.id === 'm3' ? { ...m, options: [' ', 'F-1'] } : m)),
+    );
+    renderPanel();
+    const chip = await screen.findByRole('button', { name: 'F-1' });
+    h.send.mockClear();
+    fireEvent.click(chip.previousElementSibling!);
+    expect(h.send).not.toHaveBeenCalled();
+    fireEvent.click(chip);
+    expect(h.send).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps answer options of an older run inert and the selected run clickable', async () => {
     renderPanel();
     const option = (label: string) => screen.getByText(label).closest('button');
