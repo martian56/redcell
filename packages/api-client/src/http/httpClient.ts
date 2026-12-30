@@ -302,10 +302,15 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string): ApiClient {
           };
           sock.onmessage = (ev) => {
             try {
-              const msg = JSON.parse(ev.data as string) as { owner?: unknown; claim?: unknown };
+              const msg = JSON.parse(ev.data as string) as { owner?: unknown; claim?: unknown; rev?: unknown };
               if (msg.owner === 'operator' || msg.owner === 'agent') {
                 const claim = typeof msg.claim === 'string' ? msg.claim : msg.claim === null ? null : undefined;
-                cb(claim === undefined ? { owner: msg.owner } : { owner: msg.owner, claim });
+                const rev = typeof msg.rev === 'number' && Number.isInteger(msg.rev) ? msg.rev : undefined;
+                cb({
+                  owner: msg.owner,
+                  ...(claim === undefined ? {} : { claim }),
+                  ...(rev === undefined ? {} : { rev }),
+                });
               }
             } catch {
               return;

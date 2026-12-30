@@ -52,10 +52,12 @@ it('subscribes to live browser control updates and reconnects unless unauthorize
 
   FakeSocket.instances[0]?.onopen?.();
   FakeSocket.instances[0]?.onmessage?.({ data: '{"owner":"operator","claim":"c1"}' });
-  FakeSocket.instances[0]?.onmessage?.({ data: '{"owner":"agent","claim":null}' });
+  FakeSocket.instances[0]?.onmessage?.({ data: '{"owner":"operator","claim":"c2","rev":3}' });
+  FakeSocket.instances[0]?.onmessage?.({ data: '{"owner":"agent","claim":null,"rev":"bad"}' });
   FakeSocket.instances[0]?.onmessage?.({ data: 'not-json' });
   expect(got).toEqual([
     { owner: 'operator', claim: 'c1' },
+    { owner: 'operator', claim: 'c2', rev: 3 },
     { owner: 'agent', claim: null },
   ]);
 

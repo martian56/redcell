@@ -70,6 +70,19 @@ async def _pump(ws: WebSocket, channel: str) -> None:
     await _pump_stream(ws, _forward(ws, channel))
 
 
+def _parse_browser_rev(payload: str) -> int | None:
+    try:
+        parsed = json.loads(payload)
+    except (json.JSONDecodeError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    rev = parsed.get("rev")
+    if isinstance(rev, bool) or not isinstance(rev, int):
+        return None
+    return rev
+
+
 async def _forward_browser_control(ws: WebSocket, session_id: str) -> None:
     ready = asyncio.Event()
     queue: asyncio.Queue[str | None] = asyncio.Queue()
@@ -88,13 +101,22 @@ async def _forward_browser_control(ws: WebSocket, session_id: str) -> None:
         if collector.done():
             await collector
             return
-        owner, claim = await steer.get_browser_state(session_id)
-        await ws.send_text(json.dumps({"owner": owner, "claim": claim}))
+        snapshot = await steer.get_browser_state_snapshot(session_id)
+        if snapshot is None:
+            await ws.close(code=1011)
+            return
+        owner, claim, last_rev = snapshot
+        await ws.send_text(json.dumps({"owner": owner, "claim": claim, "rev": last_rev}))
         while True:
             payload = await queue.get()
             if payload is None:
                 await collector
                 return
+            msg_rev = _parse_browser_rev(payload)
+            if msg_rev is not None:
+                if msg_rev <= last_rev:
+                    continue
+                last_rev = msg_rev
             await ws.send_text(payload)
     finally:
         collector.cancel()

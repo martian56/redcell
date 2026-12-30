@@ -36,7 +36,7 @@ vi.mock('@novnc/novnc', () => ({
 
 // vi.hoisted so the spies exist before vi.mock's factory runs (it is hoisted above imports).
 const h = vi.hoisted(() => {
-  type OwnerEvent = { owner: 'operator' | 'agent'; claim?: string | null };
+  type OwnerEvent = { owner: 'operator' | 'agent'; claim?: string | null; rev?: number };
   const listeners = new Map<string, Set<(event: OwnerEvent) => void>>();
   const emit = (sessionId: string, event: OwnerEvent) => {
     listeners.get(sessionId)?.forEach((cb) => cb(event));
@@ -46,7 +46,7 @@ const h = vi.hoisted(() => {
     id: string,
     owner: string,
     options?: { claim?: string; ifHeld?: boolean },
-  ): Promise<{ owner: string }> => {
+  ): Promise<{ owner: string; claim?: string | null; rev?: number }> => {
     if (owner === 'operator' || owner === 'agent') {
       emit(id, { owner, claim: owner === 'operator' ? (options?.claim ?? null) : null });
     }
@@ -459,5 +459,73 @@ describe('BrowserPanel', () => {
     expect(screen.getByText(/operator has control/)).toBeInTheDocument();
     expect(screen.queryByText(/you have control/)).toBeNull();
     expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('does not re-enable input when an unconfirmed take resolves after another window took over', async () => {
+    let accept: (v: { owner: string; claim?: string | null; rev?: number }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window' }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+
+    await act(async () => accept({ owner: 'operator' }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/you have control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('does not let a mismatched claim response grant control', async () => {
+    let accept: (v: { owner: string; claim?: string | null; rev?: number }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (accept = resolve)));
+    render(<BrowserPanel />);
+    fireEvent.click(await screen.findByRole('button', { name: /take control/i }));
+
+    await act(async () => accept({ owner: 'operator', claim: 'other-window', rev: 2 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/you have control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it.each([
+    { label: 'with stale rev', releaseResult: { owner: 'agent', claim: null, rev: 2 } },
+    { label: 'without rev', releaseResult: { owner: 'agent' } },
+  ])('does not let a delayed manual release response $label overwrite a newer stream operator frame', async ({ releaseResult }) => {
+    render(<BrowserPanel />);
+    await takeControl();
+    act(() => h.emit('ses-1', { owner: 'operator', claim: takenClaim(), rev: 1 }));
+
+    let acceptRelease: (v: { owner: string; claim?: string | null; rev?: number }) => void = () => undefined;
+    h.control.mockImplementationOnce(() => new Promise((resolve) => (acceptRelease = resolve)));
+    fireEvent.click(screen.getByRole('button', { name: /release control/i }));
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window', rev: 3 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+
+    await act(async () => acceptRelease(releaseResult));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/agent has control/)).toBeNull();
+    expect(h.instances[0]?.viewOnly).toBe(true);
+  });
+
+  it('ignores out-of-order stream events with stale rev values', async () => {
+    render(<BrowserPanel />);
+    await screen.findByRole('button', { name: /take control/i });
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 0 }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
+
+    act(() => h.emit('ses-1', { owner: 'operator', claim: 'other-window', rev: 3 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 2 }));
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 3 }));
+    expect(screen.getByText(/operator has control/)).toBeInTheDocument();
+    expect(screen.queryByText(/agent has control/)).toBeNull();
+
+    act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 4 }));
+    expect(screen.getByText(/agent has control/)).toBeInTheDocument();
   });
 });

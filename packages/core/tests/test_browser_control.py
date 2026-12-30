@@ -91,3 +91,65 @@ async def test_release_browser_for_login_releases_only_that_logins_claims_and_bl
     assert await steer.set_browser_state(sid1, "operator", "late", login_id=login1) == ("agent", None)
     assert await steer.get_browser_state(sid1) == ("agent", None)
     assert await steer.set_browser_state(sid1, "operator", "c1", login_id=login2) == ("operator", "c1")
+
+
+async def test_browser_revisions_increment_only_on_mutations(sid):
+    login1 = f"login-{uuid.uuid4().hex}"
+    assert await steer.get_browser_state_snapshot(sid) == ("agent", None, 0)
+    assert await steer.set_browser_state_with_rev(sid, "agent", "a", if_held=True) == ("agent", None, 0)
+    assert await steer.set_browser_state_with_rev(sid, "operator", "a") == ("agent", None, 0)
+    assert await steer.set_browser_state_with_rev(sid, "operator", "b", login_id=login1) == ("operator", "b", 1)
+    assert await steer.get_browser_state_snapshot(sid) == ("operator", "b", 1)
+    assert await steer.set_browser_state_with_rev(sid, "operator", "c", login_id=login1) == ("operator", "c", 2)
+    assert await steer.set_browser_state_with_rev(sid, "agent", "b", if_held=True) == ("operator", "c", 2)
+    assert await steer.release_browser_for_login_with_rev(login1) == [(sid, 3)]
+    assert await steer.get_browser_state_snapshot(sid) == ("agent", None, 3)
+    assert await steer.set_browser_state_with_rev(sid, "operator", "late", login_id=login1) == ("agent", None, 3)
+
+
+async def test_get_browser_state_snapshot_returns_none_on_redis_failure(sid, monkeypatch):
+    class _Down:
+        async def mget(self, _keys):
+            raise ConnectionError
+
+    monkeypatch.setattr(steer, "_r", _Down())
+    assert await steer.get_browser_state_snapshot(sid) is None
+    assert await steer.get_browser_state(sid) == ("agent", None)
+
+
+async def test_release_browser_for_login_keeps_failed_sids_for_retry(monkeypatch):
+    sid_ok = f"ses-{uuid.uuid4().hex}"
+    sid_noop = f"ses-{uuid.uuid4().hex}"
+    sid_fail = f"ses-{uuid.uuid4().hex}"
+    login1 = f"login-{uuid.uuid4().hex}"
+    login2 = f"login-{uuid.uuid4().hex}"
+
+    assert await steer.set_browser_state_with_rev(sid_ok, "operator", "a1", login_id=login1) == ("operator", "a1", 1)
+    assert await steer.set_browser_state_with_rev(sid_noop, "operator", "a2", login_id=login1) == ("operator", "a2", 1)
+    assert await steer.set_browser_state_with_rev(sid_noop, "operator", "b2", login_id=login2) == ("operator", "b2", 2)
+    assert await steer.set_browser_state_with_rev(sid_fail, "operator", "a3", login_id=login1) == ("operator", "a3", 1)
+
+    real_redis = steer._r
+    real_eval = real_redis.eval
+    fail_once = {"active": True}
+
+    async def flaky_eval(script, numkeys, *keys_and_args):
+        if fail_once["active"] and keys_and_args[0] == steer._browser_owner_key(sid_fail):
+            fail_once["active"] = False
+            raise ConnectionError("transient redis failure")
+        return await real_eval(script, numkeys, *keys_and_args)
+
+    monkeypatch.setattr(real_redis, "eval", flaky_eval)
+    released_first = await steer.release_browser_for_login_with_rev(login1)
+    assert released_first == [(sid_ok, 2)]
+
+    remaining = await real_redis.smembers(steer._browser_login_sessions_key(login1))
+    assert remaining == {sid_fail}
+    assert await steer.get_browser_state_snapshot(sid_ok) == ("agent", None, 2)
+    assert await steer.get_browser_state_snapshot(sid_noop) == ("operator", "b2", 2)
+    assert await steer.get_browser_state_snapshot(sid_fail) == ("operator", "a3", 1)
+
+    released_retry = await steer.release_browser_for_login_with_rev(login1)
+    assert released_retry == [(sid_fail, 2)]
+    assert await real_redis.smembers(steer._browser_login_sessions_key(login1)) == set()
+    assert await steer.get_browser_state_snapshot(sid_fail) == ("agent", None, 2)

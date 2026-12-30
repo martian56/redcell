@@ -209,6 +209,10 @@ def _browser_holder_login_key(session_id: str) -> str:
     return f"browser_holder_login:{session_id}"
 
 
+def _browser_rev_key(session_id: str) -> str:
+    return f"browser_rev:{session_id}"
+
+
 def _browser_released_key(session_id: str, claim: str) -> str:
     return f"browser_released:{session_id}:{claim}"
 
@@ -224,7 +228,11 @@ def _browser_login_ended_key(login_id: str) -> str:
 _TAKE_BROWSER = """
 if (ARGV[1] ~= '' and redis.call('exists', KEYS[3]) == 1)
    or (ARGV[4] ~= '' and redis.call('exists', KEYS[6]) == 1) then
-  return {redis.call('get', KEYS[1]) or 'agent', redis.call('get', KEYS[2]) or ''}
+  return {
+    redis.call('get', KEYS[1]) or 'agent',
+    redis.call('get', KEYS[2]) or '',
+    tonumber(redis.call('get', KEYS[7]) or '0')
+  }
 end
 redis.call('set', KEYS[1], 'operator', 'ex', ARGV[2])
 if ARGV[1] == '' then
@@ -239,7 +247,9 @@ else
   redis.call('sadd', KEYS[5], ARGV[5])
   redis.call('expire', KEYS[5], ARGV[2])
 end
-return {'operator', ARGV[1]}
+local rev = redis.call('incr', KEYS[7])
+redis.call('expire', KEYS[7], ARGV[2])
+return {'operator', ARGV[1], rev}
 """
 
 _RELEASE_BROWSER = """
@@ -247,34 +257,42 @@ if ARGV[1] ~= '' then
   redis.call('set', KEYS[3], '1', 'ex', ARGV[2])
 end
 if ARGV[3] == '1' and redis.call('get', KEYS[2]) ~= ARGV[1] then
-  return {redis.call('get', KEYS[1]) or 'agent', redis.call('get', KEYS[2]) or ''}
+  return {
+    redis.call('get', KEYS[1]) or 'agent',
+    redis.call('get', KEYS[2]) or '',
+    tonumber(redis.call('get', KEYS[7]) or '0')
+  }
 end
 redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
 redis.call('del', KEYS[2])
 redis.call('del', KEYS[4])
-return {'agent', ''}
+local rev = redis.call('incr', KEYS[7])
+redis.call('expire', KEYS[7], ARGV[2])
+return {'agent', '', rev}
 """
 
 _RELEASE_BROWSER_FOR_LOGIN = """
 if redis.call('get', KEYS[3]) ~= ARGV[1] then
-  return 0
+  return {0, tonumber(redis.call('get', KEYS[4]) or '0')}
 end
 redis.call('set', KEYS[1], 'agent', 'ex', ARGV[2])
 redis.call('del', KEYS[2])
 redis.call('del', KEYS[3])
-return 1
+local rev = redis.call('incr', KEYS[4])
+redis.call('expire', KEYS[4], ARGV[2])
+return {1, rev}
 """
 
 
-async def set_browser_state(
+async def set_browser_state_with_rev(
     session_id: str,
     owner: str,
     claim: str | None = None,
     *,
     if_held: bool = False,
     login_id: str | None = None,
-) -> tuple[str, str | None] | None:
-    """Persist who holds the browser (operator/agent) and return the stored (owner, claim),
+) -> tuple[str, str | None, int] | None:
+    """Persist who holds the browser (operator/agent) and return the stored (owner, claim, rev),
     or None on failure so the caller does not report a take/release that was never stored.
 
     A claim names one take. Once a claim is released or its login ended, a late take with it
@@ -285,13 +303,14 @@ async def set_browser_state(
     try:
         result = await _r.eval(
             script,
-            6,
+            7,
             _browser_owner_key(session_id),
             _browser_holder_key(session_id),
             _browser_released_key(session_id, held_by),
             _browser_holder_login_key(session_id),
             _browser_login_sessions_key(login),
             _browser_login_ended_key(login),
+            _browser_rev_key(session_id),
             held_by,
             _BROWSER_TTL,
             "1" if if_held else "0",
@@ -300,11 +319,32 @@ async def set_browser_state(
         )
     except Exception:
         return None
-    if not isinstance(result, (list, tuple)) or len(result) < 2:
+    if not isinstance(result, (list, tuple)) or len(result) < 3:
+        return None
+    try:
+        stored_rev = int(result[2])
+    except (TypeError, ValueError):
         return None
     stored_owner = str(result[0] or "agent")
     stored_claim = str(result[1]) if result[1] else None
-    return stored_owner, stored_claim
+    return stored_owner, stored_claim, stored_rev
+
+
+async def set_browser_state(
+    session_id: str,
+    owner: str,
+    claim: str | None = None,
+    *,
+    if_held: bool = False,
+    login_id: str | None = None,
+) -> tuple[str, str | None] | None:
+    """Persist who holds the browser and return the stored (owner, claim), or None on failure."""
+    state = await set_browser_state_with_rev(
+        session_id, owner, claim, if_held=if_held, login_id=login_id,
+    )
+    if state is None:
+        return None
+    return state[0], state[1]
 
 
 async def set_browser_owner(
@@ -319,12 +359,25 @@ async def set_browser_owner(
     return state[0] if state is not None else None
 
 
-async def get_browser_state(session_id: str) -> tuple[str, str | None]:
+async def get_browser_state_snapshot(session_id: str) -> tuple[str, str | None, int] | None:
+    """Read (owner, claim, rev) for a session, or None if Redis could not be read."""
     try:
-        owner, holder = await _r.mget([_browser_owner_key(session_id), _browser_holder_key(session_id)])
-        return (owner or "agent", holder or None)
+        owner, holder, rev_raw = await _r.mget([
+            _browser_owner_key(session_id),
+            _browser_holder_key(session_id),
+            _browser_rev_key(session_id),
+        ])
+        rev = int(rev_raw) if rev_raw is not None else 0
+        return (owner or "agent", holder or None, rev)
     except Exception:
+        return None
+
+
+async def get_browser_state(session_id: str) -> tuple[str, str | None]:
+    snapshot = await get_browser_state_snapshot(session_id)
+    if snapshot is None:
         return ("agent", None)
+    return snapshot[0], snapshot[1]
 
 
 async def get_browser_owner(session_id: str) -> str:
@@ -334,7 +387,11 @@ async def get_browser_owner(session_id: str) -> str:
         return "agent"
 
 
-async def release_browser_for_login(login_id: str) -> list[str]:
+async def release_browser_for_login_with_rev(login_id: str) -> list[tuple[str, int]]:
+    """Release all browser sessions held by login_id, returning (session_id, rev) for each change.
+
+    Only sessions whose eval succeeded are removed from the login's tracked set so failed
+    sessions remain available for retry."""
     if not login_id:
         return []
     ended_ttl = max(_BROWSER_TTL, settings.jwt_ttl_hours * 3600)
@@ -344,26 +401,40 @@ async def release_browser_for_login(login_id: str) -> list[str]:
         session_ids = list(await _r.smembers(sessions_key) or ())
     except Exception:
         return []
-    released: list[str] = []
+    released: list[tuple[str, int]] = []
+    processed: list[str] = []
     for sid in session_ids:
         try:
-            changed = await _r.eval(
+            result = await _r.eval(
                 _RELEASE_BROWSER_FOR_LOGIN,
-                3,
+                4,
                 _browser_owner_key(sid),
                 _browser_holder_key(sid),
                 _browser_holder_login_key(sid),
+                _browser_rev_key(sid),
                 login_id,
                 _BROWSER_TTL,
             )
         except Exception:
             continue
+        if not isinstance(result, (list, tuple)) or len(result) < 2:
+            continue
+        changed, rev_raw = result[0], result[1]
+        try:
+            rev = int(rev_raw)
+        except (TypeError, ValueError):
+            continue
+        processed.append(sid)
         if changed:
-            released.append(sid)
-    if session_ids:
+            released.append((sid, rev))
+    if processed:
         with contextlib.suppress(Exception):
-            await _r.delete(sessions_key)
+            await _r.srem(sessions_key, *processed)
     return released
+
+
+async def release_browser_for_login(login_id: str) -> list[str]:
+    return [sid for sid, _rev in await release_browser_for_login_with_rev(login_id)]
 
 
 def _compact_key(run_id: str) -> str:

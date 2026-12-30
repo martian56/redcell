@@ -265,24 +265,53 @@ describe('browser', () => {
   });
 
   it('publishes owner changes and releases control on logout', async () => {
-    const seen: Array<{ owner: 'operator' | 'agent'; claim?: string | null }> = [];
+    const seen: Array<{ owner: 'operator' | 'agent'; claim?: string | null; rev?: number }> = [];
     const unsub = client.browser.subscribe('ses-1', (state) => seen.push(state));
     await new Promise((r) => setTimeout(r, 20));
-    expect(seen).toEqual([{ owner: 'agent', claim: null }]);
+    expect(seen).toEqual([{ owner: 'agent', claim: null, rev: 0 }]);
 
-    await client.browser.control('ses-1', 'operator', { claim: 'a' });
-    await client.browser.control('ses-1', 'operator', { claim: 'b' });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'a' })).toEqual({
+      owner: 'operator',
+      claim: 'a',
+      rev: 1,
+    });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'b' })).toEqual({
+      owner: 'operator',
+      claim: 'b',
+      rev: 2,
+    });
     await client.auth.logout();
     unsub();
 
     expect(seen).toEqual([
-      { owner: 'agent', claim: null },
-      { owner: 'operator', claim: 'a' },
-      { owner: 'operator', claim: 'b' },
-      { owner: 'agent', claim: null },
+      { owner: 'agent', claim: null, rev: 0 },
+      { owner: 'operator', claim: 'a', rev: 1 },
+      { owner: 'operator', claim: 'b', rev: 2 },
+      { owner: 'agent', claim: null, rev: 3 },
     ]);
     expect((await client.browser.start('ses-1')).owner).toBe('agent');
-    expect((await client.browser.control('ses-1', 'operator', { claim: 'b' })).owner).toBe('agent');
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'a' })).toEqual({
+      owner: 'agent',
+      claim: null,
+      rev: 3,
+    });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'b' })).toEqual({
+      owner: 'agent',
+      claim: null,
+      rev: 3,
+    });
+
+    await client.auth.login('admin', 'admin');
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'a' })).toEqual({
+      owner: 'agent',
+      claim: null,
+      rev: 3,
+    });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'c' })).toEqual({
+      owner: 'operator',
+      claim: 'c',
+      rev: 4,
+    });
   });
 });
 
