@@ -51,8 +51,8 @@ describe('followUntouched', () => {
   });
 
   it('does not count fields the server fills in as edits', () => {
-    const stored = { ...before, helpers: { summary: { provider: 'openai', model: 'gpt-b', main: false } } };
-    const picked = { ...before, helpers: { summary: { provider: 'openai', model: 'gpt-b' } } };
+    const stored: Llm = { ...before, helpers: { summary: { provider: 'openai', model: 'gpt-b', main: false } } };
+    const picked: Llm = { ...before, helpers: { summary: { provider: 'openai', model: 'gpt-b' } } };
     expect(followUntouched(before, picked, stored)).toEqual(stored);
     expect(followUntouched(stored, picked, elsewhere)).toEqual(elsewhere);
   });
