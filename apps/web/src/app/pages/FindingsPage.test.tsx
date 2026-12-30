@@ -86,16 +86,6 @@ describe('FindingsPage', () => {
     expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
   });
 
-  it('links a finding to the run that found it, and shows no run for one without', async () => {
-    const other = await openPage();
-    const link = screen.getByRole('link', { name: 'Open run' });
-    expect(link).toHaveAttribute('href', '/sessions/s1?run=run-7');
-    expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
-    fireEvent.click(other);
-    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
-    expect(screen.queryByRole('link', { name: 'Open run' })).toBeNull();
-  });
-
   it('does not scroll on a desktop', async () => {
     fireEvent.click(await openPage());
     await nextFrame();
@@ -118,6 +108,16 @@ describe('FindingsPage', () => {
     expect(document.querySelector('.detail')).toHaveTextContent('Accepted Risk');
     fireEvent.click((await screen.findByText('Missing HSTS')).closest('[role="button"]') as HTMLElement);
     expect(document.querySelector('.detail')).toHaveTextContent('Fixed');
+  });
+
+  it('links a finding to the run that found it, and shows no run for one without', async () => {
+    const other = await openPage();
+    const link = screen.getByRole('link', { name: 'Open run' });
+    expect(link).toHaveAttribute('href', '/sessions/s1?run=run-7');
+    expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+    fireEvent.click(other);
+    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+    expect(screen.queryByRole('link', { name: 'Open run' })).toBeNull();
   });
 
   it('filters by Fixed and Accepted Risk statuses', async () => {
