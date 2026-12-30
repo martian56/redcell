@@ -37,6 +37,30 @@ describe('sessions', () => {
     expect(fetched.name).toBe('Acme test');
   });
 
+  it('refuses a server or proxy that does not exist', async () => {
+    const base = { name: 'S', client: 'C', scope: ['*.acme.test'], targets: ['https://acme.test'] };
+    const before = (await client.sessions.list()).length;
+    const noServer = { status: 422, detail: 'There is no server with id srv-missing.' };
+    const noProxy = { status: 422, detail: 'There is no proxy with id px-missing.' };
+    await expect(client.sessions.create({ ...base, serverId: 'srv-missing' })).rejects.toMatchObject(noServer);
+    await expect(
+      client.sessions.create({ ...base, servers: [{ serverId: 'srv-missing', role: 'pivot' }] }),
+    ).rejects.toMatchObject(noServer);
+    await expect(client.sessions.create({ ...base, servers: [{ serverId: '', role: 'pivot' }] })).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(client.sessions.create({ ...base, proxyId: 'px-missing' })).rejects.toMatchObject(noProxy);
+    expect(await client.sessions.list()).toHaveLength(before);
+
+    const session = await client.sessions.create({ ...base, serverId: '', proxyId: '' });
+    expect(session.servers).toEqual([]);
+    await expect(client.sessions.update(session.id, { proxyId: 'px-missing' })).rejects.toMatchObject(noProxy);
+    await expect(
+      client.sessionServers.attach(session.id, { serverId: 'srv-missing', role: 'execution' }),
+    ).rejects.toMatchObject(noServer);
+    expect(await client.sessionServers.list(session.id)).toEqual([]);
+  });
+
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
@@ -126,7 +150,13 @@ describe('plugins', () => {
   it.each([
     ['acme/lab', 'acme/lab'],
     ['https://github.com/acme/lab', 'acme/lab'],
+    ['https://www.github.com/acme/lab', 'acme/lab'],
+    ['github.com/acme/lab', 'acme/lab'],
+    ['www.github.com/acme/lab', 'acme/lab'],
+    ['github.com/acme/lab/tree/v1', 'acme/lab@v1'],
     ['https://github.com/acme/lab.git/', 'acme/lab'],
+    ['github.com/acme/lab.git', 'acme/lab'],
+    ['www.github.com/acme/lab/', 'acme/lab'],
     ['https://github.com/acme/lab/tree/feature/x', 'acme/lab@feature/x'],
   ])('previews %s', async (source, expected) => {
     expect((await client.plugins.preview({ source })).source).toBe(expected);
@@ -167,8 +197,22 @@ describe('plugins', () => {
     await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
   });
 
+  it.each([
+    'github.com/acme/..',
+    'acme/.git',
+    'github.com/-acme/lab',
+    'github.com/acme/lab/tree/v1..v2',
+    'github.com/acme/lab/tree/a//b',
+    'acme/lab@-x',
+    'acme/lab@v1/',
+  ])('refuses %s like the server does', async (source) => {
+    await expect(client.plugins.preview({ source })).rejects.toThrow('422');
+  });
+
   it('refuses an address outside GitHub', async () => {
     await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
+    await expect(client.plugins.preview({ source: 'http://github.com/acme/lab' })).rejects.toThrow('422');
+    await expect(client.plugins.preview({ source: 'http://www.github.com/acme/lab' })).rejects.toThrow('422');
   });
 });
 
@@ -359,6 +403,23 @@ describe('browser', () => {
       claim: 'c',
       rev: 4,
     });
+  });
+});
+
+describe('session servers', () => {
+  it('clears the execution server only when that server is detached', async () => {
+    const a = await client.servers.create({ name: 'a', host: '10.0.0.8', username: 'root', authMethod: 'key' });
+    const b = await client.servers.create({ name: 'b', host: '10.0.0.9', username: 'root', authMethod: 'key' });
+    const s = await client.sessions.create({ name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] });
+    await client.sessionServers.attach(s.id, { serverId: a.id, role: 'execution' });
+
+    await client.sessionServers.detach(s.id, b.id, 'execution');
+    expect((await client.sessions.get(s.id)).serverId).toBe(a.id);
+    expect(await client.sessionServers.list(s.id)).toEqual([{ serverId: a.id, role: 'execution' }]);
+
+    await client.sessionServers.detach(s.id, a.id, 'execution');
+    expect((await client.sessions.get(s.id)).serverId).toBeUndefined();
+    expect(await client.sessionServers.list(s.id)).toEqual([]);
   });
 });
 
