@@ -620,7 +620,7 @@ class LiveRunner(
                 self.backend = build_backend(exec_cfg, server=server, server_secret=server_secret,
                                              proxy_url=proxy_url, name=exec_name, mounts=mounts, vpn=vpn_kind)
         if self._browser is None and self._kindspec.uses_browser:
-            self._browser = BrowserManager(self.backend, self.session_id, self.bus)
+            self._browser = BrowserManager(self.backend, self.session_id, self.bus, exclusions=self.exclusions)
 
     async def _load_vpn(self, s, session, proxy_url: str | None) -> None:
         vid = getattr(session, "vpn_profile_id", None)

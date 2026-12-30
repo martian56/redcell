@@ -11,6 +11,15 @@ import sys
 import time
 from urllib.parse import urlsplit
 
+from rc_browser_exclusions import (
+    GUARD_READY_FILE,
+    blocked_error,
+    excluded_request_host,
+    read_blocked_state,
+    read_exclusions,
+    write_exclusions,
+)
+
 CDP = "http://localhost:9222"
 NETLOG_FILE = "/tmp/rc-netlog.json"
 NETLOG_PID = "/tmp/rc-netlog.pid"
@@ -73,6 +82,39 @@ def _page(pw):
     return browser, page
 
 
+def _blocked_since(since_seq):
+    _, entries = read_blocked_state()
+    return [e for e in entries if int(e.get("seq") or 0) > since_seq]
+
+
+def _blocked_navigation(entries):
+    for entry in entries:
+        if entry.get("is_navigation"):
+            return entry
+    return None
+
+
+def _blocked_subresource_hosts(entries):
+    hosts = []
+    seen = set()
+    for entry in entries:
+        if entry.get("is_navigation"):
+            continue
+        host = str(entry.get("host") or "")
+        if host and host not in seen:
+            seen.add(host)
+            hosts.append(host)
+    return hosts
+
+
+def _clear_error_page(page):
+    try:
+        if str(page.url or "").startswith("chrome-error://"):
+            page.goto("about:blank", wait_until="domcontentloaded", timeout=5000)
+    except Exception:
+        pass
+
+
 def _response_meta(resp):
     if resp is None:
         return {}
@@ -96,6 +138,7 @@ def _response_meta(resp):
 
 def _with_navigation(page, act):
     seen = []
+    since_seq, _ = read_blocked_state()
 
     def on_response(resp):
         try:
@@ -106,7 +149,15 @@ def _with_navigation(page, act):
 
     page.on("response", on_response)
     try:
-        act()
+        try:
+            act()
+        except Exception as exc:
+            hits = _blocked_since(since_seq)
+            nav_hit = _blocked_navigation(hits) or (hits[0] if hits and "ERR_BLOCKED_BY_CLIENT" in str(exc) else None)
+            if nav_hit is not None:
+                _clear_error_page(page)
+                return {**blocked_error(nav_hit), "url": page.url}
+            raise
         if not seen:
             page.wait_for_timeout(300)
         if seen:
@@ -116,10 +167,18 @@ def _with_navigation(page, act):
                 pass
     finally:
         page.remove_listener("response", on_response)
+    hits = _blocked_since(since_seq)
+    nav_hit = _blocked_navigation(hits)
+    if nav_hit is not None:
+        _clear_error_page(page)
+        return {**blocked_error(nav_hit), "url": page.url}
     out = {"ok": True, "url": page.url}
     if seen:
         out["navigated"] = True
         out.update(_response_meta(seen[-1]))
+    sub_hosts = _blocked_subresource_hosts(hits)
+    if sub_hosts:
+        out["blocked_excluded_hosts"] = sub_hosts
     return out
 
 
@@ -179,6 +238,22 @@ def _netlog_alive():
         return False
 
 
+def _guard_alive():
+    return _netlog_alive() and os.path.exists(GUARD_READY_FILE)
+
+
+def _set_exclusions(argv):
+    raw = argv[0] if argv else "[]"
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "error": f"invalid exclusions JSON: {exc}"}
+    if not isinstance(parsed, list):
+        return {"ok": False, "error": "exclusions must be a JSON list"}
+    clean = write_exclusions(parsed)
+    return {"ok": True, "exclusions": clean}
+
+
 def _network():
     time.sleep(0.3)
     if not os.path.exists(NETLOG_FILE):
@@ -193,9 +268,43 @@ def _network():
     return data
 
 
+def _open(page, url, exclusions):
+    host = excluded_request_host(url, exclusions)
+    if host is not None:
+        return blocked_error({"host": host, "url": url})
+    since_seq, _ = read_blocked_state()
+    try:
+        resp = page.goto(url, wait_until="domcontentloaded", timeout=30000)
+    except Exception as exc:
+        hits = _blocked_since(since_seq)
+        nav_hit = _blocked_navigation(hits) or (hits[0] if hits and "ERR_BLOCKED_BY_CLIENT" in str(exc) else None)
+        if nav_hit is not None:
+            _clear_error_page(page)
+            return {**blocked_error(nav_hit), "url": page.url}
+        raise
+    hits = _blocked_since(since_seq)
+    nav_hit = _blocked_navigation(hits)
+    if nav_hit is not None:
+        _clear_error_page(page)
+        return {**blocked_error(nav_hit), "url": page.url}
+    out = {"ok": True, "url": page.url, "title": page.title()}
+    out.update(_response_meta(resp))
+    sub_hosts = _blocked_subresource_hosts(hits)
+    if sub_hosts:
+        out["blocked_excluded_hosts"] = sub_hosts
+    return out
+
+
 def _run(action, argv):
     if action == "network":
         _out(_network())
+        return
+    if action == "exclusions":
+        _out(_set_exclusions(argv))
+        return
+    exclusions = read_exclusions()
+    if action in ("open", "click", "type", "eval") and exclusions and not _guard_alive():
+        _out({"ok": False, "error": "browser exclusion guard is not running; restart the browser and retry"})
         return
     from playwright.sync_api import sync_playwright
 
@@ -203,10 +312,7 @@ def _run(action, argv):
         browser, page = _page(pw)
         try:
             if action == "open":
-                resp = page.goto(argv[0], wait_until="domcontentloaded", timeout=30000)
-                out = {"ok": True, "url": page.url, "title": page.title()}
-                out.update(_response_meta(resp))
-                _out(out)
+                _out(_open(page, argv[0], exclusions))
             elif action == "click":
                 _out(_with_navigation(page, lambda: page.click(argv[0], timeout=15000)))
             elif action == "type":

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""REDCELL browser network recorder. Started by rc-browserd as soon as Chromium is
-up, it stays attached over CDP and keeps a bounded log of the requests made by the
-agent's page since its last top-level navigation, flushed to a JSON file that
-rc-browser network reads."""
+"""REDCELL browser network recorder and request-level exclusion guard. Started by
+rc-browserd as soon as Chromium is up, it stays attached over CDP to intercept
+and abort requests to excluded hosts across all targets and to record requests
+for rc-browser network."""
 
 import asyncio
 import json
@@ -10,6 +10,8 @@ import os
 import sys
 import time
 from collections import deque
+
+from rc_browser_exclusions import ExclusionGuard
 
 CDP = "http://localhost:9222"
 NETLOG_FILE = "/tmp/rc-netlog.json"
@@ -21,6 +23,7 @@ class NetLog:
     def __init__(self):
         self.entries = deque(maxlen=BUFFER)
         self.live = {}
+        self.blocked_hosts = {}
         self.page_url = ""
         self.reset_at = time.time()
         self.dirty = True
@@ -28,9 +31,19 @@ class NetLog:
     def reset(self, url):
         self.entries.clear()
         self.live.clear()
+        self.blocked_hosts.clear()
         self.page_url = url[:500]
         self.reset_at = time.time()
         self.dirty = True
+
+    def mark_excluded(self, entry):
+        url = str(entry.get("url") or "")[:500]
+        host = str(entry.get("host") or "")
+        if not url or not host:
+            return
+        if len(self.blocked_hosts) > BUFFER * 2:
+            self.blocked_hosts.clear()
+        self.blocked_hosts[url] = host
 
     def add(self, request):
         try:
@@ -81,7 +94,11 @@ class NetLog:
         entry = self.live.pop(id(request), None)
         if entry is None or entry["status"] is not None:
             return
-        entry["error"] = (request.failure or "failed")[:120]
+        host = self.blocked_hosts.get(entry["url"])
+        if host:
+            entry["error"] = f"blocked: {host} is excluded"[:120]
+        else:
+            entry["error"] = (request.failure or "failed")[:120]
         self.dirty = True
 
     def flush(self):
@@ -104,28 +121,37 @@ async def main():
     from playwright.async_api import async_playwright
 
     log = NetLog()
-    async with async_playwright() as pw:
-        browser = await pw.chromium.connect_over_cdp(CDP)
-        ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
+    guard = None
+    try:
+        async with async_playwright() as pw:
+            browser = await pw.chromium.connect_over_cdp(CDP)
+            browser_cdp = await browser.new_browser_cdp_session()
+            guard = ExclusionGuard(browser_cdp, on_blocked=log.mark_excluded)
+            await guard.start()
 
-        def on_request(request):
-            try:
-                frame = request.frame
-                page = frame.page
-            except Exception:
-                frame = page = None
-            if (page is not None and page is _agent_page(ctx) and frame is page.main_frame
-                    and request.is_navigation_request() and request.redirected_from is None):
-                log.reset(request.url)
-            log.add(request)
+            ctx = browser.contexts[0] if browser.contexts else await browser.new_context()
 
-        ctx.on("request", on_request)
-        ctx.on("response", log.response)
-        ctx.on("requestfinished", lambda r: asyncio.ensure_future(log.finished(r)))
-        ctx.on("requestfailed", log.failed)
-        while browser.is_connected():
-            log.flush()
-            await asyncio.sleep(FLUSH_SECONDS)
+            def on_request(request):
+                try:
+                    frame = request.frame
+                    page = frame.page
+                except Exception:
+                    frame = page = None
+                if (page is not None and page is _agent_page(ctx) and frame is page.main_frame
+                        and request.is_navigation_request() and request.redirected_from is None):
+                    log.reset(request.url)
+                log.add(request)
+
+            ctx.on("request", on_request)
+            ctx.on("response", log.response)
+            ctx.on("requestfinished", lambda r: asyncio.ensure_future(log.finished(r)))
+            ctx.on("requestfailed", log.failed)
+            while browser.is_connected():
+                log.flush()
+                await asyncio.sleep(FLUSH_SECONDS)
+    finally:
+        if guard is not None:
+            guard.cleanup()
 
 
 if __name__ == "__main__":

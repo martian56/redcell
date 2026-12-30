@@ -32,9 +32,16 @@ class BrowserMobileMixin:
         # Authoritative ownership: read the durable value before every action, so a
         # take/release is honored even if the live subscription missed it.
         self._browser.set_owner(await steer.get_browser_owner(self.session_id))
+        exclusions = await self._current_exclusions()
+        sync_exclusions = getattr(self._browser, "sync_exclusions", None)
+        if sync_exclusions is not None:
+            sync_res = await sync_exclusions(exclusions)
+            if sync_res is not None and not sync_res.get("ok") and exclusions:
+                err = str(sync_res.get("error") or "failed to apply browser exclusions")
+                await self._event("orchestrator", "steer", f"blocked {name}: {err}")
+                return {"ok": False, "error": err}
         if name == "browser_open":
             url = str(args.get("url", ""))
-            exclusions = await self._current_exclusions()
             if scope.is_excluded(url, exclusions):
                 await self._event("orchestrator", "steer", f"blocked browser_open on excluded URL: {url[:200]}")
                 return {"ok": False, "error": f"browser_open refused: {url[:200]!r} is excluded "
@@ -88,6 +95,10 @@ class BrowserMobileMixin:
         return {"error": f"unknown browser tool {name}"}
 
     async def _leave_excluded(self, res: dict[str, Any]) -> dict[str, Any]:
+        if isinstance(res, dict) and res.get("blocked_exclusion"):
+            target = str(res.get("excluded_url") or res.get("excluded_host") or "")
+            await self._event("orchestrator", "steer", f"blocked browser request to excluded host: {target[:200]}")
+            return res
         exclusions = await self._current_exclusions()
         visited = [res.get("url"), *(hop.get("url") for hop in res.get("redirects") or [])]
         excluded = next((str(u) for u in visited if u and scope.is_excluded(str(u), exclusions)), None)
@@ -217,6 +228,14 @@ class BrowserMobileMixin:
                     continue
                 if self._browser is not None and "owner" in data:
                     self._browser.set_owner(data["owner"])
+                if "exclusions" in data and isinstance(data["exclusions"], list):
+                    self.exclusions = list(data["exclusions"])
+                    sync_exclusions = getattr(self._browser, "sync_exclusions", None)
+                    if sync_exclusions is not None:
+                        try:
+                            await sync_exclusions(self.exclusions)
+                        except Exception:
+                            pass
         except asyncio.CancelledError:
             raise
         except Exception as exc:

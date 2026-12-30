@@ -60,7 +60,7 @@ RUN curl -fsSL "https://github.com/jpillora/chisel/releases/download/v${CHISEL_V
 RUN pip3 install --no-cache-dir --break-system-packages playwright
 
 # Agent-driven browser helper + supervisor.
-COPY rc-browserd rc-browser rc-browser-netlog /usr/local/bin/
+COPY rc-browserd rc-browser rc-browser-netlog rc_browser_exclusions.py /usr/local/bin/
 RUN chmod +x /usr/local/bin/rc-browserd /usr/local/bin/rc-browser /usr/local/bin/rc-browser-netlog
 
 ARG VERSION=dev

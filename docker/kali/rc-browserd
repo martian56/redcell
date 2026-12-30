@@ -8,6 +8,9 @@ DISPLAY_NUM=:99
 CDP_PORT=9222
 VNC_PORT=5900
 NETLOG_PID=/tmp/rc-netlog.pid
+GUARD_READY=/tmp/rc-browser-guard.ready
+BLOCKED_FILE=/tmp/rc-browser-blocked.json
+EXCLUSIONS_FILE=/tmp/rc-browser-exclusions.json
 
 is_up() {
   curl -s "http://localhost:${CDP_PORT}/json/version" >/dev/null 2>&1
@@ -20,14 +23,38 @@ netlog_up() {
 }
 
 start_netlog() {
-  netlog_up && return 0
-  rm -f /tmp/rc-netlog.json
+  if netlog_up && [ -f "$GUARD_READY" ]; then
+    return 0
+  fi
+  if [ -f "$NETLOG_PID" ]; then
+    kill "$(cat "$NETLOG_PID")" 2>/dev/null
+    rm -f "$NETLOG_PID"
+  fi
+  rm -f /tmp/rc-netlog.json "$GUARD_READY" "$BLOCKED_FILE"
   rc-browser-netlog >/tmp/rc-netlog.log 2>&1 &
   echo $! > "$NETLOG_PID"
+  j=0
+  while [ $j -lt 100 ]; do
+    if [ -f "$GUARD_READY" ] && netlog_up; then
+      return 0
+    fi
+    if ! netlog_up; then
+      echo "browser request guard failed to start" >&2
+      return 1
+    fi
+    sleep 0.1
+    j=$((j + 1))
+  done
+  echo "browser request guard timed out" >&2
+  return 1
 }
 
 start() {
-  if is_up; then start_netlog; echo "already running"; return 0; fi
+  if is_up; then
+    start_netlog || return 1
+    echo "already running"
+    return 0
+  fi
   : > "$PIDFILE"
   Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 >/tmp/xvfb.log 2>&1 &
   echo $! >> "$PIDFILE"
@@ -44,7 +71,11 @@ start() {
     -rfbport "${VNC_PORT}" -bg -o /tmp/x11vnc.log >/dev/null 2>&1
   i=0
   while [ $i -lt 30 ]; do
-    if is_up; then start_netlog; echo "ready"; return 0; fi
+    if is_up; then
+      start_netlog || return 1
+      echo "ready"
+      return 0
+    fi
     sleep 0.5
     i=$((i + 1))
   done
@@ -63,7 +94,7 @@ stop() {
     kill "$(cat "$NETLOG_PID")" 2>/dev/null
     rm -f "$NETLOG_PID"
   fi
-  rm -f /tmp/rc-netlog.json
+  rm -f /tmp/rc-netlog.json "$GUARD_READY" "$BLOCKED_FILE" "$EXCLUSIONS_FILE"
   pkill -f "x11vnc.*${VNC_PORT}" 2>/dev/null
   return 0
 }

@@ -241,22 +241,70 @@ def network_view(res: dict[str, Any], method: str | None = None, url_contains: s
             "omitted_oldest": dropped, "entries": rows}
 
 
+def _clean_exclusions(exclusions: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in exclusions or []:
+        text = str(item).strip()
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
 class BrowserManager:
-    def __init__(self, backend: Any, session_id: str, bus: Any = None) -> None:
+    def __init__(
+        self,
+        backend: Any,
+        session_id: str,
+        bus: Any = None,
+        exclusions: list[str] | None = None,
+    ) -> None:
         self.backend = backend
         self.session_id = session_id
         self.bus = bus
         self.owner = "agent"
         self._started = False
+        self._exclusions: list[str] = _clean_exclusions(exclusions)
+        self._synced_exclusions: list[str] | None = None
+        self._exclusion_lock = asyncio.Lock()
 
     def set_owner(self, owner: str) -> None:
         self.owner = "operator" if owner == "operator" else "agent"
 
+    async def sync_exclusions(self, exclusions: list[str] | None, *, force: bool = False) -> dict[str, Any] | None:
+        clean = _clean_exclusions(exclusions)
+        async with self._exclusion_lock:
+            self._exclusions = clean
+            if not force and self._synced_exclusions == clean:
+                return None
+            if not force and self._synced_exclusions is None and not clean and not self._started:
+                return None
+            cmd = "rc-browser exclusions " + shlex.quote(json.dumps(clean))
+            res = await self.backend.run(cmd)
+            out = _parse_json(getattr(res, "output", res))
+            if out.get("ok"):
+                self._synced_exclusions = list(clean)
+                return out
+            self._synced_exclusions = None
+            if str(out.get("error") or "").startswith("unknown action"):
+                out["error"] = (
+                    "the browser helper in this Kali image does not support exclusions; "
+                    "pull the latest redcell-kali image"
+                )
+            return out
+
     async def ensure_started(self) -> None:
+        if self._exclusions and self._synced_exclusions != self._exclusions:
+            sync = await self.sync_exclusions(self._exclusions)
+            if sync is not None and not sync.get("ok"):
+                raise RuntimeError(str(sync.get("error") or "failed to apply browser exclusions"))
         if self._started:
             return
         await self.backend.run("rc-browserd start")
         self._started = True
+        if self._synced_exclusions is None and not self._exclusions:
+            self._synced_exclusions = []
 
     async def stop(self) -> None:
         if not self._started:
@@ -265,11 +313,9 @@ class BrowserManager:
             await self.backend.run("rc-browserd stop")
         finally:
             self._started = False
+            self._synced_exclusions = None
 
-    async def _action(self, *parts: str, timeout: float | None = None) -> dict[str, Any]:
-        if self.owner == "operator":
-            return {"status": "operator_has_control"}
-        await self.ensure_started()
+    async def _run_helper(self, *parts: str, timeout: float | None = None) -> dict[str, Any]:
         cmd = "rc-browser " + " ".join(shlex.quote(p) for p in parts)
         if timeout is None:
             res = await self.backend.run(cmd)
@@ -282,6 +328,20 @@ class BrowserManager:
         if str(out.get("error") or "").startswith("unknown action"):
             out["error"] = (f"the browser helper in this Kali image does not support {parts[0]}; "
                             "pull the latest redcell-kali image")
+        return out
+
+    async def _action(self, *parts: str, timeout: float | None = None) -> dict[str, Any]:
+        if self.owner == "operator":
+            return {"status": "operator_has_control"}
+        if self._exclusions and self._synced_exclusions != self._exclusions:
+            sync = await self.sync_exclusions(self._exclusions)
+            if sync is not None and not sync.get("ok"):
+                return sync
+        await self.ensure_started()
+        out = await self._run_helper(*parts, timeout=timeout)
+        if "browser exclusion guard is not running" in str(out.get("error") or ""):
+            await self.backend.run("rc-browserd start")
+            out = await self._run_helper(*parts, timeout=timeout)
         return out
 
     async def open(self, url: str) -> dict[str, Any]:
