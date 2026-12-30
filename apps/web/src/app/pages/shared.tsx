@@ -6,6 +6,8 @@ import { onActivate } from '@/lib/onActivate';
 import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
 import { sessionState } from '@/lib/sessionState';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { APPROVE_PARAM, ASK_PARAM } from '../useJumpToQuestion';
@@ -122,7 +124,13 @@ function SessionCells({
             data-tip={archived ? 'Restore to active' : 'Archive session'}
             onClick={(e) => {
               e.stopPropagation();
-              update.mutate({ id: s.id, input: { status: archived ? 'active' : 'archived' } });
+              update.mutate(
+                { id: s.id, input: { status: archived ? 'active' : 'archived' } },
+                {
+                  onError: (err) =>
+                    toast(errorDetail(err) ?? `Could not ${archived ? 'restore' : 'archive'} the session.`, 'error'),
+                },
+              );
             }}
           >
             {archived ? 'Restore' : 'Archive'}

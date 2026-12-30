@@ -2,6 +2,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
 import { errorStatus } from '@/lib/errors';
+import { trackLink } from '@/lib/liveLink';
 import { queryClient } from '@/lib/query';
 import { createShellInputSender, type ShellInputSender } from '@/lib/shellInput';
 
@@ -79,7 +80,58 @@ const THEME = {
   brightWhite: '#ffffff',
 };
 
-export function acquireTerminal(shellId: string, prompt: string, buffer?: string): TerminalEntry {
+type Output = { text: string; end?: number };
+
+async function savedOutput(shellId: string, sessionId: string): Promise<Output> {
+  const fresh = await apiClient.shells.list(sessionId);
+  const found = fresh.find((s) => s.id === shellId);
+  return { text: found?.buffer ?? '', end: found?.bufferEnd ?? undefined };
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+
+function byteLength(text: string): number {
+  return encoder.encode(text).length;
+}
+
+function lastBytes(text: string, count: number): string {
+  if (count <= 0) return '';
+  const bytes = encoder.encode(text);
+  return count >= bytes.length ? text : decoder.decode(bytes.subarray(bytes.length - count));
+}
+
+const REMEMBERED = 4096;
+const REFILL_LIMIT_MS = 10_000;
+
+export function notYetIn(saved: string, chunks: string): string {
+  const back = new Array<number>(chunks.length).fill(0);
+  for (let i = 1, n = 0; i < chunks.length; i += 1) {
+    while (n > 0 && chunks[i] !== chunks[n]) n = back[n - 1]!;
+    if (chunks[i] === chunks[n]) n += 1;
+    back[i] = n;
+  }
+  let n = 0;
+  for (let i = Math.max(0, saved.length - chunks.length); i < saved.length; i += 1) {
+    while (n > 0 && (n === chunks.length || saved[i] !== chunks[n])) n = back[n - 1]!;
+    if (saved[i] === chunks[n]) n += 1;
+  }
+  return chunks.slice(n);
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timed out')), ms);
+    work.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+export function acquireTerminal(
+  shellId: string,
+  sessionId: string,
+  prompt: string,
+  saved?: Output,
+): TerminalEntry {
   const existing = registry.get(shellId);
   if (existing) return existing;
 
@@ -98,13 +150,90 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
   term.loadAddon(fit);
   term.open(el);
 
-  if (buffer) {
-    term.write(buffer);
+  let shown = '';
+  let trimmed = false;
+  const print = (text: string) => {
+    if (!text) return;
+    term.write(text);
+    shown += text;
+    trimmed ||= shown.length > REMEMBERED;
+    shown = shown.slice(-REMEMBERED);
+  };
+  const repaint = (text: string) => {
+    term.reset();
+    shown = '';
+    trimmed = false;
+    print(text);
+  };
+
+  if (saved?.text) {
+    print(saved.text);
   } else if (apiMode === 'mock') {
     term.write(`\x1b[38;5;43m${prompt}\x1b[0m:~$ `);
   }
 
-  const unsub = apiClient.shellIO.subscribe(shellId, (chunk) => term.write(chunk));
+  let position = saved?.end;
+  let behind = false;
+  let gap = false;
+  const show = ({ text, end }: Output) => {
+    if (end !== undefined && position !== undefined && end <= position) return;
+    if (behind && end !== undefined && (position === undefined || end - byteLength(text) > position)) gap = true;
+    print(text);
+    position = end;
+  };
+
+  const restore = ({ text, end }: Output) => {
+    if (!text) return;
+    const missed = end !== undefined && position !== undefined ? end - position : undefined;
+    const moved = missed !== undefined && missed > byteLength(text) && shown !== '' && text.includes(shown);
+    if (gap) {
+      repaint(text);
+    } else if (missed !== undefined && !moved) {
+      print(lastBytes(text, missed));
+    } else {
+      const at = trimmed ? text.lastIndexOf(shown) : text.startsWith(shown) ? 0 : -1;
+      if (at < 0) repaint(text);
+      else print(text.slice(at + shown.length));
+    }
+    if (end !== undefined) position = gap ? end : Math.max(end, position ?? end);
+  };
+
+  let disposed = false;
+  let held: Output[] | null = null;
+  let refills = 0;
+  const refill = async () => {
+    const mine = ++refills;
+    held ??= [];
+    behind = true;
+    let fresh: Output | null = null;
+    try {
+      fresh = await withTimeout(savedOutput(shellId, sessionId), REFILL_LIMIT_MS);
+    } finally {
+      if (!disposed && mine === refills) {
+        const live = held;
+        held = null;
+        if (fresh) {
+          restore(fresh);
+          behind = false;
+          gap = false;
+        }
+        if (live.every((chunk) => chunk.end !== undefined)) {
+          live.forEach(show);
+        } else {
+          show({ text: notYetIn(fresh?.text ?? '', live.map((chunk) => chunk.text).join('')) });
+        }
+      }
+    }
+  };
+  const link = trackLink(`shell:${shellId}`, refill);
+  const unsub = apiClient.shellIO.subscribe(
+    shellId,
+    (text, end) => {
+      if (held) held.push({ text, end });
+      else show({ text, end });
+    },
+    link.report,
+  );
 
   const input = attachInput(shellId);
 
@@ -125,7 +254,9 @@ export function acquireTerminal(shellId: string, prompt: string, buffer?: string
     teardown: (keepInput) => {
       onData.dispose();
       detachInput(shellId, !keepInput);
+      disposed = true;
       unsub();
+      link.release();
       term.dispose();
       el.remove();
     },
