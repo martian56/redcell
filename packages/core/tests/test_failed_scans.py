@@ -133,3 +133,23 @@ def test_the_command_reports_how_ffuf_ended(ffuf, code, shown):
     assert done.returncode == code and done.stdout.strip() == shown
     if shown.startswith("{"):
         assert json.loads(done.stdout) == {"results": []}
+
+
+@pytest.mark.parametrize("code,output,words", [
+    (127, "sh: 1: subfinder: not found", "not installed"), (1, "[FTL] could not run enumeration", "exited with code 1")])
+async def test_a_failed_subdomain_search_is_an_error(monkeypatch, code, output, words):
+    r, recorded = _runner(code, output, monkeypatch)
+    out = await r._dispatch_toolset("osint_subdomains", {"domain": "example.com"})
+    assert "ok" not in out and "subdomains" not in out and words in out["error"] and recorded == []
+
+
+async def test_subdomains_found_before_a_failure_are_kept(monkeypatch):
+    r, recorded = _runner(1, "a.example.com\nb.example.com\n[FTL] source timed out", monkeypatch)
+    out = await r._run_osint_subdomains({"domain": "example.com"})
+    assert "error" in out and out["partial_subdomains"] == 2 and len(recorded) == 2
+
+
+async def test_a_finished_subdomain_search_is_ok(monkeypatch):
+    r, recorded = _runner(0, "a.example.com\nb.example.com\n", monkeypatch)
+    out = await r._run_osint_subdomains({"domain": "example.com"})
+    assert out["ok"] is True and out["subdomains"] == 2 and len(recorded) == 2
