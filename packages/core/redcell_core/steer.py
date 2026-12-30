@@ -38,6 +38,39 @@ def _awaiting_key(run_id: str) -> str:
     return f"awaiting:{run_id}"
 
 
+def _approved_tools_key(run_id: str) -> str:
+    return f"run-approved-tools:{run_id}"
+
+
+async def approve_tool_for_run(run_id: str, tool_name: str) -> None:
+    if not run_id or not tool_name:
+        return
+    try:
+        key = _approved_tools_key(run_id)
+        await _r.sadd(key, tool_name)
+        await _r.expire(key, 86400)
+    except Exception:
+        pass
+
+
+async def is_tool_approved_for_run(run_id: str, tool_name: str) -> bool:
+    if not run_id or not tool_name:
+        return False
+    try:
+        return bool(await _r.sismember(_approved_tools_key(run_id), tool_name))
+    except Exception:
+        return False
+
+
+async def clear_approved_tools(run_id: str) -> None:
+    if not run_id:
+        return
+    try:
+        await _r.delete(_approved_tools_key(run_id))
+    except Exception:
+        pass
+
+
 async def push_steer(run_id: str, text: str, *,
                      attachments: list[dict] | None = None,
                      priority: bool = False,

@@ -155,9 +155,13 @@ class PlanTask(Camel):
 
 
 class OperatorWait(Camel):
+    kind: Literal["question", "approval"] = "question"
     message_id: str | None = None
     asked_at: str | None = None
     question: str = ""
+    event_id: str | None = None
+    tool_name: str | None = None
+    pending_count: int = 0
 
 
 class Run(Camel):
@@ -981,6 +985,7 @@ class CreateInterceptionRuleInput(Camel):
 class DecideInterceptionEventInput(Camel):
     status: str
     decided_by: str = "human"
+    approve_tool_for_run: bool = False
 
 
 # ---- engagement memory / knowledge ----

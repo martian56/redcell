@@ -33,6 +33,7 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
         <Icon name="reports" />
       );
     case 'operator_question':
+    case 'operator_approval':
       return (
         <Icon name="user" />
       );
