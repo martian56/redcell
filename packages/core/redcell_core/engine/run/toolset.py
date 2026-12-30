@@ -135,8 +135,11 @@ class ToolsetMixin:
                     "timed_out": h["timed_out"]} for h in hosts[:20]]
         result = {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
         if timed_out := [h["ip"] or "".join(h["hostnames"][:1]) for h in hosts if h["timed_out"]]:
-            result |= {"timed_out": timed_out, "note": "nmap ran out of time on these hosts, so their open ports "
-                                                       "are incomplete or unknown. Scan them again, one at a time."}
+            more = len(timed_out) - 20
+            which = f"these hosts and {more} more" if more > 0 else "these hosts"
+            result |= {"timed_out": timed_out[:20],
+                       "note": f"nmap ran out of time on {which}, so their open ports are incomplete or unknown. "
+                               "The time limit is per host, so scan them again with fewer ports."}
         return result
 
     async def _run_nuclei(self, args: dict[str, Any]) -> dict[str, Any]:

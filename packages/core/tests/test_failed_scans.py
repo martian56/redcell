@@ -79,7 +79,17 @@ async def test_a_host_that_timed_out_is_named_next_to_one_that_finished(monkeypa
     out = await r._run_nmap({"target": "10.0.0.0/24"})
     assert out["ok"] is True and out["timed_out"] == ["10.0.0.9"] and "incomplete or unknown" in out["note"]
     assert out["open_ports"] == 2 and [h["timed_out"] for h in out["hosts"]] == [False, True]
+    assert "fewer ports" in out["note"] and "more" not in out["note"]
     assert len(recorded) == 2
+
+
+async def test_a_long_list_of_timed_out_hosts_is_capped_and_counted(monkeypatch):
+    slow = "".join(f'<host timedout="true"><status state="up"/><address addr="10.0.1.{i}" addrtype="ipv4"/></host>'
+                   for i in range(25))
+    r, _ = _runner(0, NMAP_XML.replace("</nmaprun>", slow + "</nmaprun>"), monkeypatch)
+    out = await r._run_nmap({"target": "10.0.0.0/16"})
+    assert out["timed_out"] == [f"10.0.1.{i}" for i in range(20)]
+    assert "these hosts and 5 more" in out["note"]
 
 
 async def test_a_clean_scan_names_no_timed_out_host(monkeypatch):
