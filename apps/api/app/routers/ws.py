@@ -29,7 +29,7 @@ from redcell_core.security import COOKIE_NAME
 
 router = APIRouter()
 
-SUBSCRIBED_FRAME = '{"type":"subscribed"}'
+SUBSCRIBED_FRAME = b'{"type":"subscribed"}'
 
 
 def _authed(ws: WebSocket) -> bool:
@@ -45,7 +45,7 @@ def _authed(ws: WebSocket) -> bool:
 
 async def _announce(ws: WebSocket, subscribed: asyncio.Event) -> None:
     await subscribed.wait()
-    await ws.send_text(SUBSCRIBED_FRAME)
+    await ws.send_bytes(SUBSCRIBED_FRAME)
 
 
 async def _shell_frames(shell_id: str, subscribed: asyncio.Event, positions: bool) -> AsyncIterator[str]:

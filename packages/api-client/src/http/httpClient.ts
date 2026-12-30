@@ -3,7 +3,6 @@
 import type { ApiClient, LinkListener, Unsubscribe } from '../client';
 import type { PluginInput } from '../types';
 
-const SUBSCRIBED_FRAME = '{"type":"subscribed"}';
 const READY_WAIT_MS = 3000;
 
 function resolveWsUrl(url: string): string {
@@ -90,8 +89,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
       };
       sock.onmessage = (ev) => {
         if (closed) return;
-        const frame = ev.data as string;
-        if (!ready && frame === SUBSCRIBED_FRAME) {
+        const frame: unknown = ev.data;
+        if (typeof frame !== 'string') {
+          if (ready) return;
           ready = true;
           owed ||= assumed;
           settle();

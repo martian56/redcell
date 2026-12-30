@@ -3,7 +3,7 @@ import { createHttpClient } from '@redcell/api-client';
 
 class FakeSocket {
   static last: FakeSocket;
-  onmessage: ((ev: { data: string }) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
   constructor(public url: string) {
     FakeSocket.last = this;
   }
@@ -18,7 +18,7 @@ it('hands terminal output over exactly as it arrived, also when it is valid JSON
   const got: unknown[] = [];
   api.shellIO.subscribe('sh-1', (chunk) => got.push(chunk));
   expect(FakeSocket.last.url).toBe('ws://x/ws/shell/sh-1?ready=1');
-  const frames = ['{"admin":true}', '[1,2]', '"token"', '200\r\n', 'null', 'plain text\r\n'];
+  const frames = ['{"type":"subscribed"}', '{"admin":true}', '[1,2]', '"token"', '200\r\n', 'null', 'plain text\r\n'];
   for (const data of frames) FakeSocket.last.onmessage?.({ data });
   expect(got).toEqual(frames);
 });
@@ -35,7 +35,7 @@ it('reads the position of each chunk once the server says it is subscribed', () 
   const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
   const got: unknown[] = [];
   api.shellIO.subscribe('sh-1', (chunk, end) => got.push([chunk, end]));
-  FakeSocket.last.onmessage?.({ data: '{"type":"subscribed"}' });
+  FakeSocket.last.onmessage?.({ data: new Blob(['{"type":"subscribed"}']) });
   FakeSocket.last.onmessage?.({ data: '{"data": "id\\r\\n", "end": 104}' });
   FakeSocket.last.onmessage?.({ data: '{"data": "x", "end": null}' });
   expect(got).toEqual([

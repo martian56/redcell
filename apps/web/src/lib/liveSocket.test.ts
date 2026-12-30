@@ -4,7 +4,7 @@ import { createHttpClient } from '@redcell/api-client';
 class FakeSocket {
   static all: FakeSocket[] = [];
   onopen: (() => void) | null = null;
-  onmessage: ((ev: { data: string }) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
   onclose: (() => void) | null = null;
   constructor(public url: string) {
     FakeSocket.all.push(this);
@@ -14,7 +14,7 @@ class FakeSocket {
   }
 }
 
-const SUBSCRIBED = { data: '{"type":"subscribed"}' };
+const SUBSCRIBED = { data: new Blob(['{"type":"subscribed"}']) };
 const last = () => FakeSocket.all[FakeSocket.all.length - 1]!;
 
 beforeEach(() => {

@@ -11,17 +11,20 @@ from redcell_core.bus import Bus, chat_channel, shell_channel
 
 class FakeSocket:
     def __init__(self) -> None:
-        self.sent: asyncio.Queue[str] = asyncio.Queue()
+        self.sent: asyncio.Queue[str | bytes] = asyncio.Queue()
         self.gone = asyncio.Event()
 
     async def send_text(self, text: str) -> None:
         self.sent.put_nowait(text)
 
+    async def send_bytes(self, data: bytes) -> None:
+        self.sent.put_nowait(data)
+
     async def receive_text(self) -> str:
         await self.gone.wait()
         raise WebSocketDisconnect()
 
-    async def next(self) -> str:
+    async def next(self) -> str | bytes:
         return await asyncio.wait_for(self.sent.get(), timeout=2)
 
 
@@ -44,7 +47,7 @@ async def test_ready_frame_comes_after_the_subscription_and_before_messages(memo
     sock = FakeSocket()
     channel = chat_channel("run-1")
     pump = asyncio.create_task(ws_router._pump(sock, channel, True))
-    assert await sock.next() == '{"type":"subscribed"}'
+    assert await sock.next() == b'{"type":"subscribed"}'
     assert memory_bus._memory._subs[channel]
     await memory_bus.publish_json(channel, {"id": "msg-1"})
     assert json.loads(await sock.next()) == {"id": "msg-1"}
