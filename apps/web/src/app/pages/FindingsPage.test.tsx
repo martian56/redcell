@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -161,6 +163,38 @@ describe('FindingsPage', () => {
       expect((await screen.findAllByText('Freshly created finding')).length).toBeGreaterThanOrEqual(1);
       expect(document.querySelector('.detail')).toHaveTextContent('Freshly created finding');
       expect(screen.getByRole('button', { name: /Status:\s*All/i })).toBeInTheDocument();
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it('keeps long locations wrapped inside the detail panel with a gap', async () => {
+    const longLocation = 'http://localhost:8081/vulnerabilities/sqli_blind/ - parameter: id';
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [
+      {
+        id: 'find-long',
+        sessionId: 's1',
+        title: 'Blind SQL injection',
+        severity: 'high',
+        cvss: 8.8,
+        location: longLocation,
+        status: 'candidate',
+        createdAt: '2026-12-29T00:00:00Z',
+      } as Finding,
+    ]);
+
+    try {
+      await openPage().catch(() => undefined);
+      expect(await screen.findByText(longLocation)).toBeInTheDocument();
+      const kvRow = screen.getByText('Location').closest('.kv');
+      expect(kvRow).not.toBeNull();
+      expect(kvRow?.querySelector('.v')).toHaveTextContent(longLocation);
+
+      const css = readFileSync(resolve(__dirname, '../../styles/design.css'), 'utf8');
+      expect(css).toMatch(/\.kv\s*\{[^}]*gap:\s*12px/s);
+      expect(css).toMatch(/\.kv\s+\.k\s*\{[^}]*flex-shrink:\s*0/s);
+      expect(css).toMatch(/\.kv\s+\.v\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/s);
     } finally {
       if (origList) h.api.findings.list.mockImplementation(origList);
     }
