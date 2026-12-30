@@ -36,6 +36,7 @@ def _sent(url, method="GET", body=None, response=None):
     ("Missing headers", f"{HOST}/login; {HOST}/register", f"{HOST}/login", None),
     ("Missing headers", f"{HOST}/login, {HOST}/register?id=1", f"{HOST}/login", None),
     ("Missing headers", "/login, 10.0.0.5:5000/register?id=1", f"{HOST}/login", None),
+    ("Missing headers", "http://t.lab/login, http://t.lab/item?id=1", "http://t.lab/login", None),
     ("Missing headers", "/login, t.lab?id=1", f"{HOST}/login", None),
     ("Missing headers", f"{HOST}/a,b", f"{HOST}/a,b", None),
 ])
