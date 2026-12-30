@@ -548,7 +548,7 @@ async def test_narrative_missing_entries_use_status_aware_remediation(monkeypatc
         evidence_request=None, evidence_response=None,
     )
     overflow_fixed = SimpleNamespace(
-        id="f-overflow-fixed", title="Overflow Fixed Issue", severity="medium", cvss=5.0,
+        id="f-overflow-fixed", title="Overflow Fixed Issue", severity="low", cvss=1.0,
         location="/legacy", cwe=None, status="fixed",
         retest_status="fixed", retest_at="2026-12-29T12:00:00Z",
         description="Patched.", remediation="Old remediation text.",
