@@ -180,7 +180,9 @@ class ToolsetMixin:
     @staticmethod
     def _msf_missing(res: Any) -> dict[str, Any] | None:
         out = getattr(res, "output", "") or ""
-        if "command not found" in out and ("msfconsole" in out or "msfvenom" in out):
+        code = getattr(res, "exit_code", 0) or 0
+        named = "msfconsole" in out or "msfvenom" in out
+        if code == 127 or (named and "not found" in out):
             return {"error": "Metasploit is not installed in this Kali image. The default image leaves it "
                              "out; use the full image, or install it with run_command "
                              "(apt-get install -y metasploit-framework) and retry."}

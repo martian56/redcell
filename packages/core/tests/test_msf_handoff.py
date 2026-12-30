@@ -368,4 +368,13 @@ def test_missing_metasploit_is_reported_plainly():
 
     res = SimpleNamespace(output="bash: line 1: msfvenom: command not found")
     assert "not installed" in ToolsetMixin._msf_missing(res)["error"]
+    dash = SimpleNamespace(output="sh: 1: msfconsole: not found", exit_code=127)
+    assert "not installed" in ToolsetMixin._msf_missing(dash)["error"]
+    dash_no_code = SimpleNamespace(output="sh: 1: msfvenom: not found")
+    assert "not installed" in ToolsetMixin._msf_missing(dash_no_code)["error"]
+    code_only = SimpleNamespace(output="", exit_code=127)
+    assert "not installed" in ToolsetMixin._msf_missing(code_only)["error"]
     assert ToolsetMixin._msf_missing(SimpleNamespace(output="Payload size: 74 bytes")) is None
+    assert ToolsetMixin._msf_missing(
+        SimpleNamespace(output="some helper: not found", exit_code=1)
+    ) is None
