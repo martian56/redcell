@@ -345,6 +345,10 @@ async def update(s: AsyncSession, fid: str, data: dict, *, actor: str) -> Findin
             computed = cvss_utils.base_score(vec)
             if computed is not None:
                 processed["cvss"] = computed
+    elif "cvss" in processed:
+        scored = cvss_utils.base_score(row.cvss_vector)
+        if scored is not None and processed["cvss"] != scored:
+            raise ValueError("the score comes from the CVSS vector, so change or clear the vector to set another score")
     if "cwe" in data:
         raw_cwe = data["cwe"]
         if raw_cwe is None:

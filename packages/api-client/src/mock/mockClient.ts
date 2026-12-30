@@ -1460,6 +1460,11 @@ export function createMockClient(): ApiClient {
             const computed = cvssBaseScore(vec);
             if (computed !== null) processed.cvss = computed;
           }
+        } else if (processed.cvss !== undefined && finding.cvssVector) {
+          const scored = cvssBaseScore(finding.cvssVector);
+          if (scored !== null && processed.cvss !== scored) {
+            throw unprocessable('the score comes from the CVSS vector, so change or clear the vector to set another score');
+          }
         }
         if (keys.includes('cwe')) processed.cwe = normalizeFindingCwe(raw['cwe']);
         if (keys.includes('references')) processed.references = normalizeFindingReferences(raw['references']);

@@ -237,6 +237,19 @@ describe('mock client findings parity', () => {
     expect('cvssVector' in (hist[1]?.changes ?? {})).toBe(false);
   });
 
+  it('refuses a score that contradicts the stored vector', async () => {
+    const client = createMockClient();
+    const f = await client.findings.create('ses-acme', {
+      title: 'RCE',
+      severity: 'critical',
+      cvssVector: 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H',
+    });
+    await expect(client.findings.update(f.id, { cvss: 5 })).rejects.toMatchObject({ status: 422 });
+    const cleared = await client.findings.update(f.id, { cvss: 5, cvssVector: null });
+    expect(cleared.cvss).toBe(5);
+    expect(cleared.cvssVector).toBeNull();
+  });
+
   it('includes seeded description, fixed, and accepted_risk fixtures', async () => {
     const client = createMockClient();
     const findings = await client.findings.list('ses-acme');

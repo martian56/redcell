@@ -283,6 +283,23 @@ async def test_update_cvss_vector_computes_score():
 
 
 @pytest.mark.asyncio
+async def test_update_refuses_a_score_that_contradicts_the_stored_vector():
+    vec = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+    async with session_scope() as s:
+        sess = await _session(s)
+        f = await findings_repo.create(
+            s,
+            {"session_id": sess.id, "title": "RCE", "severity": "critical", "cvss_vector": vec, "location": "/x"},
+            actor="alice",
+        )
+        with pytest.raises(ValueError, match="CVSS vector"):
+            await findings_repo.update(s, f.id, {"cvss": 5.0}, actor="alice")
+        assert (f.cvss, f.cvss_vector) == (9.8, vec)
+        await findings_repo.update(s, f.id, {"cvss": 5.0, "cvss_vector": None}, actor="alice")
+        assert (f.cvss, f.cvss_vector) == (5.0, None)
+
+
+@pytest.mark.asyncio
 async def test_new_statuses_and_status_history_are_distinct_from_dismissed():
     async with session_scope() as s:
         sess = await _session(s)
