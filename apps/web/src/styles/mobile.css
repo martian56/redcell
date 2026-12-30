@@ -160,23 +160,48 @@
   grid-template-columns: 1fr;
   gap: 12px;
 }
+:where(.rc-phone) .settings > * {
+  min-width: 0;
+}
 :where(.rc-phone) .subnav {
   flex-direction: row;
+  flex-wrap: wrap;
   position: static;
   top: auto;
-  overflow-x: auto;
-  gap: 4px;
-  scrollbar-width: none;
-}
-:where(.rc-phone) .subnav::-webkit-scrollbar {
-  display: none;
+  min-width: 0;
+  gap: 6px;
 }
 :where(.rc-phone) .subnav button {
   flex: none;
   white-space: nowrap;
 }
+:where(.rc-phone) .card-b {
+  overflow-wrap: anywhere;
+}
+:where(.rc-phone) .field {
+  min-width: 0;
+}
+:where(.rc-phone) .seg {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+:where(.rc-phone) .formrow {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+:where(.rc-phone) .formrow > div:first-child {
+  min-width: 0;
+  flex: 1 1 200px;
+}
 :where(.rc-phone) .prow {
   flex-wrap: wrap;
+}
+:where(.rc-phone) .prow > div {
+  min-width: 0;
+  flex: 1 1 180px;
+}
+:where(.rc-phone) .prow .pm {
+  overflow-wrap: anywhere;
 }
 :where(.rc-phone) .chatcard {
   height: 420px;
