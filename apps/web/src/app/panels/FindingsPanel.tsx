@@ -3,6 +3,7 @@ import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
+import { onActivate } from '@/lib/onActivate';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
 import { FindingHistory } from '@/features/FindingHistory';
@@ -328,10 +329,14 @@ export function FindingsPanel() {
             const active = selection?.type === 'finding' && selection.id === f.id;
             const dupIds = dupsOf.get(f.id);
             const dismissed = f.status === 'dismissed';
+            const toggle = () => select(active ? null : { type: 'finding', id: f.id });
             return (
               <Fragment key={f.id}>
                 <tr
-                  onClick={() => select(active ? null : { type: 'finding', id: f.id })}
+                  tabIndex={0}
+                  aria-expanded={active}
+                  onClick={toggle}
+                  onKeyDown={onActivate(toggle)}
                   className={cn(
                     'cursor-pointer border-b border-border hover:bg-panel2',
                     active && 'bg-panel2',
