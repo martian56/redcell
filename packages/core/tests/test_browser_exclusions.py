@@ -1017,6 +1017,35 @@ async def test_proxy_bypasses_upstream_for_no_proxy_and_forwards_unresolvable_in
     assert w2.closed and sent[-1].closed and proxy.tunnels == {}
 
 
+async def test_proxy_with_upstream_refuses_unresolvable_host_when_address_exclusions_apply(tmp_path):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    blocked_path = str(tmp_path / "blocked.json")
+    mod.write_exclusions(["10.0.0.0/24"], path)
+    dialled: list[tuple[str, int]] = []
+
+    async def resolve(_host):
+        raise OSError("not in local dns")
+
+    async def connect(address, port, **_kw):
+        dialled.append((address, port))
+        return asyncio.StreamReader(), _Writer()
+
+    upstream = mod.UpstreamProxy(scheme="http", host="egress.local", port=8080)
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(blocked_path),
+        resolve=resolve,
+        connect=connect,
+        upstream=upstream,
+    )
+    reader, writer = _socks_client("internal.corp", 443)
+    await proxy.handle(reader, writer)
+    assert writer.data[:4] == b"\x05\x00\x05\x02"
+    assert dialled == [] and writer.closed
+    assert mod.read_blocked_state(blocked_path)[1][-1]["host"] == "internal.corp"
+
+
 async def test_browserd_always_routes_chromium_through_guard_and_netlog_chains_upstream():
     browserd = (KALI_DIR / "rc-browserd").read_text(encoding="utf-8")
     netlog = (KALI_DIR / "rc-browser-netlog").read_text(encoding="utf-8")

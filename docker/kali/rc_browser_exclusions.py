@@ -431,7 +431,7 @@ def upstream_proxy_from_env(environ: Mapping[str, str] | None = None) -> Upstrea
     if not raw:
         return None
     if "://" not in raw:
-        raw = f"http://{raw}"
+        raw = "http://" + raw
     parsed = urlparse(raw)
     scheme = (parsed.scheme or "").lower()
     if scheme not in _UPSTREAM_DEFAULT_PORTS:
@@ -765,8 +765,17 @@ class ExclusionProxy:
             except (OSError, UnicodeError):
                 if self.upstream is None or self.upstream.bypasses(host, []):
                     return 4, "", None
-                # Internal-only hosts may only resolve on the egress proxy side.
-                addresses = []
+                try:
+                    exclusions = self.store.current()
+                except ExclusionsUnreadable:
+                    refused = (host, True)
+                else:
+                    if _names_addresses(exclusions):
+                        # Cannot verify IP/CIDR/range exclusions without a resolved address.
+                        refused = (host, False)
+                    else:
+                        # Internal-only hosts may only resolve on the egress proxy side.
+                        addresses = []
             else:
                 refused = self._refuse_reason(host, addresses)
         if refused is not None:
