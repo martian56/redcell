@@ -392,9 +392,9 @@ async def attach_session_server(sid: str, body: AttachServerInput,
 @router.delete("/sessions/{sid}/servers/{server_id}", response_model=list[SessionServer])
 async def detach_session_server(sid: str, server_id: str, role: str = Query("execution"),
                                 s: AsyncSession = Depends(db)) -> list[SessionServer]:
-    await _get_session(s, sid)
+    session = await _get_session(s, sid)
     await session_servers_repo.detach(s, sid, server_id, role)
-    if role == "execution":
+    if role == "execution" and session.server_id == server_id:
         await sessions_repo.update(s, sid, {"server_id": None})
     rows = await session_servers_repo.list_for_session(s, sid)
     return [SessionServer(server_id=r.server_id, role=r.role) for r in rows]
