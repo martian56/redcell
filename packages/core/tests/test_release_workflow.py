@@ -204,6 +204,15 @@ def test_only_one_release_moves_latest_at_a_time():
     assert concurrency == {"group": "release-promote-latest", "cancel-in-progress": False}
 
 
+def test_pull_request_builds_read_the_cache_the_release_writes():
+    def build(name, job):
+        return next(s for s in _workflow(name)["jobs"][job]["steps"] if "build-push-action" in s.get("uses", ""))
+
+    written = build("release.yml", "images")["with"]["cache-to"].rsplit("scope=")[-1]
+    read = build("ci.yml", "docker-build")["with"]["cache-from"].rsplit("scope=")[-1]
+    assert read == written.replace("${{ matrix.arch }}", "amd64")
+
+
 def test_main_ci_runs_do_not_share_a_concurrency_group():
     concurrency = _workflow("ci.yml")["concurrency"]
     assert concurrency["group"] == "ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}"
