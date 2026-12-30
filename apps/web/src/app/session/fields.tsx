@@ -58,7 +58,7 @@ export const FIELD_LABELS: Record<SettingsField, string> = {
   brief: 'Engagement brief',
 };
 
-export const APPLY_NOW: SettingsField[] = ['name', 'client', 'interceptionMode'];
+export const APPLY_NOW: SettingsField[] = ['name', 'client', 'exclusions', 'interceptionMode'];
 
 export function noiseHint(n: NoiseProfile): string {
   if (n === 'quiet') return 'Slow, stealthy pacing. Best for avoiding detection on monitored targets.';

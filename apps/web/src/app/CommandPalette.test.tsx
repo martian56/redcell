@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 
 const nav = vi.fn();
 vi.mock('react-router-dom', () => ({ useNavigate: () => nav }));
@@ -43,5 +45,51 @@ describe('CommandPalette', () => {
     expect(screen.getByText('kali-eu')).toBeTruthy();
     fireEvent.change(input, { target: { value: '8080' } });
     expect(screen.getByText('burp')).toBeTruthy();
+  });
+
+  it('traps Tab and Shift+Tab inside the palette and returns focus to the opener on close', async () => {
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(true)}>
+            Search trigger
+          </button>
+          <CommandPalette open={open} onClose={() => setOpen(false)} />
+          <button type="button">Page behind</button>
+        </>
+      );
+    }
+
+    render(<Harness />);
+    const trigger = screen.getByRole('button', { name: 'Search trigger' });
+    await user.click(trigger);
+
+    const input = screen.getByPlaceholderText(/search sessions/i);
+    expect(input).toHaveFocus();
+
+    await user.tab({ shift: true });
+    const paletteButtons = screen.getByRole('dialog', { name: 'Command palette' }).querySelectorAll('button');
+    expect(paletteButtons[paletteButtons.length - 1]).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Page behind' })).not.toHaveFocus();
+
+    await user.tab();
+    expect(input).toHaveFocus();
+
+    await user.tab();
+    expect(paletteButtons[0]).toHaveFocus();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    expect(trigger).toHaveFocus();
+
+    await user.click(trigger);
+    const backdrop = screen.getByRole('dialog', { name: 'Command palette' }).parentElement as HTMLElement;
+    const mousedown = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    fireEvent(backdrop, mousedown);
+    expect(mousedown.defaultPrevented).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
+    expect(trigger).toHaveFocus();
   });
 });

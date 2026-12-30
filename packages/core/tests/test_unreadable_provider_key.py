@@ -125,7 +125,8 @@ def test_provider_key_status_schema_serializes_unreadable():
 
 
 @pytest.mark.asyncio
-async def test_planning_runner_turn_posts_message_when_provider_key_is_unreadable(monkeypatch):
+@pytest.mark.parametrize(("seen", "posts"), [([], 1), (["op-1"], 0)])
+async def test_planning_runner_turn_posts_message_when_provider_key_is_unreadable(monkeypatch, seen, posts):
     bad_row = ProviderCredential(
         provider_id="openai",
         api_key_enc=_foreign_ciphertext(),
@@ -144,7 +145,7 @@ async def test_planning_runner_turn_posts_message_when_provider_key_is_unreadabl
         model="gpt-5",
         budget_tokens=0,
         tokens=0,
-        planner={},
+        planner={"seen": seen},
         plan=[],
     )
     fake_session = SimpleNamespace(
@@ -191,10 +192,15 @@ async def test_planning_runner_turn_posts_message_when_provider_key_is_unreadabl
     monkeypatch.setattr(runner_mod.session_servers_repo, "list_for_session", AsyncMock(return_value=[]))
     monkeypatch.setattr(planning_runner_mod.chat_repo, "create", fake_chat_create)
 
+    monkeypatch.setattr(planning_runner_mod.chat_repo, "list_for_run",
+                        AsyncMock(return_value=[SimpleNamespace(id="op-1", role="operator")]))
+
     bus = _Bus()
     await planning_runner_mod.PlanningRunner(bus, "run-plan-1").turn()
 
-    assert len(posted) == 1
+    assert len(posted) == len(bus.published) == posts
+    if not posts:
+        return
     run_id, role, text, card = posted[0]
     assert run_id == "run-plan-1"
     assert role == "assistant"
@@ -227,7 +233,8 @@ async def test_run_planning_turn_posts_message_instead_of_failing_silently(monke
     async def broken_turn(self):
         raise creds_repo.UnreadableCredentialError("anthropic")
 
-    monkeypatch.setattr(planning_runner_mod.steer, "acquire_planning", AsyncMock(return_value=True))
+    monkeypatch.setattr(planning_runner_mod.steer, "mark_planning_dirty", AsyncMock(return_value=True))
+    monkeypatch.setattr(planning_runner_mod.steer, "acquire_planning", AsyncMock(return_value="token"))
     monkeypatch.setattr(planning_runner_mod.steer, "clear_planning_dirty", AsyncMock(return_value=None))
     monkeypatch.setattr(planning_runner_mod.steer, "planning_dirty", AsyncMock(return_value=False))
     monkeypatch.setattr(planning_runner_mod.steer, "release_planning", AsyncMock(return_value=None))
@@ -428,7 +435,8 @@ async def test_run_planning_turn_posts_retry_message_on_unexpected_exception(mon
     async def broken_turn(self):
         raise RuntimeError("unexpected failure")
 
-    monkeypatch.setattr(planning_runner_mod.steer, "acquire_planning", AsyncMock(return_value=True))
+    monkeypatch.setattr(planning_runner_mod.steer, "mark_planning_dirty", AsyncMock(return_value=True))
+    monkeypatch.setattr(planning_runner_mod.steer, "acquire_planning", AsyncMock(return_value="token"))
     monkeypatch.setattr(planning_runner_mod.steer, "clear_planning_dirty", AsyncMock(return_value=None))
     monkeypatch.setattr(planning_runner_mod.steer, "planning_dirty", AsyncMock(return_value=False))
     monkeypatch.setattr(planning_runner_mod.steer, "release_planning", AsyncMock(return_value=None))
@@ -468,6 +476,7 @@ async def test_unreadable_key_posts_nothing_once_the_run_has_started(monkeypatch
 
     bus = _Bus()
     r = planning_runner_mod.PlanningRunner(bus, "run-plan-4")
+    monkeypatch.setattr(r, "_has_new_input", AsyncMock(return_value=True))
     monkeypatch.setattr(r, "_sync_model", AsyncMock(return_value=True))
     monkeypatch.setattr(r, "_load", AsyncMock(side_effect=creds_repo.UnreadableCredentialError("openai")))
     await r.turn()

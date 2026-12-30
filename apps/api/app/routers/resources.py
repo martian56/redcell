@@ -20,6 +20,7 @@ from redcell_core.bus import (
 )
 from redcell_core.config import settings
 from redcell_core.db import session_scope
+from redcell_core.engine import checkpoint
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.source_folder import source_problem
@@ -312,9 +313,11 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
             await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
         else:
             await reports_repo.delete(s, report.id)
+    await s.commit()
     if kept:
-        await s.commit()
         raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
+    await _lock_session(s, sid)
+    await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
     await sessions_repo.delete(s, sid)
     await _release_kept_vpn(sid, "the session was deleted")
 

@@ -276,7 +276,7 @@ export function SettingsPage() {
                     return (
                       <div className="prow" key={p.id}>
                         <span className="plogo">{p.label[0]}</span>
-                        <div style={{ flex: 1 }}>
+                        <div className="min-w-0 flex-1">
                           <div className="pn">{p.label}</div>
                           <div className="pm">
                             {p.models.length

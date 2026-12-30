@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './Icon';
 
@@ -11,7 +19,7 @@ function tabStops(panel: HTMLElement): HTMLElement[] {
   );
 }
 
-function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
+export function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
   const from = e.target as HTMLElement;
   if (e.key !== 'Tab' || e.defaultPrevented) return;
   const area = e.currentTarget.contains(from) ? e.currentTarget : from.closest<HTMLElement>('[data-popover]');
@@ -23,6 +31,21 @@ function keepTabInside(e: ReactKeyboardEvent<HTMLElement>) {
   if (!leaving) return;
   e.preventDefault();
   (e.shiftKey ? last : first)?.focus();
+}
+
+export function useRestoreFocusOnClose(panelRef: RefObject<HTMLElement | null>) {
+  const [focusedAtOpen] = useState(() => document.activeElement);
+
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (!panel) return;
+    const active = document.activeElement;
+    const opener = active === document.body || panel.contains(active) ? focusedAtOpen : active;
+    return () => {
+      if (panel.isConnected || document.activeElement !== document.body) return;
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    };
+  }, [focusedAtOpen, panelRef]);
 }
 
 interface PanelProps {
@@ -40,18 +63,7 @@ export function Dialog({ open, ...panel }: PanelProps & { open: boolean }) {
 function DialogPanel({ onClose, title, children, footer, width = 460 }: PanelProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const [focusedAtOpen] = useState(() => document.activeElement);
-
-  useEffect(() => {
-    const panel = panelRef.current;
-    if (!panel) return;
-    const active = document.activeElement;
-    const opener = active === document.body || panel.contains(active) ? focusedAtOpen : active;
-    return () => {
-      if (panel.isConnected || document.activeElement !== document.body) return;
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, [focusedAtOpen]);
+  useRestoreFocusOnClose(panelRef);
 
   useEffect(() => {
     const body = bodyRef.current;

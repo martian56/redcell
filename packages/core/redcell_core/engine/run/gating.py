@@ -22,6 +22,15 @@ def _is_ip(value: str) -> bool:
     return bool(_IP_RE.match(value))
 
 
+def _prefix_matches(arguments: dict[str, Any], pattern: str) -> bool:
+    if not pattern:
+        return False
+    return any(
+        isinstance(v, str) and (v.startswith(pattern) or v.lstrip().startswith(pattern))
+        for v in arguments.values()
+    )
+
+
 _RATE_LIMIT_RE = re.compile(r"\b(429|503)\b")
 
 
@@ -192,7 +201,7 @@ class GatingMixin:
                 if rule.pattern_type == "literal" and rule.pattern in target:
                     matched_rule = rule
                     break
-                if rule.pattern_type == "prefix" and target.startswith(rule.pattern):
+                if rule.pattern_type == "prefix" and _prefix_matches(arguments, rule.pattern):
                     matched_rule = rule
                     break
                 if rule.pattern_type == "regex":

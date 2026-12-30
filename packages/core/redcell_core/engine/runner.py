@@ -34,7 +34,7 @@ from ..repositories import vpn_profiles as vpn_repo
 from ..repositories.provider_credentials import UnreadableCredentialError
 from ..schemas import ExecutionSettings, LlmSettings
 from ..storage import storage  # noqa: F401
-from . import context_window, media, pivot
+from . import checkpoint, context_window, media, pivot
 from .browser import BrowserManager
 from .engagement import FULL, clear_run_mode, detect_engagement_mode
 from .execution import ExecResult, build_backend, build_device_backend, build_local_device_backend
@@ -260,8 +260,18 @@ class LiveRunner(
             raise
         finally:
             await self._close_agents(outcome)
+            await self._forget_if_deleted()
         if self._learn_due:
             await self._learn_from_run()
+
+    async def _forget_if_deleted(self) -> None:
+        try:
+            async with session_scope() as s:
+                run = await runs_repo.get(s, self.run_id)
+                if run is None or await sessions_repo.get(s, run.session_id, for_update=True) is None:
+                    await checkpoint.forget(s, [self.run_id])
+        except Exception:
+            get_logger("engine.runner").exception("could not delete the checkpoints of run %s", self.run_id)
 
     async def _cancelled_agent_status(self) -> str | None:
         try:
@@ -809,6 +819,7 @@ class LiveRunner(
         return "\n".join(lines)
 
     async def _plan(self, state: _State) -> _State:
+        await checkpoint.prune(self.run_id)
         state = await self._settle(state)
         await self._gate()
         if await self._stopped():
