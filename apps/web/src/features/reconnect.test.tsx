@@ -40,7 +40,7 @@ import { LiveFeedPanel } from '@/app/panels/LiveFeedPanel';
 import { Reconnecting } from '@/components/ui/Reconnecting';
 import { useUI } from '@/store/ui';
 import { useCompactions, useRunContext } from './contextHooks';
-import { usePlan, useSessionChat } from './hooks';
+import { usePlan, useRunEventLog, useSessionChat } from './hooks';
 
 const message = (id: string, ts: string) =>
   ({ id, runId: 'run-1', role: 'assistant', text: id, ts }) as unknown as ChatMessage;
@@ -171,14 +171,14 @@ it('ignores a first activity load that fails after a reconnect already recovered
   const load = vi
     .spyOn(h.api.events, 'history')
     .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
-  render(<LiveFeedPanel />);
+  const { result } = renderHook(() => useRunEventLog('run-1'));
   act(() => h.eventLinks[0]!(false));
   act(() => h.eventLinks[0]!(true));
   await settle();
-  expect(screen.getByText('scan started')).toBeInTheDocument();
+  expect(result.current.events).toHaveLength(1);
   fail(new Error('504'));
   await settle();
-  expect(screen.queryByRole('alert')).toBeNull();
+  expect(result.current.failed).toBe(false);
   load.mockRestore();
 });
 
