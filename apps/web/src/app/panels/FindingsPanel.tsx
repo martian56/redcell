@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client';
+import type { ChatAttachment, Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
@@ -21,6 +21,8 @@ import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
+const SORT_OPTIONS = ['newest', 'severity'] as const;
+const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -203,19 +205,20 @@ export function FindingsPanel() {
   const [q, setQ] = useUrlState('findingQuery', { default: '', debounce: 250 });
   const [sev, setSev] = useUrlState('findingSeverity', { default: '', parse: oneOf(SEVERITY_FILTER), history: 'replace' });
   const [statusFilter, setStatusFilter] = useUrlState<string>('findingStatus', { default: '', parse: oneOf(FINDING_STATUSES), history: 'replace' });
+  const [sort, setSort] = useUrlState<string>('findingSort', { default: 'newest', parse: oneOf(SORT_OPTIONS), history: 'replace' });
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const { dupsOf, isDup } = useMemo(() => duplicateGroups(data ?? []), [data]);
-  const filtered = useMemo(
-    () =>
-      (data ?? []).filter(
-        (f) =>
-          (!sev || f.severity === sev) &&
-          (!statusFilter || f.status === statusFilter) &&
-          (!q || `${f.title} ${f.location} ${f.id}`.toLowerCase().includes(q.toLowerCase())),
-      ),
-    [data, sev, statusFilter, q],
-  );
+  const filtered = useMemo(() => {
+    const base = (data ?? []).filter(
+      (f) =>
+        (!sev || f.severity === sev) &&
+        (!statusFilter || f.status === statusFilter) &&
+        (!q || `${f.title} ${f.location} ${f.id}`.toLowerCase().includes(q.toLowerCase())),
+    );
+    if (sort !== 'severity') return base;
+    return [...base].sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || b.cvss - a.cvss);
+  }, [data, sev, statusFilter, q, sort]);
 
   if (loadFailed(query)) return <LoadError what="the findings" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -280,6 +283,18 @@ export function FindingsPanel() {
             options={[
               { value: '', label: 'All statuses' },
               ...FINDING_STATUSES.map((s) => ({ value: s, label: findingStatusLabel(s) })),
+            ]}
+          />
+        </div>
+        <div className="w-36 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
+          <Select
+            value={sort}
+            onChange={setSort}
+            placeholder="Sort"
+            className="!h-7 !py-0 !text-[11px] phone:!h-auto phone:min-h-[var(--rc-tap-min)]"
+            options={[
+              { value: 'newest', label: 'Newest first' },
+              { value: 'severity', label: 'Most severe first' },
             ]}
           />
         </div>
