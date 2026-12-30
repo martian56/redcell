@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router-dom';
 import type { ProxyEntry } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -32,7 +33,9 @@ function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={qc}>
-      <ProxyPanel />
+      <MemoryRouter>
+        <ProxyPanel />
+      </MemoryRouter>
     </QueryClientProvider>,
   );
 }
