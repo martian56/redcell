@@ -3,6 +3,7 @@ export type {
   ApiClient,
   BrowserOwnerState,
   Unsubscribe,
+  LinkListener,
   CreateSessionInput,
   UpdateSessionInput,
   CreateDraftSessionInput,

@@ -32,6 +32,13 @@ def _sent(url, method="GET", body=None, response=None):
     ("SQL injection in `user` parameter", "/login", f"{HOST}/login", "user=a'&pw=b"),
     ("NoSQL injection in 'user' parameter", "/login", f"{HOST}/login", '{"user": {"$ne": 1}}'),
     ("Missing headers", HOST, f"{HOST}/", None),
+    ("Missing headers", f"{HOST}/login, {HOST}/register", f"{HOST}/login", None),
+    ("Missing headers", f"{HOST}/login; {HOST}/register", f"{HOST}/login", None),
+    ("Missing headers", f"{HOST}/login, {HOST}/register?id=1", f"{HOST}/login", None),
+    ("Missing headers", "/login, 10.0.0.5:5000/register?id=1", f"{HOST}/login", None),
+    ("Missing headers", "http://t.lab/login, http://t.lab/item?id=1", "http://t.lab/login", None),
+    ("Missing headers", "/login, t.lab?id=1", f"{HOST}/login", None),
+    ("Missing headers", f"{HOST}/a,b", f"{HOST}/a,b", None),
 ])
 def test_requests_that_show_the_finding(title, location, url, body):
     entry = _sent(url, "POST" if body else "GET", body)
@@ -43,11 +50,16 @@ def test_requests_that_show_the_finding(title, location, url, body):
     ("SQL injection", f"{HOST}/items?id=1", f"{HOST}/items?page=1"),
     ("SQL injection in sort parameter", f"{HOST}/items?q=1&sort=1", f"{HOST}/items?q=1"),
     ("SQL injection in id parameter", f"{HOST}/items", f"{HOST}/items"),
+    ("SQL injection", "/items ?id=", f"{HOST}/items"),
+    ("SQL injection", "/items (?id=)", f"{HOST}/items"),
+    ("SQL injection", "/items query:?id=", f"{HOST}/items"),
     ("SQL injection", f"{HOST}/items", "http://10.0.0.50:5000/items"),
     ("SQL injection", f"{HOST}/items", "http://10.0.0.5:8080/items"),
     ("Hard coded key", "src/app.py:12", f"{HOST}/src/app.py"),
     ("Missing headers", HOST, f"{HOST}/robots.txt"),
     ("Anything", "", f"{HOST}/"),
+    ("Missing headers", f"{HOST}/a,b", f"{HOST}/a"),
+    ("Missing headers", f"{HOST}/login, {HOST}/register", f"{HOST}/register"),
 ])
 def test_requests_that_do_not(title, location, url):
     assert matching([_sent(url)], title, location, "10.0.0.5:5000") == []
