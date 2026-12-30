@@ -15,6 +15,17 @@ def test_price_strips_vendor_prefix():
     assert price_for("z-ai/glm-5.2") == (1.19516, 4.18306)
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_price_uses_the_longest_matching_model_prefix(monkeypatch, reverse):
+    from redcell_core.engine import pricing
+
+    if reverse:
+        monkeypatch.setattr(pricing, "PRICES", dict(reversed(pricing.PRICES.items())))
+
+    assert price_for("gpt-5.4-mini-fast") == (0.75, 4.5)
+    assert price_for("gpt-5.4-fast") == (2.5, 15.0)
+
+
 def test_price_family_fallback_for_unknown_variant():
     assert price_for("glm-5.9") is not None
 
