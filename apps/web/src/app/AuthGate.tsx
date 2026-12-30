@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useApi } from '@/lib/api';
 import { loginErrorMessage } from '@/lib/errors';
 import { useSession } from '@/store/session';
@@ -21,10 +21,12 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const signOut = useSession((s) => s.signOut);
 
   const [checking, setChecking] = useState(true);
+  const [unreachable, setUnreachable] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const retryNowRef = useRef<(() => void) | null>(null);
 
   // Server cookie is the source of truth: clear a stale client flag so login
   // shows instead of a dashboard that 401s. ?demo=1 skips this for demos.
@@ -39,28 +41,48 @@ export function AuthGate({ children }: { children: ReactNode }) {
       return;
     }
     let cancelled = false;
+    let inFlight = false;
+    let nextAttempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = (attempt: number) => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
       api.auth
         .me()
         .then(() => {
+          inFlight = false;
           if (cancelled) return;
+          setUnreachable(false);
           markAuthed();
           setChecking(false);
         })
         .catch((err: unknown) => {
+          inFlight = false;
           if (cancelled) return;
           if (isSessionRejected(err)) {
+            setUnreachable(false);
             signOut();
             setChecking(false);
             return;
           }
-          timer = setTimeout(() => check(attempt + 1), retryDelayMs(attempt));
+          if (attempt >= 1) {
+            setUnreachable(true);
+          }
+          nextAttempt = attempt + 1;
+          timer = setTimeout(() => check(nextAttempt), retryDelayMs(attempt));
         });
+    };
+    retryNowRef.current = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+      check(nextAttempt);
     };
     check(0);
     return () => {
       cancelled = true;
+      retryNowRef.current = null;
       if (timer) clearTimeout(timer);
     };
   }, [api, markAuthed, signOut]);
@@ -80,8 +102,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
 
   if (checking) {
     return (
-      <div className="grid h-screen w-screen place-items-center bg-bg">
-        <Spinner />
+      <div className="grid h-screen w-screen place-items-center bg-bg px-6 text-text">
+        <div className="flex flex-col items-center gap-4 text-center">
+          <Spinner />
+          {unreachable ? (
+            <>
+              <p role="status" className="text-[13px] text-muted">
+                Could not reach the server. Still trying to connect…
+              </p>
+              <Button variant="default" onClick={() => retryNowRef.current?.()}>
+                Try now
+              </Button>
+            </>
+          ) : null}
+        </div>
       </div>
     );
   }
