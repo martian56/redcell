@@ -97,7 +97,10 @@ async def create_knowledge(body: CreateKnowledgeInput):
 @router.put("/knowledge/{kid}", response_model=KnowledgeEntry)
 async def update_knowledge(kid: str, body: UpdateKnowledgeInput):
     data: dict = {}
-    if body.content is not None:
+    async with session_scope() as s:
+        stored = await memory_repo.get_knowledge(s, kid)
+        unchanged = stored is not None and stored.embedding is not None and stored.content == body.content
+    if body.content is not None and not unchanged:
         data["content"] = body.content
         data["embedding"] = await _embed(body.content)
     if body.category is not None:
