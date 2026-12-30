@@ -126,6 +126,10 @@ describe('plugins', () => {
   it.each([
     ['acme/lab', 'acme/lab'],
     ['https://github.com/acme/lab', 'acme/lab'],
+    ['https://www.github.com/acme/lab', 'acme/lab'],
+    ['github.com/acme/lab', 'acme/lab'],
+    ['www.github.com/acme/lab', 'acme/lab'],
+    ['github.com/acme/lab/tree/v1', 'acme/lab@v1'],
     ['https://github.com/acme/lab.git/', 'acme/lab'],
     ['https://github.com/acme/lab/tree/feature/x', 'acme/lab@feature/x'],
   ])('previews %s', async (source, expected) => {
@@ -169,6 +173,8 @@ describe('plugins', () => {
 
   it('refuses an address outside GitHub', async () => {
     await expect(client.plugins.preview({ source: 'https://evil.test/acme/lab' })).rejects.toThrow('422');
+    await expect(client.plugins.preview({ source: 'http://github.com/acme/lab' })).rejects.toThrow('422');
+    await expect(client.plugins.preview({ source: 'http://www.github.com/acme/lab' })).rejects.toThrow('422');
   });
 });
 

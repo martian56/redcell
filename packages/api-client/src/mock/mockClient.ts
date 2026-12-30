@@ -549,7 +549,7 @@ function mockPluginSource(text: string): string {
   const raw = text.trim();
   const match =
     /^([\w-]+)\/([\w.-]+)(?:@(.+))?$/.exec(raw) ??
-    /^https:\/\/github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
+    /^(?:https:\/\/)?(?:www\.)?github\.com\/([\w-]+)\/([\w.-]+)(?:\/tree\/(.+?))?\/?$/.exec(raw);
   if (!match) throw new Error('422 Enter a GitHub repository as owner/repo');
   const [, owner, repo = '', ref] = match;
   return `${owner}/${repo.replace(/\.git$/, '')}${ref ? `@${ref}` : ''}`;
