@@ -202,4 +202,33 @@ describe('FindingsPage', () => {
       if (origList) h.api.findings.list.mockImplementation(origList);
     }
   });
+
+  it('moves focus and selection across findings with ArrowDown and ArrowUp without mobile scroll', async () => {
+    h.phone = true;
+    await openPage();
+    const first = screen.getAllByText('SQL injection')[0]?.closest('[role="button"]') as HTMLElement;
+    const second = screen.getByText('Weak TLS').closest('[role="button"]') as HTMLElement;
+    const third = screen.getByText('Missing HSTS').closest('[role="button"]') as HTMLElement;
+    const detail = document.querySelector('.detail');
+
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    expect(detail).toHaveTextContent('Weak TLS');
+
+    // Crosses severity group boundary (high -> low).
+    fireEvent.keyDown(second, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(third);
+    expect(detail).toHaveTextContent('Missing HSTS');
+
+    fireEvent.keyDown(third, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(second);
+    expect(detail).toHaveTextContent('Weak TLS');
+
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
 });
