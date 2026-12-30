@@ -635,6 +635,8 @@ export function ChatPanel() {
   const [pending, setPending] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrap = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -768,7 +770,10 @@ export function ChatPanel() {
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key !== 'Escape') return;
+      const at = document.activeElement;
+      if (at === document.body || menuWrap.current?.contains(at)) menuButton.current?.focus();
+      setMenuOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1212,8 +1217,9 @@ export function ChatPanel() {
             ) : null
           }
           leftSlot={
-            <div className="relative flex-none">
+            <div ref={menuWrap} className="relative flex-none">
               <button
+                ref={menuButton}
                 type="button"
                 aria-label="Add context"
                 aria-haspopup="menu"

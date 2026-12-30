@@ -1449,3 +1449,40 @@ describe('copy without a clipboard', () => {
     await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
   });
 });
+
+describe('Escape in the Add context menu', () => {
+  const openFindings = async () => {
+    renderPanel();
+    const button = await screen.findByRole('button', { name: 'Add context' });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: /Reference a finding/ }));
+    expect(screen.getByPlaceholderText('Search...')).toHaveFocus();
+    return button;
+  };
+  const pressEscape = () => {
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Close menu' })).not.toBeInTheDocument();
+  };
+
+  it('returns the focus from the search field to the button', async () => {
+    const button = await openFindings();
+    pressEscape();
+    expect(button).toHaveFocus();
+  });
+
+  it('returns the focus to the button when nothing has it', async () => {
+    const button = await openFindings();
+    screen.getByPlaceholderText('Search...').blur();
+    expect(document.body).toHaveFocus();
+    pressEscape();
+    expect(button).toHaveFocus();
+  });
+
+  it('leaves the focus in the message box', async () => {
+    await openFindings();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    box.focus();
+    pressEscape();
+    expect(box).toHaveFocus();
+  });
+});
