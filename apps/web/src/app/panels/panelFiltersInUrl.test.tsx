@@ -75,6 +75,19 @@ it('keeps the host filters and ignores a source that is not there', async () => 
   expect(screen.queryByText('No hosts match the filter.')).toBeNull();
 });
 
+it('can clear a source filter when only one source is left', async () => {
+  const [host] = await h.client.attackSurface.hosts('ses-acme');
+  vi.spyOn(h.client.attackSurface, 'hosts').mockResolvedValue([
+    { ...host!, id: 'a', host: 'scanned.acme.test', source: 'nmap' },
+    { ...host!, id: 'b', host: 'other.acme.test', source: '' },
+  ]);
+  show(<AttackSurfacePanel />, '?hostSource=nmap');
+  expect(await screen.findByText('scanned.acme.test')).toBeInTheDocument();
+  expect(screen.queryByText('other.acme.test')).toBeNull();
+  await pick('nmap', 'All sources');
+  expect(screen.getByText('other.acme.test')).toBeInTheDocument();
+});
+
 it('keeps the interception tab', async () => {
   show(<InterceptionPanel />, '?interception=rules');
   fireEvent.click(screen.getByRole('button', { name: 'History' }));
