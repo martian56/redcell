@@ -13,6 +13,7 @@ from ..vpn_keeper import KeptVpn, get_vpn_keeper, persist_vpn_state
 WATCH_INTERVAL = 15.0
 GATE_WAIT = 90.0
 RECONNECT_BACKOFF = (5.0, 15.0, 30.0)
+BRIDGE_CLOSE_WAIT = 5.0
 
 _TAMPER = re.compile(
     r"\b(?:pkill|killall)\b[^;&|\n]*\b(?:openvpn|wireguard-go)\b"
@@ -48,6 +49,19 @@ class VpnMixin:
         if tasks is None:
             tasks = self._vpn_shell_tasks = []
         return tasks
+
+    async def _drop_own_bridges(self) -> None:
+        kept = get_vpn_keeper().get(self.session_id)
+        handed_over = kept.tasks if kept is not None and kept.run_id == self.run_id else []
+        bridges = [t for t in self._vpn_tasks() if not t.done() and t not in handed_over]
+        for t in bridges:
+            t.cancel()
+        if not bridges:
+            return
+        _, pending = await asyncio.wait(bridges, timeout=BRIDGE_CLOSE_WAIT)
+        if pending:
+            get_logger("engine.vpn").warning("%d shell bridges of run %s did not close in time",
+                                             len(pending), self.run_id)
 
     def _vpn_event(self) -> asyncio.Event:
         event = getattr(self, "_vpn_ready_event", None)

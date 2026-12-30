@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -1008,7 +1009,9 @@ async def test_lease_loss_during_vpn_teardown_aborts_container_commands(monkeypa
 
 
 async def test_bridge_cleanup_wait_is_bounded_after_lease_loss(fake_redis, monkeypatch):
-    monkeypatch.setattr(liveness, "REDIS_ANSWER", 0.05)
+    import redcell_core.engine.run.vpn as vpn_mod
+
+    monkeypatch.setattr(vpn_mod, "BRIDGE_CLOSE_WAIT", 0.05)
     lease = liveness.RunLease("run-bridge-timeout", "tok-1")
     started = asyncio.Event()
     release = asyncio.Event()
@@ -1021,7 +1024,9 @@ async def test_bridge_cleanup_wait_is_bounded_after_lease_loss(fake_redis, monke
             await asyncio.sleep(30)
         except asyncio.CancelledError:
             cancelled.set()
-            await release.wait()
+            while not release.is_set():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await release.wait()
 
     stubborn_task: list[asyncio.Task] = []
 
@@ -1100,6 +1105,66 @@ async def test_a_late_answer_to_the_first_ask_still_gives_one_owner(fake_redis, 
     token, _ = await liveness.acquire_owner("run-late", fake_redis)
     assert asks == [token, token]
     assert fake_redis.keys["run-owner:run-late"] == token
+
+
+async def test_a_worker_without_its_lease_starts_no_command():
+    lease = liveness.RunLease("run-fenced", "tok-1")
+    lease._lost = True
+    runner = LiveRunner(bus=None, run_id="run-fenced", lease=lease)
+    runner.backend = SimpleNamespace(run=AsyncMock())
+    with pytest.raises(asyncio.CancelledError):
+        await runner._exec("id")
+    runner.backend.run.assert_not_called()
+
+
+@pytest.mark.parametrize("already_kept", [False, True])
+async def test_lease_loss_during_handover_closes_only_bridges_still_owned(monkeypatch, already_kept):
+    import redcell_core.engine.run.vpn as vpn_mod
+
+    lease = liveness.RunLease("run-handover", "tok-1")
+    waiting = asyncio.Event()
+    keeper = SimpleNamespace(kept=None)
+    keeper.get = lambda session_id: keeper.kept
+    bridge = asyncio.create_task(asyncio.sleep(30))
+
+    async def fake_load(self):
+        self.session_id = "ses-handover"
+        self._vpn_tasks().append(bridge)
+        raise RuntimeError("stop here")
+
+    async def fake_handover(self):
+        if already_kept:
+            keeper.kept = SimpleNamespace(run_id=self.run_id, tasks=[bridge])
+        waiting.set()
+        await asyncio.sleep(30)
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    import redcell_core.engine.runner as runner_mod
+
+    monkeypatch.setattr(vpn_mod, "get_vpn_keeper", lambda: keeper)
+    monkeypatch.setattr(runner_mod, "session_scope", fake_scope)
+    monkeypatch.setattr(runner_mod.runs_repo, "set_failed", AsyncMock(return_value=None))
+    monkeypatch.setattr(runner_mod.sessions_repo, "get", AsyncMock(return_value=None))
+    monkeypatch.setattr(runner_mod.notifications_repo, "notify", AsyncMock())
+    monkeypatch.setattr(LiveRunner, "_load", fake_load)
+    monkeypatch.setattr(LiveRunner, "_report_failure", AsyncMock(return_value="boom"))
+    monkeypatch.setattr(LiveRunner, "_cleanup_target", AsyncMock())
+    monkeypatch.setattr(LiveRunner, "_hand_over_vpn", fake_handover)
+
+    task = asyncio.create_task(LiveRunner(bus=None, run_id="run-handover", lease=lease).run())
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=2)
+        lease._lost = True
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert bridge.cancelled() is not already_kept
+    finally:
+        bridge.cancel()
+        await asyncio.gather(bridge, return_exceptions=True)
 
 
 async def test_resume_running_enqueues_orphaned_queued_runs_and_skips_waiting(fake_redis, monkeypatch):
