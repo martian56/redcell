@@ -1,8 +1,9 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useShellList, useOpenShell, useCloseShell } from '@/features/hooks';
 import { useShells } from '@/store/shells';
+import { useUrlState } from '@/lib/urlState';
 import { disposeTerminal, reapTerminals } from '@/lib/terminals';
 import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
@@ -22,30 +23,43 @@ export function TerminalsPanel() {
   const sid = useUI((s) => s.activeSessionId);
   const query = useShellList(sid);
   const { data: shells, isLoading } = query;
-  const active = useShells((s) => s.active);
-  const setActive = useShells((s) => s.setActive);
+  const [urlShell, setUrlShell] = useUrlState('terminal', { default: '' });
+  const remembered = useShells((s) => (sid ? s.active[sid] : undefined));
+  const remember = useShells((s) => s.setActive);
   const openShell = useOpenShell(sid);
   const closeShell = useCloseShell(sid);
   const ordered = useMemo(() => orderShells(shells ?? []), [shells]);
 
+  const current =
+    ordered.find((s) => s.id === urlShell) ?? ordered.find((s) => s.id === remembered) ?? defaultShell(ordered);
+  const currentId = current?.id;
+
   useEffect(() => {
-    if (ordered.length === 0) return;
-    const activeExists = active && ordered.some((s) => s.id === active);
-    if (!activeExists) {
-      const first = defaultShell(ordered);
-      if (first) setActive(first.id);
-    }
-  }, [ordered, active, setActive]);
+    if (sid && currentId && currentId !== remembered) remember(sid, currentId);
+  }, [sid, currentId, remembered, remember]);
 
   useEffect(() => {
     if (!shells) return;
     reapTerminals(shells.map((s) => s.id));
   }, [shells]);
 
+  const shownSession = useRef(sid);
+  useEffect(() => {
+    shownSession.current = sid;
+    return () => {
+      shownSession.current = null;
+    };
+  }, [sid]);
+
+  const select = (id: string) => {
+    if (sid) remember(sid, id);
+    if (shownSession.current === sid) setUrlShell(id);
+  };
+
   const newTerminal = async () => {
     try {
       const shell = await openShell.mutateAsync(undefined);
-      setActive(shell.id);
+      select(shell.id);
     } catch {
       return;
     }
@@ -58,7 +72,9 @@ export function TerminalsPanel() {
       return;
     }
     disposeTerminal(id);
-    if (active === id) setActive(null);
+    if (id !== currentId) return;
+    if (sid) remember(sid, null);
+    if (shownSession.current === sid) setUrlShell('', 'replace');
   };
 
   const tabBar = (
@@ -70,15 +86,15 @@ export function TerminalsPanel() {
             key={s.id}
             className={cn(
               'group flex flex-none items-center rounded-[var(--radius)] border font-mono text-xs',
-              s.id === active
+              s.id === currentId
                 ? cn('border-border2 bg-panel2', closed ? 'text-muted' : 'text-text')
                 : cn('border-transparent hover:bg-panel', closed ? 'text-faint' : 'text-muted'),
             )}
           >
             <button
               type="button"
-              aria-pressed={s.id === active}
-              onClick={() => setActive(s.id)}
+              aria-pressed={s.id === currentId}
+              onClick={() => select(s.id)}
               className="flex items-center gap-2 py-1.5 pl-3 pr-2"
             >
               <StatusDot color={closed ? 'var(--color-faint)' : KIND_TONE[s.kind]} glow={s.status === 'running'} />
@@ -112,7 +128,6 @@ export function TerminalsPanel() {
   if (loadFailed(query)) return <LoadError what="the shells" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
 
-  const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
   const currentClosed = current ? isShellClosed(current) : false;
 
   return (

@@ -1,12 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render as baseRender, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import type { Shell } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' as string | null };
-  const shellsStore = { active: null as string | null, setActive: (id: string | null) => { shellsStore.active = id; } };
+  const shellsStore = {
+    active: {} as Record<string, string>,
+    setActive: (sessionId: string, id: string | null) => {
+      if (id) shellsStore.active[sessionId] = id;
+      else delete shellsStore.active[sessionId];
+    },
+  };
   const state = { shells: [] as Shell[] };
-  return { ui, shellsStore, state, close: vi.fn(async () => undefined) };
+  return { ui, shellsStore, state, close: vi.fn(async () => undefined), open: vi.fn() };
 });
 
 vi.mock('@/store/ui', () => ({
@@ -17,7 +25,7 @@ vi.mock('@/store/shells', () => ({
 }));
 vi.mock('@/features/hooks', () => ({
   useShellList: () => ({ data: h.state.shells, isLoading: false }),
-  useOpenShell: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useOpenShell: () => ({ mutateAsync: h.open, isPending: false }),
   useCloseShell: () => ({ mutateAsync: h.close }),
 }));
 vi.mock('@/lib/terminals', () => ({
@@ -39,9 +47,27 @@ function shell(id: string, over: Partial<Shell>): Shell {
 }
 
 beforeEach(() => {
-  h.shellsStore.active = null;
+  h.shellsStore.active = {};
   h.state.shells = [];
 });
+
+let search = '';
+
+function Location() {
+  search = useLocation().search;
+  return null;
+}
+
+function render(ui: ReactElement, url = '/') {
+  return baseRender(ui, {
+    wrapper: ({ children }) => (
+      <MemoryRouter initialEntries={[url]}>
+        {children}
+        <Location />
+      </MemoryRouter>
+    ),
+  });
+}
 
 describe('TerminalsPanel', () => {
   it('lists running shells first and opens the first running one', () => {
@@ -103,4 +129,70 @@ it('gives each terminal its own labelled close button', () => {
   expect(close.parentElement!.closest('button')).toBeNull();
   fireEvent.click(close);
   expect(h.close).toHaveBeenCalledWith('sh-2');
+});
+
+it('keeps the picked terminal in the URL and restores it from there', () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  const first = render(<TerminalsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'sh-2' }));
+  expect(search).toBe('?terminal=sh-2');
+  first.unmount();
+
+  h.shellsStore.active = {};
+  render(<TerminalsPanel />, `/${search}`);
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-2');
+});
+
+it('keeps the picked terminal of a session when you come back to it', () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  const first = render(<TerminalsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'sh-2' }));
+  first.unmount();
+
+  render(<TerminalsPanel />);
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-2');
+});
+
+it('falls back to the default terminal when the URL names one that is gone', () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  render(<TerminalsPanel />, '/?terminal=gone');
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
+});
+
+it('moves to a running terminal after you close the selected one', async () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  const view = render(<TerminalsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'sh-2' }));
+  h.close.mockImplementationOnce(async () => {
+    h.state.shells = [shell('sh-1', {}), shell('sh-2', { status: 'closed' })];
+    return undefined;
+  });
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' })));
+  view.rerender(<TerminalsPanel />);
+
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
+  expect(search).toBe('');
+});
+
+it('does not change the URL when a new terminal opens after you left the panel', async () => {
+  h.state.shells = [shell('sh-1', {})];
+  let opened: (s: Shell) => void = () => undefined;
+  h.open.mockReturnValueOnce(new Promise<Shell>((resolve) => { opened = resolve; }));
+  function Page() {
+    const location = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        <span data-testid="path">{location.pathname}</span>
+        <button type="button" onClick={() => navigate('/elsewhere')}>leave</button>
+        {location.pathname === '/' ? <TerminalsPanel /> : null}
+      </>
+    );
+  }
+  render(<Page />);
+  fireEvent.click(screen.getByRole('button', { name: 'New' }));
+  fireEvent.click(screen.getByRole('button', { name: 'leave' }));
+  await act(async () => opened(shell('sh-new', {})));
+
+  expect(screen.getByTestId('path')).toHaveTextContent('/elsewhere');
 });
