@@ -15,6 +15,7 @@ _BLOCK_SCALAR = re.compile(r"^[|>][0-9+-]{0,2}(?:\s+#.*)?$")
 _DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 _SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'$")
 _LIST_KEYS = ("kinds", "keywords", "tools")
+SESSION_KINDS = ("general", "network", "osint", "code", "mobile")
 
 
 @dataclass
@@ -178,6 +179,14 @@ def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
         logger.warning("skill skipped: %s (%s)", path, exc)
         return None
 
+    unknown = [k for k in skill.kinds if k not in SESSION_KINDS]
+    if unknown:
+        logger.warning(
+            "skill %s has unknown kinds: %s (allowed: %s)",
+            path,
+            ", ".join(unknown),
+            ", ".join(SESSION_KINDS),
+        )
     skill.path = path
     skill.builtin = builtin
     skill.source = "builtin" if builtin else "directory"

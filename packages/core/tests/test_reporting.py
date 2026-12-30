@@ -329,14 +329,36 @@ def test_json_export_includes_description_and_distinct_status_counts():
 
 def test_sarif_preserves_new_statuses_and_description():
     findings = [
+        _finding(id="f-open", status="verified"),
         _finding(id="f-fixed", status="fixed", description="Patched in v2.1."),
+        _finding(id="f-fixed-retest", status="fixed", retest_status="fixed"),
+        _finding(id="f-fixed-repro", status="fixed", retest_status="reproducible"),
         _finding(id="f-acc", status="accepted_risk"),
     ]
     results = {r["properties"]["findingId"]: r for r in build_sarif(findings)["runs"][0]["results"]}
+    assert results["f-open"]["level"] == "error"
+    assert "kind" not in results["f-open"]
+    assert results["f-open"]["suppressions"] == []
+
     assert results["f-fixed"]["properties"]["status"] == "fixed"
     assert results["f-fixed"]["properties"]["description"] == "Patched in v2.1."
+    assert results["f-fixed"]["kind"] == "pass"
+    assert results["f-fixed"]["level"] == "none"
+    assert results["f-fixed"]["suppressions"] == []
+
+    assert results["f-fixed-retest"]["kind"] == "pass"
+    assert results["f-fixed-retest"]["level"] == "none"
+
+    assert results["f-fixed-repro"]["level"] == "error"
+    assert "kind" not in results["f-fixed-repro"]
+    assert results["f-fixed-repro"]["suppressions"] == []
+    assert results["f-fixed-repro"]["properties"]["retestConflict"] is True
+
     assert results["f-acc"]["properties"]["status"] == "accepted_risk"
     assert "description" not in results["f-acc"]["properties"]
+    assert results["f-acc"]["level"] == "error"
+    assert "kind" not in results["f-acc"]
+    assert results["f-acc"]["suppressions"] == [{"kind": "external", "status": "accepted"}]
 
 
 def test_pdf_renders_description_and_readable_statuses(monkeypatch):
@@ -1068,3 +1090,19 @@ def test_narrative_prompt_does_not_ask_for_posture_twice():
 
     assert "headline risk, and the overall security posture" not in _SYSTEM
     assert "without repeating the executive summary" in _SYSTEM
+
+
+@pytest.mark.parametrize("kind", ["code", "osint"])
+def test_fallback_overview_does_not_describe_a_network_test(kind):
+    sess = _session()
+    sess.kind = kind
+    finding = _finding(remediation=None, evidence_request=None, evidence_response=None)
+    overview = narrative_mod._fallback(sess, [finding], reason=narrative_mod.NO_MODEL)["overview"]
+    assert "attack surface" not in overview
+    assert "exploitable conditions" not in overview
+
+
+def test_every_session_kind_has_its_own_fallback_overview():
+    overviews = narrative_mod._FALLBACK_OVERVIEW
+    assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
+    assert len(set(overviews.values())) == len(overviews)
