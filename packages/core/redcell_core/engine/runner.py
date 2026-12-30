@@ -656,7 +656,7 @@ class LiveRunner(
         if proxy_url:
             self._vpn_missing = "This session has both an egress proxy and a VPN. Pick one of them, then Resume."
             return
-        if self.kind == "mobile":
+        if session.kind == "mobile":
             self._vpn_missing = "A VPN is not available for mobile sessions. Clear the VPN, then Resume."
             return
         profile = await vpn_repo.get(s, vid)

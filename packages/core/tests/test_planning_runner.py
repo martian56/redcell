@@ -179,7 +179,7 @@ async def test_a_vpn_picked_with_a_missing_proxy_carries_the_next_lookup(monkeyp
     sid, rid = await _draft()
     vid = await _vpn_profile()
     async with session_scope() as s:
-        await sessions_repo.update(s, sid, {"proxy_id": "gone"})
+        await sessions_repo.update(s, sid, {"proxy_id": "gone", "kind": "mobile"})
     monkeypatch.setattr(settings, "run_mode", "live")
     backend, built = _Backend(), []
     monkeypatch.setattr(planning_runner, "build_backend", lambda *a, **k: built.append(k["vpn"]) or backend)
@@ -199,13 +199,15 @@ async def test_a_vpn_picked_with_a_missing_proxy_carries_the_next_lookup(monkeyp
     monkeypatch.setattr(r, "_disconnect_vpn", disconnect)
     r.llm = _FakeLlm([
         _call("http_probe", url="https://app.acme.com/"),
-        _call("propose_settings", proxy_id="", vpn_profile_id=vid),
+        _call("propose_settings", kind="general", proxy_id="", vpn_profile_id=vid),
         _call("http_probe", url="https://app.acme.com/robots.txt"),
         _call("propose_settings", vpn_profile_id=""),
         _call("http_probe", url="https://app.acme.com/favicon.ico"),
     ][:3 if connects else 5])
     await r.turn()
-    probes = [_decode_tool(m)[0] for m in r.llm.seen[-1][0] if m["role"] == "tool"][::2]
+    results = [_decode_tool(m)[0] for m in r.llm.seen[-1][0] if m["role"] == "tool"]
+    probes, proposals = results[::2], results[1::2]
+    assert len(results) == (3 if connects else 5) and all(p["ok"] for p in proposals)
     assert "The proxy picked for this session no longer exists" in probes[0]["error"]
     assert built == ["openvpn"]
     if connects:
