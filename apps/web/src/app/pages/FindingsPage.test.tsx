@@ -165,4 +165,44 @@ describe('FindingsPage', () => {
       if (origList) h.api.findings.list.mockImplementation(origList);
     }
   });
+
+  it('renders a long location value in its own detail row', async () => {
+    const longLocation = 'http://localhost:8081/vulnerabilities/sqli_blind/ - parameter: id';
+    const items: Finding[] = [
+      {
+        id: 'find-long',
+        sessionId: 's1',
+        runId: null,
+        title: 'Blind SQL injection',
+        severity: 'high',
+        cvss: 8.2,
+        location: longLocation,
+        status: 'candidate',
+        createdAt: '2026-12-29T00:00:00Z',
+      },
+    ];
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => items);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await screen.findAllByText('Blind SQL injection');
+      const rows = Array.from(document.querySelectorAll('.detail .kv'));
+      const locationRow = rows.find((row) => row.querySelector('.k')?.textContent?.trim() === 'Location');
+      expect(locationRow).toBeTruthy();
+      expect(locationRow?.querySelector('.k')).toHaveTextContent('Location');
+      expect(locationRow?.querySelector('.v')).toHaveTextContent(longLocation);
+      expect(locationRow?.querySelector('.v')).toHaveClass('mono');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
 });
