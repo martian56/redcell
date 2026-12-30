@@ -46,6 +46,7 @@ SEV = {
     "low": colors.HexColor("#2f77c9"),
     "info": colors.HexColor("#5b6675"),
 }
+COVER_TARGETS = 5
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 _STATUS_LABELS = {
     "candidate": "Candidate",
@@ -202,10 +203,14 @@ def _cover(st, ctx) -> list:
     out.append(_p(REPORT_SUBTITLES.get(ctx.get("kind", ""), REPORT_SUBTITLES["network"]), st["subtitle"]))
     out.append(Spacer(1, 16 * mm))
     client = (ctx["session"].client or "").strip()
+    targets = ctx["session"].targets or []
+    shown_targets = ", ".join(targets[:COVER_TARGETS])
+    if len(targets) > COVER_TARGETS:
+        shown_targets += f" and {len(targets) - COVER_TARGETS} more"
     rows = [
         *([("Client", client)] if client and client.lower() not in PLACEHOLDERS else []),
         ("Engagement", ctx["session"].name),
-        ("Targets", ", ".join(ctx["session"].targets or []) or "unset"),
+        ("Targets", shown_targets or "unset"),
         ("Report ID", ctx["report_id"]),
         ("Date", _utc_date(ctx["generated_at"])),
         ("Classification", ctx["classification"]),
