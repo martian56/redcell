@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
+import { lastActive } from '@/lib/lastActive';
 import { onActivate } from '@/lib/onActivate';
 import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
+import { toast } from '@/components/ui/toast';
+import { errorDetail } from '@/lib/errors';
+import { sessionState } from '@/lib/sessionState';
 import { runPath, sessionPath } from '../useConsoleRun';
 import { APPROVE_PARAM, ASK_PARAM } from '../useJumpToQuestion';
 import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
@@ -49,8 +53,7 @@ function SessionCells({
   onOpen: () => void;
   confirm: (confirmation: Confirmation) => void;
 }) {
-  const waiting = !!s.waitingRunId;
-  const dot = waiting ? 'waiting' : s.status === 'active' ? 'live' : 'done';
+  const state = sessionState(s);
   const update = useUpdateSession();
   const remove = useDeleteSession();
   const { data: settings, isPending: settingsPending } = useSettings();
@@ -63,7 +66,7 @@ function SessionCells({
     <tr className="row" tabIndex={0} onClick={onOpen} onKeyDown={onActivate(onOpen)}>
       <td>
         <div className="name">
-          <span className={`sd ${dot}`} />
+          <span className={`sd ${state.dot}`} />
           <span>
             <span className="nn">{s.name}</span>
             {s.client ? <span className="cl"> / {s.client}</span> : null}
@@ -76,15 +79,14 @@ function SessionCells({
         </span>
       </td>
       <td data-label="Status">
-        {waiting ? (
-          <span className="status waiting">
-            {s.waitingForOperator?.kind === 'approval' ? 'Waiting for approval' : 'Waiting for you'}
-          </span>
-        ) : (
-          <span className={`status${s.status === 'active' ? ' live' : ''}`} style={{ textTransform: 'capitalize' }}>
-            {s.status}
-          </span>
-        )}
+        <span
+          role="status"
+          aria-label={`${s.name} status`}
+          className={state.tone ? `status relative ${state.tone}` : 'status relative'}
+        >
+          <span className="sr-only">{s.name}: </span>
+          {state.label}
+        </span>
       </td>
       <td data-label="Findings">
         <div className="sevbar">{sevBar(s.severityCounts)}</div>
@@ -111,7 +113,7 @@ function SessionCells({
         </div>
       </td>
       <td className="tright meta" data-label="Last active">
-        {timeAgo(s.createdAt)}
+        {timeAgo(lastActive(s))}
       </td>
       <td className="tright" data-label="Actions">
         <div className="row-actions flex justify-end gap-3" onClick={(e) => e.stopPropagation()}>
@@ -122,7 +124,13 @@ function SessionCells({
             data-tip={archived ? 'Restore to active' : 'Archive session'}
             onClick={(e) => {
               e.stopPropagation();
-              update.mutate({ id: s.id, input: { status: archived ? 'active' : 'archived' } });
+              update.mutate(
+                { id: s.id, input: { status: archived ? 'active' : 'archived' } },
+                {
+                  onError: (err) =>
+                    toast(errorDetail(err) ?? `Could not ${archived ? 'restore' : 'archive'} the session.`, 'error'),
+                },
+              );
             }}
           >
             {archived ? 'Restore' : 'Archive'}
