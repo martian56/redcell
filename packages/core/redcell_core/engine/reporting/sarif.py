@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from ...cwe import normalize_cwe_id, validate_cwe
 
@@ -15,6 +15,7 @@ _LEVEL_ORDER = ("note", "warning", "error")
 _PATH = re.compile(
     r"""(?<![^\s,;('"`<=\[])(?:[A-Za-z]:[\\/])?(?:[^\s,;:()'"`<>|#=]|\([\w.-]+\)(?=[\\/]))+"""
 )
+_WEB_LINK = re.compile(r"https?://\S+", re.I)
 _URL = re.compile(r"(?<![^\s,;(])(?:[a-z][\w+.-]*://\S+|\S+\?\S+)", re.I)
 _SPAN = r"L?(?P<line>\d+)(?!\d)(?:\s*[-\u2013]\s*L?(?P<end>\d+))?"
 _LINE_MARK = (
@@ -141,6 +142,15 @@ def _locations(location: str | None) -> list[dict]:
     return [{"message": {"text": text}}]
 
 
+def _is_web_link(reference: str) -> bool:
+    if not _WEB_LINK.fullmatch(reference):
+        return False
+    try:
+        return bool(urlsplit(reference).hostname)
+    except ValueError:
+        return False
+
+
 def build_sarif(findings) -> dict:
     rules: dict[str, dict] = {}
     results = []
@@ -169,7 +179,9 @@ def build_sarif(findings) -> dict:
         config = rule["defaultConfiguration"]
         config["level"] = max(config["level"], level, key=_LEVEL_ORDER.index)
         if references:
-            rule.setdefault("helpUri", references[0])
+            link = next((r for r in references if _is_web_link(r)), None)
+            if link:
+                rule.setdefault("helpUri", link)
             known = rule["properties"].setdefault("references", [])
             for ref in references:
                 if ref not in known and len(known) < 10:
@@ -188,13 +200,20 @@ def build_sarif(findings) -> dict:
                 props["retestConflict"] = True
         if retest_at:
             props["retestAt"] = retest_at
-        results.append({
+        result: dict = {
             "ruleId": rule_id,
             "level": level,
             "message": {"text": f"{f.title} ({f.severity}, CVSS {f.cvss})"},
             "locations": _locations(f.location),
             "properties": props,
-        })
+            "suppressions": [],
+        }
+        if f.status == "fixed" and retest_status != "reproducible":
+            result["kind"] = "pass"
+            result["level"] = "none"
+        elif f.status == "accepted_risk":
+            result["suppressions"] = [{"kind": "external", "status": "accepted"}]
+        results.append(result)
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
