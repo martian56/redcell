@@ -47,3 +47,7 @@ async def list_for_finding(s: AsyncSession, finding_id: str) -> list[FindingHist
         .order_by(FindingHistory.created_at.asc(), FindingHistory.id.asc())
     )
     return list((await s.scalars(stmt)).all())
+
+
+async def operator_fields(s: AsyncSession, finding_id: str) -> set[str]:
+    return {field for row in await list_for_finding(s, finding_id) for field in row.changes}
