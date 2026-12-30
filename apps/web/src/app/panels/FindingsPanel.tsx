@@ -3,6 +3,7 @@ import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
+import { onActivate } from '@/lib/onActivate';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
 import { FindingHistory } from '@/features/FindingHistory';
@@ -12,6 +13,7 @@ import {
   findingStatusLabel,
 } from '@/features/findingStatus';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -83,9 +85,11 @@ function duplicateGroups(findings: Finding[]) {
 
 function FindingFilesSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
   const api = useApi();
-  const { data, isLoading } = useFindingFiles(sessionId, findingId);
+  const query = useFindingFiles(sessionId, findingId);
+  const { data, isLoading } = query;
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
 
+  if (loadFailed(query)) return <LoadError what="the files" onRetry={query.refetch} />;
   if (isLoading) return null;
   if (!data || data.length === 0) return null;
   const images = data.map(fromFile).filter(showsInline);
@@ -121,9 +125,11 @@ function FindingFilesSection({ sessionId, findingId }: { sessionId: string; find
 }
 
 function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingId: string }) {
-  const { data, isLoading } = useEvidence(sessionId, findingId);
+  const query = useEvidence(sessionId, findingId);
+  const { data, isLoading } = query;
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  if (loadFailed(query)) return <LoadError what="the evidence" onRetry={query.refetch} />;
   if (isLoading) return <div className="py-2 text-xs text-faint">Loading evidence...</div>;
   if (!data || data.length === 0) return <div className="py-2 text-xs text-faint">No bound evidence.</div>;
 
@@ -184,7 +190,8 @@ export function FindingsPanel() {
   const engId = useUI((s) => s.activeSessionId);
   const selection = useUI((s) => s.selection);
   const select = useUI((s) => s.select);
-  const { data, isLoading } = useFindings(engId);
+  const query = useFindings(engId);
+  const { data, isLoading } = query;
   const setStatus = useSetFindingStatus();
   const merge = useMergeFindings();
   const [confirm, confirmDialog] = useConfirm();
@@ -209,6 +216,7 @@ export function FindingsPanel() {
     [data, sev, statusFilter, q],
   );
 
+  if (loadFailed(query)) return <LoadError what="the findings" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   const rows = data ?? [];
 
@@ -321,10 +329,14 @@ export function FindingsPanel() {
             const active = selection?.type === 'finding' && selection.id === f.id;
             const dupIds = dupsOf.get(f.id);
             const dismissed = f.status === 'dismissed';
+            const toggle = () => select(active ? null : { type: 'finding', id: f.id });
             return (
               <Fragment key={f.id}>
                 <tr
-                  onClick={() => select(active ? null : { type: 'finding', id: f.id })}
+                  tabIndex={0}
+                  aria-expanded={active}
+                  onClick={toggle}
+                  onKeyDown={onActivate(toggle)}
                   className={cn(
                     'cursor-pointer border-b border-border hover:bg-panel2',
                     active && 'bg-panel2',

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
@@ -109,5 +109,23 @@ describe('FindingsPanel', () => {
     expect(await screen.findByText('Visible new finding')).toBeInTheDocument();
     expect(search).toHaveValue('');
     expect(await screen.findByText('Created finding')).toBeInTheDocument();
+  });
+
+  it('opens and closes a finding with the keyboard', async () => {
+    show();
+    const row = (await screen.findByText('RC-001')).closest('tr') as HTMLElement;
+    expect(row).toHaveAttribute('tabindex', '0');
+    fireEvent.keyDown(row, { key: 'Enter' });
+    expect(useUI.getState().selection).toEqual({ type: 'finding', id: 'RC-001' });
+    expect(row).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.keyDown(row, { key: ' ' });
+    expect(useUI.getState().selection).toBeNull();
+  });
+
+  it('leaves the keys of the buttons inside a finding row alone', async () => {
+    show();
+    const row = (await screen.findByText('RC-001')).closest('tr') as HTMLElement;
+    fireEvent.keyDown(within(row).getByRole('button', { name: 'Edit' }), { key: 'Enter' });
+    expect(useUI.getState().selection).toBeNull();
   });
 });

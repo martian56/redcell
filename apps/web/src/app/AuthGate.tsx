@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useApi } from '@/lib/api';
+import { loginErrorMessage } from '@/lib/errors';
 import { useSession } from '@/store/session';
 import { Button, Spinner } from '@/components/ui/primitives';
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
@@ -70,8 +71,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     try {
       await api.auth.login(username, password);
       markAuthed();
-    } catch {
-      setError('That username and password do not match.');
+    } catch (err) {
+      setError(loginErrorMessage(err));
     } finally {
       setBusy(false);
     }

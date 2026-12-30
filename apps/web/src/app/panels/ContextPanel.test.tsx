@@ -76,4 +76,21 @@ describe('ContextPanel finding detail', () => {
     const dismissed = await screen.findByText('Dismissed');
     expect(dismissed.parentElement).toHaveClass('opacity-60', 'line-through');
   });
+
+  it('shows a selected finding without buttons that do nothing', async () => {
+    showWithFinding({
+      id: 'RC-13',
+      sessionId: 'ses-acme',
+      title: 'SQL injection',
+      severity: 'high',
+      cvss: 8.1,
+      location: '/login',
+      status: 'candidate',
+      remediation: 'Use bound parameters.',
+      createdAt: '2026-12-29T00:00:00Z',
+    });
+    expect(await screen.findByRole('heading', { name: 'SQL injection' })).toBeInTheDocument();
+    expect(screen.getByText('Use bound parameters.')).toBeInTheDocument();
+    expect(screen.queryAllByRole('button')).toEqual([]);
+  });
 });
