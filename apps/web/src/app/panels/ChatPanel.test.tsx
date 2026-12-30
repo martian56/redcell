@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
+import { shortDate } from '@/lib/format';
 import { useReadAloud } from '@/store/readAloud';
 import type { ChatAttachment, ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
@@ -1138,6 +1139,15 @@ describe('jumping to a waiting question', () => {
     await screen.findByText('Which scope first?');
     await waitFor(() => expect(ui.questionHandled).toHaveBeenCalledWith(3));
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it('shows the time as well as the date on a message from an earlier day', async () => {
+    renderPanel();
+    await screen.findByText('Which scope first?');
+    const row = document.querySelector('[data-msg-id="m2"]') as HTMLElement;
+    const at = '2026-12-01T09:02:00Z';
+    const time = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    expect(within(row).getByText(`${shortDate(at)}, ${time}`)).toBeInTheDocument();
   });
 
   it('marks a question without options as needing an answer while the run waits on it', async () => {
