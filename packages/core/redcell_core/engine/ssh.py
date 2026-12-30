@@ -22,17 +22,15 @@ def _known_hosts_path() -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         if not path.exists():
             path.touch()
-        if not os.access(path, os.W_OK):
-            raise PermissionError(f"{path} is not writable")
-        return path
     except OSError:
         if path.exists():
-            if not os.access(path, os.R_OK):
-                raise
-            return path
+            raise
         fallback = Path(tempfile.gettempdir()) / "redcell_known_hosts"
         fallback.touch(exist_ok=True)
         return fallback
+    if not os.access(path, os.R_OK):
+        raise PermissionError(f"The SSH known hosts file {path} cannot be read. Give REDCELL read access to it.")
+    return path
 
 
 def _host_pattern(host: str, port: int) -> str:
@@ -53,8 +51,14 @@ async def _learn(path: Path, host: str, port: int) -> None:
     if key is None:
         raise asyncssh.HostKeyNotVerifiable(f"no host key offered by {host}")
     line = f"{_host_pattern(host, port)} {key.export_public_key().decode().strip()}\n"
-    with path.open("a") as f:
-        f.write(line)
+    try:
+        with path.open("a") as f:
+            f.write(line)
+    except OSError as exc:
+        raise asyncssh.HostKeyNotVerifiable(
+            f"{_host_pattern(host, port)} is not in the SSH known hosts file {path}, and its key could not be saved "
+            f"there ({exc.strerror or exc}). Make the file writable or add the host's key to it, then connect again."
+        ) from exc
 
 
 async def connect(host: str, *, username: str | None = None, password: str | None = None,

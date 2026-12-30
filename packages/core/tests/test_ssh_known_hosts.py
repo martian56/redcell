@@ -6,6 +6,7 @@ import asyncio
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import asyncssh
 import pytest
@@ -40,13 +41,48 @@ def test_known_hosts_preserves_readable_readonly_file_and_rejects_changed_key(tm
     assert learned is False
 
 
+def test_new_host_with_a_readonly_file_fails_with_a_clear_message(tmp_path, monkeypatch):
+    readonly = tmp_path / "known_hosts"
+    pinned = "other.example ssh-ed25519 ORIGINAL\n"
+    readonly.write_text(pinned)
+    readonly.chmod(0o444)
+    monkeypatch.setenv("REDCELL_KNOWN_HOSTS", str(readonly))
+    real_open = Path.open
+    attempts = []
+
+    def deny_append(self, mode="r", *args, **kwargs):
+        if self == readonly and mode == "a":
+            raise PermissionError(13, "Permission denied")
+        return real_open(self, mode, *args, **kwargs)
+
+    async def fake_get_host_key(host: str, port: int = 22):
+        return SimpleNamespace(export_public_key=lambda: b"ssh-ed25519 NEW\n")
+
+    async def fake_connect(host: str, **opts):
+        attempts.append(opts["known_hosts"])
+        raise asyncssh.HostKeyNotVerifiable("unknown host")
+
+    monkeypatch.setattr(Path, "open", deny_append)
+    monkeypatch.setattr(asyncssh, "get_server_host_key", fake_get_host_key)
+    monkeypatch.setattr(asyncssh, "connect", fake_connect)
+
+    with pytest.raises(asyncssh.HostKeyNotVerifiable) as caught:
+        asyncio.run(ssh_mod.reconnect(None, "target.example", password="pw"))
+
+    message = str(caught.value)
+    assert "target.example" in message and str(readonly) in message
+    assert "Permission denied" in message and "Make the file writable" in message
+    assert attempts == [str(readonly)]
+    assert readonly.read_text() == pinned
+
+
 def test_known_hosts_fails_closed_when_existing_file_is_unreadable(tmp_path, monkeypatch):
     unreadable = tmp_path / "known_hosts"
     unreadable.write_text("target.example ssh-ed25519 ORIGINAL\n")
     monkeypatch.setenv("REDCELL_KNOWN_HOSTS", str(unreadable))
     monkeypatch.setattr(os, "access", lambda _path, _mode: False)
 
-    with pytest.raises(PermissionError):
+    with pytest.raises(PermissionError, match="cannot be read"):
         ssh_mod._known_hosts_path()
 
 
