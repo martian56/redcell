@@ -369,4 +369,23 @@ describe('Session settings exclusions', () => {
     fireEvent.change(field, { target: { value: 'payroll' } });
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('does not let a save in progress be discarded', async () => {
+    let refuse: (err: unknown) => void = () => undefined;
+    vi.spyOn(h.client.sessions, 'update').mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    renderPanel();
+    const field = (await screen.findByLabelText(/^Exclusions/)) as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: 'payroll intranet' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).toBeDisabled());
+
+    refuse(Object.assign(new Error('422'), { status: 422, detail: 'Refused.' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Refused.');
+    expect(field.value).toBe('payroll intranet');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Discard' })).not.toBeDisabled());
+  });
 });

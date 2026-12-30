@@ -122,6 +122,7 @@ export function SessionSettingsPanel() {
             <button
               type="button"
               className="btn ghost"
+              disabled={update.isPending}
               onClick={() => {
                 setError(null);
                 setValues(saved);
