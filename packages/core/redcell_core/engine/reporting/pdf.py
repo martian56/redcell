@@ -408,6 +408,22 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     return block
 
 
+MAX_HOST_PORTS = 20
+
+
+def _ports_text(ports) -> str:
+    lines = []
+    for p in ports or []:
+        if isinstance(p, dict):
+            line = " ".join(str(v) for v in (p.get("port"), p.get("service")) if v)
+            lines.append(f"{line} ({p['version']})" if p.get("version") else line)
+        else:
+            lines.append(str(p))
+    if len(lines) > MAX_HOST_PORTS:
+        lines[MAX_HOST_PORTS:] = [f"and {len(lines) - MAX_HOST_PORTS} more"]
+    return "\n".join(lines) or "-"
+
+
 def build_pdf(ctx: dict) -> bytes:
     st = _styles()
     findings = sorted(ctx["findings"], key=lambda f: (SEV_ORDER.get(f.severity, 9), -(f.cvss or 0)))
@@ -480,12 +496,12 @@ def build_pdf(ctx: dict) -> bytes:
     if hosts:
         story.append(PageBreak())
         story.append(_p("Attack Surface", st["h1"]))
-        rows = [[_p("Host", st["label"]), _p("IP", st["label"]), _p("Tech", st["label"]),
-                 _p("Source", st["label"])]]
+        rows = [[_p("Host", st["label"]), _p("IP", st["label"]), _p("Ports", st["label"]),
+                 _p("Tech", st["label"]), _p("Source", st["label"])]]
         for h in hosts:
-            rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]),
+            rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
                          _p(", ".join(h.tech or []) or "-", st["small"]), _p(h.source or "-", st["small"])])
-        t = Table(rows, colWidths=[None, 34 * mm, 45 * mm, 26 * mm], repeatRows=1)
+        t = Table(rows, colWidths=[None, 28 * mm, 40 * mm, 36 * mm, 22 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),

@@ -145,12 +145,47 @@ def test_build_pdf_produces_a_valid_pdf():
         remediation="Use parameterized queries.")
     ctx = _base_ctx(
         [finding], _narrative(),
-        hosts=[SimpleNamespace(host="acme.test", ip="203.0.113.5", tech=["nginx"], source="target")],
+        hosts=[SimpleNamespace(host="acme.test", ip="203.0.113.5", tech=["nginx"], source="target",
+                               ports=[{"port": 80, "service": "http"}])],
         loot=[SimpleNamespace(kind="credential", label="admin", value="s3cret", source="dump")])
     data = build_pdf(ctx)
     assert isinstance(data, bytes)
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+
+
+def _hosts():
+    return [
+        SimpleNamespace(host="a.b", ip="1.1.1.1", tech=[], source="nmap", ports=[
+            {"port": 443, "service": "https", "version": "nginx 1.18.0"}, {"port": 22, "service": "ssh"}]),
+        SimpleNamespace(host="c.d", ip=None, tech=["Kong"], source="target", ports=[]),
+        SimpleNamespace(host="e.f", ip="2.2.2.2", tech=[], source="", ports=[{"port": n} for n in range(1, 31)]),
+    ]
+
+
+def test_pdf_attack_surface_lists_the_open_ports_of_each_host(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+
+    data = build_pdf(_base_ctx([], _narrative(with_findings=False), hosts=_hosts()))
+
+    assert data[:5] == b"%PDF-"
+    assert "Ports" in shown
+    assert "443 https (nginx 1.18.0)\n22 ssh" in shown
+    assert shown.count("-") >= 1
+    many = next(t for t in shown if t.startswith("1\n2\n3\n"))
+    assert many.count("\n") == 20 and many.endswith("20\nand 10 more")
+    assert "21" not in many.split("\n")
+
+
+def test_json_export_lists_the_ports_of_each_host():
+    export = build_json_export(report_ref="R", title="T", kind="network", generated_at="t", session=_session(),
+                               findings=[], hosts=_hosts(), loot=[], intel_entities=[], narrative={})
+    assert export["hosts"][0] == {"host": "a.b", "ip": "1.1.1.1", "tech": [], "ports": [
+        {"port": 443, "service": "https", "version": "nginx 1.18.0"}, {"port": 22, "service": "ssh"}]}
+    assert export["hosts"][1]["ports"] == []
+    assert len(export["hosts"][2]["ports"]) == 30
 
 
 def test_findings_index_shows_the_whole_finding_id_on_one_line():
