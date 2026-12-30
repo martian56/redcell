@@ -136,6 +136,50 @@ severity and blocked actions. It is told to check it before telling you whether
 something did or did not happen. The summary it passes to `finish` is always posted to
 the run chat as the closing message.
 
+## Interception modes
+
+Each session has an interception mode. It is read again for every tool call
+that goes through interception, so changing it on a live session takes effect
+on the next such call.
+
+| Mode | What happens |
+| --- | --- |
+| `autonomous` | Tool calls run without asking. Interception rules are not checked. |
+| `supervised` | Rules are checked first (see below). A call that no rule allows or denies pauses for your approval, except bookkeeping tools such as `update_plan`, `record_finding` and `finish`, which only pause when a `pause` rule matches them. |
+| `rules` | Only your rules act. A call that matches no rule, or matches an `allow` rule, runs without asking. |
+
+**Rules.** Rules belong to a session and are written in the Interception
+panel, on the Rules tab. The first rule that matches a call decides it, so
+order matters when rules overlap. A rule has four fields:
+
+- **Tool**: an exact tool name, or blank to match every tool.
+- **Pattern**: the text to look for in the call arguments.
+- **Type**: how the pattern is matched. `literal` looks for the pattern as a
+  substring of the JSON-encoded arguments. `prefix` matches when any string
+  argument value starts with the pattern. `regex` searches the JSON-encoded
+  arguments with a regular expression, which is checked when the rule is
+  created.
+- **Action**: `pause` asks you before the call runs, `allow` lets it run
+  without asking (useful in `supervised` mode for calls you trust), and
+  `deny` blocks it outright.
+
+**Approvals.** A paused call appears on the Pending tab of the Interception
+panel with its tool, arguments and the rule that matched, and the run feed
+shows that it is awaiting operator approval. You also get an "A run is
+waiting for approval" notification that links to the session. From the
+panel you can Approve the call, Deny it, or choose "Approve all of this
+kind for this run", which lets later calls of the same tool run without
+asking for the rest of that run. Decided calls stay visible on the History
+tab. If nobody answers within five minutes, the call is approved
+automatically, so do not leave a supervised run unattended if that matters.
+
+**Coverage.** Interception currently applies to the orchestrator's tool
+calls. Tool calls made by executors do not go through it yet, so
+`supervised` mode and `deny` rules do not prompt for or block the commands
+executors run. That gap is tracked in issue #514. Until it closes, treat
+interception as a check on the orchestrator, not as a guarantee that every
+command against the target was approved.
+
 ## Data retention
 
 - **Loot and credentials** the agent captures are stored in Postgres (the `loot`
