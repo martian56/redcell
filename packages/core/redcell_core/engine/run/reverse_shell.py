@@ -71,7 +71,8 @@ class ReverseShellMixin:
         async with session_scope() as s:
             await listeners_repo.set_status(s, listener_id, "listening")
             where = self._listener_where()
-            shell = await shells_repo.create(s, {"session_id": self.session_id, "kind": "reverse",
+            shell = await shells_repo.create(s, {"id": shells_repo.id_for_listener(listener_id),
+                                                 "session_id": self.session_id, "kind": "reverse",
                                                  "label": f"revsh :{port} @ {where}",
                                                  "status": "running", "host": where, "pty": True})
             shell_id = shell.id
@@ -81,6 +82,11 @@ class ReverseShellMixin:
             self._vpn_tasks().append(task)
         else:
             self._listener_tasks.append(task)
+
+    async def _close_remote_listener(self, listener_id: str, shell_id: str) -> None:
+        async with session_scope() as s:
+            await shells_repo.set_status(s, shell_id, "closed")
+            await listeners_repo.set_status(s, listener_id, "closed")
 
     async def _remote_listener_bridge(self, port: int, listener_id: str, shell_id: str) -> None:
         try:
@@ -93,10 +99,12 @@ class ReverseShellMixin:
                 from ..execution import _shq
                 cmd = f"docker exec -i {self.backend.name} python3 -c {_shq(inner)} {int(port)}"
                 proc = await conn.create_process(cmd, encoding=None)
+        except asyncio.CancelledError:
+            await self._close_remote_listener(listener_id, shell_id)
+            raise
         except Exception as exc:
+            await self._close_remote_listener(listener_id, shell_id)
             await self._event("listener", "steer", f"remote listener failed: {exc}")
-            async with session_scope() as s:
-                await shells_repo.set_status(s, shell_id, "closed")
             return
 
         async def pump_out() -> None:
@@ -170,3 +178,4 @@ class ReverseShellMixin:
             async with session_scope() as s:
                 await persist_shell_output(self.bus, s, shell_id)
                 await shells_repo.set_status(s, shell_id, "closed")
+                await listeners_repo.set_status(s, listener_id, "closed")

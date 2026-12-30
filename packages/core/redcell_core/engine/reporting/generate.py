@@ -29,6 +29,7 @@ from ...repositories import target_artifacts as target_artifacts_repo
 from ...schemas import LlmSettings, ReportSettings
 from ...storage import storage
 from ..run.plan import open_tasks
+from .footholds import open_footholds
 from .narrative import BAD_OUTPUT, MODEL_ERROR, NO_MODEL, write_narrative
 from .pdf import build_pdf
 from .sarif import build_sarif
@@ -187,7 +188,8 @@ async def generate_report(report_id: str) -> None:
             hosts = await hosts_repo.list_for_session(s, report.session_id)
             loot = await loot_repo.list_for_session(s, report.session_id)
             intel_entities, _ = await intel_repo.list_for_session(s, report.session_id)
-            left_on_target = await target_artifacts_repo.outstanding(s, report.session_id)
+            left_on_target = [*await open_footholds(s, report.session_id),
+                              *await target_artifacts_repo.outstanding(s, report.session_id)]
             cut_short = cut_short_runs(await runs_repo.list_for_session(s, report.session_id))
             kind = session.kind or "network"
             cfg = await settings_repo.get(s)
@@ -210,7 +212,8 @@ async def generate_report(report_id: str) -> None:
                                         api_base=api_base,
                                         reasoning_effort=base.reasoning_effort))
 
-        narrative = await write_narrative(llm, session, findings, hosts, loot, operator_fields=operator_fields)
+        narrative = await write_narrative(llm, session, findings, hosts, loot, operator_fields=operator_fields,
+                                          left_on_target=left_on_target)
         evidence_images = await _load_evidence_images(image_files) if "pdf" in formats else {}
         generated_at = ids.now_iso()
         report_ref = "RC-" + report_id.replace("rep-", "")[:8].upper()
