@@ -203,6 +203,25 @@ describe('KnowledgePage origins', () => {
     expect(within(dialog).getByText('technique')).toHaveClass('active');
   });
 
+  it('keeps a reopened form when an earlier save finishes', async () => {
+    let finish: (entry: KnowledgeEntry) => void = () => undefined;
+    const saved = await h.client.memory.knowledgeEntry('ke-4');
+    useToasts.setState({ toasts: [] });
+    vi.spyOn(h.client.memory, 'createKnowledge').mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    renderAt('/knowledge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    fireEvent.change(await screen.findByLabelText('Content'), { target: { value: 'First entry' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    fireEvent.change(await screen.findByLabelText('Content'), { target: { value: 'Second entry' } });
+    await act(async () => finish(saved));
+    await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain('Knowledge entry created'));
+    expect(screen.getByLabelText('Content')).toHaveValue('Second entry');
+  });
+
   it('still edits and deletes entries', async () => {
     renderWithUrl('/knowledge?tab=knowledge&entry=ke-4');
     const row = (await screen.findByText(/^Ask for a test account/)).closest('tr')!;
