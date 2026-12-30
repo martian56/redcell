@@ -51,6 +51,7 @@ def test_requests_that_show_the_finding(title, location, url, body):
     ("SQL injection in id parameter", f"{HOST}/items", f"{HOST}/items"),
     ("SQL injection", "/items ?id=", f"{HOST}/items"),
     ("SQL injection", "/items (?id=)", f"{HOST}/items"),
+    ("SQL injection", "/items query:?id=", f"{HOST}/items"),
     ("SQL injection", f"{HOST}/items", "http://10.0.0.50:5000/items"),
     ("SQL injection", f"{HOST}/items", "http://10.0.0.5:8080/items"),
     ("Hard coded key", "src/app.py:12", f"{HOST}/src/app.py"),

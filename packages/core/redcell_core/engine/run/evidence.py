@@ -14,7 +14,6 @@ from ...repositories.findings import canonical_location
 _DEFAULT_PORT = {"http": 80, "https": 443}
 _SCANS = ("NMAP_SCAN",)
 _METHOD_RE = re.compile(r"^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+", re.I)
-_URL_WITH_QUERY_RE = re.compile(r"[^?]*\w[^?]*\?")
 _BODY_NAME_RE = re.compile(r"(?:^|[&\s])([\w.\[\]-]+)=")
 _TITLE_PARAM_RES = (
     re.compile(r"[`'\"]([\w.\[\]-]+)[`'\"]\s+(?:\w+\s+)?param", re.I),
@@ -95,7 +94,7 @@ def matching(entries: Iterable[Any], title: str, location: str, default_host: st
         return []
     in_location = want.params - {"submit"}
     words = _METHOD_RE.sub("", location.strip()).split()[1:]
-    note = " ".join(w for w in words if not _URL_WITH_QUERY_RE.match(w))
+    note = " ".join(w for w in words if "?" not in w or not set("/.") & set(w.partition("?")[0]))
     in_title = _title_params(f"{title or ''} {note}")
     needed = in_title & in_location or in_location or in_title
     scored = []
