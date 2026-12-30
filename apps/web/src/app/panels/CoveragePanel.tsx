@@ -1,6 +1,7 @@
 import { useUI } from '@/store/ui';
 import { useCoverageStats, useCoverageHosts } from '@/features/hooks';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 
 const th =
   'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
@@ -33,8 +34,14 @@ function Ring({ pct }: { pct: number }) {
 
 export function CoveragePanel() {
   const engId = useUI((s) => s.activeSessionId);
-  const { data: stats, isLoading: statsLoading } = useCoverageStats(engId);
-  const { data: hosts, isLoading: hostsLoading } = useCoverageHosts(engId);
+  const statsQuery = useCoverageStats(engId);
+  const hostsQuery = useCoverageHosts(engId);
+  const { data: stats, isLoading: statsLoading } = statsQuery;
+  const { data: hosts, isLoading: hostsLoading } = hostsQuery;
+
+  if (loadFailed(statsQuery) || loadFailed(hostsQuery)) {
+    return <LoadError what="the coverage" onRetry={() => Promise.all([statsQuery.refetch(), hostsQuery.refetch()])} />;
+  }
 
   if (statsLoading || hostsLoading)
     return (

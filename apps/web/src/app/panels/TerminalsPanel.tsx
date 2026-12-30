@@ -7,6 +7,7 @@ import { disposeTerminal, reapTerminals } from '@/lib/terminals';
 import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Icon } from '@/components/ui/Icon';
 import type { ShellKind } from '@redcell/api-client';
 
@@ -18,7 +19,8 @@ const KIND_TONE: Record<ShellKind, string> = {
 
 export function TerminalsPanel() {
   const sid = useUI((s) => s.activeSessionId);
-  const { data: shells, isLoading } = useShellList(sid);
+  const query = useShellList(sid);
+  const { data: shells, isLoading } = query;
   const active = useShells((s) => s.active);
   const setActive = useShells((s) => s.setActive);
   const openShell = useOpenShell(sid);
@@ -95,6 +97,7 @@ export function TerminalsPanel() {
     </div>
   );
 
+  if (loadFailed(query)) return <LoadError what="the shells" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
 
   const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
