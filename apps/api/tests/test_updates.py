@@ -128,6 +128,18 @@ def test_refresh_reports_rate_limit_and_waits(monkeypatch):
     assert len(calls) == 1 and "rate limit" in c.error
 
 
+@pytest.mark.parametrize("status,headers,expected", [
+    (200, {}, None),
+    (403, {}, None),
+    (429, {"retry-after": "30", "x-ratelimit-reset": "5000"}, 1030.0),
+    (429, {}, 1060.0),
+    (429, {"retry-after": "soon"}, 1060.0),
+])
+def test_rate_limit_reset(monkeypatch, status, headers, expected):
+    monkeypatch.setattr(rel.time, "time", lambda: 1000.0)
+    assert rel._rate_limit_reset(FakeResponse(status, {}, headers)) == expected
+
+
 def test_refresh_offline_keeps_old_releases(monkeypatch):
     _serve(monkeypatch, [FakeResponse(200, [_release("v0.20.0")]), OSError("no route")])
     asyncio.run(rel.refresh())
