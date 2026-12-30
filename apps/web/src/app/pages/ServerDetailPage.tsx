@@ -35,7 +35,7 @@ export function ServerDetailPage() {
   const [result, setResult] = useState<ServerTestResult | null>(null);
 
   const [edit, setEdit] = useState(false);
-  const { error: saveError, setError: setSaveError, startForm, startSubmit } = useFormError();
+  const { error: saveError, setError: setSaveError, startForm, closeForm, startSubmit } = useFormError();
   const [form, setForm] = useState({ name: '', host: '', region: '', username: '', authMethod: 'key' as 'key' | 'password', password: '', privateKey: '' });
   const [initial, setInitial] = useState(form);
 
@@ -69,8 +69,13 @@ export function ServerDetailPage() {
     setEdit(true);
   };
 
+  const cancelEdit = () => {
+    closeForm();
+    setEdit(false);
+  };
+
   const saveEdit = async () => {
-    const stillOpen = startSubmit();
+    const { isLatest, isShown } = startSubmit();
     try {
       await update.mutateAsync({
         id: server.id,
@@ -82,13 +87,13 @@ export function ServerDetailPage() {
       });
     } catch (err) {
       const reason = errorDetail(err) ?? 'Could not save the server.';
-      if (stillOpen()) setSaveError(reason);
+      if (isShown()) setSaveError(reason);
       else toast(reason, 'error');
       return;
     }
     setResult(null);
     toast('Server updated', 'success');
-    if (stillOpen()) setEdit(false);
+    if (isLatest()) setEdit(false);
   };
 
   const del = async () => {
@@ -233,7 +238,7 @@ export function ServerDetailPage() {
                 <Button variant="primary" disabled={update.isPending} onClick={() => void saveEdit()}>
                   Save
                 </Button>
-                <Button onClick={() => setEdit(false)}>Cancel</Button>
+                <Button onClick={cancelEdit}>Cancel</Button>
               </div>
             </div>
           )}

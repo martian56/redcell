@@ -62,7 +62,7 @@ export function ServersPage() {
   };
 
   const [open, setOpen] = useState(false);
-  const { error, setError, startForm, startSubmit } = useFormError();
+  const { error, setError, startForm, closeForm, startSubmit } = useFormError();
   const [form, setForm] = useState<{
     name: string;
     host: string;
@@ -78,6 +78,11 @@ export function ServersPage() {
     setOpen(true);
   };
 
+  const dismiss = () => {
+    closeForm();
+    setOpen(false);
+  };
+
   const submit = async () => {
     if (!form.name.trim()) {
       setError('Give the server a name.');
@@ -87,7 +92,7 @@ export function ServersPage() {
       setError('Enter the hostname or IP address of the server.');
       return;
     }
-    const stillOpen = startSubmit();
+    const { isLatest, isShown } = startSubmit();
     try {
       await create.mutateAsync({
         name: form.name.trim(),
@@ -100,12 +105,12 @@ export function ServersPage() {
       });
     } catch (err) {
       const reason = errorDetail(err) ?? 'Could not add the server.';
-      if (stillOpen()) setError(reason);
+      if (isShown()) setError(reason);
       else toast(reason, 'error');
       return;
     }
     toast('Server added', 'success');
-    if (!stillOpen()) return;
+    if (!isLatest()) return;
     setOpen(false);
     setForm({ name: '', host: '', region: '', username: 'root', authMethod: 'key', password: '', privateKey: '' });
   };
@@ -193,11 +198,11 @@ export function ServersPage() {
 
       <Dialog
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={dismiss}
         title="Add server"
         footer={
           <>
-            <Button onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={dismiss}>Cancel</Button>
             <Button variant="primary" disabled={create.isPending} onClick={submit}>
               Add
             </Button>

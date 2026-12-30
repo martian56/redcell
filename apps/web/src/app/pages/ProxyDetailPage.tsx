@@ -34,7 +34,7 @@ export function ProxyDetailPage() {
   const remove = useRemoveProxy();
   const [result, setResult] = useState<ProxyTestResult | null>(null);
   const [edit, setEdit] = useState(false);
-  const { error: saveError, setError: setSaveError, startForm, startSubmit } = useFormError();
+  const { error: saveError, setError: setSaveError, startForm, closeForm, startSubmit } = useFormError();
   const [form, setForm] = useState({
     label: '',
     url: '',
@@ -74,8 +74,13 @@ export function ProxyDetailPage() {
     setEdit(true);
   };
 
+  const cancelEdit = () => {
+    closeForm();
+    setEdit(false);
+  };
+
   const saveEdit = async () => {
-    const stillOpen = startSubmit();
+    const { isLatest, isShown } = startSubmit();
     try {
       await update.mutateAsync({
         id: proxy.id,
@@ -87,13 +92,13 @@ export function ProxyDetailPage() {
       });
     } catch (err) {
       const reason = errorDetail(err) ?? 'Could not save the proxy.';
-      if (stillOpen()) setSaveError(reason);
+      if (isShown()) setSaveError(reason);
       else toast(reason, 'error');
       return;
     }
     setResult(null);
     toast('Proxy updated', 'success');
-    if (stillOpen()) setEdit(false);
+    if (isLatest()) setEdit(false);
   };
 
   const del = async () => {
@@ -225,7 +230,7 @@ export function ProxyDetailPage() {
                 <Button variant="primary" disabled={update.isPending} onClick={() => void saveEdit()}>
                   Save
                 </Button>
-                <Button onClick={() => setEdit(false)}>Cancel</Button>
+                <Button onClick={cancelEdit}>Cancel</Button>
               </div>
             </div>
           )}
