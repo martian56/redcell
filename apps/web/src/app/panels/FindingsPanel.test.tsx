@@ -143,5 +143,8 @@ describe('FindingsPanel', () => {
     fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'RC-001' } });
     expect(screen.getByRole('status')).toHaveTextContent(`1 of ${total}`);
     expect(screen.getByRole('status')).toHaveAttribute('aria-label', `1 of ${total} findings`);
+
+    fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: '   ' } });
+    expect(screen.getByRole('status')).toHaveTextContent(`0 of ${total}`);
   });
 });
