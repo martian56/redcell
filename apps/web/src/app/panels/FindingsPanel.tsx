@@ -216,7 +216,9 @@ export function FindingsPanel() {
         (!statusFilter || f.status === statusFilter) &&
         (!q || `${f.title} ${f.location} ${f.id}`.toLowerCase().includes(q.toLowerCase())),
     );
-    if (sort !== 'severity') return base;
+    if (sort !== 'severity') {
+      return [...base].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+    }
     return [...base].sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || b.cvss - a.cvss);
   }, [data, sev, statusFilter, q, sort]);
 
