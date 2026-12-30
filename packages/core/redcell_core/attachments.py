@@ -7,6 +7,7 @@ from targets go through the same checks as the operator's uploads.
 
 from __future__ import annotations
 
+import codecs
 import io
 import mimetypes
 import re
@@ -50,6 +51,8 @@ def sniff(head: bytes) -> str | None:
         return "audio/ogg"
     if head.startswith(b"fLaC"):
         return "audio/flac"
+    if head.startswith(codecs.BOM_UTF16_LE):
+        return None
     if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
         return "audio/mpeg"
     if head.startswith(b"\x1a\x45\xdf\xa3"):
@@ -120,9 +123,10 @@ def is_text(content_type: str, filename: str) -> bool:
 
 
 def decode_text(data: bytes, limit: int = 20000) -> str | None:
-    if b"\x00" in data[:4096]:
+    utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    if not utf16 and b"\x00" in data[:4096]:
         return None
-    text = data.decode("utf-8", errors="replace")
+    text = data.decode("utf-16" if utf16 else "utf-8", errors="replace")
     if text.count("\ufffd") > max(16, len(text) // 50):
         return None
     return text[:limit]
