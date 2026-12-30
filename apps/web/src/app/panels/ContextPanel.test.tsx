@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMockClient, type ApiClient, type Finding } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
@@ -92,5 +92,32 @@ describe('ContextPanel finding detail', () => {
     expect(await screen.findByRole('heading', { name: 'SQL injection' })).toBeInTheDocument();
     expect(screen.getByText('Use bound parameters.')).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+});
+
+describe('ContextPanel default finding', () => {
+  it('shows the most severe open finding, and a dismissed one only when selected', async () => {
+    const base = createMockClient();
+    const finding = (id: string, severity: Finding['severity'], status: Finding['status']): Finding => ({
+      id, sessionId: 'ses-acme', title: id, severity, cvss: 5, location: '/', status,
+      createdAt: '2026-12-29T00:00:00Z',
+    });
+    const list = [
+      finding('Low open', 'low', 'verified'),
+      finding('Dismissed critical', 'critical', 'dismissed'),
+      finding('Fixed critical', 'critical', 'fixed'),
+      finding('Open high', 'high', 'verified'),
+    ];
+    h.client = { ...base, findings: { ...base.findings, list: async () => list } };
+    useUI.setState({ activeSessionId: 'ses-acme', activeRunId: null, selection: null as never });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ContextPanel />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('Open high')).toBeInTheDocument();
+    act(() => useUI.setState({ selection: { type: 'finding', id: 'Dismissed critical' } }));
+    expect(await screen.findByText('Dismissed critical')).toBeInTheDocument();
   });
 });

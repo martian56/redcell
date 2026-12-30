@@ -90,6 +90,12 @@ def test_a_range_scan_keeps_a_host_that_answered_without_open_ports():
         "10.0.0.1"]
 
 
+def test_a_range_scan_keeps_an_assumed_host_that_ran_out_of_time():
+    slow = _assumed_up("10.0.0.1", "filtered").replace("<host>", '<host timedout="true">')
+    hosts = parse_nmap_xml(f"<nmaprun>{slow}{_assumed_up('10.0.0.2', 'filtered')}</nmaprun>")
+    assert [(h["ip"], h["timed_out"]) for h in hosts] == [("10.0.0.1", True)]
+
+
 def test_a_single_scanned_address_is_kept_without_open_ports():
     assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}</nmaprun>")] == ["10.0.0.1"]
 

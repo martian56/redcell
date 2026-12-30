@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { mutationCache } from '@/lib/query';
 import { expect, it, vi } from 'vitest';
 import { useDraftFiles } from '@/app/panels/chat/pending';
 import { useWorkspace } from '@/store/workspace';
@@ -13,7 +14,7 @@ vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 import { useDeleteSession } from './hooks';
 
 async function deleteSession(id: string) {
-  const qc = new QueryClient();
+  const qc = new QueryClient({ mutationCache });
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );

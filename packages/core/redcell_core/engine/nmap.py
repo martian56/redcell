@@ -44,6 +44,20 @@ def _report(output: str) -> ET.Element | None:
         return None
 
 
+def _is_down(host: ET.Element) -> bool:
+    status = host.find("status")
+    return status is not None and status.get("state") == "down"
+
+
+def _is_assumed_up(host: ET.Element) -> bool:
+    status = host.find("status")
+    return status is not None and status.get("reason") == "user-set"
+
+
+def _timed_out(host: ET.Element) -> bool:
+    return host.get("timedout") == "true"
+
+
 def scan_problem(output: str) -> str | None:
     """Why the output does not show a finished scan, or None when it does."""
     root = _report(output)
@@ -52,6 +66,9 @@ def scan_problem(output: str) -> str | None:
     total = root.find("./runstats/hosts")
     if total is not None and total.get("total") == "0":
         return "nmap scanned no host, so the target did not resolve or is not valid"
+    up = [h for h in root.findall("host") if not _is_down(h)]
+    if up and all(_timed_out(h) for h in up):
+        return "nmap ran out of time on every host, so their open ports are incomplete or unknown"
     return None
 
 
@@ -59,15 +76,14 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
     """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored.
 
     With -Pn nmap marks every address as up for the reason "user-set". In a scan of several addresses, such a
-    host counts only when it has an open port."""
+    host counts only when it has an open port or ran out of time."""
     hosts: list[dict[str, Any]] = []
     root = _report(xml)
     if root is None:
         return hosts
     scanned = root.findall("host")
     for host in scanned:
-        status = host.find("status")
-        if status is not None and status.get("state") == "down":
+        if _is_down(host):
             continue
         addr = ""
         for a in host.findall("address"):
@@ -91,9 +107,8 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
                 "service": service,
                 "version": ver,
             })
-        assumed_up = status is not None and status.get("reason") == "user-set"
-        if assumed_up and not ports and len(scanned) > 1:
+        if len(scanned) > 1 and not ports and _is_assumed_up(host) and not _timed_out(host):
             continue
         if addr or hostnames or ports:
-            hosts.append({"ip": addr, "hostnames": hostnames, "ports": ports})
+            hosts.append({"ip": addr, "hostnames": hostnames, "ports": ports, "timed_out": _timed_out(host)})
     return hosts
