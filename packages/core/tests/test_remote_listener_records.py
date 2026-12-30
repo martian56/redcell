@@ -141,7 +141,7 @@ async def test_the_model_is_told_which_machine(monkeypatch):
 
         async def complete(self, messages):
             self.messages = messages
-            return {"content": "{}"}
+            return {"content": json.dumps({"executive_summary": "x", "findings": {}})}
 
     session = SimpleNamespace(id="ses-1", name="S", client="C", scope=[], targets=[], roe="", kind="network")
     listener = SimpleNamespace(id="ls-a", bind="0.0.0.0:4444", created_at="t")
