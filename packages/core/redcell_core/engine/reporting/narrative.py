@@ -241,6 +241,18 @@ def _finding_brief(f) -> dict:
     return brief
 
 
+_FALLBACK_OVERVIEW = {
+    "network": "The team enumerated the in-scope targets, mapped the attack surface, and validated "
+               "exploitable conditions.",
+    "general": "The team examined the in-scope targets and checked the issues it found.",
+    "code": "The team reviewed the in-scope source code and traced how it handles input, authentication, "
+            "and sensitive data.",
+    "mobile": "The team examined the in-scope application package, its permissions, and its code for "
+              "security weaknesses.",
+    "osint": "The team collected public information about the subject and linked the entities and "
+             "profiles it found.",
+}
+
 _FALLBACK_METHOD = {
     "network": "Testing followed a standard methodology covering reconnaissance, surface mapping, "
                "exploitation, and post-exploitation, aligned with PTES and the OWASP Web Security "
@@ -323,8 +335,8 @@ def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
     return {
         "executive_summary": humanize(executive_summary),
         "overview": humanize(
-            "The team enumerated the in-scope targets, mapped the attack surface, and validated "
-            "exploitable conditions. Findings below are recorded with evidence and remediation guidance."),
+            f"{_FALLBACK_OVERVIEW.get(session.kind or 'network', _FALLBACK_OVERVIEW['network'])} "
+            "Findings below are recorded with evidence and remediation guidance."),
         "methodology": humanize(_FALLBACK_METHOD.get(session.kind or "network", _FALLBACK_METHOD["network"])),
         "posture": posture_text,
         "recommendations": recommendations,

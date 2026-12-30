@@ -996,3 +996,19 @@ def test_narrative_prompt_does_not_ask_for_posture_twice():
 
     assert "headline risk, and the overall security posture" not in _SYSTEM
     assert "without repeating the executive summary" in _SYSTEM
+
+
+@pytest.mark.parametrize("kind", ["code", "osint"])
+def test_fallback_overview_does_not_describe_a_network_test(kind):
+    sess = _session()
+    sess.kind = kind
+    finding = _finding(remediation=None, evidence_request=None, evidence_response=None)
+    overview = narrative_mod._fallback(sess, [finding], reason=narrative_mod.NO_MODEL)["overview"]
+    assert "attack surface" not in overview
+    assert "exploitable conditions" not in overview
+
+
+def test_every_session_kind_has_its_own_fallback_overview():
+    overviews = narrative_mod._FALLBACK_OVERVIEW
+    assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
+    assert len(set(overviews.values())) == len(overviews)
