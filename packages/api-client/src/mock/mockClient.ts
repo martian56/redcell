@@ -1198,7 +1198,8 @@ export function createMockClient(): ApiClient {
       async remove(id) {
         await delay(100);
         const i = db.sessions.findIndex((x) => x.id === id);
-        if (i >= 0) db.sessions.splice(i, 1);
+        if (i < 0) throw notFound('session not found');
+        db.sessions.splice(i, 1);
       },
       async setActiveRun(id, runId) {
         await delay(100);

@@ -77,6 +77,23 @@ describe('sessions', () => {
     expect(cleared.exclusions).toEqual([]);
     expect((await client.sessions.get(created.id)).exclusions).toEqual([]);
   });
+
+  it('refuses to delete a session whose run is paused', async () => {
+    const created = await client.sessions.create({
+      name: 'Paused session',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+    });
+    const run = await client.runs.create(created.id, { name: 'r', model: 'kimi-k3' });
+    await client.runs.pause(run.id);
+    await expect(client.sessions.remove(created.id)).rejects.toMatchObject({ status: 409 });
+    expect((await client.sessions.get(created.id)).id).toBe(created.id);
+  });
+
+  it('answers 404 when the session to delete does not exist', async () => {
+    await expect(client.sessions.remove('ses-nope')).rejects.toMatchObject({ status: 404, detail: 'session not found' });
+  });
 });
 
 describe('notifications', () => {
