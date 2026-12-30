@@ -105,17 +105,10 @@ jobs:
         id: gate
         run: &check-gate |
           inspect_json=$(docker buildx imagetools inspect --raw "${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }}" 2>/dev/null || true)
-          has_amd64=0
-          has_arm64=0
-          if [ -n "$inspect_json" ]; then
-            has_amd64=$(printf '%s' "$inspect_json" | jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "amd64")] | length' 2>/dev/null || echo 0)
-            has_arm64=$(printf '%s' "$inspect_json" | jq -r '[.manifests[]? | select(.platform.os == "linux" and .platform.architecture == "arm64")] | length' 2>/dev/null || echo 0)
-          fi
-          if [ "${has_amd64:-0}" -gt 0 ] && [ "${has_arm64:-0}" -gt 0 ]; then
-            echo "publish=false" >> "$GITHUB_OUTPUT"
+          result=$(printf '%s' "$inspect_json" | python3 scripts/release_platform_gate.py)
+          echo "$result" >> "$GITHUB_OUTPUT"
+          if [ "$result" = "publish=false" ]; then
             echo "::notice::${{ steps.v.outputs.image }}:${{ steps.v.outputs.version }} already published for linux/amd64 and linux/arm64, skipping"
-          else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Check the published image records its version
@@ -167,7 +160,7 @@ jobs:
           name: digest-${{ matrix.app }}-${{ matrix.arch }}
           path: /tmp/digests/${{ matrix.arch }}.digest
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14
 
   merge-images:
     needs: images
