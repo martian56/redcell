@@ -27,6 +27,10 @@ STORAGE_VALUE_CHARS = 200
 MAX_STORAGE_ITEMS = 50
 EVAL_RESULT_CHARS = 4000
 EVAL_WALL_SECONDS = 25.0
+READ_TEXT_CHARS = 4000
+READ_RESULT_CHARS = 8000
+READ_TEXT_MIN_CHARS = 800
+READ_PAGE_URL_CHARS = 1000
 NETWORK_MAX_ENTRIES = 100
 NETWORK_RESULT_CHARS = 16000
 NETWORK_URL_CHARS = 300
@@ -36,6 +40,7 @@ RESULT_CHARS = {
     "browser_open": 4000,
     "browser_click": 3000,
     "browser_type": 3000,
+    "browser_read": READ_RESULT_CHARS,
     "browser_cookies": 6000,
     "browser_storage": 8000,
     "browser_eval": 5000,
@@ -186,6 +191,52 @@ def storage_view(res: dict[str, Any]) -> dict[str, Any]:
                for row in view["items"] if row.get("looks_sensitive")]
     return {"ok": True, "url": res.get("url"), "origin": res.get("origin") or page_origin(str(res.get("url") or "")),
             "local_storage": local, "session_storage": session, "flagged": flagged}
+
+
+def _cap_row(row: dict[str, Any]) -> dict[str, Any]:
+    cut = [k for k, v in row.items() if isinstance(v, str) and len(v) > NETWORK_URL_CHARS]
+    return {**row, **{k: row[k][:NETWORK_URL_CHARS] for k in cut}, "truncated": cut} if cut else row
+
+
+def _json_prefix(text: str, budget: int) -> str:
+    if len(json.dumps(text)) <= budget:
+        return text
+    low, high = 0, len(text)
+    while low < high:
+        mid = (low + high + 1) // 2
+        if len(json.dumps(text[:mid])) <= budget:
+            low = mid
+        else:
+            high = mid - 1
+    return text[:low]
+
+
+def read_view(res: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    raw_text = str(res.get("text") or "")
+    text = raw_text[:READ_TEXT_CHARS]
+    out: dict[str, Any] = {
+        "ok": True,
+        "url": str(res.get("url") or "")[:READ_PAGE_URL_CHARS],
+        "title": str(res.get("title") or "")[:NETWORK_URL_CHARS],
+        "links": [r for r in res.get("links") or [] if isinstance(r, dict)],
+        "inputs": [r for r in res.get("inputs") or [] if isinstance(r, dict)],
+        "text": "",
+        "captured_text_length": len(raw_text),
+        "text_truncated": False,
+    }
+    reserved = min(len(json.dumps(text)), READ_TEXT_MIN_CHARS)
+    if len(json.dumps(out)) + reserved > READ_RESULT_CHARS:
+        out["links"] = [_cap_row(r) for r in out["links"]]
+        out["inputs"] = [_cap_row(r) for r in out["inputs"]]
+    while len(json.dumps(out)) + reserved > READ_RESULT_CHARS and (out["links"] or out["inputs"]):
+        longest = max(("links", "inputs"), key=lambda k: len(json.dumps(out[k])))
+        out[longest].pop()
+        out[f"{longest}_truncated"] = True
+    out["text"] = _json_prefix(text, READ_RESULT_CHARS - len(json.dumps(out)) + len(json.dumps("")))
+    out["text_truncated"] = len(raw_text) > len(out["text"])
+    return out
 
 
 def eval_view(res: dict[str, Any]) -> dict[str, Any]:
@@ -378,7 +429,7 @@ class BrowserManager:
         return navigation_view(await self._action(*parts))
 
     async def read(self) -> dict[str, Any]:
-        return await self._action("read")
+        return read_view(await self._action("read"))
 
     async def screenshot(self) -> dict[str, Any]:
         return await self._action("screenshot")

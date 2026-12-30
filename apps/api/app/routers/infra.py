@@ -6,6 +6,7 @@ from collections.abc import Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core.endpoints import clean_host, clean_name, clean_proxy_kind, clean_proxy_url
+from redcell_core.engine.run.support import proxy_url_with_creds
 from redcell_core.keys import normalize_private_key
 from redcell_core.probe import probe_proxy, probe_server
 from redcell_core.repositories import ids
@@ -43,6 +44,12 @@ def _checked(data: dict) -> dict:
         return {k: _CLEAN[k](v) if k in _CLEAN else v for k, v in data.items()}
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
+
+
+def _refuse_while_used(used: int, noun: str) -> None:
+    if used:
+        who = "session uses" if used == 1 else "sessions use"
+        raise HTTPException(409, f"{used} {who} this {noun}. Pick another {noun} for them first.")
 
 
 # ---- servers ----
@@ -119,23 +126,13 @@ async def test_server(sid: str, s: AsyncSession = Depends(db)) -> ServerTestResu
 
 @router.delete("/servers/{sid}", status_code=204)
 async def remove_server(sid: str, s: AsyncSession = Depends(db)) -> None:
-    if not await servers_repo.delete(s, sid):
+    if await servers_repo.get(s, sid) is None:
         raise HTTPException(404, "server not found")
+    _refuse_while_used(await servers_repo.sessions_using(s, sid), "server")
+    await servers_repo.delete(s, sid)
 
 
 # ---- proxies ----
-def _proxy_url(proxy, secret: str | None) -> str:
-    url = (proxy.url or "").strip()
-    # derive the scheme from the kind when only host:port is given
-    if "://" not in url:
-        scheme = "socks5" if proxy.kind == "socks5" else "http"
-        url = f"{scheme}://{url}"
-    if proxy.username and secret and "@" not in url.split("://", 1)[1]:
-        scheme, rest = url.split("://", 1)
-        return f"{scheme}://{proxy.username}:{secret}@{rest}"
-    return url
-
-
 @router.get("/proxies", response_model=list[Proxy])
 async def list_proxies(s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
                        kind: str | None = Query(None), status: str | None = Query(None)) -> list[Proxy]:
@@ -177,7 +174,7 @@ async def test_proxy(pid: str, s: AsyncSession = Depends(db)) -> ProxyTestResult
     if row is None:
         raise HTTPException(404, "proxy not found")
     secret = await proxies_repo.get_secret(s, pid)
-    result = await probe_proxy(_proxy_url(row, secret))
+    result = await probe_proxy(proxy_url_with_creds(row, secret))
     ok = bool(result.get("ok"))
     await proxies_repo.update(s, pid, {
         "status": "healthy" if ok else "dead",
@@ -203,5 +200,7 @@ async def test_proxy(pid: str, s: AsyncSession = Depends(db)) -> ProxyTestResult
 
 @router.delete("/proxies/{pid}", status_code=204)
 async def remove_proxy(pid: str, s: AsyncSession = Depends(db)) -> None:
-    if not await proxies_repo.delete(s, pid):
+    if await proxies_repo.get(s, pid) is None:
         raise HTTPException(404, "proxy not found")
+    _refuse_while_used(await proxies_repo.sessions_using(s, pid), "proxy")
+    await proxies_repo.delete(s, pid)
