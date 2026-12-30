@@ -378,3 +378,5 @@ def test_missing_metasploit_is_reported_plainly():
     assert ToolsetMixin._msf_missing(
         SimpleNamespace(output="some helper: not found", exit_code=1)
     ) is None
+    ran = SimpleNamespace(output="Metasploit tip: start commands with msfconsole -x\n[-] /admin: 404 not found", exit_code=0)
+    assert ToolsetMixin._msf_missing(ran) is None
