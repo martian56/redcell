@@ -1,6 +1,6 @@
 // In-memory implementation of ApiClient with simulated latency and timer-driven event streams.
 
-import type { ApiClient, Unsubscribe } from '../client';
+import type { ApiClient, BrowserOwnerState, Unsubscribe } from '../client';
 import type {
   AttachmentKind,
   AvailableModel,
@@ -554,9 +554,29 @@ export function createMockClient(): ApiClient {
   });
   let mockKeys: string[] = [settings.llm.provider, 'openai'];
   const objectUrls = new Map<string, string>();
+  let browserLoginId = 1;
+  const endedBrowserLogins = new Set<number>();
   const browserOwners = new Map<string, 'operator' | 'agent'>();
   const browserHolders = new Map<string, string>();
+  const browserHolderLogins = new Map<string, number>();
+  const browserClaimLogins = new Map<string, number>();
+  const browserRevs = new Map<string, number>();
   const releasedBrowserClaims = new Set<string>();
+  const browserSubs = new Map<string, Set<(state: BrowserOwnerState) => void>>();
+  const nextBrowserRev = (sessionId: string): number => {
+    const next = (browserRevs.get(sessionId) ?? 0) + 1;
+    browserRevs.set(sessionId, next);
+    return next;
+  };
+  const browserState = (sessionId: string): BrowserOwnerState => ({
+    owner: browserOwners.get(sessionId) ?? 'agent',
+    claim: browserHolders.get(sessionId) ?? null,
+    rev: browserRevs.get(sessionId) ?? 0,
+  });
+  const emitBrowserOwner = (sessionId: string) => {
+    const state = browserState(sessionId);
+    browserSubs.get(sessionId)?.forEach((cb) => cb({ ...state }));
+  };
   const providerLabel = (id: string) => PROVIDERS.find((p) => p.id === id)?.label ?? id;
   const helperStatus = (main?: { runId?: string; provider?: string; model?: string }): HelperStatus[] => {
     const run = main?.runId ? db.runs.find((r) => r.id === main.runId) : undefined;
@@ -787,6 +807,7 @@ export function createMockClient(): ApiClient {
       },
       async login(username) {
         await delay(220);
+        browserLoginId += 1;
         return { id: 'u-1', username, role: 'admin' };
       },
       async me() {
@@ -795,6 +816,19 @@ export function createMockClient(): ApiClient {
       },
       async logout() {
         await delay();
+        const endedLogin = browserLoginId;
+        endedBrowserLogins.add(endedLogin);
+        for (const [sessionId, owner] of browserOwners.entries()) {
+          if (owner !== 'operator') continue;
+          if (browserHolderLogins.get(sessionId) !== endedLogin) continue;
+          const holder = browserHolders.get(sessionId);
+          if (holder) releasedBrowserClaims.add(`${sessionId}:${holder}`);
+          browserOwners.set(sessionId, 'agent');
+          browserHolders.delete(sessionId);
+          browserHolderLogins.delete(sessionId);
+          nextBrowserRev(sessionId);
+          emitBrowserOwner(sessionId);
+        }
       },
     },
 
@@ -1817,19 +1851,42 @@ export function createMockClient(): ApiClient {
         return { ok: true, owner: browserOwners.get(sessionId) ?? 'agent' };
       },
       async control(sessionId, owner, { claim, ifHeld } = {}) {
-        const current = { owner: browserOwners.get(sessionId) ?? 'agent' };
+        const current = browserState(sessionId);
         const claimKey = `${sessionId}:${claim}`;
         if (owner === 'operator') {
           if (claim && releasedBrowserClaims.has(claimKey)) return current;
-          if (claim) browserHolders.set(sessionId, claim);
-          else browserHolders.delete(sessionId);
+          const claimLogin = claim ? (browserClaimLogins.get(claimKey) ?? browserLoginId) : browserLoginId;
+          if (endedBrowserLogins.has(claimLogin)) return current;
+          if (claim) {
+            browserClaimLogins.set(claimKey, claimLogin);
+            browserHolders.set(sessionId, claim);
+          } else {
+            browserHolders.delete(sessionId);
+          }
+          browserHolderLogins.set(sessionId, claimLogin);
         } else {
           if (claim) releasedBrowserClaims.add(claimKey);
           if (ifHeld && (!claim || browserHolders.get(sessionId) !== claim)) return current;
           browserHolders.delete(sessionId);
+          browserHolderLogins.delete(sessionId);
         }
         browserOwners.set(sessionId, owner);
-        return { owner };
+        nextBrowserRev(sessionId);
+        emitBrowserOwner(sessionId);
+        return browserState(sessionId);
+      },
+      subscribe(sessionId, cb) {
+        const subs = browserSubs.get(sessionId) ?? new Set();
+        subs.add(cb);
+        browserSubs.set(sessionId, subs);
+        const timer = setTimeout(() => {
+          if (subs.has(cb)) cb(browserState(sessionId));
+        }, 0);
+        return () => {
+          clearTimeout(timer);
+          subs.delete(cb);
+          if (subs.size === 0) browserSubs.delete(sessionId);
+        };
       },
       vncUrl(sessionId) {
         return `ws://mock/api/v1/ws/browser/${sessionId}`;

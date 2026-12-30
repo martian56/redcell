@@ -13,6 +13,7 @@ from ..vpn_keeper import KeptVpn, get_vpn_keeper, persist_vpn_state
 WATCH_INTERVAL = 15.0
 GATE_WAIT = 90.0
 RECONNECT_BACKOFF = (5.0, 15.0, 30.0)
+BRIDGE_CLOSE_WAIT = 5.0
 
 _TAMPER = re.compile(
     r"\b(?:pkill|killall)\b[^;&|\n]*\b(?:openvpn|wireguard-go)\b"
@@ -40,11 +41,27 @@ class VpnMixin:
     _vpn_connected_at: str | None = None
     _vpn_teardown: asyncio.Task | None = None
 
+    def _lost_ownership(self) -> bool:
+        return False
+
     def _vpn_tasks(self) -> list[asyncio.Task]:
         tasks = getattr(self, "_vpn_shell_tasks", None)
         if tasks is None:
             tasks = self._vpn_shell_tasks = []
         return tasks
+
+    async def _drop_own_bridges(self) -> None:
+        kept = get_vpn_keeper().get(self.session_id)
+        handed_over = kept.tasks if kept is not None and kept.run_id == self.run_id else []
+        bridges = [t for t in self._vpn_tasks() if not t.done() and t not in handed_over]
+        for t in bridges:
+            t.cancel()
+        if not bridges:
+            return
+        _, pending = await asyncio.wait(bridges, timeout=BRIDGE_CLOSE_WAIT)
+        if pending:
+            get_logger("engine.vpn").warning("%d shell bridges of run %s did not close in time",
+                                             len(pending), self.run_id)
 
     def _vpn_event(self) -> asyncio.Event:
         event = getattr(self, "_vpn_ready_event", None)
@@ -322,6 +339,8 @@ class VpnMixin:
                 "the tunnel. Wait for it to reconnect or ask the operator to reconnect it."))
 
     async def _disconnect_vpn(self, reason: str = "the run ended") -> None:
+        if self._lost_ownership():
+            return
         task = self._vpn_teardown
         if task is None or task.done():
             if self._vpn is None:
@@ -330,9 +349,13 @@ class VpnMixin:
         await asyncio.shield(task)
 
     async def _teardown_vpn(self, reason: str) -> None:
+        if self._lost_ownership():
+            return
         self._vpn_stop_event().set()
         self._vpn_event().clear()
         async with self._vpn_lock():
+            if self._lost_ownership():
+                return
             tunnel = self._vpn
             if tunnel is None:
                 return
@@ -341,15 +364,22 @@ class VpnMixin:
             self._vpn_event().clear()
             for t in self._vpn_tasks():
                 t.cancel()
+            if self._lost_ownership():
+                return
             try:
-                await tunnel.disconnect()
+                if isinstance(tunnel, VpnTunnel):
+                    await tunnel.disconnect(should_abort=self._lost_ownership)
+                else:
+                    await tunnel.disconnect()
             except Exception:
                 get_logger("engine.vpn").warning("could not stop the VPN cleanly for run %s", self.run_id)
+            if self._lost_ownership():
+                return
             state = tunnel.state()
             state["status"] = "disconnected"
             state["updated_at"] = disconnected_at
             saved = await self._save_vpn_state(state)
-            if saved is False:
+            if saved is False and not self._lost_ownership():
                 get_vpn_keeper().queue_disconnect_save(
                     self.session_id,
                     self.run_id,
@@ -357,6 +387,8 @@ class VpnMixin:
                     disconnected_at=disconnected_at,
                     connected_at=self._vpn_connected_at,
                 )
+        if self._lost_ownership():
+            return
         try:
             await self._event("vpn", "net", f"VPN disconnected: {reason}")
         except Exception:

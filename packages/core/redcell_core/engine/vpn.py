@@ -708,12 +708,16 @@ class VpnTunnel:
         await self._restore_dns()
         await self.connect()
 
-    async def disconnect(self) -> None:
+    async def disconnect(self, *, should_abort: Callable[[], bool] | None = None) -> None:
+        if should_abort is not None and should_abort():
+            return
         try:
             await self.stop()
         finally:
-            await self._restore_dns(cleanup=True)
-        self.status = "disconnected"
+            if should_abort is None or not should_abort():
+                await self._restore_dns(cleanup=True)
+        if should_abort is None or not should_abort():
+            self.status = "disconnected"
 
 
 def _is_ip(value: str) -> bool:

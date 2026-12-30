@@ -88,7 +88,7 @@ class Simulator:
             async with session_scope() as s:
                 run = await runs_repo.get(s, run_id)
                 status = run.status if run else "stopped"
-            if status in ("stopped", "completed") or run is None:
+            if status in ("stopped", "failed", "completed") or run is None:
                 return
             if status == "paused":
                 await asyncio.sleep(self.tick_sec)

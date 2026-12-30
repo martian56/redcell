@@ -1,6 +1,7 @@
 export * from './types';
 export type {
   ApiClient,
+  BrowserOwnerState,
   Unsubscribe,
   CreateSessionInput,
   UpdateSessionInput,
