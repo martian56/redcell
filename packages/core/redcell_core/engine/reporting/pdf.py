@@ -523,9 +523,10 @@ def build_pdf(ctx: dict) -> bytes:
                                      operator_fields=ctx.get("operator_fields")))
     else:
         story.append(_p("No findings were recorded for this engagement.", st["body"]))
-    story.append(PageBreak())
 
-    story.append(_p("Detailed Findings", st["h1"]))
+    if findings:
+        story.append(PageBreak())
+        story.append(_p("Detailed Findings", st["h1"]))
     evidence_map = ctx.get("evidence_map") or {}
     evidence_images = ctx.get("evidence_images") or {}
     for f in findings:
