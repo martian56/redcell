@@ -79,7 +79,7 @@ export function SessionSettingsPanel() {
   };
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col" data-unsaved={dirty}>
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-4">
         <div className="mx-auto w-full max-w-xl">
           {isMobile && session.vpnProfileId ? <VpnSection session={session} /> : null}

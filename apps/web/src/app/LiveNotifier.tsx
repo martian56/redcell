@@ -67,7 +67,13 @@ export function LiveNotifier() {
         );
       }
       const failed = question || approval || n.kind === 'run_failed' || n.kind === 'report_failed';
-      const tone = failed ? 'critical' : n.title === BUDGET_STOP_TITLE ? 'warning' : 'success';
+      const severity = n.kind === 'finding' ? /^(critical|high) finding/i.exec(n.title)?.[1]?.toLowerCase() : undefined;
+      const tone =
+        failed || severity === 'critical'
+          ? 'critical'
+          : severity === 'high' || n.title === BUDGET_STOP_TITLE
+            ? 'warning'
+            : 'success';
       notifyToast({ title: n.title, body: n.body?.slice(0, 160), tone, onClick: open });
     };
     return api.notifications.subscribe(onNotif);
@@ -96,12 +102,6 @@ export function LiveNotifier() {
       } else if (e.type === 'finding') {
         const sev = severityFromText(text);
         if (sev === 'critical' || sev === 'high') {
-          notifyToast({
-            title: `New ${sev} finding`,
-            body: text.replace(/^\[[^\]]+\]\s*/, ''),
-            tone: sev === 'critical' ? 'critical' : 'warning',
-            onClick: focusSession,
-          });
           browserNotify(`REDCELL: ${sev} finding`, { body: text, tag: `f-${e.id}`, onClick: focusSession });
         }
       } else if (e.type === 'net' && text.startsWith('intel: ')) {
@@ -110,7 +110,7 @@ export function LiveNotifier() {
         void qc.invalidateQueries({ queryKey: ['files', sessionId] });
       }
     };
-    const un1 = api.chat.subscribe(runId, onChat);
+    const un1 = api.chat.subscribe(runId, onChat, (up) => up && onChat());
     const un2 = api.events.subscribe(runId, onEvent);
     return () => {
       un1();
