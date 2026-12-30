@@ -7,30 +7,47 @@ export const STOP_CHANNEL = 'redcell.stopping-runs';
 
 export interface StopMessage {
   from: string;
+  attempt: string;
   id: string;
   pending: boolean;
   run?: Run;
 }
 
-const WINDOW_ID = Math.random().toString(36).slice(2);
-
-const useStopsElsewhere = create<{ ids: string[] }>(() => ({ ids: [] }));
-
-function tell(message: Omit<StopMessage, 'from'>) {
-  if (typeof BroadcastChannel === 'undefined') return;
-  const channel = new BroadcastChannel(STOP_CHANNEL);
-  channel.postMessage({ from: WINDOW_ID, ...message } satisfies StopMessage);
-  channel.close();
+export interface StopQuestion {
+  from: string;
+  asking: true;
 }
 
+const randomId = () => Math.random().toString(36).slice(2);
+const WINDOW_ID = randomId();
+
+interface StopElsewhere {
+  attempt: string;
+  id: string;
+}
+
+const useStopsElsewhere = create<{ stops: StopElsewhere[] }>(() => ({ stops: [] }));
+
 export function announceStop(id: string): (run?: Run) => void {
+  if (typeof BroadcastChannel === 'undefined') return () => undefined;
+  const channel = new BroadcastChannel(STOP_CHANNEL);
+  const attempt = randomId();
+  const tell = (pending: boolean, run?: Run) =>
+    channel.postMessage({ from: WINDOW_ID, attempt, id, pending, run } satisfies StopMessage);
+  let ended = false;
   const end = (run?: Run) => {
+    if (ended) return;
+    ended = true;
     window.removeEventListener('pagehide', onHide);
-    tell({ id, pending: false, run });
+    tell(false, run);
+    channel.close();
   };
   const onHide = () => end();
   window.addEventListener('pagehide', onHide);
-  tell({ id, pending: true });
+  channel.onmessage = (e: MessageEvent) => {
+    if ('asking' in (e.data as StopMessage | StopQuestion)) tell(true);
+  };
+  tell(true);
   return end;
 }
 
@@ -44,21 +61,23 @@ export async function showStopped(qc: QueryClient, run: Run): Promise<void> {
 
 export function followStops(qc: QueryClient): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => undefined;
-  const without = (id: string) => useStopsElsewhere.getState().ids.filter((x) => x !== id);
+  const without = (attempt: string) => useStopsElsewhere.getState().stops.filter((s) => s.attempt !== attempt);
   const channel = new BroadcastChannel(STOP_CHANNEL);
   channel.onmessage = async (e: MessageEvent) => {
-    const { from, id, pending, run } = e.data as StopMessage;
-    if (from === WINDOW_ID) return;
+    const message = e.data as StopMessage | StopQuestion;
+    if ('asking' in message || message.from === WINDOW_ID) return;
+    const { attempt, id, pending, run } = message;
     if (pending) {
-      useStopsElsewhere.setState({ ids: [...without(id), id] });
+      useStopsElsewhere.setState({ stops: [...without(attempt), { attempt, id }] });
       return;
     }
     if (run) await showStopped(qc, run);
-    useStopsElsewhere.setState({ ids: without(id) });
+    useStopsElsewhere.setState({ stops: without(attempt) });
   };
+  channel.postMessage({ from: WINDOW_ID, asking: true } satisfies StopQuestion);
   return () => {
     channel.close();
-    useStopsElsewhere.setState({ ids: [] });
+    useStopsElsewhere.setState({ stops: [] });
   };
 }
 
@@ -67,6 +86,6 @@ export function useStoppingRuns(): string[] {
     filters: { mutationKey: STOP_RUN_KEY, status: 'pending' },
     select: (m) => m.state.variables as string,
   });
-  const elsewhere = useStopsElsewhere((s) => s.ids);
-  return [...new Set([...here, ...elsewhere])];
+  const elsewhere = useStopsElsewhere((s) => s.stops);
+  return [...new Set([...here, ...elsewhere.map((s) => s.id)])];
 }
