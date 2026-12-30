@@ -1531,6 +1531,7 @@ svg.chart {
 .kv .k {
   flex-shrink: 0;
   color: var(--tx-3);
+  flex-shrink: 0;
 }
 .kv .v {
   color: var(--tx);
