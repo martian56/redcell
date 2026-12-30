@@ -7,6 +7,7 @@ export function followUntouched<T>(before: T, edited: T, next: T): T {
     const choiceDiffers = (from: T) =>
       MODEL_CHOICE.some((key) => {
         const k = key as keyof T;
+        if (key === 'main') return !!edited[k] !== !!from[k];
         return edited[k] !== undefined && !same(edited[k], from[k]);
       });
     const choice = choiceDiffers(before) && choiceDiffers(next) ? edited : next;

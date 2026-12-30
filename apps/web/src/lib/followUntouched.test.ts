@@ -39,6 +39,14 @@ describe('followUntouched', () => {
     expect(merged.helpers.summary).toEqual(picked);
   });
 
+  it('keeps a helper switched from the main model to the same model picked by name', () => {
+    const main: Llm = { ...before, helpers: { summary: { provider: 'openai', model: 'gpt-a', main: true } } };
+    const picked = { provider: 'openai', model: 'gpt-a' };
+    const merged = followUntouched(main, { ...main, helpers: { summary: picked } }, { ...main, reasoningEffort: 'high' });
+    expect(merged.reasoningEffort).toBe('high');
+    expect(merged.helpers.summary).toEqual(picked);
+  });
+
   it('keeps an edited embedding model as one choice', () => {
     const local = { mode: 'local' };
     expect(followUntouched(before, { ...before, embedding: local }, elsewhere).embedding).toEqual(local);
