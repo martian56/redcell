@@ -462,17 +462,17 @@ async def _write_narrative(llm, session, findings, hosts, loot, max_findings: in
         return v
 
     data = h(data)
+    standard = _fallback(session, findings, reason=BAD_OUTPUT)
+    for section in ("overview", "methodology", "posture"):
+        text = data.get(section)
+        if not isinstance(text, str) or not text.strip():
+            data[section] = standard[section]
     if conflicts:
         data["executive_summary"] = _ensure_conflict_disclosure(data.get("executive_summary"), conflicts)
         data["posture"] = _ensure_conflict_disclosure(
             data.get("posture"), conflicts, note=_posture_conflict_note(conflicts),
         )
         data["recommendations"] = _enforce_conflict_recommendations(data.get("recommendations"), conflicts)
-    standard = _fallback(session, findings, reason=BAD_OUTPUT)
-    for section in ("overview", "methodology", "posture"):
-        text = data.get(section)
-        if not isinstance(text, str) or not text.strip():
-            data[section] = standard[section]
     for f in findings:
         entry = data["findings"].get(f.id)
         if not isinstance(entry, dict):

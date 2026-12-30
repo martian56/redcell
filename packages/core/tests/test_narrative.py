@@ -129,6 +129,15 @@ def test_sections_the_model_leaves_out_get_the_standard_text(booked, left_out):
     assert "fallback" not in out
 
 
+def test_a_left_out_posture_keeps_the_standard_text_before_the_retest_note(booked):
+    finding = _finding()
+    finding.status, finding.retest_status = "fixed", "reproducible"
+    llm = _FakeLlm([json.dumps({"executive_summary": "One issue was found.", "findings": {}})])
+    out = asyncio.run(nar_mod.write_narrative(llm, _session(), [finding], [], []))
+    assert out["posture"].startswith("Overall posture reflects")
+    assert out["posture"].count("Security posture is not clear because") == 1
+
+
 def test_sections_the_model_wrote_are_kept(booked):
     written = {"overview": "Own overview.", "methodology": "Own methodology.", "posture": "Own posture."}
     out = _write(_FakeLlm([json.dumps({"executive_summary": "S.", **written})]))
