@@ -81,7 +81,9 @@ export function ServerDetailPage() {
         },
       });
     } catch (err) {
-      if (stillOpen()) setSaveError(errorDetail(err) ?? 'Could not save the server.');
+      const reason = errorDetail(err) ?? 'Could not save the server.';
+      if (stillOpen()) setSaveError(reason);
+      else toast(reason, 'error');
       return;
     }
     setResult(null);

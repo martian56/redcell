@@ -99,7 +99,9 @@ export function ServersPage() {
         privateKey: form.authMethod === 'key' ? form.privateKey : undefined,
       });
     } catch (err) {
-      if (stillOpen()) setError(errorDetail(err) ?? 'Could not add the server.');
+      const reason = errorDetail(err) ?? 'Could not add the server.';
+      if (stillOpen()) setError(reason);
+      else toast(reason, 'error');
       return;
     }
     toast('Server added', 'success');

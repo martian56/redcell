@@ -82,7 +82,9 @@ export function ProxiesPage() {
         password: form.auth === 'credentials' ? form.password : undefined,
       });
     } catch (err) {
-      if (stillOpen()) setError(errorDetail(err) ?? 'Could not add the proxy.');
+      const reason = errorDetail(err) ?? 'Could not add the proxy.';
+      if (stillOpen()) setError(reason);
+      else toast(reason, 'error');
       return;
     }
     toast('Proxy added', 'success');

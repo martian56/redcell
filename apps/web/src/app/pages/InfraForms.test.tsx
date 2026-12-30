@@ -123,11 +123,12 @@ describe('server and proxy forms', () => {
     return { ...settle, idle: () => waitFor(() => expect(screen.getByRole('button', { name: send })).toBeEnabled()) };
   }
 
-  it.each(forms)('%s at %s: a late %s failure stays out of the reopened form', async (...form) => {
+  it.each(forms)('%s at %s: a late %s failure is a toast, not an error in the reopened form', async (...form) => {
     const { reject, idle } = await reopenWhilePending(...form);
     reject(refused('That value is not valid.'));
     await idle();
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(h.toast).toHaveBeenCalledWith('That value is not valid.', 'error');
   });
 
   it.each(forms)('%s at %s: a late %s success leaves the reopened form open', async (...form) => {

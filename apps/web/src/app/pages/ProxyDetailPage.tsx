@@ -86,7 +86,9 @@ export function ProxyDetailPage() {
         },
       });
     } catch (err) {
-      if (stillOpen()) setSaveError(errorDetail(err) ?? 'Could not save the proxy.');
+      const reason = errorDetail(err) ?? 'Could not save the proxy.';
+      if (stillOpen()) setSaveError(reason);
+      else toast(reason, 'error');
       return;
     }
     setResult(null);
