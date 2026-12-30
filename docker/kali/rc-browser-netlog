@@ -17,7 +17,7 @@ from rc_browser_exclusions import (
     ExclusionsUnreadable,
     excluded_request_host,
     resolve_host,
-    uses_upstream_proxy,
+    upstream_proxy_from_env,
 )
 
 CDP = "http://localhost:9222"
@@ -155,9 +155,8 @@ async def main():
         async with async_playwright() as pw:
             browser = await pw.chromium.connect_over_cdp(CDP)
             browser_cdp = await browser.new_browser_cdp_session()
-            guard = ExclusionGuard(browser_cdp, on_blocked=log.mark_excluded,
-                                   resolve=None if uses_upstream_proxy() else resolve_host)
-            proxy = ExclusionProxy(guard.store, guard.blocked)
+            guard = ExclusionGuard(browser_cdp, on_blocked=log.mark_excluded, resolve=resolve_host)
+            proxy = ExclusionProxy(guard.store, guard.blocked, upstream=upstream_proxy_from_env())
             listener = await proxy.start()
             await guard.start()
             applied = None
