@@ -729,8 +729,9 @@ def test_upstream_proxy_from_env_parses_schemes_creds_and_no_proxy():
     assert http_p.bypasses("localhost") is True
     assert http_p.bypasses("api.internal.test") is True
     assert http_p.bypasses("internal.test") is True
-    assert http_p.bypasses("svc.test", ["10.2.3.4"]) is True
-    assert http_p.bypasses("app.test", ["192.0.2.1"]) is False
+    assert http_p.bypasses("10.2.3.4") is True
+    assert http_p.bypasses("192.0.2.1") is False
+    assert http_p.bypasses("app.test") is False
 
     # Lowercase all_proxy takes precedence over uppercase HTTP_PROXY.
     socks_p = mod.upstream_proxy_from_env({
@@ -1136,3 +1137,56 @@ async def test_api_browser_start_passes_session_proxy_env_and_scrubs_creds(monke
     assert "all_proxy=http://alice:supersecret@proxy.local:8080" in calls[1]
     assert "NO_PROXY=localhost,127.0.0.1,::1" in calls[1]
     assert calls[1][-3:] == ("redcell-exec-ses-99999999", "rc-browserd", "start")
+
+
+def _upstream_proxy(mod, tmp_path, exclusions, answers, reply=b"HTTP/1.1 200 OK\r\n\r\n", **upstream):
+    path = str(tmp_path / "exclusions.json")
+    mod.write_exclusions(exclusions, path)
+    seen = SimpleNamespace(path=path, resolved=[], dialled=[], writers=[])
+
+    async def resolve(host):
+        seen.resolved.append(host)
+        if host not in answers:
+            raise OSError("not in local dns")
+        return answers[host]
+
+    async def connect(address, port, **_kw):
+        seen.dialled.append((address, port))
+        reader = asyncio.StreamReader()
+        reader.feed_data(reply)
+        seen.writers.append(_Writer())
+        return reader, seen.writers[-1]
+
+    settings = {"scheme": "http", "host": "egress.local", "port": 8080, "no_proxy": ("localhost", "127.0.0.1", "::1")}
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(str(tmp_path / "blocked.json")),
+        resolve=resolve,
+        connect=connect,
+        upstream=mod.UpstreamProxy(**{**settings, **upstream}),
+    )
+    return proxy, seen
+
+
+async def _open_tunnel(proxy, host, port=443):
+    reader, writer = _socks_client(host, port)
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    return task, writer
+
+
+async def _drop_tunnel(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize("exclusions", [[], ["10.0.0.0/24"]])
+async def test_target_that_also_resolves_to_loopback_is_never_dialled_directly(tmp_path, exclusions):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    proxy, seen = _upstream_proxy(mod, tmp_path, exclusions, {"app.test": ["192.0.2.1", "127.0.0.1"]})
+    task, writer = await _open_tunnel(proxy, "app.test")
+    assert writer.data[3] == 0
+    assert seen.dialled == [("egress.local", 8080)]
+    await _drop_tunnel(task)

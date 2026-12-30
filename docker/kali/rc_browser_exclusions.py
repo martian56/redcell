@@ -378,19 +378,11 @@ class UpstreamProxy:
     password: str | None = None
     no_proxy: tuple[str, ...] = ()
 
-    def bypasses(self, host: str, addresses: list[str] | None = None) -> bool:
+    def bypasses(self, host: str) -> bool:
         if not self.no_proxy:
             return False
         name = (host or "").strip().strip("[]").lower().rstrip(".")
-        candidates = []
-        if name:
-            ip = _strict_ip(name)
-            if ip is not None:
-                candidates.append(_canonical_ip(ip))
-        for raw_addr in addresses or ():
-            ip = _strict_ip(str(raw_addr).strip().strip("[]"))
-            if ip is not None:
-                candidates.append(_canonical_ip(ip))
+        ip = _canonical_ip(_strict_ip(name))
         for raw_entry in self.no_proxy:
             entry = raw_entry.strip().lower()
             if not entry:
@@ -402,7 +394,7 @@ class UpstreamProxy:
                     net = ipaddress.ip_network(entry, strict=False)
                 except ValueError:
                     continue
-                if any(c.version == net.version and c in net for c in candidates):
+                if ip is not None and ip.version == net.version and ip in net:
                     return True
                 continue
             entry_host = target_host(entry)
@@ -410,8 +402,7 @@ class UpstreamProxy:
                 continue
             entry_ip = _strict_ip(entry_host)
             if entry_ip is not None:
-                canon = _canonical_ip(entry_ip)
-                if any(c == canon for c in candidates):
+                if ip == _canonical_ip(entry_ip):
                     return True
                 continue
             base = entry_host.lstrip(".")
@@ -763,7 +754,7 @@ class ExclusionProxy:
             try:
                 addresses = await self.resolve(host)
             except (OSError, UnicodeError):
-                if self.upstream is None or self.upstream.bypasses(host, []):
+                if self.upstream is None or self.upstream.bypasses(host):
                     return 4, "", None
                 try:
                     exclusions = self.store.current()
@@ -782,7 +773,7 @@ class ExclusionProxy:
             label, unreadable = refused
             self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
             return 2, "", None
-        if self.upstream is None or self.upstream.bypasses(host, addresses):
+        if self.upstream is None or self.upstream.bypasses(host):
             for address in addresses:
                 try:
                     return 0, address, await asyncio.wait_for(self.connect(address, port), CONNECT_SECONDS)
