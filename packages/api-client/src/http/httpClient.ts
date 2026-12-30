@@ -110,17 +110,11 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
     files: {
       list: (sessionId) => req(`/sessions/${sessionId}/files`),
       forFinding: (sessionId, findingId) => req(`/sessions/${sessionId}/findings/${findingId}/files`),
-      upload: async (sessionId, file, kind) => {
+      upload: (sessionId, file, kind) => {
         const fd = new FormData();
         fd.append('file', file);
         if (kind) fd.append('kind', kind);
-        const res = await call(`/sessions/${sessionId}/files`, {
-          method: 'POST',
-          credentials: 'include',
-          body: fd,
-        });
-        if (!res.ok) throw new Error(`${res.status} ${res.statusText} on upload`);
-        return res.json();
+        return req(`/sessions/${sessionId}/files`, { method: 'POST', body: fd, headers: {} });
       },
       attach: async (sessionId, file, name, opts) => {
         const fd = new FormData();
