@@ -25,11 +25,15 @@ class TestCanonicalLocation:
         assert c("localhost:6379") == c("127.0.0.1:6379")
         assert c("http://localhost:8081/x/") == c("https://127.0.0.1:8081/x")
         assert c("[::1]:6379") == c("127.0.0.1:6379")
+        assert c("::1") == "127.0.0.1"
+        assert c("::1") == c("localhost") == c("127.0.0.1")
+        assert c("::1/admin/") == c("http://localhost/admin")
 
     def test_distinct_hosts_stay_distinct(self):
         c = findings_repo.canonical_location
         assert c("10.0.0.5:8080") != c("10.0.0.6:8080")
         assert c("localhost:6379") != c("localhost:6380")
+        assert c("2001:db8::1") == "2001:db8::1"
 
     def test_blank_is_empty(self):
         assert findings_repo.canonical_location(None) == ""

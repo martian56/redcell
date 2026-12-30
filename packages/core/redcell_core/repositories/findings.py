@@ -18,6 +18,8 @@ def _canonical_host(authority: str) -> str:
     if authority.startswith("["):
         end = authority.find("]")
         host, port = (authority[: end + 1], authority[end + 1:]) if end != -1 else (authority, "")
+    elif authority.count(":") > 1:
+        host, port = authority, ""
     else:
         host, sep, rest = authority.partition(":")
         port = f"{sep}{rest}" if sep else ""
