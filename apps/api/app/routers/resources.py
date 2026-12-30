@@ -22,6 +22,7 @@ from redcell_core.bus import (
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
+from redcell_core.engine.browser import exclusion_error
 from redcell_core.engine.context_window import context_policy
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.source_folder import source_problem
@@ -241,6 +242,7 @@ _KEEP_ON_NULL = frozenset({
 async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = Depends(db)) -> Session:
     current = await _get_session(s, sid)
     current_vpn = current.vpn_profile_id
+    current_exclusions = list(current.exclusions or [])
     sent = body.model_fields_set
     values = body.model_dump()
     changes = {k: values[k] for k in draft.FIELDS
@@ -266,6 +268,9 @@ async def update_session(sid: str, body: UpdateSessionInput, s: AsyncSession = D
         await _release_kept_vpn(sid, "the session was archived")
     elif row.vpn_profile_id != current_vpn:
         await _release_kept_vpn(sid, "the session's VPN changed")
+    next_exclusions = list(row.exclusions or [])
+    if next_exclusions != current_exclusions:
+        await _notify_browser_exclusions(sid, next_exclusions)
     return await _session_schema(s, row)
 
 
@@ -288,6 +293,13 @@ async def reconnect_vpn(sid: str, s: AsyncSession = Depends(db)) -> Session:
 async def _release_kept_vpn(sid: str, reason: str) -> None:
     try:
         await bus.publish_json(vpn_control_channel(), {"sessionId": sid, "action": "disconnect", "reason": reason})
+    except Exception:
+        pass
+
+
+async def _notify_browser_exclusions(sid: str, exclusions: list[str]) -> None:
+    try:
+        await bus.publish_json(browser_channel(sid), {"exclusions": exclusions})
     except Exception:
         pass
 
@@ -541,19 +553,16 @@ async def browser_start(sid: str, s: AsyncSession = Depends(db)) -> dict[str, ob
     return {**started, "owner": await steer.get_browser_owner(sid)}
 
 
-async def _start_browser(session: SessionRow) -> dict[str, object]:
-    if session.server_id:
-        return {"ok": False, "detail": "live browser view is local-only for now"}
-    container = f"redcell-exec-{session.id[:12]}"
+async def _docker_exec(container: str, *args: str, timeout: float = 30) -> tuple[bool, str]:
     try:
         proc = await asyncio.create_subprocess_exec(
-            "docker", "exec", container, "rc-browserd", "start",
+            "docker", "exec", container, *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
         )
     except Exception as exc:
-        return {"ok": False, "detail": str(exc)[:200]}
+        return False, str(exc)[:200]
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except TimeoutError:
         # wait_for cancels communicate() but leaves docker exec running; kill and reap it.
         try:
@@ -561,14 +570,40 @@ async def _start_browser(session: SessionRow) -> dict[str, object]:
         except Exception:
             pass
         await proc.wait()
-        return {"ok": False, "detail": "browser start timed out"}
+        return False, "browser start timed out"
     except Exception as exc:
-        return {"ok": False, "detail": str(exc)[:200]}
+        return False, str(exc)[:200]
     ok = proc.returncode == 0
-    detail = out.decode(errors="replace")[-200:] if out else ""
-    if not ok and "No such container" in detail:
-        detail = "no running container for this session; start a run first"
-    return {"ok": ok, "detail": detail}
+    raw = out.decode(errors="replace") if out else ""
+    if not ok and "No such container" in raw:
+        return False, "no running container for this session; start a run first"
+    return ok, raw
+
+
+def _last_json_object(text: str) -> dict[str, object]:
+    for line in reversed([ln for ln in text.splitlines() if ln.strip()]):
+        try:
+            obj = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return {}
+
+
+async def _start_browser(session: SessionRow) -> dict[str, object]:
+    if session.server_id:
+        return {"ok": False, "detail": "live browser view is local-only for now"}
+    container = f"redcell-exec-{session.id[:12]}"
+    exclusions = [str(e).strip() for e in (session.exclusions or []) if str(e).strip()]
+    ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
+    parsed = _last_json_object(raw) if ok else {}
+    if exclusions and not ok:
+        return {"ok": False, "detail": raw[-200:]}
+    if exclusions and not parsed.get("ok"):
+        return {"ok": False, "detail": exclusion_error(parsed.get("error") or raw[-200:])[:200]}
+    ok, raw = await _docker_exec(container, "rc-browserd", "start")
+    return {"ok": ok, "detail": raw[-200:]}
 
 
 @router.post("/sessions/{sid}/browser/control")
