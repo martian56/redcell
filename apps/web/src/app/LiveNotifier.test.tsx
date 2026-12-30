@@ -85,6 +85,39 @@ describe('LiveNotifier', () => {
     );
   });
 
+  it('alerts in the tab and the browser when a run waits for approval', async () => {
+    h.notifications.mockClear();
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(h.notifications).toHaveBeenCalled());
+    const push = h.notifications.mock.calls[0]![0] as (n: Notification) => void;
+    push({
+      id: 'ntf-a',
+      kind: 'operator_approval',
+      title: 'A run is waiting for approval',
+      body: 'Acme: shell_exec: id',
+      link: 'sessions/ses-1?run=run-2&approve=ie-1',
+      read: false,
+      createdAt: '2026-12-02T10:05:00Z',
+    });
+    expect(notifyToast).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'A run is waiting for approval', tone: 'critical' }),
+    );
+    expect(browserNotify).toHaveBeenCalledWith(
+      'REDCELL: a run is waiting for approval',
+      expect.objectContaining({ tag: 'a-ntf-a', requireInteraction: true }),
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['interception-events'] });
+  });
+
   it('shows the budget stop notification as a warning, not a success', async () => {
     h.notifications.mockClear();
     render(

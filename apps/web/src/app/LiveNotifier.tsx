@@ -48,19 +48,25 @@ export function LiveNotifier() {
         if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
       };
       const question = n.kind === 'operator_question';
-      if (question) {
+      const approval = n.kind === 'operator_approval';
+      if (question || approval) {
         void qc.invalidateQueries({ queryKey: ['run'] });
         void qc.invalidateQueries({ queryKey: ['runs'] });
         void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+        void qc.invalidateQueries({ queryKey: ['session'] });
         void qc.invalidateQueries({ queryKey: ['sessions'] });
-        browserNotify('REDCELL: a run is waiting for your answer', {
-          body: n.body?.slice(0, 180),
-          tag: `q-${n.id}`,
-          requireInteraction: true,
-          onClick: open,
-        });
+        if (approval) void qc.invalidateQueries({ queryKey: ['interception-events'] });
+        browserNotify(
+          approval ? 'REDCELL: a run is waiting for approval' : 'REDCELL: a run is waiting for your answer',
+          {
+            body: n.body?.slice(0, 180),
+            tag: `${approval ? 'a' : 'q'}-${n.id}`,
+            requireInteraction: true,
+            onClick: open,
+          },
+        );
       }
-      const failed = question || n.kind === 'run_failed' || n.kind === 'report_failed';
+      const failed = question || approval || n.kind === 'run_failed' || n.kind === 'report_failed';
       const severity = n.kind === 'finding' ? /^(critical|high) finding/i.exec(n.title)?.[1]?.toLowerCase() : undefined;
       const tone =
         failed || severity === 'critical'
@@ -83,7 +89,14 @@ export function LiveNotifier() {
     };
     const onEvent = (e: EventMsg) => {
       const text = e.text || '';
-      if (e.source === 'listener' && /reverse shell/i.test(text)) {
+      if (e.source === 'interception') {
+        void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
+        void qc.invalidateQueries({ queryKey: ['run', runId] });
+        void qc.invalidateQueries({ queryKey: ['runs', sessionId] });
+        void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+        void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+        void qc.invalidateQueries({ queryKey: ['sessions'] });
+      } else if (e.source === 'listener' && /reverse shell/i.test(text)) {
         notifyToast({ title: 'Reverse shell caught', body: text, tone: 'success', onClick: focusSession });
         browserNotify('REDCELL: reverse shell caught', { body: text, tag: `rs-${runId}`, onClick: focusSession });
       } else if (e.type === 'finding') {

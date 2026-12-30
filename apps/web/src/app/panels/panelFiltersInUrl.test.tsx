@@ -42,7 +42,7 @@ beforeEach(() => {
 it('keeps the finding filters', async () => {
   const view = show(<FindingsPanel />, '?run=run-1');
   await pick('All severities', 'critical');
-  await pick('All statuses', 'verified');
+  await pick('All statuses', 'Verified');
   fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'sql' } });
   await waitFor(() => expect(where().get('findingQuery')).toBe('sql'));
   expect(Object.fromEntries(where())).toEqual({
@@ -53,7 +53,7 @@ it('keeps the finding filters', async () => {
   show(<FindingsPanel />, search);
   expect(await screen.findByPlaceholderText('Filter findings...')).toHaveValue('sql');
   expect(screen.getByText('critical', { selector: 'button span' })).toBeInTheDocument();
-  expect(screen.getByText('verified', { selector: 'button span' })).toBeInTheDocument();
+  expect(screen.getByText('Verified', { selector: 'button span' })).toBeInTheDocument();
 });
 
 it('keeps the proxy filters', async () => {

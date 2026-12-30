@@ -1,0 +1,703 @@
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import os
+import re
+import socket
+import tempfile
+import time
+from collections import deque
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import urlparse
+
+EXCLUSIONS_FILE = "/tmp/rc-browser-exclusions.json"
+GUARD_READY_FILE = "/tmp/rc-browser-guard.ready"
+BLOCKED_FILE = "/tmp/rc-browser-blocked.json"
+BLOCKED_BUFFER = 200
+PROXY_HOST = "127.0.0.1"
+PROXY_PORT = 9223
+CONNECT_SECONDS = 10
+ADDRESS_TTL_SECONDS = 5
+UNREADABLE = "the exclusion list could not be read, so every browser request is blocked until it is set again"
+PROXY_VARIABLES = ("http_proxy", "https_proxy", "all_proxy")
+
+_NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
+_BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
+_OCTET_PIECE = r"(?:\d{1,3}-\d{0,3}|-\d{0,3}|\d{1,3})"
+_OCTET = rf"(?:{_OCTET_PIECE}(?:,{_OCTET_PIECE})*|\*)"
+_OCTET_RANGE_RE = re.compile(rf"(?:{_OCTET}\.){{3}}{_OCTET}")
+_ANY_OCTET = frozenset(range(256))
+_MAPPED_FIRST = ipaddress.IPv6Address("::ffff:0.0.0.0")
+_MAPPED_LAST = ipaddress.IPv6Address("::ffff:255.255.255.255")
+
+
+class ExclusionsUnreadable(Exception):
+    def __init__(self) -> None:
+        super().__init__(UNREADABLE)
+
+
+@dataclass(frozen=True)
+class _Range:
+    first: Any
+    last: Any
+    octets: tuple[frozenset[int], ...] | None = None
+
+
+def _as_ip(value: str):
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        pass
+    v = value.strip()
+    try:
+        if re.fullmatch(r"0[xX][0-9a-fA-F]+", v):
+            n = int(v, 16)
+        elif re.fullmatch(r"0[0-7]+", v):
+            n = int(v, 8)
+        elif v.isdigit():
+            n = int(v)
+        else:
+            return None
+        if 0 <= n <= 0xFFFFFFFF:
+            return ipaddress.ip_address(n)
+    except ValueError:
+        return None
+    return None
+
+
+def _strict_ip(value: str):
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def _octet_values(part: str) -> frozenset[int]:
+    if part == "*":
+        return _ANY_OCTET
+    values: set[int] = set()
+    for piece in part.split(","):
+        first_text, dash, last_text = piece.partition("-")
+        first = int(first_text) if first_text else 0
+        last = int(last_text) if last_text else (255 if dash else first)
+        if first > last or last > 255:
+            raise ValueError(part)
+        values.update(range(first, last + 1))
+    return frozenset(values)
+
+
+def _address_range(target: str) -> _Range | None:
+    t = (target or "").strip()
+    if not t or "://" in t:
+        return None
+    head, slash, tail = t.partition("/")
+    if slash and _strict_ip(head) is not None:
+        if tail.isdigit() or _strict_ip(tail) is not None:
+            net = ipaddress.ip_network(t, strict=False)
+            return _Range(net[0], net[-1])
+        digits = re.match(r"\d+", tail)
+        if digits and not tail[digits.end():].startswith("/"):
+            raise ValueError(t)
+        return None
+    if slash:
+        return None
+    first_text, dash, last_text = t.partition("-")
+    first, last = _strict_ip(first_text), _strict_ip(last_text) if dash else None
+    if first is not None and last is not None:
+        if first.version != last.version or first > last:
+            raise ValueError(t)
+        return _Range(first, last)
+    if _OCTET_RANGE_RE.fullmatch(t) and any(c in t for c in "-,*"):
+        octets = tuple(_octet_values(part) for part in t.split("."))
+        return _Range(
+            ipaddress.IPv4Address(".".join(str(min(o)) for o in octets)),
+            ipaddress.IPv4Address(".".join(str(max(o)) for o in octets)),
+            octets,
+        )
+    return None
+
+
+def _entry_range(entry: str) -> _Range | None:
+    try:
+        return _address_range(entry)
+    except ValueError:
+        return None
+
+
+def _bracketed_ipv6(authority: str) -> str:
+    m = _BRACKETED_RE.fullmatch(authority)
+    if m is None:
+        return ""
+    try:
+        ipaddress.IPv6Address(m.group(1))
+    except ValueError:
+        return ""
+    return m.group(1)
+
+
+def target_host(target: str) -> str:
+    t = (target or "").strip()
+    if not t:
+        return ""
+    if "://" in t:
+        try:
+            url = urlparse(t)
+        except ValueError:
+            return ""
+        authority = url.netloc.rpartition("@")[2]
+        t = _bracketed_ipv6(authority) if "[" in authority else url.hostname or ""
+    else:
+        t = t.split("/", 1)[0]
+        if t.startswith("["):
+            t = _bracketed_ipv6(t)
+        elif "@" not in t and t.count(":") == 1 and _as_ip(t) is None:
+            t = t.split(":", 1)[0]
+    return t.lower().rstrip(".")
+
+
+def _canonical_ip(ip: Any) -> Any:
+    if ip is None:
+        return None
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return mapped if mapped is not None else ip
+
+
+def _loose_ip(host: str) -> Any:
+    ip = _as_ip(host)
+    if ip is not None:
+        return _canonical_ip(ip)
+    parts = host.split(".")
+    if not 2 <= len(parts) <= 4 or not all(re.fullmatch(r"0x[0-9a-f]+|\d+", p, re.I) for p in parts):
+        return None
+    try:
+        numbers = [
+            int(p, 16 if p[:2].lower() == "0x" else 8 if len(p) > 1 and p[0] == "0" else 10)
+            for p in parts
+        ]
+    except ValueError:
+        return None
+    *leading, last = numbers
+    if any(n > 255 for n in leading) or last >= 1 << (8 * (4 - len(leading))):
+        return None
+    value = last
+    for index, number in enumerate(leading):
+        value |= number << (8 * (3 - index))
+    return ipaddress.IPv4Address(value)
+
+
+def _canonical_ranges(span: _Range) -> tuple[_Range, ...]:
+    if span.first.version == 4:
+        return (span,)
+    if span.first >= _MAPPED_FIRST and span.last <= _MAPPED_LAST:
+        return (_Range(span.first.ipv4_mapped, span.last.ipv4_mapped),)
+    if span.first <= _MAPPED_LAST and _MAPPED_FIRST <= span.last:
+        lo = max(span.first, _MAPPED_FIRST)
+        hi = min(span.last, _MAPPED_LAST)
+        return (span, _Range(lo.ipv4_mapped, hi.ipv4_mapped))
+    return (span,)
+
+
+def _interval_intersects_octets(first: Any, last: Any, octets: tuple[frozenset[int], ...]) -> bool:
+    lo, hi = first.packed, last.packed
+
+    def exists(idx: int, tight_lo: bool, tight_hi: bool) -> bool:
+        if idx == 4 or (not tight_lo and not tight_hi):
+            return True
+        low = lo[idx] if tight_lo else 0
+        high = hi[idx] if tight_hi else 255
+        if low > high:
+            return False
+        allowed = octets[idx]
+        if any(low < b < high for b in allowed):
+            return True
+        if low in allowed and exists(idx + 1, tight_lo, tight_hi and low == high):
+            return True
+        if high != low and high in allowed and exists(idx + 1, False, tight_hi):
+            return True
+        return False
+
+    return exists(0, True, True)
+
+
+def _ranges_intersect(a: _Range, b: _Range) -> bool:
+    if a.first.version != b.first.version:
+        return False
+    if a.octets is not None and b.octets is not None:
+        return all(bool(x & y) for x, y in zip(a.octets, b.octets, strict=True))
+    if a.octets is not None:
+        return _interval_intersects_octets(b.first, b.last, a.octets)
+    if b.octets is not None:
+        return _interval_intersects_octets(a.first, a.last, b.octets)
+    return a.first <= b.last and b.first <= a.last
+
+
+def _range_overlaps(span: _Range, entry: str) -> bool:
+    span_parts = _canonical_ranges(span)
+    blocked = _entry_range(entry)
+    if blocked is not None:
+        blocked_parts = _canonical_ranges(blocked)
+        return any(_ranges_intersect(a, b) for a in span_parts for b in blocked_parts)
+    eh = target_host(entry)
+    eip = _loose_ip(eh) if eh else None
+    if eip is None:
+        return False
+    point = _Range(eip, eip)
+    return any(_ranges_intersect(a, point) for a in span_parts)
+
+
+def is_excluded(target: str, exclusions: list[str] | None) -> bool:
+    entries = [s.strip() for s in (exclusions or []) if s and s.strip()]
+    if not entries:
+        return False
+    try:
+        span = _address_range(target)
+    except ValueError:
+        span = None
+    if span is not None:
+        return any(_range_overlaps(span, entry) for entry in entries)
+    host = target_host(target)
+    if not host:
+        return False
+    ip = _loose_ip(host)
+    for entry in entries:
+        if _entry_range(entry) is not None:
+            if ip is not None and _range_overlaps(_Range(ip, ip), entry):
+                return True
+            continue
+        eh = target_host(entry)
+        if not eh:
+            continue
+        eip = _loose_ip(eh)
+        if ip is not None and eip is not None and ip == eip:
+            return True
+        if eh.startswith("*."):
+            base = eh[2:]
+            if host == base or host.endswith("." + base):
+                return True
+        elif host == eh or host.endswith("." + eh):
+            return True
+    return False
+
+
+def excluded_request_host(url: str, exclusions: list[str] | None) -> str | None:
+    raw = (url or "").strip()
+    if not raw or "://" not in raw:
+        return None
+    scheme = raw.split("://", 1)[0].lower()
+    if scheme not in _NETWORK_SCHEMES:
+        return None
+    if not is_excluded(raw, exclusions):
+        return None
+    return target_host(raw) or raw
+
+
+def normalize_exclusions(exclusions: list[str] | None) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in exclusions or []:
+        text = str(item).strip()
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def _atomic_write_text(path: str, text: str) -> None:
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=directory, prefix=f".{os.path.basename(path)}.", delete=False
+        ) as tmp:
+            tmp_path = tmp.name
+            tmp.write(text)
+            tmp.flush()
+        os.replace(tmp_path, path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def write_exclusions(exclusions: list[str] | None, path: str = EXCLUSIONS_FILE) -> list[str]:
+    clean = normalize_exclusions(exclusions)
+    _atomic_write_text(path, json.dumps({"exclusions": clean}))
+    return clean
+
+
+def read_exclusions(path: str = EXCLUSIONS_FILE) -> list[str]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            entries = json.load(fh)["exclusions"]
+    except Exception as exc:
+        raise ExclusionsUnreadable from exc
+    if not isinstance(entries, list) or not all(isinstance(e, str) for e in entries):
+        raise ExclusionsUnreadable
+    return normalize_exclusions(entries)
+
+
+class ExclusionStore:
+    def __init__(self, path: str = EXCLUSIONS_FILE) -> None:
+        self.path = path
+        self._key: tuple[int, int, int] | None = None
+        self._exclusions: list[str] = []
+
+    def current(self) -> list[str]:
+        try:
+            st = os.stat(self.path)
+        except OSError as exc:
+            self._key = None
+            raise ExclusionsUnreadable from exc
+        key = (st.st_mtime_ns, st.st_ino, st.st_size)
+        if key != self._key:
+            self._key = None
+            self._exclusions = read_exclusions(self.path)
+            self._key = key
+        return self._exclusions
+
+
+def uses_upstream_proxy() -> bool:
+    return any(os.environ.get(name) or os.environ.get(name.upper()) for name in PROXY_VARIABLES)
+
+
+async def resolve_host(host: str) -> list[str]:
+    ip = _loose_ip(host)
+    if ip is not None:
+        return [str(ip)]
+    infos = await asyncio.get_running_loop().getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(info[4][0]).split("%", 1)[0] for info in infos))
+
+
+def _names_addresses(exclusions: list[str]) -> bool:
+    return any(_entry_range(e) is not None or _loose_ip(target_host(e)) is not None for e in exclusions)
+
+
+def excluded_address(addresses: list[str], exclusions: list[str]) -> str | None:
+    return next((ip for ip in addresses if is_excluded(ip, exclusions)), None)
+
+
+def read_blocked_state(path: str = BLOCKED_FILE) -> tuple[int, list[dict[str, Any]]]:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return 0, []
+    if not isinstance(data, dict):
+        return 0, []
+    seq = data.get("seq")
+    entries = data.get("entries")
+    return (
+        int(seq) if isinstance(seq, int) else 0,
+        [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else [],
+    )
+
+
+class BlockedLog:
+    def __init__(self, path: str = BLOCKED_FILE, maxlen: int = BLOCKED_BUFFER) -> None:
+        self.path = path
+        seq, existing = read_blocked_state(path)
+        self.seq = seq
+        self.entries: deque[dict[str, Any]] = deque(existing[-maxlen:], maxlen=maxlen)
+
+    def record(
+        self,
+        *,
+        url: str,
+        host: str,
+        resource_type: str = "",
+        frame_id: str = "",
+        is_navigation: bool = False,
+        unreadable: bool = False,
+    ) -> dict[str, Any]:
+        self.seq += 1
+        entry = {
+            "seq": self.seq,
+            "ts": round(time.time(), 3),
+            "url": url[:500],
+            "host": host,
+            "resource_type": resource_type,
+            "frame_id": frame_id,
+            "is_navigation": bool(is_navigation),
+            **({"unreadable": True} if unreadable else {}),
+        }
+        self.entries.append(entry)
+        _atomic_write_text(self.path, json.dumps({"seq": self.seq, "entries": list(self.entries)}))
+        return entry
+
+
+def blocked_error(entry: dict[str, Any]) -> dict[str, Any]:
+    host = str(entry.get("host") or "")
+    url = str(entry.get("url") or "")
+    if entry.get("unreadable"):
+        return {"ok": False, "error": UNREADABLE}
+    return {
+        "ok": False,
+        "blocked_exclusion": True,
+        "excluded_host": host,
+        "excluded_url": url[:500],
+        "error": f"request blocked: {host} is excluded ({url[:200]}); do not touch excluded hosts",
+    }
+
+
+class ExclusionGuard:
+    def __init__(
+        self,
+        cdp: Any,
+        *,
+        exclusions_path: str = EXCLUSIONS_FILE,
+        blocked_path: str = BLOCKED_FILE,
+        ready_path: str = GUARD_READY_FILE,
+        on_blocked: Callable[[dict[str, Any]], None] | None = None,
+        resolve: Callable[[str], Awaitable[list[str]]] | None = None,
+    ) -> None:
+        self.cdp = cdp
+        self.store = ExclusionStore(exclusions_path)
+        self.blocked = BlockedLog(blocked_path)
+        self.ready_path = ready_path
+        self.on_blocked = on_blocked
+        self.resolve = resolve
+        self.top_level_targets: set[str] = set()
+        self._addresses: dict[str, tuple[float, list[str]]] = {}
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    def _on_target_event(self, params: dict[str, Any]) -> None:
+        info = params.get("targetInfo") or {}
+        tid = info.get("targetId")
+        if not tid:
+            return
+        if info.get("type") == "page":
+            self.top_level_targets.add(str(tid))
+        else:
+            self.top_level_targets.discard(str(tid))
+
+    def _on_target_destroyed(self, params: dict[str, Any]) -> None:
+        tid = params.get("targetId")
+        if tid:
+            self.top_level_targets.discard(str(tid))
+
+    def _on_request_paused(self, params: dict[str, Any]) -> None:
+        task = asyncio.create_task(self.handle_paused(params))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def start(self) -> None:
+        self.cdp.on("Target.targetCreated", self._on_target_event)
+        self.cdp.on("Target.targetInfoChanged", self._on_target_event)
+        self.cdp.on("Target.targetDestroyed", self._on_target_destroyed)
+        self.cdp.on("Fetch.requestPaused", self._on_request_paused)
+        try:
+            await self.cdp.send("Target.setDiscoverTargets", {"discover": True})
+            targets = await self.cdp.send("Target.getTargets")
+            for info in (targets or {}).get("targetInfos") or []:
+                if info.get("type") == "page" and info.get("targetId"):
+                    self.top_level_targets.add(str(info["targetId"]))
+        except Exception:
+            pass
+        await self.cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
+        _atomic_write_text(self.ready_path, f"{os.getpid()}\n")
+
+    async def _lookup(self, host: str) -> list[str]:
+        now = time.monotonic()
+        cached = self._addresses.get(host)
+        if cached is not None and now - cached[0] < ADDRESS_TTL_SECONDS:
+            return cached[1]
+        try:
+            found = await self.resolve(host) if self.resolve is not None else []
+        except (OSError, UnicodeError):
+            found = []
+        if len(self._addresses) > BLOCKED_BUFFER:
+            self._addresses.clear()
+        self._addresses[host] = (now, found)
+        return found
+
+    async def _excluded_host(self, url: str) -> str | None:
+        exclusions = self.store.current()
+        host = excluded_request_host(url, exclusions)
+        if host is not None:
+            return host
+        if self.resolve is None or not _names_addresses(exclusions):
+            return None
+        name = target_host(url) if url.split("://", 1)[0].lower() in _NETWORK_SCHEMES else ""
+        if not name:
+            return None
+        address = excluded_address(await self._lookup(name), exclusions)
+        return f"{name} ({address})" if address is not None else None
+
+    async def handle_paused(self, params: dict[str, Any]) -> bool:
+        request_id = params.get("requestId")
+        if not request_id:
+            return True
+        request = params.get("request") or {}
+        url = str(request.get("url") or "")
+        resource_type = str(params.get("resourceType") or "")
+        frame_id = str(params.get("frameId") or "")
+        unreadable = False
+        try:
+            host = await self._excluded_host(url)
+        except ExclusionsUnreadable:
+            unreadable = True
+            host = target_host(url) or url[:200]
+        if host is not None:
+            is_navigation = resource_type == "Document" and (
+                not frame_id or not self.top_level_targets or frame_id in self.top_level_targets
+            )
+            # Record before failing so rc-browser never races against ERR_BLOCKED_BY_CLIENT.
+            entry = self.blocked.record(
+                url=url,
+                host=host,
+                resource_type=resource_type,
+                frame_id=frame_id,
+                is_navigation=is_navigation,
+                unreadable=unreadable,
+            )
+            if self.on_blocked is not None:
+                try:
+                    self.on_blocked(entry)
+                except Exception:
+                    pass
+            try:
+                await self.cdp.send(
+                    "Fetch.failRequest",
+                    {"requestId": request_id, "errorReason": "BlockedByClient"},
+                )
+            except Exception:
+                pass
+            return False
+        try:
+            await self.cdp.send("Fetch.continueRequest", {"requestId": request_id})
+        except Exception:
+            pass
+        return True
+
+    def cleanup(self) -> None:
+        try:
+            os.unlink(self.ready_path)
+        except OSError:
+            pass
+
+
+class ExclusionProxy:
+    """Loopback SOCKS5 server that Chromium sends every connection through. It covers what request
+    interception does not see: WebSockets, preconnects and names that resolve to an excluded address."""
+
+    def __init__(
+        self,
+        store: ExclusionStore,
+        blocked: BlockedLog,
+        *,
+        resolve: Callable[[str], Awaitable[list[str]]] = resolve_host,
+        connect: Callable[..., Awaitable[tuple[Any, Any]]] = asyncio.open_connection,
+    ) -> None:
+        self.store = store
+        self.blocked = blocked
+        self.resolve = resolve
+        self.connect = connect
+        self.tunnels: dict[asyncio.Task[Any], tuple[str, str]] = {}
+
+    async def start(self, host: str = PROXY_HOST, port: int = PROXY_PORT) -> Any:
+        return await asyncio.start_server(self.handle, host, port)
+
+    def _refuse_reason(self, host: str, addresses: list[str]) -> tuple[str, bool] | None:
+        try:
+            exclusions = self.store.current()
+        except ExclusionsUnreadable:
+            return host, True
+        if is_excluded(host, exclusions):
+            return host, False
+        address = excluded_address(addresses, exclusions)
+        return (f"{host} ({address})", False) if address is not None else None
+
+    def close_excluded(self) -> None:
+        for task, (host, address) in list(self.tunnels.items()):
+            if self._refuse_reason(host, [address]) is not None:
+                task.cancel()
+
+    async def handle(self, reader: Any, writer: Any) -> None:
+        upstream = None
+        try:
+            target = await asyncio.wait_for(self._read_target(reader, writer), CONNECT_SECONDS)
+            if target is None:
+                return
+            host, port = target
+            code, address, streams = await self._connect(host, port)
+            writer.write(bytes([5, code, 0, 1, 0, 0, 0, 0, 0, 0]))
+            await writer.drain()
+            if streams is None:
+                return
+            up_reader, upstream = streams
+            await self._relay(host, address, (reader, writer), (up_reader, upstream))
+        except (OSError, EOFError, TimeoutError):
+            pass
+        finally:
+            for stream in (writer, upstream):
+                if stream is not None:
+                    stream.close()
+
+    async def _read_target(self, reader: Any, writer: Any) -> tuple[str, int] | None:
+        version, count = await reader.readexactly(2)
+        methods = await reader.readexactly(count)
+        if version != 5 or 0 not in methods:
+            return None
+        writer.write(b"\x05\x00")
+        await writer.drain()
+        version, command, _, kind = await reader.readexactly(4)
+        if version != 5 or command != 1:
+            return None
+        if kind == 3:
+            host = (await reader.readexactly((await reader.readexactly(1))[0])).decode("ascii")
+        elif kind in (1, 4):
+            host = str(ipaddress.ip_address(await reader.readexactly(4 if kind == 1 else 16)))
+        else:
+            return None
+        return host.strip("[]"), int.from_bytes(await reader.readexactly(2), "big")
+
+    async def _connect(self, host: str, port: int) -> tuple[int, str, tuple[Any, Any] | None]:
+        refused = self._refuse_reason(host, [])
+        if refused is None:
+            try:
+                addresses = await self.resolve(host)
+            except (OSError, UnicodeError):
+                return 4, "", None
+            refused = self._refuse_reason(host, addresses)
+        if refused is not None:
+            label, unreadable = refused
+            self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
+            return 2, "", None
+        for address in addresses:
+            try:
+                return 0, address, await asyncio.wait_for(self.connect(address, port), CONNECT_SECONDS)
+            except (OSError, TimeoutError):
+                continue
+        return 5, "", None
+
+    async def _relay(self, host: str, address: str, client: tuple[Any, Any], server: tuple[Any, Any]) -> None:
+        async def pump(source: Any, sink: Any) -> None:
+            while data := await source.read(65536):
+                sink.write(data)
+                await sink.drain()
+            if sink.can_write_eof():
+                sink.write_eof()
+
+        async def both() -> None:
+            async with asyncio.TaskGroup() as group:
+                group.create_task(pump(client[0], server[1]))
+                group.create_task(pump(server[0], client[1]))
+
+        task = asyncio.create_task(both())
+        self.tunnels[task] = (host, address)
+        self.close_excluded()
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()
+            self.tunnels.pop(task, None)
+        if not task.cancelled():
+            task.exception()

@@ -4,7 +4,8 @@ import type { ReleaseNote, UpdateRecord, UpdateStep } from '../types';
 const delay = (ms = 140) => new Promise<void>((r) => setTimeout(r, ms));
 
 const STEPS: { key: string; label: string; from: number; to: number }[] = [
-  { key: 'pull', label: 'Download the new images', from: 0, to: 3000 },
+  { key: 'files', label: 'Refresh the install files', from: 0, to: 500 },
+  { key: 'pull', label: 'Download the new images', from: 500, to: 3000 },
   { key: 'migrate', label: 'Apply database changes', from: 3000, to: 4500 },
   { key: 'restart', label: 'Restart REDCELL', from: 4500, to: 8000 },
 ];
@@ -13,7 +14,7 @@ const DOWN_TO = 8000;
 
 const day = (n: number) => new Date(Date.UTC(2026, 11, 20 - n, 12)).toISOString();
 
-const IMAGES = (v: string, kali: string) => `Container images on GHCR (only versions not already published were pushed this release):
+const IMAGES = (v: string, kali: string, mobile: string) => `Container images on GHCR (only versions not already published were pushed this release):
 
 | App | Image | Version |
 | --- | --- | --- |
@@ -21,18 +22,21 @@ const IMAGES = (v: string, kali: string) => `Container images on GHCR (only vers
 | Worker | \`ghcr.io/martian56/redcell-worker\` | ${v} |
 | Web | \`ghcr.io/martian56/redcell-web\` | ${v} |
 | Kali | \`ghcr.io/martian56/redcell-kali\` | ${kali} |
+| Mobile | \`ghcr.io/martian56/redcell-mobile\` | ${mobile} |
 `;
 
 function note(version: string, ago: number, kali: string, changes: string[]): ReleaseNote {
   const tag = `v${version}`;
+  const mobile = kali === '1.4.0' ? '1.2.0' : '1.1.0';
   return {
     tag,
     version,
     name: tag,
     publishedAt: day(ago),
     kaliVersion: kali,
+    mobileVersion: mobile,
     url: `https://github.com/martian56/redcell/releases/tag/${tag}`,
-    body: `${IMAGES(version, kali)}\n## What's Changed\n${changes.map((c) => `* ${c}`).join('\n')}\n\n**Full Changelog**: https://github.com/martian56/redcell/compare/v0.3.1...${tag}`,
+    body: `${IMAGES(version, kali, mobile)}\n## What's Changed\n${changes.map((c) => `* ${c}`).join('\n')}\n\n**Full Changelog**: https://github.com/martian56/redcell/compare/v0.3.1...${tag}`,
   };
 }
 
@@ -81,6 +85,7 @@ export function createMockSystem(): ApiClient['system'] {
       status: 'failed',
       error: 'Download the new images failed.\nError response from daemon: Get "https://ghcr.io/v2/": net/http: TLS handshake timeout',
       steps: [
+        { key: 'files', label: 'Refresh the install files', state: 'done' },
         { key: 'pull', label: 'Download the new images', state: 'failed' },
         { key: 'migrate', label: 'Apply database changes', state: 'pending' },
         { key: 'restart', label: 'Restart REDCELL', state: 'pending' },
@@ -240,6 +245,18 @@ export function createMockSystem(): ApiClient['system'] {
         latestReleaseExpects: latest.kaliVersion ?? null,
         differs: installed === latest.version,
         pullCommand: 'docker pull ghcr.io/martian56/redcell-kali:latest',
+        detail: '',
+      };
+    },
+    async mobile() {
+      await delay();
+      return {
+        image: 'ghcr.io/martian56/redcell-mobile:latest',
+        inUse: '1.1.0',
+        expected: installed === latest.version ? '1.2.0' : '1.1.0',
+        latestReleaseExpects: latest.mobileVersion ?? null,
+        differs: installed === latest.version,
+        pullCommand: 'docker pull ghcr.io/martian56/redcell-mobile:latest',
         detail: '',
       };
     },

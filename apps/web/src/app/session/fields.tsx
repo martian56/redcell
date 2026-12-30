@@ -10,9 +10,10 @@ import type {
   SettingsField,
   UpdateSessionInput,
 } from '@redcell/api-client';
-import { useAvailableModels, useCapabilities, useProxies, useServers, useSettings, useVpnProfiles } from '@/features/hooks';
+import { useAvailableModels, useCapabilities, useProxies, useReadyProviders, useServers, useSettings, useVpnProfiles } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
-import { modelMetaText } from '@/lib/modelMeta';
+import { customModels } from '@/lib/customModel';
+import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 import { Select } from '@/components/ui/Dropdown';
 import { Combobox } from '@/components/ui/Combobox';
 import { Icon } from '@/components/ui/Icon';
@@ -44,6 +45,7 @@ export const FIELD_LABELS: Record<SettingsField, string> = {
   source: 'Source',
   scope: 'Scope',
   targets: 'Targets',
+  exclusions: 'Exclusions',
   serverId: 'Execution server',
   proxyId: 'Egress proxy',
   vpnProfileId: 'VPN',
@@ -56,7 +58,7 @@ export const FIELD_LABELS: Record<SettingsField, string> = {
   brief: 'Engagement brief',
 };
 
-export const APPLY_NOW: SettingsField[] = ['name', 'client', 'interceptionMode'];
+export const APPLY_NOW: SettingsField[] = ['name', 'client', 'exclusions', 'interceptionMode'];
 
 export function noiseHint(n: NoiseProfile): string {
   if (n === 'quiet') return 'Slow, stealthy pacing. Best for avoiding detection on monitored targets.';
@@ -76,6 +78,7 @@ export function valuesOf(s: Session): SessionSettingsValues {
     source: s.source ?? '',
     scope: [...(s.scope ?? [])],
     targets: [...(s.targets ?? [])],
+    exclusions: [...(s.exclusions ?? [])],
     serverId: s.serverId ?? '',
     proxyId: s.proxyId ?? '',
     vpnProfileId: s.vpnProfileId ?? '',
@@ -145,10 +148,12 @@ export function useSettingsLookups() {
   const { data: proxies } = useProxies();
   const { data: vpnProfiles } = useVpnProfiles();
   const { data: models } = useAvailableModels();
+  const ready = useReadyProviders();
   return useMemo(() => {
     const serverList = servers ?? [];
     return {
       models: models ?? [],
+      ready: ready ?? [],
       servers: serverList,
       serverOptions: [
         { value: '', label: 'Local (this host)' },
@@ -164,7 +169,7 @@ export function useSettingsLookups() {
       vpnName: (id: string) => (id ? ((vpnProfiles ?? []).find((v) => v.id === id)?.name ?? id) : 'No VPN'),
       server: (id: string): Server | undefined => serverList.find((s) => s.id === id),
     };
-  }, [servers, proxies, vpnProfiles, models]);
+  }, [servers, proxies, vpnProfiles, models, ready]);
 }
 
 export type SettingsLookups = ReturnType<typeof useSettingsLookups>;
@@ -205,7 +210,7 @@ export function Seg<T extends string>({
   disabled?: boolean;
 }) {
   return (
-    <div className="seg" role="group" aria-label={label}>
+    <div className="seg flex-wrap" role="group" aria-label={label}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -240,7 +245,7 @@ export function ModelSelect({
   const current = model
     ? (lookups.models.find((m) => m.model === model && (!provider || m.provider === provider)) ?? {
         provider,
-        providerLabel: provider,
+        providerLabel: lookups.ready.find((p) => p.id === provider)?.label ?? provider,
         model,
       })
     : DEFAULT_MODEL;
@@ -259,6 +264,10 @@ export function ModelSelect({
         getMeta={(m) => (m.model ? modelMetaText(m) : '')}
         minWidth={320}
         placeholder="Search models…"
+        custom={{
+          items: (text) => customModels(text, lookups.models, lookups.ready, shown.provider),
+          note: () => NOT_IN_CATALOG,
+        }}
         onSelect={(m) => onChange(m.provider, m.model)}
         trigger={
           <span className="selectn flex items-center text-left">

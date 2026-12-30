@@ -31,6 +31,12 @@ async def list_for_session(s: AsyncSession, session_id: str, *, role: str | None
     return list((await s.scalars(stmt)).all())
 
 
+async def attached_file_ids(s: AsyncSession, session_id: str) -> set[str]:
+    run_ids = select(Run.id).where(Run.session_id == session_id)
+    stmt = select(ChatMessage.attachments).where(ChatMessage.run_id.in_(run_ids), ChatMessage.role == "operator")
+    return {a["fileId"] for items in (await s.scalars(stmt)).all() for a in items or [] if a.get("fileId")}
+
+
 async def last_for_run(s: AsyncSession, run_id: str, role: str) -> ChatMessage | None:
     stmt = (select(ChatMessage).where(ChatMessage.run_id == run_id, ChatMessage.role == role)
             .order_by(ChatMessage.ts.desc(), ChatMessage.id.desc()).limit(1))

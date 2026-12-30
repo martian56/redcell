@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import secrets
 
 import bcrypt
 import jwt
@@ -34,6 +36,7 @@ def issue_cookie(response: Response, username: str, role: str = "admin") -> None
     payload = {
         "sub": username,
         "role": role,
+        "jti": secrets.token_hex(16),
         "iat": now,
         "exp": now + dt.timedelta(hours=settings.jwt_ttl_hours),
     }
@@ -46,6 +49,28 @@ def issue_cookie(response: Response, username: str, role: str = "admin") -> None
 
 def clear_cookie(response: Response) -> None:
     response.delete_cookie(COOKIE_NAME, path="/")
+
+
+def login_id_from_token(token: str | None, *, allow_expired: bool = False) -> str | None:
+    if not token:
+        return None
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret,
+            algorithms=[_ALGO],
+            options={"verify_exp": not allow_expired},
+        )
+    except jwt.PyJWTError:
+        return None
+    jti = payload.get("jti")
+    if isinstance(jti, str) and jti:
+        return jti
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def current_login_id(rc_session: str | None = Cookie(default=None)) -> str | None:
+    return login_id_from_token(rc_session)
 
 
 async def current_user(rc_session: str | None = Cookie(default=None)) -> User:

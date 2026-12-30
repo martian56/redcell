@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import type { ServerStatus } from '@redcell/api-client';
 import { useCreateServer, useServers, useTestServer } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
@@ -41,7 +42,8 @@ function statusBadge(status: ServerStatus) {
 
 export function ServersPage() {
   const nav = useNavigate();
-  const { data: servers } = useServers();
+  const query = useServers();
+  const { data: servers } = query;
   const create = useCreateServer();
   const test = useTestServer();
 
@@ -109,7 +111,13 @@ export function ServersPage() {
               </tr>
             </thead>
             <tbody>
-              {list.length === 0 ? (
+              {loadFailed(query) ? (
+                <tr>
+                  <td colSpan={6}>
+                    <LoadError what="the servers" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     No servers yet. Add one, then test the connection.

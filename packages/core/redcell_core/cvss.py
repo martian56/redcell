@@ -16,6 +16,22 @@ _PR_CHANGED = {"N": 0.85, "L": 0.68, "H": 0.5}
 _UI = {"N": 0.85, "R": 0.62}
 _CIA = {"H": 0.56, "L": 0.22, "N": 0.0}
 _BASE = ("AV", "AC", "PR", "UI", "S", "C", "I", "A")
+_OPTIONAL_METRICS: dict[str, tuple[str, ...]] = {
+    "E": ("X", "U", "P", "F", "H"),
+    "RL": ("X", "O", "T", "W", "U"),
+    "RC": ("X", "U", "R", "C"),
+    "CR": ("X", "L", "M", "H"),
+    "IR": ("X", "L", "M", "H"),
+    "AR": ("X", "L", "M", "H"),
+    "MAV": ("X", "N", "A", "L", "P"),
+    "MAC": ("X", "L", "H"),
+    "MPR": ("X", "N", "L", "H"),
+    "MUI": ("X", "N", "R"),
+    "MS": ("X", "U", "C"),
+    "MC": ("X", "N", "L", "H"),
+    "MI": ("X", "N", "L", "H"),
+    "MA": ("X", "N", "L", "H"),
+}
 _VERSIONS = ("CVSS:3.0", "CVSS:3.1")
 
 
@@ -91,6 +107,51 @@ def _number(raw: Any) -> float | None:
 
 def _clamp(value: float) -> float:
     return round(max(0.0, min(10.0, value)), 1)
+
+
+def validate_severity(raw: Any) -> str:
+    if not isinstance(raw, str):
+        raise ValueError(f"invalid severity: {raw}")
+    value = raw.strip().lower()
+    if value not in SEVERITIES:
+        raise ValueError(f"invalid severity: {raw}")
+    return value
+
+
+def validate_cvss(raw: Any) -> float:
+    if isinstance(raw, bool) or raw is None:
+        raise ValueError("cvss must be a number between 0.0 and 10.0")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("cvss must be a number between 0.0 and 10.0") from exc
+    if not math.isfinite(value):
+        raise ValueError("cvss must be a finite number between 0.0 and 10.0")
+    if value < 0.0 or value > 10.0:
+        raise ValueError("cvss must be between 0.0 and 10.0")
+    return round(value, 1)
+
+
+def normalize_vector(raw: Any) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("cvss_vector must be a valid CVSS v3.0 or v3.1 vector")
+    text = raw.strip().upper()
+    if not text:
+        return None
+    metrics = parse_vector(text)
+    if metrics is None:
+        raise ValueError(f"invalid cvss_vector: {raw}")
+    for key, val in metrics.items():
+        if key in _BASE:
+            continue
+        allowed = _OPTIONAL_METRICS.get(key)
+        if allowed is None:
+            raise ValueError(f"invalid cvss_vector: unknown metric {key}")
+        if val not in allowed:
+            raise ValueError(f"invalid cvss_vector: invalid value {val} for {key}")
+    return text
 
 
 def _severity(raw: Any) -> str:

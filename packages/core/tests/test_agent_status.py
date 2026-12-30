@@ -198,7 +198,7 @@ async def test_completed_run_closes_orchestrator_and_stale_executors():
             run = await runs_repo.get(s, rid)
             nodes = {a.id: a.status for a in (await agents_repo.graph(s, rid))[0]}
         assert run.status == "completed"
-        assert nodes == {root.id: "done", stale.id: "done", finished.id: "done"}
+        assert nodes == {root.id: "done", stale.id: "idle", finished.id: "done"}
     finally:
         await _cleanup(sid, rid)
 

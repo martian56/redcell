@@ -16,6 +16,7 @@ import type {
   Transcription,
   CoverageHostEntry,
   CoverageStats,
+  CreateFindingInput,
   CreateInterceptionRuleInput,
   CreateKnowledgeInput,
   CreateReportInput,
@@ -26,6 +27,7 @@ import type {
   EventMsg,
   FileMeta,
   Finding,
+  FindingHistoryEntry,
   FindingStatus,
   Host,
   InterceptionEvent,
@@ -37,6 +39,7 @@ import type {
   Listener,
   ListQuery,
   LootItem,
+  MemoryCount,
   MemorySearchInput,
   NgrokStatus,
   Notification,
@@ -61,6 +64,7 @@ import type {
   NoiseProfile,
   SetProviderKeyInput,
   SetupStatus,
+  UpdateFindingInput,
   UpdateKnowledgeInput,
   UpdateProxyInput,
   CreateVpnProfileInput,
@@ -87,10 +91,16 @@ import type {
   UpdateChecks,
   UpdateStatus,
   UpdateRecord,
-  KaliInfo,
+  ImageInfo,
 } from './types';
 
 export type Unsubscribe = () => void;
+
+export interface BrowserOwnerState {
+  owner: 'operator' | 'agent';
+  claim?: string | null;
+  rev?: number;
+}
 
 export interface CreateSessionInput {
   name: string;
@@ -99,6 +109,7 @@ export interface CreateSessionInput {
   source?: string;
   scope: string[];
   targets: string[];
+  exclusions?: string[];
   roe?: string;
   brief?: string;
   serverId?: ID;
@@ -123,6 +134,7 @@ export interface UpdateSessionInput {
   source?: string;
   scope?: string[];
   targets?: string[];
+  exclusions?: string[];
   roe?: string;
   brief?: string;
   status?: 'active' | 'archived';
@@ -142,7 +154,7 @@ export interface CreateDraftSessionInput {
 }
 
 export interface CreateRunInput {
-  name: string;
+  name?: string;
   model?: string;
   provider?: string;
   instruction?: string;
@@ -151,11 +163,6 @@ export interface CreateRunInput {
 export interface OpenShellInput {
   kind: Shell['kind'];
   label?: string;
-}
-
-export interface StartListenerInput {
-  kind: Listener['kind'];
-  bind: string;
 }
 
 export interface CreateServerInput {
@@ -235,6 +242,9 @@ export interface ApiClient {
   findings: {
     list(sessionId: string, params?: ListQuery): Promise<Finding[]>;
     get(id: string): Promise<Finding>;
+    create(sessionId: string, input: CreateFindingInput): Promise<Finding>;
+    update(id: string, input: UpdateFindingInput): Promise<Finding>;
+    history(id: string): Promise<FindingHistoryEntry[]>;
     verify(id: string): Promise<Finding>;
     setStatus(id: string, status: FindingStatus): Promise<Finding>;
     merge(primaryId: string, duplicateIds: string[]): Promise<Finding>;
@@ -249,7 +259,6 @@ export interface ApiClient {
   };
   listeners: {
     list(sessionId: string, params?: ListQuery): Promise<Listener[]>;
-    start(sessionId: string, input: StartListenerInput): Promise<Listener>;
   };
   proxy: {
     history(sessionId: string, params?: ListQuery): Promise<ProxyEntry[]>;
@@ -332,8 +341,13 @@ export interface ApiClient {
     subscribe(shellId: string, cb: (chunk: string) => void): Unsubscribe;
   };
   browser: {
-    start(sessionId: string): Promise<{ ok: boolean; detail?: string }>;
-    control(sessionId: string, owner: 'operator' | 'agent'): Promise<{ owner: string }>;
+    start(sessionId: string): Promise<{ ok: boolean; detail?: string; owner?: 'operator' | 'agent' }>;
+    control(
+      sessionId: string,
+      owner: 'operator' | 'agent',
+      options?: { claim?: string; ifHeld?: boolean },
+    ): Promise<{ owner: string; claim?: string | null; rev?: number }>;
+    subscribe(sessionId: string, cb: (state: BrowserOwnerState) => void): Unsubscribe;
     vncUrl(sessionId: string): string;
   };
   device: {
@@ -348,10 +362,11 @@ export interface ApiClient {
     updateChecks(): Promise<UpdateChecks>;
     updateStatus(): Promise<UpdateStatus>;
     updateHistory(): Promise<UpdateRecord[]>;
-    kali(): Promise<KaliInfo>;
+    kali(): Promise<ImageInfo>;
+    mobile(): Promise<ImageInfo>;
   };
   notifications: {
-    list(params?: ListQuery): Promise<NotificationFeed>;
+    list(params?: { limit?: number; unread?: boolean; kind?: string }): Promise<NotificationFeed>;
     markRead(id: string): Promise<NotificationFeed>;
     markAllRead(): Promise<NotificationFeed>;
     subscribe(cb: (n: Notification) => void): Unsubscribe;
@@ -365,7 +380,9 @@ export interface ApiClient {
   };
   memory: {
     engagements(params?: ListQuery): Promise<EngagementMemory[]>;
+    engagementCount(params?: ListQuery): Promise<MemoryCount>;
     knowledge(params?: ListQuery): Promise<KnowledgeEntry[]>;
+    knowledgeCount(params?: ListQuery): Promise<MemoryCount>;
     knowledgeEntry(id: string): Promise<KnowledgeEntry>;
     createKnowledge(input: CreateKnowledgeInput): Promise<KnowledgeEntry>;
     updateKnowledge(id: string, input: UpdateKnowledgeInput): Promise<KnowledgeEntry>;
