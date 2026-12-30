@@ -1,6 +1,7 @@
 """Report evidence (issue #199): stable SARIF rule ids and regions, CVSS vector
 and references, JSON export schema and counts, PDF screenshots. Pure, no DB."""
 
+import html
 import json
 import time
 from io import BytesIO
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image as PILImage
 from redcell_core.engine import webscan
+from redcell_core.engine.reporting import pdf as pdf_mod
 from redcell_core.engine.reporting.generate import build_json_export, select_evidence_images
 from redcell_core.engine.reporting.pdf import build_pdf
 from redcell_core.engine.reporting.sarif import build_sarif, code_places
@@ -463,6 +465,61 @@ def test_pdf_skips_images_that_fail_to_load():
     data = build_pdf(_ctx([_finding()], evidence_images={"finding-1": [("bad.png", b"\x89PNG junk")]}))
     assert data[:5] == b"%PDF-"
     assert b"/Subtype /Image" not in data
+
+
+def _evidence_boxes(finding, entries=None):
+    block = pdf_mod._finding_detail(pdf_mod._styles(), finding, {}, evidence_entries=entries)
+    return [html.unescape(b.text.replace("<br/>", "\n")).replace("\xa0", " ")
+            for b in block if getattr(b, "style", None) and b.style.name == "rc_evidence"]
+
+
+def test_pdf_builds_when_the_evidence_is_taller_than_a_page():
+    listing = "\n".join(f"file{i:03d}.txt" for i in range(90))
+    assert len(listing) < 1600
+    data = build_pdf(_ctx([_finding(evidence_request="ls /srv", evidence_response=listing)]))
+    assert data[:5] == b"%PDF-"
+
+
+def test_pdf_builds_when_the_captured_traffic_is_taller_than_a_page():
+    entry = SimpleNamespace(method="GET", url="https://acme.test/", request_headers="\n".join(f"X-{i:02d}: a" for i in range(80)),
+                            request_body=None, response_headers=None, response_body=None)
+    data = build_pdf(_ctx([_finding()], evidence_map={"finding-1": [entry]}))
+    assert data[:5] == b"%PDF-"
+
+
+def test_a_long_request_does_not_push_the_response_out_of_the_evidence():
+    request = "GET /x HTTP/1.1\nCookie: " + "a" * 1700
+    box, = _evidence_boxes(_finding(evidence_request=request, evidence_response="HTTP/1.1 200 OK\n\nuid=0(root)"))
+    assert "uid=0(root)" in box
+    assert "[truncated, " in box
+    assert box.startswith("GET /x HTTP/1.1")
+
+
+def test_a_long_response_keeps_the_request_and_marks_the_cut():
+    box, = _evidence_boxes(_finding(evidence_request="GET /x", evidence_response="r" * 3000))
+    assert box.startswith("GET /x\n\n")
+    assert box.count("[truncated, ") == 1
+    assert len(box) < 1700
+
+
+def test_evidence_short_enough_is_not_marked_as_cut():
+    box, = _evidence_boxes(_finding(evidence_request="a" * 800, evidence_response="b" * 800))
+    assert "truncated" not in box
+
+
+def test_evidence_keeps_its_indentation_line_breaks_and_punctuation():
+    code = "def f():\n    return a\n  , b\n\tdone \u201cquoted\u201d \u2014 x"
+    box, = _evidence_boxes(_finding(evidence_request="GET /x", evidence_response=code))
+    assert box == "GET /x\n\n" + code.replace("\t", "    ")
+
+
+def test_captured_traffic_keeps_its_text_and_marks_every_cut_part():
+    entry = SimpleNamespace(method="POST", url="https://acme.test/login", request_headers="Host: acme.test\n  , x",
+                            request_body="b" * 700, response_headers=None, response_body="uid=0(root)")
+    box, = _evidence_boxes(_finding(), [entry])
+    assert "Request Headers:\nHost: acme.test\n  , x" in box
+    assert "uid=0(root)" in box
+    assert box.count("[truncated, 100 more characters]") == 1
 
 
 async def test_finding_create_stores_vector_and_references():

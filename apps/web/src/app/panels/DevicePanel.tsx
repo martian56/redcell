@@ -43,7 +43,10 @@ export function DevicePanel() {
       if (wsRef.current === ws) setStatus('error');
     };
     ws.onclose = () => {
-      if (wsRef.current === ws) setStatus('disconnected');
+      if (wsRef.current !== ws) return;
+      operatorRef.current = false;
+      setOperator(false);
+      setStatus('disconnected');
     };
     ws.onmessage = (ev) => {
       if (wsRef.current !== ws || !(ev.data instanceof ArrayBuffer) || !imgRef.current) return;
@@ -82,6 +85,7 @@ export function DevicePanel() {
 
   const onKey = (e: React.KeyboardEvent) => {
     if (!operatorRef.current) return;
+    if ((e.ctrlKey || e.metaKey || e.altKey) && !e.getModifierState('AltGraph')) return;
     if (e.key === 'Backspace') send({ type: 'key', key: 'KEYCODE_DEL' });
     else if (e.key === 'Enter') send({ type: 'key', key: 'KEYCODE_ENTER' });
     else if (e.key.length === 1) send({ type: 'text', text: e.key });
@@ -123,6 +127,7 @@ export function DevicePanel() {
         onKeyDown={onKey}
       >
         <img
+          key={sessionId}
           ref={imgRef}
           alt="Android device screen"
           className="max-h-full max-w-full object-contain"
