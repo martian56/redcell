@@ -109,6 +109,29 @@ describe('SettingsPage settings changed elsewhere', () => {
     h.settings = original;
     save.mockRestore();
   });
+
+  it('keeps an edit to a field the server had not sent', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    save.mockClear();
+    const original = h.settings;
+    const { contact: _, ...report } = original.report;
+    h.settings = { ...original, report: report as typeof original.report };
+    const page = () => (
+      <MemoryRouter initialEntries={['/settings?tab=branding']}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
+    const view = render(page());
+    fireEvent.change(screen.getByPlaceholderText(/Security Team/), { target: { value: 'me' } });
+    h.settings = { ...h.settings, report: { ...h.settings.report, companyName: 'newer' } };
+    view.rerender(page());
+    fireEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ report: expect.objectContaining({ companyName: 'newer', contact: 'me' }) as unknown }),
+    );
+    h.settings = original;
+    save.mockRestore();
+  });
 });
 
 describe('SettingsPage tabs', () => {

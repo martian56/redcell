@@ -65,7 +65,10 @@ const NOTIF_CATEGORIES: { key: keyof Settings['notifications']; label: string; d
 function followUntouched<T>(before: T, edited: T, next: T): T {
   if (next && typeof next === 'object' && !Array.isArray(next) && before && edited) {
     return Object.fromEntries(
-      Object.entries(next).map(([k, v]) => [k, followUntouched(before[k as keyof T], edited[k as keyof T], v as T[keyof T])]),
+      Object.keys({ ...next, ...edited }).map((key) => {
+        const k = key as keyof T;
+        return [k, followUntouched(before[k], edited[k], next[k])];
+      }),
     ) as T;
   }
   return JSON.stringify(edited) === JSON.stringify(before) ? next : edited;
