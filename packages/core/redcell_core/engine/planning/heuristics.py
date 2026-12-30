@@ -37,7 +37,7 @@ def name_from_host(host: str) -> str | None:
     labels = [x for x in host.lstrip("*.").strip().lower().split(".") if x]
     if not labels:
         return None
-    if all(x.isdigit() for x in labels):
+    if all(x.replace("/", "").isdigit() for x in labels):
         return f"{host.strip()} assessment"
     if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in SECOND_LEVEL and labels[-3] != "www":
         labels.pop()
