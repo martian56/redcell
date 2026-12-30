@@ -39,26 +39,41 @@ async def _fake_scope():
 
 
 def _install_fakes(monkeypatch, *, mode: str, rules: list | None = None, messages: list[str] | None = None):
-    state = {"session_gets": 0, "created": [], "decided": [], "emitted": []}
+    state = {"session_gets": 0, "rule_lists": 0, "created": [], "decided": [], "emitted": []}
 
     async def fake_get_session(_s, _sid):
         state["session_gets"] += 1
-        return SimpleNamespace(interception_mode=mode)
+        return SimpleNamespace(name="Acme web", interception_mode=mode)
 
     async def fake_list_rules(_s, _sid):
+        state["rule_lists"] += 1
         return list(rules or [])
 
     async def fake_create_event(_s, data):
         state["created"].append(dict(data))
-        return SimpleNamespace(id="ie-1")
+        return SimpleNamespace(id=data["id"])
 
-    async def fake_decide_event(_s, event_id, status, decided_by):
-        state["decided"].append((event_id, status, decided_by))
+    async def fake_decide_event(_s, event_id, status, decided_by, *, only_pending=False):
+        state["decided"].append((event_id, status, decided_by, only_pending))
 
     async def fake_emit(bus, run_id, source, kind, text):
         state["emitted"].append((run_id, source, kind, text))
 
+    async def fake_timer(_s, _rid):
+        return None
+
+    async def fake_notify(_s, **_kwargs):
+        return None
+
+    async def not_approved(_run_id, _tool_name):
+        return False
+
     monkeypatch.setattr(gating_mod, "session_scope", _fake_scope)
+    monkeypatch.setattr(gating_mod.repo_ids, "new_id", lambda prefix: f"{prefix}-1")
+    monkeypatch.setattr(gating_mod.runs_repo, "pause_timer", fake_timer)
+    monkeypatch.setattr(gating_mod.runs_repo, "resume_timer", fake_timer)
+    monkeypatch.setattr(gating_mod.notifications_repo, "notify", fake_notify)
+    monkeypatch.setattr(gating_mod.steer, "is_tool_approved_for_run", not_approved)
     monkeypatch.setattr(gating_mod.sessions_repo, "get", fake_get_session)
     monkeypatch.setattr(gating_mod.interceptions_repo, "list_rules", fake_list_rules)
     monkeypatch.setattr(gating_mod.interceptions_repo, "create_event", fake_create_event)
@@ -79,12 +94,23 @@ def _rule(pattern: str, pattern_type: str = "literal", action: str = "deny",
 
 
 @pytest.mark.asyncio
-async def test_autonomous_mode_skips_db_lookup(monkeypatch):
-    state = _install_fakes(monkeypatch, mode="rules", rules=[_rule("nmap", "prefix", "deny")])
+async def test_autonomous_mode_skips_rule_lookup(monkeypatch):
+    state = _install_fakes(monkeypatch, mode="autonomous", rules=[_rule("nmap", "prefix", "deny")])
     gate = _StubGate(mode="autonomous")
 
     assert await gate._intercept_tool("shell_exec", {"command": "nmap 10.0.0.1"}) is None
-    assert state["session_gets"] == 0
+    assert state["rule_lists"] == 0
+    assert state["created"] == []
+
+
+@pytest.mark.asyncio
+async def test_switch_from_autonomous_to_rules_applies_to_the_next_call(monkeypatch):
+    _install_fakes(monkeypatch, mode="rules", rules=[_rule("nmap", "prefix", "deny")])
+    gate = _StubGate(mode="autonomous")
+
+    result = await gate._intercept_tool("shell_exec", {"command": "nmap 10.0.0.1"})
+    assert result == {"error": "tool call 'shell_exec' denied by interception rule"}
+    assert gate._interception_mode == "rules"
 
 
 @pytest.mark.asyncio
@@ -166,15 +192,16 @@ async def test_supervised_timeout_auto_approves(monkeypatch):
     state = _install_fakes(monkeypatch, mode="supervised")
     gate = _StubGate(mode="supervised", timeout=0.01)
 
-    async def stall(_event_id: str) -> str:
+    async def stall(_event_id: str, ready=None) -> str:
         import asyncio
+        ready.set()
         await asyncio.sleep(1.0)
         return "denied"
 
     monkeypatch.setattr(gate, "_await_interception_decision", stall)
     result = await gate._intercept_tool("shell_exec", {"command": "id"})
     assert result is None
-    assert state["decided"] == [("ie-1", "approved", "timeout")]
+    assert state["decided"] == [("ie-1", "approved", "timeout", True)]
 
 
 @pytest.mark.asyncio
