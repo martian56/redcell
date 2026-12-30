@@ -362,6 +362,23 @@ describe('browser', () => {
   });
 });
 
+describe('session servers', () => {
+  it('clears the execution server only when that server is detached', async () => {
+    const a = await client.servers.create({ name: 'a', host: '10.0.0.8', username: 'root', authMethod: 'key' });
+    const b = await client.servers.create({ name: 'b', host: '10.0.0.9', username: 'root', authMethod: 'key' });
+    const s = await client.sessions.create({ name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] });
+    await client.sessionServers.attach(s.id, { serverId: a.id, role: 'execution' });
+
+    await client.sessionServers.detach(s.id, b.id, 'execution');
+    expect((await client.sessions.get(s.id)).serverId).toBe(a.id);
+    expect(await client.sessionServers.list(s.id)).toEqual([{ serverId: a.id, role: 'execution' }]);
+
+    await client.sessionServers.detach(s.id, a.id, 'execution');
+    expect((await client.sessions.get(s.id)).serverId).toBeUndefined();
+    expect(await client.sessionServers.list(s.id)).toEqual([]);
+  });
+});
+
 describe('vpn profiles', () => {
   it('keeps a session to a proxy or a VPN, never both', async () => {
     const base = { name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] };
