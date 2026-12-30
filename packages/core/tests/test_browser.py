@@ -378,9 +378,73 @@ def test_new_browser_tools_are_executor_tools():
 
 
 def test_result_limits_fit_shaped_results():
-    assert bmod.result_limit("browser_read") == 2000
+    assert bmod.result_limit("browser_read") == bmod.READ_RESULT_CHARS
+    assert bmod.result_limit("browser_read") > bmod.READ_TEXT_CHARS
     assert bmod.result_limit("browser_eval") > bmod.EVAL_RESULT_CHARS
     assert bmod.result_limit("browser_network") > bmod.NETWORK_RESULT_CHARS
+
+
+async def test_browser_read_keeps_links_and_inputs_within_result_limit():
+    links = [{"text": "Admin", "href": "/admin"}, {"text": "Login", "href": "/login"}]
+    inputs = [{"name": "username", "type": "text", "id": "user"}]
+    payload = {
+        "ok": True,
+        "url": "https://app.test/",
+        "title": "App",
+        "text": "x" * 6000,
+        "links": links,
+        "inputs": inputs,
+    }
+
+    class _ReadBackend:
+        async def run(self, _cmd, **_kw):
+            return json.dumps(payload)
+
+    mgr = bmod.BrowserManager(_ReadBackend(), "ses-read")
+    mgr._started = True
+    res = await mgr.read()
+    serialized = json.dumps(res)[: bmod.result_limit("browser_read")]
+    parsed = json.loads(serialized)
+    assert parsed["ok"] is True
+    assert parsed["links"] == links
+    assert parsed["inputs"] == inputs
+    assert parsed["text_length"] == 6000
+    assert parsed["text_truncated"] is True
+
+
+def test_read_view_trims_text_further_when_links_and_inputs_are_large():
+    links = [{"text": f"Link {i}", "href": f"/path/{i}/" + ("a" * 80)} for i in range(40)]
+    inputs = [{"name": f"field_{i}", "type": "text", "id": f"id_{i}"} for i in range(25)]
+    res = bmod.read_view({
+        "ok": True,
+        "url": "https://app.test/big",
+        "title": "Big",
+        "text": "y" * 6000,
+        "links": links,
+        "inputs": inputs,
+    })
+    serialized = json.dumps(res)
+    assert len(serialized) <= bmod.result_limit("browser_read")
+    parsed = json.loads(serialized)
+    assert parsed["text_truncated"] is True
+    assert parsed["links"] == links
+    assert parsed["inputs"] == inputs
+
+
+def test_read_view_keeps_short_page_unchanged():
+    res = bmod.read_view({
+        "ok": True,
+        "url": "https://app.test/small",
+        "title": "Small",
+        "text": "hello world",
+        "links": [{"text": "Home", "href": "/"}],
+        "inputs": [],
+    })
+    assert res["text"] == "hello world"
+    assert res["text_length"] == 11
+    assert res["text_truncated"] is False
+    assert res["links"] == [{"text": "Home", "href": "/"}]
+    assert res["inputs"] == []
 
 
 class DeepBrowser(FakeBrowser):

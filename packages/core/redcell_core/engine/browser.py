@@ -27,6 +27,8 @@ STORAGE_VALUE_CHARS = 200
 MAX_STORAGE_ITEMS = 50
 EVAL_RESULT_CHARS = 4000
 EVAL_WALL_SECONDS = 25.0
+READ_TEXT_CHARS = 4000
+READ_RESULT_CHARS = 8000
 NETWORK_MAX_ENTRIES = 100
 NETWORK_RESULT_CHARS = 16000
 NETWORK_URL_CHARS = 300
@@ -36,6 +38,7 @@ RESULT_CHARS = {
     "browser_open": 4000,
     "browser_click": 3000,
     "browser_type": 3000,
+    "browser_read": READ_RESULT_CHARS,
     "browser_cookies": 6000,
     "browser_storage": 8000,
     "browser_eval": 5000,
@@ -186,6 +189,37 @@ def storage_view(res: dict[str, Any]) -> dict[str, Any]:
                for row in view["items"] if row.get("looks_sensitive")]
     return {"ok": True, "url": res.get("url"), "origin": res.get("origin") or page_origin(str(res.get("url") or "")),
             "local_storage": local, "session_storage": session, "flagged": flagged}
+
+
+def read_view(res: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(res, dict) or not res.get("ok"):
+        return res
+    raw_text = str(res.get("text") or "")
+    links = list(res.get("links") or [])
+    inputs = list(res.get("inputs") or [])
+    text = raw_text[:READ_TEXT_CHARS]
+    out: dict[str, Any] = {
+        "ok": True,
+        "url": res.get("url"),
+        "title": res.get("title"),
+        "links": links,
+        "inputs": inputs,
+        "text": text,
+        "text_length": len(raw_text),
+        "text_truncated": len(raw_text) > len(text),
+    }
+    while len(json.dumps(out)) > READ_RESULT_CHARS and out["text"]:
+        excess = len(json.dumps(out)) - READ_RESULT_CHARS
+        keep = max(0, len(out["text"]) - max(excess, 64))
+        out["text"] = out["text"][:keep]
+        out["text_truncated"] = True
+    while len(json.dumps(out)) > READ_RESULT_CHARS and out["links"]:
+        out["links"].pop()
+        out["links_truncated"] = True
+    while len(json.dumps(out)) > READ_RESULT_CHARS and out["inputs"]:
+        out["inputs"].pop()
+        out["inputs_truncated"] = True
+    return out
 
 
 def eval_view(res: dict[str, Any]) -> dict[str, Any]:
@@ -378,7 +412,7 @@ class BrowserManager:
         return navigation_view(await self._action(*parts))
 
     async def read(self) -> dict[str, Any]:
-        return await self._action("read")
+        return read_view(await self._action("read"))
 
     async def screenshot(self) -> dict[str, Any]:
         return await self._action("screenshot")
