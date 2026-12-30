@@ -1,16 +1,32 @@
-import { useState } from 'react';
-import type { SessionSettingsValues } from '@redcell/api-client';
-import { useSession, useUpdateSession } from '@/features/hooks';
+import { useEffect, useRef, useState } from 'react';
+import type { Session, SessionSettingsValues } from '@redcell/api-client';
+import { useRuns, useSession, useUpdateSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { Empty } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
+import { useIsMobile } from '@/lib/useIsMobile';
 import { SessionSettingsForm } from '../session/SessionSettingsForm';
 import { AssessmentFiles } from '../session/AssessmentFiles';
 import { changedPatch, same, toUpdate, useSettingsLookups, valuesOf } from '../session/fields';
 import { useStartRun } from '../session/useStartRun';
+import { VpnDetails, useSessionVpn } from '../session/VpnDetails';
+
+function VpnSection({ session }: { session: Session }) {
+  const { data: runs } = useRuns(session.id);
+  const live = !!runs?.some((r) => r.status === 'running' || r.status === 'paused');
+  const current = useSessionVpn(session, live);
+  const vpn = current.failed ? { ...current, status: 'failed' as const } : current;
+  return (
+    <section aria-label="VPN status" className="mb-4 rounded-[var(--radius)] border border-border bg-panel2 p-3">
+      <div className="label mb-2">VPN</div>
+      <VpnDetails sessionId={session.id} live={live} vpn={vpn} />
+    </section>
+  );
+}
 
 export function SessionSettingsPanel() {
+  const isMobile = useIsMobile();
   const sessionId = useUI((s) => s.activeSessionId);
   const { data: session } = useSession(sessionId);
   const update = useUpdateSession();
@@ -19,6 +35,11 @@ export function SessionSettingsPanel() {
   const [values, setValues] = useState<SessionSettingsValues | null>(null);
   const [saved, setSaved] = useState<SessionSettingsValues | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const alertRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (error) alertRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [error]);
 
   const server = session ? valuesOf(session) : null;
   if (server && (!saved || !same(server, saved))) {
@@ -58,9 +79,10 @@ export function SessionSettingsPanel() {
     <div className="flex h-full flex-col">
       <div className="min-h-0 flex-1 overflow-auto px-4 pb-4 pt-4">
         <div className="mx-auto w-full max-w-xl">
+          {isMobile && session.vpnProfileId ? <VpnSection session={session} /> : null}
           {!planning ? (
             <p className="mb-4 text-[12px] text-faint">
-              Changes apply to the next run. Name, client and interception mode apply right away.
+              Changes apply to the next run. Name, client, exclusions and interception mode apply right away.
             </p>
           ) : null}
           <SessionSettingsForm
@@ -73,7 +95,11 @@ export function SessionSettingsPanel() {
           />
           <AssessmentFiles sessionId={session.id} />
           {error ? (
-            <div role="alert" className="mb-3 rounded-[var(--radius)] border border-crit bg-panel2 px-3 py-2 text-[11.5px] text-crit">
+            <div
+              ref={alertRef}
+              role="alert"
+              className="mb-3 rounded-[var(--radius)] border border-crit bg-panel2 px-3 py-2 text-[11.5px] text-crit"
+            >
               {error}
             </div>
           ) : null}
@@ -102,7 +128,15 @@ export function SessionSettingsPanel() {
             Save
           </button>
           {dirty ? (
-            <button type="button" className="btn ghost" onClick={() => setValues(saved)}>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={update.isPending}
+              onClick={() => {
+                setError(null);
+                setValues(saved);
+              }}
+            >
               Discard
             </button>
           ) : null}

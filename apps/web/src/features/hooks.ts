@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { forgetDraftFiles } from '@/app/panels/chat/pending';
 import { useApi } from '@/lib/api';
+import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { toast } from '@/components/ui/toast';
-import type { ChatMessage, ChatSendOptions, CreateKnowledgeInput, EventMsg, FindingStatus, PluginInput, Run, Settings, UpdateKnowledgeInput } from '@redcell/api-client';
+import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
 
@@ -27,12 +29,27 @@ export function useNotifications() {
   });
 }
 
+export function useNotificationList(params: { limit: number; unread?: boolean; kind?: string }) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['notifications', 'list', params],
+    queryFn: () => api.notifications.list(params),
+    refetchInterval: 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+function takeFeed(qc: QueryClient, feed: NotificationFeed) {
+  qc.setQueryData(['notifications'], feed);
+  return qc.invalidateQueries({ queryKey: ['notifications', 'list'] });
+}
+
 export function useMarkNotificationRead() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.notifications.markRead(id),
-    onSuccess: (feed) => qc.setQueryData(['notifications'], feed),
+    onSuccess: (feed) => takeFeed(qc, feed),
   });
 }
 
@@ -41,7 +58,7 @@ export function useMarkAllNotificationsRead() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api.notifications.markAllRead(),
-    onSuccess: (feed) => qc.setQueryData(['notifications'], feed),
+    onSuccess: (feed) => takeFeed(qc, feed),
   });
 }
 
@@ -130,20 +147,23 @@ export function useRun(id: string | null) {
 }
 
 export function useElapsed(run: Run | undefined): number {
-  const active = run?.status === 'running';
-  const startMs = run?.startedAt ? new Date(run.startedAt).getTime() : 0;
+  const sinceMs = run?.activeSince ? new Date(run.activeSince).getTime() : 0;
+  const approvalWait = run?.waitingForOperator?.kind === 'approval' ? run.waitingForOperator : null;
+  const frozenAt = approvalWait?.askedAt ? new Date(approvalWait.askedAt).getTime() : Number.NaN;
+  const pausedForApproval = !!approvalWait;
   const [now, setNow] = useState(Date.now);
 
   useEffect(() => {
-    if (!active || !startMs) return;
+    if (!sinceMs || pausedForApproval) return;
     setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
-  }, [active, startMs]);
+  }, [sinceMs, pausedForApproval]);
 
   if (!run) return 0;
-  if (!active) return run.elapsedSec;
-  return Math.max(0, Math.floor((now - startMs) / 1000));
+  if (!sinceMs) return run.elapsedSec;
+  const endMs = pausedForApproval && !Number.isNaN(frozenAt) ? frozenAt : now;
+  return run.elapsedSec + Math.max(0, Math.floor((endMs - sinceMs) / 1000));
 }
 
 // Panels poll while open to track a live run without a per-entity websocket.
@@ -280,13 +300,55 @@ export function useCoverageHosts(sessionId: string | null) {
   });
 }
 
+export function useFindingHistory(findingId: string | null) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['finding-history', findingId],
+    queryFn: () => api.findings.history(findingId as string),
+    enabled: !!findingId,
+  });
+}
+
+export function useCreateFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ sessionId, input }: { sessionId: string; input: CreateFindingInput }) =>
+      api.findings.create(sessionId, input),
+    onSuccess: (created, vars) => {
+      void qc.invalidateQueries({ queryKey: ['findings', vars.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', created.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['session', vars.sessionId] });
+    },
+  });
+}
+
+export function useUpdateFinding() {
+  const api = useApi();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id: string; input: UpdateFindingInput }) =>
+      api.findings.update(id, input),
+    onSuccess: (updated) => {
+      void qc.invalidateQueries({ queryKey: ['findings', updated.sessionId] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', updated.id] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
+      void qc.invalidateQueries({ queryKey: ['session', updated.sessionId] });
+    },
+  });
+}
+
 export function useSetFindingStatus() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: FindingStatus }) =>
       api.findings.setStatus(id, status),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: (_updated, vars) => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      void qc.invalidateQueries({ queryKey: ['finding-history', vars.id] });
+    },
   });
 }
 
@@ -296,7 +358,10 @@ export function useMergeFindings() {
   return useMutation({
     mutationFn: ({ primaryId, duplicateIds }: { primaryId: string; duplicateIds: string[] }) =>
       api.findings.merge(primaryId, duplicateIds),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      void qc.invalidateQueries({ queryKey: ['finding-history'] });
+    },
   });
 }
 
@@ -328,7 +393,7 @@ export function useCreateRun() {
       ...input
     }: {
       sessionId: string;
-      name: string;
+      name?: string;
       model?: string;
       provider?: string;
       instruction?: string;
@@ -371,6 +436,17 @@ export function useProviderKeys() {
   return useQuery({ queryKey: ['provider-keys'], queryFn: () => api.settings.providerKeys() });
 }
 
+export function useReadyProviders(): ProviderRef[] | undefined {
+  const providers = useProviders();
+  const keys = useProviderKeys();
+  const settings = useSettings();
+  const pending = !providers.data || !keys.data || !settings.data;
+  return useMemo(
+    () => (pending ? undefined : readyProviders(providers.data ?? [], keys.data ?? [], settings.data?.llm)),
+    [pending, providers.data, keys.data, settings.data],
+  );
+}
+
 export function useAvailableModels() {
   const api = useApi();
   return useQuery({ queryKey: ['available-models'], queryFn: () => api.settings.availableModels() });
@@ -384,7 +460,7 @@ export function useModelCatalog() {
 export function useModelFacts(provider: string | null | undefined, model: string | null | undefined) {
   const { data } = useModelCatalog();
   if (!model || !data) return undefined;
-  return data.find((m) => m.model === model && (!provider || m.provider === provider)) ?? data.find((m) => m.model === model);
+  return data.find((m) => m.model === model && (!provider || m.provider === provider)) ?? null;
 }
 
 export function useHelpers(runId?: string | null, opts?: { enabled?: boolean }) {
@@ -600,17 +676,18 @@ export function useRemoveProxy() {
   });
 }
 
-export function useVpnProfiles() {
+export function useVpnProfiles(refetchInterval?: number) {
   const api = useApi();
-  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list() });
+  return useQuery({ queryKey: ['vpn-profiles'], queryFn: () => api.vpn.list(), refetchInterval });
 }
 
-export function useVpnProfile(id: string | null) {
+export function useVpnProfile(id: string | null, refetchInterval?: number) {
   const api = useApi();
   return useQuery({
     queryKey: ['vpn-profile', id],
     queryFn: () => api.vpn.get(id as string),
     enabled: !!id,
+    refetchInterval,
   });
 }
 
@@ -790,6 +867,8 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const api = useApi();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const shownSession = useRef(sessionId);
+  shownSession.current = sessionId;
 
   useEffect(() => {
     let active = true;
@@ -831,7 +910,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const send = async (text: string, opts?: ChatSendOptions) => {
     if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
     const msg = await api.chat.send(runId, text.trim(), opts);
-    setMessages((prev) => mergeChat(prev, [msg]));
+    if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
   };
 
   return { messages, send, loaded };
@@ -962,6 +1041,7 @@ export function useCheckReleases() {
       void qc.invalidateQueries({ queryKey: ['system', 'version'] });
       void qc.invalidateQueries({ queryKey: ['system', 'update', 'checks'] });
       void qc.invalidateQueries({ queryKey: ['system', 'kali'] });
+      void qc.invalidateQueries({ queryKey: ['system', 'mobile'] });
       void qc.invalidateQueries({ queryKey: ['notifications'] });
     },
   });
@@ -991,6 +1071,11 @@ export function useUpdateHistory() {
 export function useKaliInfo() {
   const api = useApi();
   return useQuery({ queryKey: ['system', 'kali'], queryFn: () => api.system.kali() });
+}
+
+export function useMobileInfo() {
+  const api = useApi();
+  return useQuery({ queryKey: ['system', 'mobile'], queryFn: () => api.system.mobile() });
 }
 
 export function useFiles(sessionId: string | null) {
@@ -1059,6 +1144,7 @@ export function useDeleteSession() {
     mutationFn: (id: string) => api.sessions.remove(id),
     onSuccess: (_result, id) => {
       useWorkspace.getState().forgetSession(id);
+      forgetDraftFiles(id);
       return qc.invalidateQueries({ queryKey: ['sessions'] });
     },
   });
@@ -1080,6 +1166,7 @@ export function useCreateInterceptionRule() {
     mutationFn: ({ sessionId, input }: { sessionId: string; input: Parameters<typeof api.interceptions.createRule>[1] }) =>
       api.interceptions.createRule(sessionId, input),
     onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-rules', sessionId] }),
+    onError: (err) => toast(errorDetail(err) ?? 'The rule could not be saved.', 'error'),
   });
 }
 
@@ -1095,27 +1182,56 @@ export function useDeleteInterceptionRule() {
 
 export function useInterceptionEvents(sessionId: string | null, status?: string) {
   const api = useApi();
+  const available = typeof api?.interceptions?.listEvents === 'function';
   return useQuery({
     queryKey: ['interception-events', sessionId, status],
     queryFn: () => api.interceptions.listEvents(sessionId as string, status ? { status } : undefined),
-    enabled: !!sessionId,
+    enabled: !!sessionId && available,
     refetchInterval: 2500,
   });
 }
 
-export function useDecideInterceptionEvent() {
+export function usePendingApprovalCount(sessionId: string | null): number {
+  const { data } = useInterceptionEvents(sessionId, 'pending');
+  return data?.length ?? 0;
+}
+
+export function useDecideInterceptionEvent(sessionId: string, eventId: string) {
   const api = useApi();
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ sessionId, eventId, input }: {
-      sessionId: string;
-      eventId: string;
-      input: Parameters<typeof api.interceptions.decideEvent>[2];
-    }) => api.interceptions.decideEvent(sessionId, eventId, input),
-    onSuccess: (_r, { sessionId }) => {
+  const mutationKey = ['decide-interception', sessionId, eventId];
+  const decide = useMutation({
+    mutationKey,
+    mutationFn: (input: Parameters<typeof api.interceptions.decideEvent>[2]) =>
+      api.interceptions.decideEvent(sessionId, eventId, input),
+    onSuccess: async (decided, input) => {
+      const pending = ['interception-events', sessionId, 'pending'];
+      await qc.cancelQueries({ queryKey: pending });
+      qc.setQueryData<InterceptionEvent[]>(pending, (events) =>
+        events?.filter((e) => {
+          if (e.id === eventId) return false;
+          if (
+            input.approveToolForRun &&
+            input.status === 'approved' &&
+            decided &&
+            e.runId === decided.runId &&
+            e.toolName === decided.toolName
+          ) {
+            return false;
+          }
+          return true;
+        }),
+      );
       void qc.invalidateQueries({ queryKey: ['interception-events', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['run'] });
+      void qc.invalidateQueries({ queryKey: ['runs', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['recent-runs'] });
+      void qc.invalidateQueries({ queryKey: ['session', sessionId] });
+      void qc.invalidateQueries({ queryKey: ['sessions'] });
     },
+    onError: (err) => toast(errorDetail(err) ?? 'The decision could not be sent.', 'error'),
   });
+  return { decide, isDeciding: useIsMutating({ mutationKey }) > 0 };
 }
 
 export function useEngagementMemories(sessionId?: string) {
@@ -1126,11 +1242,48 @@ export function useEngagementMemories(sessionId?: string) {
   });
 }
 
+const MEMORY_PAGE = 50;
+
+function nextOffset(last: unknown[], pages: unknown[][]): number | undefined {
+  return last.length < MEMORY_PAGE ? undefined : pages.reduce((sum, page) => sum + page.length, 0);
+}
+
+function uniqueRows<T extends { id: string }>({ pages }: { pages: T[][] }): T[] {
+  return [...new Map(pages.flat().map((row) => [row.id, row])).values()];
+}
+
+export function useEngagementHistory() {
+  const api = useApi();
+  return useInfiniteQuery({
+    queryKey: ['memory', 'engagements', 'pages'],
+    queryFn: ({ pageParam }) => api.memory.engagements({ limit: MEMORY_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: uniqueRows,
+  });
+}
+
+export function useEngagementCount() {
+  const api = useApi();
+  return useQuery({ queryKey: ['memory', 'engagements', 'count'], queryFn: () => api.memory.engagementCount() });
+}
+
 export function useKnowledge(origin?: KnowledgeOrigin) {
   const api = useApi();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: ['memory', 'knowledge', 'list', origin],
-    queryFn: () => api.memory.knowledge(origin ? { origin } : undefined),
+    queryFn: ({ pageParam }) => api.memory.knowledge({ origin, limit: MEMORY_PAGE, offset: pageParam }),
+    initialPageParam: 0,
+    getNextPageParam: nextOffset,
+    select: uniqueRows,
+  });
+}
+
+export function useKnowledgeCount(origin?: KnowledgeOrigin) {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['memory', 'knowledge', 'count', origin],
+    queryFn: () => api.memory.knowledgeCount({ origin }),
   });
 }
 

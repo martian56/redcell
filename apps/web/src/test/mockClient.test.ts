@@ -30,6 +30,41 @@ describe('sessions', () => {
   it('throws for an unknown session id', async () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
+
+  it('stores exclusions on create, updates them and clears them to empty', async () => {
+    const empty = await client.sessions.create({
+      name: 'No exclusions',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+    });
+    expect(empty.exclusions).toEqual([]);
+
+    const created = await client.sessions.create({
+      name: 'With exclusions',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+      exclusions: ['admin.acme.test', '10.0.0.5'],
+    });
+    expect(created.exclusions).toEqual(['admin.acme.test', '10.0.0.5']);
+
+    const updated = await client.sessions.update(created.id, { exclusions: ['payroll'] });
+    expect(updated.exclusions).toEqual(['payroll']);
+
+    const cleared = await client.sessions.update(created.id, { exclusions: [] });
+    expect(cleared.exclusions).toEqual([]);
+    expect((await client.sessions.get(created.id)).exclusions).toEqual([]);
+  });
+});
+
+describe('notifications', () => {
+  it('treats an empty kind as no filter', async () => {
+    const all = (await client.notifications.list()).items;
+    expect(all.length).toBeGreaterThan(0);
+    expect((await client.notifications.list({ kind: '' })).items).toEqual(all);
+    expect((await client.notifications.list({ kind: 'nothing' })).items).toEqual([]);
+  });
 });
 
 describe('knowledge used by runs', () => {
@@ -41,6 +76,28 @@ describe('knowledge used by runs', () => {
     expect(await used()).toContain('run-acme-1');
     await client.runs.stop('run-acme-1');
     expect(await used()).toContain('run-acme-1');
+  });
+});
+
+describe('knowledge list and count', () => {
+  it.each([
+    [{}, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
+    [{ category: 'technique' }, ['ke-1', 'ke-4']],
+    [{ q: 'LOCKOUT' }, ['ke-2']],
+    [{ q: 'jwt' }, []],
+    [{ q: '', category: '' }, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
+    [{ category: 'technique', q: 'express', origin: 'learned' }, ['ke-1']],
+    [{ category: 'technique', q: 'express', origin: 'operator' }, []],
+  ])('apply the same filters for %o', async (params, expected) => {
+    const memory = createMockClient().memory;
+    expect((await memory.knowledge(params)).map((e) => e.id)).toEqual(expected);
+    expect(await memory.knowledgeCount(params)).toEqual({ total: expected.length });
+  });
+
+  it('counts every match, not just the page', async () => {
+    const memory = createMockClient().memory;
+    expect(await memory.knowledge({ category: 'technique', limit: 1 })).toHaveLength(1);
+    expect(await memory.knowledgeCount({ category: 'technique', limit: 1 })).toEqual({ total: 2 });
   });
 });
 
@@ -103,6 +160,27 @@ describe('runs', () => {
     expect((await client.runs.pause(run.id)).status).toBe('paused');
     expect((await client.runs.resume(run.id)).status).toBe('running');
     expect((await client.runs.stop(run.id)).status).toBe('stopped');
+  });
+
+  it('names a run without a name the way the server does', async () => {
+    const session = await client.sessions.create({
+      name: 'Acme test',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+      brief: 'Retest the fixes',
+    });
+    const name = async (input: { name?: string; instruction?: string }) =>
+      (await client.runs.create(session.id, { model: 'kimi-k3', ...input })).name;
+    expect(await name({})).toBe('Retest the fixes');
+    expect(await name({})).toMatch(/^Run 2, /);
+    expect(await name({ instruction: '...' })).toMatch(/^Run 3, /);
+    expect(await name({ instruction: 'a'.repeat(100) })).toBe(`${'a'.repeat(48)}...`);
+    expect(await name({ instruction: 'Review the login and password reset code' })).toBe(
+      'Review the login and password reset...',
+    );
+    expect(await name({ instruction: `${'a'.repeat(47)}\u{1F600}` })).toBe(`${'a'.repeat(47)}\u{1F600}`);
+    expect(await name({ name: '  Nightly retest ' })).toBe('  Nightly retest ');
   });
 
   it('lists recent runs across sessions with live runs first, then newest activity', async () => {
@@ -210,6 +288,56 @@ describe('browser', () => {
     const res = await client.browser.control('ses-1', 'operator');
     expect(res.owner).toBe('operator');
     expect(client.browser.vncUrl('ses-1')).toContain('/ws/browser/');
+  });
+
+  it('publishes owner changes and releases control on logout', async () => {
+    const seen: Array<{ owner: 'operator' | 'agent'; claim?: string | null; rev?: number }> = [];
+    const unsub = client.browser.subscribe('ses-1', (state) => seen.push(state));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(seen).toEqual([{ owner: 'agent', claim: null, rev: 0 }]);
+
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'a' })).toEqual({
+      owner: 'operator',
+      claim: 'a',
+      rev: 1,
+    });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'b' })).toEqual({
+      owner: 'operator',
+      claim: 'b',
+      rev: 2,
+    });
+    await client.auth.logout();
+    unsub();
+
+    expect(seen).toEqual([
+      { owner: 'agent', claim: null, rev: 0 },
+      { owner: 'operator', claim: 'a', rev: 1 },
+      { owner: 'operator', claim: 'b', rev: 2 },
+      { owner: 'agent', claim: null, rev: 3 },
+    ]);
+    expect((await client.browser.start('ses-1')).owner).toBe('agent');
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'a' })).toEqual({
+      owner: 'agent',
+      claim: null,
+      rev: 3,
+    });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'b' })).toEqual({
+      owner: 'agent',
+      claim: null,
+      rev: 3,
+    });
+
+    await client.auth.login('admin', 'admin');
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'a' })).toEqual({
+      owner: 'agent',
+      claim: null,
+      rev: 3,
+    });
+    expect(await client.browser.control('ses-1', 'operator', { claim: 'c' })).toEqual({
+      owner: 'operator',
+      claim: 'c',
+      rev: 4,
+    });
   });
 });
 

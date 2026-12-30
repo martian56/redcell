@@ -15,7 +15,7 @@ from ..db import session_scope
 from ..embedding_scores import LOCAL, LOCAL_LABEL, Embedding, label
 from ..logs import get_logger
 from ..schemas import EmbeddingChoice, LlmSettings
-from .llm import _PREFIX, load_litellm
+from .llm import _PREFIX, load_litellm, resolve_provider_credentials
 
 MAX_CHARS = 8000
 CHARS_PER_TOKEN = 3
@@ -66,9 +66,7 @@ async def _provider_target(s, choice: EmbeddingChoice, llm: LlmSettings) -> Embe
     except InvalidToken:
         return EmbeddingTarget(choice.provider, choice.model,
                                reason=f"the stored API key for {choice.provider} cannot be read, save it again")
-    keeps_endpoint = choice.provider in KEYLESS and api_base
-    if not api_key and not keeps_endpoint and choice.provider == llm.provider:
-        api_key, api_base = llm.api_key, llm.api_base or None
+    api_key, api_base = resolve_provider_credentials(choice.provider, api_key, api_base, llm)
     reason = "" if api_key or choice.provider in KEYLESS else f"{choice.model} has no API key"
     return EmbeddingTarget(choice.provider, choice.model, api_key, api_base, reason)
 

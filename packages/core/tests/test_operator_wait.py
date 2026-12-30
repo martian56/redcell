@@ -6,6 +6,7 @@ import json
 import pytest
 import redis.asyncio as redis
 from redcell_core import steer
+from redcell_core.bus import chat_channel
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine.runner import LiveRunner
@@ -13,6 +14,7 @@ from redcell_core.models import Notification
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
+from redcell_core.signing import signed
 from sqlalchemy import select
 
 
@@ -87,6 +89,9 @@ async def test_question_marks_the_run_waiting_until_answered():
     assert wait["question"] == "Raise to full?"
 
     await bus.answer.put({"role": "operator", "text": "Allow"})
+    await asyncio.sleep(0.1)
+    assert not ask.done()
+    await bus.answer.put(signed(chat_channel(r.run_id), {"role": "operator", "text": "Allow"}))
     assert await asyncio.wait_for(ask, 3) == "Allow"
     assert await steer.get_awaiting(r.run_id) is None
 
@@ -122,7 +127,7 @@ async def test_question_notification_respects_the_setting():
             return await steer.is_awaiting(r.run_id)
 
         await _until(waiting)
-        await bus.answer.put({"role": "operator", "text": "Yes"})
+        await bus.answer.put(signed(chat_channel(r.run_id), {"role": "operator", "text": "Yes"}))
         await asyncio.wait_for(ask, 3)
         assert await _questions_for(r.run_id) == []
     finally:
@@ -142,14 +147,15 @@ async def test_awaiting_many_reads_only_waiting_runs():
 
 
 async def test_an_answer_sent_while_the_question_is_announced_is_not_lost():
-    from redcell_core.bus import Bus, _MemoryBackend, chat_channel
+    from redcell_core.bus import Bus, _MemoryBackend
 
     bus = Bus("redis://unused")
     bus._memory = _MemoryBackend()
     r = await _runner(bus)
 
     async def answer_during_notify(question, message_id):
-        await bus.publish_json(chat_channel(r.run_id), {"role": "operator", "text": "Allow"})
+        channel = chat_channel(r.run_id)
+        await bus.publish_json(channel, signed(channel, {"role": "operator", "text": "Allow"}))
 
     r._notify_question = answer_during_notify
     reply = await asyncio.wait_for(r._ask_operator("Raise to full?", ["Allow", "Keep the current mode"]), 3)

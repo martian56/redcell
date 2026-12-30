@@ -1,29 +1,56 @@
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { VpnHealth, VpnKind, VpnProfile } from '@redcell/api-client';
+import type { VpnKind, VpnProfile } from '@redcell/api-client';
 import { useCreateVpnProfile, useTestVpnProfile, useVpnProfiles } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
+import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
 import { Field, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
+import { timeAgo } from '@/lib/format';
+import { useNow } from '@/lib/useNow';
 import { onActivate } from './shared';
 import { Icon } from '@/components/ui/Icon';
 
 export const VPN_KIND_LABEL: Record<VpnKind, string> = { openvpn: 'OpenVPN', wireguard: 'WireGuard' };
 
-export function vpnBadge(status: VpnHealth) {
-  if (status === 'connected')
+export const VPN_STATUS_REFRESH_MS = 20_000;
+
+export function vpnSessionNames(p: VpnProfile): string {
+  return p.connectedSessions.map((s) => s.name).join(', ');
+}
+
+export function vpnLiveTunnels(p: VpnProfile): string {
+  return p.connectedSessions.flatMap((s) => s.tunnelIp ?? []).join(', ');
+}
+
+export function vpnLiveRoutes(p: VpnProfile): string[] {
+  return [...new Set(p.connectedSessions.flatMap((s) => s.routes))];
+}
+
+export function VpnLastTest({ profile }: { profile: VpnProfile }) {
+  const now = useNow(!!profile.lastCheck);
+  if (profile.status === 'unchecked') return 'Not tested';
+  const result = profile.status === 'failed' ? 'Last test failed' : 'Last test passed';
+  return profile.lastCheck ? `${result}, ${timeAgo(profile.lastCheck, now)}` : result;
+}
+
+function VpnBadge({ profile }: { profile: VpnProfile }) {
+  if (profile.connectedSessions.length)
     return (
-      <span className="badge ok">
-        <span className="hd ok" />
-        Connected
-      </span>
+      <>
+        <span className="badge ok">
+          <span className="hd ok" />
+          Connected
+        </span>{' '}
+        <span className="meta">{vpnSessionNames(profile)}</span>
+      </>
     );
   return (
     <span className="badge off">
-      <span className={`hd ${status === 'failed' ? 'bad' : 'un'}`} />
-      {status === 'failed' ? 'Failed' : 'Not tested'}
+      <span className={`hd ${profile.status === 'failed' ? 'bad' : 'un'}`} />
+      <VpnLastTest profile={profile} />
     </span>
   );
 }
@@ -95,7 +122,8 @@ const EMPTY = { name: '', kind: 'openvpn' as VpnKind, config: '', username: '', 
 
 export function VpnPage() {
   const nav = useNavigate();
-  const { data: profiles } = useVpnProfiles();
+  const query = useVpnProfiles(VPN_STATUS_REFRESH_MS);
+  const { data: profiles } = query;
   const create = useCreateVpnProfile();
   const test = useTestVpnProfile();
   const [open, setOpen] = useState(false);
@@ -160,7 +188,13 @@ export function VpnPage() {
               </tr>
             </thead>
             <tbody>
-              {list.length === 0 ? (
+              {loadFailed(query) ? (
+                <tr>
+                  <td colSpan={6}>
+                    <LoadError what="the VPN profiles" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : list.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                     No VPN profiles yet. Add the .ovpn or WireGuard file from your lab, then test that it connects.
@@ -186,9 +220,11 @@ export function VpnPage() {
                     <td data-label="Type">
                       <span className="kind">{VPN_KIND_LABEL[p.kind]}</span>
                     </td>
-                    <td data-label="Status">{vpnBadge(p.status)}</td>
+                    <td data-label="Status">
+                      <VpnBadge profile={p} />
+                    </td>
                     <td className="mono meta" data-label="Tunnel">
-                      {p.tunnelIp ?? '-'}
+                      {vpnLiveTunnels(p) || '-'}
                     </td>
                     <td className="tright" onClick={(e) => e.stopPropagation()}>
                       <button type="button" className="btn sm ghost" disabled={test.isPending} onClick={() => void runTest(p.id)}>

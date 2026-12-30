@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from redcell_core import vpn as vpn_config
 from redcell_core.engine import vpn as vpn_engine
@@ -11,6 +12,7 @@ from redcell_core.schemas import (
     CreateVpnProfileInput,
     ExecutionSettings,
     UpdateVpnProfileInput,
+    VpnConnectedSession,
     VpnProfile,
     VpnTestInput,
     VpnTestResult,
@@ -27,6 +29,7 @@ async def _schema(s: AsyncSession, row) -> VpnProfile:
     out = VpnProfile.model_validate(row)
     out.has_password = bool(row.secret_ref)
     out.sessions = await vpn_repo.sessions_using(s, row.id)
+    out.connected_sessions = [VpnConnectedSession(**c) for c in await vpn_repo.connected_sessions(s, row.id)]
     return out
 
 
@@ -83,7 +86,12 @@ async def update_profile(vid: str, body: UpdateVpnProfileInput, s: AsyncSession 
     if body.username is not None and is_ovpn:
         data["username"] = body.username.strip() or None
     if body.config is not None:
-        stored_pw = (await vpn_repo.secrets(s, vid))[1] or None if is_ovpn else None
+        stored_pw = None
+        if is_ovpn:
+            try:
+                stored_pw = (await vpn_repo.secrets(s, vid))[1] or None
+            except InvalidToken:
+                data["secret_ref"] = None
         user = data.get("username", row.username) if is_ovpn else None
         parsed = _parse(body.config, row.kind, user, password or stored_pw)
         config = parsed.config

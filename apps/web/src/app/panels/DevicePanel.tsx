@@ -31,14 +31,22 @@ export function DevicePanel() {
   const connect = useCallback(() => {
     if (!sessionId) return;
     teardown();
+    operatorRef.current = false;
+    setOperator(false);
     setStatus('connecting');
     const ws = new WebSocket(api.device.screenUrl(sessionId));
     ws.binaryType = 'arraybuffer';
-    ws.onopen = () => setStatus('live');
-    ws.onerror = () => setStatus('error');
-    ws.onclose = () => setStatus('disconnected');
+    ws.onopen = () => {
+      if (wsRef.current === ws) setStatus('live');
+    };
+    ws.onerror = () => {
+      if (wsRef.current === ws) setStatus('error');
+    };
+    ws.onclose = () => {
+      if (wsRef.current === ws) setStatus('disconnected');
+    };
     ws.onmessage = (ev) => {
-      if (!(ev.data instanceof ArrayBuffer) || !imgRef.current) return;
+      if (wsRef.current !== ws || !(ev.data instanceof ArrayBuffer) || !imgRef.current) return;
       const url = URL.createObjectURL(new Blob([ev.data], { type: 'image/png' }));
       imgRef.current.src = url;
       if (urlRef.current) URL.revokeObjectURL(urlRef.current);

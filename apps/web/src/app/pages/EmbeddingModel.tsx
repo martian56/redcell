@@ -52,7 +52,7 @@ export function EmbeddingModel({
           this server. A provider model gets the text of every entry and search.
         </p>
         <div className="formrow flex-wrap">
-          <div className="min-w-0 flex-1" style={{ minWidth: 220 }}>
+          <div className="min-w-0 flex-1 basis-56">
             <div className="ft">Knowledge search</div>
             {model ? (
               <div className="fd" style={{ overflowWrap: 'anywhere' }}>
@@ -87,7 +87,7 @@ export function EmbeddingModel({
             />
           </div>
         </div>
-        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} onClick={onSave}>
+        <button type="button" className="btn pri" style={{ marginTop: 14 }} disabled={saving} aria-busy={saving} onClick={onSave}>
           Save
         </button>
       </div>

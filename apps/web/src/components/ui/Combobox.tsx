@@ -19,6 +19,7 @@ export function Combobox<T>({
   width = 280,
   block = false,
   minWidth = 0,
+  custom,
 }: {
   items: T[];
   current?: T;
@@ -33,11 +34,13 @@ export function Combobox<T>({
   width?: number;
   block?: boolean;
   minWidth?: number;
+  custom?: { items: (text: string) => T[]; note: (t: T) => string };
 }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [page, setPage] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; width: number; top?: number; bottom?: number } | null>(null);
 
@@ -66,6 +69,7 @@ export function Combobox<T>({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       e.stopPropagation();
+      triggerRef.current?.focus();
       setOpen(false);
     };
     const reposition = () => place();
@@ -93,14 +97,18 @@ export function Combobox<T>({
       ),
     [items, q, getLabel, getSublabel],
   );
-  const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const typed = q.trim() && custom ? custom.items(q) : [];
+  const rows = [...filtered.map((item) => ({ item, typed: false })), ...typed.map((item) => ({ item, typed: true }))];
+  const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const clampPage = Math.min(page, pages - 1);
-  const pageItems = filtered.slice(clampPage * pageSize, clampPage * pageSize + pageSize);
+  const pageRows = rows.slice(clampPage * pageSize, clampPage * pageSize + pageSize);
 
   return (
     <div ref={wrapRef} className={cn('relative', block && 'w-full')}>
       <button
+        ref={triggerRef}
         type="button"
+        aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => {
           place();
@@ -114,6 +122,7 @@ export function Combobox<T>({
         ? createPortal(
             <div
               ref={popRef}
+              data-popover
               style={{ position: 'fixed', left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom, zIndex: 100 }}
               className="rounded-[var(--radius)] border border-border2 bg-panel2 p-1.5 shadow-[var(--shadow)]"
             >
@@ -128,15 +137,16 @@ export function Combobox<T>({
                 />
               </div>
               <div className="max-h-64 overflow-auto">
-                {pageItems.length === 0 ? (
+                {pageRows.length === 0 ? (
                   <div className="px-2 py-3 text-center text-xs text-faint">No matches</div>
                 ) : (
-                  pageItems.map((i) => {
+                  pageRows.map(({ item: i, typed: isTyped }) => {
                     const active = current && getKey(current) === getKey(i);
+                    const meta = isTyped ? custom?.note(i) : getMeta?.(i);
                     return (
                       <button
                         type="button"
-                        key={getKey(i)}
+                        key={`${isTyped ? 'typed' : 'item'}:${getKey(i)}`}
                         onClick={() => {
                           onSelect(i);
                           setOpen(false);
@@ -147,12 +157,12 @@ export function Combobox<T>({
                         )}
                       >
                         <span className={cn('text-xs', active ? 'text-accent-ink' : 'text-text')}>
-                          {getLabel(i)}
+                          {isTyped ? `Use "${getLabel(i)}"` : getLabel(i)}
                         </span>
-                        {getSublabel || getMeta ? (
+                        {getSublabel || meta !== undefined ? (
                           <span className="flex flex-wrap justify-between gap-x-3 text-[10px] text-faint">
                             {getSublabel ? <span>{getSublabel(i)}</span> : null}
-                            {getMeta ? <span data-meta>{getMeta(i)}</span> : null}
+                            {meta !== undefined ? <span data-meta>{meta}</span> : null}
                           </span>
                         ) : null}
                       </button>

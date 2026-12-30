@@ -34,6 +34,12 @@ class PivotMixin:
                 "Run commands on one with shell_exec using its id, or call list_shells to see "
                 "every live shell in this session.")
 
+    async def _excluded_shell_block(self, shell: Any) -> dict[str, Any] | None:
+        remote = str(shell.remote_addr or shell.host or "")
+        if not scope.is_excluded(remote, await self._current_exclusions()):
+            return None
+        return {"error": f"blocked: this shell is on {remote}, which is excluded; do not touch excluded hosts"}
+
     async def _shell_exec(self, args: dict[str, Any], source: str = "orchestrator") -> dict[str, Any]:
         shell_id = str(args.get("shellId", "")).strip()
         command = str(args.get("command", "")).strip()
@@ -47,6 +53,8 @@ class PivotMixin:
             return {"error": "reverse shell not found in this session"}
         if shell.kind != "reverse" or shell.status != "running":
             return {"error": "target must be a running reverse shell"}
+        if (blocked := await self._excluded_shell_block(shell) or await self._exclusion_block(command)):
+            return blocked
         await self._event(source, "tool", f"[shell {shell_id[:8]}] $ {command[:100]}")
         try:
             timeout = float(args.get("timeout", 30) or 30)
@@ -72,6 +80,8 @@ class PivotMixin:
             return {"error": "reverse shell not found in this session"}
         if shell.kind != "reverse" or shell.status != "running":
             return {"error": "pivot target must be a running reverse shell"}
+        if (blocked := await self._excluded_shell_block(shell)):
+            return blocked
         if self._pivot is not None and self._pivot.active:
             return {"error": f"a pivot is already active through {self._pivot.shell_id}; close it first"}
         vpn_host = self._vpn_callback_host() if hasattr(self, "_vpn_callback_host") else None

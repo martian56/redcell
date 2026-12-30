@@ -9,10 +9,23 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  image-versions:
+    name: Image versions
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Changed image files come with a new image version
+        run: bash scripts/check-image-versions.sh "origin/${{ github.base_ref }}"
+
   lint:
     name: Lint (ruff + eslint)
     runs-on: ubuntu-latest
@@ -72,6 +85,18 @@ jobs:
           docker compose -f docker-compose.dev.yml ps
           exit 1
 
+      - name: Migrate an empty database and compare it with the models
+        working-directory: packages/core
+        run: |
+          heads=$(uv run alembic heads)
+          if [ "$(printf '%s\n' "$heads" | grep -c '(head)')" -ne 1 ]; then
+            echo "::error::Expected one migration head. Set down_revision so the revisions form one chain."
+            printf '%s\n' "$heads"
+            exit 1
+          fi
+          uv run rc db upgrade
+          uv run alembic check
+
       - name: Run tests
         run: uv run pytest -q
 
@@ -97,3 +122,55 @@ jobs:
 
       - name: Build
         run: bun run build
+
+  docker-build:
+    name: Docker build (${{ matrix.app }})
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - app: api
+            file: docker/api/Dockerfile
+            context: .
+            watch: '^docker/api/'
+          - app: worker
+            file: docker/worker/Dockerfile
+            context: .
+            watch: '^docker/worker/'
+          - app: web
+            file: docker/web/Dockerfile
+            context: .
+            watch: '^docker/web/'
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check whether image files changed
+        id: diff
+        env:
+          WATCH: ${{ matrix.watch }}
+        run: |
+          files=$(git diff --name-only "origin/$GITHUB_BASE_REF...HEAD")
+          if grep -qE "$WATCH" <<<"$files"; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No changes under $WATCH, skipping docker build"
+          fi
+
+      - name: Set up Buildx
+        if: steps.diff.outputs.changed == 'true'
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image (no push)
+        if: steps.diff.outputs.changed == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.file }}
+          push: false
+          cache-from: type=gha,scope=${{ matrix.app }}-amd64
