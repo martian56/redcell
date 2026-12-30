@@ -73,6 +73,7 @@ export function AgentToolbar({
       <input
         value={q}
         onChange={(e) => onQ(e.target.value)}
+        data-unsaved={false}
         placeholder="Search agents..."
         aria-label="Search agents by name, objective or action"
         className="h-7 min-w-[120px] flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent"
