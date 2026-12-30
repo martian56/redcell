@@ -417,6 +417,16 @@ async def test_narrative_fallback_distinguishes_fixed_and_unresolved_findings():
     assert "marked as fixed" in from_failure["findings"]["f-fixed"]["remediation"]
 
 
+def test_narrative_fallback_recommends_nothing_without_findings():
+    sess = _session()
+    sess.kind = "network"
+
+    empty = narrative_mod._fallback(sess, [], reason=narrative_mod.NO_MODEL)
+
+    assert "The engagement recorded no findings." in empty["executive_summary"]
+    assert empty["recommendations"] == []
+
+
 def test_narrative_fallback_keeps_accepted_risk_apart_from_unresolved():
     sess = _session()
     sess.kind = "network"

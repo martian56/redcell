@@ -316,6 +316,8 @@ def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
             recommendations.append(humanize(_conflict_rec(conflicts)))
         if unresolved or not accepted:
             recommendations.append(humanize("Re-test unresolved findings after fixes to confirm closure."))
+    if not findings:
+        recommendations = []
     posture_text = humanize(
         "Overall posture reflects the severity and resolution status of the findings recorded in this report."
     )
