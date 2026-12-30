@@ -60,11 +60,16 @@ describe('ProxyPanel filters', () => {
   it('filters by url text and shows an empty state when nothing matches', async () => {
     renderPanel();
     await screen.findByText('http://localhost:8081/rest/products');
+    expect(screen.getByRole('status')).toHaveTextContent('3');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '3 requests');
     const input = screen.getByLabelText('Filter by URL');
     fireEvent.change(input, { target: { value: 'user' } });
+    expect(screen.getByRole('status')).toHaveTextContent('2 of 3');
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '2 of 3 requests');
     expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
     expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing-here' } });
+    expect(screen.getByRole('status')).toHaveTextContent('0 of 3');
     expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
   });
 });

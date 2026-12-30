@@ -131,4 +131,17 @@ describe('FindingsPanel', () => {
     fireEvent.keyDown(within(row).getByRole('button', { name: 'Edit' }), { key: 'Enter' });
     expect(useUI.getState().selection).toBeNull();
   });
+
+  it('shows the matching finding count before and after filtering', async () => {
+    show();
+    await screen.findByText('RC-001');
+    const status = screen.getByRole('status');
+    const total = Number(status.textContent);
+    expect(total).toBeGreaterThan(1);
+    expect(status).toHaveAttribute('aria-label', `${total} findings`);
+
+    fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'RC-001' } });
+    expect(screen.getByRole('status')).toHaveTextContent(`1 of ${total}`);
+    expect(screen.getByRole('status')).toHaveAttribute('aria-label', `1 of ${total} findings`);
+  });
 });

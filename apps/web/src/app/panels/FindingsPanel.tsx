@@ -14,6 +14,7 @@ import {
   findingStatusLabel,
 } from '@/features/findingStatus';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
+import { FilterCount } from '@/components/ui/FilterCount';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
@@ -220,6 +221,7 @@ export function FindingsPanel() {
   if (loadFailed(query)) return <LoadError what="the findings" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   const rows = data ?? [];
+  const isFiltered = Boolean(q.trim() || sev || statusFilter);
 
   const th = 'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
 
@@ -283,6 +285,7 @@ export function FindingsPanel() {
             ]}
           />
         </div>
+        <FilterCount shown={filtered.length} total={rows.length} filtered={isFiltered} noun="findings" />
         <Button
           variant="primary"
           className="h-7 flex-none whitespace-nowrap px-2.5 text-[11px]"

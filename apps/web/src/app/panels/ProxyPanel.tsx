@@ -6,6 +6,7 @@ import { filterProxyEntries, OTHER_METHOD, PROXY_METHODS } from '@/features/pane
 import { timeAgo } from '@/lib/format';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { FilterCount } from '@/components/ui/FilterCount';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
@@ -96,6 +97,7 @@ export function ProxyPanel() {
   const [method, setMethod] = useUrlState('proxyMethod', { default: '', parse: oneOf(METHOD_OPTIONS.map((o) => o.value)), history: 'replace' });
 
   const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q), [data, method, q]);
+  const isFiltered = Boolean(q.trim() || method);
 
   if (loadFailed(query)) return <LoadError what="the traffic" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -103,7 +105,7 @@ export function ProxyPanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5 phone:flex-wrap">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -121,6 +123,7 @@ export function ProxyPanel() {
             options={METHOD_OPTIONS}
           />
         </div>
+        <FilterCount shown={filtered.length} total={data.length} filtered={isFiltered} noun="requests" />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-collapse text-xs tbl-cards panel-cards">
