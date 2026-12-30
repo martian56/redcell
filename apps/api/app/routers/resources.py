@@ -337,12 +337,18 @@ async def delete_session(sid: str, s: AsyncSession = Depends(db)) -> None:
             await reports_repo.update(s, report.id, {"artifacts": artifacts, "file_id": file_id})
         else:
             await reports_repo.delete(s, report.id)
-    await s.commit()
     if kept:
+        await s.commit()
         raise HTTPException(502, "Some files of this session could not be deleted. Try again.")
-    await _refuse_live_runs(s, sid)
-    await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
-    await sessions_repo.delete(s, sid)
+    # The files are gone for good, so a failure below keeps their rows deleted. The session stays
+    # locked until the end: a run that starts in between would have lost its files.
+    try:
+        async with s.begin_nested():
+            await checkpoint.forget(s, [run.id for run in await runs_repo.list_for_session(s, sid)])
+            await sessions_repo.delete(s, sid)
+    except Exception:
+        await s.commit()
+        raise
     await _release_kept_vpn(sid, "the session was deleted")
 
 
@@ -403,7 +409,8 @@ async def get_run(rid: str, s: AsyncSession = Depends(db)) -> Run:
 
 
 async def _lock_session(s: AsyncSession, sid: str) -> None:
-    await s.execute(select(SessionRow.id).where(SessionRow.id == sid).with_for_update())
+    if await s.scalar(select(SessionRow.id).where(SessionRow.id == sid).with_for_update()) is None:
+        raise HTTPException(404, "session not found")
 
 
 async def _refuse_live_runs(s: AsyncSession, sid: str) -> None:
