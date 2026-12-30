@@ -101,9 +101,11 @@ class Session(Camel):
     model: str | None = None
     noise_profile: str = "balanced"
     interception_mode: str = "autonomous"
+    last_active_at: str | None = None
     findings_count: int = 0
     severity_counts: dict[str, int] = {}
     servers: list[SessionServer] = []
+    run_status: str | None = None
     waiting_run_id: str | None = None
     waiting_for_operator: OperatorWait | None = None
 

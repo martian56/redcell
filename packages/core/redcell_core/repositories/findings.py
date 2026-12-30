@@ -41,6 +41,7 @@ def canonical_location(loc: str | None) -> str:
 # and is excluded from generated reports. "fixed" and "accepted_risk" remain
 # distinct from "dismissed".
 VALID_STATUSES = ("candidate", "verified", "dismissed", "inconclusive", "fixed", "accepted_risk")
+CLOSED_STATUSES = ("dismissed", "fixed", "accepted_risk")
 
 EDITABLE_FIELDS = (
     "title",

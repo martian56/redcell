@@ -17,6 +17,7 @@ const base = {
   client: 'Acme',
   kind: 'network',
   status: 'active',
+  runStatus: 'running',
   scope: [],
   targets: [],
   createdAt: '2026-12-01T09:00:00Z',
@@ -46,7 +47,7 @@ function renderRow(s: Session) {
 describe('SessionRow waiting for the operator', () => {
   it('shows the plain status when no run is waiting', () => {
     renderRow(base);
-    expect(screen.getByText('active')).toBeInTheDocument();
+    expect(screen.getByText('Running')).toBeInTheDocument();
     expect(screen.queryByText('Waiting for you')).toBeNull();
     expect(sessionHref(base)).toBe('/sessions/ses-1');
   });
@@ -56,6 +57,22 @@ describe('SessionRow waiting for the operator', () => {
     expect(screen.getByText('Waiting for you')).toHaveClass('status', 'waiting');
     expect(container.querySelector('.sd')).toHaveClass('waiting');
     expect(sessionHref(waiting)).toBe('/sessions/ses-1?run=run-2&ask=msg-q');
+  });
+
+  it('announces a status change politely with the session name', () => {
+    const row = (s: Session) => (
+      <table>
+        <tbody>
+          <SessionRow s={s} onOpen={() => undefined} />
+        </tbody>
+      </table>
+    );
+    const { rerender } = render(row(base));
+    const region = screen.getByRole('status', { name: 'Acme web status' });
+    expect(region).toHaveTextContent('Acme web: Running');
+    rerender(row({ ...base, runStatus: 'paused' } as Session));
+    expect(screen.getByRole('status', { name: 'Acme web status' })).toBe(region);
+    expect(region).toHaveTextContent('Acme web: Paused');
   });
 
   it('shows Waiting for approval and opens the pending approval', () => {
