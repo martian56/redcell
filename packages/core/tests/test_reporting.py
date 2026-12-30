@@ -436,6 +436,18 @@ def test_narrative_fallback_keeps_accepted_risk_apart_from_unresolved():
     assert "All 1 recorded findings" not in mixed["executive_summary"]
 
 
+def test_narrative_fallback_without_findings_has_no_unresolved_recommendations():
+    sess = _session()
+    sess.kind = "network"
+    fallback = narrative_mod._fallback(sess, [], reason=narrative_mod.NO_MODEL)
+    assert fallback["recommendations"] == []
+    assert not any("unresolved" in r for r in fallback["recommendations"])
+
+    open_finding = _finding(remediation="Parameterize queries.")
+    with_open = narrative_mod._fallback(sess, [open_finding], reason=narrative_mod.NO_MODEL)
+    assert any("unresolved" in r for r in with_open["recommendations"])
+
+
 def test_reports_surface_reproducible_retest_conflict_on_fixed_finding(monkeypatch):
     sess = _session()
     sess.kind = "network"
