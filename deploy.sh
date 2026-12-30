@@ -18,6 +18,10 @@ if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
   sed -n '/^# Answers can be given up front/,/^$/s/^# \{0,1\}//p' "$0"
   exit 0
 fi
+if [ "$#" -gt 0 ]; then
+  echo "deploy.sh takes no arguments. Usage: ./deploy.sh, or ./deploy.sh --help" >&2
+  exit 2
+fi
 
 cd "$(dirname "$0")"
 ENV_FILE=".env"

@@ -64,3 +64,24 @@ def test_deploy_help_changes_nothing(tmp_path, flag):
     assert out.returncode == 0
     assert "REDCELL_DEPLOY_MODE" in out.stdout
     assert not (tmp_path / ".env").exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="deploy.sh runs on Linux")
+@pytest.mark.parametrize("args", [["help"], ["-help"], ["--usage"], ["--foo", "--help"], [""]])
+def test_deploy_refuses_unknown_arguments(tmp_path, args):
+    shutil.copy(_ROOT / "deploy.sh", tmp_path / "deploy.sh")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "docker-called"
+    docker = bin_dir / "docker"
+    docker.write_text(f"#!/bin/sh\ntouch '{called}'\n", newline="\n")
+    docker.chmod(0o755)
+    base = {k: v for k, v in os.environ.items() if not k.startswith("REDCELL_")}
+    path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    out = subprocess.run(["bash", str(tmp_path / "deploy.sh"), *args], stdin=subprocess.DEVNULL, capture_output=True,
+                         text=True, timeout=30, env={**base, "PATH": path, "REDCELL_DEPLOY_MODE": "none"})
+    assert out.returncode == 2
+    assert "Usage: ./deploy.sh" in out.stderr
+    assert out.stdout == ""
+    assert not called.exists()
+    assert not (tmp_path / ".env").exists()
