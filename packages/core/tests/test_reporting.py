@@ -331,6 +331,25 @@ async def test_narrative_fallback_distinguishes_fixed_and_unresolved_findings():
     assert "marked as fixed" in from_failure["findings"]["f-fixed"]["remediation"]
 
 
+def test_narrative_fallback_keeps_accepted_risk_apart_from_unresolved():
+    sess = _session()
+    sess.kind = "network"
+    accepted = _finding(id="f-acc", severity="critical", status="accepted_risk", remediation=None,
+                        evidence_request=None, evidence_response=None)
+    fixed = _finding(id="f-fixed", severity="high", status="fixed",
+                     evidence_request=None, evidence_response=None)
+
+    only_accepted = narrative_mod._fallback(sess, [accepted])
+    assert "1 accepted risk, 0 unresolved" in only_accepted["executive_summary"]
+    assert "0 unresolved critical" in only_accepted["executive_summary"]
+    assert not any("Prioritize" in r or "unresolved" in r for r in only_accepted["recommendations"])
+    assert "risk was accepted" in only_accepted["findings"]["f-acc"]["remediation"]
+
+    mixed = narrative_mod._fallback(sess, [accepted, fixed])
+    assert "1 fixed, 1 accepted risk, 0 unresolved" in mixed["executive_summary"]
+    assert "All 1 recorded findings" not in mixed["executive_summary"]
+
+
 def test_reports_surface_reproducible_retest_conflict_on_fixed_finding(monkeypatch):
     sess = _session()
     sess.kind = "network"
@@ -438,6 +457,7 @@ async def test_narrative_llm_prompt_distinguishes_status_and_retest_conflict(mon
     assert payload["counts_by_status"] == {"fixed": 2}
     assert payload["resolution_summary"] == {
         "fixed": 1,
+        "accepted_risk": 0,
         "unresolved": 1,
         "unresolved_critical": 1,
         "unresolved_high": 0,

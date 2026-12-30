@@ -45,7 +45,8 @@ _SYSTEM = (
     "retest_status 'reproducible'.\n"
     "- A finding with status 'fixed' and no reproducible retest result is resolved; do not recommend "
     "new remediation for it.\n"
-    "- Keep 'accepted_risk' and 'dismissed' distinct from 'fixed'. Use resolution_summary and "
+    "- Keep 'accepted_risk' and 'dismissed' distinct from 'fixed'. An accepted risk is neither fixed nor "
+    "unresolved: say it was accepted and do not list it as work to do. Use resolution_summary and "
     "counts_by_status so reported totals match the underlying data."
 )
 
@@ -84,6 +85,8 @@ def _default_remediation(f) -> str:
         )
     if f.status == "fixed":
         return humanize("No further remediation required; finding is marked as fixed.")
+    if f.status == "accepted_risk" and not f.remediation:
+        return humanize("No remediation is planned because the risk was accepted.")
     return humanize(f.remediation or "Apply standard remediation for this issue class.")
 
 
@@ -209,7 +212,8 @@ def _enforce_conflict_recommendations(raw: Any, conflicts: list) -> list[str]:
 def _resolution_groups(findings) -> tuple[list, list, list, int, int]:
     fixed = [f for f in findings if f.status == "fixed" and not _still_reproduces(f)]
     conflicts = [f for f in findings if _is_retest_conflict(f)]
-    unresolved = [f for f in findings if f.status != "dismissed" and (f.status != "fixed" or _still_reproduces(f))]
+    unresolved = [f for f in findings if f.status not in ("dismissed", "accepted_risk")
+                  and (f.status != "fixed" or _still_reproduces(f))]
     crit = sum(1 for f in unresolved if f.severity == "critical")
     high = sum(1 for f in unresolved if f.severity == "high")
     return fixed, conflicts, unresolved, crit, high
@@ -249,7 +253,8 @@ def _fallback(session, findings) -> dict:
     """Deterministic prose when no LLM key is configured."""
     n = len(findings)
     fixed, conflicts, unresolved, crit, high = _resolution_groups(findings)
-    if n > 0 and not unresolved and fixed:
+    accepted = sum(1 for f in findings if f.status == "accepted_risk")
+    if fixed and not unresolved and not accepted:
         executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
             f"All {len(fixed)} recorded findings are marked as fixed, with no unresolved issues remaining."
@@ -259,12 +264,16 @@ def _fallback(session, findings) -> dict:
             humanize("Keep regression checks in place to prevent these issues from returning."),
         ]
     else:
-        status_note = f" ({len(fixed)} fixed, {len(unresolved)} unresolved)" if fixed else ""
+        status_parts = [f"{len(fixed)} fixed"] if fixed else []
+        if accepted:
+            status_parts.append(f"{accepted} accepted risk")
+        status_note = f" ({', '.join([*status_parts, f'{len(unresolved)} unresolved'])})" if status_parts else ""
         retest_note = f" {_conflict_note(conflicts)}" if conflicts else ""
         priority_note = (
             "Remediation of the unresolved high and critical items should be prioritized."
             if (crit or high)
-            else "Review the unresolved findings below."
+            else "Review the unresolved findings below." if unresolved or not accepted
+            else "Review the accepted risks below."
         )
         executive_summary = (
             f"This report covers the security assessment of {session.name} for {session.client}. "
@@ -275,12 +284,14 @@ def _fallback(session, findings) -> dict:
             humanize(
                 "Prioritize remediation of unresolved critical and high severity findings."
                 if (crit or high)
-                else "Address unresolved findings according to business risk."
+                else "Address unresolved findings according to business risk." if unresolved or not accepted
+                else "Review the accepted risks regularly to confirm they are still acceptable."
             ),
         ]
         if conflicts:
             recommendations.append(humanize(_conflict_rec(conflicts)))
-        recommendations.append(humanize("Re-test unresolved findings after fixes to confirm closure."))
+        if unresolved or not accepted:
+            recommendations.append(humanize("Re-test unresolved findings after fixes to confirm closure."))
     posture_text = humanize(
         "Overall posture reflects the severity and resolution status of the findings recorded in this report."
     )
@@ -321,6 +332,7 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         "counts_by_status": status_counts,
         "resolution_summary": {
             "fixed": len(fixed),
+            "accepted_risk": status_counts.get("accepted_risk", 0),
             "unresolved": len(unresolved),
             "unresolved_critical": crit,
             "unresolved_high": high,
