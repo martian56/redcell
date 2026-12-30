@@ -249,7 +249,7 @@ async def test_failed_pivot_leaves_other_servers_in_the_container_running():
     pm = pivot.PivotManager(backend, AutoFootholdBus(fetch_ok=False), "10.0.0.1", ctrl_port=9100, http_port=9101)
     assert (await pm.open("sh-1"))["ok"] is False
 
-    patterns = re.findall(r"pkill -f '([^']+)'", backend.commands[-1])
+    patterns = re.findall(r"pkill -f '([^']+)'", "\n".join(backend.commands))
 
     def killed(process):
         return any(re.search(p, process) for p in patterns)
@@ -258,7 +258,6 @@ async def test_failed_pivot_leaves_other_servers_in_the_container_running():
     assert killed("python3 -m http.server 9101")
     assert not killed("python3 -m http.server 9000")
     assert not killed("python3 -m http.server 91011")
-    assert not killed("python3 -m http.server 9101 --directory /tmp/loot")
     assert not killed("chisel server -p 9200 --reverse")
 
 

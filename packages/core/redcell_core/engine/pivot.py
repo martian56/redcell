@@ -112,7 +112,7 @@ def server_command(ctrl_port: int) -> str:
     """Container-side: stage the chisel binary for download and run the chisel
     server in reverse mode so a client can request a SOCKS proxy."""
     return (f"mkdir -p {_PIVOT_DIR} && cp {CHISEL_PATH} {_PIVOT_DIR}/chisel && "
-            f"pkill -f '^chisel server' 2>/dev/null; "
+            f"pkill -f '^chisel server -p {ctrl_port}( |$)' 2>/dev/null; "
             f"nohup chisel server -p {ctrl_port} --reverse >/tmp/rc-chisel-server.log 2>&1 & "
             f"echo started")
 
