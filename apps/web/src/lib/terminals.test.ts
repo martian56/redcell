@@ -428,4 +428,59 @@ describe('output with stream positions', () => {
     h.link.cb?.('-after', 1019, 'r1');
     expect(h.written.join('')).toBe('before-during-after');
   });
+
+  it('does not repeat held output when the stream changes during a refill', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('two\n', 108, 's1');
+    h.link.cb?.('three\n', 1000, 's2');
+    h.link.cb?.('four\n', 1005, 's2');
+    answers[0]!([{ id: 'sh-1', buffer: 'one\ntwo\nthree\n', bufferEnd: 1000, bufferStream: 's2' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\nfour\n');
+  });
+
+  it('keeps held output of the old stream that the server lost', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('two\n', 108, 's1');
+    answers[0]!([{ id: 'sh-1', buffer: 'three\n', bufferEnd: 1000, bufferStream: 's2' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('shows a stream that starts after the saved output was read', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('three\n', 50, 's2');
+    answers[0]!([{ id: 'sh-1', buffer: 'one\ntwo\n', bufferEnd: 108, bufferStream: 's1' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('fills in missed output when a new stream starts after a failed refill', async () => {
+    vi.useFakeTimers();
+    h.list.mockRejectedValueOnce(new Error('503'));
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    await vi.advanceTimersByTimeAsync(0);
+    h.link.cb?.('three\n', 1000, 's2');
+    h.list.mockResolvedValue([
+      { id: 'sh-1', buffer: 'one\ntwo\nthree\n', bufferEnd: 1000, bufferStream: 's2' },
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('keeps the screen when a new stream has none of the older output', async () => {
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'new\n', bufferEnd: 5000, bufferStream: 's2' }]);
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'old\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe('old\nnew\n');
+  });
 });

@@ -123,6 +123,16 @@ export function notYetIn(saved: string, chunks: string): string {
   return chunks.slice(n);
 }
 
+function countBefore(saved: Output, chunks: Output[], known?: string): number {
+  if (!saved.stream || saved.stream === known) return 0;
+  const first = chunks.findIndex((chunk) => chunk.stream === saved.stream);
+  if (first >= 0) return first;
+  const newer = chunks.findIndex(
+    (chunk) => !chunk.stream || (chunk.stream !== known && (chunk.end ?? 0) > (saved.end ?? 0)),
+  );
+  return newer < 0 ? chunks.length : newer;
+}
+
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timed out')), ms);
@@ -183,9 +193,8 @@ export function acquireTerminal(
   const show = ({ text, end, stream: nextStream }: Output) => {
     const sameStream = stream === undefined || nextStream === undefined || stream === nextStream;
     if (sameStream && end !== undefined && position !== undefined && end <= position) return;
-    if (behind && sameStream && end !== undefined && (position === undefined || end - byteLength(text) > position)) {
-      gap = true;
-    }
+    const skipped = end !== undefined && (position === undefined || end - byteLength(text) > position);
+    if (behind && (!sameStream || skipped)) gap = true;
     print(text);
     position = end;
     if (nextStream !== undefined) stream = nextStream;
@@ -202,8 +211,9 @@ export function acquireTerminal(
       print(lastBytes(text, missed));
     } else {
       const at = trimmed ? text.lastIndexOf(shown) : text.startsWith(shown) ? 0 : -1;
-      if (at < 0) repaint(text);
-      else print(text.slice(at + shown.length));
+      if (at >= 0) print(text.slice(at + shown.length));
+      else if (sameStream || text.includes(shown)) repaint(text);
+      else print(notYetIn(shown, text));
     }
     if (end !== undefined) position = gap || !sameStream ? end : Math.max(end, position ?? end);
     if (nextStream !== undefined) stream = nextStream;
@@ -223,12 +233,14 @@ export function acquireTerminal(
       if (!disposed && mine === refills) {
         const live = held;
         held = null;
+        const placed = live.every((chunk) => chunk.end !== undefined);
         if (fresh) {
+          if (placed) live.splice(0, countBefore(fresh, live, stream)).forEach(show);
           restore(fresh);
           behind = false;
           gap = false;
         }
-        if (live.every((chunk) => chunk.end !== undefined)) {
+        if (placed) {
           live.forEach(show);
         } else {
           show({ text: notYetIn(fresh?.text ?? '', live.map((chunk) => chunk.text).join('')) });

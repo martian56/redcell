@@ -450,7 +450,7 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
             for script, numkeys, *rest in self.commands:
                 assert script == _SHELL_MOVE
                 buf_key, dirty_key, fresh_key, _, pos_key, stream_key = rest[:numkeys]
-                sid, limit, pending, _, _, history, merged, dirty, _, position, stream = rest[numkeys:]
+                sid, limit, pending, _, _, history, merged, dirty, _, position, stream, _ = rest[numkeys:]
                 positions[pos_key] = position
                 if stream:
                     streams[stream_key] = stream

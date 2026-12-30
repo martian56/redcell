@@ -238,17 +238,28 @@ async def test_move_carries_the_output_position_over_to_redis(redis_bus, fallbac
     await redis_bus.publish(shell_channel(shell_id), "before-")
     _, before, redis_stream = await redis_bus.shell_snapshot(shell_id)
     await fallback_bus.publish(shell_channel(shell_id), "during")
-    _, _, mem_stream = await fallback_bus.shell_snapshot(shell_id)
+    _, during, mem_stream = await fallback_bus.shell_snapshot(shell_id)
     assert mem_stream != redis_stream
     await _move(fallback_bus, redis_bus)
-    await _move(fallback_bus, redis_bus)
-
     text, moved, moved_stream = await redis_bus.shell_snapshot(shell_id)
+    await _move(fallback_bus, redis_bus)
+    assert await redis_bus.shell_snapshot(shell_id) == (text, moved, moved_stream)
+
     assert text == "before-during"
-    assert moved_stream == redis_stream
-    assert moved == before + len("during")
+    assert moved_stream not in (None, redis_stream, mem_stream)
+    assert moved == max(before + len("during"), during)
     await redis_bus.publish(shell_channel(shell_id), "-after")
-    assert await redis_bus.shell_snapshot(shell_id) == ("before-during-after", moved + len("-after"), redis_stream)
+    assert await redis_bus.shell_snapshot(shell_id) == ("before-during-after", moved + len("-after"), moved_stream)
+
+
+async def test_move_replaces_the_stream_when_redis_lost_only_the_position(redis_bus, fallback_bus):
+    shell_id = await _shell("move-lost-position")
+    await redis_bus.publish(shell_channel(shell_id), "before-")
+    await redis_bus._redis.delete(f"shellpos:{shell_id}")
+    await fallback_bus.publish(shell_channel(shell_id), "during")
+    _, during, mem_stream = await fallback_bus.shell_snapshot(shell_id)
+    await _move(fallback_bus, redis_bus)
+    assert await redis_bus.shell_snapshot(shell_id) == ("before-during", during, mem_stream)
 
 
 async def test_move_keeps_the_changed_marker_of_newer_redis_output(redis_bus, fallback_bus):

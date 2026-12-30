@@ -144,16 +144,13 @@ local buf = redis.call('GET', KEYS[1]) or ''
 local unsent = math.min(tonumber(ARGV[4]) - sent, #pending)
 if unsent > 0 then buf = buf .. string.sub(pending, #pending - unsent + 1) end
 local redis_pos = tonumber(redis.call('GET', KEYS[5]))
-local pos
-if redis_pos then
-  pos = redis_pos + math.max(unsent, 0)
-else
-  pos = tonumber(ARGV[10])
-  if ARGV[11] ~= '' then
-    redis.call('SET', KEYS[6], ARGV[11], 'NX')
-  end
+local pos = math.max((redis_pos or 0) + math.max(unsent, 0), tonumber(ARGV[10]))
+if pos > 0 then redis.call('SET', KEYS[5], string.format('%.0f', pos)) end
+if redis_pos and unsent > 0 then
+  redis.call('SET', KEYS[6], ARGV[12])
+elseif not redis_pos and ARGV[11] ~= '' then
+  redis.call('SET', KEYS[6], ARGV[11])
 end
-if pos and pos > 0 then redis.call('SET', KEYS[5], string.format('%.0f', pos)) end
 if fresh and ARGV[7] == '1' then
   buf = ARGV[6] .. buf
   redis.call('SREM', KEYS[3], sid)
@@ -395,6 +392,7 @@ class Bus:
                     _MOVED_TTL_SECONDS,
                     mem._shellpos.get(sid, 0),
                     mem._shellstreams.get(sid, ""),
+                    _new_stream_id(),
                 )
             await pipe.execute()
 
