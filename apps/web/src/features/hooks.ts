@@ -8,6 +8,7 @@ import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { useWorkspace } from '@/store/workspace';
 import { parseKnowledgeUse, type KnowledgeOrigin, type KnowledgeUse } from '@/lib/knowledge';
+import { STOP_RUN_KEY, announceStop, showStopped, useStoppingRuns } from './stoppingRuns';
 
 export function useSessions() {
   const api = useApi();
@@ -48,6 +49,7 @@ export function useMarkNotificationRead() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not mark the notification as read.' },
     mutationFn: (id: string) => api.notifications.markRead(id),
     onSuccess: (feed) => takeFeed(qc, feed),
   });
@@ -57,6 +59,7 @@ export function useMarkAllNotificationsRead() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not mark the notifications as read.' },
     mutationFn: () => api.notifications.markAllRead(),
     onSuccess: (feed) => takeFeed(qc, feed),
   });
@@ -76,6 +79,7 @@ export function useCreateDraftSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (input: Parameters<typeof api.sessions.createDraft>[0]) => api.sessions.createDraft(input),
     onSuccess: (session) => {
       qc.setQueryData(['session', session.id], session);
@@ -88,6 +92,7 @@ export function useStartSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (id: string) => api.sessions.start(id),
     onSuccess: ({ session, run }) => {
       qc.setQueryData(['session', session.id], session);
@@ -125,6 +130,7 @@ export function useSetActiveRun() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationKey: SET_ACTIVE_RUN_KEY,
     mutationFn: ({ sessionId, runId }: { sessionId: string; runId: string }) =>
       api.sessions.setActiveRun(sessionId, runId),
@@ -203,6 +209,7 @@ export function useOpenShell(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not open a shell.' },
     mutationFn: (label?: string) =>
       api.shells.open(sessionId as string, { kind: 'interactive', label: label || 'operator' }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['shells', sessionId] }),
@@ -213,6 +220,7 @@ export function useCloseShell(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not close the shell.' },
     mutationFn: (id: string) => api.shells.close(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['shells', sessionId] }),
   });
@@ -251,6 +259,7 @@ export function useBindEvidence(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not attach the request to the finding.' },
     mutationFn: ({ findingId, entryIds }: { findingId: string; entryIds: string[] }) =>
       api.proxy.bindEvidence(sessionId as string, findingId, entryIds),
     onSuccess: () => {
@@ -313,6 +322,7 @@ export function useCreateFinding() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ sessionId, input }: { sessionId: string; input: CreateFindingInput }) =>
       api.findings.create(sessionId, input),
     onSuccess: (created, vars) => {
@@ -328,6 +338,7 @@ export function useUpdateFinding() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, input }: { id: string; input: UpdateFindingInput }) =>
       api.findings.update(id, input),
     onSuccess: (updated) => {
@@ -349,6 +360,7 @@ export function useSetFindingStatus() {
       void qc.invalidateQueries({ queryKey: ['findings'] });
       void qc.invalidateQueries({ queryKey: ['finding-history', vars.id] });
     },
+    onError: (err) => toast(errorDetail(err) ?? 'Could not update the finding.', 'error'),
   });
 }
 
@@ -356,6 +368,7 @@ export function useMergeFindings() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not merge the findings.' },
     mutationFn: ({ primaryId, duplicateIds }: { primaryId: string; duplicateIds: string[] }) =>
       api.findings.merge(primaryId, duplicateIds),
     onSuccess: () => {
@@ -369,6 +382,7 @@ export function useRetestFinding() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not start the retest.' },
     mutationFn: ({ sessionId, findingId }: { sessionId: string; findingId: string }) =>
       api.findings.retest(sessionId, findingId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
@@ -379,6 +393,7 @@ export function useRetestAllFindings() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not start the retests.' },
     mutationFn: (sessionId: string) => api.findings.retestAll(sessionId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
   });
@@ -388,6 +403,7 @@ export function useCreateRun() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({
       sessionId,
       ...input
@@ -409,16 +425,30 @@ export function useCreateRun() {
 export function useRunControls() {
   const api = useApi();
   const qc = useQueryClient();
-  const invalidate = (r: { id: string; sessionId: string }) => {
-    void qc.invalidateQueries({ queryKey: ['run', r.id] });
-    void qc.invalidateQueries({ queryKey: ['runs', r.sessionId] });
-  };
+  const invalidate = (r: { id: string; sessionId: string }) =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['run', r.id] }),
+      qc.invalidateQueries({ queryKey: ['runs', r.sessionId] }),
+    ]);
   const failed = (action: string) => (err: unknown) =>
     toast(errorDetail(err) ?? `Could not ${action} the run.`, 'error');
   const pause = useMutation({ mutationFn: (id: string) => api.runs.pause(id), onSuccess: invalidate, onError: failed('pause') });
   const resume = useMutation({ mutationFn: (id: string) => api.runs.resume(id), onSuccess: invalidate, onError: failed('resume') });
-  const stop = useMutation({ mutationFn: (id: string) => api.runs.stop(id), onSuccess: invalidate, onError: failed('stop') });
-  return { pause, resume, stop };
+  const stop = useMutation({
+    mutationKey: STOP_RUN_KEY,
+    mutationFn: (id: string) => api.runs.stop(id),
+    onMutate: (id) => announceStop(id),
+    onSuccess: async (r, _id, end) => {
+      end(r);
+      await showStopped(qc, r);
+    },
+    onError: (err, _id, end) => {
+      end?.();
+      failed('stop')(err);
+    },
+  });
+  const stopping = useStoppingRuns();
+  return { pause, resume, stop, stopping };
 }
 
 export function useSettings() {
@@ -482,6 +512,7 @@ export function useSetProviderKey() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (input: Parameters<typeof api.settings.setProviderKey>[0]) =>
       api.settings.setProviderKey(input),
     onSuccess: () => {
@@ -497,6 +528,7 @@ export function useRemoveProviderKey() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (providerId: string) => api.settings.removeProviderKey(providerId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['provider-keys'] });
@@ -516,6 +548,7 @@ export function useSetNgrokToken() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (token: string) => api.settings.setNgrokToken(token),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ngrok'] }),
   });
@@ -525,6 +558,7 @@ export function useClearNgrokToken() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: () => api.settings.clearNgrokToken(),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['ngrok'] }),
   });
@@ -544,6 +578,7 @@ export function useDismissSetupAction() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not dismiss that.' },
     mutationFn: (action: string) => api.settings.dismissSetupAction(action),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['setup-status'] }),
   });
@@ -553,6 +588,7 @@ export function useSaveSettings() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (next: Settings) => api.settings.save(next),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['settings'] });
@@ -580,6 +616,7 @@ export function useCreateServer() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (input: Parameters<typeof api.servers.create>[0]) => api.servers.create(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['servers'] }),
   });
@@ -589,6 +626,7 @@ export function useUpdateServer() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.servers.update>[1] }) =>
       api.servers.update(id, input),
     onSuccess: (_r, { id }) => {
@@ -602,6 +640,7 @@ export function useTestServer() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not test the server.' },
     mutationFn: (id: string) => api.servers.test(id),
     onSuccess: (_r, id) => {
       qc.invalidateQueries({ queryKey: ['servers'] });
@@ -614,6 +653,7 @@ export function useRemoveServer() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not remove the server.' },
     mutationFn: (id: string) => api.servers.remove(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['servers'] }),
   });
@@ -637,6 +677,7 @@ export function useCreateProxy() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (input: Parameters<typeof api.proxies.create>[0]) => api.proxies.create(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['proxies'] }),
   });
@@ -646,6 +687,7 @@ export function useUpdateProxy() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.proxies.update>[1] }) =>
       api.proxies.update(id, input),
     onSuccess: (_r, { id }) => {
@@ -659,6 +701,7 @@ export function useTestProxy() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not test the proxy.' },
     mutationFn: (id: string) => api.proxies.test(id),
     onSuccess: (_r, id) => {
       qc.invalidateQueries({ queryKey: ['proxies'] });
@@ -671,6 +714,7 @@ export function useRemoveProxy() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not remove the proxy.' },
     mutationFn: (id: string) => api.proxies.remove(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['proxies'] }),
   });
@@ -695,6 +739,7 @@ export function useCreateVpnProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (input: Parameters<typeof api.vpn.create>[0]) => api.vpn.create(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['vpn-profiles'] }),
   });
@@ -704,6 +749,7 @@ export function useUpdateVpnProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.vpn.update>[1] }) =>
       api.vpn.update(id, input),
     onSuccess: (_r, { id }) => {
@@ -717,6 +763,7 @@ export function useTestVpnProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, serverId }: { id: string; serverId?: string }) => api.vpn.test(id, serverId),
     onSuccess: (_r, { id }) => {
       void qc.invalidateQueries({ queryKey: ['vpn-profiles'] });
@@ -729,6 +776,7 @@ export function useRemoveVpnProfile() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (id: string) => api.vpn.remove(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['vpn-profiles'] }),
   });
@@ -753,6 +801,7 @@ export function useDisconnectVpn() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (sessionId: string) => api.vpn.disconnect(sessionId),
     onSuccess: (session, sessionId) => {
       qc.setQueryData(['session', sessionId], session);
@@ -765,6 +814,7 @@ export function useReconnectVpn() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (sessionId: string) => api.vpn.reconnect(sessionId),
     onSuccess: (session, sessionId) => {
       qc.setQueryData(['session', sessionId], session);
@@ -788,6 +838,7 @@ export function useCreateReport(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not generate the report.' },
     mutationFn: (input: Parameters<typeof api.reports.create>[1]) =>
       api.reports.create(sessionId as string, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['reports', sessionId] }),
@@ -798,6 +849,7 @@ export function useDeleteReport(sessionId: string | null) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not delete the report.' },
     mutationFn: (id: string) => api.reports.remove(id),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['reports', sessionId] }),
   });
@@ -1063,6 +1115,7 @@ export function useSelfUpdate() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: () => api.system.update(),
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['system', 'update'] });
@@ -1083,6 +1136,7 @@ export function useCheckReleases() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: () => api.system.checkReleases(),
     onSuccess: (data) => {
       qc.setQueryData(['system', 'releases'], data);
@@ -1148,6 +1202,7 @@ export function useUploadFile(sessionId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ file, kind }: { file: File; kind?: string }) => api.files.upload(sessionId, file, kind),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['files', sessionId] }),
   });
@@ -1157,6 +1212,7 @@ export function useDeleteFile(sessionId: string) {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not delete the file.' },
     mutationFn: (fileId: string) => api.files.remove(fileId),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['files', sessionId] }),
   });
@@ -1175,6 +1231,7 @@ export function useUpdateSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, input }: { id: string; input: Parameters<typeof api.sessions.update>[1] }) =>
       api.sessions.update(id, input),
     onSuccess: (session, { id }) => {
@@ -1189,6 +1246,7 @@ export function useDeleteSession() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not delete the session.' },
     mutationFn: (id: string) => api.sessions.remove(id),
     onSuccess: (_result, id) => {
       useWorkspace.getState().forgetSession(id);
@@ -1222,6 +1280,7 @@ export function useDeleteInterceptionRule() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { failure: 'Could not delete the rule.' },
     mutationFn: ({ sessionId, ruleId }: { sessionId: string; ruleId: string }) =>
       api.interceptions.deleteRule(sessionId, ruleId),
     onSuccess: (_r, { sessionId }) => qc.invalidateQueries({ queryKey: ['interception-rules', sessionId] }),
@@ -1358,6 +1417,7 @@ export function useCreateKnowledge() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (input: CreateKnowledgeInput) => api.memory.createKnowledge(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] }),
   });
@@ -1367,6 +1427,7 @@ export function useUpdateKnowledge() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, input }: { id: string; input: UpdateKnowledgeInput }) =>
       api.memory.updateKnowledge(id, input),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] }),
@@ -1377,6 +1438,7 @@ export function useDeleteKnowledge() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (id: string) => api.memory.deleteKnowledge(id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['memory', 'knowledge'] });
@@ -1387,6 +1449,7 @@ export function useDeleteKnowledge() {
 export function useMemorySearch() {
   const api = useApi();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (query: string) => api.memory.search({ query }),
   });
 }
@@ -1418,6 +1481,7 @@ export function useSaveSkill() {
   const api = useApi();
   const invalidate = useInvalidateSkills();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ name, body }: { name: string; body: string }) => api.skills.save(name, body),
     onSuccess: invalidate,
   });
@@ -1427,6 +1491,7 @@ export function useSetSkillEnabled() {
   const api = useApi();
   const invalidate = useInvalidateSkills();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ name, enabled }: { name: string; enabled: boolean }) => api.skills.setEnabled(name, enabled),
     onSuccess: invalidate,
   });
@@ -1436,6 +1501,7 @@ export function useRemoveSkill() {
   const api = useApi();
   const invalidate = useInvalidatePlugins();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (name: string) => api.skills.remove(name),
     onSuccess: invalidate,
   });
@@ -1490,6 +1556,7 @@ export function useInstallPlugin() {
   const api = useApi();
   const invalidate = useInvalidatePlugins();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ input, commit, skills }: { input: PluginInput; commit: string; skills: string[] }) =>
       api.plugins.install(input, commit, skills),
     onSuccess: invalidate,
@@ -1500,6 +1567,7 @@ export function useSetPluginEnabled() {
   const api = useApi();
   const invalidate = useInvalidatePlugins();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) => api.plugins.setEnabled(id, enabled),
     onSuccess: invalidate,
   });
@@ -1509,6 +1577,7 @@ export function useApplyPluginUpdate() {
   const api = useApi();
   const invalidate = useInvalidatePlugins();
   return useMutation({
+    meta: { handled: true },
     mutationFn: ({ id, commit, skills }: { id: string; commit: string; skills: string[] }) =>
       api.plugins.update(id, { apply: true, commit, skills }),
     onSuccess: invalidate,
@@ -1519,6 +1588,7 @@ export function useRemovePlugin() {
   const api = useApi();
   const invalidate = useInvalidatePlugins();
   return useMutation({
+    meta: { handled: true },
     mutationFn: (id: string) => api.plugins.remove(id),
     onSuccess: invalidate,
   });

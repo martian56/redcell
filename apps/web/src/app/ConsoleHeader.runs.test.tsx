@@ -12,7 +12,7 @@ const h = vi.hoisted(() => {
   const pause = { mutate: vi.fn(), isPending: false };
   const resume = { mutate: vi.fn(), isPending: false };
   const stop = { mutate: vi.fn(), isPending: false };
-  return { runs, pause, resume, stop, kind: 'general' };
+  return { runs, pause, resume, stop, stopping: [] as string[], kind: 'general' };
 });
 
 vi.mock('@/features/hooks', () => ({
@@ -23,7 +23,7 @@ vi.mock('@/features/hooks', () => ({
   useRun: (id: string | null) => ({ data: h.runs.find((r) => r.id === id) }),
   useElapsed: () => 0,
   useModelFacts: () => undefined,
-  useRunControls: () => ({ pause: h.pause, resume: h.resume, stop: h.stop }),
+  useRunControls: () => ({ pause: h.pause, resume: h.resume, stop: h.stop, stopping: h.stopping }),
   useCoverageStats: () => ({ data: undefined }),
   useEngagementMemories: () => ({ data: undefined }),
   useStartSession: () => ({ mutateAsync: async () => undefined, isPending: false }),
@@ -52,6 +52,7 @@ describe('ConsoleHeader run selection', () => {
     h.stop.mutate.mockClear();
   });
   afterEach(() => {
+    h.stopping = [];
     h.kind = 'general';
     useUI.setState({ activeRunId: null });
   });
@@ -93,6 +94,18 @@ describe('ConsoleHeader run selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
     expect(h.pause.mutate).toHaveBeenCalledWith('run-2');
     expect(screen.getByRole('button', { name: 'Stop' })).not.toHaveAttribute('data-tip');
+  });
+
+  it('says the run is stopping until it has stopped', () => {
+    h.stopping = ['run-2'];
+    useUI.setState({ activeRunId: 'run-2' });
+    const view = renderHeader();
+    expect(screen.getByRole('button', { name: 'Stopping' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
+    view.unmount();
+    useUI.setState({ activeRunId: 'run-1' });
+    renderHeader();
+    expect(screen.getByRole('button', { name: 'Stopping live run' })).toBeDisabled();
   });
 
   it('shows Pause and Stop as named icons on a phone, where the text does not fit', () => {

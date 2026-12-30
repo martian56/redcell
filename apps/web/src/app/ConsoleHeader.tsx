@@ -224,11 +224,12 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const isRunning = status === 'running';
   const canResume = ['paused', 'failed', 'stopped'].includes(status);
   const canStop = status === 'running' || status === 'paused';
-  const busy = controls.pause.isPending || controls.resume.isPending || controls.stop.isPending;
+  const stopping = !!controlRunId && controls.stopping.includes(controlRunId);
+  const busy = controls.pause.isPending || controls.resume.isPending || stopping;
   const pillCls = shownStatus === 'running' ? '' : shownStatus === 'paused' ? 'paused' : 'stopped';
   const pillTxt = shownStatus === 'running' ? (run ? phaseLabel(run.phase, session?.kind) : 'Live') : runStatusWord(shownStatus);
   const pauseLabel = `${isRunning ? 'Pause' : 'Resume'}${otherLive ? ' live run' : ''}`;
-  const stopLabel = otherLive ? 'Stop live run' : 'Stop';
+  const stopLabel = `${stopping ? 'Stopping' : 'Stop'}${otherLive ? ' live run' : ''}`;
   const liveTip = otherLive ? `Acts on the live run, ${otherLive.name}, not the run you are viewing` : undefined;
 
   return (
