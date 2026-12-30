@@ -2,6 +2,7 @@
 gobuster parsers, command builders, and the runner dispatch that records hosts
 and findings. No real tools or container."""
 
+import pytest
 from redcell_core.engine.msf import build_msf_run, parse_msf_search, valid_module
 from redcell_core.engine.nmap import build_nmap_command, parse_nmap_xml
 from redcell_core.engine.runner import LiveRunner
@@ -130,6 +131,15 @@ def test_build_ffuf_vhost_url_with_port(monkeypatch):
         "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
         "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
     )
+
+
+@pytest.mark.parametrize("url, header", [
+    ("example.com", "Host: FUZZ.example.com"),
+    ("example.com/app", "Host: FUZZ.example.com"),
+    ("10.0.0.5:8080", "Host: FUZZ.10.0.0.5:8080"),
+])
+def test_build_ffuf_vhost_url_without_scheme(monkeypatch, url, header):
+    assert f"-H '{header}'" in _ffuf_vhost_command(monkeypatch, url)
 
 
 def test_build_ffuf_vhost_url_with_path_and_port(monkeypatch):

@@ -81,7 +81,7 @@ def build_ffuf_command(url: str, wordlist: str | None = None, vhost: bool = Fals
     out, log = f"{base_path}.json", f"{base_path}.log"
     if vhost:
         base = url.rstrip("/")
-        host = urlparse(base).netloc
+        host = urlparse(base if "://" in base else f"//{base}").netloc
         target = ["-u", base, "-H", f"Host: FUZZ.{host}"]
     else:
         target = ["-u", url.rstrip("/") + "/FUZZ"]
