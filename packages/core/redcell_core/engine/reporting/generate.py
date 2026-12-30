@@ -28,7 +28,7 @@ from ...repositories import target_artifacts as target_artifacts_repo
 from ...schemas import LlmSettings, ReportSettings
 from ...storage import storage
 from ..run.plan import open_tasks
-from .narrative import write_narrative
+from .narrative import BAD_OUTPUT, MODEL_ERROR, NO_MODEL, write_narrative
 from .pdf import build_pdf
 from .sarif import build_sarif
 
@@ -96,6 +96,26 @@ def cut_short_runs(runs) -> list:
             for r in runs if r.status == "stopped" and r.failure_reason]
 
 
+_FALLBACK_NOTICE = {
+    NO_MODEL: ("no model with a working API key is set up for this session",
+               "Add a key in Settings, then generate the report again."),
+    BAD_OUTPUT: ("the model's answer could not be used, even after a second try",
+                 "Generate the report again, or pick another model in Session settings first."),
+    MODEL_ERROR: ("the call to the model failed",
+                  "Fix the problem or pick another model in Session settings, then generate the report again."),
+}
+
+
+def report_ready_body(title: str | None, narrative: dict) -> str:
+    if not narrative.get("fallback"):
+        return f"{title} is ready to download." if title else "A report is ready."
+    cause, advice = _FALLBACK_NOTICE[narrative["fallback_reason"]]
+    if detail := narrative.get("fallback_detail"):
+        cause += f" ({detail.rstrip('.')})"
+    return (f"{title or 'A report'} is ready, but its summary and advice are standard text because {cause}. "
+            f"{advice}")
+
+
 def build_json_export(*, report_ref, title, kind, generated_at, session, findings, hosts, loot,
                       intel_entities, narrative, left_on_target=None, cut_short=None) -> dict:
     return {
@@ -105,7 +125,8 @@ def build_json_export(*, report_ref, title, kind, generated_at, session, finding
         "scope": session.scope or [], "targets": session.targets or [],
         "counts": {"findings": len(findings), "hosts": len(hosts), "loot": len(loot),
                    "intel": len(intel_entities), **_finding_counts(findings)},
-        "narrative": narrative, "findings": _findings_json(findings),
+        "narrative": {k: v for k, v in narrative.items() if k not in ("fallback_reason", "fallback_detail")},
+        "findings": _findings_json(findings),
         "hosts": [{"host": h.host, "ip": h.ip, "tech": h.tech or []} for h in hosts],
         "loot": [{"kind": x.kind, "label": x.label, "source": x.source} for x in loot],
         "intel": [{"type": e.type, "value": e.value, "label": e.label, "source": e.source}
@@ -229,19 +250,11 @@ async def generate_report(report_id: str) -> None:
                 "file_id": artifacts.get("pdf"), "summary": narrative.get("executive_summary"),
                 "error": None,
             })
-            if narrative.get("fallback"):
-                reason = narrative.get("fallback_reason") or "model narrative unavailable"
-                ready_body = (
-                    f"{title or 'Report'} is ready with boilerplate text ({reason}). "
-                    "Regenerate to try the model again."
-                )
-            else:
-                ready_body = f"{title} is ready to download." if title else "A report is ready."
             await notifications_repo.notify(
                 s,
                 kind="report_ready",
                 title="Report ready",
-                body=ready_body,
+                body=report_ready_body(title, narrative),
                 link=f"reports?session={sid}&report={report_id}",
             )
     except Exception as exc:

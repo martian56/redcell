@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from ..provider_errors import describe_provider_error
 from ..usage import book_session_call
 from .text import humanize
 
@@ -35,6 +36,10 @@ _SYSTEM = (
     "Provide a findings entry for every finding id given. Keep each field tight."
 )
 
+
+NO_MODEL = "no_model"
+BAD_OUTPUT = "bad_output"
+MODEL_ERROR = "model_error"
 
 _KIND_HINT = {
     "network": "Engagement kind: network/host penetration test. Frame methodology around PTES and OWASP "
@@ -78,7 +83,7 @@ _FALLBACK_METHOD = {
 }
 
 
-def _fallback(session, findings, *, reason: str = "no model configured") -> dict:
+def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
     """Deterministic prose when the model is unavailable or returns unusable output."""
     n = len(findings)
     crit = sum(1 for f in findings if f.severity == "critical")
@@ -101,6 +106,7 @@ def _fallback(session, findings, *, reason: str = "no model configured") -> dict
                      for f in findings},
         "fallback": True,
         "fallback_reason": reason,
+        "fallback_detail": detail,
     }
 
 
@@ -117,6 +123,9 @@ def _parse_narrative(content: str) -> dict | None:
     except Exception:
         return None
     if not isinstance(data, dict):
+        return None
+    summary = data.get("executive_summary")
+    if not isinstance(summary, str) or not summary.strip():
         return None
     raw_findings = data.get("findings")
     if raw_findings is None:
@@ -147,7 +156,7 @@ def _parse_narrative(content: str) -> dict | None:
 
 async def write_narrative(llm, session, findings, hosts, loot, max_findings: int = 60) -> dict:
     if llm is None:
-        return _fallback(session, findings, reason="no model configured")
+        return _fallback(session, findings, reason=NO_MODEL)
     subset = findings[:max_findings]
     payload = {
         "session": {"name": session.name, "client": session.client,
@@ -165,28 +174,25 @@ async def write_narrative(llm, session, findings, hosts, loot, max_findings: int
         {"role": "user", "content": "Engagement data:\n" + json.dumps(payload, default=str)},
     ]
     data: dict | None = None
-    last_reason = "model output was not valid narrative JSON"
-    for attempt in range(2):
+    for _ in range(2):
         try:
             out = await llm.complete(messages)
         except Exception as exc:
-            last_reason = f"model call failed: {str(exc)[:160]}"
-            continue
+            info = describe_provider_error(exc, secrets=[getattr(llm.cfg, "api_key", None) or ""])
+            return _fallback(session, findings, reason=MODEL_ERROR, detail=info.summary())
         await book_session_call(session.id, out, messages, (llm.cfg.provider, llm.cfg.model))
         data = _parse_narrative(out.get("content") or "")
         if data is not None:
             break
-        last_reason = "model output was not valid narrative JSON"
-        if attempt == 0:
-            messages = [
-                *messages,
-                {"role": "user", "content": (
-                    "Your previous reply was not valid JSON matching the schema. "
-                    "Return only a single JSON object with findings keyed by finding id."
-                )},
-            ]
+        messages = [
+            *messages,
+            {"role": "user", "content": (
+                "Your previous reply was not valid JSON matching the schema. "
+                "Return only a single JSON object with an executive_summary and findings keyed by finding id."
+            )},
+        ]
     if data is None:
-        return _fallback(session, findings, reason=last_reason)
+        return _fallback(session, findings, reason=BAD_OUTPUT)
 
     def h(v: Any) -> Any:
         if isinstance(v, str):

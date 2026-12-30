@@ -6,6 +6,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+from redcell_core.engine.reporting import generate
 from redcell_core.engine.reporting import narrative as nar_mod
 
 
@@ -48,7 +50,7 @@ def test_parse_narrative_accepts_findings_list():
 def test_parse_narrative_rejects_non_object_and_bad_fence():
     assert nar_mod._parse_narrative("[1, 2, 3]") is None
     assert nar_mod._parse_narrative("```json\nno braces here\n```") is None
-    assert nar_mod._parse_narrative(json.dumps({"findings": ["bad"]})) is None
+    assert nar_mod._parse_narrative(json.dumps({"executive_summary": "S.", "findings": ["bad"]})) is None
 
 
 def test_write_narrative_retries_once_after_bad_output(monkeypatch):
@@ -67,13 +69,72 @@ def test_write_narrative_retries_once_after_bad_output(monkeypatch):
     assert out["findings"]["f-1"]["impact"] == "Bad."
 
 
-def test_write_narrative_marks_fallback_after_two_failures(monkeypatch):
-    async def noop(*_a, **_k):
-        return None
+@pytest.fixture
+def booked(monkeypatch):
+    calls = []
 
-    monkeypatch.setattr(nar_mod, "book_session_call", noop)
-    llm = _FakeLlm([RuntimeError("provider down"), RuntimeError("still down")])
-    out = asyncio.run(nar_mod.write_narrative(llm, _session(), [_finding()], [], []))
-    assert len(llm.calls) == 2
-    assert out["fallback"] is True
-    assert "still down" in out["fallback_reason"]
+    async def book(*args, **_kwargs):
+        calls.append(args)
+
+    monkeypatch.setattr(nar_mod, "book_session_call", book)
+    return calls
+
+
+def _write(llm):
+    return asyncio.run(nar_mod.write_narrative(llm, _session(), [_finding()], [], []))
+
+
+@pytest.mark.parametrize("raw", ["{}", '{"executive_summary": " "}', '{"executive_summary": ["Summary."]}'])
+def test_parse_narrative_rejects_an_answer_without_a_summary(raw):
+    assert nar_mod._parse_narrative(raw) is None
+
+
+def test_a_usable_first_answer_is_not_asked_for_again(booked):
+    llm = _FakeLlm([json.dumps({"executive_summary": "Clean summary."})])
+    out = _write(llm)
+    assert len(llm.calls) == len(booked) == 1
+    assert "fallback" not in out
+
+
+def test_bad_output_is_retried_only_once_and_both_calls_are_booked(booked):
+    llm = _FakeLlm(["not json", "still not json", "never asked for"])
+    out = _write(llm)
+    assert len(llm.calls) == len(booked) == 2
+    assert out["fallback_reason"] == nar_mod.BAD_OUTPUT
+
+
+def test_a_provider_error_is_not_retried(booked):
+    llm = _FakeLlm([RuntimeError("provider down"), "never asked for"])
+    out = _write(llm)
+    assert len(llm.calls) == 1 and booked == []
+    assert out["fallback_reason"] == nar_mod.MODEL_ERROR
+    assert "provider down" in out["fallback_detail"]
+
+
+def test_no_model_falls_back_without_a_call(booked):
+    out = _write(None)
+    assert booked == []
+    assert out["fallback_reason"] == nar_mod.NO_MODEL
+
+
+def test_the_notification_says_why_the_text_is_standard_and_what_to_do(booked):
+    no_model = generate.report_ready_body("Q4 report", _write(None))
+    assert no_model == (
+        "Q4 report is ready, but its summary and advice are standard text because no model with a working "
+        "API key is set up for this session. Add a key in Settings, then generate the report again."
+    )
+    failed = generate.report_ready_body(None, _write(_FakeLlm([RuntimeError("provider down")])))
+    assert failed.startswith("A report is ready, but") and "provider down" in failed
+    assert "pick another model" in generate.report_ready_body("R", _write(_FakeLlm(["bad", "bad"])))
+    assert generate.report_ready_body("R", {"executive_summary": "S."}) == "R is ready to download."
+
+
+def test_the_json_export_keeps_the_mark_but_not_the_provider_error(booked):
+    narrative = _write(_FakeLlm([RuntimeError("provider down")]))
+    session = _session()
+    exported = generate.build_json_export(
+        report_ref="RC-1", title="R", kind="network", generated_at="now", session=session,
+        findings=[], hosts=[], loot=[], intel_entities=[], narrative=narrative,
+    )
+    assert exported["narrative"]["fallback"] is True
+    assert "provider down" not in json.dumps(exported)
