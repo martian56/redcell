@@ -12,6 +12,8 @@ import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
 
+// The notification is sent just before the finding is committed.
+const FINDING_SAVED_MS = 1000;
 const BUDGET_STOP_TITLE = 'Run stopped at the budget limit';
 
 function severityFromText(text: string): string | null {
@@ -44,6 +46,7 @@ export function LiveNotifier() {
   useEffect(() => {
     const onNotif = (n: Notification) => {
       void qc.invalidateQueries({ queryKey: ['notifications'] });
+      if (n.kind === 'finding') setTimeout(() => void qc.invalidateQueries({ queryKey: ['findings'] }), FINDING_SAVED_MS);
       const open = () => {
         if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
       };
@@ -97,6 +100,8 @@ export function LiveNotifier() {
         void qc.invalidateQueries({ queryKey: ['session', sessionId] });
         void qc.invalidateQueries({ queryKey: ['sessions'] });
       } else if (e.source === 'listener' && /reverse shell/i.test(text)) {
+        void qc.invalidateQueries({ queryKey: ['shells', sessionId] });
+        void qc.invalidateQueries({ queryKey: ['listeners', sessionId] });
         notifyToast({ title: 'Reverse shell caught', body: text, tone: 'success', onClick: focusSession });
         browserNotify('REDCELL: reverse shell caught', { body: text, tag: `rs-${runId}`, onClick: focusSession });
       } else if (e.type === 'finding') {

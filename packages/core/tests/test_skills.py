@@ -12,6 +12,7 @@ from redcell_core.skills import (
     clear_cache,
     load_skills,
     parse_skill,
+    parse_skill_text,
     render_skills,
     select_skills,
     skill_index,
@@ -70,6 +71,20 @@ def test_parse_frontmatter_bracket_list(tmp_path):
     assert skill.keywords == ["one", "two", "three"]
     assert skill.tools == ["nmap_scan", "record_finding"]
     assert skill.kinds == []
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ('["login, admin", xss]', ["login, admin", "xss"]),
+    ("['login, admin', xss]", ["login, admin", "xss"]),
+    ('[xss, "a, b"]', ["xss", "a, b"]),
+    (r'["say \"a, b\"", c]', ['say "a, b"', "c"]),
+    ("['it''s, fine', c]", ["it's, fine", "c"]),
+    ('[\n  "login, admin",\n  xss\n  ]', ["login, admin", "xss"]),
+    ("[don't, stop]", ["don't", "stop"]),
+])
+def test_a_quoted_comma_stays_inside_a_bracket_list_item(raw, expected):
+    text = f"---\nname: k\ndescription: d\nkeywords: {raw}\n---\nBody.\n"
+    assert parse_skill_text(text).keywords == expected
 
 
 def test_parse_missing_optional_fields(tmp_path):

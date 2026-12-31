@@ -10,7 +10,7 @@ Press Escape or click outside to close it.
 
 ## What it searches
 
-- **Pages** - Overview, Sessions, Findings, Reports, Knowledge, Playbooks, Servers, Proxies, VPN, Settings, Updates.
+- **Pages** - Overview, Sessions, Findings, Reports, Knowledge, Playbooks, Servers, Proxies, VPN, Notifications, Settings, Updates.
 - **Actions** - New session, and other quick actions.
 - **Sessions** - by name, client, or a target in scope.
 - **Servers** - by name or host.
@@ -102,6 +102,7 @@ Searching real entities turns it into a jump-to-anything tool, which is what a c
 - **Servers** - execution servers and their health.
 - **Proxies** - egress proxies and their health.
 - **VPN** - VPN profiles and connection settings.
+- **Notifications** - alerts and unread activity.
 - **Settings** - provider keys, models, execution, and branding.
 - **Updates** - installed version, release notes, and update controls.
 
