@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useProxies, useServers, useSessions, useVpnProfiles } from '@/features/hooks';
 import { keepTabInside, useRestoreFocusOnClose } from '@/components/ui/Dialog';
 import { Icon, type IconName } from '@/components/ui/Icon';
+import { requestLeave } from '@/lib/leaveGuard';
 
 type Group = 'Actions' | 'Pages' | 'Sessions' | 'Servers' | 'Proxies' | 'VPN';
 type IconKey = IconName;
@@ -105,8 +106,8 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   const choose = (it?: Item) => {
     const target = it ?? items[active] ?? items[0];
     if (target) {
-      navigate(target.to);
       onClose();
+      requestLeave(target.to, () => navigate(target.to));
     }
   };
 

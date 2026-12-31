@@ -6,6 +6,7 @@ import { useUI } from '@/store/ui';
 import { useRun, useRuns } from '@/features/hooks';
 import { notifyToast } from '@/components/ui/toast';
 import { browserNotify, requestNotifyPermission } from '@/lib/notify';
+import { requestLeave } from '@/lib/leaveGuard';
 import type { EventMsg, Notification } from '@redcell/api-client';
 import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 
@@ -31,7 +32,10 @@ export function LiveNotifier() {
   const lastRunId = useRef<string | null>(null);
 
   const focusSession = () => {
-    if (sessionId) navigate(runId ? runPath(sessionId, runId) : sessionPath(sessionId));
+    if (sessionId) {
+      const to = runId ? runPath(sessionId, runId) : sessionPath(sessionId);
+      requestLeave(to, () => navigate(to));
+    }
   };
 
   const qc = useQueryClient();
@@ -45,7 +49,10 @@ export function LiveNotifier() {
     const onNotif = (n: Notification) => {
       void qc.invalidateQueries({ queryKey: ['notifications'] });
       const open = () => {
-        if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
+        if (n.link) {
+          const to = n.link.startsWith('/') ? n.link : `/${n.link}`;
+          requestLeave(to, () => navigate(to));
+        }
       };
       const question = n.kind === 'operator_question';
       const approval = n.kind === 'operator_approval';

@@ -8,6 +8,7 @@ import {
   useNotifications,
 } from '@/features/hooks';
 import { timeAgo } from '@/lib/format';
+import { requestLeave } from '@/lib/leaveGuard';
 import { Icon } from '@/components/ui/Icon';
 
 const WIDTH = 320;
@@ -123,7 +124,10 @@ export function NotificationsBell({ below = false }: { below?: boolean }) {
   const openItem = (id: string, link?: string) => {
     markRead.mutate(id);
     close();
-    if (link) navigate(`/${link}`);
+    if (link) {
+      const to = `/${link}`;
+      requestLeave(to, () => navigate(to));
+    }
   };
 
   return (
@@ -174,7 +178,7 @@ export function NotificationsBell({ below = false }: { below?: boolean }) {
                 className="ntf-foot"
                 onClick={() => {
                   close();
-                  navigate('/notifications');
+                  requestLeave('/notifications', () => navigate('/notifications'));
                 }}
               >
                 See all notifications
