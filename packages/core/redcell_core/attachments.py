@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import io
 import mimetypes
-import html
 import re
 
 from .config import settings
@@ -129,6 +128,20 @@ def decode_text(data: bytes, limit: int = 20000) -> str | None:
     return text[:limit]
 
 
+_XML_REFERENCE = re.compile(r"&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|(amp|lt|gt|quot|apos));")
+_XML_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+
+
+def _referenced_character(match: re.Match[str]) -> str:
+    hexadecimal, decimal, name = match.groups()
+    if name:
+        return _XML_ENTITIES[name]
+    digits = (hexadecimal or decimal).lstrip("0")
+    code = int(digits or "0", 16 if hexadecimal else 10) if len(digits) <= 7 else 0
+    allowed = code in (0x9, 0xA, 0xD) or 0x20 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD or 0x10000 <= code <= 0x10FFFF
+    return chr(code) if allowed else "\ufffd"
+
+
 def docx_text(data: bytes, limit: int = 20000) -> str | None:
     import zipfile
     try:
@@ -143,7 +156,7 @@ def docx_text(data: bytes, limit: int = 20000) -> str | None:
     xml = re.sub(r"</w:p>", "\n", xml)
     xml = re.sub(r"<w:(?:br|cr)\b[^>]*>", "\x0b", xml)
     xml = re.sub(r"<w:tab/>", "\t", xml)
-    text = html.unescape(re.sub(r"<[^>]+>", "", xml))
+    text = _XML_REFERENCE.sub(_referenced_character, re.sub(r"<[^>]+>", "", xml))
     text = re.sub(r"\n{3,}", "\n\n", text).replace("\x0b", "\n").strip()
     return text[:limit] or None
 
