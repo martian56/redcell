@@ -1069,64 +1069,81 @@ function leavesGap(shown: EventMsg[], page: EventMsg[], max: number): boolean {
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
   const [state, setState] = useState<EventLogState>(EMPTY_LOG);
+  const logRef = useRef<EventLogState>(EMPTY_LOG);
+  const setLog = useCallback((next: EventLogState) => {
+    logRef.current = next;
+    setState(next);
+  }, []);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   const expandedRef = useRef(false);
   const loadingMoreRef = useRef(false);
-  const eventsRef = useRef<EventMsg[]>([]);
-  const hasMoreRef = useRef(false);
+  const beforeDropRef = useRef<EventMsg[] | null>(null);
+  const dropsRef = useRef(0);
+  const lateRef = useRef<EventMsg[]>([]);
   const genRef = useRef(0);
   const pageRef = useRef(0);
-  eventsRef.current = state.events;
-  hasMoreRef.current = state.hasMore;
 
   useEffect(() => {
     expandedRef.current = false;
     loadingMoreRef.current = false;
-    setState(EMPTY_LOG);
+    beforeDropRef.current = null;
+    lateRef.current = [];
+    setLog(EMPTY_LOG);
     setLoadingMore(false);
     setLoadMoreFailed(false);
     setFailed(false);
     return () => {
       genRef.current += 1;
     };
-  }, [api, runId, max, setFailed]);
+  }, [api, runId, max, setFailed, setLog]);
 
   useEffect(() => {
     let active = true;
     if (!runId) return;
-    const load = () =>
-      api.events.history(runId, { limit: max }).then((h) => {
+    const load = () => {
+      const drops = dropsRef.current;
+      return api.events.history(runId, { limit: max }).then((h) => {
         if (!active) return;
-        const restart = leavesGap(eventsRef.current, h, max);
+        const { events: shown, hasMore } = logRef.current;
+        const restart = leavesGap(beforeDropRef.current ?? shown, h, max);
         if (restart) {
           pageRef.current += 1;
           expandedRef.current = false;
           loadingMoreRef.current = false;
+          lateRef.current = [];
           setLoadingMore(false);
         }
-        setState((s) => {
-          if (restart) return { events: mergeEvents(s.events, h, max).events, hasMore: true };
-          const { events, cut } = mergeEvents(s.events, h, expandedRef.current || loadingMoreRef.current ? undefined : max);
-          return { events, hasMore: expandedRef.current ? s.hasMore : h.length >= max || cut };
-        });
+        const { events, cut } = mergeEvents(shown, h, expandedRef.current || loadingMoreRef.current ? undefined : max);
+        setLog({ events, hasMore: restart || (expandedRef.current ? hasMore : h.length >= max || cut) });
+        beforeDropRef.current = drops === dropsRef.current ? null : events;
         settle(true);
       });
+    };
     const link = trackLink(`events:${runId}`, load);
     // Subscribe first so no live event is lost while history loads.
     const unsub = api.events.subscribe(
       runId,
       (e) => {
-        setState((s) => {
-          if (s.events.some((x) => x.id === e.id)) return s;
-          const next = [e, ...s.events];
-          if (expandedRef.current || loadingMoreRef.current) return { ...s, events: next };
-          if (next.length > max) return { events: next.slice(0, max), hasMore: true };
-          return { ...s, events: next };
-        });
+        const { events: shown, hasMore } = logRef.current;
+        if (shown.some((x) => x.id === e.id)) return;
+        const growing = expandedRef.current || loadingMoreRef.current;
+        const oldest = shown[shown.length - 1];
+        if (growing && hasMore && oldest && eventTime(e) < eventTime(oldest)) {
+          if (loadingMoreRef.current) lateRef.current.push(e);
+          return;
+        }
+        const { events, cut } = mergeEvents([e], shown, growing ? undefined : max);
+        setLog({ events, hasMore: hasMore || cut });
       },
-      link.report,
+      (up) => {
+        if (!up) {
+          dropsRef.current += 1;
+          beforeDropRef.current ??= logRef.current.events;
+        }
+        link.report(up);
+      },
     );
     const since = loads.current;
     load().catch(() => {
@@ -1137,35 +1154,38 @@ export function useRunEventLog(runId: string | null, max = 60) {
       unsub();
       link.release();
     };
-  }, [api, runId, max, attempt, settle, loads]);
+  }, [api, runId, max, attempt, settle, loads, setLog]);
 
   const loadMore = useCallback(async () => {
-    if (!runId || loadingMoreRef.current || !hasMoreRef.current) return;
+    if (!runId || loadingMoreRef.current || !logRef.current.hasMore) return;
     const gen = genRef.current;
     const page = (pageRef.current += 1);
     const stale = () => gen !== genRef.current || page !== pageRef.current;
-    const offset = eventsRef.current.length;
+    const offset = logRef.current.events.length;
+    lateRef.current = [];
     loadingMoreRef.current = true;
     setLoadingMore(true);
     setLoadMoreFailed(false);
     try {
       const older = await api.events.history(runId, { limit: max, offset });
-      if (stale() || leavesGap(eventsRef.current, older, max)) return;
+      if (stale() || leavesGap(logRef.current.events, older, max)) return;
       if (older.length > 0) expandedRef.current = true;
-      setState((s) => ({
-        events: mergeEvents(s.events, older).events,
-        hasMore: older.length >= max,
-      }));
+      const { events } = mergeEvents(logRef.current.events, older);
+      const hasMore = older.length >= max;
+      const oldest = events[events.length - 1];
+      const late = lateRef.current.filter((e) => !hasMore || !oldest || eventTime(e) >= eventTime(oldest));
+      setLog({ events: mergeEvents(events, late).events, hasMore });
     } catch {
       if (stale()) return;
       setLoadMoreFailed(true);
     } finally {
       if (!stale()) {
         loadingMoreRef.current = false;
+        lateRef.current = [];
         setLoadingMore(false);
       }
     }
-  }, [api, runId, max]);
+  }, [api, runId, max, setLog]);
 
   return {
     events: state.events,

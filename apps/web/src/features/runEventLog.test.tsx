@@ -46,6 +46,8 @@ function setup(store: EventMsg[]) {
   return {
     history,
     emit: (e: EventMsg) => emit(e),
+    drop: () => link(false),
+    restore: () => link(true),
     reconnect: () => {
       link(false);
       link(true);
@@ -280,6 +282,84 @@ it.each([
   history.mockImplementation(async (_run, params) => {
     const offset = params?.offset ?? 0;
     return store.slice(offset, offset + (params?.limit ?? store.length));
+  });
+  while (result.current.hasMore) await act(() => result.current.loadMore());
+  expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
+});
+
+it('starts over when live events after a long disconnect hide the gap', async () => {
+  const store = series(10);
+  const { emit, drop, restore, history } = setup(store);
+  const { result } = renderHook(() => useRunEventLog('run-1', 5));
+  await waitFor(() => expect(result.current.events).toHaveLength(5));
+  await act(() => result.current.loadMore());
+  await act(() => result.current.loadMore());
+  expect(result.current.events).toHaveLength(10);
+  expect(result.current.hasMore).toBe(false);
+
+  act(() => drop());
+  store.unshift(...series(35).slice(0, 25));
+  let answer: () => void = () => undefined;
+  history.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(store.slice(0, 5)); }));
+  act(() => restore());
+  act(() => store.slice(0, 5).reverse().forEach(emit));
+  await act(async () => answer());
+  expect(result.current.events.map((e) => e.id)).toEqual(['ev-35', 'ev-34', 'ev-33', 'ev-32', 'ev-31']);
+  expect(result.current.hasMore).toBe(true);
+
+  while (result.current.hasMore) await act(() => result.current.loadMore());
+  expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
+});
+
+const lateEvent = (second: number): EventMsg => ({
+  id: 'late', runId: 'run-1', source: 'recon', type: 'tool', text: 'late',
+  ts: new Date(Date.UTC(2026, 11, 1, 9, 0, second, 500)).toISOString(),
+});
+
+function insertByTime(store: EventMsg[], e: EventMsg) {
+  store.push(e);
+  store.sort((a, b) => Date.parse(b.ts) - Date.parse(a.ts));
+}
+
+it.each([
+  ['below the first page', 0, 5],
+  ['below an expanded list', 1, 5],
+  ['inside the first page', 0, 17],
+  ['inside an expanded list', 1, 12],
+])('reaches every event when one arrives late %s', async (_case, pages, second) => {
+  const store = series(20);
+  const { emit } = setup(store);
+  const { result } = renderHook(() => useRunEventLog('run-1', 5));
+  await waitFor(() => expect(result.current.events).toHaveLength(5));
+  for (let i = 0; i < pages; i += 1) await act(() => result.current.loadMore());
+
+  const late = lateEvent(second);
+  insertByTime(store, late);
+  act(() => emit(late));
+  while (result.current.hasMore) await act(() => result.current.loadMore());
+  expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
+});
+
+it.each([
+  ['inside the page that is loading', 12],
+  ['below the page that is loading', 5],
+])('reaches every event when one arrives late %s', async (_case, second) => {
+  const store = series(20);
+  const { emit, history } = setup(store);
+  const { result } = renderHook(() => useRunEventLog('run-1', 5));
+  await waitFor(() => expect(result.current.events).toHaveLength(5));
+
+  let answer: () => void = () => undefined;
+  const page = store.slice(5, 10);
+  history.mockImplementationOnce(() => new Promise((resolve) => { answer = () => resolve(page); }));
+  let pending: Promise<void> = Promise.resolve();
+  act(() => { pending = result.current.loadMore(); });
+  const late = lateEvent(second);
+  insertByTime(store, late);
+  act(() => emit(late));
+  await act(async () => {
+    answer();
+    await pending;
   });
   while (result.current.hasMore) await act(() => result.current.loadMore());
   expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
