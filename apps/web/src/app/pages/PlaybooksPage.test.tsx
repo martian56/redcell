@@ -96,6 +96,54 @@ describe('PlaybooksPage', () => {
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Playbook turned off', 'success'));
   });
 
+  const openEditor = async (row: string) => {
+    renderPage();
+    await screen.findByText(row, { selector: '.nn' });
+    fireEvent.click(rowFor(row));
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit/ }));
+    return (await screen.findByLabelText('Markdown')) as HTMLTextAreaElement;
+  };
+  const question = () => screen.queryByRole('dialog', { name: 'Discard changes' });
+
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['a click outside', () => fireEvent.mouseDown(document.querySelector('.rc-modal')!)],
+    ['Cancel', () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))],
+    ['the close button', () => fireEvent.click(screen.getByRole('button', { name: 'Close' }))],
+  ])('asks before %s throws away edited text', async (_, close) => {
+    const md = await openEditor('Kerberoasting');
+    fireEvent.change(md, { target: { value: 'my new text' } });
+    close();
+    expect(question()).toBeInTheDocument();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(question()).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Markdown')).toHaveValue('my new text');
+
+    close();
+    fireEvent.click(within(question()!).getByRole('button', { name: 'Discard changes' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(h.api.skills.save).not.toHaveBeenCalled();
+  });
+
+  it('closes the editor without a question when nothing changed', async () => {
+    const md = await openEditor('Kerberoasting');
+    const before = md.value;
+    fireEvent.change(md, { target: { value: 'my new text' } });
+    fireEvent.change(md, { target: { value: before } });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('asks before closing a new playbook that has a name', async () => {
+    renderPage();
+    await screen.findByText('Kerberoasting', { selector: '.nn' });
+    fireEvent.click(screen.getAllByRole('button', { name: /New playbook/ })[0]!);
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Pivoting' } });
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(question()).toBeInTheDocument();
+  });
+
   it('shows the server validation message in the editor', async () => {
     h.api.skills.save.mockRejectedValueOnce(
       Object.assign(new Error('422 Unprocessable Entity on /skills/Pivoting'), {

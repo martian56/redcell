@@ -14,6 +14,7 @@ import {
   stripFrontmatter,
   withFrontmatterName,
 } from '@/lib/playbooks';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -69,6 +70,23 @@ function EditorForm({
   const [name, setName] = useState(initialName);
   const [body, setBody] = useState(initialBody);
   const [error, setError] = useState<string | null>(null);
+  const [opened] = useState({ name: initialName, body: initialBody });
+  const [confirm, confirmDialog] = useConfirm();
+
+  const requestClose = () => {
+    // Escape also reaches this dialog while the question is open.
+    if (confirmDialog) return;
+    if (name === opened.name && body === opened.body) {
+      onClose();
+      return;
+    }
+    confirm({
+      title: 'Discard changes',
+      body: 'This playbook has changes that are not saved. Closing the editor throws them away.',
+      action: 'Discard changes',
+      run: onClose,
+    });
+  };
 
   const clash = mode === 'new' && name.trim() ? existing.find((s) => sameName(s.name, name.trim())) : undefined;
 
@@ -95,70 +113,73 @@ function EditorForm({
   };
 
   return (
-    <Dialog
-      open
-      onClose={onClose}
-      title={mode === 'new' ? 'New playbook' : `Edit ${initialName}`}
-      width={760}
-      footer={
-        <>
-          <button type="button" className="btn" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="button" className="btn pri" disabled={save.isPending || !body.trim()} onClick={() => void submit()}>
-            {save.isPending ? 'Saving...' : 'Save'}
-          </button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        {mode === 'new' ? (
+    <>
+      <Dialog
+        open
+        onClose={requestClose}
+        title={mode === 'new' ? 'New playbook' : `Edit ${initialName}`}
+        width={760}
+        footer={
+          <>
+            <button type="button" className="btn" onClick={requestClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn pri" disabled={save.isPending || !body.trim()} onClick={() => void submit()}>
+              {save.isPending ? 'Saving...' : 'Save'}
+            </button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          {mode === 'new' ? (
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label className="label" htmlFor={`${uid}-name`}>
+                Name
+              </label>
+              <input
+                id={`${uid}-name`}
+                className="input"
+                autoFocus
+                value={name}
+                placeholder="Kerberoasting"
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setBody((b) => withFrontmatterName(b, e.target.value.trim()));
+                }}
+              />
+              {clash ? (
+                <span className="hint">
+                  {clash.source === 'custom' && !clash.overridesBuiltin
+                    ? 'A playbook with this name exists. Saving replaces it.'
+                    : 'This name matches an existing playbook. Saving replaces it with your version.'}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           <div className="field" style={{ marginBottom: 0 }}>
-            <label className="label" htmlFor={`${uid}-name`}>
-              Name
+            <label className="label" htmlFor={`${uid}-body`}>
+              Markdown
             </label>
-            <input
-              id={`${uid}-name`}
-              className="input"
-              autoFocus
-              value={name}
-              placeholder="Kerberoasting"
-              onChange={(e) => {
-                setName(e.target.value);
-                setBody((b) => withFrontmatterName(b, e.target.value.trim()));
-              }}
+            <textarea
+              id={`${uid}-body`}
+              className="textarea mono"
+              autoFocus={mode === 'edit'}
+              spellCheck={false}
+              rows={20}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
             />
-            {clash ? (
-              <span className="hint">
-                {clash.source === 'custom' && !clash.overridesBuiltin
-                  ? 'A playbook with this name exists. Saving replaces it.'
-                  : 'This name matches an existing playbook. Saving replaces it with your version.'}
-              </span>
-            ) : null}
+            <span className="hint">Frontmatter first, then the guidance the executor reads.</span>
           </div>
-        ) : null}
-        <div className="field" style={{ marginBottom: 0 }}>
-          <label className="label" htmlFor={`${uid}-body`}>
-            Markdown
-          </label>
-          <textarea
-            id={`${uid}-body`}
-            className="textarea mono"
-            autoFocus={mode === 'edit'}
-            spellCheck={false}
-            rows={20}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-          <span className="hint">Frontmatter first, then the guidance the executor reads.</span>
+          {error ? (
+            <div role="alert" className="hint" style={{ color: 'var(--dead)' }}>
+              {error}
+            </div>
+          ) : null}
         </div>
-        {error ? (
-          <div role="alert" className="hint" style={{ color: 'var(--dead)' }}>
-            {error}
-          </div>
-        ) : null}
-      </div>
-    </Dialog>
+      </Dialog>
+      {confirmDialog}
+    </>
   );
 }
 

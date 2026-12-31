@@ -422,6 +422,7 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
     }
     sets: dict[str, set[str]] = {SHELL_DIRTY_KEY: set(), SHELL_FRESH_KEY: set()}
     positions: dict[str, int] = {}
+    streams: dict[str, str] = {}
 
     def _trim_bytes(data: bytes, limit: int) -> bytes:
         if len(data) <= limit:
@@ -448,9 +449,11 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
                 raise ConnectionError("boom during transfer")
             for script, numkeys, *rest in self.commands:
                 assert script == _SHELL_MOVE
-                buf_key, dirty_key, fresh_key, _, pos_key = rest[:numkeys]
-                sid, limit, pending, _, _, history, merged, dirty, _, position = rest[numkeys:]
+                buf_key, dirty_key, fresh_key, _, pos_key, stream_key = rest[:numkeys]
+                sid, limit, pending, _, _, history, merged, dirty, _, position, stream, _ = rest[numkeys:]
                 positions[pos_key] = position
+                if stream:
+                    streams[stream_key] = stream
                 existed = buf_key in kv
                 buf = kv.get(buf_key, b"") + pending.encode("utf-8")
                 if merged == "1" and not existed:
@@ -529,8 +532,9 @@ async def test_live_fallback_transfers_shell_buffers_and_retries_on_failure(monk
         assert transfer_attempts >= 1
         assert bus.is_fallback
         assert bus._memory is not None
-        text, position = await bus.shell_snapshot("sh-new")
+        text, position, stream = await bus.shell_snapshot("sh-new")
         assert text == "out"
+        assert stream
         assert closed_pubsubs >= 1
         assert closed_clients >= 2
 
@@ -862,22 +866,23 @@ async def _next(stream):
 async def test_shell_chunks_carry_the_position_the_snapshot_ends_at():
     bus = Bus("redis://127.0.0.1:1")
     await bus.connect()
-    assert await bus.shell_snapshot("sh-1") == ("", None)
+    assert await bus.shell_snapshot("sh-1") == ("", None, None)
     ready = asyncio.Event()
     stream = bus.subscribe_shell("sh-1", ready)
     first = asyncio.create_task(_next(stream))
     await asyncio.wait_for(ready.wait(), timeout=2)
 
     await bus.publish(shell_channel("sh-1"), "one\n")
-    text, start = await first
+    text, start, stream_id = await first
     assert text == "one\n"
-    assert await bus.shell_snapshot("sh-1") == ("one\n", start)
+    assert stream_id is not None
+    assert await bus.shell_snapshot("sh-1") == ("one\n", start, stream_id)
 
     await bus.publish(shell_channel("sh-1"), "one\n")
     await bus.publish(shell_channel("sh-1"), "\u00e9")
-    assert await _next(stream) == ("one\n", start + 4)
-    assert await _next(stream) == ("\u00e9", start + 6)
-    assert await bus.shell_snapshot("sh-1") == ("one\none\n\u00e9", start + 6)
+    assert await _next(stream) == ("one\n", start + 4, stream_id)
+    assert await _next(stream) == ("\u00e9", start + 6, stream_id)
+    assert await bus.shell_snapshot("sh-1") == ("one\none\n\u00e9", start + 6, stream_id)
     await stream.aclose()
 
 
@@ -900,17 +905,53 @@ async def test_a_lost_position_counter_restarts_above_the_old_one(monkeypatch):
     await bus.connect()
     monkeypatch.setattr(bus_module.time, "time", lambda: 1000)
     await bus.publish(shell_channel("sh-1"), "before")
-    _, before = await bus.shell_snapshot("sh-1")
+    _, before, first_stream = await bus.shell_snapshot("sh-1")
     await bus.clear_shell_buffer("sh-1")
     monkeypatch.setattr(bus_module.time, "time", lambda: 1000.001)
     await bus.publish(shell_channel("sh-1"), "after")
-    _, after = await bus.shell_snapshot("sh-1")
+    _, after, second_stream = await bus.shell_snapshot("sh-1")
     assert after - len("after") > before
+    assert second_stream != first_stream
 
 
-@pytest.mark.parametrize("raw", ["plain", "", "\x00", "\x00x\x00text", "\x0012"])
+@pytest.mark.asyncio
+async def test_position_never_goes_backwards_when_clock_steps_back_or_after_burst(monkeypatch):
+    bus = Bus("redis://127.0.0.1:1")
+    await bus.connect()
+    ready = asyncio.Event()
+    sub = bus.subscribe_shell("sh-1", ready)
+    first = asyncio.create_task(_next(sub))
+    await asyncio.wait_for(ready.wait(), timeout=2)
+
+    monkeypatch.setattr(bus_module.time, "time", lambda: 1000.0)
+    await bus.publish(shell_channel("sh-1"), "before-")
+    _, before, s1 = await first
+
+    await bus.clear_shell_buffer("sh-1")
+    monkeypatch.setattr(bus_module.time, "time", lambda: 900.0)
+    await bus.publish(shell_channel("sh-1"), "x" * 2_000_000)
+    chunk_text, burst_end, s2 = await _next(sub)
+    assert len(chunk_text) == 2_000_000
+    assert s2 != s1
+    assert burst_end - len(chunk_text) > before
+
+    await bus.clear_shell_buffer("sh-1")
+    monkeypatch.setattr(bus_module.time, "time", lambda: 900.1)
+    await bus.publish(shell_channel("sh-1"), "after")
+    _, after, s3 = await _next(sub)
+    assert s3 != s2
+    assert after - len("after") > burst_end
+    await sub.aclose()
+
+
+@pytest.mark.parametrize("raw", ["plain", "", "\x00", "\x00x\x00text", "\x0012", "\x0012:\x00text"])
 def test_output_without_a_position_is_passed_through(raw):
-    assert bus_module._unpack_chunk(raw) == (raw, None)
+    assert bus_module._unpack_chunk(raw) == (raw, None, None)
+
+
+def test_unpack_chunk_supports_position_with_and_without_stream():
+    assert bus_module._unpack_chunk("\x0042\x00hi") == ("hi", 42, None)
+    assert bus_module._unpack_chunk("\x0042:s1\x00hi") == ("hi", 42, "s1")
 
 
 @pytest.mark.asyncio
