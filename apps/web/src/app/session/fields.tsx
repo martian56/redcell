@@ -5,7 +5,6 @@ import type {
   NoiseProfile,
   Server,
   Session,
-  SessionKind,
   SessionSettingsValues,
   SettingsField,
   UpdateSessionInput,
@@ -14,17 +13,10 @@ import { useAvailableModels, useCapabilities, useProxies, useReadyProviders, use
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { customModels } from '@/lib/customModel';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
+import { kindLabel } from '@/lib/sessionKinds';
 import { Select } from '@/components/ui/Dropdown';
 import { Combobox } from '@/components/ui/Combobox';
 import { Icon } from '@/components/ui/Icon';
-
-export const KIND_OPTIONS: { value: SessionKind; label: string }[] = [
-  { value: 'general', label: 'General' },
-  { value: 'network', label: 'Network' },
-  { value: 'osint', label: 'OSINT' },
-  { value: 'code', label: 'Code' },
-  { value: 'mobile', label: 'Mobile' },
-];
 
 export const NOISE_OPTIONS: { value: NoiseProfile; label: string }[] = [
   { value: 'quiet', label: 'Quiet' },
@@ -173,10 +165,6 @@ export function useSettingsLookups() {
 }
 
 export type SettingsLookups = ReturnType<typeof useSettingsLookups>;
-
-export function kindLabel(kind: SessionKind): string {
-  return KIND_OPTIONS.find((k) => k.value === kind)?.label ?? kind;
-}
 
 export function egressText(v: SessionSettingsValues, l: SettingsLookups): string {
   if (v.vpnProfileId) return `VPN ${l.vpnName(v.vpnProfileId)}`;
