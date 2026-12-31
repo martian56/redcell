@@ -69,15 +69,17 @@ database via the Settings page, not in env vars.
 The backend suite runs against real infrastructure, isolated to throwaway
 test-only resources (a `*_test` database, Redis db 15, `test-*` buckets), so it
 never touches your dev data. Bring the infra up first
-(`docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs`), then:
+(`docker compose -f docker-compose.dev.yml up -d redis postgres seaweedfs`), then
+run these from the repo root:
 
 ```bash
-# Backend (pytest)
+# Backend (pytest + lint)
 uv run pytest
+uvx ruff@0.15.8 check .          # lint, same version as CI
 
-# Frontend (vitest + type check + build)
-cd apps/web
-bun vitest run
+# Frontend (eslint + vitest + type check + build)
+bun run lint
+bun run test
 bun run typecheck
 bun run build
 ```
@@ -93,7 +95,7 @@ opening one.
 - We loosely follow Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`,
   `test:`, `ci:`, `style:`).
 - In the pull request, say what changed and why, and link any related issue.
-- Confirm `pytest`, `typecheck`, and `build` pass.
+- Confirm `ruff`, `pytest`, `lint`, `typecheck`, and `build` pass.
 - If your change touches the UI, include a screenshot.
 
 ## Issue labels
