@@ -99,12 +99,14 @@ opening one.
 ## Issue labels
 
 - `bug` - something is broken
-- `feature` - new functionality
 - `enhancement` - improvement to existing functionality
-- `docs` - documentation changes
+- `documentation` - documentation changes
 - `good first issue` - suitable for newcomers
 - `help wanted` - extra attention needed
 - `security` - security-related (use private reporting for vulnerabilities)
+- `tests` - adding or fixing tests
+- `ci` - continuous integration and build workflows
+- `docker` - container images and Docker setup
 
 ## Reporting bugs and requesting features
 

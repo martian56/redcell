@@ -6,6 +6,7 @@ from app.main import app
 from fastapi.testclient import TestClient
 from redcell_core import seed
 from redcell_core.db import engine, session_scope
+from redcell_core.embedding_scores import Embedding
 from redcell_core.models import EngagementMemory, Event, KnowledgeEntry, Run, Session
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import memory as memory_repo
@@ -65,6 +66,55 @@ def test_knowledge_is_listed_by_origin_and_read_by_id():
             assert c.get("/api/v1/memory/knowledge/ke-missing").status_code == 404
     finally:
         _db(remove(ids.values()))
+
+
+def test_editing_only_the_tags_keeps_the_vector(monkeypatch):
+    embedded = []
+
+    async def new_embedding(text):
+        embedded.append(text)
+        return Embedding([0.0, 1.0], "new-model")
+
+    monkeypatch.setattr("app.routers.memory._embed", new_embedding)
+
+    async def add(embedding=Embedding([1.0, 0.0], "vec-model")):
+        async with session_scope() as s:
+            row = await memory_repo.create_knowledge(s, {"content": "same text", "tags": ["old"],
+                                                         "embedding": embedding})
+            return row.id
+
+    async def read(kid):
+        async with session_scope() as s:
+            row = await memory_repo.get_knowledge(s, kid)
+            return row.content, row.tags, row.embedding_model, list(row.embedding) if row.embedding is not None else None
+
+    async def remove(kid):
+        async with session_scope() as s:
+            await memory_repo.delete_knowledge(s, kid)
+
+    kid = _db(add())
+    try:
+        with TestClient(app) as c:
+            _login(c)
+            body = {"content": "same text", "tags": ["new"]}
+            assert c.put(f"/api/v1/memory/knowledge/{kid}", json=body).status_code == 200
+            assert _db(read(kid)) == ("same text", ["new"], "vec-model", [1.0, 0.0])
+            assert embedded == []
+            assert c.put(f"/api/v1/memory/knowledge/{kid}", json={"content": "other text"}).status_code == 200
+            assert _db(read(kid)) == ("other text", ["new"], "new-model", [0.0, 1.0])
+            assert embedded == ["other text"]
+        bare = _db(add(None))
+        try:
+            assert _db(read(bare))[2:] == (None, None)
+            with TestClient(app) as c:
+                _login(c)
+                assert c.put(f"/api/v1/memory/knowledge/{bare}", json={"content": "same text"}).status_code == 200
+            assert _db(read(bare)) == ("same text", ["old"], "new-model", [0.0, 1.0])
+            assert embedded == ["other text", "same text"]
+        finally:
+            _db(remove(bare))
+    finally:
+        _db(remove(kid))
 
 
 def test_lists_can_be_paged_to_the_end_and_say_how_many_rows_there_are():

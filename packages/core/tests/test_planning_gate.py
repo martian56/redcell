@@ -543,6 +543,23 @@ def test_parsers_return_compact_facts():
     assert ct["names"] == ["a.acme.com", "acme.com", "www.acme.com"]
 
 
+@pytest.mark.parametrize("reply,summary", [
+    ("% This is the RIPE Database query service.\n\ninetnum:        192.0.2.0 - 192.0.2.255\n"
+     "netname:        EXAMPLE-NET\ncountry:        NL\norg:            ORG-EX1-RIPE\nstatus:         ASSIGNED PA\n\n"
+     "organisation:   ORG-EX1-RIPE\norg-name:       Example B.V.\n",
+     ["inetnum:        192.0.2.0 - 192.0.2.255", "netname:        EXAMPLE-NET", "country:        NL",
+      "org:            ORG-EX1-RIPE", "org-name:       Example B.V."]),
+    ("inet6num:       2001:db8::/32\norg-name:       Example B.V.\n",
+     ["inet6num:       2001:db8::/32", "org-name:       Example B.V."]),
+    ("NetRange:       198.51.100.0 - 198.51.100.255\nCIDR:           198.51.100.0/24\nNetName:        EXAMPLE\n"
+     "Parent:         NET198\nOrgName:        Example Inc.\nOrgId:          EX-1\nCountry:        US\n",
+     ["NetRange:       198.51.100.0 - 198.51.100.255", "CIDR:           198.51.100.0/24", "NetName:        EXAMPLE",
+      "OrgName:        Example Inc.", "Country:        US"]),
+])
+def test_whois_summary_names_the_range_and_its_owner(reply, summary):
+    assert gate.parse_whois(reply) == {"summary": summary}
+
+
 def test_parse_http_reports_curl_errors_in_error_field():
     failed = gate.parse_http("curl: (6) Could not resolve host: shop.example.com\n\n== body\n")
     assert failed["status"] == ""
