@@ -114,12 +114,14 @@ describe('SettingsCard accessible names', () => {
       targets: ['https://app.example.com'],
       exclusions: [],
       roe: '',
+      provider: 'openai',
+      model: 'test-model',
     });
     renderCard(session);
     expect(screen.getByRole('button', { name: 'Edit scope: *.example.com' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit targets: https://app.example.com' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit name: Acme External' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Edit model:/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Edit model: test-model/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit rules of engagement: Not set' })).toBeInTheDocument();
   });
 });
