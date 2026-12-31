@@ -97,7 +97,7 @@ export function HostDetail({ host, sessionId, onBack }: { host: Host; sessionId:
               <span className="inline-flex items-center gap-1.5">
                 <span
                   className="inline-block h-2 w-2 rounded-full"
-                  style={{ background: cov.tested ? 'var(--green)' : 'var(--red)' }}
+                  style={{ background: cov.tested ? 'var(--ok)' : 'var(--crit)' }}
                 />
                 {cov.tested ? 'Tested' : 'Not tested'}
                 {cov.hits > 0 && <span className="font-mono text-faint">{cov.hits} hits</span>}
