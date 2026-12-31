@@ -53,7 +53,7 @@ _CODE_EVIDENCE = re.compile(
     r"(?m)(?:^\s*\d+\s*[:|\t]\s*\S"
     r"|^\S+:\d+:\s*\S"
     r"|^(?: {2,}|\t)\S"
-    r"|[;{}`]"
+    r"|;\s*$|[{}]"
     r"|=>|==|!=|:=|(?<!:)//|/\*|\s=\s"
     r"|\bSELECT\b.+\bFROM\b"
     r"|^\s*(?:GET|POST|PUT|PATCH|DELETE)\s+/|HTTP/\d\.\d)"
@@ -403,7 +403,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     if ev.strip():
         block.append(_p("Evidence", st["label"]))
         if kind == "code" and not _looks_like_code(ev):
-            block.append(_p(ev, st["body"]))
+            block.append(_verbatim(ev, st["body"]))
         else:
             block.append(_verbatim(ev, st["evidence"]))
     if evidence_entries:
@@ -605,7 +605,7 @@ def build_pdf(ctx: dict) -> bytes:
         story.append(_p("Files Reviewed", st["h1"]))
         count = len(files_reviewed)
         noun = "file" if count == 1 else "files"
-        story.append(_p(f"{count} source {noun} read via recorded commands during this review.", st["small"]))
+        story.append(_p(f"{count} source {noun} named in the read commands recorded during this review.", st["small"]))
         shown_files = files_reviewed[:MAX_REVIEWED_FILES]
         if count > MAX_REVIEWED_FILES:
             shown_files = [*shown_files, f"and {count - MAX_REVIEWED_FILES} more"]

@@ -133,30 +133,39 @@ _KNOWN_FILENAMES = frozenset({
     "dockerfile", "makefile", "procfile", "jenkinsfile", "rakefile", "gemfile", "vagrantfile",
     ".env", ".gitignore", ".htaccess",
 })
-_REDIR_TOKENS = frozenset({">", ">>", "<", "2>", "2>>", "1>", "1>>", "&>"})
-_SEP_TOKENS = frozenset({"|", "||", "&&", ";"})
+_HOME = "/root"
+_SHELL_TOKEN = re.compile(r"""
+    (?P<skip>[ \t\r]+|\#[^\n]*)
+    |(?P<heredoc><<(?!<))
+    |(?P<redirect>&>>?|\d*(?:<<<|<>|>>|>\||[<>]&?))
+    |(?P<separator>[;&|()\n]+)
+    |(?P<word>(?:\\.|'[^']*'|"(?:[^"\\]|\\.)*"|[^\s;&|()<>'"\\])+)
+""", re.VERBOSE | re.DOTALL)
 
 
 def _split_shell_segments(command: str) -> list[list[str]]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        tokens = list(lexer)
-    except ValueError:
-        return []
-    segments: list[list[str]] = []
-    cur: list[str] = []
-    for tok in tokens:
-        if tok in _SEP_TOKENS:
-            if cur:
-                segments.append(cur)
-                cur = []
-        else:
-            cur.append(tok)
-    if cur:
-        segments.append(cur)
-    return segments
+    """The words of each simple command, without redirections and comments."""
+    text = command.replace("\\\n", "")
+    segments: list[list[str]] = [[]]
+    redirected = False
+    pos = 0
+    while pos < len(text):
+        token = _SHELL_TOKEN.match(text, pos)
+        if token is None:
+            return []
+        pos = token.end()
+        if token.lastgroup == "heredoc":
+            break
+        if token.lastgroup == "redirect":
+            redirected = True
+        elif token.lastgroup == "separator":
+            segments.append([])
+            redirected = False
+        elif token.lastgroup == "word":
+            if not redirected:
+                segments[-1].extend(shlex.split(token.group()))
+            redirected = False
+    return [segment for segment in segments if segment]
 
 
 def _normalize_src_file(token: str, cwd: str) -> str | None:
@@ -179,7 +188,7 @@ def _normalize_src_file(token: str, cwd: str) -> str | None:
 
 
 def reviewed_files(events) -> list[str]:
-    """Source files read via recorded tool commands in a code review session."""
+    """Source files named in the recorded read commands of a code review session."""
     found: set[str] = set()
     for ev in events or []:
         if getattr(ev, "type", None) != "tool":
@@ -187,38 +196,32 @@ def reviewed_files(events) -> list[str]:
         text = (getattr(ev, "text", None) or "").strip()
         if not text.startswith("$ "):
             continue
-        cwd = _SOURCE_ROOT
+        cwd = _HOME
         for seg in _split_shell_segments(text[2:]):
             cmd = posixpath.basename(seg[0])
             if cmd == "cd":
-                if len(seg) >= 2 and seg[1] and "$" not in seg[1]:
-                    target = seg[1] if seg[1].startswith("/") else posixpath.join(cwd, seg[1])
-                    norm = posixpath.normpath(target)
-                    if norm == _SOURCE_ROOT or norm.startswith(_SOURCE_ROOT + "/"):
-                        cwd = norm
+                target = next((arg for arg in seg[1:] if arg != "--"), "~")
+                known = not target.startswith(("~", "-")) and "$" not in target
+                cwd = posixpath.normpath(posixpath.join(cwd, target)) if known else _HOME
                 continue
             if cmd not in _READ_COMMANDS:
                 continue
             value_flags = _VALUE_FLAGS.get(cmd, frozenset())
-            has_expr = cmd not in _SCRIPT_COMMANDS
+            takes_script = cmd in _SCRIPT_COMMANDS
+            has_expr = not takes_script
             end_opts = False
             i = 1
             while i < len(seg):
                 tok = seg[i]
                 i += 1
-                if tok in _REDIR_TOKENS:
-                    i += 1
-                    continue
-                if re.match(r"^[0-9&]*[><]+.+", tok):
-                    continue
                 if not end_opts and tok == "--":
                     end_opts = True
                     continue
                 if not end_opts and tok.startswith("-") and tok != "-":
-                    if tok in ("-e", "-f", "--regexp", "--file"):
+                    if takes_script and tok in ("-e", "-f", "--regexp", "--file"):
                         has_expr = True
                         i += 1
-                    elif tok.startswith(("-e", "-f", "--regexp=", "--file=")):
+                    elif takes_script and tok.startswith(("-e", "-f", "--regexp=", "--file=")):
                         has_expr = True
                     elif tok in value_flags:
                         i += 1

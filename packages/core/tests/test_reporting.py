@@ -1125,12 +1125,6 @@ def test_fallback_overview_does_not_describe_a_network_test(kind):
     assert "exploitable conditions" not in overview
 
 
-def test_every_session_kind_has_its_own_fallback_overview():
-    overviews = narrative_mod._FALLBACK_OVERVIEW
-    assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
-    assert len(set(overviews.values())) == len(overviews)
-
-
 def test_code_review_renders_prose_evidence_as_body_and_numbered_lines_in_box():
     prose = _finding(
         evidence_request=None,
@@ -1160,6 +1154,8 @@ def test_code_review_prose_with_https_url_is_not_treated_as_code():
     assert not pdf_mod._looks_like_code(
         "The endpoint redirects to https://example.com without checking the target host."
     )
+    assert not pdf_mod._looks_like_code("The handler accepts user input; validation is missing.")
+    assert pdf_mod._looks_like_code("run(user_input);")
     assert pdf_mod._looks_like_code("  42 | const q = 'SELECT * FROM users WHERE id=' + id;")
     assert pdf_mod._looks_like_code("src/auth.py:12: password = 'secret'")
 
@@ -1196,7 +1192,7 @@ def test_pdf_and_json_include_files_reviewed(monkeypatch):
     data = build_pdf(_base_ctx([], _narrative(with_findings=False), kind="code", files_reviewed=files))
     assert data[:5] == b"%PDF-"
     assert "Files Reviewed" in shown
-    assert f"{len(files)} source files read via recorded commands during this review." in shown
+    assert f"{len(files)} source files named in the read commands recorded during this review." in shown
     assert any("src/mod000.py" in t and "and 2 more" in t for t in shown)
     assert all("src/mod200.py" not in t for t in shown)
 
@@ -1209,3 +1205,45 @@ def test_pdf_and_json_include_files_reviewed(monkeypatch):
     shown.clear()
     build_pdf(_base_ctx([], _narrative(with_findings=False), kind="code"))
     assert "Files Reviewed" not in shown
+
+
+@pytest.mark.parametrize(("command", "files"), [
+    ("head -n 5 /src/a.py>/tmp/out.txt", ["a.py"]),
+    ("cat /src/a.py 2>&1 >/src/out.txt", ["a.py"]),
+    ("cd /src/app\ncat auth.py", ["app/auth.py"]),
+    ("cat \\\n  /src/a.py", ["a.py"]),
+    ("cat /src/a.py # inspect handler's input", ["a.py"]),
+    ("cat '/src/a#1.py'", ["a#1.py"]),
+    ("grep -n ';' /src/a.py", ["a.py"]),
+    ("(cd /src && cat a.py)", ["a.py"]),
+    ("cd /tmp && cat config.py", []),
+    ("cd /src && cd && cat config.py", []),
+    ("cat notes.txt", []),
+    ("cat -e /src/a.py", ["a.py"]),
+    ("tail -f /src/a.py", ["a.py"]),
+    ("sed -e p -f /src/x.sed /src/a.py", ["a.py"]),
+    ("cat <<'EOF' > /tmp/x\ncat /src/a.py\nit's\nEOF", []),
+    ("cat '/src/a.py", []),
+])
+def test_reviewed_files_reads_the_command_like_a_shell(command, files):
+    assert reviewed_files([SimpleNamespace(type="tool", text=f"$ {command}")]) == files
+
+
+def test_code_review_prose_evidence_keeps_its_spacing():
+    finding = _finding(evidence_request=None, evidence_response="open('my  file.txt')",
+                       remediation="Validate the name.")
+    block = pdf_mod._finding_detail(pdf_mod._styles(), finding, {}, kind="code")
+    assert any("my\xa0\xa0file.txt" in getattr(b, "getPlainText", lambda: "")() for b in block)
+
+
+def test_executors_can_pass_evidence_with_a_reported_finding():
+    from redcell_core.engine.tools import EXECUTOR_TOOLS
+
+    report = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "report")
+    assert "evidence" in report["parameters"]["properties"]["finding"]["properties"]
+
+
+def test_every_session_kind_has_its_own_fallback_overview():
+    overviews = narrative_mod._FALLBACK_OVERVIEW
+    assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
+    assert len(set(overviews.values())) == len(overviews)
