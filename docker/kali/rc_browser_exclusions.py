@@ -217,7 +217,9 @@ def _build_absolute_http_request(
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
 
-def _inspect_and_rewrite_response_head(head: bytes, request_method: str) -> tuple[bytes, bool, bool]:
+def _inspect_and_rewrite_response_head(
+    head: bytes, request_method: str, *, keep_client_open: bool
+) -> tuple[bytes, bool, bool]:
     raw_lines = head.split(b"\r\n")
     if not raw_lines or b"\x00" in head or any(b"\r" in line or b"\n" in line for line in raw_lines):
         return head + b"\r\n\r\n", True, False
@@ -291,7 +293,9 @@ def _inspect_and_rewrite_response_head(head: bytes, request_method: str) -> tupl
         if key in drop_headers:
             continue
         out_lines.append(raw_line)
-    return b"\r\n".join(out_lines) + b"\r\n\r\n", True, True
+    if not keep_client_open:
+        out_lines.append(b"Connection: close")
+    return b"\r\n".join(out_lines) + b"\r\n\r\n", True, keep_client_open
 
 
 async def _forward_fixed_body(buf: _BufferedReader, sink: Any, length: int) -> None:
@@ -1288,7 +1292,7 @@ class ExclusionProxy:
                 if head is None:
                     break
                 rewritten, is_final, is_self_delimited = _inspect_and_rewrite_response_head(
-                    head, request.method
+                    head, request.method, keep_client_open=(body_done and buf.has_buffered())
                 )
                 client_writer.write(rewritten)
                 await client_writer.drain()
