@@ -26,6 +26,7 @@ export function Select<T extends string>({
   placeholder = 'Select…',
   className,
   disabled = false,
+  label,
 }: {
   value: T | '';
   options: DropdownOption<T>[];
@@ -33,6 +34,7 @@ export function Select<T extends string>({
   placeholder?: ReactNode;
   className?: string;
   disabled?: boolean;
+  label?: string;
 }) {
   const current = options.find((o) => o.value === value);
   return (
@@ -44,6 +46,11 @@ export function Select<T extends string>({
       onChange={onChange}
       trigger={
         <span className={cn('selectn flex items-center text-left', className)}>
+          {label ? (
+            <>
+              <span className="sr-only">{label}:</span>{' '}
+            </>
+          ) : null}
           <span className={cn('min-w-0 flex-1 truncate', current ? '' : 'text-faint')}>
             {current ? current.label : placeholder}
           </span>

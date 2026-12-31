@@ -121,13 +121,14 @@ export function SessionSettingsForm({
 
       <div className="field">
         <span className="label">Execution server</span>
-        <Select value={values.serverId} onChange={(serverId) => onChange({ serverId })} options={lookups.serverOptions} />
+        <Select label="Execution server" value={values.serverId} onChange={(serverId) => onChange({ serverId })} options={lookups.serverOptions} />
       </div>
       <div className="field">
         <span className="label">
           Egress proxy <span className="opt">(optional)</span>
         </span>
         <Select
+          label="Egress proxy"
           value={values.proxyId}
           disabled={!!values.vpnProfileId}
           onChange={(proxyId) => onChange(proxyId ? { proxyId, vpnProfileId: '' } : { proxyId })}
@@ -139,6 +140,7 @@ export function SessionSettingsForm({
           VPN <span className="opt">(optional)</span>
         </span>
         <Select
+          label="VPN"
           value={values.vpnProfileId}
           disabled={!!values.proxyId || isMobile}
           onChange={(vpnProfileId) => onChange(vpnProfileId ? { vpnProfileId, proxyId: '' } : { vpnProfileId })}
