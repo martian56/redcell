@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { Link, MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { BrowserRouter, Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { requestLeave } from '@/lib/leaveGuard';
 
 const mobileCss = readFileSync(path.resolve(import.meta.dirname, '../../styles/mobile.css'), 'utf8');
@@ -402,22 +402,55 @@ describe('SettingsPage unsaved changes', () => {
     expect(savedEvent.defaultPrevented).toBe(false);
   });
 
-  it('asks before leaving on browser history popstate while unsaved', () => {
-    window.history.pushState({ idx: 1 }, '', '/settings?tab=execution');
+  it('asks before leaving with Back or Forward and keeps the browser history', async () => {
+    window.history.replaceState(null, '', '/overview');
+    const { unmount } = render(
+      <BrowserRouter>
+        <Link to="/settings?tab=execution">Settings</Link>
+        <Link to="/reports">Reports</Link>
+        <Link to="/sessions">Sessions</Link>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </BrowserRouter>,
+    );
     try {
-      renderPage('/settings?tab=execution');
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('link', { name: 'Reports' }));
+      fireEvent.click(screen.getByRole('link', { name: 'Sessions' }));
+      act(() => window.history.go(-2));
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
       fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
-      window.history.pushState({ idx: 0 }, '', '/overview');
-      act(() => {
-        window.dispatchEvent(new PopStateEvent('popstate', { state: { idx: 0 } }));
-      });
-      expect(window.location.pathname + window.location.search).toBe('/settings?tab=execution');
-      expect(screen.getByRole('dialog')).toHaveTextContent('Unsaved changes');
-      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave' }));
-      expect(where()).toBe('/overview');
+
+      act(() => window.history.forward());
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(where()).toBe('/settings?tab=execution');
+      expect(screen.getByDisplayValue('kali:dev')).toBeInTheDocument();
+
+      act(() => window.history.forward());
+      const again = await screen.findByRole('dialog');
+      await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+      fireEvent.click(within(again).getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(where()).toBe('/reports'));
+
+      act(() => window.history.forward());
+      await waitFor(() => expect(where()).toBe('/sessions'));
     } finally {
+      unmount();
       window.history.replaceState(null, '', '/');
     }
+  });
+
+  it('does not ask when a Settings link differs only by a trailing slash', () => {
+    renderWithLinks('/settings/?tab=execution');
+    fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Scope link' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(where()).toBe('/settings?tab=scope');
   });
 });
 

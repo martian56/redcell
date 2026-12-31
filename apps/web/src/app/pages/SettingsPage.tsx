@@ -115,10 +115,12 @@ export function SettingsPage() {
         action: 'Leave',
         run,
       });
+    const bare = (path: string) => path.replace(/\/+$/, '');
+    const isHere = (path: string) => bare(path) === bare(location.pathname);
     const isOtherPage = (to: string) => {
       try {
         const next = new URL(to, window.location.href);
-        return next.origin === window.location.origin && next.pathname !== location.pathname;
+        return next.origin === window.location.origin && !isHere(next.pathname);
       } catch {
         return false;
       }
@@ -134,7 +136,7 @@ export function SettingsPage() {
       if ((anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download')) return;
       try {
         const next = new URL(anchor.href, window.location.href);
-        if (next.origin !== window.location.origin || next.pathname === location.pathname) return;
+        if (next.origin !== window.location.origin || isHere(next.pathname)) return;
         e.preventDefault();
         const to = next.pathname + next.search + next.hash;
         askLeave(() => navigate(to));
@@ -142,8 +144,20 @@ export function SettingsPage() {
         return;
       }
     };
+    const indexOf = (state: unknown) => (state as { idx?: number } | null)?.idx ?? Number.NaN;
+    let restoring = false;
+    let leaving = false;
     const onPopState = (e: PopStateEvent) => {
-      if (window.location.pathname === location.pathname) {
+      if (restoring) {
+        restoring = false;
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (leaving) {
+        leaving = false;
+        return;
+      }
+      if (isHere(window.location.pathname)) {
         lastHistory.current = {
           url: window.location.pathname + window.location.search + window.location.hash,
           state: window.history.state as unknown,
@@ -151,6 +165,16 @@ export function SettingsPage() {
         return;
       }
       e.stopImmediatePropagation();
+      const steps = indexOf(window.history.state) - indexOf(lastHistory.current.state);
+      if (steps) {
+        restoring = true;
+        window.history.go(-steps);
+        askLeave(() => {
+          leaving = true;
+          window.history.go(steps);
+        });
+        return;
+      }
       const to = window.location.pathname + window.location.search + window.location.hash;
       window.history.pushState(lastHistory.current.state, '', lastHistory.current.url);
       askLeave(() => navigate(to, { replace: true }));
