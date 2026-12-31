@@ -252,13 +252,13 @@ export function FindingsPanel() {
   return (
     <div className="flex h-full flex-col">
       {confirmDialog}
-      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5 phone:flex-wrap">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           data-unsaved={false}
           placeholder="Filter findings..."
-          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
+          className="h-7 min-w-[140px] flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
         />
         <div className="w-28 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
           <Select

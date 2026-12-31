@@ -102,7 +102,9 @@ describe('downloadCsv', () => {
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(capturedBlob).not.toBeNull();
     expect(capturedBlob!.type).toBe('text/csv;charset=utf-8');
-    expect(await capturedBlob!.text()).toBe('ID,Title\r\nRC-1,Test');
+    const bytes = new Uint8Array(await capturedBlob!.arrayBuffer());
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(new TextDecoder().decode(bytes)).toBe('ID,Title\r\nRC-1,Test');
     expect(click).toHaveBeenCalledTimes(1);
     expect(downloadedName).toBe('findings-ses-1.csv');
     expect(revokeObjectURL).not.toHaveBeenCalled();

@@ -51,6 +51,45 @@ describe('FindingsPanel', () => {
     expect(screen.getByRole('button', { name: 'Export CSV' })).toBeDisabled();
   });
 
+  it('exports only the filtered findings as CSV and disables the button when none match', async () => {
+    let capturedBlob: Blob | null = null;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation((obj) => {
+      capturedBlob = obj as Blob;
+      return 'blob:findings';
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    let downloadedName = '';
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloadedName = this.download;
+    });
+
+    show();
+    await screen.findByText('RC-001');
+    const exportBtn = screen.getByRole('button', { name: 'Export CSV' });
+    expect(exportBtn).toBeEnabled();
+    expect(exportBtn).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+
+    const search = screen.getByPlaceholderText('Filter findings...');
+    fireEvent.change(search, { target: { value: 'RC-002' } });
+    await waitFor(() => expect(screen.queryByText('RC-001')).not.toBeInTheDocument());
+    expect(screen.getByText('RC-002')).toBeInTheDocument();
+
+    fireEvent.click(exportBtn);
+    expect(downloadedName).toBe('findings-ses-acme.csv');
+    expect(capturedBlob).not.toBeNull();
+    const text = (await capturedBlob!.text()).replace(/^\uFEFF/, '');
+    const lines = text.split('\r\n');
+    expect(lines[0]).toBe('ID,Severity,CVSS,CWE,Title,Location,Status,Retest,Created');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain('RC-002,critical,9.1,CWE-347,Auth bypass via JWT alg confusion,/oauth/token,Verified,,');
+
+    fireEvent.change(search, { target: { value: 'no-matching-finding' } });
+    await waitFor(() => expect(screen.getByText('No findings match the filter.')).toBeInTheDocument());
+    expect(exportBtn).toBeDisabled();
+  });
+
   it('supports creating, editing, status changes, and viewing audit history', async () => {
     show();
     await screen.findByText('RC-001');
@@ -135,44 +174,5 @@ describe('FindingsPanel', () => {
     const row = (await screen.findByText('RC-001')).closest('tr') as HTMLElement;
     fireEvent.keyDown(within(row).getByRole('button', { name: 'Edit' }), { key: 'Enter' });
     expect(useUI.getState().selection).toBeNull();
-  });
-
-  it('exports only the filtered findings as CSV and disables the button when none match', async () => {
-    let capturedBlob: Blob | null = null;
-    vi.spyOn(URL, 'createObjectURL').mockImplementation((obj) => {
-      capturedBlob = obj as Blob;
-      return 'blob:findings';
-    });
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-    let downloadedName = '';
-    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
-      this: HTMLAnchorElement,
-    ) {
-      downloadedName = this.download;
-    });
-
-    show();
-    await screen.findByText('RC-001');
-    const exportBtn = screen.getByRole('button', { name: 'Export CSV' });
-    expect(exportBtn).toBeEnabled();
-    expect(exportBtn).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
-
-    const search = screen.getByPlaceholderText('Filter findings...');
-    fireEvent.change(search, { target: { value: 'RC-002' } });
-    await waitFor(() => expect(screen.queryByText('RC-001')).not.toBeInTheDocument());
-    expect(screen.getByText('RC-002')).toBeInTheDocument();
-
-    fireEvent.click(exportBtn);
-    expect(downloadedName).toBe('findings-ses-acme.csv');
-    expect(capturedBlob).not.toBeNull();
-    const text = await capturedBlob!.text();
-    const lines = text.split('\r\n');
-    expect(lines[0]).toBe('ID,Severity,CVSS,CWE,Title,Location,Status,Retest,Created');
-    expect(lines).toHaveLength(2);
-    expect(lines[1]).toContain('RC-002,critical,9.1,CWE-347,Auth bypass via JWT alg confusion,/oauth/token,Verified,,');
-
-    fireEvent.change(search, { target: { value: 'no-matching-finding' } });
-    await waitFor(() => expect(screen.getByText('No findings match the filter.')).toBeInTheDocument());
-    expect(exportBtn).toBeDisabled();
   });
 });
