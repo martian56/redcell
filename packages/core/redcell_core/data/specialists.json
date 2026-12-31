@@ -43,7 +43,7 @@
     "baai/bge-base-en-v1.5": {"kind": "embedding", "price": {"per_million_input_tokens": 0.005}, "context": 512, "dimension": 768},
     "baai/bge-large-en-v1.5": {"kind": "embedding", "price": {"per_million_input_tokens": 0.01}, "context": 512, "dimension": 1024},
     "baai/bge-m3": {"kind": "embedding", "price": {"per_million_input_tokens": 0.01}, "context": 8194, "dimension": 1024},
-    "black-forest-labs/flux-3-1-image": {"kind": "image", "price": {"per_million_image_tokens": 2.694611}},
+    "black-forest-labs/flux-3-1-image": {"kind": "image", "price": {"per_million_image_tokens": 3.592814}},
     "black-forest-labs/flux-3-image": {"kind": "image", "price": {"per_million_image_tokens": 9.820359}},
     "black-forest-labs/flux-3-image-klein": {"kind": "image", "price": {"per_million_image_tokens": 1.916168}},
     "black-forest-labs/flux.2-flex": {"kind": "image", "price": {"per_million_image_tokens": 14.648438}},
