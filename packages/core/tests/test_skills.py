@@ -17,6 +17,7 @@ from redcell_core.skills import (
     select_skills,
     skill_index,
 )
+from redcell_core.skills.registry import _matches
 
 SHELL_BINARIES = {"curl", "hydra", "sqlmap", "ldapsearch", "id", "hostname"}
 
@@ -105,6 +106,20 @@ def test_comment_after_a_frontmatter_value_is_dropped():
 ])
 def test_comment_in_a_description(raw, shown):
     assert parse_skill_text(f"---\nname: Delta\ndescription: {raw}\n---\nBody.\n").description == shown
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ('["login, admin", xss]', ["login, admin", "xss"]),
+    ("['login, admin', xss]", ["login, admin", "xss"]),
+    ('[xss, "a, b"]', ["xss", "a, b"]),
+    (r'["say \"a, b\"", c]', ['say "a, b"', "c"]),
+    ("['it''s, fine', c]", ["it's, fine", "c"]),
+    ('[\n  "login, admin",\n  xss\n  ]', ["login, admin", "xss"]),
+    ("[don't, stop]", ["don't", "stop"]),
+])
+def test_a_quoted_comma_stays_inside_a_bracket_list_item(raw, expected):
+    text = f"---\nname: k\ndescription: d\nkeywords: {raw}\n---\nBody.\n"
+    assert parse_skill_text(text).keywords == expected
 
 
 def test_parse_missing_optional_fields(tmp_path):
@@ -443,3 +458,15 @@ def test_frontmatter_quotes_stay_open_over_several_lines(front, field, value):
     extra = "" if field == "description" else "description: d\n"
     skill = parse_skill_text(f"---\nname: n\n{extra}{front}\n---\nBody")
     assert getattr(skill, field) == value
+
+
+@pytest.mark.parametrize("term,haystack,found", [
+    (".env", "look for .env files", True),
+    (".git", "is .git exposed", True),
+    ("c++", "review the c++ service", True),
+    ("c#", "a c# api", True),
+    ("sql", "a nosql store", False),
+    (".env", "read config.env", False),
+])
+def test_keywords_match_whole_words(term, haystack, found):
+    assert _matches(term, haystack) is found
