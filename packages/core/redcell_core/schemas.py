@@ -442,6 +442,7 @@ class Shell(Camel):
     pty: bool = False
     buffer: str = ""
     buffer_end: int | None = None
+    buffer_stream: str | None = None
 
 
 class OpenShellInput(Camel):

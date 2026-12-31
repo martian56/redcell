@@ -7,6 +7,7 @@ export function Terminal({
   prompt = 'operator@kali',
   buffer,
   bufferEnd,
+  bufferStream,
   closed = false,
 }: {
   shellId: string;
@@ -14,11 +15,16 @@ export function Terminal({
   prompt?: string;
   buffer?: string;
   bufferEnd?: number | null;
+  bufferStream?: string | null;
   closed?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const savedRef = useRef<{ text: string; end?: number }>({ text: '' });
-  savedRef.current = { text: buffer ?? '', end: bufferEnd ?? undefined };
+  const savedRef = useRef<{ text: string; end?: number; stream?: string }>({ text: '' });
+  savedRef.current = {
+    text: buffer ?? '',
+    end: bufferEnd ?? undefined,
+    stream: bufferStream ?? undefined,
+  };
 
   useEffect(() => {
     const host = ref.current;

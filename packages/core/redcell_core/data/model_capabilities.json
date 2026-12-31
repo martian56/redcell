@@ -110,6 +110,7 @@
     "accounts/fireworks/models/inkling-2-small": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 262144},
     "accounts/fireworks/models/kimi-k3": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576},
     "accounts/fireworks/models/kimi-k3p1-pro": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576},
+    "accounts/fireworks/models/kimi-k3p2-flash": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048573, "max_output": 1048573},
     "accounts/fireworks/models/minimax-m3": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 512000, "max_output": 512000},
     "accounts/fireworks/models/minimax-m3p1-flash": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 524288},
     "accounts/fireworks/models/minimax-m4": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 262144},
@@ -120,7 +121,8 @@
     "accounts/fireworks/models/qwen3p8-max": {"input": ["text", "image", "file"], "output": ["text"], "context": 262144, "max_output": 131072},
     "accounts/fireworks/models/qwen4-max": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048573, "max_output": 262144},
     "accounts/fireworks/models/ultramarine-1-flash": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 131072},
-    "accounts/fireworks/models/ultramarine-1-flash-us": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 131072}
+    "accounts/fireworks/models/ultramarine-1-flash-us": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 131072},
+    "accounts/fireworks/models/ultramarine-1p5-flash": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576}
   },
   "google": {
     "gemini-2.5-flash-lite": {"input": ["text", "image", "file", "audio", "video"], "output": ["text"], "context": 1048576, "max_output": 65536},
@@ -222,7 +224,7 @@
     "cohere/command-a-plus": {"input": ["text", "image"], "output": ["text"], "context": 192000, "max_output": 64000},
     "deepseek/deepseek-v4-flash": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 393216},
     "deepseek/deepseek-v4-flash-0731": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 384000},
-    "deepseek/deepseek-v4-pro": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 393216},
+    "deepseek/deepseek-v4-pro": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 943718},
     "deepseek/deepseek-v4-pro-0813": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 393216},
     "deepseek/deepseek-v4.1-flash": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 943718},
     "deepseek/deepseek-v4.1-flash-1214": {"input": ["text", "image"], "output": ["text"], "context": 1048576, "max_output": 393216},
@@ -378,8 +380,8 @@
     "glm-5.3-prime": {"input": ["text"], "output": ["text"], "context": 1000000, "max_output": 131072},
     "glm-5.4": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 131072},
     "kimi-k3": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576},
-    "kimi-k3.1-pro": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576},
-    "kimi-k3.1-pro-prime": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 1048576},
+    "kimi-k3.1-pro": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 1048576},
+    "kimi-k3.1-pro-prime": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 1048576},
     "kimi/kimi-k3": {"input": ["text", "image", "file", "video"], "output": ["text"], "context": 1048576, "max_output": 1048576},
     "mindlab/macaron-v1-tall": {"input": ["text"], "output": ["text"], "context": 262144, "max_output": 65536},
     "mindlab/macaron-v1.1-coding-venti": {"input": ["text", "image", "file"], "output": ["text"], "context": 1048576, "max_output": 131072},
