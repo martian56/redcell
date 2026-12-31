@@ -17,6 +17,7 @@ import type {
   FindingHistoryAction,
   FindingHistoryEntry,
   FindingStatus,
+  CoverageHostEntry,
   Host,
   InterceptionEvent,
   InterceptionRule,
@@ -863,6 +864,22 @@ export function createMockClient(): ApiClient {
       createdAt: new Date().toISOString(),
     });
   };
+
+  const coverageRows = (sessionId: string): CoverageHostEntry[] =>
+    db.hosts
+      .filter((host) => host.sessionId === sessionId)
+      .map((host) => {
+        const entries = db.coverage.filter((entry) => entry.hostId === host.id);
+        return {
+          hostId: host.id,
+          host: host.host,
+          ip: host.ip,
+          tools: entries.map((entry) => entry.tool),
+          hits: entries.reduce((sum, entry) => sum + entry.hits, 0),
+          lastTested: entries.map((entry) => entry.lastTested).sort().at(-1),
+          tested: entries.length > 0,
+        };
+      });
 
   const eventTemplates: Array<Pick<EventMsg, 'source' | 'type' | 'text'>> = [
     { source: 'web-exploit', type: 'tool', text: 'sqlmap -u ".../search?q=1" --batch --dump' },
@@ -1716,13 +1733,20 @@ export function createMockClient(): ApiClient {
     },
 
     coverage: {
-      async stats() {
+      async stats(sessionId) {
         await delay();
-        return { totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 };
+        const rows = coverageRows(sessionId);
+        const tested = rows.filter((row) => row.tested).length;
+        return {
+          totalHosts: rows.length,
+          testedHosts: tested,
+          coveragePct: rows.length ? Math.round((tested / rows.length) * 1000) / 10 : 0,
+          totalHits: rows.reduce((sum, row) => sum + row.hits, 0),
+        };
       },
-      async hosts() {
+      async hosts(sessionId) {
         await delay();
-        return [];
+        return coverageRows(sessionId);
       },
     },
 
