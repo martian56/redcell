@@ -57,6 +57,7 @@ describe('AuthGate session check', () => {
     });
     expect(useSession.getState().authed).toBe(true);
     expect(screen.queryByRole('button', { name: /sign in/i })).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByText('dashboard')).toBeNull();
 
     await act(async () => {
@@ -64,9 +65,32 @@ describe('AuthGate session check', () => {
     });
     expect(me).toHaveBeenCalledTimes(2);
     expect(useSession.getState().authed).toBe(true);
+    expect(screen.getByRole('status').textContent).toMatch(/could not reach the server/i);
+    expect(screen.getByRole('button', { name: /try now/i })).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(retryDelayMs(1));
+    });
+    expect(me).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('dashboard')).toBeTruthy();
+  });
+
+  it('lets the user retry immediately with Try now', async () => {
+    me.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue({});
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(retryDelayMs(0));
+    });
+    expect(me).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('status').textContent).toMatch(/could not reach the server/i);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /try now/i }));
     });
     expect(me).toHaveBeenCalledTimes(3);
     expect(screen.getByText('dashboard')).toBeTruthy();

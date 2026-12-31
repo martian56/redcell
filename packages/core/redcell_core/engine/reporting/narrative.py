@@ -317,17 +317,17 @@ def _fallback(session, findings, *, reason: str, detail: str = "") -> dict:
             f"This report covers the security assessment of {session.name} for {session.client}. "
             f"{_count_sentence(findings, status_note)}{retest_note}{priority_note}"
         )
-        recommendations = [
-            humanize(
+        recommendations = []
+        if findings:
+            recommendations.append(humanize(
                 "Prioritize remediation of unresolved critical and high severity findings."
                 if (crit or high)
                 else "Address unresolved findings according to business risk." if unresolved or not accepted
                 else "Review the accepted risks regularly to confirm they are still acceptable."
-            ),
-        ]
+            ))
         if conflicts:
             recommendations.append(humanize(_conflict_rec(conflicts)))
-        if unresolved or not accepted:
+        if findings and (unresolved or not accepted):
             recommendations.append(humanize("Re-test unresolved findings after fixes to confirm closure."))
     posture_text = humanize(
         "Overall posture reflects the severity and resolution status of the findings recorded in this report."

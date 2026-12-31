@@ -50,6 +50,16 @@ address each.
   entry such as `example.com:8080` puts the whole host `example.com` in scope, on
   every port. An empty scope is unrestricted by design: only leave it empty on a lab
   you own.
+- **Exclude hosts that must not be touched.** List them in the session's Exclusions
+  field, one per line: a host (`admin.example.com`, which also covers its subdomains),
+  a wildcard (`*.example.com`, which also covers `example.com`), an IP address, a CIDR
+  range or a URL. Like scope, a URL is matched by its host only. An exclusion wins over
+  the scope, and it also applies when the scope is empty. A range that overlaps an
+  excluded address is refused as a whole. The list is read again before each check, so
+  a change also counts for a run that is already going. It does not stop a command that
+  has already passed its check: stop the run if that command must not continue. Stopping
+  the run does not end a command already sent to a reverse shell, so end that one on the
+  target.
 - **Rotate provider keys** you add in Settings if the host is ever compromised;
   they are encrypted at rest with `REDCELL_SECRET_KEY`, so that key is as sensitive
   as the keys themselves.

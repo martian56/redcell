@@ -5,6 +5,7 @@ compact summary instead of raw text."""
 from __future__ import annotations
 
 import asyncio
+import re
 from typing import Any
 
 from ...config import settings
@@ -21,6 +22,7 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 
 _FAILURE_OUTPUT = 1500
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
+_MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
 
 def _as_int(value: Any) -> int | None:
@@ -182,7 +184,8 @@ class ToolsetMixin:
     @staticmethod
     def _msf_missing(res: Any) -> dict[str, Any] | None:
         out = getattr(res, "output", "") or ""
-        if "command not found" in out and ("msfconsole" in out or "msfvenom" in out):
+        code = getattr(res, "exit_code", 0) or 0
+        if code == 127 or _MSF_NOT_FOUND.search(out):
             return {"error": "Metasploit is not installed in this Kali image. The default image leaves it "
                              "out; use the full image, or install it with run_command "
                              "(apt-get install -y metasploit-framework) and retry."}
