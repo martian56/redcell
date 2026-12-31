@@ -14,7 +14,7 @@ import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import type { InterceptionAction, InterceptionEvent, InterceptionPatternType } from '@redcell/api-client';
-import { CallArguments } from './interceptionArgs';
+import { CallArguments, argumentText } from './interceptionArgs';
 
 const TAB_IDS = ['pending', 'rules', 'history'] as const;
 type Tab = (typeof TAB_IDS)[number];
@@ -273,6 +273,52 @@ function RulesTab({ sessionId }: { sessionId: string }) {
   );
 }
 
+const HISTORY_ARGS_MAX_CHARS = 120;
+const HISTORY_ARGS_MAX_LINES = 3;
+
+function isLongArguments(args: Record<string, unknown>): boolean {
+  const entries = Object.entries(args);
+  if (entries.length === 0) return false;
+  let lines = 0;
+  let chars = 0;
+  for (const [name, value] of entries) {
+    const text = argumentText(value);
+    lines += 1 + text.split('\n').length;
+    chars += name.length + text.length;
+    if (lines > HISTORY_ARGS_MAX_LINES || chars > HISTORY_ARGS_MAX_CHARS) return true;
+  }
+  return false;
+}
+
+function HistoryArguments({ args }: { args: Record<string, unknown> }) {
+  const [open, setOpen] = useState(false);
+  const long = isLongArguments(args);
+
+  return (
+    <div className="min-w-0">
+      <div
+        className={cn(
+          long &&
+            !open &&
+            'line-clamp-3 max-h-[3.6rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_65%,transparent)]',
+        )}
+      >
+        <CallArguments args={args} />
+      </div>
+      {long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((o) => !o)}
+          className="mt-1 inline-flex items-center font-sans text-[11px] text-faint transition-colors hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:text-[12px]"
+        >
+          {open ? 'Show less' : 'Show all'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function HistoryTab({ sessionId }: { sessionId: string }) {
   const query = useInterceptionEvents(sessionId);
   const { data, isLoading } = query;
@@ -288,6 +334,7 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
       <thead>
         <tr>
           <th className={th}>Tool</th>
+          <th className={th}>Arguments</th>
           <th className={th}>Status</th>
           <th className={th}>Decided by</th>
           <th className={th}>When</th>
@@ -295,8 +342,14 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
       </thead>
       <tbody>
         {resolved.map((ev) => (
-          <tr key={ev.id} className="border-b border-border hover:bg-panel2">
+          <tr key={ev.id} className="border-b border-border align-top hover:bg-panel2">
             <td className="px-3 py-2 font-mono text-text" data-label="Tool">{ev.toolName}</td>
+            <td
+              className="min-w-0 max-w-[420px] px-3 py-2 font-mono text-[11px] panel-card-stack panel-card-val"
+              data-label="Arguments"
+            >
+              <HistoryArguments args={ev.arguments} />
+            </td>
             <td className="px-3 py-2" data-label="Status">
               <span
                 className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"

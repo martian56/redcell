@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -286,5 +286,90 @@ describe('InterceptionPanel relative times', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+const decided = (
+  id: string,
+  status: 'approved' | 'denied',
+  args: Record<string, unknown>,
+  toolName = 'run_command',
+) => ({
+  id,
+  runId: 'run-1',
+  sessionId: 'ses-1',
+  toolName,
+  arguments: args,
+  status,
+  decidedBy: 'human',
+  decidedAt: new Date().toISOString(),
+  createdAt: new Date().toISOString(),
+});
+
+async function renderHistory() {
+  const user = userEvent.setup();
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <InterceptionPanel />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  await user.click(screen.getByRole('button', { name: 'History' }));
+  return user;
+}
+
+describe('InterceptionPanel history tab', () => {
+  it('shows the arguments for approved and denied calls', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([
+      decided('ev-1', 'approved', { command: 'whoami' }),
+      decided('ev-2', 'denied', { command: 'rm -rf /tmp/work' }),
+      decided('ev-3', 'approved', {}),
+    ]);
+    await renderHistory();
+
+    const rows = (await screen.findAllByRole('row')).slice(1);
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]!).getByText('whoami')).toBeInTheDocument();
+    expect(within(rows[0]!).getByText('approved')).toBeInTheDocument();
+    expect(within(rows[0]!).queryByRole('button', { name: 'Show all' })).toBeNull();
+
+    expect(within(rows[1]!).getByText('rm -rf /tmp/work')).toBeInTheDocument();
+    expect(within(rows[1]!).getByText('denied')).toBeInTheDocument();
+
+    expect(within(rows[2]!).getByText('none')).toBeInTheDocument();
+    expect(within(rows[2]!).queryByRole('button', { name: 'Show all' })).toBeNull();
+
+    const headers = screen.getAllByRole('columnheader').map((el) => el.textContent);
+    expect(headers).toEqual(['Tool', 'Arguments', 'Status', 'Decided by', 'When']);
+  });
+
+  it('clamps long arguments and toggles them with Show all', async () => {
+    h.api.interceptions.listEvents.mockResolvedValue([
+      decided('ev-long', 'approved', { command: COMMAND }),
+      decided('ev-multi', 'denied', { command: 'echo 1\necho 2\necho 3' }),
+    ]);
+    const user = await renderHistory();
+
+    const buttons = await screen.findAllByRole('button', { name: 'Show all' });
+    expect(buttons).toHaveLength(2);
+    const firstBtn = buttons[0]!;
+    expect(firstBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(firstBtn).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+
+    const command = screen.getByText((_text, el) => el?.tagName === 'DD' && el.textContent === COMMAND);
+    const clamped = command.closest('dl')?.parentElement as HTMLElement;
+    expect(clamped).toHaveClass('line-clamp-3');
+
+    await user.click(firstBtn);
+    expect(firstBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(firstBtn).toHaveTextContent('Show less');
+    expect(clamped).not.toHaveClass('line-clamp-3');
+
+    await user.click(firstBtn);
+    expect(firstBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(firstBtn).toHaveTextContent('Show all');
+    expect(clamped).toHaveClass('line-clamp-3');
   });
 });
