@@ -49,6 +49,11 @@ def _is_down(host: ET.Element) -> bool:
     return status is not None and status.get("state") == "down"
 
 
+def _is_assumed_up(host: ET.Element) -> bool:
+    status = host.find("status")
+    return status is not None and status.get("reason") == "user-set"
+
+
 def _timed_out(host: ET.Element) -> bool:
     return host.get("timedout") == "true"
 
@@ -68,12 +73,16 @@ def scan_problem(output: str) -> str | None:
 
 
 def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
-    """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored."""
+    """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored.
+
+    With -Pn nmap marks every address as up for the reason "user-set". In a scan of several addresses, such a
+    host counts only when it has an open port or ran out of time."""
     hosts: list[dict[str, Any]] = []
     root = _report(xml)
     if root is None:
         return hosts
-    for host in root.findall("host"):
+    scanned = root.findall("host")
+    for host in scanned:
         if _is_down(host):
             continue
         addr = ""
@@ -98,6 +107,8 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
                 "service": service,
                 "version": ver,
             })
+        if len(scanned) > 1 and not ports and _is_assumed_up(host) and not _timed_out(host):
+            continue
         if addr or hostnames or ports:
             hosts.append({"ip": addr, "hostnames": hostnames, "ports": ports, "timed_out": _timed_out(host)})
     return hosts

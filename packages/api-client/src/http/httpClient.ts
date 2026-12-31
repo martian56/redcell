@@ -2,6 +2,7 @@
 
 import type { ApiClient, LinkListener, Unsubscribe } from '../client';
 import type { PluginInput } from '../types';
+import { noteServerDate } from '../clock';
 
 const READY_WAIT_MS = 3000;
 
@@ -39,7 +40,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
   const call = async (path: string, init: RequestInit): Promise<Response> => {
     const login = path === '/auth/login';
     const startedAt = logins;
+    const sentAt = Date.now();
     const res = await fetch(`${baseUrl}${path}`, init);
+    noteServerDate(res.headers.get('date'), sentAt, Date.now());
     if (login && res.ok) logins += 1;
     if (res.status === 401 && !login && startedAt === logins) options.onUnauthorized?.();
     return res;

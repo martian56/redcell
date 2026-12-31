@@ -31,6 +31,7 @@ vi.mock('./useConsoleRun', () => ({ useOpenRun: () => vi.fn() }));
 vi.mock('@/components/ui/toast', () => ({ toast: vi.fn() }));
 
 import { NewRunDialog } from './NewRunDialog';
+import { toast } from '@/components/ui/toast';
 
 const dialog = () => <NewRunDialog open onClose={() => undefined} sessionId="ses-1" />;
 
@@ -70,6 +71,57 @@ describe('NewRunDialog name', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
     await vi.waitFor(() => expect(h.create.mutateAsync).toHaveBeenCalled());
     expect(h.create.mutateAsync.mock.calls[0]![0].name).toBeUndefined();
+  });
+});
+
+describe('NewRunDialog text', () => {
+  const at = (sessionId: string, open = true) => (
+    <NewRunDialog open={open} onClose={() => undefined} sessionId={sessionId} />
+  );
+  const name = () => screen.getByLabelText(/^Name/) as HTMLInputElement;
+  const instruction = () => screen.getByPlaceholderText(/Focus on auth/) as HTMLTextAreaElement;
+  const fill = () => {
+    fireEvent.change(name(), { target: { value: 'Retest' } });
+    fireEvent.change(instruction(), { target: { value: 'Retest the fixes' } });
+  };
+
+  beforeEach(() => {
+    h.session = { data: { id: 'ses-1', provider: 'meta', model: 'meta/muse-ember' }, isPending: false };
+    h.runs = { data: [], isPending: false };
+    h.create.mutateAsync.mockClear();
+  });
+
+  it('is empty again after a run was started', async () => {
+    const { rerender } = render(at('ses-1'));
+    fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() => expect(instruction().value).toBe(''));
+    rerender(at('ses-1', false));
+    rerender(at('ses-1'));
+    expect(name().value).toBe('');
+    expect(instruction().value).toBe('');
+  });
+
+  it('is empty after switching to another session', () => {
+    const { rerender } = render(at('ses-1'));
+    fill();
+    rerender(at('ses-1', false));
+    rerender(at('ses-2', false));
+    rerender(at('ses-2'));
+    expect(name().value).toBe('');
+    expect(instruction().value).toBe('');
+  });
+
+  it('is kept when the run could not be started', async () => {
+    h.create.mutateAsync.mockRejectedValueOnce(new Error('offline'));
+    const { rerender } = render(at('ses-1'));
+    fill();
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('Could not start the run', 'error'));
+    rerender(at('ses-1', false));
+    rerender(at('ses-1'));
+    expect(name().value).toBe('Retest');
+    expect(instruction().value).toBe('Retest the fixes');
   });
 });
 
