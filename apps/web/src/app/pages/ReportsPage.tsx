@@ -24,6 +24,11 @@ export function ReportsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
+  useEffect(() => {
+    if (!sessionId || sessionParam === sessionId) return;
+    setSessionId(sessionId, 'replace');
+  }, [sessionId, sessionParam, setSessionId]);
+
   const [reportParam] = useUrlState<string>('report', { default: '' });
 
   const reportsQuery = useReports(sessionId || null);
