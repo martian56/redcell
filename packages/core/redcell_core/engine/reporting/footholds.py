@@ -41,7 +41,7 @@ def where_left(row) -> str:
     if not row.host:
         return row.location
     host = re.escape(row.host)
-    leads = rf"(?:[a-z][a-z0-9+.-]*://)?(?:\[{host}\]|{host})(?![\w.@-])"
+    leads = rf"(?:[a-z][a-z0-9+.-]*://)?(?:\[{host}\]|{host})(?![\w.@-]|[^\x00-\x7f])"
     return row.location if re.match(leads, row.location, re.I | re.A) else f"{row.location} ({row.host})"
 
 
