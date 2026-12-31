@@ -623,6 +623,7 @@ function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
 type SkillRows = Map<string, { name: string; body: string | null; enabled: boolean; pluginId?: string }>;
 
 function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): ApiClient['plugins'] {
+  let lastId = 0;
   const find = (id: string): PluginDetail => {
     const plugin = plugins.get(id);
     if (!plugin) throw new Error(`404 plugin ${id} not found`);
@@ -648,7 +649,7 @@ function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows):
       const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
       if (!chosen.length) throw new Error('422 none of the chosen skills can be installed');
       const now = new Date().toISOString();
-      const id = `plg-${plugins.size + 1}`;
+      const id = `plg-${++lastId}`;
       for (const k of chosen) rows.set(k.name, { name: k.name, body: k.body, enabled: true, pluginId: id });
       plugins.set(id, {
         ...preview, id, commit, enabled: false, updatable: !preview.source.startsWith('zip:'),
