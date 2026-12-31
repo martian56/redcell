@@ -193,18 +193,19 @@ Going back past 0.12.16 also changes where files are kept. That release moved up
 
 After the restart, the Updates page shows the new version and reads Up to date.
 
-The version endpoint returns the running and latest versions. It needs a signed-in session, so sign in first and pass the session cookie with the request. Replace `admin` with your username:
+The version endpoint returns the running and latest versions. It needs a signed-in session, so sign in first and pass the session cookie with the request:
 
 ```bash
+read -rp "Username: " username
 read -rsp "Password: " password; echo
 cookies=$(mktemp)
-printf '{"username":"admin","password":"%s"}' "$password" |
-  curl -s -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login
-curl -s -b "$cookies" https://your-domain/api/v1/system/version
-rm -f "$cookies"; unset password
+printf '{"username":"%s","password":"%s"}' "$username" "$password" |
+  curl -fsS -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login &&
+  curl -fsS -b "$cookies" https://your-domain/api/v1/system/version
+rm -f "$cookies"; unset username password
 ```
 
-The password is read from the prompt, so it does not end up in the shell history. If it contains a `"` or a `\`, type a `\` before that character.
+The password is read from the prompt, so it does not end up in the shell history. If your username or password contains a `"` or a `\`, type a `\` before that character. If the sign-in fails, `curl` prints the error and the version is not requested: 401 means the username or password is wrong.
 
 `docker compose ps` should show the app containers recently recreated.
 
