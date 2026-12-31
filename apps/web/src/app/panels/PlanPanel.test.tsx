@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { EventMsg, PlanTask, Run } from '@redcell/api-client';
+import type { EventMsg, PlanTask, Run, RunStatus } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeRunId: 'run-1' as string | null, activeSessionId: 'ses-1' };
@@ -23,7 +23,7 @@ const h = vi.hoisted(() => {
       }),
     },
   };
-  return { ui, state, listeners, api };
+  return { ui, state, listeners, api, run };
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
@@ -44,6 +44,7 @@ function renderPanel() {
 
 beforeEach(() => {
   h.ui.activeRunId = 'run-1';
+  h.run.status = 'running';
   h.listeners.length = 0;
   h.api.runs.plan.mockClear();
   h.state.plan = [
@@ -88,6 +89,21 @@ describe('PlanPanel', () => {
     expect(
       await screen.findByText('No plan yet. The orchestrator writes one when a run starts.'),
     ).toBeInTheDocument();
+  });
+
+  it.each<RunStatus>(['completed', 'stopped', 'failed'])('says that a %s run has no plan', async (status) => {
+    h.run.status = status;
+    h.state.plan = [];
+    renderPanel();
+    expect(await screen.findByText('This run ended without a plan.')).toBeInTheDocument();
+    expect(screen.queryByText(/No plan yet/)).not.toBeInTheDocument();
+  });
+
+  it('still promises a plan for a paused run', async () => {
+    h.run.status = 'paused';
+    h.state.plan = [];
+    renderPanel();
+    expect(await screen.findByText(/No plan yet/)).toBeInTheDocument();
   });
 
   it('shows the no run state without a selected run', () => {

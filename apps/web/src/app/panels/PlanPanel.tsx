@@ -1,4 +1,4 @@
-import type { PlanTask, PlanTaskStatus } from '@redcell/api-client';
+import type { PlanTask, PlanTaskStatus, RunStatus } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { usePlan, useRun } from '@/features/hooks';
@@ -55,18 +55,26 @@ function TaskRow({ task }: { task: PlanTask }) {
   );
 }
 
+const ENDED: RunStatus[] = ['completed', 'stopped', 'failed'];
+
 export function PlanPanel() {
   const runId = useUI((s) => s.activeRunId);
-  const { data: run } = useRun(runId);
+  const { data: run, isLoading: runLoading } = useRun(runId);
   const query = usePlan(runId);
   const { data, isLoading } = query;
   const tasks = data ?? run?.plan;
 
   if (!runId) return <Empty>No active run.</Empty>;
   if (loadFailed(query) && !tasks) return <LoadError what="the plan" onRetry={query.refetch} />;
-  if (isLoading && !tasks) return <div className="grid h-full place-items-center"><Spinner /></div>;
+  if ((isLoading && !tasks) || (runLoading && !tasks?.length)) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!tasks || tasks.length === 0) {
-    return <Empty>No plan yet. The orchestrator writes one when a run starts.</Empty>;
+    return (
+      <Empty>
+        {run && ENDED.includes(run.status)
+          ? 'This run ended without a plan.'
+          : 'No plan yet. The orchestrator writes one when a run starts.'}
+      </Empty>
+    );
   }
 
   return (
