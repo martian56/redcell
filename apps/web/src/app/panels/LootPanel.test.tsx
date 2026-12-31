@@ -54,6 +54,25 @@ beforeEach(() => {
 });
 
 describe('LootPanel', () => {
+  it.each(['credential', 'token', 'hash', 'key', 'file', 'other'] as const)(
+    'gives loot of kind %s a color and a filter option',
+    async (kind) => {
+      h.data.loot = [
+        item('a', { kind, label: 'wanted' }),
+        item('b', { kind: kind === 'file' ? 'hash' : 'file', label: 'unwanted' }),
+      ];
+      renderPanel();
+      const row = (await screen.findByText('wanted')).closest('tr')!;
+      expect(within(row).getByText(kind).style.color).toMatch(/^var\(--color-[a-z]+\)$/);
+
+      fireEvent.click(screen.getByRole('button', { name: /Kind|All kinds/ }));
+      fireEvent.click(within(screen.getByRole('listbox')).getByRole('button', { name: kind }));
+      expect(screen.getByText('wanted')).toBeInTheDocument();
+      expect(screen.queryByText('unwanted')).not.toBeInTheDocument();
+      expect(where().get('lootKind')).toBe(kind);
+    },
+  );
+
   it('filters loot by source so only matching rows remain', async () => {
     h.data.loot = [
       item('a', { label: 'first account', source: 'host-alpha' }),

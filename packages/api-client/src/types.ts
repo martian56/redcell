@@ -618,7 +618,7 @@ export interface Host {
   source: string;
 }
 
-export type LootKind = 'credential' | 'token' | 'file' | 'hash';
+export type LootKind = 'credential' | 'token' | 'file' | 'hash' | 'key' | 'other';
 
 export interface LootItem {
   id: ID;
