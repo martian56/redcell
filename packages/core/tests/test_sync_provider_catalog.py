@@ -5,6 +5,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 _ROOT = Path(__file__).resolve().parents[3]
 _spec = importlib.util.spec_from_file_location("sync_provider_catalog", _ROOT / "scripts" / "sync_provider_catalog.py")
 assert _spec and _spec.loader
@@ -198,6 +200,22 @@ def test_main_reports_all_deprecated_provider_that_kept_old_list(monkeypatch, tm
     assert rc == 0
     assert written["perplexity"] == ["sonar-pro", "sonar-reasoning"]
     assert "perplexity: 2 models (kept old list: all models deprecated)" in out
+
+
+@pytest.mark.parametrize(("entry", "reason"), [
+    ("not-a-dict", "provider missing from response"),
+    ({"models": ["command-r"]}, "no models in response"),
+])
+def test_main_survives_a_malformed_provider_entry(monkeypatch, tmp_path, capsys, entry, reason):
+    old = {"cohere": ["command-r"], "openai": ["alpha-1"]}
+    payload = {"cohere": entry, "openai": {"models": _models(_model("alpha-1"))}}
+    rc, written = _run_main(monkeypatch, tmp_path, old, payload)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert written["cohere"] == ["command-r"]
+    assert f"cohere: 1 models (kept old list: {reason})" in out
+    for name in ("provider_prices.json", "model_capabilities.json", "specialists.json"):
+        assert (tmp_path / name).exists()
 
 
 def test_kept_reason_and_build_with_reasons_edge_cases():
