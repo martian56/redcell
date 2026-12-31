@@ -61,8 +61,8 @@ async def test_shell_frames_carry_the_snapshot_position(memory_bus):
     pump = asyncio.create_task(ws_router._pump_shell(sock, "sh-1", True))
     assert await sock.next() == ws_router.SUBSCRIBED_FRAME
     await memory_bus.publish(shell_channel("sh-1"), '{"a":1}\r\n')
-    _, end = await memory_bus.shell_snapshot("sh-1")
-    assert json.loads(await sock.next()) == {"data": '{"a":1}\r\n', "end": end}
+    _, end, stream = await memory_bus.shell_snapshot("sh-1")
+    assert json.loads(await sock.next()) == {"data": '{"a":1}\r\n', "end": end, "stream": stream}
     sock.gone.set()
     await asyncio.wait_for(pump, timeout=2)
 
