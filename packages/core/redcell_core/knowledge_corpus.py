@@ -220,7 +220,7 @@ def load_asvs(data: Any, source: str = ASVS_SOURCE, license: str | None = OWASP_
 def load_jsonl(lines: str | Iterable[str], source: str, license: str | None = None,
                skipped: list[int] | None = None) -> list[CorpusRecord]:
     if isinstance(lines, str):
-        lines = lines.splitlines()
+        lines = lines.split("\n")
     if skipped is None:
         skipped = []
     records: list[CorpusRecord] = []

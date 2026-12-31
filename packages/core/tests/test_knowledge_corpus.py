@@ -197,6 +197,13 @@ class TestJsonl:
         assert [r.external_id for r in records] == ["X1"]
         assert skipped == [3, 4, 5]
 
+    def test_counts_lines_of_the_file_when_text_holds_other_line_separators(self):
+        good = json.dumps({"id": "X1", "title": "one\u2028two"}, ensure_ascii=False)
+        skipped: list[int] = []
+        records = kc.load_jsonl(f"{good}\r\n{{not json\r\n", source="custom", skipped=skipped)
+        assert [r.external_id for r in records] == ["X1"]
+        assert skipped == [2]
+
 
 class TestIngestJsonlCommand:
     def _run(self, tmp_path, monkeypatch, lines):
