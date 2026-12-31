@@ -14,10 +14,10 @@ export function FilterCount({
   return (
     <span
       role="status"
-      aria-label={full}
-      className="flex-none whitespace-nowrap font-mono text-[11px] text-faint"
+      className="relative flex-none whitespace-nowrap font-mono text-[11px] text-faint"
     >
-      {short}
+      <span aria-hidden="true">{short}</span>
+      <span className="sr-only">{full}</span>
     </span>
   );
 }

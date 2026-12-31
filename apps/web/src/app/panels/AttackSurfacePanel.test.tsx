@@ -160,9 +160,9 @@ describe('AttackSurfacePanel', () => {
     renderPanel();
     await screen.findByText('app.acme-corp.io');
     expect(screen.getByRole('status')).toHaveTextContent('3');
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '3 hosts');
+    expect(within(screen.getByRole('status')).getByText('3 hosts')).toHaveClass('sr-only');
     fireEvent.change(screen.getByLabelText('Filter hosts'), { target: { value: 'api' } });
     expect(screen.getByRole('status')).toHaveTextContent('1 of 3');
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '1 of 3 hosts');
+    expect(within(screen.getByRole('status')).getByText('1 of 3 hosts')).toHaveClass('sr-only');
   });
 });

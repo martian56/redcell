@@ -86,11 +86,11 @@ describe('ProxyPanel filters', () => {
     renderPanel();
     await screen.findByText('http://localhost:8081/rest/products');
     expect(screen.getByRole('status')).toHaveTextContent('3');
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '3 requests');
+    expect(within(screen.getByRole('status')).getByText('3 requests')).toHaveClass('sr-only');
     const input = screen.getByLabelText('Filter by URL');
     fireEvent.change(input, { target: { value: 'user' } });
     expect(screen.getByRole('status')).toHaveTextContent('2 of 3');
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '2 of 3 requests');
+    expect(within(screen.getByRole('status')).getByText('2 of 3 requests')).toHaveClass('sr-only');
     expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
     expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing-here' } });
@@ -116,7 +116,7 @@ describe('ProxyPanel filters', () => {
     await screen.findByText('http://localhost:8081/rest/products');
     pickStatus('5xx');
     expect(screen.getByRole('status')).toHaveTextContent('1 of 3');
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', '1 of 3 requests');
+    expect(within(screen.getByRole('status')).getByText('1 of 3 requests')).toHaveClass('sr-only');
 
     fireEvent.change(screen.getByLabelText('Filter by URL'), { target: { value: 'user' } });
     expect(screen.getByRole('status')).toHaveTextContent('1 of 3');

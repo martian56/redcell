@@ -180,13 +180,14 @@ describe('FindingsPanel', () => {
     show();
     await screen.findByText('RC-001');
     const status = screen.getByRole('status');
-    const total = Number(status.textContent);
+    const total = (await h.client.findings.list('ses-acme')).length;
     expect(total).toBeGreaterThan(1);
-    expect(status).toHaveAttribute('aria-label', `${total} findings`);
+    expect(within(status).getByText(String(total))).toHaveAttribute('aria-hidden', 'true');
+    expect(within(status).getByText(`${total} findings`)).toHaveClass('sr-only');
 
     fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'RC-001' } });
     expect(screen.getByRole('status')).toHaveTextContent(`1 of ${total}`);
-    expect(screen.getByRole('status')).toHaveAttribute('aria-label', `1 of ${total} findings`);
+    expect(within(screen.getByRole('status')).getByText(`1 of ${total} findings`)).toHaveClass('sr-only');
 
     fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: '   ' } });
     expect(screen.getByRole('status')).toHaveTextContent(`0 of ${total}`);
