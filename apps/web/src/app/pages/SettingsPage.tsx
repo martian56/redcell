@@ -186,7 +186,7 @@ export function SettingsPage() {
       <div className="settings">
         <div className="subnav">
           {TABS.map((t) => (
-            <button type="button" key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <button type="button" key={t.id} className={tab === t.id ? 'on' : ''} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
               {t.label}
             </button>
           ))}
@@ -246,7 +246,7 @@ export function SettingsPage() {
                     <span className="label">Reasoning effort</span>
                     <div className="seg" style={{ width: 'fit-content' }}>
                       {(['low', 'medium', 'high', 'xhigh'] as const).map((v) => (
-                        <button type="button" key={v} className={draft.llm.reasoningEffort === v ? 'on' : ''} onClick={() => setLLM({ reasoningEffort: v })}>
+                        <button type="button" key={v} className={draft.llm.reasoningEffort === v ? 'on' : ''} aria-pressed={draft.llm.reasoningEffort === v} onClick={() => setLLM({ reasoningEffort: v })}>
                           {v === 'xhigh' ? 'xHigh' : v[0]!.toUpperCase() + v.slice(1)}
                         </button>
                       ))}

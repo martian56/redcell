@@ -329,3 +329,24 @@ describe('SettingsPage phone layout', () => {
     }
   });
 });
+
+describe('SettingsPage accessible tab and effort states', () => {
+  it('marks the active section tab and reasoning effort choice with aria-pressed', () => {
+    renderPage('/settings?tab=providers');
+    expect(tab('Providers & keys')).toHaveAttribute('aria-pressed', 'true');
+    expect(tab('Execution')).toHaveAttribute('aria-pressed', 'false');
+
+    const medium = screen.getByRole('button', { name: 'Medium' });
+    const high = screen.getByRole('button', { name: 'High' });
+    expect(medium).toHaveAttribute('aria-pressed', 'true');
+    expect(high).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(high);
+    expect(medium).toHaveAttribute('aria-pressed', 'false');
+    expect(high).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(tab('Execution'));
+    expect(tab('Providers & keys')).toHaveAttribute('aria-pressed', 'false');
+    expect(tab('Execution')).toHaveAttribute('aria-pressed', 'true');
+  });
+});

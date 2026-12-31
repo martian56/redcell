@@ -336,10 +336,10 @@ export function PlaybooksPage() {
   const [tab, setTab] = useUrlState<(typeof TABS)[number]>('tab', { default: 'playbooks', parse: oneOf(TABS) });
   const tabs = (
     <div className="flex gap-2">
-      <button type="button" className={`chip${tab === 'playbooks' ? ' active' : ''}`} onClick={() => setTab('playbooks')}>
+      <button type="button" className={`chip${tab === 'playbooks' ? ' active' : ''}`} aria-pressed={tab === 'playbooks'} onClick={() => setTab('playbooks')}>
         Playbooks
       </button>
-      <button type="button" className={`chip${tab === 'plugins' ? ' active' : ''}`} onClick={() => setTab('plugins')}>
+      <button type="button" className={`chip${tab === 'plugins' ? ' active' : ''}`} aria-pressed={tab === 'plugins'} onClick={() => setTab('plugins')}>
         Plugins
       </button>
     </div>
