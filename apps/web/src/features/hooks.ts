@@ -1102,10 +1102,14 @@ export function useRunEventLog(runId: string | null, max = 60) {
   useEffect(() => {
     let active = true;
     if (!runId) return;
+    let requested = 0;
+    let applied = 0;
     const load = () => {
+      const request = (requested += 1);
       const drops = dropsRef.current;
       return api.events.history(runId, { limit: max }).then((h) => {
-        if (!active) return;
+        if (!active || request < applied) return;
+        applied = request;
         const { events: shown, hasMore } = logRef.current;
         const restart = leavesGap(beforeDropRef.current ?? shown, h, max);
         if (restart) {

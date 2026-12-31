@@ -311,6 +311,29 @@ it('starts over when live events after a long disconnect hide the gap', async ()
   expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
 });
 
+it('ignores a reconnect answer that comes after a newer one', async () => {
+  const store = series(10);
+  const { history, reconnect } = setup(store);
+  const { result } = renderHook(() => useRunEventLog('run-1', 5));
+  await waitFor(() => expect(result.current.events).toHaveLength(5));
+  await act(() => result.current.loadMore());
+
+  store.unshift(series(11)[0]!);
+  const old = store.slice(0, 5);
+  let answerOld: () => void = () => undefined;
+  history.mockImplementationOnce(() => new Promise((resolve) => { answerOld = () => resolve(old); }));
+  act(() => reconnect());
+
+  store.unshift(...series(30).slice(0, 19));
+  act(() => reconnect());
+  await waitFor(() => expect(result.current.events[0]?.id).toBe('ev-30'));
+  await act(() => result.current.loadMore());
+  await act(async () => answerOld());
+
+  while (result.current.hasMore) await act(() => result.current.loadMore());
+  expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
+});
+
 const lateEvent = (second: number): EventMsg => ({
   id: 'late', runId: 'run-1', source: 'recon', type: 'tool', text: 'late',
   ts: new Date(Date.UTC(2026, 11, 1, 9, 0, second, 500)).toISOString(),
