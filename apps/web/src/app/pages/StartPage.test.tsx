@@ -77,6 +77,28 @@ describe('StartPage', () => {
     expect(box().value).toBe('');
   });
 
+  it('keeps text typed while the session was being created', async () => {
+    const create = h.client.sessions.createDraft.bind(h.client.sessions);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const createDraft = vi.spyOn(h.client.sessions, 'createDraft').mockImplementation(async (input) => {
+      await gate;
+      return create(input);
+    });
+    const { unmount } = renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(createDraft).toHaveBeenCalled());
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io and the API' } });
+    release();
+    await screen.findByText(/^session ses-/);
+    unmount();
+    renderPage();
+    expect(box().value).toBe('Pentest https://shop.acme.io and the API');
+  });
+
   it('keeps the text when the session could not be created', async () => {
     vi.spyOn(h.client.sessions, 'createDraft').mockRejectedValue(new Error('offline'));
     const { unmount } = renderPage();

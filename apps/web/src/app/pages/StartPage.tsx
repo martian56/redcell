@@ -71,9 +71,9 @@ export function StartPage() {
     useChatDrafts.getState().setDraft(DRAFT_KEY, text);
   }, [text]);
 
-  const land = (session: Session, settings: boolean) => {
+  const land = (session: Session, settings: boolean, sent: string) => {
     kept.current = true;
-    useChatDrafts.getState().setDraft(DRAFT_KEY, '');
+    if (readDraft(DRAFT_KEY) === sent) useChatDrafts.getState().setDraft(DRAFT_KEY, '');
     openSession(session.id, { fresh: true });
     freshLayout(PLANNING_KIND);
     if (settings) revealPanel('settings');
@@ -82,6 +82,7 @@ export function StartPage() {
 
   const open = async (message: string, settings: boolean) => {
     if (create.isPending || busy) return;
+    const sent = readDraft(DRAFT_KEY);
     if (draft.current) {
       setBusy(true);
       const ready = pending.take();
@@ -93,7 +94,7 @@ export function StartPage() {
           });
         }
         pending.settle(ready);
-        land(session, settings);
+        land(session, settings, sent);
       } catch (err) {
         pending.restore(ready);
         toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
@@ -104,7 +105,7 @@ export function StartPage() {
     }
     try {
       const session = await create.mutateAsync(message ? { text: message } : {});
-      land(session, settings);
+      land(session, settings, sent);
     } catch (err) {
       toast(errorDetail(err) ?? 'The session could not be created.', 'error');
     }
