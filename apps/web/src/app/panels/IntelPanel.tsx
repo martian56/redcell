@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useIntel } from '@/features/hooks';
 import { Empty, Spinner } from '@/components/ui/primitives';
@@ -27,6 +27,8 @@ function CopyValueButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
+  useEffect(() => () => clearTimeout(timer.current), []);
+
   async function copy() {
     if (!(await copyText(value))) return;
     setCopied(true);
@@ -37,7 +39,7 @@ function CopyValueButton({ value }: { value: string }) {
   return (
     <button
       type="button"
-      aria-label={`Copy ${value}`}
+      aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
       onClick={() => void copy()}
       className="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded text-faint transition-colors hover:bg-elev hover:text-text phone:h-[var(--rc-tap-min)] phone:w-[var(--rc-tap-min)]"
     >

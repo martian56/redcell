@@ -57,4 +57,10 @@ describe('IntelPanel', () => {
       vi.useRealTimers();
     }
   });
+
+  it('announces that the value was copied', async () => {
+    const { button } = await copyButton();
+    fireEvent.click(button);
+    await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Copied jane@example.com'));
+  });
 });
