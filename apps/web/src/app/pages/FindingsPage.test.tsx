@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
     createdAt: '2026-12-01T00:00:00Z',
   });
   const findings = [
-    finding('find-1', 'SQL injection', 8.8),
+    { ...finding('find-1', 'SQL injection', 8.8), runId: 'run-7' },
     finding('find-2', 'Weak TLS', 7.1),
     { ...finding('find-3', 'Missing HSTS', 3.7), severity: 'low', status: 'fixed' },
     { ...finding('find-4', 'Server banner', 0.0), severity: 'info', status: 'accepted_risk' },
@@ -125,6 +125,16 @@ describe('FindingsPage', () => {
     expect(document.querySelector('.detail')).toHaveTextContent('Fixed');
   });
 
+  it('links a finding to the run that found it, and shows no run for one without', async () => {
+    const other = await openPage();
+    const link = screen.getByRole('link', { name: 'Open run' });
+    expect(link).toHaveAttribute('href', '/sessions/s1?run=run-7');
+    expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+    fireEvent.click(other);
+    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+    expect(screen.queryByRole('link', { name: 'Open run' })).toBeNull();
+  });
+
   it('filters by Fixed and Accepted Risk statuses', async () => {
     await openPage();
     const statusTrigger = screen.getByRole('button', { name: /Status:\s*All/i });
@@ -216,5 +226,45 @@ describe('FindingsPage', () => {
     } finally {
       if (origList) h.api.findings.list.mockImplementation(origList);
     }
+  });
+
+  describe('CVSS vector and references', () => {
+    const vector = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H';
+    const url = 'https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html';
+    const show = async (fields: Partial<Finding>) => {
+      const [first, ...rest] = await h.api.findings.list();
+      h.api.findings.list.mockResolvedValueOnce([{ ...first!, ...fields }, ...rest]);
+      await openPage('/findings?session=s1&finding=find-1');
+      return document.querySelector('.detail') as HTMLElement;
+    };
+
+    it('shows both, with only web addresses as links', async () => {
+      const detail = await show({ cvssVector: vector, references: [url, 'OWASP Testing Guide 4.7.5', 'javascript:alert(1)'] });
+      const row = Array.from(detail.querySelectorAll('.kv')).find((r) => r.querySelector('.k')?.textContent === 'CVSS vector');
+      expect(row?.querySelector('.v')).toHaveTextContent(vector);
+
+      const list = screen.getByRole('list', { name: 'References' });
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        url,
+        'OWASP Testing Guide 4.7.5',
+        'javascript:alert(1)',
+      ]);
+      const links = within(list).getAllByRole('link');
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute('href', url);
+      expect(links[0]).toHaveAttribute('target', '_blank');
+      expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+
+    it.each([
+      ['missing', {}],
+      ['empty', { cvssVector: null, references: [] }],
+      ['blank', { cvssVector: '', references: ['  '] }],
+    ])('shows neither when they are %s', async (_, fields) => {
+      const detail = await show(fields);
+      expect(detail).toHaveTextContent('SQL injection');
+      expect(detail).not.toHaveTextContent('CVSS vector');
+      expect(detail).not.toHaveTextContent('References');
+    });
   });
 });

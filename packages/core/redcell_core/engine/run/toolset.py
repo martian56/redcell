@@ -21,6 +21,7 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 
 
 _FAILURE_OUTPUT = 1500
+_SUBDOMAIN_RECORD_LIMIT = 100
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
 _MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
@@ -30,6 +31,11 @@ def _as_int(value: Any) -> int | None:
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def _subdomain_limit_note(total: int, recorded: int, not_recorded: int) -> str:
+    return (f"Only the first {recorded} of {total} subdomains were recorded on the attack surface; "
+            f"{not_recorded} were not recorded.")
 
 
 def _scan_failure(tool: str, res: Any, problem: str | None = None) -> dict[str, Any] | None:
@@ -79,11 +85,17 @@ class ToolsetMixin:
             return {"interrupted": True}
         subs = [h for h in osint_tools.parse_subdomains(getattr(res, "output", "") or "", root=domain)
                 if not scope.is_excluded(h, exclusions)]
-        for host in subs[:100]:
+        recorded = subs[:_SUBDOMAIN_RECORD_LIMIT]
+        for host in recorded:
             await self._record_host({"host": host, "source": "subfinder"})
+        omitted = len(subs) - len(recorded)
+        limit_info = ({"not_recorded": omitted, "note": _subdomain_limit_note(len(subs), len(recorded), omitted)}
+                      if omitted else {})
         if (failed := _scan_failure("subfinder", res)):
-            return {**failed, "partial_subdomains": len(subs)} if subs else failed
-        return {"ok": True, "subdomains": len(subs), "sample": subs[:40]}
+            if not subs:
+                return failed
+            return {**failed, "partial_subdomains": len(subs), "recorded": len(recorded), **limit_info}
+        return {"ok": True, "subdomains": len(subs), "recorded": len(recorded), "sample": subs[:40], **limit_info}
 
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
         from .. import secrets_scan
@@ -170,8 +182,8 @@ class ToolsetMixin:
             return {"error": "url required"}
         if (blocked := await self._scope_block(url)):
             return blocked
-        cmd = webscan.build_ffuf_command(url, wordlist=args.get("wordlist"),
-                                         vhost=(args.get("mode") == "vhost"))
+        vhost = args.get("mode") == "vhost"
+        cmd = webscan.build_ffuf_command(url, wordlist=args.get("wordlist"), vhost=vhost)
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
@@ -179,7 +191,7 @@ class ToolsetMixin:
         problem = None if webscan.has_ffuf_report(output) else "ffuf wrote no readable report"
         if (failed := _scan_failure("ffuf", res, problem)):
             return failed
-        results = webscan.parse_ffuf_json(output)
+        results = webscan.parse_ffuf_json(output, vhost=vhost)
         return {"ok": True, "found": len(results), "results": results[:50]}
 
     @staticmethod
