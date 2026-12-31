@@ -127,6 +127,8 @@ def decode_text(data: bytes, limit: int = 20000) -> str | None:
     if not utf16 and b"\x00" in data[:4096]:
         return None
     text = data.decode("utf-16" if utf16 else "utf-8", errors="replace")
+    if "\x00" in text[:4096]:
+        return None
     if text.count("\ufffd") > max(16, len(text) // 50):
         return None
     return text[:limit]

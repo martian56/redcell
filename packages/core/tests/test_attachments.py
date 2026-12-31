@@ -27,3 +27,9 @@ def test_utf16_text_is_read_as_text(encoding, bom):
 def test_mp3_and_binary_data_are_unchanged():
     assert content_type_for("a.mp3", None, b"\xff\xfb\x90") == "audio/mpeg"
     assert decode_text(b"\x01\x00\x02\x00") is None
+
+
+def test_binary_data_that_starts_like_utf16_is_not_text():
+    assert decode_text(b"\xff\xfe" + b"\x00" * 64) is None
+    assert decode_text(b"\xff\xfe\x00\x00" + "open ports".encode("utf-32-le")) is None
+    assert decode_text(b"\xff\xfe" + b"\x00\xd8" * 64) is None
