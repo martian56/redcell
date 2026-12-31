@@ -14,6 +14,8 @@ import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useIsMobile } from '@/lib/useIsMobile';
+import { Link } from 'react-router-dom';
+import { runPath } from '../useConsoleRun';
 import { FilterMenu, onActivate } from './shared';
 
 const SEV_LABEL: Record<Severity, string> = {
@@ -208,6 +210,17 @@ export function FindingsPage() {
                     <span className="k">Finding</span>
                     <span className="v mono">{shortId(sel.id)}</span>
                   </div>
+                  {sel.runId && (
+                    <div className="kv phone:items-center phone:py-0!">
+                      <span className="k">Run</span>
+                      <Link
+                        className="v underline underline-offset-2 phone:inline-flex phone:min-h-[var(--rc-tap-min)] phone:items-center"
+                        to={runPath(sel.sessionId, sel.runId)}
+                      >
+                        Open run
+                      </Link>
+                    </div>
+                  )}
                   <div className="kv">
                     <span className="k">Location</span>
                     <span className="v mono">{sel.location}</span>
