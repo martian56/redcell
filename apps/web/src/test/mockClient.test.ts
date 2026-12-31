@@ -198,6 +198,35 @@ describe('knowledge list and count', () => {
   });
 });
 
+describe('playbooks', () => {
+  const BUILTIN = 'Passive OSINT and subdomain enumeration';
+  const doc = (name: string, description = 'Mine.', body = 'My own notes.') =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
+
+  it.each([
+    ['text without a frontmatter block', 'My own notes.', '422 playbook must start with a frontmatter block'],
+    ['another name in the frontmatter', doc('Other notes'), '422 name in the frontmatter does not match'],
+    ['a missing description', doc('Lab notes', ''), '422 frontmatter is missing a description'],
+    ['an empty body', doc('Lab notes', 'Mine.', ''), '422 playbook body after the frontmatter is empty'],
+  ])('refuses %s', async (_case, body, message) => {
+    await expect(client.skills.save('Lab notes', body)).rejects.toThrow(message);
+    await expect(client.skills.get('Lab notes')).rejects.toThrow('404');
+  });
+
+  it('puts the text of a built-in playbook back when its override is removed', async () => {
+    const before = await client.skills.get(BUILTIN);
+    const body = doc(BUILTIN);
+    expect(await client.skills.save(BUILTIN, body)).toMatchObject({ overridesBuiltin: true, customized: true, body });
+    await client.skills.remove(BUILTIN);
+    expect(await client.skills.get(BUILTIN)).toEqual(before);
+  });
+
+  it('leaves a built-in playbook as it was after switching it off and on', async () => {
+    expect(await client.skills.setEnabled(BUILTIN, false)).toMatchObject({ enabled: false });
+    expect(await client.skills.setEnabled(BUILTIN, true)).toMatchObject({ enabled: true, customized: false });
+  });
+});
+
 describe('plugins', () => {
   it.each([
     ['acme/lab', 'acme/lab'],
