@@ -6,18 +6,14 @@ import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { toast } from '@/components/ui/toast';
+import { copyText } from '@/lib/clipboard';
 import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
 
 const LOOT_KINDS = ['credential', 'token', 'hash', 'file'];
 
 async function copyValue(value: string) {
   if (!value) return;
-  try {
-    await navigator.clipboard.writeText(value);
-    toast('Copied to clipboard', 'success');
-  } catch {
-    toast('Could not copy to clipboard', 'error');
-  }
+  if (await copyText(value)) toast('Copied to clipboard', 'success');
 }
 
 const th =
@@ -28,18 +24,34 @@ export function LootPanel() {
   const query = useLoot(engId);
   const { data, isLoading } = query;
   const [kind, setKind] = useUrlState('lootKind', { default: '', parse: oneOf(LOOT_KINDS), history: 'replace' });
+  const [q, setQ] = useUrlState('lootQuery', { default: '', debounce: 250 });
 
   if (loadFailed(query)) return <LoadError what="the loot" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No loot collected yet.</Empty>;
 
-  const filtered = kind ? data.filter((l) => l.kind === kind) : data;
+  const needle = q.trim().toLowerCase();
+  const filtered = data.filter((l) => {
+    if (kind && l.kind !== kind) return false;
+    if (!needle) return true;
+    return (
+      (l.label ?? '').toLowerCase().includes(needle) ||
+      (l.source ?? '').toLowerCase().includes(needle)
+    );
+  });
 
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Loot</span>
-        <div className="ml-auto w-32 flex-none">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
+          placeholder="Filter loot..."
+          aria-label="Filter loot..."
+          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:min-h-[var(--rc-tap-min)]"
+        />
+        <div className="w-32 flex-none">
           <Select
             value={kind}
             onChange={setKind}
@@ -99,7 +111,7 @@ export function LootPanel() {
           ))}
         </tbody>
       </table>
-      {filtered.length === 0 ? <Empty>No loot of that kind.</Empty> : null}
+      {filtered.length === 0 ? <Empty>No loot matches the filter.</Empty> : null}
       </div>
     </div>
   );
