@@ -196,8 +196,8 @@ After the restart, the Updates page shows the new version and reads Up to date.
 The version endpoint returns the running and latest versions. It needs a signed-in session, so sign in first and pass the session cookie with the request:
 
 ```bash
-read -rp "Username: " username
-read -rsp "Password: " password; echo
+IFS= read -rp "Username: " username
+IFS= read -rsp "Password: " password; echo
 cookies=$(mktemp)
 printf '{"username":"%s","password":"%s"}' "$username" "$password" |
   curl -fsS -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login &&
