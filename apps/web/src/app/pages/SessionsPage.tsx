@@ -8,6 +8,7 @@ import { SessionRow, FilterMenu, sessionHref } from './shared';
 
 const STATUSES = ['all', 'planning', 'active', 'idle', 'archived'] as const;
 const KINDS = ['all', 'general', 'network', 'osint', 'mobile', 'code'] as const;
+const SORTS = ['default', 'name', 'findings'] as const;
 
 export function SessionsPage() {
   const nav = useNavigate();
@@ -15,15 +16,20 @@ export function SessionsPage() {
   const { data: sessions, isLoading } = query;
   const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
+  const [sort, setSort] = useUrlState<string>('sort', { default: 'default', parse: oneOf(SORTS), history: 'replace' });
   const [q, setQ] = useUrlState('q', { default: '', debounce: 250 });
   const needle = q.trim().toLowerCase();
 
-  const rows = (sessions ?? []).filter(
-    (s) =>
-      (status === 'all' || sessionGroup(s) === status) &&
-      (kind === 'all' || s.kind === kind) &&
-      (!needle || [s.name, s.client ?? '', ...(s.targets ?? [])].join(' ').toLowerCase().includes(needle)),
+  const rows = newestActivityFirst(
+    (sessions ?? []).filter(
+      (s) =>
+        (status === 'all' || sessionGroup(s) === status) &&
+        (kind === 'all' || s.kind === kind) &&
+        (!needle || [s.name, s.client ?? '', ...(s.targets ?? [])].join(' ').toLowerCase().includes(needle)),
+    ),
   );
+  if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  else if (sort === 'findings') rows.sort((a, b) => b.findingsCount - a.findingsCount);
 
   return (
     <div className="wrap">
@@ -62,6 +68,16 @@ export function SessionsPage() {
             { value: 'code', label: 'Code scan' },
           ]}
         />
+        <FilterMenu
+          prefix="Sort: "
+          value={sort}
+          onChange={setSort}
+          options={[
+            { value: 'default', label: 'Default' },
+            { value: 'name', label: 'Name' },
+            { value: 'findings', label: 'Most findings' },
+          ]}
+        />
       </div>
       <div className="card">
         <div className="card-b" style={{ padding: '12px 2px 4px' }}>
@@ -98,7 +114,7 @@ export function SessionsPage() {
                   </td>
                 </tr>
               ) : (
-                newestActivityFirst(rows).map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
+                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
               )}
             </tbody>
           </table>
