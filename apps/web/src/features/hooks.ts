@@ -1148,6 +1148,18 @@ export function usePlan(runId: string | null) {
   });
 }
 
+export function useLiveUpdatesHealth() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['system', 'health'],
+    queryFn: () => api.system.health(),
+    enabled: typeof api.system?.health === 'function',
+    refetchInterval: (q) => (q.state.data?.checks.redis === 'down' ? 3_000 : 10_000),
+    refetchOnWindowFocus: true,
+    retry: false,
+  });
+}
+
 export function useVersion() {
   const api = useApi();
   return useQuery({
