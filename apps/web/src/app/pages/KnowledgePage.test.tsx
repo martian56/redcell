@@ -405,7 +405,8 @@ describe('KnowledgePage colors', () => {
     const bar = track.firstElementChild as HTMLElement;
     expect(token(bar.style.background)).toBe(fill);
     expect(tokens).toContain(`${fill}:`);
-    expect(tokens).toContain(`${token(track.style.background)}:`);
+    expect(token(track.style.background)).toBe('--line');
+    expect(tokens).toContain('--line:');
   });
 
   it('draws the line between search results with a defined color', async () => {
@@ -413,6 +414,7 @@ describe('KnowledgePage colors', () => {
     vi.spyOn(h.client.memory, 'search').mockResolvedValue([{ ...entry!, content: 'Found entry' }]);
     renderAt('/knowledge?q=sqli');
     const row = (await screen.findAllByText('Found entry')).map((el) => el.closest<HTMLElement>('.fitem')).find(Boolean)!;
-    expect(tokens).toContain(`${token(row.style.borderBottom)}:`);
+    expect(token(row.style.borderBottom)).toBe('--line');
+    expect(tokens).toContain('--line:');
   });
 });
