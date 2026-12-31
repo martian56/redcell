@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useIntel } from '@/features/hooks';
+import { useUrlState } from '@/lib/urlState';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Icon } from '@/components/ui/Icon';
 import { copyText } from '@/lib/clipboard';
+import { Select } from '@/components/ui/Dropdown';
 import type { IntelEntity } from '@redcell/api-client';
 
 const TYPE_TONE: Record<string, string> = {
@@ -52,12 +54,20 @@ export function IntelPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
   const query = useIntel(sessionId);
   const { data, isLoading } = query;
+  const [q, setQ] = useUrlState('intelQuery', { default: '', debounce: 250 });
+  const [typeParam, setType] = useUrlState('intelType', { default: '', history: 'replace' });
 
   const byId = useMemo(() => {
     const m = new Map<string, IntelEntity>();
     for (const e of data?.entities ?? []) m.set(e.id, e);
     return m;
   }, [data]);
+
+  const types = useMemo(
+    () => [...new Set((data?.entities ?? []).map((e) => e.type).filter((t) => t !== ''))].sort((a, b) => a.localeCompare(b)),
+    [data],
+  );
+  const type = types.includes(typeParam) ? typeParam : '';
 
   const relationsFor = (id: string) =>
     (data?.relations ?? [])
@@ -71,13 +81,22 @@ export function IntelPanel() {
       .filter((x): x is { label: string; other: IntelEntity } => !!x && !!x.other);
 
   const groups = useMemo(() => {
+    const needle = q.trim().toLowerCase();
     const g = new Map<string, IntelEntity[]>();
     for (const e of data?.entities ?? []) {
+      if (type && e.type !== type) continue;
+      if (needle) {
+        const hit =
+          (e.value ?? '').toLowerCase().includes(needle) ||
+          (e.label ?? '').toLowerCase().includes(needle) ||
+          (e.source ?? '').toLowerCase().includes(needle);
+        if (!hit) continue;
+      }
       if (!g.has(e.type)) g.set(e.type, []);
       g.get(e.type)!.push(e);
     }
     return [...g.entries()];
-  }, [data]);
+  }, [data, type, q]);
 
   if (loadFailed(query)) return <LoadError what="the intel" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -85,15 +104,38 @@ export function IntelPanel() {
     return <Empty>No intel yet. OSINT runs record people, emails, usernames, orgs, and breaches here.</Empty>;
 
   return (
-    <div className="h-full overflow-auto p-3">
-      {groups.map(([type, ents]) => (
-        <div key={type} className="mb-3">
+    <div className="flex h-full flex-col">
+      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          data-unsaved={false}
+          placeholder="Filter intel..."
+          aria-label="Filter intel"
+          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:min-h-[var(--rc-tap-min)]"
+        />
+        <div className="w-32 flex-none">
+          <Select
+            value={type}
+            onChange={setType}
+            placeholder="Type"
+            className="!h-7 !py-0 !text-[11px] phone:min-h-[var(--rc-tap-min)]"
+            options={[
+              { value: '', label: 'All types' },
+              ...types.map((t) => ({ value: t, label: t })),
+            ]}
+          />
+        </div>
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto p-3">
+      {groups.length === 0 ? <Empty>No intel matches the filter.</Empty> : groups.map(([groupType, ents]) => (
+        <div key={groupType} className="mb-3">
           <div className="mb-1.5 flex items-center gap-2">
             <span
               className="rounded-[4px] px-2 py-0.5 font-mono text-[10px] font-bold uppercase"
-              style={{ color: tone(type), backgroundColor: `color-mix(in srgb, ${tone(type)} 16%, transparent)` }}
+              style={{ color: tone(groupType), backgroundColor: `color-mix(in srgb, ${tone(groupType)} 16%, transparent)` }}
             >
-              {type}
+              {groupType}
             </span>
             <span className="font-mono text-[10px] text-faint">{ents.length}</span>
           </div>
@@ -123,6 +165,7 @@ export function IntelPanel() {
           })}
         </div>
       ))}
+      </div>
     </div>
   );
 }
