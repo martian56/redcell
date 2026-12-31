@@ -116,19 +116,47 @@ def select(provider: str, models: dict, today: dt.date) -> list[str]:
     return ids
 
 
-def build(payload: dict, old: dict, today: dt.date) -> dict:
+def provider_models(payload: dict, provider: str) -> dict:
+    entry = payload.get(SOURCES[provider])
+    models = entry.get("models") if isinstance(entry, dict) else None
+    return models if isinstance(models, dict) else {}
+
+
+def kept_reason(provider: str, payload: dict) -> str:
+    if not isinstance(payload.get(SOURCES[provider]), dict):
+        return "provider missing from response"
+    models = provider_models(payload, provider)
+    if not models:
+        return "no models in response"
+    entries = [m for m in models.values() if isinstance(m, dict)]
+    if entries and all(m.get("status") == "deprecated" for m in entries):
+        return "all models deprecated"
+    return "no usable models"
+
+
+def build_with_reasons(payload: dict, old: dict, today: dt.date) -> tuple[dict[str, list[str]], dict[str, str]]:
     out: dict[str, list[str]] = {}
-    for provider, source in SOURCES.items():
-        models = (payload.get(source) or {}).get("models") or {}
-        picked = select(provider, models, today) if isinstance(models, dict) else []
-        out[provider] = picked or list(old.get(provider) or [])
-    return out
+    kept: dict[str, str] = {}
+    for provider in SOURCES:
+        picked = select(provider, provider_models(payload, provider), today)
+        if picked:
+            out[provider] = picked
+        else:
+            previous = list(old.get(provider) or [])
+            out[provider] = previous
+            if previous:
+                kept[provider] = kept_reason(provider, payload)
+    return out, kept
+
+
+def build(payload: dict, old: dict, today: dt.date) -> dict:
+    return build_with_reasons(payload, old, today)[0]
 
 
 def prices(payload: dict, catalog: dict, old: dict) -> dict:
     out: dict[str, dict[str, list[float]]] = {}
     for provider, ids in catalog.items():
-        models = (payload.get(SOURCES[provider]) or {}).get("models") or {}
+        models = provider_models(payload, provider)
         table: dict[str, list[float]] = {}
         for mid in ids:
             cost = (models.get(mid) or {}).get("cost") or {}
@@ -146,7 +174,7 @@ def capabilities(payload: dict, catalog: dict, old: dict) -> dict:
     else the family rules."""
     out: dict[str, dict[str, dict]] = {}
     for provider, ids in catalog.items():
-        models = (payload.get(SOURCES[provider]) or {}).get("models") or {}
+        models = provider_models(payload, provider)
         before = old.get(provider) or {}
         table: dict[str, dict] = {}
         for mid in ids:
@@ -190,8 +218,8 @@ def specialists(payload: dict, old: dict | None = None) -> dict:
     """Speech, transcription, image generation and embedding models models.dev lists for each provider.
     A provider models.dev lists no models for keeps its entries from old."""
     out: dict[str, dict[str, dict]] = {}
-    for provider, source in SOURCES.items():
-        models = (payload.get(source) or {}).get("models") or {}
+    for provider in SOURCES:
+        models = provider_models(payload, provider)
         if not models:
             out[provider] = dict((old or {}).get(provider) or {})
             continue
@@ -252,7 +280,7 @@ def main() -> int:
         return 1
 
     old = json.loads(CATALOG.read_text(encoding="utf-8")) if CATALOG.exists() else {}
-    new = build(payload, old, dt.datetime.now(dt.UTC).date())
+    new, kept = build_with_reasons(payload, old, dt.datetime.now(dt.UTC).date())
     if not any(new.values()):
         print("no models for any provider, refusing to clear the catalog", file=sys.stderr)
         return 1
@@ -268,6 +296,9 @@ def main() -> int:
 
     for provider, models in new.items():
         before = old.get(provider) or []
+        if provider in kept:
+            print(f"{provider}: {len(models)} models (kept old list: {kept[provider]})")
+            continue
         added = [m for m in models if m not in before]
         removed = [m for m in before if m not in models]
         print(f"{provider}: {len(models)} models ({len(added)} added, {len(removed)} removed)")

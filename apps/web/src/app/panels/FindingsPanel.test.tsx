@@ -175,4 +175,30 @@ describe('FindingsPanel', () => {
     fireEvent.keyDown(within(row).getByRole('button', { name: 'Edit' }), { key: 'Enter' });
     expect(useUI.getState().selection).toBeNull();
   });
+
+  it('sorts newest first by default and by severity then CVSS when Most severe first is selected', async () => {
+    const base = createMockClient();
+    h.client = {
+      ...base,
+      findings: {
+        ...base.findings,
+        list: async () => [
+          { id: 'f-high-low', sessionId: 'ses-acme', title: 'High lower', severity: 'high', cvss: 7.2, location: '/b', status: 'candidate', createdAt: '2026-12-02T00:00:00Z' },
+          { id: 'f-info', sessionId: 'ses-acme', title: 'Info note', severity: 'info', cvss: 0.0, location: '/a', status: 'candidate', createdAt: '2026-12-03T00:00:00Z' },
+          { id: 'f-crit', sessionId: 'ses-acme', title: 'Critical bug', severity: 'critical', cvss: 9.8, location: '/c', status: 'candidate', createdAt: '2026-12-01T00:00:00Z' },
+          { id: 'f-high-top', sessionId: 'ses-acme', title: 'High higher', severity: 'high', cvss: 8.6, location: '/d', status: 'candidate', createdAt: '2026-12-01T12:00:00Z' },
+        ],
+      },
+    };
+    show();
+    await screen.findByText('f-info');
+    const rowIds = () =>
+      Array.from(document.querySelectorAll('tbody tr')).map((r) => r.querySelector('td')?.textContent?.trim());
+
+    expect(rowIds()).toEqual(['f-info', 'f-high-low', 'f-high-top', 'f-crit']);
+
+    fireEvent.click(screen.getByText('Newest first'));
+    fireEvent.click(within(screen.getByRole('listbox')).getByText('Most severe first'));
+    expect(rowIds()).toEqual(['f-crit', 'f-high-top', 'f-high-low', 'f-info']);
+  });
 });
