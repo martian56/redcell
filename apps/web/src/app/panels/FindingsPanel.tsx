@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { ChatAttachment, Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
+import { formatBytes } from '@/lib/format';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
@@ -23,13 +24,6 @@ import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments'
 const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
 const SORT_OPTIONS = ['newest', 'severity'] as const;
 const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-
-function formatBytes(n: number): string {
-  if (!n) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
 
 function locPath(loc: string): string {
   try { const u = new URL(loc.split(/\s/)[0]!); return (u.host + u.pathname).toLowerCase(); } catch { return loc.toLowerCase().split(/\s/)[0]!; }
