@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import posixpath
 import re
+import shlex
 
 from ...config import settings
 from ...cwe import validate_cwe
 from ...db import session_scope
+from ...repositories import events as events_repo
 from ...repositories import files as files_repo
 from ...repositories import finding_history as finding_history_repo
 from ...repositories import findings as findings_repo
@@ -102,6 +105,133 @@ def cut_short_runs(runs) -> list:
             for r in runs if r.status == "stopped" and r.failure_reason]
 
 
+_SOURCE_ROOT = "/src"
+_READ_COMMANDS = frozenset({
+    "cat", "sed", "nl", "head", "tail", "less", "more", "bat", "awk", "grep", "egrep", "fgrep", "rg", "wc",
+})
+_SCRIPT_COMMANDS = frozenset({"sed", "awk", "grep", "egrep", "fgrep", "rg"})
+_VALUE_FLAGS = {
+    "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
+    "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
+    "nl": frozenset({"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"}),
+    "sed": frozenset({"-e", "-f"}),
+    "awk": frozenset({"-F", "-v", "-f"}),
+    "grep": frozenset({
+        "-e", "-f", "-A", "-B", "-C", "-m", "-d", "--include", "--exclude", "--exclude-dir", "--max-count",
+    }),
+    "egrep": frozenset({
+        "-e", "-f", "-A", "-B", "-C", "-m", "-d", "--include", "--exclude", "--exclude-dir", "--max-count",
+    }),
+    "fgrep": frozenset({
+        "-e", "-f", "-A", "-B", "-C", "-m", "-d", "--include", "--exclude", "--exclude-dir", "--max-count",
+    }),
+    "rg": frozenset({
+        "-e", "-f", "-A", "-B", "-C", "-m", "-g", "-t", "-T", "--glob", "--type", "--type-not", "--max-count",
+    }),
+}
+_KNOWN_FILENAMES = frozenset({
+    "dockerfile", "makefile", "procfile", "jenkinsfile", "rakefile", "gemfile", "vagrantfile",
+    ".env", ".gitignore", ".htaccess",
+})
+_REDIR_TOKENS = frozenset({">", ">>", "<", "2>", "2>>", "1>", "1>>", "&>"})
+_SEP_TOKENS = frozenset({"|", "||", "&&", ";"})
+
+
+def _split_shell_segments(command: str) -> list[list[str]]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return []
+    segments: list[list[str]] = []
+    cur: list[str] = []
+    for tok in tokens:
+        if tok in _SEP_TOKENS:
+            if cur:
+                segments.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segments.append(cur)
+    return segments
+
+
+def _normalize_src_file(token: str, cwd: str) -> str | None:
+    if not token or token.endswith("/") or any(ch in token for ch in ("*", "?", "$")):
+        return None
+    if re.match(r"^[a-z]+://", token, re.I):
+        return None
+    joined = token if token.startswith("/") else posixpath.join(cwd, token)
+    norm = posixpath.normpath(joined)
+    if norm == _SOURCE_ROOT or not norm.startswith(_SOURCE_ROOT + "/"):
+        return None
+    rel = norm[len(_SOURCE_ROOT) + 1:]
+    parts = rel.split("/")
+    if not rel or ".git" in parts or ".." in parts:
+        return None
+    base = parts[-1]
+    if base.lower() not in _KNOWN_FILENAMES and "." not in base[1:]:
+        return None
+    return rel
+
+
+def reviewed_files(events) -> list[str]:
+    """Source files read via recorded tool commands in a code review session."""
+    found: set[str] = set()
+    for ev in events or []:
+        if getattr(ev, "type", None) != "tool":
+            continue
+        text = (getattr(ev, "text", None) or "").strip()
+        if not text.startswith("$ "):
+            continue
+        cwd = _SOURCE_ROOT
+        for seg in _split_shell_segments(text[2:]):
+            cmd = posixpath.basename(seg[0])
+            if cmd == "cd":
+                if len(seg) >= 2 and seg[1] and "$" not in seg[1]:
+                    target = seg[1] if seg[1].startswith("/") else posixpath.join(cwd, seg[1])
+                    norm = posixpath.normpath(target)
+                    if norm == _SOURCE_ROOT or norm.startswith(_SOURCE_ROOT + "/"):
+                        cwd = norm
+                continue
+            if cmd not in _READ_COMMANDS:
+                continue
+            value_flags = _VALUE_FLAGS.get(cmd, frozenset())
+            has_expr = cmd not in _SCRIPT_COMMANDS
+            end_opts = False
+            i = 1
+            while i < len(seg):
+                tok = seg[i]
+                i += 1
+                if tok in _REDIR_TOKENS:
+                    i += 1
+                    continue
+                if re.match(r"^[0-9&]*[><]+.+", tok):
+                    continue
+                if not end_opts and tok == "--":
+                    end_opts = True
+                    continue
+                if not end_opts and tok.startswith("-") and tok != "-":
+                    if tok in ("-e", "-f", "--regexp", "--file"):
+                        has_expr = True
+                        i += 1
+                    elif tok.startswith(("-e", "-f", "--regexp=", "--file=")):
+                        has_expr = True
+                    elif tok in value_flags:
+                        i += 1
+                    continue
+                if not has_expr:
+                    has_expr = True
+                    continue
+                rel = _normalize_src_file(tok, cwd)
+                if rel:
+                    found.add(rel)
+    return sorted(found)
+
+
 _FALLBACK_NOTICE = {
     NO_MODEL: ("no model with a working API key is set up for this session",
                "Add a key in Settings, then generate the report again."),
@@ -123,7 +253,8 @@ def report_ready_body(title: str | None, narrative: dict) -> str:
 
 
 def build_json_export(*, report_ref, title, kind, generated_at, session, findings, hosts, loot,
-                      intel_entities, narrative, left_on_target=None, cut_short=None) -> dict:
+                      intel_entities, narrative, left_on_target=None, cut_short=None,
+                      files_reviewed=None) -> dict:
     return {
         "schemaVersion": JSON_SCHEMA_VERSION,
         "reportId": report_ref, "title": title, "kind": kind, "generatedAt": generated_at,
@@ -139,6 +270,7 @@ def build_json_export(*, report_ref, title, kind, generated_at, session, finding
                   for e in intel_entities],
         "leftOnTarget": left_on_target_json(left_on_target),
         "cutShortRuns": cut_short or [],
+        "filesReviewed": list(files_reviewed or []),
     }
 
 
@@ -192,6 +324,10 @@ async def generate_report(report_id: str) -> None:
                               *await target_artifacts_repo.outstanding(s, report.session_id)]
             cut_short = cut_short_runs(await runs_repo.list_for_session(s, report.session_id))
             kind = session.kind or "network"
+            files_reviewed = (
+                reviewed_files(await events_repo.list_for_session(s, report.session_id, type="tool"))
+                if kind == "code" else []
+            )
             cfg = await settings_repo.get(s)
             base = LlmSettings(**cfg.llm) if cfg.llm else LlmSettings()
             brand = ReportSettings(**cfg.report) if cfg.report else ReportSettings()
@@ -229,6 +365,7 @@ async def generate_report(report_id: str) -> None:
                     "kind": kind, "intel": intel_entities, "evidence_map": evidence_map,
                     "evidence_images": evidence_images, "left_on_target": left_on_target,
                     "cut_short": cut_short, "operator_fields": operator_fields,
+                    "files_reviewed": files_reviewed,
                 }
                 data = await asyncio.to_thread(build_pdf, ctx)
             elif fmt == "json":
@@ -236,7 +373,7 @@ async def generate_report(report_id: str) -> None:
                     report_ref=report_ref, title=title, kind=kind, generated_at=generated_at,
                     session=session, findings=findings, hosts=hosts, loot=loot,
                     intel_entities=intel_entities, narrative=narrative, left_on_target=left_on_target,
-                    cut_short=cut_short,
+                    cut_short=cut_short, files_reviewed=files_reviewed,
                 ), indent=2).encode()
             elif fmt == "sarif":
                 data = json.dumps(build_sarif(findings), indent=2).encode()

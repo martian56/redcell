@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 from redcell_core.engine.reporting import narrative as narrative_mod
 from redcell_core.engine.reporting import pdf as pdf_mod
-from redcell_core.engine.reporting.generate import build_json_export, select_report_findings
+from redcell_core.engine.reporting.generate import build_json_export, reviewed_files, select_report_findings
 from redcell_core.engine.reporting.pdf import build_pdf
 from redcell_core.engine.reporting.sarif import build_sarif
 from redcell_core.engine.reporting.text import humanize
@@ -1129,3 +1129,83 @@ def test_every_session_kind_has_its_own_fallback_overview():
     overviews = narrative_mod._FALLBACK_OVERVIEW
     assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
     assert len(set(overviews.values())) == len(overviews)
+
+
+def test_code_review_renders_prose_evidence_as_body_and_numbered_lines_in_box():
+    prose = _finding(
+        evidence_request=None,
+        evidence_response="The login handler builds a SQL query by concatenating user input without escaping.",
+        remediation="Parameterize the query.",
+    )
+    numbered = _finding(
+        evidence_request=None,
+        evidence_response="214: cursor.execute(f\"SELECT * FROM users WHERE id={uid}\")",
+        remediation="Parameterize the query.",
+    )
+    st = pdf_mod._styles()
+    prose_block = pdf_mod._finding_detail(st, prose, {}, kind="code")
+    ev_idx = next(i for i, b in enumerate(prose_block) if getattr(b, "getPlainText", lambda: "")() == "Evidence")
+    assert prose_block[ev_idx + 1].style.name == "rc_body"
+
+    numbered_block = pdf_mod._finding_detail(st, numbered, {}, kind="code")
+    ev_idx = next(i for i, b in enumerate(numbered_block) if getattr(b, "getPlainText", lambda: "")() == "Evidence")
+    assert numbered_block[ev_idx + 1].style.name == "rc_evidence"
+
+    network_block = pdf_mod._finding_detail(st, prose, {}, kind="network")
+    ev_idx = next(i for i, b in enumerate(network_block) if getattr(b, "getPlainText", lambda: "")() == "Evidence")
+    assert network_block[ev_idx + 1].style.name == "rc_evidence"
+
+
+def test_code_review_prose_with_https_url_is_not_treated_as_code():
+    assert not pdf_mod._looks_like_code(
+        "The endpoint redirects to https://example.com without checking the target host."
+    )
+    assert pdf_mod._looks_like_code("  42 | const q = 'SELECT * FROM users WHERE id=' + id;")
+    assert pdf_mod._looks_like_code("src/auth.py:12: password = 'secret'")
+
+
+def test_reviewed_files_extracts_source_files_from_tool_events():
+    events = [
+        SimpleNamespace(type="thought", text="$ cat /src/ignored.py"),
+        SimpleNamespace(type="tool", text="note without command prefix /src/ignored2.py"),
+        SimpleNamespace(type="tool", text="$ nl -ba /src/app/auth.py | sed -n '1,40p'"),
+        SimpleNamespace(type="tool", text="$ sed -n '10,30p' /src/api/users.py"),
+        SimpleNamespace(type="tool", text="$ sed -n -e '1,5p' /src/api/roles.py"),
+        SimpleNamespace(type="tool", text="$ rg -n 'a|b' /src/db/queries.py /src/db /src"),
+        SimpleNamespace(type="tool", text="$ grep -rn -e secret /src/config/settings.py /src/config/ 2>/dev/null"),
+        SimpleNamespace(type="tool", text="$ cd /src/web && head -n 50 views.py && cat ../Dockerfile"),
+        SimpleNamespace(type="tool", text="$ cat /src/.git/HEAD /etc/passwd /src/app/*.py"),
+        SimpleNamespace(type="tool", text="$ find /src -name '*.py'"),
+        SimpleNamespace(type="tool", text='$ cat "/src/My App/main.py" /src/app/auth.py'),
+    ]
+    assert reviewed_files(events) == [
+        "Dockerfile",
+        "My App/main.py",
+        "api/roles.py",
+        "api/users.py",
+        "app/auth.py",
+        "config/settings.py",
+        "db/queries.py",
+        "web/views.py",
+    ]
+
+
+def test_pdf_and_json_include_files_reviewed(monkeypatch):
+    files = [f"src/mod{i:03d}.py" for i in range(pdf_mod.MAX_REVIEWED_FILES + 2)]
+    shown = _rendered(monkeypatch)
+    data = build_pdf(_base_ctx([], _narrative(with_findings=False), kind="code", files_reviewed=files))
+    assert data[:5] == b"%PDF-"
+    assert "Files Reviewed" in shown
+    assert f"{len(files)} source files read via recorded commands during this review." in shown
+    assert any("src/mod000.py" in t and "and 2 more" in t for t in shown)
+    assert all("src/mod200.py" not in t for t in shown)
+
+    export = build_json_export(
+        report_ref="R", title="T", kind="code", generated_at="t", session=_session(),
+        findings=[], hosts=[], loot=[], intel_entities=[], narrative={}, files_reviewed=files,
+    )
+    assert export["filesReviewed"] == files
+
+    shown.clear()
+    build_pdf(_base_ctx([], _narrative(with_findings=False), kind="code"))
+    assert "Files Reviewed" not in shown
