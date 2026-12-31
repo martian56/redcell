@@ -14,8 +14,8 @@ describe('shellQuote', () => {
   });
 
   it('escapes CR, NUL, and control characters using ANSI-C quoting', () => {
-    expect(shellQuote("a\rb\x00\x1b[31m'\\")).toBe("$'a\\rb\\x00\\x1b[31m\\'\\\\'");
-    expect(shellQuote('a\r\nb\t\x7f')).toBe("$'a\\r\\nb\\t\\x7f'");
+    expect(shellQuote("a\rb\x00\x1b[31m'\\")).toBe("$'a\\rb\\000\\033[31m\\047\\\\'");
+    expect(shellQuote('a\r\nb\t\x7f')).toBe("$'a\\r\\nb\\t\\177'");
   });
 });
 
@@ -72,7 +72,7 @@ describe('toCurl', () => {
         requestHeaders: 'X-Empty:\nX-Flag: 1',
         requestBody: '@/etc/passwd',
       }),
-    ).toBe("curl -X 'PUT' -H 'X-Empty:' -H 'X-Flag: 1' --data-raw '@/etc/passwd' 'https://target.example/item'");
+    ).toBe("curl -X 'PUT' -H 'X-Empty;' -H 'X-Flag: 1' --data-raw '@/etc/passwd' 'https://target.example/item'");
   });
 
   it('escapes multiline and binary control-character bodies safely', () => {
@@ -90,7 +90,33 @@ describe('toCurl', () => {
         url: 'https://target.example/bin',
         requestBody: 'a\x00b\r\nc\x1b[2J',
       }),
-    ).toBe("curl -X 'POST' --data-raw $'a\\x00b\\r\\nc\\x1b[2J' 'https://target.example/bin'");
+    ).toBe("curl -X 'POST' --data-raw $'a\\000b\\r\\nc\\033[2J' 'https://target.example/bin'");
+  });
+
+  it('never leaves a bare single quote inside ANSI-C quoting', () => {
+    expect(shellQuote("\r'; id #")).toBe("$'\\r\\047; id #'");
+  });
+
+  it('skips header lines whose name curl would read as a file', () => {
+    expect(
+      toCurl({ method: 'GET', url: 'https://target.example/', requestHeaders: '@/etc/passwd: x\nX-Test: 1' }),
+    ).toBe("curl -H 'X-Test: 1' 'https://target.example/'");
+  });
+
+  it('sends URLs with brackets, braces and dot segments unchanged', () => {
+    expect(toCurl({ method: 'GET', url: 'https://target.example/a?ids[]=1&t={{7*7}}' })).toBe(
+      "curl --globoff 'https://target.example/a?ids[]=1&t={{7*7}}'",
+    );
+    expect(toCurl({ method: 'GET', url: 'https://target.example/files/../../etc/passwd' })).toBe(
+      "curl --path-as-is 'https://target.example/files/../../etc/passwd'",
+    );
+    expect(toCurl({ method: 'GET', url: 'https://target.example/a.b/v1.2?f=..' })).toBe(
+      "curl 'https://target.example/a.b/v1.2?f=..'",
+    );
+  });
+
+  it('uses --head for HEAD so curl does not wait for a body', () => {
+    expect(toCurl({ method: 'HEAD', url: 'https://target.example/' })).toBe("curl --head 'https://target.example/'");
   });
 
   it('guards against leading dashes in the URL', () => {
