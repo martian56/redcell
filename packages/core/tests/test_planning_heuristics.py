@@ -117,6 +117,8 @@ def test_provisional_name_follows_the_target_or_the_first_words():
     assert provisional_name("look into the phishing campaign against our finance team now") == (
         "Look into the phishing campaign against...")
     assert provisional_name("") == "New session"
+    assert provisional_name("Scan 192.168.1.0/24") == "192.168.1.0/24 assessment"
+    assert provisional_name("sweep 10.0.0.0/8 today") == "10.0.0.0/8 assessment"
 
 
 def test_a_bare_ip_becomes_the_target():
