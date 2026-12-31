@@ -1,5 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal as XTerm } from '@xterm/xterm';
+import { Terminal as XTerm, type IBuffer } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
 import { errorStatus } from '@/lib/errors';
 import { trackLink } from '@/lib/liveLink';
@@ -298,7 +298,12 @@ export async function readTerminalText(shellId: string): Promise<string> {
 }
 
 export function bufferText(term: Pick<XTerm, 'buffer'>): string {
-  const buf = term.buffer.active;
+  const { active, normal } = term.buffer;
+  const shown = active.type === 'alternate' ? [normal, active] : [active];
+  return shown.map(linesOf).filter(Boolean).join('\n');
+}
+
+function linesOf(buf: IBuffer): string {
   const lines: string[] = [];
   for (let i = 0; i < buf.length; i += 1) {
     const line = buf.getLine(i);
