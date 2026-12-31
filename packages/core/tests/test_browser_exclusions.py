@@ -1899,3 +1899,44 @@ async def test_plain_http_excluded_while_waiting_for_request_never_dials_upstrea
     proxy.close_excluded()
     await asyncio.wait_for(task, 2)
     assert seen.dialled == [] and writer.closed and proxy.tunnels == {}
+
+
+@pytest.mark.parametrize("added, resolved, expect_blocked", [
+    ("app.test", [], "app.test"),
+    ("10.0.0.0/24", ["10.0.0.5"], "app.test (10.0.0.5)"),
+    ("10.0.0.0/24", ["192.0.2.10"], None),
+])
+async def test_plain_http_rechecks_exclusions_after_opening_upstream(tmp_path, added, resolved, expect_blocked):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    blocked_path = str(tmp_path / "blocked.json")
+    mod.write_exclusions([], path)
+    up_writer = _Writer()
+    opened = asyncio.Event()
+
+    async def connect(_address, _port, **_kw):
+        opened.set()
+        await asyncio.sleep(0)
+        mod.write_exclusions([added], path)
+        return asyncio.StreamReader(), up_writer
+
+    async def resolve(_host):
+        return resolved
+
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(blocked_path),
+        resolve=resolve,
+        connect=connect,
+        upstream=mod.UpstreamProxy(scheme="http", host="egress.local", port=8080),
+    )
+    reader, writer = _socks_client("app.test", 80)
+    reader.feed_data(b"GET /page HTTP/1.1\r\nHost: app.test\r\n\r\n")
+    await asyncio.wait_for(proxy.handle(reader, writer), 2)
+    assert opened.is_set()
+    assert up_writer.data == b"" and up_writer.closed and writer.closed
+    entries = mod.read_blocked_state(blocked_path)[1]
+    if expect_blocked is not None:
+        assert entries and entries[-1]["host"] == expect_blocked
+    else:
+        assert entries == []

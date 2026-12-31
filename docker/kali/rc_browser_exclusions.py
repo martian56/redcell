@@ -1262,7 +1262,7 @@ class ExclusionProxy:
                 streams = await self._attempt(
                     host,
                     tracked_address,
-                    lambda _d, _p, p=payload: self._send_upstream_http(p),
+                    lambda _d, _p, p=payload: self._send_upstream_http(host, port, tracked_address, p),
                     host,
                     port,
                 )
@@ -1428,9 +1428,23 @@ class ExclusionProxy:
             return await self.connect(proxy.host, proxy.port, ssl=True)
         return await self.connect(proxy.host, proxy.port)
 
-    async def _send_upstream_http(self, payload: bytes) -> tuple[Any, Any]:
+    async def _send_upstream_http(
+        self, host: str, port: int, address: str, payload: bytes
+    ) -> tuple[Any, Any] | None:
         reader, writer = await self._open_upstream()
         try:
+            refused = self._refuse_reason(host, [address] if address else [])
+            if refused is not None:
+                label, unreadable = refused
+                self.blocked.record(
+                    url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable
+                )
+                writer.close()
+                return None
+            if self._names_addresses_active():
+                await self._resolve_and_check(host, port, direct=False)
+                writer.close()
+                return None
             writer.write(payload)
             await writer.drain()
         except BaseException:
