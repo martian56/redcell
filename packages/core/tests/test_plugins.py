@@ -12,7 +12,7 @@ import pytest
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.skills import MAX_SKILL_BYTES, clear_cache, parse_skill_text, resolve_skills, select_skills
 from redcell_core.skills import plugins as plugins_mod
-from redcell_core.skills.plugins import PluginError, read_plugin
+from redcell_core.skills.plugins import PluginError, clean_text, read_plugin
 
 MANIFEST = {"name": "lab-skills", "description": "Lab playbooks.", "version": "1.2.0",
             "author": {"name": "Lab team"}, "homepage": "https://example.com/lab", "license": "MIT"}
@@ -87,6 +87,20 @@ def test_manifest_fields_are_cleaned():
         "skills/a/SKILL.md": _skill("alpha")}), "repo")
     assert bundle.name == "abc"
     assert (bundle.version, bundle.description, bundle.homepage, bundle.author) == ("2", "", "", "5")
+
+
+@pytest.mark.parametrize(("value", "limit", "expected"), [
+    (" a\n b\tc ", 10, "a b c"),
+    ("a\u200bb\x07c", 9, "abc"),
+    ("abcdef", 3, "abc"),
+    (3, 5, "3"),
+    (1.5, 10, "1.5"),
+    (True, 5, ""),
+    (None, 5, ""),
+    (["x"], 10, ""),
+])
+def test_clean_text(value, limit, expected):
+    assert clean_text(value, limit) == expected
 
 
 @pytest.mark.parametrize(("front", "expected"), [
