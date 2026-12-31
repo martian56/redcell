@@ -37,7 +37,19 @@ def test_scp_style_git_address_is_a_code_review():
     assert p.kind == "code"
 
 
-@pytest.mark.parametrize("url", ["https://acme.github.io/app", "https://acme.gitbook.io/docs", "https://acme.io/.git/config"])
+@pytest.mark.parametrize("address", [
+    "https://git.acme.io/team/repo.git", "https://git.acme.io/team/repo.git/", "https://git.acme.io/team/repo.git?ref=main",
+    "https://git.acme.io/team/repo.git#main", "ssh://" + "git" + "@git.acme.io:2222/team/repo.git", "[https://git.acme.io/repo.git]",
+])
+def test_clone_addresses_are_a_code_review(address):
+    p = enrich_proposal(None, f"review {address}, please")
+    assert p is not None
+    assert p.kind == "code"
+    assert p.source is not None and p.source.endswith("/repo.git")
+
+
+@pytest.mark.parametrize("url", ["https://acme.github.io/app", "https://acme.gitbook.io/docs", "https://acme.io/.git/config",
+                                 "https://www.git.acme.io/login"])
 def test_git_inside_a_host_name_is_not_a_repository(url):
     p = enrich_proposal(None, f"scan {url}")
     assert p is not None
