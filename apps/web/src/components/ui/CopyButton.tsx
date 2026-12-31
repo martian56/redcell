@@ -4,20 +4,21 @@ import { toast } from './toast';
 
 /** Copies `text` as it is. The icon turns into a check for a moment. */
 export function CopyButton({ text, label }: { text: string; label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [copies, setCopies] = useState(0);
+  const copied = copies > 0;
 
   useEffect(() => {
     if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1500);
+    const timer = setTimeout(() => setCopies(0), 1500);
     return () => clearTimeout(timer);
-  }, [copied]);
+  }, [copies, copied]);
 
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopied(true);
+      setCopies((n) => n + 1);
     } catch {
-      setCopied(false);
+      setCopies(0);
       toast('Could not copy to clipboard', 'error');
     }
   };

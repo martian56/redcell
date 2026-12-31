@@ -143,6 +143,23 @@ describe('FindingsPage', () => {
       expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
     });
 
+    it('shows the check for the full time after each copy', async () => {
+      await openPage();
+      vi.useFakeTimers();
+      try {
+        const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })));
+        await press('Copy location');
+        act(() => vi.advanceTimersByTime(1000));
+        await press('Copied');
+        act(() => vi.advanceTimersByTime(1000));
+        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+        act(() => vi.advanceTimersByTime(600));
+        expect(screen.getByRole('button', { name: 'Copy location' })).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('goes back to the copy icon when a second try fails', async () => {
       await openPage();
       fireEvent.click(screen.getByRole('button', { name: 'Copy location' }));
