@@ -92,8 +92,11 @@ def price_for(model: str, provider: str | None = None) -> tuple[float, float] | 
         return nearest_listed(PRICES, n)
     if n in PRICES:
         return PRICES[n]
+    prefix = max((key for key in PRICES if n.startswith(key)), key=len, default=None)
+    if prefix is not None:
+        return PRICES[prefix]
     for key, val in PRICES.items():
-        if n.startswith(key) or key.startswith(n):
+        if key.startswith(n):
             return val
     fam = n.split("-")[0]
     for key, val in PRICES.items():
