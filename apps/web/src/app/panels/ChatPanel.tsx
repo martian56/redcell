@@ -47,7 +47,7 @@ import { QUICK_STARTS } from '../session/quickStarts';
 import { useStartRun } from '../session/useStartRun';
 import { liveRunOf } from '../useConsoleRun';
 import { useWorkspace } from '@/store/workspace';
-import type { ChatAttachment, ChatMessage, EventMsg, Finding, InterceptionEvent, LootItem, Run } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, EventMsg, InterceptionEvent, Run } from '@redcell/api-client';
 import { CallArguments } from './interceptionArgs';
 import {
   ImageThumb,
@@ -311,32 +311,32 @@ function formatStamp(ts: string): string {
 }
 
 function PlusMenu({
-  findings,
-  loot,
+  sessionId,
   onUpload,
   onAssessment,
   onInsert,
   onClose,
   readAloud,
 }: {
-  findings: Finding[];
-  loot: LootItem[];
+  sessionId: string | null;
   readAloud: boolean;
   onUpload: () => void;
   onAssessment: () => void;
   onInsert: (ref: string) => void;
   onClose: () => void;
 }) {
+  const { data: findings } = useFindings(sessionId);
+  const { data: loot } = useLoot(sessionId);
   const [view, setView] = useState<'root' | 'finding' | 'loot' | 'voice'>('root');
   const [q, setQ] = useState('');
 
   const rows =
     view === 'finding'
-      ? findings
+      ? (findings ?? [])
           .filter((f) => `${f.id} ${f.title} ${f.location}`.toLowerCase().includes(q.toLowerCase()))
           .map((f) => ({ key: f.id, label: f.title, meta: `${f.id} · ${f.severity}`, ref: `[finding ${f.id}: ${f.title}]` }))
       : view === 'loot'
-        ? loot
+        ? (loot ?? [])
             .filter((l) => `${l.kind} ${l.label} ${l.value}`.toLowerCase().includes(q.toLowerCase()))
             .map((l) => ({ key: l.id, label: l.label, meta: l.kind, ref: `[loot ${l.kind}: ${l.label}]` }))
         : [];
@@ -377,7 +377,7 @@ function PlusMenu({
                 <Icon name="findings" size={16} />
                 Reference a finding
               </span>
-              <span className="font-mono text-[10px] text-faint">{findings.length}</span>
+              <span className="font-mono text-[10px] text-faint">{findings?.length}</span>
             </button>
             <button
               type="button"
@@ -388,7 +388,7 @@ function PlusMenu({
                 <Icon name="loot" size={16} />
                 Reference loot
               </span>
-              <span className="font-mono text-[10px] text-faint">{loot.length}</span>
+              <span className="font-mono text-[10px] text-faint">{loot?.length}</span>
             </button>
             {readAloud ? (
               <button
@@ -567,8 +567,6 @@ export function ChatPanel() {
   const { data: chatRun } = useRun(otherLive ? chatRunId : null);
   const activeWait = (otherLive ? chatRun : run)?.waitingForOperator ?? null;
   const waitingOn = activeWait?.kind === 'approval' ? null : (activeWait?.messageId ?? null);
-  const { data: findings } = useFindings(sessionId);
-  const { data: loot } = useLoot(sessionId);
   const { data: session } = useSession(sessionId);
   const { data: skills } = useSkills();
   const controls = useRunControls();
@@ -635,6 +633,8 @@ export function ChatPanel() {
   const [pending, setPending] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrap = useRef<HTMLDivElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -768,7 +768,10 @@ export function ChatPanel() {
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key !== 'Escape') return;
+      const at = document.activeElement;
+      if (at === document.body || menuWrap.current?.contains(at)) menuButton.current?.focus();
+      setMenuOpen(false);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -1212,8 +1215,9 @@ export function ChatPanel() {
             ) : null
           }
           leftSlot={
-            <div className="relative flex-none">
+            <div ref={menuWrap} className="relative flex-none">
               <button
+                ref={menuButton}
                 type="button"
                 aria-label="Add context"
                 aria-haspopup="menu"
@@ -1229,8 +1233,7 @@ export function ChatPanel() {
               </button>
               {menuOpen ? (
                 <PlusMenu
-                  findings={findings ?? []}
-                  loot={loot ?? []}
+                  sessionId={sessionId}
                   onUpload={() => fileRef.current?.click()}
                   onAssessment={() => assessmentRef.current?.click()}
                   onInsert={insertRef}

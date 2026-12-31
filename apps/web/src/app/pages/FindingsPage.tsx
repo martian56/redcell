@@ -61,6 +61,7 @@ export function FindingsPage() {
   const selId = filtered.some((f) => f.id === selParam) ? selParam : (filtered[0]?.id ?? null);
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
+  const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
 
   const counts: Record<string, number> = {};
   filtered.forEach((f) => (counts[f.severity] = (counts[f.severity] ?? 0) + 1));
@@ -226,6 +227,12 @@ export function FindingsPage() {
                       <span className="v">{sel.cwe}</span>
                     </div>
                   )}
+                  {sel.cvssVector && (
+                    <div className="kv">
+                      <span className="k">CVSS vector</span>
+                      <span className="v mono">{sel.cvssVector}</span>
+                    </div>
+                  )}
                   <div className="kv">
                     <span className="k">Status</span>
                     <span
@@ -255,6 +262,35 @@ export function FindingsPage() {
                       <p style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: 0, whiteSpace: 'pre-wrap' }}>
                         {sel.remediation}
                       </p>
+                    </div>
+                  )}
+                  {references.length > 0 && (
+                    <div style={{ margin: '12px 0 4px' }}>
+                      <div className="meta" style={{ textTransform: 'uppercase', fontSize: '10px', marginBottom: 4 }}>
+                        References
+                      </div>
+                      <ul
+                        aria-label="References"
+                        className="[overflow-wrap:anywhere]"
+                        style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: 0, padding: 0, listStyle: 'none' }}
+                      >
+                        {references.map((reference, i) => (
+                          <li key={i}>
+                            {/^https?:\/\//i.test(reference) ? (
+                              <a
+                                className="underline hover:text-text phone:flex phone:min-h-[var(--rc-tap-min)] phone:items-center"
+                                href={reference}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {reference}
+                              </a>
+                            ) : (
+                              reference
+                            )}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                   <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 14 }}>
