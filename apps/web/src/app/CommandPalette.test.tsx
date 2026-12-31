@@ -47,6 +47,33 @@ describe('CommandPalette', () => {
     expect(screen.getByText('burp')).toBeTruthy();
   });
 
+  it('scrolls the highlighted item into view with the arrow keys', () => {
+    const original = Element.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      render(<CommandPalette open onClose={() => {}} />);
+      const input = screen.getByPlaceholderText(/search sessions/i);
+      scrollIntoView.mockClear();
+
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      const second = screen.getByRole('button', { name: /Overview/ });
+      expect(second).toHaveClass('act');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(second);
+
+      scrollIntoView.mockClear();
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      const last = screen.getByRole('button', { name: /Updates/ });
+      expect(last).toHaveClass('act');
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+      expect(scrollIntoView.mock.contexts[1]).toBe(last);
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
+  });
+
   it('traps Tab and Shift+Tab inside the palette and returns focus to the opener on close', async () => {
     const user = userEvent.setup();
     function Harness() {
