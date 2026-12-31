@@ -30,9 +30,10 @@ export function LiveNotifier() {
   const lastStatus = useRef<string | null>(null);
   const lastRunId = useRef<string | null>(null);
 
-  const focusSession = () => {
-    if (sessionId) navigate(runId ? runPath(sessionId, runId) : sessionPath(sessionId));
+  const focusRun = (id: string | null) => {
+    if (sessionId) navigate(id ? runPath(sessionId, id) : sessionPath(sessionId));
   };
+  const focusSession = () => focusRun(runId);
 
   const qc = useQueryClient();
 
@@ -121,26 +122,21 @@ export function LiveNotifier() {
 
   // Run status transitions -> completed / failed / stopped by a limit.
   useEffect(() => {
-    const st = run?.status ?? null;
+    const prevId = lastRunId.current;
     const prev = lastStatus.current;
-    const sameRun = lastRunId.current === runId;
-    if (st && prev && st !== prev && sameRun && (st === 'completed' || st === 'failed')) {
-      const good = st === 'completed';
-      browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
-        tag: `st-${runId}`,
-        onClick: focusSession,
-      });
-    }
-    const reason = run?.failureReason?.trim();
-    if (st === 'stopped' && reason && prev && st !== prev && sameRun) {
-      browserNotify('REDCELL: run stopped at the budget limit', {
-        body: reason,
-        tag: `st-${runId}`,
-        onClick: focusSession,
-      });
-    }
-    lastStatus.current = st;
+    const ended = prevId && prevId !== runId ? runs?.find((r) => r.id === prevId) : run;
+    lastStatus.current = run?.status ?? null;
     lastRunId.current = runId;
+    if (!ended || !prev || ended.status === prev) return;
+    const tag = `st-${ended.id}`;
+    const onClick = () => focusRun(ended.id);
+    if (ended.status === 'completed' || ended.status === 'failed') {
+      browserNotify(ended.status === 'completed' ? 'REDCELL: run completed' : 'REDCELL: run failed', { tag, onClick });
+    }
+    const reason = ended.failureReason?.trim();
+    if (ended.status === 'stopped' && reason) {
+      browserNotify('REDCELL: run stopped at the budget limit', { body: reason, tag, onClick });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run?.status, runId]);
 

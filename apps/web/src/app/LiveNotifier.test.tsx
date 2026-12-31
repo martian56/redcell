@@ -242,6 +242,33 @@ describe('LiveNotifier', () => {
     expect(browserNotify).not.toHaveBeenCalled();
   });
 
+  it('says the live run completed when the run list hears it first', async () => {
+    useUI.setState({ activeRunId: 'run-1', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await act(async () => {
+      qc.setQueryData<Run[]>(['runs', 'ses-1'], (list) =>
+        list?.map((r) => (r.id === 'run-2' ? { ...r, status: 'completed' } : r)),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(browserNotify).toHaveBeenCalledTimes(1);
+    expect(browserNotify).toHaveBeenCalledWith(
+      'REDCELL: run completed',
+      expect.objectContaining({ tag: 'st-run-2' }),
+    );
+  });
+
   async function finishLiveRun(status: 'completed' | 'failed') {
     useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
