@@ -105,15 +105,18 @@ def has_ffuf_report(output: str) -> bool:
     return _ffuf_report(output) is not None
 
 
-def parse_ffuf_json(output: str) -> list[dict[str, Any]]:
-    """ffuf JSON report: {results: [{url, status, length, ...}]}."""
+def parse_ffuf_json(output: str, *, vhost: bool = False) -> list[dict[str, Any]]:
+    """ffuf JSON report: {results: [{url, status, length, host, ...}]}."""
     out: list[dict[str, Any]] = []
     for r in (_ffuf_report(output) or {}).get("results") or []:
-        out.append({
+        item = {
             "url": r.get("url", ""),
             "status": r.get("status", 0),
             "length": r.get("length", 0),
-        })
+        }
+        if vhost and r.get("host"):
+            item["host"] = r["host"]
+        out.append(item)
     return out
 
 

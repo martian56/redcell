@@ -2,6 +2,8 @@
 gobuster parsers, command builders, and the runner dispatch that records hosts
 and findings. No real tools or container."""
 
+import json
+
 import pytest
 from redcell_core.engine.msf import build_msf_run, parse_msf_search, valid_module
 from redcell_core.engine.nmap import build_nmap_command, parse_nmap_xml
@@ -296,6 +298,36 @@ async def test_run_web_discover_returns_paths():
     r = _runner(FFUF_JSON)
     out = await r._run_web_discover({"url": "https://x"})
     assert out["found"] == 2 and any(res["status"] == 301 for res in out["results"])
+
+
+async def test_run_web_discover_vhost_returns_host():
+    report = json.dumps({
+        "results": [{
+            "input": {"FUZZ": "dev"},
+            "status": 200,
+            "length": 50,
+            "url": "https://example.com",
+            "host": "dev.example.com",
+        }],
+    })
+    r = _runner(report)
+    out = await r._run_web_discover({"url": "https://example.com", "mode": "vhost"})
+    assert out["ok"] is True
+    assert out["found"] == 1
+    assert out["results"] == [{
+        "url": "https://example.com",
+        "status": 200,
+        "length": 50,
+        "host": "dev.example.com",
+    }]
+
+    r_dir = _runner(report)
+    out_dir = await r_dir._run_web_discover({"url": "https://example.com", "mode": "dir"})
+    assert out_dir["results"] == [{
+        "url": "https://example.com",
+        "status": 200,
+        "length": 50,
+    }]
 
 
 async def test_run_msf_search_parses_modules():
