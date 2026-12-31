@@ -12,6 +12,7 @@ import type {
   HelperStatus,
   HelperTask,
   EventMsg,
+  EvidenceEntry,
   Finding,
   FindingFieldChange,
   FindingHistoryAction,
@@ -842,6 +843,14 @@ export function createMockClient(): ApiClient {
   let currentActor = 'admin';
 
   const AUDIT_FIELD_KEYS: Record<string, string> = { cvssVector: 'cvss_vector' };
+
+  const evidenceOf = (findingId: string): EvidenceEntry[] => {
+    const finding = db.findings.find((f) => f.id === findingId);
+    if (!finding) throw notFound(`finding ${findingId} not found`);
+    return db.proxy
+      .filter((entry) => entry.findingId === findingId)
+      .map(({ length: _length, ...entry }) => ({ ...entry, findingTitle: finding.title }));
+  };
 
   const recordFindingHistory = (
     finding: Finding,
@@ -1691,13 +1700,17 @@ export function createMockClient(): ApiClient {
         await delay();
         return structuredClone(db.proxy);
       },
-      async evidence() {
+      async evidence(_sessionId, findingId) {
         await delay();
-        return [];
+        return evidenceOf(findingId);
       },
-      async bindEvidence() {
+      async bindEvidence(_sessionId, findingId, entryIds) {
         await delay();
-        return [];
+        evidenceOf(findingId);
+        for (const entry of db.proxy) {
+          if (entryIds.includes(entry.id)) entry.findingId = findingId;
+        }
+        return evidenceOf(findingId);
       },
     },
 

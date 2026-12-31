@@ -176,6 +176,25 @@ describe('knowledge used by runs', () => {
   });
 });
 
+describe('evidence', () => {
+  it('returns the proxy entries bound to a finding', async () => {
+    const findings = await client.findings.list('ses-acme');
+    const first = findings[0]!;
+    const second = findings[1]!;
+    expect(await client.proxy.evidence('ses-acme', first.id)).toEqual([]);
+
+    const bound = await client.proxy.bindEvidence('ses-acme', first.id, ['1042']);
+    expect(bound).toMatchObject([{ id: '1042', findingId: first.id, findingTitle: first.title }]);
+    expect(await client.proxy.evidence('ses-acme', first.id)).toEqual(bound);
+    expect(await client.proxy.evidence('ses-acme', second.id)).toEqual([]);
+    expect((await client.proxy.history('ses-acme')).find((entry) => entry.id === '1042')?.findingId).toBe(first.id);
+  });
+
+  it('refuses an unknown finding', async () => {
+    await expect(client.proxy.bindEvidence('ses-acme', 'f-none', ['1042'])).rejects.toMatchObject({ status: 404 });
+  });
+});
+
 describe('knowledge list and count', () => {
   it.each([
     [{}, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
