@@ -730,6 +730,13 @@ function createSkillsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): 
       await delay();
       const parsed = parseSkillDoc(name, body);
       const key = parsed.name.toLowerCase();
+      const skills = effective();
+      const slug = skillSlug(parsed.name);
+      const owner = skills.find((s) => skillSlug(s.name) === slug);
+      if (owner && !skills.some((s) => s.name.toLowerCase() === key)) {
+        const detail = `The playbook ${owner.name} already uses the command /${slug}. Choose another name.`;
+        throw Object.assign(new Error('409 Conflict'), { status: 409, detail });
+      }
       rows.set(key, { ...rows.get(key), name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
       return find(parsed.name);
     },
