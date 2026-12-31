@@ -889,6 +889,9 @@ export function createMockClient(): ApiClient {
     return log;
   };
 
+  const eventSubs = new Map<string, Set<(e: EventMsg) => void>>();
+  const eventTimers = new Map<string, ReturnType<typeof setInterval>>();
+
   const logEvent = (e: EventMsg) => {
     const log = eventLog(e.runId);
     if (!log.some((x) => x.id === e.id)) log.unshift(e);
@@ -2258,19 +2261,30 @@ export function createMockClient(): ApiClient {
         return events.filter((e) => !params?.type || e.type === params.type);
       },
       subscribe(runId, cb): Unsubscribe {
-        const timer = setInterval(() => {
-          const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
-          const e: EventMsg = { ...tpl, id: nid('ev'), ts: now(), runId };
-          logEvent(e);
-          cb(structuredClone(e));
-        }, 2200);
+        const subs = eventSubs.get(runId) ?? new Set();
+        eventSubs.set(runId, subs);
+        subs.add(cb);
+        if (!eventTimers.has(runId)) {
+          eventTimers.set(
+            runId,
+            setInterval(() => {
+              const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
+              const e: EventMsg = { ...tpl, id: nid('ev'), ts: now(), runId };
+              logEvent(e);
+              subs.forEach((fn) => fn(structuredClone(e)));
+            }, 2200),
+          );
+        }
         const off = context.onEvent(runId, (e) => {
           logEvent(e);
           cb(e);
         });
         return () => {
-          clearInterval(timer);
           off();
+          subs.delete(cb);
+          if (subs.size > 0) return;
+          clearInterval(eventTimers.get(runId));
+          eventTimers.delete(runId);
         };
       },
     },

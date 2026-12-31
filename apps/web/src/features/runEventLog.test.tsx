@@ -243,3 +243,44 @@ it('starts over from the newest page when more than a page was missed while disc
   expect(history).toHaveBeenLastCalledWith('run-1', { limit: 5, offset: 5 });
   expect(result.current.events.map((e) => e.id)).toEqual(store.slice(0, 10).map((e) => e.id));
 });
+
+it.each([
+  ['the reconnect answers first', true, false],
+  ['the earlier page answers first', false, false],
+  ['the reconnect answers first in an expanded list', true, true],
+  ['the earlier page answers first in an expanded list', false, true],
+])('reaches every event when a long disconnect overlaps Show earlier and %s', async (_case, reconnectFirst, expanded) => {
+  const store = series(12);
+  const { history, reconnect } = setup(store);
+  const { result } = renderHook(() => useRunEventLog('run-1', 5));
+  await waitFor(() => expect(result.current.events).toHaveLength(5));
+  if (expanded) await act(() => result.current.loadMore());
+
+  store.unshift(...series(30).slice(0, 18));
+  const answers: Array<() => void> = [];
+  history.mockImplementation(
+    (_run, params) =>
+      new Promise((resolve) => {
+        const offset = params?.offset ?? 0;
+        const rows = store.slice(offset, offset + (params?.limit ?? store.length));
+        answers.push(() => resolve(rows));
+      }),
+  );
+  let pending: Promise<void> = Promise.resolve();
+  act(() => { pending = result.current.loadMore(); });
+  act(() => reconnect());
+  await waitFor(() => expect(answers).toHaveLength(2));
+  const [earlier, latest] = answers;
+  await act(async () => (reconnectFirst ? latest : earlier)!());
+  await act(async () => (reconnectFirst ? earlier : latest)!());
+  await act(() => pending);
+  expect(result.current.events.map((e) => e.id)).toEqual(store.slice(0, 5).map((e) => e.id));
+  expect(result.current.loadingMore).toBe(false);
+
+  history.mockImplementation(async (_run, params) => {
+    const offset = params?.offset ?? 0;
+    return store.slice(offset, offset + (params?.limit ?? store.length));
+  });
+  while (result.current.hasMore) await act(() => result.current.loadMore());
+  expect(result.current.events.map((e) => e.id)).toEqual(store.map((e) => e.id));
+});
