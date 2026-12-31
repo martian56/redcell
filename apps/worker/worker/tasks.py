@@ -194,11 +194,10 @@ async def _save_retest(finding_id: str, status: str, evidence: str, title: str, 
         if finding is None:
             return None
         changed = finding.retest_status != status
-        link = notifications_repo.finding_link(finding.session_id, finding_id)
         await findings_repo.set_retest(s, finding_id, status, evidence)
-    if announce and changed:
-        async with session_scope() as s:
-            await notifications_repo.notify(s, kind="finding", title=notifications_repo.short(title), body=body, link=link)
+        if announce and changed:
+            await notifications_repo.notify(s, kind="finding", title=notifications_repo.short(title), body=body,
+                                            link=notifications_repo.finding_link(finding.session_id, finding_id))
     return RetestResult(status, problem)
 
 

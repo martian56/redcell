@@ -12,6 +12,8 @@ import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
 
+// The notification is sent just before the finding is committed.
+const FINDING_SAVED_MS = 1000;
 const BUDGET_STOP_TITLE = 'Run stopped at the budget limit';
 
 function severityFromText(text: string): string | null {
@@ -44,7 +46,7 @@ export function LiveNotifier() {
   useEffect(() => {
     const onNotif = (n: Notification) => {
       void qc.invalidateQueries({ queryKey: ['notifications'] });
-      if (n.kind === 'finding') void qc.invalidateQueries({ queryKey: ['findings'] });
+      if (n.kind === 'finding') setTimeout(() => void qc.invalidateQueries({ queryKey: ['findings'] }), FINDING_SAVED_MS);
       const open = () => {
         if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
       };

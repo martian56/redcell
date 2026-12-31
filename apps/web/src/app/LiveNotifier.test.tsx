@@ -181,7 +181,7 @@ describe('LiveNotifier', () => {
     const push = h.notifications.mock.calls[0]![0] as (n: Notification) => void;
     const event = h.events.mock.calls.at(-1)![1] as (e: unknown) => void;
     push({ id: 'ntf-r', kind: 'finding', title: 'Retest fixed: SQL injection', body: '', read: false, createdAt: '2026-12-02T10:05:00Z' });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['findings'] });
+    await waitFor(() => expect(invalidate).toHaveBeenCalledWith({ queryKey: ['findings'] }), { timeout: 3000 });
     event({ id: 'ev-s', type: 'net', source: 'listener', text: 'caught reverse shell sh-1 from 10.0.0.5:4444' });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['shells', 'ses-1'] });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ['listeners', 'ses-1'] });
