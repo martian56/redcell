@@ -164,6 +164,29 @@ describe('LiveNotifier', () => {
     expect(browserNotify).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the findings, shells and listeners again when one of them changes after the run ended', async () => {
+    h.notifications.mockClear();
+    h.events.mockClear();
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const invalidate = vi.spyOn(qc, 'invalidateQueries');
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(h.events).toHaveBeenCalled());
+    const push = h.notifications.mock.calls[0]![0] as (n: Notification) => void;
+    const event = h.events.mock.calls.at(-1)![1] as (e: unknown) => void;
+    push({ id: 'ntf-r', kind: 'finding', title: 'Retest fixed: SQL injection', body: '', read: false, createdAt: '2026-12-02T10:05:00Z' });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['findings'] });
+    event({ id: 'ev-s', type: 'net', source: 'listener', text: 'caught reverse shell sh-1 from 10.0.0.5:4444' });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['shells', 'ses-1'] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['listeners', 'ses-1'] });
+  });
+
   const REASON = 'Stopped at the budget limit: the token budget ran out (100 tokens), 2 plan items not done';
 
   async function stopWith(failureReason: string | null) {

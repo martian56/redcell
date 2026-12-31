@@ -44,6 +44,7 @@ export function LiveNotifier() {
   useEffect(() => {
     const onNotif = (n: Notification) => {
       void qc.invalidateQueries({ queryKey: ['notifications'] });
+      if (n.kind === 'finding') void qc.invalidateQueries({ queryKey: ['findings'] });
       const open = () => {
         if (n.link) navigate(n.link.startsWith('/') ? n.link : `/${n.link}`);
       };
@@ -97,6 +98,8 @@ export function LiveNotifier() {
         void qc.invalidateQueries({ queryKey: ['session', sessionId] });
         void qc.invalidateQueries({ queryKey: ['sessions'] });
       } else if (e.source === 'listener' && /reverse shell/i.test(text)) {
+        void qc.invalidateQueries({ queryKey: ['shells', sessionId] });
+        void qc.invalidateQueries({ queryKey: ['listeners', sessionId] });
         notifyToast({ title: 'Reverse shell caught', body: text, tone: 'success', onClick: focusSession });
         browserNotify('REDCELL: reverse shell caught', { body: text, tag: `rs-${runId}`, onClick: focusSession });
       } else if (e.type === 'finding') {

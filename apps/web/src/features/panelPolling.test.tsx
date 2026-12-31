@@ -55,6 +55,16 @@ describe('panel polling', () => {
     expect(calls()).toBe(before + 1);
   });
 
+  it('polls often again when a new or continued run starts', async () => {
+    open('completed');
+    await pass(100);
+    h.status = 'running';
+    await pass(10_000);
+    const before = calls();
+    await pass(10_000);
+    expect(calls()).toBeGreaterThanOrEqual(before + 3);
+  });
+
   it('loads once more when the run ends, then slows down', async () => {
     open('running');
     await pass(9_000);
