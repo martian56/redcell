@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { Shell } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -39,6 +39,7 @@ function shell(id: string, over: Partial<Shell>): Shell {
 }
 
 beforeEach(() => {
+  h.close.mockClear();
   h.shellsStore.active = null;
   h.state.shells = [];
 });
@@ -102,5 +103,36 @@ it('gives each terminal its own labelled close button', () => {
   expect(close).not.toHaveAttribute('tabindex', '-1');
   expect(close.parentElement!.closest('button')).toBeNull();
   fireEvent.click(close);
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
   expect(h.close).toHaveBeenCalledWith('sh-2');
+});
+
+it.each(['running', 'idle'] as const)('asks before closing a shell that is %s', (status) => {
+  h.state.shells = [shell('rev-1', { status })];
+  render(<TerminalsPanel />);
+  const close = screen.getByRole('button', { name: 'Close rev-1' });
+
+  fireEvent.click(close);
+  const dialog = screen.getByRole('dialog', { name: 'Close terminal' });
+  expect(dialog).toHaveTextContent(
+    'Close "rev-1"? It is removed from this session and its output is deleted. This cannot be undone.',
+  );
+  expect(h.close).not.toHaveBeenCalled();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(h.close).not.toHaveBeenCalled();
+
+  fireEvent.click(close);
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
+  expect(h.close).toHaveBeenCalledTimes(1);
+  expect(h.close).toHaveBeenCalledWith('rev-1');
+});
+
+it('closes a shell that has already ended without a question', () => {
+  h.state.shells = [shell('rev-old', { status: 'closed' })];
+  render(<TerminalsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'Close rev-old' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(h.close).toHaveBeenCalledWith('rev-old');
 });
