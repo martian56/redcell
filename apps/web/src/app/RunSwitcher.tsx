@@ -3,7 +3,7 @@ import type { Run, RunStatus } from '@redcell/api-client';
 import { useIsMutating } from '@tanstack/react-query';
 import { SET_ACTIVE_RUN_KEY, useRuns } from '@/features/hooks';
 import { Icon } from '@/components/ui/Icon';
-import { shortDate } from '@/lib/format';
+import { shortDateTime } from '@/lib/format';
 import { useOpenRun } from './useConsoleRun';
 
 const STATUS_WORDS: Record<RunStatus, string> = {
@@ -25,13 +25,13 @@ function plural(n: number, word: string): string {
 }
 
 function RunMeta({ run }: { run: Run }) {
-  const parts = [runStatusWord(run.status), shortDate(run.startedAt)];
+  const parts = [runStatusWord(run.status), shortDateTime(run.startedAt)];
   if (run.findingCount) parts.push(plural(run.findingCount, 'finding'));
   if (run.messageCount) parts.push(plural(run.messageCount, 'message'));
   return (
-    <span className="flex gap-2 text-[11px] text-faint">
+    <span className="flex flex-wrap gap-x-2 text-[11px] text-faint">
       {parts.filter(Boolean).map((p) => (
-        <span key={p}>{p}</span>
+        <span key={p} className="whitespace-nowrap">{p}</span>
       ))}
     </span>
   );

@@ -1602,6 +1602,13 @@ svg.chart {
   padding: 5px 0;
   border-bottom: 1px solid var(--line-soft);
 }
+.doc .findline .ft {
+  flex: 1;
+  color: var(--tx);
+}
+.doc .findline:hover .ft {
+  text-decoration: underline;
+}
 
 .settings {
   display: grid;

@@ -178,6 +178,16 @@ def test_gemini_extension_commands_and_context():
     assert "TOML" in reasons["bad"] and "no prompt" in reasons["none"] and "hidden" in reasons["bidi"]
 
 
+def test_gemini_extension_with_several_context_files():
+    bundle = _read({
+        "gemini-extension.json": {**MANIFEST, "contextFileName": ["GEMINI.md", "docs/GEMINI.md", "missing.md"]},
+        "GEMINI.md": "# House rules\n\nStay in scope.\n",
+        "docs/GEMINI.md": "# Report style\n\nKeep it short.\n",
+    })
+    assert [(k.kind, k.name, k.description, k.reason) for k in bundle.skills] == [
+        ("context", "lab-kit", "House rules", None), ("context", "docs-GEMINI", "Report style", None)]
+
+
 def test_project_rules_without_a_manifest():
     files = {".cursor/rules/api.mdc": "---\ndescription: API notes\n---\nCheck roles.\n",
              ".cursor/rules/web/forms.mdc": "Check tokens.", ".cursor/rules/ignored.md": "x", "docs/x.mdc": "x"}
