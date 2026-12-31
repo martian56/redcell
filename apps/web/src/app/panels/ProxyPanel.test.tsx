@@ -6,8 +6,8 @@ import type { LootItem, ProxyEntry } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' };
-  const entry = (id: string, method: string, url: string): ProxyEntry => ({
-    id, method, url, status: 200, length: '120', ts: '2026-12-01T09:00:00Z',
+  const entry = (id: string, method: string, url: string, status = 200): ProxyEntry => ({
+    id, method, url, status, length: '120', ts: '2026-12-01T09:00:00Z',
   });
   const loot = (id: string, kind: LootItem['kind'], label: string, value: string): LootItem => ({
     id, sessionId: 'ses-1', kind, label, value, source: 'proxy', ts: '2026-12-01T09:00:00Z',
@@ -15,9 +15,9 @@ const h = vi.hoisted(() => {
   const api = {
     proxy: {
       history: async () => [
-        entry('1', 'GET', 'http://localhost:8081/rest/products'),
-        entry('2', 'POST', 'http://localhost:8081/rest/user/login'),
-        entry('3', 'OPTIONS', 'http://localhost:8081/rest/user/whoami'),
+        entry('1', 'GET', 'http://localhost:8081/rest/products', 200),
+        entry('2', 'POST', 'http://localhost:8081/rest/user/login', 500),
+        entry('3', 'OPTIONS', 'http://localhost:8081/rest/user/whoami', 0),
       ],
     },
     findings: { list: async () => [] },
@@ -65,6 +65,11 @@ function pickMethod(label: string) {
   fireEvent.click(within(screen.getByRole('listbox')).getByText(label));
 }
 
+function pickStatus(label: string) {
+  fireEvent.click(screen.getByText(/^(All statuses|2xx|3xx|4xx|5xx|No status)$/, { selector: 'span' }));
+  fireEvent.click(within(screen.getByRole('listbox')).getByText(label));
+}
+
 describe('ProxyPanel filters', () => {
   it('filters by method', async () => {
     renderPanel();
@@ -86,6 +91,19 @@ describe('ProxyPanel filters', () => {
     expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing-here' } });
     expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
+  });
+
+  it('filters by response status', async () => {
+    renderPanel();
+    await screen.findByText('http://localhost:8081/rest/products');
+    pickStatus('5xx');
+    expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
+    expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
+    expect(screen.queryByText('http://localhost:8081/rest/user/whoami')).not.toBeInTheDocument();
+
+    pickStatus('No status');
+    expect(screen.getByText('http://localhost:8081/rest/user/whoami')).toBeInTheDocument();
+    expect(screen.queryByText('http://localhost:8081/rest/user/login')).not.toBeInTheDocument();
   });
 });
 
