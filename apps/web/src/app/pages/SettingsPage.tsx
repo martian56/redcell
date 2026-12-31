@@ -23,6 +23,7 @@ import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '@/lib/notify';
 import { EmbeddingModel } from './EmbeddingModel';
 import { HelperModels } from './HelperModels';
 import { ContextLimits } from './ContextLimits';
@@ -30,6 +31,7 @@ import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { customModelId } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
+import { followUntouched } from '@/lib/followUntouched';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 
 const TAB_IDS = ['providers', 'execution', 'scope', 'branding', 'notifications', 'integrations'] as const;
@@ -80,8 +82,33 @@ export function SettingsPage() {
   const [confirm, confirmDialog] = useConfirm();
   const autoOpenPanels = useUI((s) => s.autoOpenPanels);
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
+  const [notifPerm, setNotifPerm] = useState<NotifyPermission>(() => notifyPermission());
 
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
+
+  useEffect(() => {
+    setNotifPerm(notifyPermission());
+    if (tab !== 'notifications') return;
+    const refresh = () => setNotifPerm(notifyPermission());
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    let permStatus: PermissionStatus | undefined;
+    let cancelled = false;
+    navigator.permissions
+      ?.query({ name: 'notifications' as PermissionName })
+      .then((status) => {
+        if (cancelled) return;
+        permStatus = status;
+        status.addEventListener('change', refresh);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      permStatus?.removeEventListener('change', refresh);
+    };
+  }, [tab]);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [saved, setSaved] = useState<Settings | null>(null);
   const [keyFor, setKeyFor] = useState<ProviderCatalogEntry | null>(null);
@@ -89,10 +116,11 @@ export function SettingsPage() {
   const [ngrokInput, setNgrokInput] = useState('');
 
   useEffect(() => {
-    if (!initial || draft) return;
-    setDraft(structuredClone(initial));
+    if (!initial) return;
+    setDraft((d) => (d && saved ? followUntouched(saved, d, initial) : structuredClone(initial)));
     setSaved(structuredClone(initial));
-  }, [initial, draft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial]);
 
   if (loadFailed(settingsQuery) || loadFailed(providersQuery)) {
     const retry = () => Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
@@ -123,9 +151,10 @@ export function SettingsPage() {
     setDraft((d) => (d ? { ...d, notifications: { ...d.notifications, ...p } } : d));
 
   const onSave = async () => {
+    const before = saved;
     try {
       await save.mutateAsync(draft);
-      setSaved(draft);
+      setSaved((s) => (s === before ? draft : s));
       toast('Settings saved', 'success');
     } catch (err) {
       toast(errorDetail(err) ?? 'Could not save settings', 'error');
@@ -502,6 +531,39 @@ export function SettingsPage() {
                     onChange={setAutoOpenPanels}
                     label="Open panels when the agent starts using them"
                   />
+                </div>
+                <div className="formrow">
+                  <div>
+                    <div className="ft">Browser notifications</div>
+                    <div className="fd">
+                      {notifPerm === 'granted'
+                        ? 'On. You get an alert when a run waits for your answer and this tab is in the background.'
+                        : notifPerm === 'denied'
+                          ? 'Blocked by this browser. Allow notifications for this site in the browser settings.'
+                          : notifPerm === 'unsupported'
+                            ? 'Not supported in this browser.'
+                            : 'Off. Turn them on to get an alert when a run waits for your answer and this tab is in the background.'}
+                    </div>
+                  </div>
+                  {notifPerm === 'default' ? (
+                    <button
+                      type="button"
+                      className="btn phone:min-h-[var(--rc-tap-min)]!"
+                      onClick={() => {
+                        void requestNotifyPermission().then((next) => setNotifPerm(next));
+                      }}
+                    >
+                      Enable browser notifications
+                    </button>
+                  ) : (
+                    <span className="cs">
+                      {notifPerm === 'granted'
+                        ? 'Enabled'
+                        : notifPerm === 'denied'
+                          ? 'Blocked'
+                          : 'Not supported'}
+                    </span>
+                  )}
                 </div>
                 <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save notifications
