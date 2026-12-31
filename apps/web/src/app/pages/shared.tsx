@@ -15,13 +15,25 @@ import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
 
 export { onActivate };
 
-export function sevBar(counts: Record<Severity, number>) {
-  const bars = (['critical', 'high', 'medium', 'low'] as Severity[])
-    .filter((s) => counts[s] > 0)
-    .map((s) => (
-      <i key={s} style={{ width: `${Math.min(counts[s] * 6 + 2, 44)}px`, background: sevVar(s) }} />
-    ));
-  return bars.length ? bars : <span className="z">·</span>;
+const BAR_SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low'];
+
+function SevBar({ counts }: { counts: Record<Severity, number> }) {
+  const found = BAR_SEVERITIES.filter((s) => counts[s] > 0);
+  if (!found.length) {
+    return (
+      <div className="sevbar">
+        <span className="z">·</span>
+      </div>
+    );
+  }
+  const text = found.map((s) => `${counts[s]} ${s}`).join(', ');
+  return (
+    <div className="sevbar" role="img" aria-label={text} data-tip={text}>
+      {found.map((s) => (
+        <i key={s} style={{ width: `${Math.min(counts[s] * 6 + 2, 44)}px`, background: sevVar(s) }} />
+      ))}
+    </div>
+  );
 }
 
 export function sessionHref(s: Session): string {
@@ -89,7 +101,7 @@ function SessionCells({
         </span>
       </td>
       <td data-label="Findings">
-        <div className="sevbar">{sevBar(s.severityCounts)}</div>
+        <SevBar counts={s.severityCounts} />
       </td>
       <td className="meta mono" data-label="Targets">
         {s.targets.length || '-'}
