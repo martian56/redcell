@@ -96,3 +96,19 @@ def test_parser_truncates_long_response():
     assert "HTTP/1.1 200 OK" in f["evidence"]
     assert "truncated" in f["evidence"]
     assert len(f["evidence"]) < 3000
+
+
+def test_parser_strips_nul_bytes_from_evidence():
+    line = json.dumps({
+        "template-id": "nul-test",
+        "matched-at": "https://t/",
+        "info": {"name": "NUL Test", "severity": "low"},
+        "request": "GET /a\x00b HTTP/1.1",
+        "response": "HTTP/1.1 200\x00 OK",
+        "extracted-results": ["\x00", "val\x00ue"],
+    })
+    f = webscan.parse_nuclei_jsonl(line)[0]
+    assert "\x00" not in f["evidence"]
+    assert "Extracted:\nvalue" in f["evidence"]
+    assert "Request:\nGET /ab HTTP/1.1" in f["evidence"]
+    assert "Response:\nHTTP/1.1 200 OK" in f["evidence"]

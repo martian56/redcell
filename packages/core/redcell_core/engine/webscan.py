@@ -21,6 +21,7 @@ _MAX_NUCLEI_EXTRACTED = 1000
 
 
 def _clip(text: str, limit: int) -> str:
+    text = text.replace("\x00", "")
     if len(text) <= limit:
         return text
     return text[:limit].rstrip() + "\n... (truncated)"
@@ -30,18 +31,25 @@ def _nuclei_evidence(obj: dict[str, Any]) -> str:
     parts: list[str] = []
     template_id = obj.get("template-id")
     if template_id:
-        parts.append(f"Flagged by nuclei template `{template_id}`.")
+        clean_id = str(template_id).replace("\x00", "").strip()
+        if clean_id:
+            parts.append(f"Flagged by nuclei template `{clean_id}`.")
     extracted = obj.get("extracted-results")
     if isinstance(extracted, list):
-        items = [str(v).strip() for v in extracted if str(v).strip()]
+        items = [str(v).replace("\x00", "").strip() for v in extracted]
+        items = [v for v in items if v]
         if items:
             parts.append("Extracted:\n" + _clip("\n".join(items), _MAX_NUCLEI_EXTRACTED))
     req = obj.get("request")
-    if isinstance(req, str) and req.strip():
-        parts.append("Request:\n" + _clip(req.strip(), _MAX_NUCLEI_REQUEST))
+    if isinstance(req, str):
+        clean_req = req.replace("\x00", "").strip()
+        if clean_req:
+            parts.append("Request:\n" + _clip(clean_req, _MAX_NUCLEI_REQUEST))
     resp = obj.get("response")
-    if isinstance(resp, str) and resp.strip():
-        parts.append("Response:\n" + _clip(resp.strip(), _MAX_NUCLEI_RESPONSE))
+    if isinstance(resp, str):
+        clean_resp = resp.replace("\x00", "").strip()
+        if clean_resp:
+            parts.append("Response:\n" + _clip(clean_resp, _MAX_NUCLEI_RESPONSE))
     return "\n\n".join(parts)
 
 
