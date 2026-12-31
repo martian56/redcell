@@ -65,6 +65,24 @@ describe('panel polling', () => {
     expect(calls()).toBeGreaterThanOrEqual(before + 3);
   });
 
+  it('loads again after a request that was still open when the run ended', async () => {
+    open('running');
+    await pass(9_000);
+    const whileLive = calls();
+    let release = () => {};
+    h.api.findings.list.mockImplementationOnce(
+      () => new Promise<never[]>((resolve) => {
+        release = () => resolve([]);
+      }),
+    );
+    h.status = 'completed';
+    await pass(1_100);
+    expect(calls()).toBe(whileLive + 1);
+    release();
+    await pass(100);
+    expect(calls()).toBe(whileLive + 2);
+  });
+
   it('loads once more when the run ends, then slows down', async () => {
     open('running');
     await pass(9_000);

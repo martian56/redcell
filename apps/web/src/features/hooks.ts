@@ -181,10 +181,17 @@ const IDLE = 30_000;
 
 function useRunPoll<T>(live: boolean | undefined, options: UseQueryOptions<T>) {
   const query = useQuery({ ...options, refetchInterval: live === false ? IDLE : LIVE });
+  const qc = useQueryClient();
   const wasLive = useRef(false);
+  const loading = useRef(false);
+  loading.current = qc.getQueryState(options.queryKey)?.fetchStatus === 'fetching';
   const { refetch } = query;
   useEffect(() => {
-    if (wasLive.current && live === false) void refetch({ cancelRefetch: false });
+    if (wasLive.current && live === false) {
+      const startedWhileLive = loading.current;
+      const load = refetch({ cancelRefetch: false });
+      if (startedWhileLive) void load.then(() => refetch({ cancelRefetch: false }));
+    }
     wasLive.current = live === true;
   }, [live, refetch]);
   return query;
