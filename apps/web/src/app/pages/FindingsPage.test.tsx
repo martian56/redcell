@@ -142,6 +142,16 @@ describe('FindingsPage', () => {
       await vi.waitFor(() => expect(h.toast).toHaveBeenCalledWith('Could not copy to clipboard', 'error'));
       expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
     });
+
+    it('goes back to the copy icon when a second try fails', async () => {
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy location' }));
+      const copied = await screen.findByRole('button', { name: 'Copied' });
+      writeText.mockRejectedValue(new Error('denied'));
+      await act(async () => fireEvent.click(copied));
+      expect(h.toast).toHaveBeenCalledWith('Could not copy to clipboard', 'error');
+      expect(screen.getByRole('button', { name: 'Copy location' })).toBeInTheDocument();
+    });
   });
 
   it('brings the details into view on a phone when a link names the finding', async () => {

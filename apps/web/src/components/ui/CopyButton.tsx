@@ -17,6 +17,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
       await navigator.clipboard.writeText(text);
       setCopied(true);
     } catch {
+      setCopied(false);
       toast('Could not copy to clipboard', 'error');
     }
   };
