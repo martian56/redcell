@@ -31,6 +31,18 @@ _UPSTREAM_DEFAULT_PORTS = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 
 _MAX_PROXY_RESPONSE_BYTES = 65536
 _SOCKS_HOST_RE = re.compile(r"[A-Za-z0-9._:\[\]-]+")
 _PLAIN_HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE"})
+_HTTP_TOKEN_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_STRIP_HOP_HEADERS = frozenset({
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "upgrade",
+})
+_PROTECTED_HEADERS = frozenset({"host", "content-length", "transfer-encoding"})
 
 _NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
@@ -52,6 +64,77 @@ class _BlockedRequest(Exception):
         self.target_url = target_url
         self.host = host
         self.unreadable = unreadable
+
+
+@dataclass(frozen=True)
+class _ParsedHttpRequest:
+    method: str
+    origin_target: str
+    version: str
+    header_lines: list[str]
+    drop_headers: frozenset[str]
+    body_mode: str
+    content_length: int
+
+
+class _BufferedReader:
+    def __init__(self, reader: Any, initial: bytes = b"") -> None:
+        self._reader = reader
+        self._buf = bytearray(initial)
+
+    def has_buffered(self) -> bool:
+        return bool(self._buf)
+
+    async def read_some(self, n: int = 4096) -> bytes:
+        if self._buf:
+            out = bytes(self._buf[:n])
+            del self._buf[:n]
+            return out
+        return await self._reader.read(n)
+
+    async def read_exact(self, n: int) -> bytes:
+        out = bytearray()
+        while len(out) < n:
+            chunk = await self.read_some(n - len(out))
+            if not chunk:
+                raise EOFError("unexpected EOF in HTTP request body")
+            out.extend(chunk)
+        return bytes(out)
+
+    async def read_line_crlf(self, max_bytes: int) -> bytes:
+        while True:
+            idx = self._buf.find(b"\r\n")
+            if idx != -1:
+                end = idx + 2
+                if end > max_bytes:
+                    raise OSError("HTTP request line too large")
+                line = bytes(self._buf[:end])
+                del self._buf[:end]
+                return line
+            if len(self._buf) > max_bytes:
+                raise OSError("HTTP request line too large")
+            chunk = await self._reader.read(4096)
+            if not chunk:
+                raise EOFError("unexpected EOF in HTTP request")
+            self._buf.extend(chunk)
+
+    async def read_http_head(self, max_bytes: int) -> bytes | None:
+        while True:
+            sep = self._buf.find(b"\r\n\r\n")
+            if sep != -1:
+                if sep > max_bytes:
+                    raise OSError("HTTP request header too large")
+                head = bytes(self._buf[:sep])
+                del self._buf[:sep + 4]
+                return head
+            if len(self._buf) > max_bytes:
+                raise OSError("HTTP request header too large")
+            chunk = await self._reader.read(4096)
+            if not chunk:
+                if not self._buf:
+                    return None
+                raise EOFError("unexpected EOF in HTTP request header")
+            self._buf.extend(chunk)
 
 
 def _proxy_auth_header(proxy: UpstreamProxy) -> str | None:
@@ -84,22 +167,41 @@ def _could_be_plain_http(data: bytes) -> bool:
     return token in _PLAIN_HTTP_METHODS
 
 
+def _validate_host_header(val: str) -> str:
+    if not val or "@" in val or any(ord(ch) <= 0x20 or ord(ch) == 0x7F or ch in "/\\" for ch in val):
+        raise OSError("malformed Host header")
+    if val.startswith("["):
+        m = _BRACKETED_RE.fullmatch(val)
+        if m is None:
+            raise OSError("malformed Host header")
+        try:
+            ipaddress.IPv6Address(m.group(1))
+        except ValueError as exc:
+            raise OSError("malformed Host header") from exc
+        return m.group(1).lower()
+    if ":" in val:
+        host_part, _, port_part = val.partition(":")
+        if not host_part or ":" in port_part or not port_part.isdigit() or int(port_part) > 65535:
+            raise OSError("malformed Host header")
+    hdr_host = target_host(val)
+    if not hdr_host:
+        raise OSError("malformed Host header")
+    return hdr_host
+
+
 def _build_absolute_http_request(
     proxy: UpstreamProxy,
     dial_host: str,
     target_port: int,
-    method: str,
-    origin_target: str,
-    version: str,
-    header_lines: list[str],
+    request: _ParsedHttpRequest,
 ) -> bytes:
     authority = _http_authority(dial_host, target_port, omit_default_http_port=True)
-    lines = [f"{method} http://{authority}{origin_target} {version}"]
+    lines = [f"{request.method} http://{authority}{request.origin_target} {request.version}"]
     has_host = False
-    for line in header_lines:
+    for line in request.header_lines:
         name, sep, value = line.partition(":")
-        key = name.strip().lower() if sep else ""
-        if key in ("proxy-authorization", "proxy-connection", "keep-alive", "connection"):
+        key = name.lower() if sep else ""
+        if key in request.drop_headers:
             continue
         if key == "host" and value.strip():
             has_host = True
@@ -111,6 +213,65 @@ def _build_absolute_http_request(
     if auth is not None:
         lines.append(auth)
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+
+
+async def _forward_fixed_body(buf: _BufferedReader, sink: Any, length: int) -> None:
+    remaining = length
+    while remaining > 0:
+        chunk = await buf.read_some(min(remaining, 65536))
+        if not chunk:
+            raise EOFError("unexpected EOF in HTTP request body")
+        sink.write(chunk)
+        await sink.drain()
+        remaining -= len(chunk)
+
+
+async def _forward_chunked_body(buf: _BufferedReader, sink: Any, drop_headers: frozenset[str]) -> None:
+    while True:
+        size_line = await buf.read_line_crlf(_MAX_PROXY_RESPONSE_BYTES)
+        raw_size = size_line[:-2]
+        if b"\r" in raw_size or b"\n" in raw_size or b"\x00" in raw_size:
+            raise OSError("malformed chunk size line")
+        size_part = raw_size.split(b";", 1)[0]
+        if not re.fullmatch(rb"[0-9a-fA-F]+", size_part):
+            raise OSError("malformed chunk size")
+        size = int(size_part, 16)
+        sink.write(f"{size:x}\r\n".encode("ascii"))
+        await sink.drain()
+        if size == 0:
+            trailer_bytes = 0
+            while True:
+                trailer = await buf.read_line_crlf(_MAX_PROXY_RESPONSE_BYTES)
+                trailer_bytes += len(trailer)
+                if trailer_bytes > _MAX_PROXY_RESPONSE_BYTES:
+                    raise OSError("chunk trailers too large")
+                raw_trailer = trailer[:-2]
+                if b"\r" in raw_trailer or b"\n" in raw_trailer or b"\x00" in raw_trailer:
+                    raise OSError("malformed chunk trailer")
+                if not raw_trailer:
+                    sink.write(trailer)
+                    await sink.drain()
+                    return
+                if raw_trailer.startswith((b" ", b"\t")):
+                    raise OSError("obs-fold trailer is not allowed")
+                if b":" not in raw_trailer:
+                    raise OSError("malformed chunk trailer")
+                t_name = raw_trailer.split(b":", 1)[0].decode("latin-1")
+                if _HTTP_TOKEN_RE.fullmatch(t_name) is None:
+                    raise OSError("malformed chunk trailer name")
+                t_key = t_name.lower()
+                if t_key in _PROTECTED_HEADERS:
+                    raise OSError("forbidden chunk trailer header")
+                if t_key in drop_headers:
+                    continue
+                sink.write(trailer)
+                await sink.drain()
+        await _forward_fixed_body(buf, sink, size)
+        crlf = await buf.read_exact(2)
+        if crlf != b"\r\n":
+            raise OSError("missing CRLF after chunk data")
+        sink.write(crlf)
+        await sink.drain()
 
 
 @dataclass(frozen=True)
@@ -804,12 +965,19 @@ class ExclusionProxy:
                 if stream is not None:
                     stream.close()
 
+    def _names_addresses_active(self) -> bool:
+        try:
+            return _names_addresses(self.store.current())
+        except ExclusionsUnreadable:
+            return True
+
     def _use_http_upstream_peek(self, host: str, port: int) -> bool:
         return (
             self.upstream is not None
             and not self.upstream.bypasses(host)
             and self.upstream.scheme in ("http", "https")
             and port != 443
+            and not self._names_addresses_active()
         )
 
     def _log_upstream_error(self, host: str, port: int, exc: BaseException) -> None:
@@ -908,7 +1076,7 @@ class ExclusionProxy:
 
     def _parse_plain_http_head(
         self, head: bytes, host: str, port: int
-    ) -> tuple[str, str, str, list[str]] | None:
+    ) -> _ParsedHttpRequest | None:
         if b"\x00" in head:
             raise OSError("malformed HTTP request header")
         raw_lines = head.split(b"\r\n")
@@ -922,35 +1090,206 @@ class ExclusionProxy:
             return None
         header_lines = [line.decode("latin-1") for line in raw_lines[1:]]
         host_headers: list[str] = []
+        host_count = 0
+        drop_headers: set[str] = set(_STRIP_HOP_HEADERS)
+        content_lengths: list[int] = []
+        transfer_encodings: list[str] = []
         is_upgrade = False
         for line in header_lines:
             if line.startswith((" ", "\t")):
-                continue
+                raise OSError("obs-fold header is not allowed")
             if ":" not in line:
                 raise OSError("malformed HTTP request header")
             name, value = line.split(":", 1)
-            key = name.strip().lower()
+            if _HTTP_TOKEN_RE.fullmatch(name) is None:
+                raise OSError("malformed HTTP header name")
+            if any(ord(ch) < 0x20 and ch != "\t" or ord(ch) == 0x7F for ch in value):
+                raise OSError("malformed HTTP header value")
+            key = name.lower()
             val = value.strip()
-            if key == "host" and val:
-                if "@" in val or any(ch in val for ch in (" ", "\t", "/")):
-                    raise OSError("malformed Host header")
-                hdr_host = target_host(val)
-                if not hdr_host:
-                    raise OSError("malformed Host header")
-                host_headers.append(hdr_host)
+            if key == "host":
+                host_count += 1
+                host_headers.append(_validate_host_header(val))
             elif key == "upgrade":
                 is_upgrade = True
-            elif key == "connection" and "upgrade" in {t.strip().lower() for t in val.split(",")}:
-                is_upgrade = True
+            elif key == "connection":
+                for raw_token in val.split(","):
+                    tok = raw_token.strip().lower()
+                    if not tok:
+                        continue
+                    if _HTTP_TOKEN_RE.fullmatch(tok) is None:
+                        raise OSError("malformed Connection header token")
+                    if tok in _PROTECTED_HEADERS:
+                        raise OSError("forbidden Connection header token")
+                    if tok == "upgrade":
+                        is_upgrade = True
+                    drop_headers.add(tok)
+            elif key == "content-length":
+                if not re.fullmatch(r"[0-9]+", val):
+                    raise OSError("malformed Content-Length header")
+                content_lengths.append(int(val))
+            elif key == "transfer-encoding":
+                tokens = [t.strip().lower() for t in val.split(",")]
+                if not tokens or any(_HTTP_TOKEN_RE.fullmatch(t) is None for t in tokens):
+                    raise OSError("malformed Transfer-Encoding header")
+                transfer_encodings.extend(tokens)
         for hdr_host in host_headers:
             refused = self._refuse_reason(hdr_host, [])
             if refused is not None:
                 label, unreadable = refused
                 raise _BlockedRequest(f"{hdr_host}:{port}", label, unreadable)
+        if host_count > 1:
+            raise OSError("duplicate Host header")
+        if transfer_encodings and content_lengths:
+            raise OSError("conflicting Transfer-Encoding and Content-Length headers")
+        if transfer_encodings:
+            if transfer_encodings != ["chunked"]:
+                raise OSError("unsupported Transfer-Encoding header")
+            body_mode = "chunked"
+            content_length = 0
+        elif content_lengths:
+            if len(content_lengths) > 1:
+                raise OSError("duplicate Content-Length header")
+            body_mode = "length"
+            content_length = content_lengths[0]
+        else:
+            body_mode = "none"
+            content_length = 0
         origin_target = self._origin_target(target, host, port)
         if origin_target is None or is_upgrade:
             return None
-        return method, origin_target, version, header_lines
+        return _ParsedHttpRequest(
+            method=method,
+            origin_target=origin_target,
+            version=version,
+            header_lines=header_lines,
+            drop_headers=frozenset(drop_headers),
+            body_mode=body_mode,
+            content_length=content_length,
+        )
+
+    async def _forward_http_exchange(
+        self,
+        host: str,
+        address: str,
+        buf: _BufferedReader,
+        client_writer: Any,
+        up_reader: Any,
+        up_writer: Any,
+        request: _ParsedHttpRequest,
+    ) -> bool:
+        body_done = False
+
+        async def send_body() -> None:
+            nonlocal body_done
+            if request.body_mode == "length":
+                await _forward_fixed_body(buf, up_writer, request.content_length)
+            elif request.body_mode == "chunked":
+                await _forward_chunked_body(buf, up_writer, request.drop_headers)
+            body_done = True
+
+        async def pump_response() -> None:
+            while data := await up_reader.read(65536):
+                client_writer.write(data)
+                await client_writer.drain()
+
+        async def both() -> None:
+            if request.body_mode == "none":
+                nonlocal body_done
+                body_done = True
+                await pump_response()
+                return
+            body_task = asyncio.create_task(send_body())
+            resp_task = asyncio.create_task(pump_response())
+            try:
+                await asyncio.wait({body_task, resp_task}, return_when=asyncio.FIRST_COMPLETED)
+                if resp_task.done():
+                    if not body_task.done():
+                        body_task.cancel()
+                        try:
+                            await body_task
+                        except BaseException:
+                            pass
+                    resp_task.result()
+                    return
+                body_task.result()
+                await resp_task
+            finally:
+                for t in (body_task, resp_task):
+                    if not t.done():
+                        t.cancel()
+                await asyncio.gather(body_task, resp_task, return_exceptions=True)
+
+        task = asyncio.create_task(both())
+        self.tunnels[task] = (host, address)
+        self.close_excluded()
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()
+            self.tunnels.pop(task, None)
+        if task.cancelled():
+            return False
+        task.result()
+        return body_done
+
+    async def _serve_plain_http_requests(
+        self,
+        host: str,
+        port: int,
+        tracked_address: str,
+        buf: _BufferedReader,
+        writer: Any,
+        first_request: _ParsedHttpRequest,
+    ) -> None:
+        assert self.upstream is not None
+        request: _ParsedHttpRequest | None = first_request
+        while request is not None:
+            if self._names_addresses_active():
+                code, _ = await self._resolve_and_check(host, port, direct=False)
+                if code != 0:
+                    return
+                return
+            refused = self._refuse_reason(host, [tracked_address] if tracked_address else [])
+            if refused is not None:
+                label, unreadable = refused
+                self.blocked.record(
+                    url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable
+                )
+                return
+            payload = _build_absolute_http_request(self.upstream, host, port, request)
+            try:
+                streams = await self._attempt(
+                    host,
+                    tracked_address,
+                    lambda _d, _p, p=payload: self._send_upstream_http(p),
+                    host,
+                    port,
+                )
+            except (OSError, TimeoutError, EOFError, ValueError) as exc:
+                self._log_upstream_error(host, port, exc)
+                return
+            if streams is None:
+                return
+            up_reader, upstream = streams
+            try:
+                ok = await self._forward_http_exchange(
+                    host, tracked_address, buf, writer, up_reader, upstream, request
+                )
+            finally:
+                upstream.close()
+            if not ok or not buf.has_buffered():
+                return
+            next_head = await asyncio.wait_for(buf.read_http_head(_MAX_PROXY_RESPONSE_BYTES), CONNECT_SECONDS)
+            if next_head is None:
+                return
+            try:
+                request = self._parse_plain_http_head(next_head, host, port)
+            except _BlockedRequest as exc:
+                self.blocked.record(
+                    url=exc.target_url, host=exc.host, resource_type="Connection", unreadable=exc.unreadable
+                )
+                return
 
     async def _handle_http_upstream(self, host: str, port: int, reader: Any, writer: Any) -> None:
         upstream = None
@@ -960,68 +1299,58 @@ class ExclusionProxy:
             await writer.drain()
             if code != 0:
                 return
-            opening = await self._read_opening_tracked(host, addresses[0] if len(addresses) == 1 else "", reader)
+            ip = _loose_ip(host)
+            tracked_address = str(ip) if ip is not None else (addresses[0] if len(addresses) == 1 else "")
+            opening = await self._read_opening_tracked(host, tracked_address, reader)
             if opening is None:
                 return
             raw, has_header_end = opening
-            if not addresses and self._needs_address(host):
+            if self._names_addresses_active():
                 code, addresses = await self._resolve_and_check(host, port, direct=False)
                 if code != 0:
                     return
+                parsed = None
+                buf = None
             else:
-                refused = self._refuse_reason(host, addresses)
+                refused = self._refuse_reason(host, [tracked_address] if tracked_address else [])
                 if refused is not None:
                     label, unreadable = refused
                     self.blocked.record(
                         url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable
                     )
                     return
-            parsed = None
-            rest = b""
-            if has_header_end:
-                sep = raw.find(b"\r\n\r\n")
-                head, rest = raw[:sep], raw[sep + 4:]
-                try:
-                    parsed = self._parse_plain_http_head(head, host, port)
-                except _BlockedRequest as exc:
-                    self.blocked.record(
-                        url=exc.target_url, host=exc.host, resource_type="Connection", unreadable=exc.unreadable
-                    )
-                    return
+                parsed = None
+                buf = None
+                if has_header_end:
+                    buf = _BufferedReader(reader, raw)
+                    head = await buf.read_http_head(_MAX_PROXY_RESPONSE_BYTES)
+                    assert head is not None
+                    try:
+                        parsed = self._parse_plain_http_head(head, host, port)
+                    except _BlockedRequest as exc:
+                        self.blocked.record(
+                            url=exc.target_url, host=exc.host, resource_type="Connection", unreadable=exc.unreadable
+                        )
+                        return
+            if parsed is not None and buf is not None:
+                await self._serve_plain_http_requests(host, port, tracked_address, buf, writer, parsed)
+                return
             candidates = [(address, address) for address in addresses] if addresses else [(host, "")]
-            assert self.upstream is not None
             for dial_host, recorded_address in candidates:
                 try:
-                    if parsed is not None:
-                        method, origin_target, version, header_lines = parsed
-                        payload = (
-                            _build_absolute_http_request(
-                                self.upstream, dial_host, port, method, origin_target, version, header_lines
-                            )
-                            + rest
-                        )
-                        streams = await self._attempt(
-                            host,
-                            recorded_address,
-                            lambda _d, _p, p=payload: self._send_upstream_http(p),
-                            dial_host,
-                            port,
-                        )
-                    else:
-                        streams = await self._attempt(
-                            host, recorded_address, self._connect_via_upstream, dial_host, port
-                        )
+                    streams = await self._attempt(
+                        host, recorded_address, self._connect_via_upstream, dial_host, port
+                    )
                 except (OSError, TimeoutError, EOFError, ValueError) as exc:
                     self._log_upstream_error(host, port, exc)
                     continue
                 if streams is None:
                     return
                 up_reader, upstream = streams
-                if parsed is None:
-                    if self._refuse_reason(host, [recorded_address] if recorded_address else []) is not None:
-                        return
-                    upstream.write(raw)
-                    await upstream.drain()
+                if self._refuse_reason(host, [recorded_address] if recorded_address else []) is not None:
+                    return
+                upstream.write(raw)
+                await upstream.drain()
                 await self._relay(host, recorded_address, (reader, writer), (up_reader, upstream))
                 return
         finally:
