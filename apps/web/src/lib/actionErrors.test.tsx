@@ -62,7 +62,7 @@ describe('an action the server did not accept', () => {
     ['Could not merge the findings.', useMergeFindings, { primaryId: 'f', duplicateIds: ['g'] }],
     ['Could not start the retest.', useRetestFinding, { sessionId: 's', findingId: 'f' }],
     ['Could not start the retests.', useRetestAllFindings, 's'],
-    ['Could not delete the report.', () => useDeleteReport('s'), 'r'],
+    ['Could not delete the report.', () => useDeleteReport(), 'r'],
     ['Could not delete the file.', () => useDeleteFile('s'), 'f'],
     ['Could not open a shell.', () => useOpenShell('s'), undefined],
     ['Could not delete the session.', useDeleteSession, 's'],
