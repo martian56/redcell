@@ -82,6 +82,13 @@ def scan_problem(output: str) -> str | None:
     return None
 
 
+def _service_name(service: ET.Element) -> str:
+    name = service.get("name", "")
+    if service.get("tunnel") != "ssl":
+        return name
+    return "https" if name in ("http", "https") else f"ssl/{name}"
+
+
 def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
     """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored.
 
@@ -107,7 +114,7 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
             if st is None or st.get("state") not in ("open", "open|filtered"):
                 continue
             svc = p.find("service")
-            service = svc.get("name", "") if svc is not None else ""
+            service = _service_name(svc) if svc is not None else ""
             product = svc.get("product", "") if svc is not None else ""
             version = svc.get("version", "") if svc is not None else ""
             ver = " ".join(x for x in (product, version) if x)
