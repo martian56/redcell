@@ -266,6 +266,25 @@ async def test_run_nmap_records_hosts(monkeypatch):
     assert any("-sV" in c for c in r.backend.commands)
 
 
+async def test_run_nmap_returns_what_the_scripts_found(monkeypatch):
+    r = _runner("""<nmaprun><host><status state="up"/><address addr="10.0.0.5" addrtype="ipv4"/><ports>
+      <port protocol="tcp" portid="8443"><state state="open"/><service name="http" product="nginx"/>
+        <script id="http-title" output="&#xa;Admin login"/><script id="http-headers" output="%s"/></port>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port>
+    </ports><hostscript><script id="smb-os-discovery" output="Windows 10"/></hostscript></host></nmaprun>""" % ("x" * 900))
+
+    async def fake_host(a, **kw):
+        pass
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    [host] = (await r._run_nmap({"target": "10.0.0.5", "scripts": True}))["hosts"]
+    assert host["scripts"] == [{"id": "smb-os-discovery", "output": "Windows 10"}]
+    web, ssh = host["ports"]
+    assert web["scripts"][0] == {"id": "http-title", "output": "Admin login"}
+    assert web["scripts"][1]["output"] == "x" * 500 + "\n[shortened, 400 more characters]"
+    assert "scripts" not in ssh
+
+
 async def test_run_nmap_on_a_range_records_only_hosts_that_are_there(monkeypatch):
     r = _runner(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}{_assumed_up('10.0.0.2', 'open')}</nmaprun>")
     recorded: list[dict] = []
