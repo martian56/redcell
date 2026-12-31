@@ -186,11 +186,11 @@ describe('FindingsPanel', () => {
     expect(within(status).getByText(`${total} findings`)).toHaveClass('sr-only');
 
     fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'RC-001' } });
-    expect(screen.getByRole('status')).toHaveTextContent(`1 of ${total}`);
+    expect(within(screen.getByRole('status')).getByText(`1 of ${total}`)).toHaveAttribute('aria-hidden', 'true');
     expect(within(screen.getByRole('status')).getByText(`1 of ${total} findings`)).toHaveClass('sr-only');
 
     fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: '   ' } });
-    expect(screen.getByRole('status')).toHaveTextContent(`0 of ${total}`);
+    expect(within(screen.getByRole('status')).getByText(`0 of ${total}`)).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('sorts newest first by default and by severity then CVSS when Most severe first is selected', async () => {
