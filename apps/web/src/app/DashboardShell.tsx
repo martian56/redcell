@@ -1,5 +1,5 @@
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
@@ -69,6 +69,15 @@ export function DashboardShell() {
   const [menu, setMenu] = useState<'user' | null>(null);
   const [, force] = useState(0);
   const userRef = useOutside<HTMLSpanElement>(() => setMenu((m) => (m === 'user' ? null : m)));
+  const userBtnRef = useRef<HTMLButtonElement>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
+
+  const menuItems = () =>
+    Array.from(userMenuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  const closeMenu = () => {
+    setMenu(null);
+    userBtnRef.current?.focus();
+  };
 
   useEffect(() => {
     try {
@@ -91,8 +100,11 @@ export function DashboardShell() {
 
   useEffect(() => {
     if (!menu) return;
+    userMenuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
     const h = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenu(null);
+      if (e.key !== 'Escape') return;
+      setMenu(null);
+      userBtnRef.current?.focus();
     };
     document.addEventListener('keydown', h);
     return () => document.removeEventListener('keydown', h);
@@ -108,7 +120,24 @@ export function DashboardShell() {
   const flipTheme = () => {
     toggleTheme();
     force((n) => n + 1);
-    setMenu(null);
+    closeMenu();
+  };
+  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Tab') {
+      setMenu(null);
+      return;
+    }
+    const list = menuItems();
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const next = {
+      ArrowDown: (i + 1) % list.length,
+      ArrowUp: (Math.max(i, 0) - 1 + list.length) % list.length,
+      Home: 0,
+      End: list.length - 1,
+    }[e.key];
+    if (next === undefined) return;
+    e.preventDefault();
+    list[next]?.focus();
   };
 
   const consoleMatch = pathname.match(/^\/sessions\/([^/]+)$/);
@@ -168,9 +197,15 @@ export function DashboardShell() {
         <div className="side-foot">
           <span className="menu-wrap" style={{ flex: 1, minWidth: 0 }} ref={userRef}>
             <button type="button" className="userbtn"
+              ref={userBtnRef}
               onClick={() => setMenu((m) => (m === 'user' ? null : 'user'))}
               aria-haspopup="menu"
               aria-expanded={menu === 'user'}
+              onKeyDown={(e) => {
+                if (e.key !== 'ArrowDown' || menu) return;
+                e.preventDefault();
+                setMenu('user');
+              }}
             >
               <span className="avatar" />
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -179,12 +214,20 @@ export function DashboardShell() {
               </div>
               <Icon name="chevronUp" className="caret" />
             </button>
-            <div className="menu up" role="menu" style={{ display: menu === 'user' ? 'block' : 'none', width: '100%' }}>
+            <div
+              ref={userMenuRef}
+              className="menu up"
+              role="menu"
+              aria-label="Account"
+              style={{ display: menu === 'user' ? 'block' : 'none', width: '100%' }}
+              onKeyDown={onMenuKey}
+            >
               <button
                 type="button"
+                role="menuitem"
                 className="menu-item"
                 onClick={() => {
-                  setMenu(null);
+                  closeMenu();
                   navigate('/settings');
                 }}
               >
@@ -193,9 +236,10 @@ export function DashboardShell() {
               </button>
               <button
                 type="button"
+                role="menuitem"
                 className="menu-item"
                 onClick={() => {
-                  setMenu(null);
+                  closeMenu();
                   navigate('/notifications');
                 }}
               >
@@ -205,12 +249,12 @@ export function DashboardShell() {
                   <Icon name="bell" />
                 </span>
               </button>
-              <div className="menu-sep" />
-              <button type="button" className="menu-item" onClick={flipTheme}>
+              <div className="menu-sep" role="separator" />
+              <button type="button" role="menuitem" className="menu-item" onClick={flipTheme}>
                 Toggle theme
               </button>
-              <div className="menu-sep" />
-              <button type="button" className="menu-item" onClick={onSignOut}>
+              <div className="menu-sep" role="separator" />
+              <button type="button" role="menuitem" className="menu-item" onClick={onSignOut}>
                 Sign out
                 <Icon name="logout" className="mi-ic" />
               </button>
