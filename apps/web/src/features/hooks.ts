@@ -1083,6 +1083,12 @@ export function useRunEventLog(runId: string | null, max = 60) {
       api.events.history(runId, { limit: max }).then((h) => {
         if (!active) return;
         setState((s) => {
+          const oldest = h[h.length - 1];
+          const gap = h.length >= max && !!oldest && !s.events.some((x) => x.id === oldest.id);
+          if (gap && expandedRef.current && !loadingMoreRef.current) {
+            const recent = s.events.filter((x) => eventTime(x) >= eventTime(oldest));
+            return { events: mergeEvents(recent, h).events, hasMore: true };
+          }
           const { events, cut } = mergeEvents(s.events, h, expandedRef.current || loadingMoreRef.current ? undefined : max);
           return { events, hasMore: expandedRef.current ? s.hasMore : h.length >= max || cut };
         });

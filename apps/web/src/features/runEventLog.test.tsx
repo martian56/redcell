@@ -224,3 +224,22 @@ it('ignores a stale loadMore response after switching runs', async () => {
   expect(result.current.hasMore).toBe(false);
   expect(result.current.loadingMore).toBe(false);
 });
+
+it('starts over from the newest page when more than a page was missed while disconnected', async () => {
+  const store = series(10);
+  const { history, reconnect } = setup(store);
+  const { result } = renderHook(() => useRunEventLog('run-1', 5));
+  await waitFor(() => expect(result.current.events).toHaveLength(5));
+  await act(() => result.current.loadMore());
+  expect(result.current.events).toHaveLength(10);
+
+  store.unshift(...series(17).slice(0, 7));
+  act(() => reconnect());
+  await waitFor(() => expect(result.current.events[0]?.id).toBe('ev-17'));
+  expect(result.current.events.map((e) => e.id)).toEqual(['ev-17', 'ev-16', 'ev-15', 'ev-14', 'ev-13']);
+  expect(result.current.hasMore).toBe(true);
+
+  await act(() => result.current.loadMore());
+  expect(history).toHaveBeenLastCalledWith('run-1', { limit: 5, offset: 5 });
+  expect(result.current.events.map((e) => e.id)).toEqual(store.slice(0, 10).map((e) => e.id));
+});
