@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import type { Finding, Session } from '@redcell/api-client';
@@ -357,5 +357,45 @@ describe('FindingsPage', () => {
     } finally {
       if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
     }
+  });
+
+  describe('CVSS vector and references', () => {
+    const vector = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H';
+    const url = 'https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html';
+    const show = async (fields: Partial<Finding>) => {
+      const [first, ...rest] = await h.api.findings.list();
+      h.api.findings.list.mockResolvedValueOnce([{ ...first!, ...fields }, ...rest]);
+      await openPage('/findings?session=s1&finding=find-1');
+      return document.querySelector('.detail') as HTMLElement;
+    };
+
+    it('shows both, with only web addresses as links', async () => {
+      const detail = await show({ cvssVector: vector, references: [url, 'OWASP Testing Guide 4.7.5', 'javascript:alert(1)'] });
+      const row = Array.from(detail.querySelectorAll('.kv')).find((r) => r.querySelector('.k')?.textContent === 'CVSS vector');
+      expect(row?.querySelector('.v')).toHaveTextContent(vector);
+
+      const list = screen.getByRole('list', { name: 'References' });
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        url,
+        'OWASP Testing Guide 4.7.5',
+        'javascript:alert(1)',
+      ]);
+      const links = within(list).getAllByRole('link');
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute('href', url);
+      expect(links[0]).toHaveAttribute('target', '_blank');
+      expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+
+    it.each([
+      ['missing', {}],
+      ['empty', { cvssVector: null, references: [] }],
+      ['blank', { cvssVector: '', references: ['  '] }],
+    ])('shows neither when they are %s', async (_, fields) => {
+      const detail = await show(fields);
+      expect(detail).toHaveTextContent('SQL injection');
+      expect(detail).not.toHaveTextContent('CVSS vector');
+      expect(detail).not.toHaveTextContent('References');
+    });
   });
 });

@@ -1,16 +1,46 @@
-import { beforeEach, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { createMockClient, type ApiClient, type Session } from '@redcell/api-client';
+import { useToasts } from '@/components/ui/toast';
+import { mutationCache } from '@/lib/query';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
 vi.mock('@/lib/api', () => ({ useApi: () => h.client, fileDownloadUrl: () => '#' }));
 
 import { ReportsPage } from './ReportsPage';
 
+const mobileStyle = document.createElement('style');
+mobileStyle.textContent = readFileSync(path.resolve(import.meta.dirname, '../../styles/mobile.css'), 'utf8');
+
+function Where() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="where">{pathname + search}</div>;
+}
+
+function renderReports(url = '/reports?session=ses-acme') {
+  const qc = new QueryClient({ mutationCache, defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[url]}>
+        <ReportsPage />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
 beforeEach(() => {
   h.client = createMockClient();
+  useToasts.setState({ toasts: [] });
+});
+
+afterEach(() => {
+  document.documentElement.classList.remove('rc-phone');
+  mobileStyle.remove();
 });
 
 it('counts fixed and accepted findings in the report preview but not dismissed ones', async () => {
@@ -121,4 +151,119 @@ it('keeps the default session when another session overtakes it and switches if 
   expect(screen.getByRole('button', { name: /Session:\s*Beta/i })).toBeInTheDocument();
   await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('/reports?session=ses-b'));
   expect(screen.getByTestId('loc')).toHaveAttribute('data-nav', 'REPLACE');
+});
+
+it('asks before deleting a report and calls remove only on confirm', async () => {
+  const report = await h.client.reports.create('ses-acme', { title: 'Old report', formats: ['pdf'] });
+  const remove = vi.spyOn(h.client.reports, 'remove');
+  renderReports();
+  const row = (await screen.findByText('Old report')).closest('tr')!;
+  const deleteBtn = within(row).getByRole('button', { name: 'Delete' });
+
+  fireEvent.click(deleteBtn);
+  const dialog = screen.getByRole('dialog');
+  expect(dialog).toHaveTextContent('Delete "Old report"? This cannot be undone.');
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+
+  fireEvent.click(deleteBtn);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith(report.id));
+  await waitFor(() => expect(screen.queryByText('Old report')).toBeNull());
+});
+
+it('clears the report URL parameter when the linked report is deleted', async () => {
+  const first = await h.client.reports.create('ses-acme', { title: 'Linked report', formats: ['pdf'] });
+  await h.client.reports.create('ses-acme', { title: 'Other report', formats: ['pdf'] });
+  const list = vi.spyOn(h.client.reports, 'list');
+  renderReports(`/reports?session=ses-acme&report=${first.id}`);
+  await screen.findByText('Linked report');
+  const callsBeforeDelete = list.mock.calls.length;
+
+  const otherRow = screen.getByText('Other report').closest('tr')!;
+  fireEvent.click(within(otherRow).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.queryByText('Other report')).toBeNull());
+  expect(screen.getByTestId('where').textContent).toBe(`/reports?session=ses-acme&report=${first.id}`);
+
+  const callsBeforeLinkedDelete = list.mock.calls.length;
+  expect(callsBeforeLinkedDelete).toBe(callsBeforeDelete + 1);
+  const linkedRow = screen.getByText('Linked report').closest('tr')!;
+  fireEvent.click(within(linkedRow).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/reports?session=ses-acme'));
+  await waitFor(() => expect(screen.queryByText('Linked report')).toBeNull());
+  expect(list.mock.calls.length).toBe(callsBeforeLinkedDelete + 1);
+});
+
+it('removes the report from its own session when another session is opened during the delete', async () => {
+  const report = await h.client.reports.create('ses-acme', { title: 'Slow report', formats: ['pdf'] });
+  const removeNow = h.client.reports.remove;
+  let finish: () => void = () => undefined;
+  vi.spyOn(h.client.reports, 'remove').mockImplementation(async (id) => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return removeNow(id);
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/reports?session=ses-acme']}>
+        <Link to="/reports?session=ses-globex">Globex</Link>
+        <Link to="/reports?session=ses-acme">Acme</Link>
+        <ReportsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const row = (await screen.findByText('Slow report')).closest('tr')!;
+  fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(h.client.reports.remove).toHaveBeenCalledWith(report.id));
+  await waitFor(() => expect(within(row).getByRole('button', { name: 'Delete' })).toBeDisabled());
+  fireEvent.click(screen.getByRole('link', { name: 'Globex' }));
+  await waitFor(() => expect(screen.queryByText('Slow report')).toBeNull());
+  finish();
+  await waitFor(() => expect(qc.getQueryState(['reports', 'ses-acme'])?.isInvalidated).toBe(true));
+  fireEvent.click(screen.getByRole('link', { name: 'Acme' }));
+  await waitFor(() => expect(screen.queryByText('Slow report')).toBeNull());
+});
+
+it('shows an error toast and keeps the report URL parameter when deleting fails', async () => {
+  const report = await h.client.reports.create('ses-acme', { title: 'Locked report', formats: ['pdf'] });
+  vi.spyOn(h.client.reports, 'remove').mockRejectedValueOnce(new Error('500'));
+  renderReports(`/reports?session=ses-acme&report=${report.id}`);
+  const row = (await screen.findByText('Locked report')).closest('tr')!;
+  fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(useToasts.getState().toasts.map((t) => t.title)).toContain('Could not delete the report.'));
+  expect(screen.getByTestId('where').textContent).toBe(`/reports?session=ses-acme&report=${report.id}`);
+});
+
+it('spans all five columns when empty', async () => {
+  const list = vi.spyOn(h.client.reports, 'list').mockResolvedValue([]);
+  renderReports();
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  const emptyCell = (await screen.findByText('No reports yet. Generate one from this session.')).closest('td')!;
+  expect(emptyCell).toHaveAttribute('colspan', '5');
+});
+
+it('spans all five columns when reports fail to load', async () => {
+  vi.spyOn(h.client.reports, 'list').mockRejectedValue(new Error('boom'));
+  renderReports();
+  const retry = await screen.findByRole('button', { name: 'Try again' });
+  expect(retry.closest('td')).toHaveAttribute('colspan', '5');
+});
+
+it('puts Delete in the last cell with a 44px tap target on phones', async () => {
+  await h.client.reports.create('ses-acme', { title: 'Phone report', formats: ['pdf'] });
+  document.head.appendChild(mobileStyle);
+  document.documentElement.classList.add('rc-phone');
+  renderReports();
+  const row = (await screen.findByText('Phone report')).closest('tr')!;
+  const deleteBtn = within(row).getByRole('button', { name: 'Delete' });
+  expect(row.lastElementChild).toContainElement(deleteBtn);
+  const style = getComputedStyle(deleteBtn);
+  expect(style.minHeight).toBe('44px');
+  expect(style.minWidth).toBe('44px');
 });
