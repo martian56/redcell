@@ -115,6 +115,45 @@ def test_a_usable_first_answer_is_not_asked_for_again(booked):
     assert "fallback" not in out
 
 
+@pytest.mark.parametrize("left_out", [{}, {"overview": " ", "methodology": None, "posture": ["Fair."]}])
+def test_sections_the_model_leaves_out_get_the_standard_text(booked, left_out):
+    session = _session()
+    session.kind = "osint"
+    llm = _FakeLlm([json.dumps({"executive_summary": "One issue was found.", "findings": {}, **left_out})])
+    out = asyncio.run(nar_mod.write_narrative(llm, session, [], [], []))
+    standard = nar_mod._fallback(session, [], reason=nar_mod.BAD_OUTPUT)
+    assert out["executive_summary"] == "One issue was found."
+    for section in ("overview", "methodology", "posture"):
+        assert out[section].strip() and out[section] == standard[section]
+    assert "passive OSINT" in out["methodology"]
+    assert "fallback" not in out
+
+
+def test_a_left_out_posture_keeps_the_standard_text_before_the_retest_note(booked):
+    finding = _finding()
+    finding.status, finding.retest_status = "fixed", "reproducible"
+    llm = _FakeLlm([json.dumps({"executive_summary": "One issue was found.", "findings": {}})])
+    out = asyncio.run(nar_mod.write_narrative(llm, _session(), [finding], [], []))
+    assert out["posture"].startswith("Overall posture reflects")
+    assert out["posture"].count("Security posture is not clear because") == 1
+
+
+@pytest.mark.parametrize("kind", ["general", "code", "mobile", "osint"])
+def test_the_standard_overview_only_claims_exploitation_for_network_sessions(kind):
+    session = _session()
+    network = nar_mod._fallback(session, [], reason=nar_mod.BAD_OUTPUT)
+    session.kind = kind
+    other = nar_mod._fallback(session, [], reason=nar_mod.BAD_OUTPUT)
+    assert "exploitable conditions" in network["overview"]
+    assert other["overview"].strip() and "exploitable conditions" not in other["overview"]
+
+
+def test_sections_the_model_wrote_are_kept(booked):
+    written = {"overview": "Own overview.", "methodology": "Own methodology.", "posture": "Own posture."}
+    out = _write(_FakeLlm([json.dumps({"executive_summary": "S.", **written})]))
+    assert {section: out[section] for section in written} == written
+
+
 def test_a_model_answer_cannot_mark_itself_as_standard_text(booked):
     out = _write(_FakeLlm([json.dumps({"executive_summary": "S.", "fallback": True, "fallback_reason": "x"})]))
     assert not {"fallback", "fallback_reason", "fallback_detail"} & out.keys()

@@ -18,7 +18,7 @@ import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Markdown } from '@/components/ui/Markdown';
 import { Spinner } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
-import { shortDate, timeAgo } from '@/lib/format';
+import { shortDate, shortDateTime, timeAgo } from '@/lib/format';
 import { useUrlState } from '@/lib/urlState';
 import { compareVersions, plainVersion } from '@/lib/versions';
 
@@ -43,10 +43,7 @@ function vtag(v: string | null | undefined) {
 }
 
 function when(iso: string | null | undefined) {
-  if (!iso) return '-';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '-';
-  return `${shortDate(iso)}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  return (iso && shortDateTime(iso)) || '-';
 }
 
 function toggle(values: string[], value: string) {

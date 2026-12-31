@@ -137,7 +137,7 @@ When a repository has several manifests, `.redcell-plugin` wins, then a plain ro
 | Codex plugin | `.codex-plugin/plugin.json` | `skills/`, or the path the manifest names | hooks, MCP servers, apps |
 | Antigravity plugin | `.antigravity-plugin/plugin.json` | `skills/`, `rules/*.md` | hooks, MCP servers, agents, sidecars |
 | Agent Plugins package | a root `plugin.json` with an `agent-plugins.org` schema | `skills/` | hooks, MCP servers, client folders |
-| Gemini CLI extension | `gemini-extension.json` | `skills/`, `commands/*.toml`, the context file (`GEMINI.md` or `contextFileName`) | hooks, MCP servers, agents, policies, themes |
+| Gemini CLI extension | `gemini-extension.json` | `skills/`, `commands/*.toml`, the context files (`GEMINI.md` or those in `contextFileName`) | hooks, MCP servers, agents, policies, themes |
 | Cursor rules | `.mdc` files in a `rules` folder such as `.cursor/rules`, with no manifest and no `SKILL.md` | the `.mdc` files | everything else |
 | Any other repository | `SKILL.md` files, no manifest | every `SKILL.md` | everything else |
 
