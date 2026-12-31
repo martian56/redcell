@@ -1,5 +1,6 @@
 """The planner fallback fills draft fields from the operator's text."""
 
+import pytest
 from redcell_core.engine.planning.heuristics import enrich_proposal, provisional_name
 from redcell_core.schemas import SessionProposal
 
@@ -28,6 +29,37 @@ def test_git_url_is_a_code_review():
     assert p.kind == "code"
     assert p.source == "https://github.com/org/repo"
     assert p.scope == [] and p.targets == []
+
+
+def test_scp_style_git_address_is_a_code_review():
+    p = enrich_proposal(None, "review git@github.com:org/repo.git.")
+    assert p is not None
+    assert p.kind == "code"
+
+
+@pytest.mark.parametrize("before,source,after", [
+    ("", "https://git.acme.io/team/repo.git", ""),
+    ("", "https://git.acme.io/team/repo.git", "/"),
+    ("", "https://git.acme.io/team/repo.git", "?ref=main"),
+    ("", "https://git.acme.io/team/repo.git", "#main"),
+    ("", "ssh://" + "git" + "@git.acme.io:2222/team/repo.git", ""),
+    ("[", "https://git.acme.io/repo.git", "]"),
+])
+def test_clone_addresses_are_a_code_review(before, source, after):
+    p = enrich_proposal(None, f"review {before}{source}{after}, please")
+    assert p is not None
+    assert p.kind == "code"
+    assert p.source == source
+
+
+@pytest.mark.parametrize("url", ["https://acme.github.io/app", "https://acme.gitbook.io/docs", "https://acme.io/.git/config",
+                                 "https://www.git.acme.io/login"])
+def test_git_inside_a_host_name_is_not_a_repository(url):
+    p = enrich_proposal(None, f"scan {url}")
+    assert p is not None
+    assert p.kind == "network"
+    assert p.targets == [url]
+    assert p.source is None
 
 
 def test_cidr_goes_to_scope():
@@ -85,6 +117,8 @@ def test_provisional_name_follows_the_target_or_the_first_words():
     assert provisional_name("look into the phishing campaign against our finance team now") == (
         "Look into the phishing campaign against...")
     assert provisional_name("") == "New session"
+    assert provisional_name("Scan 192.168.1.0/24") == "192.168.1.0/24 assessment"
+    assert provisional_name("sweep 10.0.0.0/8 today") == "10.0.0.0/8 assessment"
 
 
 def test_a_bare_ip_becomes_the_target():
