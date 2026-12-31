@@ -31,15 +31,15 @@ it('still parses the messages of the other channels', () => {
   expect(got).toEqual([{ id: 'msg-1' }]);
 });
 
-it('reads the position of each chunk once the server says it is subscribed', () => {
+it('reads the position and stream of each chunk once the server says it is subscribed', () => {
   const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
   const got: unknown[] = [];
-  api.shellIO.subscribe('sh-1', (chunk, end) => got.push([chunk, end]));
+  api.shellIO.subscribe('sh-1', (chunk, end, stream) => got.push([chunk, end, stream]));
   FakeSocket.last.onmessage?.({ data: new Blob(['{"type":"subscribed"}']) });
-  FakeSocket.last.onmessage?.({ data: '{"data": "id\\r\\n", "end": 104}' });
-  FakeSocket.last.onmessage?.({ data: '{"data": "x", "end": null}' });
+  FakeSocket.last.onmessage?.({ data: '{"data": "id\\r\\n", "end": 104, "stream": "s1"}' });
+  FakeSocket.last.onmessage?.({ data: '{"data": "x", "end": null, "stream": null}' });
   expect(got).toEqual([
-    ['id\r\n', 104],
-    ['x', undefined],
+    ['id\r\n', 104, 's1'],
+    ['x', undefined, undefined],
   ]);
 });

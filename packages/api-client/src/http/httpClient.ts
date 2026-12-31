@@ -390,8 +390,8 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
               cb(frame);
               return;
             }
-            const chunk = JSON.parse(frame) as { data: string; end: number | null };
-            cb(chunk.data, chunk.end ?? undefined);
+            const chunk = JSON.parse(frame) as { data: string; end: number | null; stream?: string | null };
+            cb(chunk.data, chunk.end ?? undefined, chunk.stream ?? undefined);
           },
           onLink,
           true,
