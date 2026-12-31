@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { Link, MemoryRouter, useLocation } from 'react-router-dom';
 import { createMockClient, type ApiClient } from '@redcell/api-client';
 import { useToasts } from '@/components/ui/toast';
 import { mutationCache } from '@/lib/query';
@@ -117,6 +117,36 @@ it('clears the report URL parameter when the linked report is deleted', async ()
   await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/reports?session=ses-acme'));
   await waitFor(() => expect(screen.queryByText('Linked report')).toBeNull());
   expect(list.mock.calls.length).toBe(callsBeforeLinkedDelete + 1);
+});
+
+it('removes the report from its own session when another session is opened during the delete', async () => {
+  const report = await h.client.reports.create('ses-acme', { title: 'Slow report', formats: ['pdf'] });
+  const removeNow = h.client.reports.remove;
+  let finish: () => void = () => undefined;
+  vi.spyOn(h.client.reports, 'remove').mockImplementation(async (id) => {
+    await new Promise<void>((resolve) => (finish = resolve));
+    return removeNow(id);
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/reports?session=ses-acme']}>
+        <Link to="/reports?session=ses-globex">Globex</Link>
+        <Link to="/reports?session=ses-acme">Acme</Link>
+        <ReportsPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const row = (await screen.findByText('Slow report')).closest('tr')!;
+  fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
+  await waitFor(() => expect(h.client.reports.remove).toHaveBeenCalledWith(report.id));
+  fireEvent.click(screen.getByRole('link', { name: 'Globex' }));
+  await waitFor(() => expect(screen.queryByText('Slow report')).toBeNull());
+  finish();
+  await waitFor(() => expect(qc.getQueryState(['reports', 'ses-acme'])?.isInvalidated).toBe(true));
+  fireEvent.click(screen.getByRole('link', { name: 'Acme' }));
+  await waitFor(() => expect(screen.queryByText('Slow report')).toBeNull());
 });
 
 it('shows an error toast and keeps the report URL parameter when deleting fails', async () => {

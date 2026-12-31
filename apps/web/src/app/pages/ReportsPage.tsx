@@ -50,7 +50,7 @@ export function ReportsPage() {
   const findingsQuery = useFindings(sessionId || null);
   const { data: findings } = findingsQuery;
   const create = useCreateReport(sessionId || null);
-  const remove = useDeleteReport(sessionId || null);
+  const remove = useDeleteReport();
   const [confirm, confirmDialog] = useConfirm();
   const session = list.find((s) => s.id === sessionId);
 
