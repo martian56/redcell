@@ -1,7 +1,9 @@
-"""Unit tests for the server-probe output parser. probe_server/probe_proxy need
-a live host, but _parse (turning the prefixed probe lines into facts) is pure."""
+"""Unit tests for the server-probe output parser and a proxy that never answers. The rest of
+probe_server/probe_proxy needs a live host, but _parse (turning the prefixed probe lines into facts) is pure."""
 
-from redcell_core.probe import _parse
+import socket
+
+from redcell_core.probe import _parse, probe_proxy
 
 
 def test_parses_all_facts():
@@ -35,3 +37,9 @@ def test_parses_vpn_readiness():
     assert _parse("T:yes")["vpn_ready"] is True
     assert _parse("T:no")["vpn_ready"] is False
     assert "vpn_ready" not in _parse("H:web")
+
+
+async def test_a_proxy_that_never_answers_is_reported_as_a_timeout():
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        out = await probe_proxy(f"http://127.0.0.1:{silent.getsockname()[1]}", timeout=0.3)
+    assert out == {"ok": False, "error": "The proxy did not answer within 0.3 seconds."}
