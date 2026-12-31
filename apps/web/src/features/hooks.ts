@@ -856,13 +856,13 @@ export function useCreateReport(sessionId: string | null) {
   });
 }
 
-export function useDeleteReport(sessionId: string | null) {
+export function useDeleteReport() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     meta: { failure: 'Could not delete the report.' },
     mutationFn: (id: string) => api.reports.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['reports', sessionId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['reports'] }),
   });
 }
 
