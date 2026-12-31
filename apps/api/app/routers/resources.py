@@ -881,7 +881,7 @@ async def list_shells(sid: str, s: AsyncSession = Depends(db), p: ListParams = D
     out: list[Shell] = []
     for sh in rows:
         schema = Shell.model_validate(sh)
-        live, schema.buffer_end = await bus.shell_snapshot(sh.id)
+        live, schema.buffer_end, schema.buffer_stream = await bus.shell_snapshot(sh.id)
         schema.buffer = pick_buffer(live, sh.buffer)
         out.append(schema)
     return out
