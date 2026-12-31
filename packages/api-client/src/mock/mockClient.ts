@@ -1687,9 +1687,13 @@ export function createMockClient(): ApiClient {
     },
 
     proxy: {
-      async history() {
+      async history(sessionId) {
         await delay();
-        return structuredClone(db.proxy);
+        return structuredClone(
+          db.proxy
+            .filter((p) => p.sessionId === sessionId)
+            .map(({ sessionId: _sessionId, ...entry }) => entry),
+        );
       },
       async evidence() {
         await delay();
