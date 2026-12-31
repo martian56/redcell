@@ -12,6 +12,7 @@ from redcell_core.skills import (
     clear_cache,
     load_skills,
     parse_skill,
+    parse_skill_text,
     render_skills,
     select_skills,
     skill_index,
@@ -69,6 +70,41 @@ def test_parse_frontmatter_bracket_list(tmp_path):
     assert skill.keywords == ["one", "two", "three"]
     assert skill.tools == ["nmap_scan", "record_finding"]
     assert skill.kinds == []
+
+
+def test_comment_after_a_frontmatter_value_is_dropped():
+    skill = parse_skill_text(
+        "---\n"
+        "name: Gamma # the short name\n"
+        "description: \"Covers issue #4 # and more\" # one line\n"
+        "kinds: [network, general] # comment\n"
+        "keywords: # one on each line\n"
+        "  - c#  # the language\n"
+        "  - 'a # b' # quoted\n"
+        "  # not a keyword\n"
+        "tools: nmap_scan, record_finding # both\n"
+        "public_targets_only: true # reason\n"
+        "---\n"
+        "Gamma body.\n"
+    )
+    assert skill.name == "Gamma"
+    assert skill.description == "Covers issue #4 # and more"
+    assert skill.kinds == ["network", "general"]
+    assert skill.keywords == ["c#", "a # b"]
+    assert skill.tools == ["nmap_scan", "record_finding"]
+    assert skill.public_targets_only is True
+
+
+@pytest.mark.parametrize("raw,shown", [
+    ("Don't touch C# code # note", "Don't touch C# code"),
+    ("'It''s # one' # note", "It's # one"),
+    ('"a \\" # b" # note', 'a " # b'),
+    ('"first # line\n  second # line" # note', "first # line second # line"),
+    ("first # note\n  second # note", "first second"),
+    (">-\n  folded # text", "folded # text"),
+])
+def test_comment_in_a_description(raw, shown):
+    assert parse_skill_text(f"---\nname: Delta\ndescription: {raw}\n---\nBody.\n").description == shown
 
 
 def test_parse_missing_optional_fields(tmp_path):
