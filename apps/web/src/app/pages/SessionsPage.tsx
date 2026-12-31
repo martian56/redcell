@@ -104,7 +104,21 @@ export function SessionsPage() {
               ) : rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                    No sessions match.
+                    <div>No sessions match.</div>
+                    {(status !== 'all' || kind !== 'all' || needle !== '') && (sessions ?? []).length > 0 && (
+                      <button
+                        type="button"
+                        className="btn sm phone:min-h-[var(--rc-tap-min)]!"
+                        style={{ marginTop: 10 }}
+                        onClick={() => {
+                          setStatus('all');
+                          setKind('all');
+                          if (q) setQ('');
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (

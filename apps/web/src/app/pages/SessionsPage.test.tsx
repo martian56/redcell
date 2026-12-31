@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
@@ -165,5 +165,51 @@ describe('SessionsPage', () => {
     renderPage('/sessions?sort=bogus');
     expect(screen.getAllByTestId('filter')[2]).toHaveAttribute('data-value', 'default');
     expect(names()).toEqual(['Acme web', 'Umbrella done', 'Globex osint', 'Hooli live', 'Initech draft']);
+  });
+
+  it('shows Clear filters when filters hide every session and clears them from the URL', async () => {
+    const { unmount } = renderPage('/sessions?status=archived&type=code');
+    expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+    const clear = screen.getByRole('button', { name: 'Clear filters' });
+    expect(clear).toHaveClass('btn', 'sm', 'phone:min-h-[var(--rc-tap-min)]!');
+    fireEvent.click(clear);
+    expect(screen.getByTestId('where').textContent).toBe('');
+    const [status, type] = screen.getAllByTestId('filter');
+    expect(status).toHaveAttribute('data-value', 'all');
+    expect(type).toHaveAttribute('data-value', 'all');
+    expect(names()).toHaveLength(5);
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    unmount();
+
+    const r2 = renderPage('/sessions?type=code');
+    expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByTestId('where').textContent).toBe('');
+    expect(names()).toHaveLength(5);
+    r2.unmount();
+
+    renderPage('/sessions?status=archived&q=nomatch');
+    expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(screen.getByLabelText('Filter sessions')).toHaveValue('');
+    expect(names()).toHaveLength(5);
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(''));
+  });
+
+  it('does not show Clear filters when there are no sessions', () => {
+    const original = h.sessions;
+    h.sessions = [];
+    try {
+      const { unmount } = renderPage('/sessions');
+      expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+      unmount();
+
+      renderPage('/sessions?status=archived');
+      expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    } finally {
+      h.sessions = original;
+    }
   });
 });
