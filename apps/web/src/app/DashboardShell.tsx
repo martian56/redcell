@@ -98,13 +98,14 @@ export function DashboardShell() {
     return () => document.removeEventListener('keydown', h);
   }, [menu]);
 
-  const onSignOut = async () => {
+  const signOutNow = async () => {
     await runBeforeSignOut();
     await api.auth.logout().catch(() => undefined);
     signOut();
     qc.clear();
     navigate('/overview');
   };
+  const onSignOut = () => requestLeave('/overview', () => void signOutNow());
   const flipTheme = () => {
     toggleTheme();
     force((n) => n + 1);
