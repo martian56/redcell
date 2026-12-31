@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fmtElapsed, fmtTokens, hhmmss, sevShort, sevVar, timeAgo } from './format';
+import { fmtElapsed, fmtTokens, hhmmss, sevShort, sevVar, shortDate, shortDateTime, timeAgo } from './format';
 
 describe('sevVar', () => {
   it('maps each severity to its color token', () => {
@@ -49,6 +49,18 @@ describe('hhmmss', () => {
   it('renders the local wall-clock time of an ISO string', () => {
     // No trailing Z: parsed as local time, so the output is timezone-stable.
     expect(hhmmss('2026-08-12T09:07:05')).toBe('09:07:05');
+  });
+});
+
+describe('shortDateTime', () => {
+  it('puts the local hours and minutes after the date', () => {
+    const at = new Date(2026, 11, 12, 14, 5);
+    const time = at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    expect(time).toContain('05');
+    expect(shortDateTime(at.toISOString())).toBe(`${shortDate(at.toISOString())}, ${time}`);
+  });
+  it('is empty for something that is not a date', () => {
+    expect(shortDateTime('nope')).toBe('');
   });
 });
 

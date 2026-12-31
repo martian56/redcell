@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 import pytest
@@ -95,6 +96,21 @@ def test_malformed_file_skipped(tmp_path):
         "---\nname: X\ndescription: Y\n---\n\n"
     )))
     assert empty_body is None
+
+
+def test_non_utf8_file_skipped_not_fatal(tmp_path, caplog):
+    _write(tmp_path / "good.md", (
+        "---\nname: Good\ndescription: A good skill.\nkeywords: [alpha, beta, gamma]\n"
+        "---\nGood body.\n"
+    ))
+    bad = tmp_path / "bad.md"
+    bad.write_bytes(b"---\nname: Bad\xe9\ndescription: A bad skill.\n---\nBad body.\n")
+    with caplog.at_level(logging.WARNING):
+        assert parse_skill(bad) is None
+    assert "skill unreadable" in caplog.text
+    skills = load_skills(extra_dir=tmp_path)
+    assert any(s.name == "Good" and not s.builtin for s in skills)
+    assert len(skills) >= 10
 
 
 def test_builtin_skills_valid():

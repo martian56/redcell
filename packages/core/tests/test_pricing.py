@@ -1,5 +1,7 @@
 """Cost resolution: OpenRouter real cost first, then LiteLLM, then the table."""
 
+from types import SimpleNamespace
+
 import litellm
 import pytest
 from redcell_core.engine.llm import LlmClient, _usage, _usage_cost
@@ -53,6 +55,28 @@ def test_usage_total_is_derived_when_missing():
 
 def test_usage_cost_extracted():
     assert _usage_cost({"usage": {"cost": 0.0123}}) == 0.0123
+
+
+@pytest.mark.parametrize("resp,expected", [
+    (None, (0, 0, 0)),
+    ({}, (0, 0, 0)),
+    ({"usage": {"total_tokens": 100, "prompt_tokens": 80}}, (100, 80, 20)),
+    ({"usage": {"total_tokens": 100}}, (100, 0, 0)),
+    ({"usage": {"prompt_tokens": None, "completion_tokens": "7"}}, (7, 0, 7)),
+    (
+        SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=3, completion_tokens=4, total_tokens=0)
+        ),
+        (7, 3, 4),
+    ),
+])
+def test_usage_other_shapes(resp, expected):
+    assert _usage(resp) == expected
+
+
+def test_usage_cost_unparseable_is_zero():
+    assert _usage_cost({"usage": {"cost": "x"}}) == 0.0
+    assert _usage_cost({"usage": {"cost": None}}) == 0.0
 
 
 def test_cost_prefers_openrouter_real_cost():
