@@ -198,6 +198,87 @@ describe('LiveNotifier', () => {
     expect(browserNotify).not.toHaveBeenCalled();
   });
 
+  async function endLiveRunWhileViewingOlder(olderStatus: Run['status']) {
+    h.chat.mockClear();
+    const older: Run = { ...h.runs[1]!, status: olderStatus };
+    const getRun = h.api.runs.get;
+    const origImpl = getRun.getMockImplementation();
+    getRun.mockImplementation(async (id: string) => (id === 'run-1' ? older : h.runs.find((r) => r.id === id)));
+    try {
+      useUI.setState({ activeRunId: 'run-1', activeSessionId: 'ses-1' });
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData<Run>(['run', 'run-1'], older);
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter>
+            <LiveNotifier />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+      await waitFor(() => expect(h.chat).toHaveBeenLastCalledWith('run-2', expect.any(Function), expect.any(Function)));
+      await act(async () => {
+        qc.setQueryData<Run>(['run', 'run-2'], (r) => ({ ...r!, status: 'stopped', failureReason: null }));
+        qc.setQueryData<Run[]>(['runs', 'ses-1'], (list) =>
+          list?.map((r) => (r.id === 'run-2' ? { ...r, status: 'stopped', failureReason: null } : r)),
+        );
+      });
+      await waitFor(() => expect(h.chat).toHaveBeenLastCalledWith('run-1', expect.any(Function), expect.any(Function)));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    } finally {
+      if (origImpl) getRun.mockImplementation(origImpl);
+    }
+  }
+
+  it('does not say an older completed run completed when the live run stops', async () => {
+    await endLiveRunWhileViewingOlder('completed');
+    expect(browserNotify).not.toHaveBeenCalled();
+  });
+
+  it('does not say an older failed run failed when the live run stops', async () => {
+    await endLiveRunWhileViewingOlder('failed');
+    expect(browserNotify).not.toHaveBeenCalled();
+  });
+
+  async function finishLiveRun(status: 'completed' | 'failed') {
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      qc.setQueryData<Run>(['run', 'run-2'], (r) => ({ ...r!, status }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+  }
+
+  it('raises a browser notification when the live run completes', async () => {
+    await finishLiveRun('completed');
+    await waitFor(() =>
+      expect(browserNotify).toHaveBeenCalledWith(
+        'REDCELL: run completed',
+        expect.objectContaining({ tag: 'st-run-2' }),
+      ),
+    );
+  });
+
+  it('raises a browser notification when the live run fails', async () => {
+    await finishLiveRun('failed');
+    await waitFor(() =>
+      expect(browserNotify).toHaveBeenCalledWith(
+        'REDCELL: run failed',
+        expect.objectContaining({ tag: 'st-run-2' }),
+      ),
+    );
+  });
+
   function Panels() {
     useIntel('ses-1');
     useFiles('ses-1');

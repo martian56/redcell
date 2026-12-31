@@ -123,7 +123,8 @@ export function LiveNotifier() {
   useEffect(() => {
     const st = run?.status ?? null;
     const prev = lastStatus.current;
-    if (st && prev && st !== prev && (st === 'completed' || st === 'failed')) {
+    const sameRun = lastRunId.current === runId;
+    if (st && prev && st !== prev && sameRun && (st === 'completed' || st === 'failed')) {
       const good = st === 'completed';
       browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
         tag: `st-${runId}`,
@@ -131,7 +132,7 @@ export function LiveNotifier() {
       });
     }
     const reason = run?.failureReason?.trim();
-    if (st === 'stopped' && reason && prev && st !== prev && lastRunId.current === runId) {
+    if (st === 'stopped' && reason && prev && st !== prev && sameRun) {
       browserNotify('REDCELL: run stopped at the budget limit', {
         body: reason,
         tag: `st-${runId}`,
