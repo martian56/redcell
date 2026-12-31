@@ -40,6 +40,11 @@ export function NewRunDialog({
     if (open) setConflict(null);
   }, [open]);
 
+  useEffect(() => {
+    setName('');
+    setInstruction('');
+  }, [sessionId]);
+
   const contextPending =
     !ready || settingsQuery.isPending || (!!sessionId && (sessionQuery.isPending || runsQuery.isPending));
 
@@ -78,6 +83,8 @@ export function NewRunDialog({
         instruction,
       });
       openRun(sessionId, run.id);
+      setName('');
+      setInstruction('');
       onClose();
       toast('Run started', 'success');
     } catch (err) {
