@@ -14,7 +14,8 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Prerequisites
 
 - Python 3.12+
-- Node 20+ or [Bun](https://bun.sh/) (Bun is preferred)
+- [Bun](https://bun.sh/) (required to run the frontend on the host and the root
+  `package.json` scripts; Node and npm cannot install `workspace:` dependencies)
 - [uv](https://docs.astral.sh/uv/) (Python package manager)
 - Docker (for Postgres, Redis, SeaweedFS and execution containers)
 - PostgreSQL 15+ (runs via Docker Compose for development)
