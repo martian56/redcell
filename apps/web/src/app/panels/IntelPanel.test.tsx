@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 const h = vi.hoisted(() => ({
@@ -22,19 +22,39 @@ vi.mock('@/store/ui', () => ({
 
 import { IntelPanel } from './IntelPanel';
 
+async function copyButton() {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <IntelPanel />
+    </QueryClientProvider>,
+  );
+  return { writeText, button: await screen.findByRole('button', { name: 'Copy jane@example.com' }) };
+}
+
 describe('IntelPanel', () => {
   it('copies the full value of an entry', async () => {
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
-      <QueryClientProvider client={qc}>
-        <IntelPanel />
-      </QueryClientProvider>,
-    );
-
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy jane@example.com' }));
-
+    const { writeText, button } = await copyButton();
+    fireEvent.click(button);
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('jane@example.com'));
+  });
+
+  it('keeps the check for the full time after a second copy', async () => {
+    const { button } = await copyButton();
+    const check = () => button.querySelector('.text-accent');
+    vi.useFakeTimers();
+    try {
+      await act(async () => { fireEvent.click(button); });
+      await act(() => vi.advanceTimersByTimeAsync(1400));
+      await act(async () => { fireEvent.click(button); });
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(check()).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(1400));
+      expect(check()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

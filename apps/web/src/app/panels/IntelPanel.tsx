@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useIntel } from '@/features/hooks';
 import { Empty, Spinner } from '@/components/ui/primitives';
@@ -25,11 +25,13 @@ function tone(type: string): string {
 
 function CopyValueButton({ value }: { value: string }) {
   const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   async function copy() {
     if (!(await copyText(value))) return;
     setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1500);
   }
 
   return (
