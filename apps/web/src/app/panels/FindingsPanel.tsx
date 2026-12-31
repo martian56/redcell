@@ -5,6 +5,7 @@ import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { onActivate } from '@/lib/onActivate';
+import { downloadCsv, findingsToCsv } from '@/lib/csv';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
 import { FindingHistory } from '@/features/FindingHistory';
@@ -301,6 +302,16 @@ export function FindingsPanel() {
             Retest All
           </Button>
         )}
+        <Button
+          variant="subtle"
+          className="h-7 flex-none whitespace-nowrap px-2 text-[11px] phone:min-h-[var(--rc-tap-min)]"
+          disabled={!engId || filtered.length === 0}
+          onClick={() => {
+            if (engId) downloadCsv(`findings-${engId}.csv`, findingsToCsv(filtered));
+          }}
+        >
+          Export CSV
+        </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
       {rows.length === 0 ? (
