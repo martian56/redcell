@@ -6,8 +6,8 @@ import { useUI } from '@/store/ui';
 import { useRun, useRuns } from '@/features/hooks';
 import { notifyToast } from '@/components/ui/toast';
 import { browserNotify, requestNotifyPermission } from '@/lib/notify';
-import type { EventMsg, Notification } from '@redcell/api-client';
-import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
+import type { EventMsg, Notification, RunStatus } from '@redcell/api-client';
+import { LIVE_RUN_STATUSES, liveRunOf, runPath, sessionPath } from './useConsoleRun';
 
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
@@ -27,7 +27,7 @@ export function LiveNotifier() {
   const runId = liveRunOf(runs)?.id ?? shownRunId;
   const { data: run } = useRun(runId);
   const navigate = useNavigate();
-  const lastStatus = useRef<string | null>(null);
+  const lastStatus = useRef<RunStatus | null>(null);
   const lastRunId = useRef<string | null>(null);
 
   const focusRun = (id: string | null) => {
@@ -128,6 +128,7 @@ export function LiveNotifier() {
     lastStatus.current = run?.status ?? null;
     lastRunId.current = runId;
     if (!ended || !prev || ended.status === prev) return;
+    if (ended.id !== runId && !LIVE_RUN_STATUSES.has(prev)) return;
     const tag = `st-${ended.id}`;
     const onClick = () => focusRun(ended.id);
     if (ended.status === 'completed' || ended.status === 'failed') {
