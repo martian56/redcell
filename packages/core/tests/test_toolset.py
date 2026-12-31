@@ -140,6 +140,23 @@ def test_parse_nmap_xml_keeps_udp_open_filtered_and_drops_filtered_tcp():
     ]
 
 
+@pytest.mark.parametrize("attributes,service", [
+    ('name="http" tunnel="ssl"', "https"),
+    ('name="https" tunnel="ssl"', "https"),
+    ('name="imap" tunnel="ssl"', "ssl/imap"),
+    ('name="unknown" tunnel="ssl"', "ssl/unknown"),
+    ('name="http"', "http"),
+])
+def test_parse_nmap_xml_shows_tls_in_the_service_name(attributes, service):
+    xml = f"""<nmaprun><host><status state="up"/>
+    <address addr="10.0.0.9" addrtype="ipv4"/>
+    <ports><port protocol="tcp" portid="8443"><state state="open"/><service {attributes} product="nginx"/></port></ports>
+    </host></nmaprun>"""
+    assert parse_nmap_xml(xml)[0]["ports"] == [
+        {"port": 8443, "protocol": "tcp", "service": service, "version": "nginx"},
+    ]
+
+
 def test_parse_nmap_xml_empty_and_truncated_reports():
     assert parse_nmap_xml("") == []
     assert parse_nmap_xml("<nmaprun><host>") == []
