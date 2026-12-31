@@ -34,6 +34,7 @@ vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 
 import { useUI } from '@/store/ui';
 import { useSession } from '@/features/hooks';
+import { shortDateTime } from '@/lib/format';
 import { RunSwitcher } from './RunSwitcher';
 import { useConsoleRun } from './useConsoleRun';
 
@@ -96,6 +97,18 @@ describe('RunSwitcher', () => {
     expect(rows[1]).toHaveTextContent('Stopped');
     expect(rows[1]).not.toHaveTextContent('findings');
     expect(document.activeElement).toBe(rows[0]);
+  });
+
+  it('tells runs of the same day apart by their time', async () => {
+    const early: Run = { ...h.runs[0]!, id: 'run-3', name: 'Early', startedAt: '2026-12-02T10:05:00Z' };
+    const late: Run = { ...h.runs[0]!, id: 'run-4', name: 'Late', startedAt: '2026-12-02T10:35:00Z' };
+    h.list.mockImplementation(async () => [late, early, ...h.runs]);
+    renderSwitcher();
+    fireEvent.click(await screen.findByRole('button', { name: 'Run: Retest' }));
+    const row = (name: string) => screen.getByText(name).closest('button')!;
+    expect(row('Early')).toHaveTextContent(shortDateTime(early.startedAt));
+    expect(row('Late')).toHaveTextContent(shortDateTime(late.startedAt));
+    expect(shortDateTime(early.startedAt)).not.toBe(shortDateTime(late.startedAt));
   });
 
   it('closes on Escape and returns focus to the trigger', async () => {

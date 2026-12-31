@@ -47,7 +47,7 @@ import { QUICK_STARTS } from '../session/quickStarts';
 import { useStartRun } from '../session/useStartRun';
 import { liveRunOf } from '../useConsoleRun';
 import { useWorkspace } from '@/store/workspace';
-import type { ChatAttachment, ChatMessage, EventMsg, Finding, InterceptionEvent, LootItem, Run } from '@redcell/api-client';
+import type { ChatAttachment, ChatMessage, EventMsg, InterceptionEvent, Run } from '@redcell/api-client';
 import { CallArguments } from './interceptionArgs';
 import {
   ImageThumb,
@@ -67,6 +67,7 @@ import { hasContext } from '@/features/usage';
 import type { KnowledgeUse } from '@/lib/knowledge';
 import { compactCommand, type ChatCompaction } from '@/lib/compaction';
 import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudControls';
+import { ReplyAnnouncer } from './chat/ReplyAnnouncer';
 import { useReadAloud } from '@/store/readAloud';
 import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
@@ -305,38 +306,37 @@ function formatStamp(ts: string): string {
   if (Number.isNaN(d.getTime())) return '';
   const now = new Date();
   const sameDay = d.toDateString() === now.toDateString();
-  return sameDay
-    ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return sameDay ? time : `${shortDate(ts)}, ${time}`;
 }
 
 function PlusMenu({
-  findings,
-  loot,
+  sessionId,
   onUpload,
   onAssessment,
   onInsert,
   onClose,
   readAloud,
 }: {
-  findings: Finding[];
-  loot: LootItem[];
+  sessionId: string | null;
   readAloud: boolean;
   onUpload: () => void;
   onAssessment: () => void;
   onInsert: (ref: string) => void;
   onClose: () => void;
 }) {
+  const { data: findings } = useFindings(sessionId);
+  const { data: loot } = useLoot(sessionId);
   const [view, setView] = useState<'root' | 'finding' | 'loot' | 'voice'>('root');
   const [q, setQ] = useState('');
 
   const rows =
     view === 'finding'
-      ? findings
+      ? (findings ?? [])
           .filter((f) => `${f.id} ${f.title} ${f.location}`.toLowerCase().includes(q.toLowerCase()))
           .map((f) => ({ key: f.id, label: f.title, meta: `${f.id} · ${f.severity}`, ref: `[finding ${f.id}: ${f.title}]` }))
       : view === 'loot'
-        ? loot
+        ? (loot ?? [])
             .filter((l) => `${l.kind} ${l.label} ${l.value}`.toLowerCase().includes(q.toLowerCase()))
             .map((l) => ({ key: l.id, label: l.label, meta: l.kind, ref: `[loot ${l.kind}: ${l.label}]` }))
         : [];
@@ -377,7 +377,7 @@ function PlusMenu({
                 <Icon name="findings" size={16} />
                 Reference a finding
               </span>
-              <span className="font-mono text-[10px] text-faint">{findings.length}</span>
+              <span className="font-mono text-[10px] text-faint">{findings?.length}</span>
             </button>
             <button
               type="button"
@@ -388,7 +388,7 @@ function PlusMenu({
                 <Icon name="loot" size={16} />
                 Reference loot
               </span>
-              <span className="font-mono text-[10px] text-faint">{loot.length}</span>
+              <span className="font-mono text-[10px] text-faint">{loot?.length}</span>
             </button>
             {readAloud ? (
               <button
@@ -552,7 +552,7 @@ export function ChatPanel() {
   const liveRun = liveRunOf(runs);
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
-  const { messages, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
+  const { messages, liveReply, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
   const events = useRunEvents(chatRunId, 12);
   const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
   const compactionNotes = useCompactionNotes(sessionId, chatRunId);
@@ -567,8 +567,6 @@ export function ChatPanel() {
   const { data: chatRun } = useRun(otherLive ? chatRunId : null);
   const activeWait = (otherLive ? chatRun : run)?.waitingForOperator ?? null;
   const waitingOn = activeWait?.kind === 'approval' ? null : (activeWait?.messageId ?? null);
-  const { data: findings } = useFindings(sessionId);
-  const { data: loot } = useLoot(sessionId);
   const { data: session } = useSession(sessionId);
   const { data: skills } = useSkills();
   const controls = useRunControls();
@@ -1229,8 +1227,7 @@ export function ChatPanel() {
               </button>
               {menuOpen ? (
                 <PlusMenu
-                  findings={findings ?? []}
-                  loot={loot ?? []}
+                  sessionId={sessionId}
                   onUpload={() => fileRef.current?.click()}
                   onAssessment={() => assessmentRef.current?.click()}
                   onInsert={insertRef}
@@ -1584,6 +1581,7 @@ export function ChatPanel() {
           </div>
         </>
       )}
+      <ReplyAnnouncer reply={liveReply} />
       <Lightbox att={viewing} onClose={() => setViewing(null)} />
       {dragOver ? (
         <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-dim/80">

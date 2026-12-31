@@ -22,6 +22,16 @@ def test_parse_filters_out_of_scope_and_junk():
     assert ot.parse_subdomains(out, root="example.com") == ["api.example.com"]
 
 
+def test_parse_keeps_names_under_an_encoded_top_level_domain():
+    assert ot.parse_subdomains("www.xn--e1afmkfd.xn--p1ai\n", root="xn--e1afmkfd.xn--p1ai") == [
+        "www.xn--e1afmkfd.xn--p1ai",
+    ]
+
+
+def test_parse_drops_addresses_and_names_that_end_in_a_number():
+    assert ot.parse_subdomains("10.0.0.5\na.example.123\na.example.xn--\na.example.xn--p1ai-\n") == []
+
+
 def test_parse_without_root_keeps_all_valid_hostnames():
     out = "a.example.com\nb.other.org\n"
     assert ot.parse_subdomains(out) == ["a.example.com", "b.other.org"]
