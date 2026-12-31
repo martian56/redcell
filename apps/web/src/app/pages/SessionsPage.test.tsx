@@ -4,11 +4,11 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
   sessions: [
-    { id: 's1', name: 'Acme web', status: 'active', runStatus: 'running', kind: 'network' },
-    { id: 's4', name: 'Umbrella done', status: 'active', runStatus: 'completed', kind: 'network' },
-    { id: 's2', name: 'Globex osint', status: 'archived', kind: 'osint' },
-    { id: 's5', name: 'Hooli live', status: 'archived', runStatus: 'running', kind: 'network' },
-    { id: 's3', name: 'Initech draft', status: 'planning', kind: 'general' },
+    { id: 's1', name: 'Acme web', client: 'Acme Corp', targets: ['app.acme.io'], status: 'active', runStatus: 'running', kind: 'network' },
+    { id: 's4', name: 'Umbrella done', client: 'Umbrella', targets: ['bio.umbrella.test'], status: 'active', runStatus: 'completed', kind: 'network' },
+    { id: 's2', name: 'Globex osint', client: 'Globex', targets: ['globex.example'], status: 'archived', kind: 'osint' },
+    { id: 's5', name: 'Hooli live', client: 'Hooli', targets: ['hooli.xyz'], status: 'archived', runStatus: 'running', kind: 'network' },
+    { id: 's3', name: 'Initech draft', client: 'Initech', targets: ['initech.internal'], status: 'planning', kind: 'general' },
   ],
 }));
 
@@ -99,5 +99,21 @@ describe('SessionsPage', () => {
     expect(names()).toEqual(['Umbrella done']);
     fireEvent.click(screen.getByRole('button', { name: 'Status: Archived' }));
     expect(names()).toEqual(['Globex osint']);
+  });
+
+  it('filters by name, client, and targets and reads ?q= from the URL', () => {
+    const { unmount } = renderPage();
+    const input = screen.getByLabelText('Filter sessions');
+    expect(input).toHaveAttribute('placeholder', 'Filter sessions');
+    fireEvent.change(input, { target: { value: 'corp' } });
+    expect(names()).toEqual(['Acme web']);
+
+    fireEvent.change(input, { target: { value: 'hooli.xyz' } });
+    expect(names()).toEqual(['Hooli live']);
+    unmount();
+
+    renderPage('/sessions?q=umbrella');
+    expect(screen.getByLabelText('Filter sessions')).toHaveValue('umbrella');
+    expect(names()).toEqual(['Umbrella done']);
   });
 });
