@@ -103,9 +103,16 @@ if redis.call('STRLEN', KEYS[1]) > max then
 end
 redis.call('SADD', KEYS[2], ARGV[3])
 if fresh then redis.call('SADD', KEYS[3], ARGV[3]) end
-redis.call('SET', KEYS[4], ARGV[4], 'NX')
+local pos_set = redis.call('SET', KEYS[4], ARGV[4], 'NX')
+if pos_set then
+  redis.call('SET', KEYS[5], ARGV[6])
+else
+  redis.call('SET', KEYS[5], ARGV[6], 'NX')
+end
 local pos = string.format('%.0f', redis.call('INCRBY', KEYS[4], #ARGV[1]))
-redis.call('PUBLISH', ARGV[5], string.char(0) .. pos .. string.char(0) .. ARGV[1])
+local stream = redis.call('GET', KEYS[5]) or ARGV[6]
+redis.call('PUBLISH', ARGV[5], string.char(0) .. pos .. ':' .. stream .. string.char(0) .. ARGV[1])
+return pos
 """
 
 _SHELL_WITH_HISTORY = _UTF8_TRIM + """
@@ -126,7 +133,7 @@ if seen then
   clears, sent = tonumber(c), tonumber(n)
 end
 if clears < tonumber(ARGV[5]) then
-  redis.call('DEL', KEYS[1], KEYS[5])
+  redis.call('DEL', KEYS[1], KEYS[5], KEYS[6])
   redis.call('SREM', KEYS[2], sid)
   redis.call('SREM', KEYS[3], sid)
   sent = 0
@@ -136,8 +143,14 @@ local fresh = not existed or redis.call('SISMEMBER', KEYS[3], sid) == 1
 local buf = redis.call('GET', KEYS[1]) or ''
 local unsent = math.min(tonumber(ARGV[4]) - sent, #pending)
 if unsent > 0 then buf = buf .. string.sub(pending, #pending - unsent + 1) end
-local pos = math.max(tonumber(redis.call('GET', KEYS[5]) or '0') + math.max(unsent, 0), tonumber(ARGV[10]))
+local redis_pos = tonumber(redis.call('GET', KEYS[5]))
+local pos = math.max((redis_pos or 0) + math.max(unsent, 0), tonumber(ARGV[10]))
 if pos > 0 then redis.call('SET', KEYS[5], string.format('%.0f', pos)) end
+if redis_pos and unsent > 0 then
+  redis.call('SET', KEYS[6], ARGV[12])
+elseif not redis_pos and ARGV[11] ~= '' then
+  redis.call('SET', KEYS[6], ARGV[11])
+end
 if fresh and ARGV[7] == '1' then
   buf = ARGV[6] .. buf
   redis.call('SREM', KEYS[3], sid)
@@ -155,20 +168,27 @@ def _is_shell_output(channel: str) -> bool:
     return channel.startswith("shell:")
 
 
-def _first_position() -> int:
-    return int(time.time() * (1 << 20))
+def _new_stream_id() -> str:
+    return uuid.uuid4().hex[:12]
 
 
-def _pack_chunk(text: str, end: int) -> str:
-    return f"\x00{end}\x00{text}"
+def _first_position(floor: int = 0) -> int:
+    return max(int(time.time() * (1 << 20)), floor + 1 if floor else 0)
 
 
-def _unpack_chunk(raw: str) -> tuple[str, int | None]:
+def _pack_chunk(text: str, end: int, stream: str | None = None) -> str:
+    header = f"{end}:{stream}" if stream else str(end)
+    return f"\x00{header}\x00{text}"
+
+
+def _unpack_chunk(raw: str) -> tuple[str, int | None, str | None]:
     if raw.startswith("\x00"):
-        end, sep, text = raw[1:].partition("\x00")
-        if sep and end.isdecimal():
-            return text, int(end)
-    return raw, None
+        header, sep, text = raw[1:].partition("\x00")
+        if sep:
+            end_str, colon, stream = header.partition(":")
+            if end_str.isdecimal() and (not colon or stream):
+                return text, int(end_str), stream or None
+    return raw, None, None
 
 
 @dataclass
@@ -206,10 +226,12 @@ def trim_shell_buffer(text: str, limit: int = SHELL_BUFFER_MAX) -> str:
 
 
 class _MemoryBackend:
-    def __init__(self) -> None:
+    def __init__(self, last_pos: dict[str, int] | None = None) -> None:
         self._subs: dict[str, set[asyncio.Queue[str]]] = defaultdict(set)
         self._shellbufs: dict[str, str] = {}
         self._shellpos: dict[str, int] = {}
+        self._shellstreams: dict[str, str] = {}
+        self._last_pos: dict[str, int] = last_pos if last_pos is not None else {}
         self._dirty: set[str] = set()
         self._fresh: set[str] = set()
         self._logs: dict[str, _ShellLog] = defaultdict(_ShellLog)
@@ -226,9 +248,13 @@ class _MemoryBackend:
             log.pending = trim_shell_buffer(log.pending + message)
             size = len(message.encode("utf-8"))
             log.total += size
-            end = self._shellpos.get(sid, _first_position()) + size
+            if sid not in self._shellpos:
+                self._shellpos[sid] = _first_position(self._last_pos.get(sid, 0))
+                self._shellstreams[sid] = _new_stream_id()
+            end = self._shellpos[sid] + size
             self._shellpos[sid] = end
-            message = _pack_chunk(message, end)
+            self._last_pos[sid] = max(self._last_pos.get(sid, 0), end)
+            message = _pack_chunk(message, end, self._shellstreams[sid])
         for q in list(self._subs.get(channel, ())):
             q.put_nowait(message)
 
@@ -281,6 +307,7 @@ class Bus:
         self._recovered: asyncio.Event | None = None
         self._fallback_subs: set[_FallbackSub] = set()
         self._moving: asyncio.Event | None = None
+        self._last_shell_pos: dict[str, int] = {}
 
     async def _dial_redis(self) -> redis.Redis:
         client: redis.Redis | None = None
@@ -347,12 +374,13 @@ class Bus:
                 log = mem._logs.get(sid) or _ShellLog()
                 pipe.eval(
                     _SHELL_MOVE,
-                    5,
+                    6,
                     f"shellbuf:{sid}",
                     SHELL_DIRTY_KEY,
                     SHELL_FRESH_KEY,
                     f"shellmoved:{mem._move_id}",
                     f"shellpos:{sid}",
+                    f"shellstream:{sid}",
                     sid,
                     SHELL_BUFFER_MAX,
                     log.pending,
@@ -363,6 +391,8 @@ class Bus:
                     "1" if sid in mem._dirty else "0",
                     _MOVED_TTL_SECONDS,
                     mem._shellpos.get(sid, 0),
+                    mem._shellstreams.get(sid, ""),
+                    _new_stream_id(),
                 )
             await pipe.execute()
 
@@ -457,7 +487,7 @@ class Bus:
                         attempts,
                         exc,
                     )
-                self._memory = _MemoryBackend()
+                self._memory = _MemoryBackend(self._last_shell_pos)
                 self._fallback = live
                 if live:
                     self._retry_task = asyncio.create_task(self._reconnect_loop())
@@ -504,9 +534,23 @@ class Bus:
         if self._redis is not None:
             if _is_shell_output(channel):
                 sid = channel[6:]
-                await self._redis.eval(_SHELL_APPEND_TRIM, 4, f"shellbuf:{sid}", SHELL_DIRTY_KEY,
-                                       SHELL_FRESH_KEY, f"shellpos:{sid}",
-                                       message, SHELL_BUFFER_MAX, sid, _first_position(), channel)
+                pos = await self._redis.eval(
+                    _SHELL_APPEND_TRIM,
+                    5,
+                    f"shellbuf:{sid}",
+                    SHELL_DIRTY_KEY,
+                    SHELL_FRESH_KEY,
+                    f"shellpos:{sid}",
+                    f"shellstream:{sid}",
+                    message,
+                    SHELL_BUFFER_MAX,
+                    sid,
+                    _first_position(self._last_shell_pos.get(sid, 0)),
+                    channel,
+                    _new_stream_id(),
+                )
+                if pos is not None:
+                    self._last_shell_pos[sid] = max(self._last_shell_pos.get(sid, 0), int(pos))
             else:
                 await self._redis.publish(channel, message)
         elif self._memory is not None:
@@ -524,27 +568,33 @@ class Bus:
             return self._memory._shellbufs.get(shell_id, "")
         return ""
 
-    async def shell_snapshot(self, shell_id: str) -> tuple[str, int | None]:
+    async def shell_snapshot(self, shell_id: str) -> tuple[str, int | None, str | None]:
         if self._redis is not None:
-            text, end = await self._redis.mget(f"shellbuf:{shell_id}", f"shellpos:{shell_id}")
+            text, end, stream = await self._redis.mget(
+                f"shellbuf:{shell_id}", f"shellpos:{shell_id}", f"shellstream:{shell_id}"
+            )
         elif self._memory is not None:
             text = self._memory._shellbufs.get(shell_id)
             end = self._memory._shellpos.get(shell_id)
+            stream = self._memory._shellstreams.get(shell_id)
         else:
-            text = end = None
-        return text or "", int(end) if text and end is not None else None
+            text = end = stream = None
+        if not text:
+            return "", None, None
+        return text, int(end) if end is not None else None, stream
 
     async def clear_shell_buffer(self, shell_id: str) -> None:
         await self._shells_settled()
         if self._redis is not None:
             async with self._redis.pipeline(transaction=True) as pipe:
-                pipe.delete(f"shellbuf:{shell_id}", f"shellpos:{shell_id}")
+                pipe.delete(f"shellbuf:{shell_id}", f"shellpos:{shell_id}", f"shellstream:{shell_id}")
                 pipe.srem(SHELL_DIRTY_KEY, shell_id)
                 pipe.srem(SHELL_FRESH_KEY, shell_id)
                 await pipe.execute()
         elif self._memory is not None:
             self._memory._shellbufs.pop(shell_id, None)
             self._memory._shellpos.pop(shell_id, None)
+            self._memory._shellstreams.pop(shell_id, None)
             self._memory._dirty.discard(shell_id)
             self._memory._fresh.discard(shell_id)
             self._memory._logs[shell_id] = _ShellLog(clears=self._memory._logs[shell_id].clears + 1)
@@ -611,7 +661,7 @@ class Bus:
 
     async def subscribe_shell(
         self, shell_id: str, ready: asyncio.Event | None = None,
-    ) -> AsyncIterator[tuple[str, int | None]]:
+    ) -> AsyncIterator[tuple[str, int | None, str | None]]:
         async with aclosing(self._listen(shell_channel(shell_id), ready)) as messages:
             async for raw in messages:
                 yield _unpack_chunk(raw)

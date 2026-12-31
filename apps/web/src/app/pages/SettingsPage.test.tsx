@@ -329,3 +329,53 @@ describe('SettingsPage phone layout', () => {
     }
   });
 });
+
+describe('SettingsPage browser notifications', () => {
+  it('shows enable button when permission is default and calls requestNotifyPermission on click', async () => {
+    const requestPermission = vi.fn(async () => 'granted' as NotificationPermission);
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission });
+    try {
+      renderPage('/settings?tab=notifications');
+      const btn = screen.getByRole('button', { name: 'Enable browser notifications' });
+      expect(btn).toHaveClass('phone:min-h-[var(--rc-tap-min)]!');
+      await act(async () => {
+        fireEvent.click(btn);
+      });
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+      expect(screen.getByText('Enabled')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('shows blocked message when browser denies notifications', () => {
+    vi.stubGlobal('Notification', { permission: 'denied', requestPermission: vi.fn() });
+    try {
+      renderPage('/settings?tab=notifications');
+      expect(screen.getByText(/Blocked by this browser/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Enable browser notifications' })).not.toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refreshes permission state on focus and tab re-entry when changed externally', () => {
+    const notif = { permission: 'denied' as NotificationPermission, requestPermission: vi.fn() };
+    vi.stubGlobal('Notification', notif);
+    try {
+      renderPage('/settings?tab=notifications');
+      expect(screen.getByText(/Blocked by this browser/i)).toBeInTheDocument();
+
+      notif.permission = 'default';
+      fireEvent(window, new Event('focus'));
+      expect(screen.getByRole('button', { name: 'Enable browser notifications' })).toBeInTheDocument();
+
+      fireEvent.click(tab('Execution'));
+      notif.permission = 'granted';
+      fireEvent.click(tab('Notifications'));
+      expect(screen.getByText('Enabled')).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

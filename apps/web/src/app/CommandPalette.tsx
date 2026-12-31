@@ -49,6 +49,7 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   useRestoreFocusOnClose(panelRef);
 
@@ -95,6 +96,11 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   useEffect(() => setActive(0), [q]);
+
+  useEffect(() => {
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, q]);
 
   const choose = (it?: Item) => {
     const target = it ?? items[active] ?? items[0];
@@ -143,7 +149,7 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
-        <div className="palette-list">
+        <div ref={listRef} className="palette-list">
           {items.length === 0 ? (
             <div className="meta" style={{ padding: '14px' }}>
               No matches.
@@ -156,6 +162,7 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
                   {header ? <div className="palette-group">{c.group}</div> : null}
                   <button
                     type="button"
+                    data-index={i}
                     className={`palette-item${i === active ? ' act' : ''}`}
                     onMouseEnter={() => setActive(i)}
                     onClick={() => choose(c)}
