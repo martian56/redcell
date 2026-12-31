@@ -31,6 +31,7 @@ import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { customModelId } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
+import { followUntouched } from '@/lib/followUntouched';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 
 const TAB_IDS = ['providers', 'execution', 'scope', 'branding', 'notifications', 'integrations'] as const;
@@ -115,10 +116,11 @@ export function SettingsPage() {
   const [ngrokInput, setNgrokInput] = useState('');
 
   useEffect(() => {
-    if (!initial || draft) return;
-    setDraft(structuredClone(initial));
+    if (!initial) return;
+    setDraft((d) => (d && saved ? followUntouched(saved, d, initial) : structuredClone(initial)));
     setSaved(structuredClone(initial));
-  }, [initial, draft]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial]);
 
   if (loadFailed(settingsQuery) || loadFailed(providersQuery)) {
     const retry = () => Promise.all([settingsQuery.refetch(), providersQuery.refetch()]);
@@ -149,9 +151,10 @@ export function SettingsPage() {
     setDraft((d) => (d ? { ...d, notifications: { ...d.notifications, ...p } } : d));
 
   const onSave = async () => {
+    const before = saved;
     try {
       await save.mutateAsync(draft);
-      setSaved(draft);
+      setSaved((s) => (s === before ? draft : s));
       toast('Settings saved', 'success');
     } catch (err) {
       toast(errorDetail(err) ?? 'Could not save settings', 'error');

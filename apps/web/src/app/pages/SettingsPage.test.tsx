@@ -83,6 +83,113 @@ describe('SettingsPage default model', () => {
   });
 });
 
+describe('SettingsPage settings changed elsewhere', () => {
+  it('follows the new values in untouched fields and keeps edits', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    save.mockClear();
+    const original = h.settings;
+    const view = renderPage('/settings?tab=execution');
+    fireEvent.click(screen.getByRole('switch', { name: 'Learn from runs' }));
+    h.settings = {
+      ...original,
+      llm: { ...original.llm, model: 'newer-model' },
+      execution: { ...original.execution, dockerImage: 'newer-image' },
+    };
+    view.rerender(
+      <MemoryRouter initialEntries={['/settings?tab=execution']}>
+        <SettingsPage />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save).toHaveBeenCalledWith({
+      ...h.settings,
+      execution: { ...h.settings.execution, learnFromRuns: false },
+    });
+    h.settings = original;
+    save.mockRestore();
+  });
+
+  it('saves an edited model with the provider it was picked for', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    save.mockClear();
+    const original = h.settings;
+    const page = () => (
+      <MemoryRouter initialEntries={['/settings']}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
+    const view = render(page());
+    fireEvent.click(screen.getByText('gpt', { selector: 'button *' }));
+    fireEvent.change(screen.getByPlaceholderText('Search models…'), { target: { value: 'text-model' } });
+    fireEvent.click(screen.getByRole('button', { name: /Use "text-model"/ }));
+    h.settings = { ...original, llm: { provider: 'anthropic', model: 'other', reasoningEffort: 'high' } };
+    view.rerender(page());
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save' })[0]!);
+    expect(save).toHaveBeenCalledWith({
+      ...original,
+      llm: { provider: 'openai', model: 'text-model', reasoningEffort: 'high' },
+    });
+    h.settings = original;
+    save.mockRestore();
+  });
+
+  it('does not treat values saved before a refetch as edits afterwards', async () => {
+    const original = h.settings;
+    let finish = () => {};
+    const save = vi.spyOn(h.mutation, 'mutateAsync').mockImplementation(
+      () => new Promise<undefined>((resolve) => { finish = () => resolve(undefined); }),
+    );
+    const page = () => (
+      <MemoryRouter initialEntries={['/settings?tab=execution']}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
+    const view = render(page());
+    const serve = (dockerImage: string) => {
+      h.settings = { ...original, execution: { ...original.execution, dockerImage } };
+      view.rerender(page());
+    };
+    fireEvent.click(screen.getByRole('switch', { name: 'Learn from runs' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    serve('during-save');
+    await act(async () => finish());
+    serve('after-save');
+    serve('latest');
+    save.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ execution: expect.objectContaining({ dockerImage: 'latest' }) as unknown }),
+    );
+    await act(async () => finish());
+    h.settings = original;
+    save.mockRestore();
+  });
+
+  it('keeps an edit to a field the server had not sent', () => {
+    const save = vi.spyOn(h.mutation, 'mutateAsync');
+    save.mockClear();
+    const original = h.settings;
+    const { contact: _, ...report } = original.report;
+    h.settings = { ...original, report: report as typeof original.report };
+    const page = () => (
+      <MemoryRouter initialEntries={['/settings?tab=branding']}>
+        <SettingsPage />
+      </MemoryRouter>
+    );
+    const view = render(page());
+    fireEvent.change(screen.getByPlaceholderText(/Security Team/), { target: { value: 'me' } });
+    h.settings = { ...h.settings, report: { ...h.settings.report, companyName: 'newer' } };
+    view.rerender(page());
+    fireEvent.click(screen.getByRole('button', { name: 'Save branding' }));
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({ report: expect.objectContaining({ companyName: 'newer', contact: 'me' }) as unknown }),
+    );
+    h.settings = original;
+    save.mockRestore();
+  });
+});
+
 describe('SettingsPage tabs', () => {
   it('opens Providers when the URL names no tab or an unknown one', () => {
     const { unmount } = renderPage();

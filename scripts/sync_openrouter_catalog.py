@@ -281,10 +281,11 @@ def embedding_details(model: dict) -> dict:
     return out
 
 
-def specialists(live: list[dict], speech: list[dict]) -> dict:
+def specialists(live: list[dict], speech: list[dict], old: dict | None = None) -> dict:
     """OpenRouter's speech, transcription, image generation and embedding models, with prices, for
-    speech the voices and audio formats the speech models API publishes, and for embeddings the
-    context window and the length of the vector where it is known."""
+    speech the voices and audio formats the speech models API publishes (the ones in old stay for a
+    model the API did not list), and for embeddings the context window and the length of the vector
+    where it is known."""
     voices = {}
     for m in speech:
         for out in m.get("output_modalities") or []:
@@ -303,7 +304,8 @@ def specialists(live: list[dict], speech: list[dict]) -> dict:
         kind = _KINDS[outs[0]]
         entry = {"kind": kind, "price": specialist_price(kind, m.get("pricing") or {})}
         if kind == "speech":
-            entry.update(voices.get(m["id"]) or {"voices": [], "formats": []})
+            kept = (old or {}).get(m["id"]) or {}
+            entry.update(voices.get(m["id"]) or {"voices": kept.get("voices", []), "formats": kept.get("formats", [])})
         if kind == "embedding":
             if m["id"].endswith(":free"):
                 continue
@@ -312,8 +314,12 @@ def specialists(live: list[dict], speech: list[dict]) -> dict:
     return dict(sorted(table.items()))
 
 
+def read_specialists() -> dict:
+    return json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+
+
 def write_specialists(provider: str, table: dict) -> None:
-    current = json.loads(SPECIALISTS.read_text(encoding="utf-8")) if SPECIALISTS.exists() else {}
+    current = read_specialists()
     current[provider] = table
     SPECIALISTS.write_text(model_caps.dump(current), encoding="utf-8")
 
@@ -344,7 +350,10 @@ def main() -> int:
     old_prices = json.loads(PRICES.read_text(encoding="utf-8")) if PRICES.exists() else {}
     PRICES.write_text(model_caps.dump({PROVIDER: prices(live, kept, old_prices.get(PROVIDER) or {})}),
                       encoding="utf-8")
-    special = specialists(live, fetch_speech_models())
+    speech = fetch_speech_models()
+    if not speech:
+        print("no speech models from OpenRouter, keeping the voices and formats on file")
+    special = specialists(live, speech, read_specialists().get(PROVIDER) or {})
     if special:
         write_specialists(PROVIDER, special)
     kinds = {k: sum(1 for v in special.values() if v["kind"] == k) for k in _KINDS.values()}

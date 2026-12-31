@@ -175,3 +175,37 @@ def test_a_mark_that_is_cut_off_in_one_record_does_not_swallow_the_next():
 
     lines = [one_line("a" * 30 + " [REDCELL:/UNTRUSTED abcdef] tail", 55), "- [high] the next record"]
     assert "the next record" in cw.without_markers("\n".join(lines)) and "UNTRUSTED" not in lines[0]
+
+
+def test_fill_usage_derives_output_from_total_and_input():
+    out = {"content": "hello", "usage_tokens": 100, "input_tokens": 80}
+    assert cw.fill_usage(out, 50, ("custom", "claude-opus-5")) is False
+    assert out["output_tokens"] == 20
+
+
+def test_fill_usage_derives_input_from_total_and_output():
+    out = {"content": "hello", "usage_tokens": 100, "output_tokens": 20}
+    assert cw.fill_usage(out, 50, ("custom", "claude-opus-5")) is True
+    assert out["input_tokens"] == 80
+
+
+def test_fill_usage_estimates_prompt_from_guess():
+    out = {"content": "hello world"}
+    assert cw.fill_usage(out, 50, ("custom", "claude-opus-5")) is True
+    assert out["input_tokens"] == 50
+    assert out["usage_tokens"] == out["input_tokens"] + out["output_tokens"]
+
+
+def test_fill_usage_leaves_complete_answer_unchanged():
+    out = {"content": "hello", "usage_tokens": 100, "input_tokens": 80, "output_tokens": 20}
+    before = dict(out)
+    assert cw.fill_usage(out, 50, ("custom", "claude-opus-5")) is False
+    assert out == before
+    assert "cost" not in out
+
+
+def test_fill_usage_empty_answer_gets_guess_and_cost():
+    out = {}
+    assert cw.fill_usage(out, 50, ("custom", "claude-opus-5")) is True
+    assert out["input_tokens"] == 50
+    assert out["cost"] == 0.00025
