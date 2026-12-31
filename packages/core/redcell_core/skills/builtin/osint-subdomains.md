@@ -13,7 +13,7 @@ Use this when the objective names a domain or organization and you need its exte
 At the start of an external engagement or OSINT objective, given a root domain.
 
 ### Approach
-1. Enumerate subdomains passively with `osint_subdomains` for the root domain. It records each discovered host on the attack surface automatically.
+1. Enumerate subdomains passively with `osint_subdomains` for the root domain. It records up to the first 100 discovered hosts on the attack surface automatically.
 2. Review the results and separate in-scope hosts from third-party or shared infrastructure you are not authorized to test.
 3. Resolve and sort the live hosts. A `curl -sI` against each web host shows which respond and how.
 4. Only after confirming scope, do light active checks: `nmap_scan` the confirmed hosts for live services, and note anything that looks forgotten such as staging, dev or old hostnames.
