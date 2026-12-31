@@ -77,11 +77,12 @@ async def test_listed_shell_has_the_position_where_its_live_output_ends(redis_bu
     first = asyncio.create_task(anext(stream))
     await asyncio.wait_for(ready.wait(), timeout=5)
     await redis_bus.publish(shell_channel(shell_id), "caf\u00e9\r\n")
-    text, end = await asyncio.wait_for(first, timeout=5)
+    text, end, stream_id = await asyncio.wait_for(first, timeout=5)
     await stream.aclose()
     assert text == "caf\u00e9\r\n"
+    assert stream_id is not None
     async with session_scope() as s:
         row = next(r for r in await list_shells(sid, s, ListParams(), None, None) if r.id == shell_id)
-    assert (row.buffer, row.buffer_end) == (text, end)
+    assert (row.buffer, row.buffer_end, row.buffer_stream) == (text, end, stream_id)
     await redis_bus.publish(shell_channel(shell_id), "id")
-    assert await redis_bus.shell_snapshot(shell_id) == (text + "id", end + 2)
+    assert await redis_bus.shell_snapshot(shell_id) == (text + "id", end + 2, stream_id)

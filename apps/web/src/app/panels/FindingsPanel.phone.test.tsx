@@ -22,6 +22,6 @@ it('gives the text filter its own line on a phone', async () => {
   );
   const filter = await screen.findByPlaceholderText('Filter findings...');
   expect(filter).toHaveClass('phone:basis-full');
-  expect(filter.parentElement).toHaveClass('phone:flex-wrap');
+  expect(filter.parentElement).toHaveClass('flex-wrap');
   expect(filter.parentElement).toContainElement(screen.getByRole('button', { name: 'Retest All' }));
 });

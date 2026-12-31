@@ -106,7 +106,7 @@ export function LootPanel() {
                 )}
               </td>
               <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Source">{l.source}</td>
-              <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When"><TimeAgo iso={l.ts} /></td>
+              <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(l.ts).toLocaleString()}><TimeAgo iso={l.ts} /></td>
             </tr>
           ))}
         </tbody>

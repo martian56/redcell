@@ -165,7 +165,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
           <input
             value={pattern}
             onChange={(e) => setPattern(e.target.value)}
-            placeholder="e.g. nmap, rm -rf, *.sql"
+            placeholder="e.g. nmap, rm -rf, .sql"
             className="h-7 w-40 rounded-[var(--radius)] border border-border bg-panel px-2 font-mono text-xs text-text placeholder:text-faint"
           />
         </div>
