@@ -2,10 +2,12 @@
 gobuster parsers, command builders, and the runner dispatch that records hosts
 and findings. No real tools or container."""
 
+import pytest
 from redcell_core.engine.msf import build_msf_run, parse_msf_search, valid_module
 from redcell_core.engine.nmap import build_nmap_command, parse_nmap_xml
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.engine.webscan import (
+    build_ffuf_command,
     parse_ffuf_json,
     parse_gobuster_text,
     parse_nuclei_jsonl,
@@ -74,8 +76,70 @@ def test_parse_nmap_xml():
     assert any(p["version"] == "nginx 1.18.0" for p in h["ports"])
 
 
+def _assumed_up(address: str, port_state: str) -> str:
+    return (f'<host><status state="up" reason="user-set"/><address addr="{address}" addrtype="ipv4"/>'
+            f'<ports><port protocol="tcp" portid="22"><state state="{port_state}"/></port></ports></host>')
+
+
+def test_a_range_scan_keeps_only_assumed_hosts_with_an_open_port():
+    hosts = [_assumed_up("10.0.0.1", "filtered"), _assumed_up("10.0.0.2", "open"), _assumed_up("10.0.0.3", "closed")]
+    assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{''.join(hosts)}</nmaprun>")] == ["10.0.0.2"]
+
+
+def test_a_range_scan_keeps_a_host_that_answered_without_open_ports():
+    answered = _assumed_up("10.0.0.1", "closed").replace("user-set", "arp-response")
+    assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{answered}{_assumed_up('10.0.0.2', 'filtered')}</nmaprun>")] == [
+        "10.0.0.1"]
+
+
+def test_a_range_scan_keeps_an_assumed_host_that_ran_out_of_time():
+    slow = _assumed_up("10.0.0.1", "filtered").replace("<host>", '<host timedout="true">')
+    hosts = parse_nmap_xml(f"<nmaprun>{slow}{_assumed_up('10.0.0.2', 'filtered')}</nmaprun>")
+    assert [(h["ip"], h["timed_out"]) for h in hosts] == [("10.0.0.1", True)]
+
+
+def test_a_single_scanned_address_is_kept_without_open_ports():
+    assert [h["ip"] for h in parse_nmap_xml(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}</nmaprun>")] == ["10.0.0.1"]
+
+
 def test_parse_nmap_xml_tolerates_garbage():
     assert parse_nmap_xml("not xml") == []
+
+
+def test_parse_nmap_xml_skips_mac_address_before_ipv4():
+    xml = """<nmaprun><host><status state="up"/>
+    <address addr="52:54:00:12:34:56" addrtype="mac"/>
+    <address addr="10.0.0.7" addrtype="ipv4"/>
+    </host></nmaprun>"""
+    hosts = parse_nmap_xml(xml)
+    assert hosts[0]["ip"] == "10.0.0.7"
+
+
+def test_parse_nmap_xml_ipv6_only_host():
+    xml = """<nmaprun><host><status state="up"/>
+    <address addr="fe80::1" addrtype="ipv6"/>
+    </host></nmaprun>"""
+    hosts = parse_nmap_xml(xml)
+    assert hosts[0]["ip"] == "fe80::1"
+
+
+def test_parse_nmap_xml_keeps_udp_open_filtered_and_drops_filtered_tcp():
+    xml = """<nmaprun><host><status state="up"/>
+    <address addr="10.0.0.9" addrtype="ipv4"/>
+    <ports>
+    <port protocol="udp" portid="161"><state state="open|filtered"/></port>
+    <port protocol="tcp" portid="22"><state state="filtered"/><service name="ssh"/></port>
+    </ports>
+    </host></nmaprun>"""
+    hosts = parse_nmap_xml(xml)
+    assert hosts[0]["ports"] == [
+        {"port": 161, "protocol": "udp", "service": "", "version": ""},
+    ]
+
+
+def test_parse_nmap_xml_empty_and_truncated_reports():
+    assert parse_nmap_xml("") == []
+    assert parse_nmap_xml("<nmaprun><host>") == []
 
 
 def test_build_nmap_command_quotes_and_flags():
@@ -94,6 +158,67 @@ def test_parse_nuclei_jsonl():
 def test_parse_ffuf_json():
     rs = parse_ffuf_json(FFUF_JSON)
     assert len(rs) == 2 and rs[0]["status"] == 301 and rs[0]["url"].endswith("/admin")
+
+
+def _ffuf_vhost_command(monkeypatch, url: str) -> str:
+    monkeypatch.setattr("redcell_core.engine.webscan.secrets.token_hex", lambda _n: "aabbccddeeff0011")
+    return build_ffuf_command(url, vhost=True)
+
+
+def test_build_ffuf_vhost_plain_host(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com") == (
+        "(ffuf -u https://example.com -H 'Host: FUZZ.example.com' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
+
+
+def test_build_ffuf_vhost_url_with_path(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com/app/") == (
+        "(ffuf -u https://example.com/app -H 'Host: FUZZ.example.com' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
+
+
+def test_build_ffuf_vhost_url_with_port(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com:8443") == (
+        "(ffuf -u https://example.com:8443 -H 'Host: FUZZ.example.com:8443' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
+
+
+@pytest.mark.parametrize("url, header", [
+    ("example.com", "Host: FUZZ.example.com"),
+    ("example.com/app", "Host: FUZZ.example.com"),
+    ("10.0.0.5:8080", "Host: FUZZ.10.0.0.5:8080"),
+    ("example.com/app?next=https://other.example", "Host: FUZZ.example.com"),
+])
+def test_build_ffuf_vhost_url_without_scheme(monkeypatch, url, header):
+    assert f"-H '{header}'" in _ffuf_vhost_command(monkeypatch, url)
+
+
+def test_build_ffuf_vhost_url_with_login(monkeypatch):
+    url = "https://" + ":".join(("user", "pass")) + "@example.com/app"
+    command = _ffuf_vhost_command(monkeypatch, url)
+    assert f"ffuf -u {url} -H 'Host: FUZZ.example.com' " in command
+
+
+def test_build_ffuf_vhost_url_with_path_and_port(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com:8443/app/") == (
+        "(ffuf -u https://example.com:8443/app -H 'Host: FUZZ.example.com:8443' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
 
 
 def test_parse_gobuster_text():
@@ -139,6 +264,19 @@ async def test_run_nmap_records_hosts(monkeypatch):
     assert out["ok"] and out["hosts_up"] == 1 and out["open_ports"] == 2
     assert recorded and recorded[0]["ip"] == "10.0.0.5" and recorded[0]["source"] == "nmap"
     assert any("-sV" in c for c in r.backend.commands)
+
+
+async def test_run_nmap_on_a_range_records_only_hosts_that_are_there(monkeypatch):
+    r = _runner(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}{_assumed_up('10.0.0.2', 'open')}</nmaprun>")
+    recorded: list[dict] = []
+
+    async def fake_host(a, **kw):
+        recorded.append(a)
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    out = await r._run_nmap({"target": "10.0.0.0/30"})
+    assert out["ok"] and out["hosts_up"] == 1 and out["open_ports"] == 1
+    assert [h["ip"] for h in recorded] == ["10.0.0.2"]
 
 
 async def test_run_nuclei_records_findings(monkeypatch):

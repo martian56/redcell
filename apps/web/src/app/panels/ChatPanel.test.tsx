@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
+import { shortDate } from '@/lib/format';
 import { useReadAloud } from '@/store/readAloud';
 import type { ChatAttachment, ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
@@ -1140,6 +1141,15 @@ describe('jumping to a waiting question', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('shows the time as well as the date on a message from an earlier day', async () => {
+    renderPanel();
+    await screen.findByText('Which scope first?');
+    const row = document.querySelector('[data-msg-id="m2"]') as HTMLElement;
+    const at = '2026-12-01T09:02:00Z';
+    const time = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    expect(within(row).getByText(`${shortDate(at)}, ${time}`)).toBeInTheDocument();
+  });
+
   it('marks a question without options as needing an answer while the run waits on it', async () => {
     h.thread.push({ id: 'm5', runId: 'run-2', role: 'assistant', text: 'Which host first?', ts: '2026-12-02T10:02:00Z' });
     h.runs[0]!.waitingForOperator = { messageId: 'm5', askedAt: '2026-12-02T10:02:00Z', question: 'Which host first?' };
@@ -1327,5 +1337,115 @@ describe('inline approvals in chat', () => {
     h.ui.approvalFocus = { eventId: 'ie-gone', n: 22 };
     view.rerender(panel());
     await waitFor(() => expect(h.ui.approvalHandled).toHaveBeenCalledWith(22));
+  });
+});
+
+describe('replies for screen readers', () => {
+  const listeners = new Set<(m: ChatMessage) => void>();
+  const push = (m: ChatMessage) => act(() => listeners.forEach((cb) => cb(m)));
+  const reply = (id: string, text: string, extra: Partial<ChatMessage> = {}): ChatMessage => ({
+    id, runId: 'run-2', role: 'assistant', text, ts: '2026-12-02T10:06:00Z', ...extra,
+  });
+  const announcer = () => screen.getByTestId('reply-announcer');
+
+  beforeEach(() => {
+    h.api.chat.subscribe.mockImplementation(((_run: string, cb: (m: ChatMessage) => void) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    }) as never);
+  });
+
+  afterEach(() => {
+    listeners.clear();
+    h.api.chat.subscribe.mockImplementation(() => () => undefined);
+    h.ui.activeRunId = 'run-2';
+    h.ui.activeSessionId = 'ses-1';
+  });
+
+  it('announces a reply that arrives, not the messages that were already there', async () => {
+    renderPanel();
+    await screen.findByText('Retest which finding?');
+    expect(announcer()).toHaveAttribute('aria-live', 'polite');
+    expect(announcer()).toBeEmptyDOMElement();
+    push(reply('r1', 'Found an open port.'));
+    expect(announcer()).toHaveTextContent(/^Found an open port\.$/);
+    push(reply('r2', 'It runs nginx.', { ts: '2026-12-02T10:07:00Z' }));
+    expect(announcer()).toHaveTextContent(/^It runs nginx\.$/);
+  });
+
+  it('announces the same text again when a second reply repeats it', async () => {
+    renderPanel();
+    await screen.findByText('Retest which finding?');
+    push(reply('r1', 'Done.'));
+    const first = announcer().firstChild;
+    push(reply('r2', 'Done.', { ts: '2026-12-02T10:07:00Z' }));
+    expect(announcer()).toHaveTextContent(/^Done\.$/);
+    expect(announcer().firstChild).not.toBe(first);
+  });
+
+  it('stays quiet for operator messages, and keeps the reply when a planning card follows it', async () => {
+    renderPanel();
+    await screen.findByText('Retest which finding?');
+    push(reply('o1', 'Try the login page', { role: 'operator' }));
+    expect(announcer()).toBeEmptyDOMElement();
+    push(reply('r1', 'I set the target.'));
+    const values = { name: 'Acme', kind: 'network', scope: [], targets: [], exclusions: [], servers: [] };
+    push(reply('c1', '', { card: { type: 'start', summary: '', values } as unknown as ChatMessage['card'] }));
+    expect(announcer()).toHaveTextContent('I set the target.');
+    push(reply('c2', 'The model did not answer', { card: { type: 'retry' } }));
+    expect(announcer()).toHaveTextContent('The model did not answer');
+  });
+
+  it('announces a reply without its markdown', async () => {
+    renderPanel();
+    await screen.findByText('Retest which finding?');
+    push(reply('r1', '**Open** port on [host](http://x.test/a)'));
+    expect(announcer()).toHaveTextContent(/^Open port on host$/);
+  });
+
+  it('still announces replies when the earlier messages could not be loaded', async () => {
+    h.sessionHistory.mockRejectedValueOnce(new Error('500'));
+    renderPanel();
+    await screen.findByText('Retest which finding?');
+    expect(announcer()).toBeEmptyDOMElement();
+    push(reply('r1', 'Found an open port.'));
+    expect(announcer()).toHaveTextContent('Found an open port.');
+  });
+
+  it('is already there when the first reply reaches an empty chat', async () => {
+    h.sessionHistory.mockResolvedValueOnce([]);
+    h.api.chat.history.mockResolvedValueOnce([]);
+    renderPanel();
+    await waitFor(() => expect(listeners.size).toBeGreaterThan(0));
+    await screen.findByText('The run is live. Where should it go?');
+    const region = announcer();
+    push(reply('r1', 'Where should I start?'));
+    expect(announcer()).toBe(region);
+    expect(region).toHaveTextContent('Where should I start?');
+  });
+
+  it('does not announce history that loads later, and forgets the reply in another session', async () => {
+    let finish: (h: ChatMessage[]) => void = () => undefined;
+    h.api.chat.history.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const view = renderPanel();
+    await screen.findByText('Retest which finding?');
+    await act(async () => finish([reply('late', 'Only in the run history')]));
+    expect(await screen.findByText('Only in the run history')).toBeInTheDocument();
+    expect(announcer()).toBeEmptyDOMElement();
+    push(reply('r1', 'Found an open port.'));
+    expect(announcer()).toHaveTextContent('Found an open port.');
+    h.ui.activeSessionId = 'ses-2';
+    view.rerender(panel());
+    await waitFor(() => expect(announcer()).toBeEmptyDOMElement());
+  });
+});
+
+describe('copy without a clipboard', () => {
+  it('says so when the message could not be copied', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    useToasts.setState({ toasts: [] });
+    renderPanel();
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Copy message' }))[0]!);
+    await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
   });
 });
