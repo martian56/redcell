@@ -1,8 +1,10 @@
 """Nuclei template/tag selection and template provenance (issue #311)."""
 
 import json
+from types import SimpleNamespace
 
 from redcell_core.engine import webscan
+from redcell_core.engine.reporting.remediation import FIXES, remediation_for
 
 
 def test_command_includes_severity_and_tags():
@@ -29,15 +31,18 @@ def test_parser_records_template_and_remediation():
     assert f["title"] == "Log4j RCE"
     assert f["cwe"] == "CWE-502"
     assert f["cvss"] == 10.0
-    assert "Upgrade log4j." in f["remediation"]
-    assert "CVE-2021-44228" in f["remediation"]
+    assert f["remediation"] == "Upgrade log4j."
+    assert "CVE-2021-44228" in f["evidence"]
 
 
 def test_parser_handles_no_remediation():
     line = json.dumps({
-        "template-id": "exposed-panel",
+        "template-id": "http-missing-security-headers",
         "matched-at": "https://t/admin",
-        "info": {"name": "Admin panel", "severity": "low"},
+        "info": {"name": "HTTP Missing Security Headers", "severity": "info"},
     })
     f = webscan.parse_nuclei_jsonl(line)[0]
-    assert "exposed-panel" in f["remediation"]
+    assert "remediation" not in f
+    assert "http-missing-security-headers" in f["evidence"]
+    finding = SimpleNamespace(title=f["title"], cwe=f["cwe"], remediation=f.get("remediation"))
+    assert remediation_for(finding) == FIXES["headers"]

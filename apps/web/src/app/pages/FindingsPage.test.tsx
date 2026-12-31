@@ -18,7 +18,7 @@ const h = vi.hoisted(() => {
     createdAt: '2026-12-01T00:00:00Z',
   });
   const findings = [
-    finding('find-1', 'SQL injection', 8.8),
+    { ...finding('find-1', 'SQL injection', 8.8), runId: 'run-7' },
     finding('find-2', 'Weak TLS', 7.1),
     { ...finding('find-3', 'Missing HSTS', 3.7), severity: 'low', status: 'fixed' },
     { ...finding('find-4', 'Server banner', 0.0), severity: 'info', status: 'accepted_risk' },
@@ -46,16 +46,16 @@ import { FindingsPage } from './FindingsPage';
 const original = Element.prototype.scrollIntoView;
 const scrollIntoView = vi.fn();
 
-async function openPage() {
+async function openPage(url = '/findings') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={['/findings']}>
+      <MemoryRouter initialEntries={[url]}>
         <FindingsPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  return (await screen.findByText('Weak TLS')).closest('[role="button"]') as HTMLElement;
+  return (await screen.findAllByText('Weak TLS'))[0]!.closest('[role="button"]') as HTMLElement;
 }
 
 const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
@@ -86,6 +86,21 @@ describe('FindingsPage', () => {
     expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
   });
 
+  it('brings the details into view on a phone when a link names the finding', async () => {
+    h.phone = true;
+    await openPage('/findings?session=s1&finding=find-2');
+    await nextFrame();
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
+  });
+
+  it('does not scroll to a linked finding on a desktop', async () => {
+    await openPage('/findings?session=s1&finding=find-2');
+    await nextFrame();
+    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
   it('does not scroll on a desktop', async () => {
     fireEvent.click(await openPage());
     await nextFrame();
@@ -108,6 +123,16 @@ describe('FindingsPage', () => {
     expect(document.querySelector('.detail')).toHaveTextContent('Accepted Risk');
     fireEvent.click((await screen.findByText('Missing HSTS')).closest('[role="button"]') as HTMLElement);
     expect(document.querySelector('.detail')).toHaveTextContent('Fixed');
+  });
+
+  it('links a finding to the run that found it, and shows no run for one without', async () => {
+    const other = await openPage();
+    const link = screen.getByRole('link', { name: 'Open run' });
+    expect(link).toHaveAttribute('href', '/sessions/s1?run=run-7');
+    expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+    fireEvent.click(other);
+    expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+    expect(screen.queryByRole('link', { name: 'Open run' })).toBeNull();
   });
 
   it('filters by Fixed and Accepted Risk statuses', async () => {
