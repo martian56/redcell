@@ -25,6 +25,8 @@ vi.mock('@xterm/xterm', () => ({
           if (!row) return undefined;
           return {
             isWrapped: Boolean(row.isWrapped),
+            length: row.text.length,
+            getCell: (x: number) => ({ getWidth: () => 1, getChars: () => row.text[x] ?? '' }),
             translateToString: (trimRight = false) => (trimRight ? row.text.replace(/\s+$/, '') : row.text),
           };
         },
@@ -36,8 +38,9 @@ vi.mock('@xterm/xterm', () => ({
     }
     loadAddon() {}
     open() {}
-    write(text: string) {
+    write(text: string, done?: () => void) {
       h.written.push(text);
+      done?.();
     }
     reset() {
       h.written.length = 0;
@@ -429,11 +432,11 @@ describe('output with stream positions', () => {
 });
 
 describe('readTerminalText', () => {
-  it('returns empty string when no terminal is registered', () => {
-    expect(readTerminalText('missing')).toBe('');
+  it('returns empty string when no terminal is registered', async () => {
+    expect(await readTerminalText('missing')).toBe('');
   });
 
-  it('joins wrapped lines, preserves scrollback, and trims trailing blank lines', () => {
+  it('joins wrapped lines, preserves scrollback, and trims trailing blank lines', async () => {
     acquireTerminal('sh-1', 'ses-1', 'root@target');
     h.bufferLines.push(
       { text: 'scrollback line   ' },
@@ -443,6 +446,6 @@ describe('readTerminalText', () => {
       { text: '   ' },
       { text: '' },
     );
-    expect(readTerminalText('sh-1')).toBe('scrollback line\nvery long wrapped output\nlast line');
+    expect(await readTerminalText('sh-1')).toBe('scrollback line\nvery long wrapped output\nlast line');
   });
 });

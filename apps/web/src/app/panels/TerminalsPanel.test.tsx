@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Shell } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' as string | null };
   const shellsStore = { active: null as string | null, setActive: (id: string | null) => { shellsStore.active = id; } };
   const state = { shells: [] as Shell[] };
-  return { ui, shellsStore, state, close: vi.fn(async () => undefined), readTerminalText: vi.fn(() => 'line 1\nline 2') };
+  return { ui, shellsStore, state, close: vi.fn(async () => undefined), readTerminalText: vi.fn(async () => 'line 1\nline 2') };
 });
 
 vi.mock('@/store/ui', () => ({
@@ -106,7 +106,7 @@ it('gives each terminal its own labelled close button', () => {
   expect(h.close).toHaveBeenCalledWith('sh-2');
 });
 
-it('hides Save output when no shell is open and downloads sanitized label.txt when open', () => {
+it('hides Save output when no shell is open and downloads sanitized label.txt when open', async () => {
   const { rerender } = render(<TerminalsPanel />);
   expect(screen.queryByRole('button', { name: 'Save output' })).not.toBeInTheDocument();
 
@@ -130,7 +130,7 @@ it('hides Save output when no shell is open and downloads sanitized label.txt wh
   try {
     fireEvent.click(saveBtn);
     expect(h.readTerminalText).toHaveBeenCalledWith('rev-1');
-    expect(createUrl).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(createUrl).toHaveBeenCalledTimes(1));
     expect(downloadedName).toBe('root_target_tmp.txt');
     expect(clickSpy).toHaveBeenCalledTimes(1);
     expect(revokeUrl).toHaveBeenCalledWith('blob:term');

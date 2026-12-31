@@ -290,16 +290,25 @@ export function reapTerminals(keep: Iterable<string>): void {
   }
 }
 
-export function readTerminalText(shellId: string): string {
+export async function readTerminalText(shellId: string): Promise<string> {
   const entry = registry.get(shellId);
   if (!entry) return '';
-  const buf = entry.term.buffer.active;
+  await new Promise<void>((resolve) => entry.term.write('', resolve));
+  return bufferText(entry.term);
+}
+
+export function bufferText(term: Pick<XTerm, 'buffer'>): string {
+  const buf = term.buffer.active;
   const lines: string[] = [];
   for (let i = 0; i < buf.length; i += 1) {
     const line = buf.getLine(i);
     if (!line) continue;
-    const nextWrapped = Boolean(buf.getLine(i + 1)?.isWrapped);
-    const text = line.translateToString(!nextWrapped);
+    const next = buf.getLine(i + 1);
+    const nextWrapped = Boolean(next?.isWrapped);
+    const last = line.getCell(line.length - 1);
+    const padded =
+      nextWrapped && next?.getCell(0)?.getWidth() === 2 && last?.getWidth() === 1 && last.getChars() === '';
+    const text = line.translateToString(!nextWrapped, 0, padded ? line.length - 1 : line.length);
     if (line.isWrapped && lines.length > 0) {
       lines[lines.length - 1] += text;
     } else {

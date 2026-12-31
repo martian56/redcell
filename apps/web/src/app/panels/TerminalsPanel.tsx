@@ -34,9 +34,9 @@ export function TerminalsPanel() {
   const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
   const currentClosed = current ? isShellClosed(current) : false;
 
-  const saveOutput = () => {
+  const saveOutput = async () => {
     if (!current) return;
-    const text = readTerminalText(current.id);
+    const text = await readTerminalText(current.id);
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;
@@ -128,7 +128,7 @@ export function TerminalsPanel() {
       {current && (
         <button
           type="button"
-          onClick={saveOutput}
+          onClick={() => void saveOutput()}
           data-tip="Save output"
           aria-label="Save output"
           className="ml-auto flex flex-none items-center gap-1 rounded-[var(--radius)] border border-transparent px-2 py-1.5 font-mono text-xs text-muted hover:bg-panel hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:justify-center"
