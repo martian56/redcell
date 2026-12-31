@@ -58,7 +58,23 @@ export function FindingsPage() {
       .sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || b.cvss - a.cvss);
   }, [findings, sev, status]);
 
-  const selId = filtered.some((f) => f.id === selParam) ? selParam : (filtered[0]?.id ?? null);
+  const [autoSel, setAutoSel] = useState<{ sessionId: string; id: string } | null>(null);
+  const hasSelParam = Boolean(selParam) && filtered.some((f) => f.id === selParam);
+  const autoSelId = autoSel?.sessionId === sessionId ? autoSel.id : null;
+  const selId = hasSelParam
+    ? selParam
+    : filtered.some((f) => f.id === autoSelId)
+      ? autoSelId
+      : (filtered[0]?.id ?? null);
+
+  useEffect(() => {
+    if (!selId) return;
+    if (hasSelParam) {
+      if (autoSelId !== null) setAutoSel(null);
+    } else if (autoSelId !== selId) {
+      setAutoSel({ sessionId, id: selId });
+    }
+  }, [sessionId, selId, hasSelParam, autoSelId]);
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
   const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
