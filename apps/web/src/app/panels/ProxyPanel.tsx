@@ -187,7 +187,7 @@ export function ProxyPanel() {
                 </td>
                 <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Type">{p.contentType || ''}</td>
                 <td className="px-3 py-2 font-mono tabular-nums text-muted" data-label="Len">{p.length}</td>
-                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">{timeAgo(p.ts)}</td>
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(p.ts).toLocaleString()}>{timeAgo(p.ts)}</td>
               </tr>
               {expandedId === p.id && engId && (
                 <EntryDetail entry={p} sessionId={engId} />

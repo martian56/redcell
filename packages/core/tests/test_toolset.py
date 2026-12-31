@@ -2,10 +2,13 @@
 gobuster parsers, command builders, and the runner dispatch that records hosts
 and findings. No real tools or container."""
 
+import pytest
 from redcell_core.engine.msf import build_msf_run, parse_msf_search, valid_module
 from redcell_core.engine.nmap import build_nmap_command, parse_nmap_xml
 from redcell_core.engine.runner import LiveRunner
+from redcell_core.engine.tools import EXECUTOR_TOOLS
 from redcell_core.engine.webscan import (
+    build_ffuf_command,
     parse_ffuf_json,
     parse_gobuster_text,
     parse_nuclei_jsonl,
@@ -49,18 +52,20 @@ MSF_SEARCH = """Matching Modules
 
 
 class _Res:
-    def __init__(self, output: str) -> None:
+    def __init__(self, output: str, exit_code: int = 0) -> None:
         self.output = output
+        self.exit_code = exit_code
 
 
 class FakeBackend:
-    def __init__(self, output: str = "") -> None:
+    def __init__(self, output: str = "", exit_code: int = 0) -> None:
         self.commands: list[str] = []
         self.output = output
+        self.exit_code = exit_code
 
     async def run(self, cmd: str, **kw):
         self.commands.append(cmd)
-        return _Res(self.output)
+        return _Res(self.output, self.exit_code)
 
 
 # ---- parsers ----
@@ -135,6 +140,23 @@ def test_parse_nmap_xml_keeps_udp_open_filtered_and_drops_filtered_tcp():
     ]
 
 
+@pytest.mark.parametrize("attributes,service", [
+    ('name="http" tunnel="ssl"', "https"),
+    ('name="https" tunnel="ssl"', "https"),
+    ('name="imap" tunnel="ssl"', "ssl/imap"),
+    ('name="unknown" tunnel="ssl"', "ssl/unknown"),
+    ('name="http"', "http"),
+])
+def test_parse_nmap_xml_shows_tls_in_the_service_name(attributes, service):
+    xml = f"""<nmaprun><host><status state="up"/>
+    <address addr="10.0.0.9" addrtype="ipv4"/>
+    <ports><port protocol="tcp" portid="8443"><state state="open"/><service {attributes} product="nginx"/></port></ports>
+    </host></nmaprun>"""
+    assert parse_nmap_xml(xml)[0]["ports"] == [
+        {"port": 8443, "protocol": "tcp", "service": service, "version": "nginx"},
+    ]
+
+
 def test_parse_nmap_xml_empty_and_truncated_reports():
     assert parse_nmap_xml("") == []
     assert parse_nmap_xml("<nmaprun><host>") == []
@@ -156,6 +178,67 @@ def test_parse_nuclei_jsonl():
 def test_parse_ffuf_json():
     rs = parse_ffuf_json(FFUF_JSON)
     assert len(rs) == 2 and rs[0]["status"] == 301 and rs[0]["url"].endswith("/admin")
+
+
+def _ffuf_vhost_command(monkeypatch, url: str) -> str:
+    monkeypatch.setattr("redcell_core.engine.webscan.secrets.token_hex", lambda _n: "aabbccddeeff0011")
+    return build_ffuf_command(url, vhost=True)
+
+
+def test_build_ffuf_vhost_plain_host(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com") == (
+        "(ffuf -u https://example.com -H 'Host: FUZZ.example.com' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
+
+
+def test_build_ffuf_vhost_url_with_path(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com/app/") == (
+        "(ffuf -u https://example.com/app -H 'Host: FUZZ.example.com' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
+
+
+def test_build_ffuf_vhost_url_with_port(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com:8443") == (
+        "(ffuf -u https://example.com:8443 -H 'Host: FUZZ.example.com:8443' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
+
+
+@pytest.mark.parametrize("url, header", [
+    ("example.com", "Host: FUZZ.example.com"),
+    ("example.com/app", "Host: FUZZ.example.com"),
+    ("10.0.0.5:8080", "Host: FUZZ.10.0.0.5:8080"),
+    ("example.com/app?next=https://other.example", "Host: FUZZ.example.com"),
+])
+def test_build_ffuf_vhost_url_without_scheme(monkeypatch, url, header):
+    assert f"-H '{header}'" in _ffuf_vhost_command(monkeypatch, url)
+
+
+def test_build_ffuf_vhost_url_with_login(monkeypatch):
+    url = "https://" + ":".join(("user", "pass")) + "@example.com/app"
+    command = _ffuf_vhost_command(monkeypatch, url)
+    assert f"ffuf -u {url} -H 'Host: FUZZ.example.com' " in command
+
+
+def test_build_ffuf_vhost_url_with_path_and_port(monkeypatch):
+    assert _ffuf_vhost_command(monkeypatch, "https://example.com:8443/app/") == (
+        "(ffuf -u https://example.com:8443/app -H 'Host: FUZZ.example.com:8443' -w /usr/share/wordlists/dirb/common.txt "
+        "-mc 200,204,301,302,307,401,403,405 -of json -o /tmp/rc-ffuf-aabbccddeeff0011.json -s "
+        ">/tmp/rc-ffuf-aabbccddeeff0011.log 2>&1; code=$?; if [ $code -eq 0 ]; then "
+        "cat /tmp/rc-ffuf-aabbccddeeff0011.json || code=1; else tail -c 2000 /tmp/rc-ffuf-aabbccddeeff0011.log; fi; "
+        "rm -f /tmp/rc-ffuf-aabbccddeeff0011.json /tmp/rc-ffuf-aabbccddeeff0011.log; exit $code)"
+    )
 
 
 def test_parse_gobuster_text():
@@ -183,9 +266,9 @@ def test_build_msf_run_quotes_script():
 
 # ---- runner dispatch ----
 
-def _runner(output=""):
+def _runner(output="", exit_code=0):
     r = LiveRunner(bus=None, run_id="run-1")
-    r.backend = FakeBackend(output)
+    r.backend = FakeBackend(output, exit_code)
     return r
 
 
@@ -235,6 +318,17 @@ async def test_run_web_discover_returns_paths():
     assert out["found"] == 2 and any(res["status"] == 301 for res in out["results"])
 
 
+async def test_run_web_discover_names_the_virtual_hosts():
+    hit = '{"input":{"FUZZ":"%s"},"status":200,"length":50,"url":"https://example.com","host":"%s.example.com"}'
+    report = '{"results":[' + ",".join(hit % (name, name) for name in ("dev", "api")) + "]}"
+    out = await _runner(report)._run_web_discover({"url": "https://example.com", "mode": "vhost"})
+    assert out["results"] == [
+        {"host": f"{name}.example.com", "url": "https://example.com", "status": 200, "length": 50}
+        for name in ("dev", "api")]
+    out = await _runner(report)._run_web_discover({"url": "https://example.com"})
+    assert all("host" not in res for res in out["results"])
+
+
 async def test_run_msf_search_parses_modules():
     r = _runner(MSF_SEARCH)
     out = await r._run_msf_search({"query": "struts"})
@@ -253,3 +347,70 @@ async def test_run_msf_run_rejects_bad_module():
 async def test_dispatch_toolset_unknown():
     r = _runner()
     assert "error" in await r._dispatch_toolset("nope", {})
+
+
+@pytest.mark.parametrize("count", [3, 100])
+async def test_run_osint_subdomains_within_limit(monkeypatch, count):
+    lines = [f"s{i}.example.com" for i in range(count)]
+    r = _runner("\n".join(lines))
+    recorded: list[dict] = []
+
+    async def fake_host(a, **kw):
+        recorded.append(a)
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    out = await r._run_osint_subdomains({"domain": "example.com"})
+    assert out["ok"] is True
+    assert out["subdomains"] == count
+    assert out["recorded"] == count
+    assert len(recorded) == count
+    assert len(out["sample"]) == min(count, 40)
+    assert "not_recorded" not in out
+    assert "note" not in out
+
+
+async def test_run_osint_subdomains_reports_unrecorded_hosts(monkeypatch):
+    lines = [f"s{i}.example.com" for i in range(150)]
+    r = _runner("\n".join(lines))
+    recorded: list[dict] = []
+
+    async def fake_host(a, **kw):
+        recorded.append(a)
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    out = await r._run_osint_subdomains({"domain": "example.com"})
+    assert out["ok"] is True
+    assert out["subdomains"] == 150
+    assert out["recorded"] == 100
+    assert out["not_recorded"] == 50
+    assert len(recorded) == 100
+    assert recorded[0]["host"] == "s0.example.com"
+    assert recorded[-1]["host"] == "s99.example.com"
+    assert len(out["sample"]) == 40
+    assert "100 of 150" in out["note"]
+    assert "50 were not recorded" in out["note"]
+
+
+async def test_run_osint_subdomains_partial_failure_reports_limit(monkeypatch):
+    lines = [f"s{i}.example.com" for i in range(150)]
+    r = _runner("\n".join(lines), exit_code=1)
+    recorded: list[dict] = []
+
+    async def fake_host(a, **kw):
+        recorded.append(a)
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    out = await r._run_osint_subdomains({"domain": "example.com"})
+    assert "error" in out
+    assert out["partial_subdomains"] == 150
+    assert out["recorded"] == 100
+    assert out["not_recorded"] == 50
+    assert len(recorded) == 100
+    assert "100 of 150" in out["note"]
+    assert "50 were not recorded" in out["note"]
+
+
+def test_osint_subdomains_tool_description_names_limit():
+    tool = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "osint_subdomains")
+    assert "100" in tool["description"]
+    assert "records each" not in tool["description"]

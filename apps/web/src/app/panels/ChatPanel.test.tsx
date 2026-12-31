@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { useToasts } from '@/components/ui/toast';
+import { shortDate } from '@/lib/format';
 import { useReadAloud } from '@/store/readAloud';
 import type { ChatAttachment, ChatMessage, ChatSendOptions, EventMsg, Run, Session, Skill } from '@redcell/api-client';
 
@@ -742,6 +743,31 @@ describe('read aloud', () => {
   });
 });
 
+describe('add context menu', () => {
+  it('loads findings and loot only once it is opened', async () => {
+    h.api.findings.list.mockClear();
+    h.api.loot.list.mockClear();
+    h.api.findings.list.mockResolvedValue([
+      { id: 'f-1', title: 'SQL injection in login', severity: 'high', location: '/login' },
+    ] as never);
+    h.api.loot.list.mockResolvedValue([{ id: 'l-1', kind: 'password', label: 'admin login', value: 'x' }] as never);
+    try {
+      await composer();
+      expect(h.api.findings.list).not.toHaveBeenCalled();
+      expect(h.api.loot.list).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'Add context' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Reference a finding\s*1/ }));
+      expect(screen.getByRole('button', { name: /SQL injection in login/ })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Findings' }));
+      fireEvent.click(await screen.findByRole('button', { name: /Reference loot\s*1/ }));
+      expect(screen.getByRole('button', { name: /admin login/ })).toBeInTheDocument();
+    } finally {
+      h.api.findings.list.mockResolvedValue([]);
+      h.api.loot.list.mockResolvedValue([]);
+    }
+  });
+});
+
 describe('slash menu', () => {
   it('opens on a slash with commands and playbooks for the session kind', async () => {
     const box = await composer();
@@ -1140,6 +1166,15 @@ describe('jumping to a waiting question', () => {
     expect(scrollIntoView).not.toHaveBeenCalled();
   });
 
+  it('shows the time as well as the date on a message from an earlier day', async () => {
+    renderPanel();
+    await screen.findByText('Which scope first?');
+    const row = document.querySelector('[data-msg-id="m2"]') as HTMLElement;
+    const at = '2026-12-01T09:02:00Z';
+    const time = new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    expect(within(row).getByText(`${shortDate(at)}, ${time}`)).toBeInTheDocument();
+  });
+
   it('marks a question without options as needing an answer while the run waits on it', async () => {
     h.thread.push({ id: 'm5', runId: 'run-2', role: 'assistant', text: 'Which host first?', ts: '2026-12-02T10:02:00Z' });
     h.runs[0]!.waitingForOperator = { messageId: 'm5', askedAt: '2026-12-02T10:02:00Z', question: 'Which host first?' };
@@ -1437,5 +1472,42 @@ describe('copy without a clipboard', () => {
     renderPanel();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Copy message' }))[0]!);
     await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
+  });
+});
+
+describe('Escape in the Add context menu', () => {
+  const openFindings = async () => {
+    renderPanel();
+    const button = await screen.findByRole('button', { name: 'Add context' });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByRole('button', { name: /Reference a finding/ }));
+    expect(screen.getByPlaceholderText('Search...')).toHaveFocus();
+    return button;
+  };
+  const pressEscape = () => {
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Close menu' })).not.toBeInTheDocument();
+  };
+
+  it('returns the focus from the search field to the button', async () => {
+    const button = await openFindings();
+    pressEscape();
+    expect(button).toHaveFocus();
+  });
+
+  it('returns the focus to the button when nothing has it', async () => {
+    const button = await openFindings();
+    screen.getByPlaceholderText('Search...').blur();
+    expect(document.body).toHaveFocus();
+    pressEscape();
+    expect(button).toHaveFocus();
+  });
+
+  it('leaves the focus in the message box', async () => {
+    await openFindings();
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    box.focus();
+    pressEscape();
+    expect(box).toHaveFocus();
   });
 });

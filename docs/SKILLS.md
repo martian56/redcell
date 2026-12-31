@@ -90,7 +90,9 @@ filesystem. The API lives under `/api/v1/skills` and needs a signed-in user:
   frontmatter included. A custom playbook with the name of a built-in or directory
   playbook replaces it. The body must parse, its `name` must match the one in the path
   (or be left out), `kinds` must be real session kinds, and it is capped at 1 MB. Names
-  are 1 to 80 characters of letters, digits, spaces and `. _ - + ( )`.
+  are 1 to 80 characters of letters, digits, spaces and `. _ - + ( )`. A new playbook is
+  refused with a 409 when another one already has the same slash command, as `SQL Injection`
+  and `sql-injection` do.
 - `PATCH /skills/{name}` with `{"enabled": false}` turns any playbook off, built-ins
   included. A disabled playbook is never picked automatically, is left out of
   `list_skills`, and a `delegate` call that names it reports it under `unknown_skills`.
@@ -137,7 +139,7 @@ When a repository has several manifests, `.redcell-plugin` wins, then a plain ro
 | Codex plugin | `.codex-plugin/plugin.json` | `skills/`, or the path the manifest names | hooks, MCP servers, apps |
 | Antigravity plugin | `.antigravity-plugin/plugin.json` | `skills/`, `rules/*.md` | hooks, MCP servers, agents, sidecars |
 | Agent Plugins package | a root `plugin.json` with an `agent-plugins.org` schema | `skills/` | hooks, MCP servers, client folders |
-| Gemini CLI extension | `gemini-extension.json` | `skills/`, `commands/*.toml`, the context file (`GEMINI.md` or `contextFileName`) | hooks, MCP servers, agents, policies, themes |
+| Gemini CLI extension | `gemini-extension.json` | `skills/`, `commands/*.toml`, the context files (`GEMINI.md` or those in `contextFileName`) | hooks, MCP servers, agents, policies, themes |
 | Cursor rules | `.mdc` files in a `rules` folder such as `.cursor/rules`, with no manifest and no `SKILL.md` | the `.mdc` files | everything else |
 | Any other repository | `SKILL.md` files, no manifest | every `SKILL.md` | everything else |
 
