@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatCard, Session, SessionSettingsValues, SettingsField } from '@redcell/api-client';
 import { useFiles, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
@@ -42,6 +42,7 @@ function TextEditor({
   mono,
   onCommit,
   onCancel,
+  onKeyClose,
   label,
 }: {
   value: string;
@@ -49,6 +50,7 @@ function TextEditor({
   mono?: boolean;
   onCommit: (v: string) => void;
   onCancel: () => void;
+  onKeyClose: () => void;
   label: string;
 }) {
   const [text, setText] = useState(value);
@@ -61,9 +63,11 @@ function TextEditor({
     onKeyDown: (e: React.KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        onKeyClose();
         onCancel();
       } else if (e.key === 'Enter' && (!multiline || e.metaKey || e.ctrlKey)) {
         e.preventDefault();
+        onKeyClose();
         done();
       }
     },
@@ -76,6 +80,7 @@ function TextEditor({
 }
 
 function Row({
+  name,
   label,
   changed,
   display,
@@ -85,6 +90,7 @@ function Row({
   readOnly,
   after,
 }: {
+  name?: EditKey;
   label: string;
   changed: boolean;
   display: ReactNode;
@@ -101,13 +107,14 @@ function Row({
         {changed ? <span className="sr-only"> (changed)</span> : null}
       </span>
       {editing ? (
-        <div className="min-w-0">{editor}</div>
+        <div className="min-w-0" data-editor={name}>{editor}</div>
       ) : readOnly ? (
         <span className="min-w-0 break-words text-[13px] text-text">{display}</span>
       ) : (
         <div className="min-w-0">
           <button
             type="button"
+            data-edit={name}
             className="block w-full min-w-0 rounded-md px-1.5 py-0.5 -mx-1.5 text-left text-[13px] text-text transition-colors hover:bg-elev"
             onClick={onEdit}
           >
@@ -146,6 +153,29 @@ function CardRows({
   const [editing, setEditing] = useState<EditKey | null>(null);
   const appFiles = (files ?? []).filter((f) => f.kind === 'assessment').map((f) => f.filename);
 
+  const rows = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<EditKey | null>(null);
+  const returnFocus = () => {
+    returnTo.current = editing;
+  };
+  const close = () => {
+    returnFocus();
+    setEditing(null);
+  };
+
+  useEffect(() => {
+    const target = returnTo.current;
+    returnTo.current = null;
+    if (editing) {
+      const editor = rows.current?.querySelector(`[data-editor="${editing}"]`);
+      if (editor && !editor.contains(document.activeElement)) {
+        editor.querySelector<HTMLElement>('input:not(:disabled), textarea, button:not(:disabled)')?.focus();
+      }
+    } else if (target) {
+      rows.current?.querySelector<HTMLElement>(`[data-edit="${target}"]`)?.focus();
+    }
+  }, [editing]);
+
   const commit = (patch: Partial<SessionSettingsValues>, keepOpen = false) => {
     if (!keepOpen) setEditing(null);
     update.mutate(
@@ -158,6 +188,7 @@ function CardRows({
   const row = (key: SettingsField, display: ReactNode, editor: ReactNode, readOnly = false, after?: ReactNode) => (
     <Row
       key={key}
+      name={key}
       label={FIELD_LABELS[key]}
       changed={changed.includes(key)}
       display={display}
@@ -185,6 +216,7 @@ function CardRows({
         multiline={multiline}
         mono={mono}
         onCancel={() => setEditing(null)}
+        onKeyClose={returnFocus}
         onCommit={(v) => commit({ [key]: v.trim() })}
       />,
       false,
@@ -209,6 +241,7 @@ function CardRows({
         multiline
         mono
         onCancel={() => setEditing(null)}
+        onKeyClose={returnFocus}
         onCommit={(v) => commit({ [key]: lines(v) })}
       />,
     );
@@ -223,7 +256,10 @@ function CardRows({
         label={FIELD_LABELS[key]}
         value={values[key]}
         options={options}
-        onChange={(v) => commit(key === 'kind' && v === 'mobile' ? { kind: 'mobile', vpnProfileId: '' } : { [key]: v })}
+        onChange={(v) => {
+          returnFocus();
+          commit(key === 'kind' && v === 'mobile' ? { kind: 'mobile', vpnProfileId: '' } : { [key]: v });
+        }}
       />,
     );
 
@@ -232,7 +268,7 @@ function CardRows({
   const hosts = values.servers.map((x) => `${lookups.serverName(x.serverId)} (${x.role === 'mobile' ? 'mobile device' : 'pivot'})`);
 
   return (
-    <div className="grid gap-2.5">
+    <div ref={rows} className="grid gap-2.5">
       <Group title="Target and scope">
         {text('name')}
         {text('client')}
@@ -257,9 +293,17 @@ function CardRows({
         {row(
           'serverId',
           lookups.serverName(values.serverId),
-          <Select value={values.serverId} options={lookups.serverOptions} onChange={(serverId) => commit({ serverId })} />,
+          <Select
+            value={values.serverId}
+            options={lookups.serverOptions}
+            onChange={(serverId) => {
+              returnFocus();
+              commit({ serverId });
+            }}
+          />,
         )}
         <Row
+          name="egress"
           label="Egress"
           changed={changed.includes('proxyId') || changed.includes('vpnProfileId')}
           display={egressText(values, lookups)}
@@ -286,7 +330,7 @@ function CardRows({
                 server={lookups.server(values.serverId)}
                 local={!values.serverId}
               />
-              <button type="button" className="btn sm ghost justify-self-start" onClick={() => setEditing(null)}>
+              <button type="button" className="btn sm ghost justify-self-start" onClick={close}>
                 Done
               </button>
             </div>
@@ -302,7 +346,7 @@ function CardRows({
               lookups={lookups}
               onChange={(servers) => commit({ servers }, true)}
             />
-            <button type="button" className="btn sm ghost justify-self-start" onClick={() => setEditing(null)}>
+            <button type="button" className="btn sm ghost justify-self-start" onClick={close}>
               Done
             </button>
           </div>,
@@ -319,7 +363,10 @@ function CardRows({
             provider={values.provider}
             model={values.model}
             lookups={lookups}
-            onChange={(provider, model) => commit({ provider, model })}
+            onChange={(provider, model) => {
+              returnFocus();
+              commit({ provider, model });
+            }}
           />,
         )}
         {seg('noiseProfile', NOISE_OPTIONS)}
