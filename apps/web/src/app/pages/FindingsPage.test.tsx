@@ -267,4 +267,69 @@ describe('FindingsPage', () => {
       expect(detail).not.toHaveTextContent('References');
     });
   });
+
+  it.each([
+    ['CWE-639', 'https://cwe.mitre.org/data/definitions/639.html'],
+    ['CWE-79: Cross-site Scripting', 'https://cwe.mitre.org/data/definitions/79.html'],
+    ['CWE-CWE-89', 'https://cwe.mitre.org/data/definitions/89.html'],
+    ['cwe-079', 'https://cwe.mitre.org/data/definitions/79.html'],
+    ['CWE-79, CWE-89', 'https://cwe.mitre.org/data/definitions/79.html'],
+  ])('links %s to its MITRE CWE definition', async (cwe, expectedHref) => {
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [
+      {
+        id: 'find-cwe',
+        sessionId: 's1',
+        title: 'Linked CWE finding',
+        severity: 'high',
+        cvss: 8.2,
+        location: '/api/orders',
+        cwe,
+        status: 'candidate',
+        createdAt: '2026-12-29T00:00:00Z',
+      } as Finding,
+    ]);
+
+    try {
+      await openPage().catch(() => undefined);
+      const link = await screen.findByRole('link', { name: cwe });
+      expect(link).toHaveAttribute('href', expectedHref);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+      expect(link.closest('.kv')).toHaveClass('phone:items-center', 'phone:py-0!');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it.each(['CWE-TBD', 'custom-label', 'CWE-', '89', 'CWE-0', 'NOTCWE-89'])(
+    'leaves %s as plain text without a link',
+    async (cwe) => {
+      const origList = h.api.findings.list.getMockImplementation();
+      h.api.findings.list.mockImplementation(async () => [
+        {
+          id: 'find-cwe-plain',
+          sessionId: 's1',
+          title: 'Plain CWE finding',
+          severity: 'low',
+          cvss: 3.1,
+          location: '/api/info',
+          cwe,
+          status: 'candidate',
+          createdAt: '2026-12-29T00:00:00Z',
+        } as Finding,
+      ]);
+
+      try {
+        await openPage().catch(() => undefined);
+        const value = await screen.findByText(cwe);
+        expect(value.closest('a')).toBeNull();
+        expect(screen.queryByRole('link', { name: cwe })).not.toBeInTheDocument();
+        expect(value.closest('.kv')).not.toHaveClass('phone:py-0!');
+      } finally {
+        if (origList) h.api.findings.list.mockImplementation(origList);
+      }
+    },
+  );
 });

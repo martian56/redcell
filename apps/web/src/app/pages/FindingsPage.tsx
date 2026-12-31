@@ -27,6 +27,11 @@ const SEV_LABEL: Record<Severity, string> = {
 };
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const shortId = (id: string) => id.replace(/^find-|^f-/, '').slice(0, 6);
+const CWE_ID_PATTERN = /\bCWE-0*([1-9]\d*)\b/i;
+const cweUrl = (value: string): string | null => {
+  const match = CWE_ID_PATTERN.exec(value);
+  return match ? `https://cwe.mitre.org/data/definitions/${match[1]}.html` : null;
+};
 const SEV_FILTER = ['all', ...SEVERITIES] as const;
 const STATUS_FILTER = ['all', ...FINDING_STATUSES] as const;
 
@@ -62,6 +67,7 @@ export function FindingsPage() {
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
   const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
+  const cweHref = sel?.cwe ? cweUrl(sel.cwe) : null;
 
   const counts: Record<string, number> = {};
   filtered.forEach((f) => (counts[f.severity] = (counts[f.severity] ?? 0) + 1));
@@ -222,9 +228,22 @@ export function FindingsPage() {
                     <span className="v mono">{sel.location}</span>
                   </div>
                   {sel.cwe && (
-                    <div className="kv">
+                    <div className={cweHref ? 'kv phone:items-center phone:py-0!' : 'kv'}>
                       <span className="k">CWE</span>
-                      <span className="v">{sel.cwe}</span>
+                      <span className="v">
+                        {cweHref ? (
+                          <a
+                            className="text-accent-ink underline hover:opacity-80 phone:inline-flex phone:min-h-[var(--rc-tap-min)] phone:items-center phone:justify-end"
+                            href={cweHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {sel.cwe}
+                          </a>
+                        ) : (
+                          sel.cwe
+                        )}
+                      </span>
                     </div>
                   )}
                   {sel.cvssVector && (
