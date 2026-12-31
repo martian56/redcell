@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from redcell_core import seed  # noqa: E402
 from redcell_core.db import engine, session_scope  # noqa: E402
 from redcell_core.repositories import runs as runs_repo  # noqa: E402
+from redcell_core.repositories import session_servers as session_servers_repo  # noqa: E402
 from starlette.websockets import WebSocketDisconnect
 
 
@@ -26,6 +27,11 @@ from app.main import app  # noqa: E402
 async def _set_running(rid):
     async with session_scope() as s:
         await runs_repo.set_status(s, rid, "running")
+
+
+async def _drop_server_row(sid, server_id, role):
+    async with session_scope() as s:
+        await session_servers_repo.detach(s, sid, server_id, role)
 
 
 async def _pending_count():
@@ -124,9 +130,18 @@ def test_api_smoke():
         att2 = c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": srv_id, "role": "pivot"})
         check("server-attach-pivot", any(x["role"] == "pivot" for x in att2.json()))
         check("server-bad-role", c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": srv_id, "role": "bogus"}).status_code == 422)
+        other = c.delete(f"/api/v1/sessions/{sid}/servers/srv-other", params={"role": "execution"})
+        check("server-detach-other", other.status_code == 200 and {"serverId": srv_id, "role": "execution"} in other.json())
+        check("session-server-kept", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] == srv_id)
         det = c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "execution"})
         check("server-detach", det.status_code == 200 and all(x["role"] != "execution" for x in det.json()))
         check("session-server-unmirror", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] is None)
+        c.post(f"/api/v1/sessions/{sid}/servers", json={"serverId": srv_id, "role": "execution"})
+        c.portal.call(_drop_server_row, sid, srv_id, "execution")
+        check("session-server-without-row", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] == srv_id)
+        gone = c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "execution"})
+        check("server-detach-missing-row", gone.status_code == 200)
+        check("session-server-cleared", c.get(f"/api/v1/sessions/{sid}").json()["serverId"] is None)
         check("server-delete-in-use", c.delete(f"/api/v1/servers/{srv_id}").status_code == 409)
         c.delete(f"/api/v1/sessions/{sid}/servers/{srv_id}", params={"role": "pivot"})
         check("server-delete", c.delete(f"/api/v1/servers/{srv_id}").status_code == 204)

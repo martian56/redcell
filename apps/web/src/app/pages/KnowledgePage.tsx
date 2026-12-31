@@ -278,6 +278,7 @@ export function KnowledgePage() {
   const [searchQuery, setSearchQuery] = useState(submitted);
   const [editing, setEditing] = useState<KnowledgeEntry | null>(null);
   const [adding, setAdding] = useState(false);
+  const addRound = useRef(0);
 
   const [openMemory, setOpenMemory] = useState<EngagementMemory | null>(null);
 
@@ -344,10 +345,11 @@ export function KnowledgePage() {
   }, [shown, selected]);
 
   const handleCreate = async (data: { content: string; category: string; tags: string[]; confidence: number }) => {
+    const round = addRound.current;
     try {
       await createKnowledge.mutateAsync(data);
       toast('Knowledge entry created', 'success');
-      setAdding(false);
+      if (addRound.current === round) setAdding(false);
     } catch {
       toast('Failed to create entry', 'error');
     }
@@ -657,12 +659,17 @@ export function KnowledgePage() {
 
       {openMemory && <EngagementDialog memory={openMemory} sessions={sessions} onClose={() => setOpenMemory(null)} />}
 
-      <KnowledgeDialog
-        open={adding}
-        onClose={() => setAdding(false)}
-        onSave={handleCreate}
-        saving={createKnowledge.isPending}
-      />
+      {adding && (
+        <KnowledgeDialog
+          open
+          onClose={() => {
+            addRound.current += 1;
+            setAdding(false);
+          }}
+          onSave={handleCreate}
+          saving={createKnowledge.isPending}
+        />
+      )}
 
       {editing && (
         <KnowledgeDialog
