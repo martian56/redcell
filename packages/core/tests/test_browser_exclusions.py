@@ -1942,6 +1942,107 @@ async def test_plain_http_rechecks_exclusions_after_opening_upstream(tmp_path, a
         assert entries == []
 
 
+async def test_pipelined_response_strips_close_and_hop_headers_and_stops_on_close_delimited(tmp_path):
+    import http.client
+    import socket
+
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    path = str(tmp_path / "exclusions.json")
+    blocked_path = str(tmp_path / "blocked.json")
+    mod.write_exclusions(["admin.test"], path)
+    mode = "self_delimited"
+    seen_requests: list[bytes] = []
+
+    async def fake_upstream(up_reader: asyncio.StreamReader, up_writer: asyncio.StreamWriter):
+        try:
+            head = await up_reader.readuntil(b"\r\n\r\n")
+            seen_requests.append(head)
+            if mode == "self_delimited":
+                if b"GET http://app.test/one " in head:
+                    up_writer.write(
+                        b"HTTP/1.1 200 OK\r\n"
+                        b"Content-Length: 3\r\n"
+                        b"Connection: close, X-Custom-Hop\r\n"
+                        b"X-Custom-Hop: drop-me\r\n"
+                        b"X-Keep: yes\r\n\r\nONE"
+                    )
+                else:
+                    up_writer.write(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nTWO"
+                    )
+            else:
+                if b"GET http://app.test/one " in head:
+                    up_writer.write(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nONE")
+                else:
+                    up_writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nTWO")
+            await up_writer.drain()
+        finally:
+            up_writer.close()
+
+    up_server = await asyncio.start_server(fake_upstream, "127.0.0.1", 0)
+    up_port = up_server.sockets[0].getsockname()[1]
+    proxy = mod.ExclusionProxy(
+        mod.ExclusionStore(path),
+        mod.BlockedLog(blocked_path),
+        upstream=mod.UpstreamProxy(scheme="http", host="127.0.0.1", port=up_port),
+    )
+    proxy_server = await proxy.start("127.0.0.1", 0)
+    proxy_port = proxy_server.sockets[0].getsockname()[1]
+
+    def read_two_responses() -> tuple[tuple[bool, str | None, str | None, bytes], tuple[int, bytes]]:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=2) as sock:
+            sock.sendall(b"\x05\x01\x00")
+            assert sock.recv(2) == b"\x05\x00"
+            host = b"app.test"
+            sock.sendall(b"\x05\x01\x00\x03" + bytes([len(host)]) + host + (80).to_bytes(2, "big"))
+            assert sock.recv(10)[:4] == b"\x05\x00\x00\x01"
+            sock.sendall(
+                b"GET /one HTTP/1.1\r\nHost: app.test\r\n\r\n"
+                b"GET /two HTTP/1.1\r\nHost: app.test\r\n\r\n"
+            )
+            r1 = http.client.HTTPResponse(sock)
+            r1.begin()
+            first = (r1.will_close, r1.getheader("X-Custom-Hop"), r1.getheader("X-Keep"), r1.read())
+            r2 = http.client.HTTPResponse(sock)
+            r2.begin()
+            second = (r2.status, r2.read())
+            return first, second
+
+    def read_close_delimited() -> bytes:
+        with socket.create_connection(("127.0.0.1", proxy_port), timeout=2) as sock:
+            sock.sendall(b"\x05\x01\x00")
+            assert sock.recv(2) == b"\x05\x00"
+            host = b"app.test"
+            sock.sendall(b"\x05\x01\x00\x03" + bytes([len(host)]) + host + (80).to_bytes(2, "big"))
+            assert sock.recv(10)[:4] == b"\x05\x00\x00\x01"
+            sock.sendall(
+                b"GET /one HTTP/1.1\r\nHost: app.test\r\n\r\n"
+                b"GET /two HTTP/1.1\r\nHost: app.test\r\n\r\n"
+            )
+            r1 = http.client.HTTPResponse(sock)
+            r1.begin()
+            return r1.read()
+
+    try:
+        # Self-delimited response strips Connection: close and Connection-nominated headers.
+        first, second = await asyncio.to_thread(read_two_responses)
+        assert first == (False, None, "yes", b"ONE")
+        assert second == (200, b"TWO")
+        assert len(seen_requests) == 2
+
+        # Close-delimited response closes client without forwarding or appending the second request.
+        mode = "close_delimited"
+        seen_requests.clear()
+        body = await asyncio.to_thread(read_close_delimited)
+        assert body == b"ONE"
+        assert len(seen_requests) == 1
+    finally:
+        proxy_server.close()
+        up_server.close()
+        await proxy_server.wait_closed()
+        await up_server.wait_closed()
+
+
 @pytest.mark.parametrize("port, greeting", [
     (21, b"220 FTP ready\r\n"),
     (2121, b"220 Custom greeting\r\n"),

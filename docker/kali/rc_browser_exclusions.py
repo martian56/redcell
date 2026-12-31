@@ -44,6 +44,7 @@ _STRIP_HOP_HEADERS = frozenset({
     "upgrade",
 })
 _PROTECTED_HEADERS = frozenset({"host", "content-length", "transfer-encoding"})
+_DROP_RESPONSE_HOP_HEADERS = frozenset({"connection", "proxy-connection", "keep-alive"})
 
 _NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
@@ -214,6 +215,83 @@ def _build_absolute_http_request(
     if auth is not None:
         lines.append(auth)
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+
+
+def _inspect_and_rewrite_response_head(head: bytes, request_method: str) -> tuple[bytes, bool, bool]:
+    raw_lines = head.split(b"\r\n")
+    if not raw_lines or b"\x00" in head or any(b"\r" in line or b"\n" in line for line in raw_lines):
+        return head + b"\r\n\r\n", True, False
+    status_parts = raw_lines[0].decode("latin-1").split(" ", 2)
+    if len(status_parts) < 2 or status_parts[0] not in ("HTTP/1.0", "HTTP/1.1"):
+        return head + b"\r\n\r\n", True, False
+    version = status_parts[0]
+    try:
+        status = int(status_parts[1])
+    except ValueError:
+        return head + b"\r\n\r\n", True, False
+    if not 100 <= status <= 599:
+        return head + b"\r\n\r\n", True, False
+    if 100 <= status < 200 and status != 101:
+        return head + b"\r\n\r\n", False, False
+    if status == 101 or version != "HTTP/1.1":
+        return head + b"\r\n\r\n", True, False
+    is_bodyless = request_method == "HEAD" or status in (204, 304)
+    content_lengths: list[int] = []
+    invalid_cl = False
+    transfer_encodings: list[str] = []
+    drop_headers: set[str] = set(_DROP_RESPONSE_HOP_HEADERS)
+    last_key = ""
+    header_entries: list[tuple[str, bytes]] = []
+    for raw_line in raw_lines[1:]:
+        line = raw_line.decode("latin-1")
+        if line.startswith((" ", "\t")):
+            if last_key == "connection":
+                for raw_token in line.split(","):
+                    tok = raw_token.strip().lower()
+                    if tok and tok not in _PROTECTED_HEADERS:
+                        drop_headers.add(tok)
+            header_entries.append((last_key, raw_line))
+            continue
+        if ":" not in line:
+            return head + b"\r\n\r\n", True, False
+        name, value = line.split(":", 1)
+        key = name.strip().lower()
+        val = value.strip()
+        last_key = key
+        header_entries.append((key, raw_line))
+        if key == "connection":
+            for raw_token in val.split(","):
+                tok = raw_token.strip().lower()
+                if tok and tok not in _PROTECTED_HEADERS:
+                    drop_headers.add(tok)
+        elif key == "content-length":
+            if not re.fullmatch(r"[0-9]+", val):
+                invalid_cl = True
+            else:
+                content_lengths.append(int(val))
+        elif key == "transfer-encoding":
+            tokens = [t.strip().lower() for t in val.split(",") if t.strip()]
+            transfer_encodings.extend(tokens)
+    if is_bodyless:
+        self_delimited = True
+    elif transfer_encodings and (content_lengths or invalid_cl):
+        self_delimited = False
+    elif transfer_encodings:
+        self_delimited = transfer_encodings == ["chunked"]
+    elif invalid_cl:
+        self_delimited = False
+    elif content_lengths:
+        self_delimited = len(set(content_lengths)) == 1
+    else:
+        self_delimited = False
+    if not self_delimited:
+        return head + b"\r\n\r\n", True, False
+    out_lines = [raw_lines[0]]
+    for key, raw_line in header_entries:
+        if key in drop_headers:
+            continue
+        out_lines.append(raw_line)
+    return b"\r\n".join(out_lines) + b"\r\n\r\n", True, True
 
 
 async def _forward_fixed_body(buf: _BufferedReader, sink: Any, length: int) -> None:
@@ -1192,6 +1270,7 @@ class ExclusionProxy:
         request: _ParsedHttpRequest,
     ) -> bool:
         body_done = False
+        self_delimited = False
 
         async def send_body() -> None:
             nonlocal body_done
@@ -1202,7 +1281,21 @@ class ExclusionProxy:
             body_done = True
 
         async def pump_response() -> None:
-            while data := await up_reader.read(65536):
+            nonlocal self_delimited
+            resp_buf = _BufferedReader(up_reader)
+            while True:
+                head = await resp_buf.read_http_head(_MAX_PROXY_RESPONSE_BYTES)
+                if head is None:
+                    break
+                rewritten, is_final, is_self_delimited = _inspect_and_rewrite_response_head(
+                    head, request.method
+                )
+                client_writer.write(rewritten)
+                await client_writer.drain()
+                if is_final:
+                    self_delimited = is_self_delimited
+                    break
+            while data := await resp_buf.read_some(65536):
                 client_writer.write(data)
                 await client_writer.drain()
 
@@ -1244,7 +1337,7 @@ class ExclusionProxy:
         if task.cancelled():
             return False
         task.result()
-        return body_done
+        return body_done and self_delimited
 
     async def _serve_plain_http_requests(
         self,
