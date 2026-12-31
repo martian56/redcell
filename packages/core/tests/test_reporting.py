@@ -1149,3 +1149,39 @@ def test_pdf_prints_locations_references_and_collected_values_as_stored(monkeypa
     for value in (url, f"{url}#ref", "Guide \u2013 4.7", "CVSS:3.1/AV:N,,x", f"Captured Traffic: GET {url}#sent",
                   "a,,b.lab", "fe80::1,,2", "Pa&nbsp;&nbsp;ss ,rd", "/tmp/a ,b"):
         assert value in shown, value
+
+
+def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
+    from reportlab.pdfbase import pdfmetrics
+
+    samples = {
+        "cyrillic": "Проверка доступа",
+        "extended_latin": "Əlçatan şəbəkə",
+        "greek": "Έλεγχος πρόσβασης",
+    }
+    finding = _finding(
+        title=samples["cyrillic"],
+        description=samples["extended_latin"],
+        evidence_request=samples["greek"],
+        evidence_response=samples["cyrillic"],
+        remediation=samples["extended_latin"],
+    )
+    session = _session()
+    session.name = samples["cyrillic"]
+    ctx = _base_ctx(
+        [finding],
+        _narrative(),
+        session=session,
+        operator_fields={"finding-1": {"title"}},
+    )
+    data = build_pdf(ctx)
+    assert data[:5] == b"%PDF-"
+
+    styles = pdf_mod._styles()
+    for style_key in ("title", "body", "covervalue", "mono", "evidence"):
+        font = pdfmetrics.getFont(styles[style_key].fontName)
+        char_widths = getattr(getattr(font, "face", None), "charWidths", None)
+        assert isinstance(char_widths, dict), f"{style_key} font {font.fontName} is not a TrueType font"
+        for label, text in samples.items():
+            missing = [ch for ch in text if not ch.isspace() and ord(ch) not in char_widths]
+            assert not missing, f"{style_key} font {font.fontName} missing {label} glyphs: {missing}"
