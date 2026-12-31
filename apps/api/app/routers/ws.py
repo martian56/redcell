@@ -50,8 +50,8 @@ async def _announce(ws: WebSocket, subscribed: asyncio.Event) -> None:
 
 async def _shell_frames(shell_id: str, subscribed: asyncio.Event, positions: bool) -> AsyncIterator[str]:
     async with aclosing(bus.subscribe_shell(shell_id, subscribed)) as chunks:
-        async for text, end in chunks:
-            yield json.dumps({"data": text, "end": end}) if positions else text
+        async for text, end, stream in chunks:
+            yield json.dumps({"data": text, "end": end, "stream": stream}) if positions else text
 
 
 async def _forward(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.Event, announce: bool) -> None:
