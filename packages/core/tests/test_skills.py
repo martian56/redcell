@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 
 import pytest
@@ -95,6 +96,21 @@ def test_malformed_file_skipped(tmp_path):
         "---\nname: X\ndescription: Y\n---\n\n"
     )))
     assert empty_body is None
+
+
+def test_non_utf8_file_skipped_not_fatal(tmp_path, caplog):
+    _write(tmp_path / "good.md", (
+        "---\nname: Good\ndescription: A good skill.\nkeywords: [alpha, beta, gamma]\n"
+        "---\nGood body.\n"
+    ))
+    bad = tmp_path / "bad.md"
+    bad.write_bytes(b"---\nname: Bad\xe9\ndescription: A bad skill.\n---\nBad body.\n")
+    with caplog.at_level(logging.WARNING):
+        assert parse_skill(bad) is None
+    assert "skill unreadable" in caplog.text
+    skills = load_skills(extra_dir=tmp_path)
+    assert any(s.name == "Good" and not s.builtin for s in skills)
+    assert len(skills) >= 10
 
 
 def test_builtin_skills_valid():
@@ -353,4 +369,27 @@ def test_render_gives_each_skill_an_equal_share():
     rendered = render_skills([long, short], max_chars=2000)
     assert len(rendered) <= 2000
     assert rendered.endswith("closing step")
+
+
+def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog, monkeypatch):
+    import logging
+
+    from redcell_core.skills.loader import SESSION_KINDS
+
+    skill_dir = tmp_path / "web-demo"
+    skill_dir.mkdir()
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: web-demo\ndescription: Demo playbook.\nkinds: [web]\n---\n\nCheck the app.\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(logging.getLogger("redcell"), "propagate", True)
+    with caplog.at_level(logging.WARNING, logger="redcell.skills.loader"):
+        loaded = load_skills(extra_dir=tmp_path)
+    assert any(s.name == "web-demo" for s in loaded)
+    warning = "\n".join(r.getMessage() for r in caplog.records)
+    assert str(skill_file) in warning
+    assert "unknown kinds: web" in warning
+    for kind in SESSION_KINDS:
+        assert kind in warning
 

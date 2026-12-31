@@ -24,6 +24,22 @@ describe('sessions', () => {
     }
   });
 
+  it('refuses to delete the seeded demo session while its run is live', async () => {
+    await expect(client.sessions.remove('ses-acme')).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    const sessions = await client.sessions.list();
+    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(true);
+  });
+
+  it('deletes the seeded demo session once its run has stopped', async () => {
+    await client.runs.stop('run-acme-1');
+    await client.sessions.remove('ses-acme');
+    const sessions = await client.sessions.list();
+    expect(sessions.some((session) => session.id === 'ses-acme')).toBe(false);
+  });
+
   it('creates a session and makes it retrievable', async () => {
     const created = await client.sessions.create({
       name: 'Acme test',
@@ -65,6 +81,25 @@ describe('sessions', () => {
     await expect(client.sessions.get('ses-nope')).rejects.toThrow();
   });
 
+  it('refuses to delete a session while a run is in progress', async () => {
+    const session = await client.sessions.create({ name: 'busy', client: 'Acme', scope: ['*.acme.test'], targets: ['https://acme.test'] });
+    const run = await client.runs.create(session.id, { name: 'r', model: 'kimi-k3' });
+    expect(run.status).toBe('running');
+    await expect(client.sessions.remove(session.id)).rejects.toMatchObject({
+      status: 409,
+      detail: 'This session has a run in progress. Stop it before deleting the session.',
+    });
+    await expect(client.sessions.get(session.id)).resolves.toMatchObject({ id: session.id });
+  });
+
+  it('deletes a session once its run is stopped', async () => {
+    const session = await client.sessions.create({ name: 'done', client: 'Acme', scope: ['*.acme.test'], targets: ['https://acme.test'] });
+    const run = await client.runs.create(session.id, { name: 'r', model: 'kimi-k3' });
+    await client.runs.stop(run.id);
+    await client.sessions.remove(session.id);
+    await expect(client.sessions.get(session.id)).rejects.toThrow();
+  });
+
   it('takes the run status from the highest id when runs start together', async () => {
     const finished = await client.runs.get('run-initech-1');
     const clock = vi.spyOn(Date.prototype, 'toISOString').mockReturnValue(finished.startedAt);
@@ -100,6 +135,23 @@ describe('sessions', () => {
     const cleared = await client.sessions.update(created.id, { exclusions: [] });
     expect(cleared.exclusions).toEqual([]);
     expect((await client.sessions.get(created.id)).exclusions).toEqual([]);
+  });
+
+  it('refuses to delete a session whose run is paused', async () => {
+    const created = await client.sessions.create({
+      name: 'Paused session',
+      client: 'Acme',
+      scope: ['*.acme.test'],
+      targets: ['https://acme.test'],
+    });
+    const run = await client.runs.create(created.id, { name: 'r', model: 'kimi-k3' });
+    await client.runs.pause(run.id);
+    await expect(client.sessions.remove(created.id)).rejects.toMatchObject({ status: 409 });
+    expect((await client.sessions.get(created.id)).id).toBe(created.id);
+  });
+
+  it('answers 404 when the session to delete does not exist', async () => {
+    await expect(client.sessions.remove('ses-nope')).rejects.toMatchObject({ status: 404, detail: 'session not found' });
   });
 });
 

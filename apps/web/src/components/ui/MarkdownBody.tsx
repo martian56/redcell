@@ -2,6 +2,7 @@ import { Children, isValidElement, useState } from 'react';
 import type { ReactNode } from 'react';
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { copyText } from '@/lib/clipboard';
 
 function CodeBlock({ children }: { children?: ReactNode }) {
   const [copied, setCopied] = useState(false);
@@ -18,7 +19,8 @@ function CodeBlock({ children }: { children?: ReactNode }) {
         <button
           type="button"
           onClick={() => {
-            void navigator.clipboard?.writeText(text).then(() => {
+            void copyText(text).then((ok) => {
+              if (!ok) return;
               setCopied(true);
               setTimeout(() => setCopied(false), 1500);
             });

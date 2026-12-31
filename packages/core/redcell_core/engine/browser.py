@@ -163,10 +163,10 @@ def token_reasons(key: str, value: str) -> list[str]:
     return reasons
 
 
-def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
+def _store_view(store: dict[str, Any] | None) -> tuple[dict[str, Any], int]:
     store = store or {}
     items = []
-    for item in (store.get("items") or [])[:MAX_STORAGE_ITEMS]:
+    for item in store.get("items") or []:
         key = str(item.get("key") or "")
         value = str(item.get("value") or "")
         length = item.get("length")
@@ -177,20 +177,44 @@ def _store_view(store: dict[str, Any] | None) -> dict[str, Any]:
         if reasons:
             row["looks_sensitive"] = reasons
         items.append(row)
-    out: dict[str, Any] = {"count": int(store.get("count") or len(items)), "items": items}
+    items.sort(key=lambda row: "looks_sensitive" not in row)
+    kept, cut = items[:MAX_STORAGE_ITEMS], items[MAX_STORAGE_ITEMS:]
+    out: dict[str, Any] = {"count": int(store.get("count") or len(items)), "items": kept}
+    if out["count"] > len(kept):
+        out["omitted"] = out["count"] - len(kept)
     if store.get("error"):
         out["error"] = str(store["error"])[:200]
+    return out, sum("looks_sensitive" in row for row in cut)
+
+
+def _fit_storage(out: dict[str, Any], limit: int) -> dict[str, Any]:
+    views = (("localStorage", out["local_storage"]), ("sessionStorage", out["session_storage"]))
+    while len(json.dumps(out)) > limit:
+        filled = [pair for pair in views if pair[1]["items"]]
+        if not filled:
+            break
+        label, view = max(filled, key=lambda p: ("looks_sensitive" not in p[1]["items"][-1],
+                                                 len(json.dumps(p[1]["items"]))))
+        row = view["items"].pop()
+        view["omitted"] = view.get("omitted", 0) + 1
+        if row.get("looks_sensitive"):
+            out["flagged"].remove(f"{label}:{row['key']}")
+            out["flagged_omitted"] = out.get("flagged_omitted", 0) + 1
     return out
 
 
 def storage_view(res: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(res, dict) or not res.get("ok"):
         return res
-    local, session = _store_view(res.get("local")), _store_view(res.get("session"))
+    (local, local_cut), (session, session_cut) = _store_view(res.get("local")), _store_view(res.get("session"))
     flagged = [f"{label}:{row['key']}" for label, view in (("localStorage", local), ("sessionStorage", session))
                for row in view["items"] if row.get("looks_sensitive")]
-    return {"ok": True, "url": res.get("url"), "origin": res.get("origin") or page_origin(str(res.get("url") or "")),
-            "local_storage": local, "session_storage": session, "flagged": flagged}
+    url = str(res.get("url") or "")
+    out = {"ok": True, "url": url[:NETWORK_URL_CHARS], "origin": res.get("origin") or page_origin(url),
+           "flagged": flagged, "local_storage": local, "session_storage": session}
+    if local_cut or session_cut:
+        out["flagged_omitted"] = local_cut + session_cut
+    return _fit_storage(out, result_limit("browser_storage"))
 
 
 def _cap_row(row: dict[str, Any]) -> dict[str, Any]:
