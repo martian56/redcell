@@ -181,8 +181,9 @@ export function ReportsPage() {
                         <div className="row-actions flex justify-end gap-3">
                           <button
                             type="button"
-                            className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
+                            className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)] disabled:opacity-50"
                             data-tip="Delete report"
+                            disabled={remove.isPending && remove.variables === r.id}
                             onClick={() =>
                               confirm({
                                 title: 'Delete report',

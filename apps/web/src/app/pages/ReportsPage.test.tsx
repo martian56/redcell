@@ -141,6 +141,7 @@ it('removes the report from its own session when another session is opened durin
   fireEvent.click(within(row).getByRole('button', { name: 'Delete' }));
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
   await waitFor(() => expect(h.client.reports.remove).toHaveBeenCalledWith(report.id));
+  await waitFor(() => expect(within(row).getByRole('button', { name: 'Delete' })).toBeDisabled());
   fireEvent.click(screen.getByRole('link', { name: 'Globex' }));
   await waitFor(() => expect(screen.queryByText('Slow report')).toBeNull());
   finish();
