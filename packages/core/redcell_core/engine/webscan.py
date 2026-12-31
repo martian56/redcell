@@ -15,6 +15,34 @@ from ..repositories.findings import normalize_references
 
 DEFAULT_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
 _MATCH_CODES = "200,204,301,302,307,401,403,405"
+_MAX_NUCLEI_REQUEST = 2000
+_MAX_NUCLEI_RESPONSE = 2000
+_MAX_NUCLEI_EXTRACTED = 1000
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit].rstrip() + "\n... (truncated)"
+
+
+def _nuclei_evidence(obj: dict[str, Any]) -> str:
+    parts: list[str] = []
+    template_id = obj.get("template-id")
+    if template_id:
+        parts.append(f"Flagged by nuclei template `{template_id}`.")
+    extracted = obj.get("extracted-results")
+    if isinstance(extracted, list):
+        items = [str(v).strip() for v in extracted if str(v).strip()]
+        if items:
+            parts.append("Extracted:\n" + _clip("\n".join(items), _MAX_NUCLEI_EXTRACTED))
+    req = obj.get("request")
+    if isinstance(req, str) and req.strip():
+        parts.append("Request:\n" + _clip(req.strip(), _MAX_NUCLEI_REQUEST))
+    resp = obj.get("response")
+    if isinstance(resp, str) and resp.strip():
+        parts.append("Response:\n" + _clip(resp.strip(), _MAX_NUCLEI_RESPONSE))
+    return "\n\n".join(parts)
 
 
 # ---- nuclei -> findings ----
@@ -61,9 +89,9 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         remediation = str(info.get("remediation") or "").strip()
         if remediation:
             finding["remediation"] = remediation
-        template_id = obj.get("template-id")
-        if template_id:
-            finding["evidence"] = f"Flagged by nuclei template `{template_id}`."
+        evidence = _nuclei_evidence(obj)
+        if evidence:
+            finding["evidence"] = evidence
         findings.append(finding)
     return findings
 

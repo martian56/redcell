@@ -46,3 +46,53 @@ def test_parser_handles_no_remediation():
     assert "http-missing-security-headers" in f["evidence"]
     finding = SimpleNamespace(title=f["title"], cwe=f["cwe"], remediation=f.get("remediation"))
     assert remediation_for(finding) == FIXES["headers"]
+
+
+def test_parser_includes_extracted_request_and_response():
+    line = json.dumps({
+        "template-id": "exposed-version",
+        "matched-at": "https://t/",
+        "info": {"name": "Exposed Version", "severity": "info"},
+        "request": "GET / HTTP/1.1",
+        "response": "HTTP/1.1 200",
+        "extracted-results": ["1.2"],
+    })
+    f = webscan.parse_nuclei_jsonl(line)[0]
+    assert "exposed-version" in f["evidence"]
+    assert "Extracted:\n1.2" in f["evidence"]
+    assert "Request:\nGET / HTTP/1.1" in f["evidence"]
+    assert "Response:\nHTTP/1.1 200" in f["evidence"]
+
+
+def test_parser_omits_missing_evidence_sections():
+    with_template = json.dumps({
+        "template-id": "t-only",
+        "matched-at": "https://t/",
+        "info": {"name": "Template Only", "severity": "info"},
+    })
+    f1 = webscan.parse_nuclei_jsonl(with_template)[0]
+    assert f1["evidence"] == "Flagged by nuclei template `t-only`."
+    assert "Request:" not in f1["evidence"]
+    assert "Response:" not in f1["evidence"]
+    assert "Extracted:" not in f1["evidence"]
+
+    empty = json.dumps({
+        "matched-at": "https://t/",
+        "info": {"name": "No Evidence", "severity": "info"},
+    })
+    f2 = webscan.parse_nuclei_jsonl(empty)[0]
+    assert "evidence" not in f2
+
+
+def test_parser_truncates_long_response():
+    long_resp = "HTTP/1.1 200 OK\r\n\r\n" + ("x" * 10000)
+    line = json.dumps({
+        "template-id": "big-resp",
+        "matched-at": "https://t/",
+        "info": {"name": "Big Response", "severity": "low"},
+        "response": long_resp,
+    })
+    f = webscan.parse_nuclei_jsonl(line)[0]
+    assert "HTTP/1.1 200 OK" in f["evidence"]
+    assert "truncated" in f["evidence"]
+    assert len(f["evidence"]) < 3000
