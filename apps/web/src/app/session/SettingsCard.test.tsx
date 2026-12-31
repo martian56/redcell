@@ -63,7 +63,7 @@ describe('SettingsCard exclusions', () => {
     });
     const updateSpy = vi.spyOn(h.client.sessions, 'update');
     renderCard(session);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit exclusions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit exclusions: admin.example.com' }));
     const editor = screen.getByRole('textbox', { name: 'Exclusions' });
     fireEvent.change(editor, { target: { value: 'admin.example.com:8443\npayroll' } });
     fireEvent.blur(editor);
@@ -96,5 +96,30 @@ describe('SettingsCard exclusions', () => {
     });
     renderCard(mobile);
     expect(screen.queryByText('Exclusions')).not.toBeInTheDocument();
+  });
+});
+
+describe('SettingsCard accessible names', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+    h.toast.mockReset();
+  });
+
+  it('includes current values in edit button names for screen readers', async () => {
+    const session = await h.client.sessions.create({
+      name: 'Acme External',
+      client: 'Acme',
+      kind: 'network',
+      scope: ['*.example.com'],
+      targets: ['https://app.example.com'],
+      exclusions: [],
+      roe: '',
+    });
+    renderCard(session);
+    expect(screen.getByRole('button', { name: 'Edit scope: *.example.com' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit targets: https://app.example.com' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit name: Acme External' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Edit model:/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit rules of engagement: Not set' })).toBeInTheDocument();
   });
 });
