@@ -131,8 +131,21 @@ export function AuthGate({ children }: { children: ReactNode }) {
             </p>
           ) : null}
 
-          <Button type="submit" variant="primary" className="mt-2 h-11 justify-center text-[14px]" disabled={busy}>
-            {busy ? <Spinner /> : 'Sign in'}
+          <Button
+            type="submit"
+            variant="primary"
+            className="mt-2 h-11 justify-center text-[14px]"
+            disabled={busy}
+            aria-busy={busy}
+          >
+            {busy ? (
+              <>
+                <Spinner />
+                <span className="sr-only">Signing in</span>
+              </>
+            ) : (
+              'Sign in'
+            )}
           </Button>
         </form>
       </main>
