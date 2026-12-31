@@ -1940,3 +1940,51 @@ async def test_plain_http_rechecks_exclusions_after_opening_upstream(tmp_path, a
         assert entries and entries[-1]["host"] == expect_blocked
     else:
         assert entries == []
+
+
+@pytest.mark.parametrize("port, greeting", [
+    (21, b"220 FTP ready\r\n"),
+    (2121, b"220 Custom greeting\r\n"),
+])
+async def test_server_first_protocol_uses_connect_without_client_bytes(tmp_path, monkeypatch, port, greeting):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    monkeypatch.setattr(mod, "CONNECT_SECONDS", 0.05)
+    proxy, seen = _upstream_proxy(
+        mod,
+        tmp_path,
+        ["admin.test"],
+        {},
+        b"HTTP/1.1 200 Connection Established\r\n\r\n" + greeting,
+    )
+    reader, writer = _socks_client("app.test", port)
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    for _ in range(30):
+        if greeting in writer.data:
+            break
+        await asyncio.sleep(0.01)
+    assert seen.dialled == [("egress.local", 8080)]
+    expected_connect = f"CONNECT app.test:{port} HTTP/1.1\r\n".encode()
+    assert seen.writers[0].data == expected_connect + f"Host: app.test:{port}\r\n\r\n".encode()
+    assert writer.data[:4] == b"\x05\x00\x05\x00" and writer.data.endswith(greeting)
+    await _drop_tunnel(task)
+
+    blocked_path = str(tmp_path / "blocked.json")
+    r_bad, w_bad = _socks_client("admin.test", port)
+    await asyncio.wait_for(proxy.handle(r_bad, w_bad), 2)
+    assert len(seen.dialled) == 1
+    assert w_bad.data[:4] == b"\x05\x00\x05\x02" and w_bad.closed
+    assert mod.read_blocked_state(blocked_path)[1][-1]["host"] == "admin.test"
+
+
+async def test_idle_connect_fallback_rechecks_exclusions_before_dialling(tmp_path, monkeypatch):
+    mod = _load_kali_module("rc_browser_exclusions", "rc_browser_exclusions.py")
+    monkeypatch.setattr(mod, "CONNECT_SECONDS", 0.05)
+    proxy, seen = _upstream_proxy(mod, tmp_path, [], {})
+    blocked_path = str(tmp_path / "blocked.json")
+    reader, writer = _socks_client("app.test", 2121)
+    task = asyncio.create_task(proxy.handle(reader, writer))
+    await asyncio.sleep(0.01)
+    mod.write_exclusions(["app.test"], seen.path)
+    await asyncio.wait_for(task, 2)
+    assert seen.dialled == [] and writer.closed
+    assert mod.read_blocked_state(blocked_path)[1][-1]["host"] == "app.test"

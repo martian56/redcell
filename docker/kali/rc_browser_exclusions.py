@@ -31,6 +31,7 @@ _UPSTREAM_DEFAULT_PORTS = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 
 _MAX_PROXY_RESPONSE_BYTES = 65536
 _SOCKS_HOST_RE = re.compile(r"[A-Za-z0-9._:\[\]-]+")
 _PLAIN_HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE"})
+_SERVER_FIRST_PORTS = frozenset({21, 22, 25, 110, 143, 465, 587, 993, 995})
 _HTTP_TOKEN_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _STRIP_HOP_HEADERS = frozenset({
     "connection",
@@ -977,6 +978,7 @@ class ExclusionProxy:
             and not self.upstream.bypasses(host)
             and self.upstream.scheme in ("http", "https")
             and port != 443
+            and port not in _SERVER_FIRST_PORTS
             and not self._names_addresses_active()
         )
 
@@ -1008,8 +1010,9 @@ class ExclusionProxy:
             return 2, []
         return 0, addresses
 
-    async def _read_client_opening(self, reader: Any) -> tuple[bytes, bool] | None:
-        buf = bytearray()
+    async def _read_client_opening(self, reader: Any, buf: bytearray | None = None) -> tuple[bytes, bool] | None:
+        if buf is None:
+            buf = bytearray()
         while True:
             chunk = await reader.read(4096)
             if not chunk:
@@ -1027,8 +1030,11 @@ class ExclusionProxy:
             if len(buf) > _MAX_PROXY_RESPONSE_BYTES:
                 raise OSError("HTTP request header too large")
 
-    async def _read_opening_tracked(self, host: str, address: str, reader: Any) -> tuple[bytes, bool] | None:
-        task = asyncio.create_task(asyncio.wait_for(self._read_client_opening(reader), CONNECT_SECONDS))
+    async def _read_opening_tracked(
+        self, host: str, address: str, reader: Any, *, allow_connect_on_idle: bool = False
+    ) -> tuple[bytes, bool] | None:
+        buf = bytearray()
+        task = asyncio.create_task(asyncio.wait_for(self._read_client_opening(reader, buf), CONNECT_SECONDS))
         self.tunnels[task] = (host, address)
         self.close_excluded()
         try:
@@ -1036,7 +1042,14 @@ class ExclusionProxy:
         finally:
             task.cancel()
             self.tunnels.pop(task, None)
-        return None if task.cancelled() else task.result()
+        if task.cancelled():
+            return None
+        try:
+            return task.result()
+        except TimeoutError:
+            if allow_connect_on_idle and not buf:
+                return b"", False
+            raise
 
     def _origin_target(self, target: str, expected_host: str, expected_port: int) -> str | None:
         if any(ch in target for ch in ("\r", "\n", "\t", "\x00")):
@@ -1301,7 +1314,9 @@ class ExclusionProxy:
                 return
             ip = _loose_ip(host)
             tracked_address = str(ip) if ip is not None else (addresses[0] if len(addresses) == 1 else "")
-            opening = await self._read_opening_tracked(host, tracked_address, reader)
+            opening = await self._read_opening_tracked(
+                host, tracked_address, reader, allow_connect_on_idle=(port != 80)
+            )
             if opening is None:
                 return
             raw, has_header_end = opening
@@ -1349,8 +1364,9 @@ class ExclusionProxy:
                 up_reader, upstream = streams
                 if self._refuse_reason(host, [recorded_address] if recorded_address else []) is not None:
                     return
-                upstream.write(raw)
-                await upstream.drain()
+                if raw:
+                    upstream.write(raw)
+                    await upstream.drain()
                 await self._relay(host, recorded_address, (reader, writer), (up_reader, upstream))
                 return
         finally:
