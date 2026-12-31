@@ -123,10 +123,21 @@ describe('toCurl', () => {
     expect(toCurl({ method: 'GET', url: '--evil' })).toBe("curl -- '--evil'");
   });
 
-  it('returns null for non-HTTP rows and blank URLs', () => {
+  it('supports valid HTTP extension methods', () => {
+    expect(toCurl({ method: 'PROPFIND', url: 'https://target.example/dav/' })).toBe(
+      "curl -X 'PROPFIND' 'https://target.example/dav/'",
+    );
+    expect(toCurl({ method: 'mkcol', url: 'https://target.example/dav/new/' })).toBe(
+      "curl -X 'MKCOL' 'https://target.example/dav/new/'",
+    );
+  });
+
+  it('returns null for non-HTTP rows, invalid method tokens, and blank URLs', () => {
     expect(toCurl({ method: 'NMAP_SCAN', url: '10.0.0.5' })).toBeNull();
     expect(toCurl({ method: 'nuclei_scan', url: 'https://target.example' })).toBeNull();
     expect(toCurl({ method: 'WEB_DISCOVER', url: 'https://target.example' })).toBeNull();
+    expect(toCurl({ method: 'BAD METHOD', url: 'https://target.example' })).toBeNull();
+    expect(toCurl({ method: 'BAD:METHOD', url: 'https://target.example' })).toBeNull();
     expect(toCurl({ method: '', url: 'https://target.example' })).toBeNull();
     expect(toCurl({ method: 'GET', url: '   ' })).toBeNull();
   });

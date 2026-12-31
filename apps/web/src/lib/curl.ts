@@ -1,18 +1,7 @@
 import type { ProxyEntry } from '@redcell/api-client';
 
-const HTTP_METHODS = new Set([
-  'GET',
-  'HEAD',
-  'POST',
-  'PUT',
-  'PATCH',
-  'DELETE',
-  'OPTIONS',
-  'TRACE',
-  'CONNECT',
-]);
-
-const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
+const HTTP_TOKEN = /^[!#$%&'*+.^_`|~0-9a-z-]+$/i;
+const NON_HTTP_METHODS = new Set(['NMAP_SCAN', 'NUCLEI_SCAN', 'WEB_DISCOVER']);
 const DOT_SEGMENT = /\/(\.|%2e){1,2}(?=[/?#]|$)/i;
 const SKIPPED_HEADERS = new Set(['host', 'content-length']);
 
@@ -53,7 +42,7 @@ export type CurlRequest = Pick<ProxyEntry, 'method' | 'url' | 'requestHeaders' |
 export function toCurl(entry: CurlRequest): string | null {
   const method = entry.method.trim().toUpperCase();
   const url = entry.url.trim();
-  if (!HTTP_METHODS.has(method) || !url) return null;
+  if (!HTTP_TOKEN.test(method) || NON_HTTP_METHODS.has(method) || !url) return null;
 
   const parts = ['curl'];
   const body = entry.requestBody || undefined;
@@ -70,7 +59,7 @@ export function toCurl(entry: CurlRequest): string | null {
       const colon = line.indexOf(':');
       if (colon <= 0) continue;
       const name = line.slice(0, colon).trim();
-      if (!HEADER_NAME.test(name) || SKIPPED_HEADERS.has(name.toLowerCase())) continue;
+      if (!HTTP_TOKEN.test(name) || SKIPPED_HEADERS.has(name.toLowerCase())) continue;
       const value = line.slice(colon + 1).trim();
       parts.push('-H', shellQuote(value ? `${name}: ${value}` : `${name};`));
     }
