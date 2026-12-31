@@ -3,6 +3,7 @@ import type {
   FileMeta,
   Finding,
   Host,
+  ID,
   Listener,
   LootItem,
   Proxy,
@@ -15,13 +16,15 @@ import type {
   Shell,
 } from '../types';
 
+export type MockProxyEntry = ProxyEntry & { sessionId: ID };
+
 export interface Fixtures {
   sessions: Session[];
   runs: Run[];
   findings: Finding[];
   shells: Shell[];
   listeners: Listener[];
-  proxy: ProxyEntry[];
+  proxy: MockProxyEntry[];
   hosts: Host[];
   loot: LootItem[];
   chat: ChatMessage[];
@@ -204,11 +207,11 @@ export function makeFixtures(): Fixtures {
     { id: 'ls-1', sessionId: s1, kind: 'tls', bind: '0.0.0.0:4444', status: 'listening', sessions: 1 },
   ];
 
-  const proxy: ProxyEntry[] = [
-    { id: '1042', method: 'GET', url: "/api/v2/search?q=1'", status: 500, length: '1.2k', ts: minutesAgo(1) },
-    { id: '1041', method: 'POST', url: '/oauth/token', status: 200, length: '842', ts: minutesAgo(2) },
-    { id: '1039', method: 'GET', url: '/api/v2/orders/1007', status: 403, length: '96', ts: minutesAgo(3) },
-    { id: '1036', method: 'GET', url: '/api/v2/orders/1008', status: 200, length: '1.9k', ts: minutesAgo(4) },
+  const proxy: MockProxyEntry[] = [
+    { id: '1042', sessionId: s1, method: 'GET', url: "/api/v2/search?q=1'", status: 500, length: '1.2k', ts: minutesAgo(1) },
+    { id: '1041', sessionId: s1, method: 'POST', url: '/oauth/token', status: 200, length: '842', ts: minutesAgo(2) },
+    { id: '1039', sessionId: s1, method: 'GET', url: '/api/v2/orders/1007', status: 403, length: '96', ts: minutesAgo(3) },
+    { id: '1036', sessionId: s1, method: 'GET', url: '/api/v2/orders/1008', status: 200, length: '1.9k', ts: minutesAgo(4) },
   ];
 
   const hosts: Host[] = [
