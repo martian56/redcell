@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useFindings, useReports, useSessions } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
@@ -174,13 +175,17 @@ export function ReportsPage() {
             <div className="meta">Nothing to report.</div>
           ) : (
             top.map((f) => (
-              <div className="findline" key={f.id}>
+              <Link
+                className="findline phone:min-h-[var(--rc-tap-min)]"
+                key={f.id}
+                to={`/findings?session=${encodeURIComponent(sessionId)}&finding=${encodeURIComponent(f.id)}`}
+              >
                 <span className="sev" style={{ width: 8, height: 8, borderRadius: '50%', background: sevVar(f.severity) }} />
-                <span style={{ flex: 1, color: 'var(--tx)' }}>{f.title}</span>
+                <span className="ft">{f.title}</span>
                 <span className="mono" style={{ color: 'var(--tx-3)' }}>
                   {f.cvss.toFixed(1)}
                 </span>
-              </div>
+              </Link>
             ))
           )}
         </div>

@@ -50,6 +50,16 @@ address each.
   entry such as `example.com:8080` puts the whole host `example.com` in scope, on
   every port. An empty scope is unrestricted by design: only leave it empty on a lab
   you own.
+- **Exclude hosts that must not be touched.** List them in the session's Exclusions
+  field, one per line: a host (`admin.example.com`, which also covers its subdomains),
+  a wildcard (`*.example.com`, which also covers `example.com`), an IP address, a CIDR
+  range or a URL. Like scope, a URL is matched by its host only. An exclusion wins over
+  the scope, and it also applies when the scope is empty. A range that overlaps an
+  excluded address is refused as a whole. The list is read again before each check, so
+  a change also counts for a run that is already going. It does not stop a command that
+  has already passed its check: stop the run if that command must not continue. Stopping
+  the run does not end a command already sent to a reverse shell, so end that one on the
+  target.
 - **Rotate provider keys** you add in Settings if the host is ever compromised;
   they are encrypted at rest with `REDCELL_SECRET_KEY`, so that key is as sensitive
   as the keys themselves.
@@ -135,6 +145,56 @@ record: the mode, reverse shells caught, listeners open, executors running, find
 severity and blocked actions. It is told to check it before telling you whether
 something did or did not happen. The summary it passes to `finish` is always posted to
 the run chat as the closing message.
+
+## Interception modes
+
+Each session has an interception mode. It is read again for every tool call
+that goes through interception, so changing it on a live session takes effect
+on the next such call.
+
+| Mode | What happens |
+| --- | --- |
+| `autonomous` | Tool calls run without asking. Interception rules are not checked. |
+| `supervised` | A call is blocked when the first rule that matches it is a `deny` rule. Every other call pauses for your approval, even if an `allow` rule matches it. Bookkeeping tools such as `update_plan`, `record_finding` and `finish` are the exception: they only pause when a `pause` rule matches them. |
+| `rules` | Only your rules act. A call that matches no rule, or matches an `allow` rule, runs without asking. |
+
+**Rules.** Rules belong to a session and are written in the Interception
+panel, on the Rules tab. They are checked from newest to oldest and the first
+one that matches a call decides it, so a newer rule wins when two overlap. A
+rule has four fields:
+
+- **Tool**: an exact tool name, or blank to match every tool.
+- **Pattern**: the text to look for in the call arguments.
+- **Type**: how the pattern is matched. `literal` looks for the pattern as a
+  substring of the JSON-encoded arguments. `prefix` matches when any string
+  argument value starts with the pattern, ignoring leading spaces. `regex`
+  searches the JSON-encoded arguments with a regular expression, which is
+  checked when the rule is created.
+- **Action**: `pause` asks you before the call runs, `deny` blocks it, and
+  `allow` lets it run without asking in `rules` mode. In `supervised` mode an
+  `allow` rule does not skip the approval.
+
+**Approvals.** A paused call appears as a "Waiting for approval" card in the
+run chat and on the Pending tab of the Interception panel, with its tool and
+arguments. It also shows the ID of the `pause` rule that matched, or
+`supervised` when the mode itself asked. The run feed shows that it is
+awaiting operator approval, and you get an "A run is waiting for approval"
+notification that links to the session. In the chat or the panel you can
+Approve the call, Deny it, or choose "Approve all of this kind for this run".
+That also approves every other pending call of the same tool in the run, and
+later calls of that tool run without asking until the run ends, even if a
+`pause` rule matches them. They are still blocked when the first rule that
+matches is a `deny` rule. Decided calls stay visible on the History tab. If
+nobody answers within five minutes, the call is approved automatically, so do
+not leave a supervised run unattended if that matters.
+
+**Coverage.** Interception currently applies to the orchestrator's tool
+calls, and to the few tools executors share with it, such as `save_file` and
+`record_finding`. The commands, scans, browser actions and device actions
+executors run do not go through it yet, so `supervised` mode does not ask
+about them and `deny` rules do not block them. That gap is tracked in issue
+#514. Until it closes, treat interception as a check on the orchestrator, not
+as a guarantee that every command against the target was approved.
 
 ## Data retention
 

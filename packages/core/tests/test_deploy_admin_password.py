@@ -56,13 +56,33 @@ def test_the_example_env_leaves_dev_only_values_out():
 
 
 @pytest.mark.skipif(os.name == "nt", reason="deploy.sh runs on Linux")
-@pytest.mark.parametrize("flag", ["-h", "--help"])
-def test_deploy_help_changes_nothing(tmp_path, flag):
+@pytest.mark.parametrize("flag", ["--help", "-h"])
+def test_deploy_help_prints_options_without_side_effects(tmp_path, flag):
     shutil.copy(_ROOT / "deploy.sh", tmp_path / "deploy.sh")
-    out = subprocess.run(["bash", str(tmp_path / "deploy.sh"), flag], stdin=subprocess.DEVNULL, capture_output=True,
-                         text=True, timeout=30)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    called = tmp_path / "docker-called"
+    docker = bin_dir / "docker"
+    docker.write_text(f"#!/bin/sh\ntouch '{called}'\n", newline="\n")
+    docker.chmod(0o755)
+    base = {k: v for k, v in os.environ.items() if not k.startswith("REDCELL_")}
+    path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    out = subprocess.run(
+        ["bash", str(tmp_path / "deploy.sh"), flag],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        cwd=tmp_path,
+        env={**base, "PATH": path},
+    )
     assert out.returncode == 0
     assert "REDCELL_DEPLOY_MODE" in out.stdout
+    assert "REDCELL_DOMAIN" in out.stdout
+    assert "REDCELL_ACCEPT_HTTP" in out.stdout
+    assert "REDCELL_INSTALL_DOCKER" in out.stdout
+    assert "REDCELL_DEPLOY_VERSION" in out.stdout
+    assert not called.exists()
     assert not (tmp_path / ".env").exists()
 
 
