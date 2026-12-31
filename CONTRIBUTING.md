@@ -78,6 +78,7 @@ uv run pytest
 uvx ruff@0.15.8 check .          # lint, same version as CI
 
 # Frontend (eslint + vitest + type check + build)
+bun install --frozen-lockfile
 bun run lint
 bun run test
 bun run typecheck
