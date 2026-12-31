@@ -170,7 +170,7 @@ describe('server and proxy forms', () => {
     renderAt('/proxies');
     fireEvent.click(screen.getByRole('button', { name: /add proxy/i }));
     const dialog = within(screen.getByRole('dialog'));
-    const http = dialog.getByText('HTTP', { selector: 'button' });
+    const http = dialog.getByRole('button', { name: 'HTTP' });
     const https = dialog.getByRole('button', { name: 'HTTPS' });
     const socks5 = dialog.getByRole('button', { name: 'SOCKS5' });
     expect(http).toHaveAttribute('aria-pressed', 'true');
