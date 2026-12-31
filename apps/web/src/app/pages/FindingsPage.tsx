@@ -32,7 +32,7 @@ const STATUS_FILTER = ['all', ...FINDING_STATUSES] as const;
 
 export function FindingsPage() {
   const sessionsQuery = useSessions();
-  const { data: sessions } = sessionsQuery;
+  const { data: sessions, isFetching: sessionsFetching } = sessionsQuery;
   const list = useMemo(() => sessions ?? [], [sessions]);
 
   const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
@@ -47,8 +47,9 @@ export function FindingsPage() {
 
   useEffect(() => {
     if (!sessionId || sessionParam === sessionId) return;
+    if (sessionParam && sessionsFetching) return;
     setSessionId(sessionId, 'replace');
-  }, [sessionId, sessionParam, setSessionId]);
+  }, [sessionId, sessionParam, sessionsFetching, setSessionId]);
 
   const findingsQuery = useFindings(sessionId || null);
   const { data: findings, isLoading: findingsLoading } = findingsQuery;

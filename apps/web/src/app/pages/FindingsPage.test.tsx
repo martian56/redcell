@@ -325,4 +325,37 @@ describe('FindingsPage', () => {
       if (origFindingsList) h.api.findings.list.mockImplementation(origFindingsList);
     }
   });
+
+  it('keeps the linked session in the URL while a list from before that session is refreshed', async () => {
+    function Where() {
+      return <div data-testid="where">{useLocation().search}</div>;
+    }
+    const origSessions = h.api.sessions.list.getMockImplementation();
+    let answer: (rows: { id: string; name: string; findingsCount: number }[]) => void = () => undefined;
+    h.api.sessions.list.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['sessions'], [{ id: 's1', name: 'Lab', findingsCount: 4 }]);
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s-new']}>
+            <FindingsPage />
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByRole('button', { name: /Session:\s*Lab/i })).toBeInTheDocument();
+      expect(screen.getByTestId('where').textContent).toBe('?session=s-new');
+      await act(async () =>
+        answer([
+          { id: 's1', name: 'Lab', findingsCount: 4 },
+          { id: 's-new', name: 'Fresh', findingsCount: 0 },
+        ]),
+      );
+      expect(await screen.findByRole('button', { name: /Session:\s*Fresh/i })).toBeInTheDocument();
+      expect(screen.getByTestId('where').textContent).toBe('?session=s-new');
+    } finally {
+      if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
+    }
+  });
 });
