@@ -39,7 +39,7 @@ export function Select<T extends string>({
     <Dropdown
       block
       disabled={disabled}
-      value={value || undefined}
+      value={current?.value}
       options={options}
       onChange={onChange}
       trigger={

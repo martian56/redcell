@@ -194,6 +194,22 @@ describe('Dropdown', () => {
     expect(screen.getByRole('option', { name: 'Option B', selected: true })).toBeInTheDocument();
   });
 
+  it('marks a chosen option with an empty value as selected', () => {
+    render(
+      <Select
+        value=""
+        options={[
+          { value: '', label: 'All sources' },
+          { value: 'nmap', label: 'nmap' },
+        ]}
+        onChange={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'All sources' }));
+    expect(screen.getByRole('option', { name: 'All sources', selected: true })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'nmap', selected: false })).toBeInTheDocument();
+  });
+
   it('leaves focus on the field that was clicked outside the list', async () => {
     const user = userEvent.setup();
     renderBetweenFields();
