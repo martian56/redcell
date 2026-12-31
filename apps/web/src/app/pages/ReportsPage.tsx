@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReportFormat, Severity } from '@redcell/api-client';
-import { useCreateReport, useFindings, useReports, useSessions } from '@/features/hooks';
+import { useCreateReport, useDeleteReport, useFindings, useReports, useSessions } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
 import { sevVar, timeAgo } from '@/lib/format';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { useUrlState } from '@/lib/urlState';
@@ -24,7 +25,16 @@ export function ReportsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
-  const [reportParam] = useUrlState<string>('report', { default: '' });
+  const [reportParam, setReportParam] = useUrlState<string>('report', { default: '' });
+  const reportNow = useRef(reportParam);
+  reportNow.current = reportParam;
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const reportsQuery = useReports(sessionId || null);
   const { data: reports, isFetching, refetch } = reportsQuery;
@@ -40,6 +50,8 @@ export function ReportsPage() {
   const findingsQuery = useFindings(sessionId || null);
   const { data: findings } = findingsQuery;
   const create = useCreateReport(sessionId || null);
+  const remove = useDeleteReport(sessionId || null);
+  const [confirm, confirmDialog] = useConfirm();
   const session = list.find((s) => s.id === sessionId);
 
   const recorded = useMemo(() => findings?.filter((f) => f.status !== 'dismissed'), [findings]);
@@ -60,6 +72,20 @@ export function ReportsPage() {
     }
   };
 
+  const deleteReport = async (id: string) => {
+    // Avoid a second refetch if the invalidated list comes back before the URL param clears.
+    const key = `${sessionId}/${id}`;
+    const prevLookedFor = lookedFor.current;
+    if (id === reportNow.current) lookedFor.current = key;
+    try {
+      await remove.mutateAsync(id);
+    } catch {
+      if (lookedFor.current === key) lookedFor.current = prevLookedFor;
+      return;
+    }
+    if (mounted.current && id === reportNow.current) setReportParam('', 'replace');
+  };
+
   const rows = reports ?? [];
 
   if (loadFailed(sessionsQuery)) {
@@ -72,6 +98,7 @@ export function ReportsPage() {
 
   return (
     <div className="wrap">
+      {confirmDialog}
       <div className="filters">
         <FilterMenu
           prefix="Session: "
@@ -99,18 +126,19 @@ export function ReportsPage() {
                   <th>Formats</th>
                   <th>Status</th>
                   <th className="tright">Generated</th>
+                  <th className="tright">Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {loadFailed(reportsQuery) ? (
                   <tr>
-                    <td colSpan={4}>
+                    <td colSpan={5}>
                       <LoadError what="the reports" onRetry={refetch} />
                     </td>
                   </tr>
                 ) : rows.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                    <td colSpan={5} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
                       No reports yet. Generate one from this session.
                     </td>
                   </tr>
@@ -148,6 +176,25 @@ export function ReportsPage() {
                       </td>
                       <td className="tright meta" data-label="Generated">
                         {timeAgo(r.createdAt)}
+                      </td>
+                      <td className="tright" data-label="Actions">
+                        <div className="row-actions flex justify-end gap-3">
+                          <button
+                            type="button"
+                            className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
+                            data-tip="Delete report"
+                            onClick={() =>
+                              confirm({
+                                title: 'Delete report',
+                                body: `Delete "${r.title}"? This cannot be undone.`,
+                                action: 'Delete',
+                                run: () => void deleteReport(r.id),
+                              })
+                            }
+                          >
+                            Delete
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
