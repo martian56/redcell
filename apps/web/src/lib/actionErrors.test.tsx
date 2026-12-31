@@ -158,7 +158,7 @@ describe('screens after a refused action', () => {
       </table>,
       { wrapper },
     );
-    fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Archive Acme' }));
     await waitFor(() => expect(toasts()).toEqual(['Could not archive the session.']));
   });
 });
