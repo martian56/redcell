@@ -205,6 +205,7 @@ export function SettingsPage() {
                       <span className="label">Provider</span>
                       <Combobox
                         block
+                        label="Provider"
                         items={providers}
                         current={provider}
                         getKey={(p) => p.id}
@@ -219,6 +220,7 @@ export function SettingsPage() {
                       {models.length > 0 ? (
                         <Combobox
                           block
+                          label="Model"
                           items={models}
                           current={draft.llm.model}
                           getKey={(m) => m}
