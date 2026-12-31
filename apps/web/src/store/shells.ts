@@ -9,7 +9,8 @@ interface ShellsState {
 
 export const useShells = create<ShellsState>((set) => ({
   active: {},
-  setActive: (sessionId, id) => set((s) => {
+  setActive: (sessionId, id) =>
+    set((s) => {
       const active = { ...s.active };
       if (id) active[sessionId] = id;
       else delete active[sessionId];

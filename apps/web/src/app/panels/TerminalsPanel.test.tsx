@@ -1,27 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render as baseRender, screen } from '@testing-library/react';
 import type { ReactElement } from 'react';
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { Shell } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' as string | null };
-  const shellsStore = {
-    active: {} as Record<string, string>,
-    setActive: (sessionId: string, id: string | null) => {
-      if (id) shellsStore.active[sessionId] = id;
-      else delete shellsStore.active[sessionId];
-    },
-  };
   const state = { shells: [] as Shell[] };
-  return { ui, shellsStore, state, close: vi.fn(async () => undefined), open: vi.fn() };
+  return { ui, state, close: vi.fn(async () => undefined), open: vi.fn() };
 });
 
 vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
-}));
-vi.mock('@/store/shells', () => ({
-  useShells: (sel: (s: typeof h.shellsStore) => unknown) => sel(h.shellsStore),
 }));
 vi.mock('@/features/hooks', () => ({
   useShellList: () => ({ data: h.state.shells, isLoading: false }),
@@ -38,6 +28,7 @@ vi.mock('./Terminal', () => ({
   ),
 }));
 
+import { useShells } from '@/store/shells';
 import { TerminalsPanel } from './TerminalsPanel';
 
 const CLOSED_LINE = 'This shell is closed and no longer takes input.';
@@ -47,7 +38,8 @@ function shell(id: string, over: Partial<Shell>): Shell {
 }
 
 beforeEach(() => {
-  h.shellsStore.active = {};
+  h.ui.activeSessionId = 'ses-1';
+  useShells.setState({ active: {} });
   h.state.shells = [];
 });
 
@@ -138,7 +130,7 @@ it('keeps the picked terminal in the URL and restores it from there', () => {
   expect(search).toBe('?terminal=sh-2');
   first.unmount();
 
-  h.shellsStore.active = {};
+  useShells.setState({ active: {} });
   render(<TerminalsPanel />, `/${search}`);
   expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-2');
 });
@@ -155,8 +147,25 @@ it('keeps the picked terminal of a session when you come back to it', () => {
 
 it('falls back to the default terminal when the URL names one that is gone', () => {
   h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  useShells.setState({ active: { 'ses-1': 'sh-2' } });
   render(<TerminalsPanel />, '/?terminal=gone');
   expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
+  expect(useShells.getState().active['ses-1']).toBe('sh-2');
+});
+
+it('puts the terminal of a session back in the URL when you come back to it', () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  useShells.setState({ active: { 'ses-1': 'sh-2' } });
+  render(<Routes><Route path="/sessions/:id" element={<TerminalsPanel />} /></Routes>, '/sessions/ses-1');
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-2');
+  expect(search).toBe('?terminal=sh-2');
+});
+
+it('does not write the terminal of the previous session into the URL of the next one', () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  useShells.setState({ active: { 'ses-1': 'sh-2' } });
+  render(<Routes><Route path="/sessions/:id" element={<TerminalsPanel />} /></Routes>, '/sessions/ses-2');
+  expect(search).toBe('');
 });
 
 it('moves to a running terminal after you close the selected one', async () => {
@@ -171,6 +180,8 @@ it('moves to a running terminal after you close the selected one', async () => {
   view.rerender(<TerminalsPanel />);
 
   expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
+  expect(screen.getByRole('button', { name: 'sh-1' })).toHaveAttribute('aria-pressed', 'true');
+  expect(useShells.getState().active['ses-1']).toBe('sh-1');
   expect(search).toBe('');
 });
 

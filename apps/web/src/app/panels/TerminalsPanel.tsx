@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
+import { useParams } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useShellList, useOpenShell, useCloseShell } from '@/features/hooks';
@@ -20,23 +21,29 @@ const KIND_TONE: Record<ShellKind, string> = {
 };
 
 export function TerminalsPanel() {
+  const { id: routeSession } = useParams();
   const sid = useUI((s) => s.activeSessionId);
   const query = useShellList(sid);
   const { data: shells, isLoading } = query;
-  const [urlShell, setUrlShell] = useUrlState('terminal', { default: '' });
+  const [urlShell, setUrlShell] = useUrlState('terminal', { default: '', history: 'replace' });
   const remembered = useShells((s) => (sid ? s.active[sid] : undefined));
   const remember = useShells((s) => s.setActive);
   const openShell = useOpenShell(sid);
   const closeShell = useCloseShell(sid);
   const ordered = useMemo(() => orderShells(shells ?? []), [shells]);
 
-  const current =
-    ordered.find((s) => s.id === urlShell) ?? ordered.find((s) => s.id === remembered) ?? defaultShell(ordered);
+  const fallback = defaultShell(ordered);
+  const current = ordered.find((s) => s.id === (urlShell || remembered)) ?? fallback;
   const currentId = current?.id;
+  const missingFromUrl = !urlShell && currentId === remembered && currentId !== fallback?.id ? currentId : undefined;
 
   useEffect(() => {
-    if (sid && currentId && currentId !== remembered) remember(sid, currentId);
-  }, [sid, currentId, remembered, remember]);
+    if (sid && currentId && (!urlShell || currentId === urlShell)) remember(sid, currentId);
+  }, [sid, currentId, urlShell, remember]);
+
+  useEffect(() => {
+    if (missingFromUrl && routeSession === sid) setUrlShell(missingFromUrl);
+  }, [missingFromUrl, routeSession, sid, setUrlShell]);
 
   useEffect(() => {
     if (!shells) return;
@@ -74,7 +81,7 @@ export function TerminalsPanel() {
     disposeTerminal(id);
     if (id !== currentId) return;
     if (sid) remember(sid, null);
-    if (shownSession.current === sid) setUrlShell('', 'replace');
+    if (shownSession.current === sid) setUrlShell('');
   };
 
   const tabBar = (
