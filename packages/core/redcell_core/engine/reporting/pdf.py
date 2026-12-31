@@ -54,6 +54,7 @@ _CODE_EVIDENCE = re.compile(
     r"|^\S+:\d+:\s*\S"
     r"|^(?: {2,}|\t)\S"
     r"|;\s*$|[{}]"
+    r"|^\s*[\w.\[\]-]+=\S"
     r"|=>|==|!=|:=|(?<!:)//|/\*|\s=\s"
     r"|\bSELECT\b.+\bFROM\b"
     r"|^\s*(?:GET|POST|PUT|PATCH|DELETE)\s+/|HTTP/\d\.\d)"

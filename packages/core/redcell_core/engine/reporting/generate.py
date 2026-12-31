@@ -110,23 +110,24 @@ _READ_COMMANDS = frozenset({
     "cat", "sed", "nl", "head", "tail", "less", "more", "bat", "awk", "grep", "egrep", "fgrep", "rg", "wc",
 })
 _SCRIPT_COMMANDS = frozenset({"sed", "awk", "grep", "egrep", "fgrep", "rg"})
+_GREP_VALUE_FLAGS = frozenset({
+    "-e", "-f", "-A", "-B", "-C", "-m", "-d", "-D", "--include", "--exclude", "--exclude-dir", "--exclude-from",
+    "--max-count", "--after-context", "--before-context", "--context", "--directories", "--label",
+})
 _VALUE_FLAGS = {
     "head": frozenset({"-n", "-c", "--lines", "--bytes"}),
-    "tail": frozenset({"-n", "-c", "--lines", "--bytes"}),
+    "tail": frozenset({"-n", "-c", "-s", "--lines", "--bytes", "--pid", "--sleep-interval"}),
     "nl": frozenset({"-b", "-d", "-f", "-h", "-i", "-l", "-n", "-s", "-v", "-w"}),
-    "sed": frozenset({"-e", "-f"}),
-    "awk": frozenset({"-F", "-v", "-f"}),
-    "grep": frozenset({
-        "-e", "-f", "-A", "-B", "-C", "-m", "-d", "--include", "--exclude", "--exclude-dir", "--max-count",
-    }),
-    "egrep": frozenset({
-        "-e", "-f", "-A", "-B", "-C", "-m", "-d", "--include", "--exclude", "--exclude-dir", "--max-count",
-    }),
-    "fgrep": frozenset({
-        "-e", "-f", "-A", "-B", "-C", "-m", "-d", "--include", "--exclude", "--exclude-dir", "--max-count",
-    }),
+    "sed": frozenset({"-e", "-f", "-l", "--expression", "--line-length"}),
+    "awk": frozenset({"-F", "-v", "-f", "--field-separator", "--assign"}),
+    "grep": _GREP_VALUE_FLAGS,
+    "egrep": _GREP_VALUE_FLAGS,
+    "fgrep": _GREP_VALUE_FLAGS,
     "rg": frozenset({
-        "-e", "-f", "-A", "-B", "-C", "-m", "-g", "-t", "-T", "--glob", "--type", "--type-not", "--max-count",
+        "-e", "-f", "-A", "-B", "-C", "-m", "-g", "-t", "-T", "-d", "-j", "-M", "-r", "-E",
+        "--glob", "--iglob", "--type", "--type-not", "--type-add", "--max-count", "--max-depth", "--max-columns",
+        "--max-filesize", "--after-context", "--before-context", "--context", "--color", "--colors", "--sort",
+        "--sortr", "--threads", "--replace", "--encoding", "--engine", "--ignore-file",
     }),
 }
 _KNOWN_FILENAMES = frozenset({
@@ -134,6 +135,7 @@ _KNOWN_FILENAMES = frozenset({
     ".env", ".gitignore", ".htaccess",
 })
 _HOME = "/root"
+_HEREDOC = re.compile(r"(?ms)<<-?[ \t]*(['\"]?)([\w.-]+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2[ \t]*$")
 _SHELL_TOKEN = re.compile(r"""
     (?P<skip>[ \t\r]+|\#[^\n]*)
     |(?P<heredoc><<(?!<))
@@ -145,7 +147,7 @@ _SHELL_TOKEN = re.compile(r"""
 
 def _split_shell_segments(command: str) -> list[list[str]]:
     """The words of each simple command, without redirections and comments."""
-    text = command.replace("\\\n", "")
+    text = _HEREDOC.sub(r"\3", command).replace("\\\n", "")
     segments: list[list[str]] = [[]]
     redirected = False
     pos = 0
@@ -218,10 +220,10 @@ def reviewed_files(events) -> list[str]:
                     end_opts = True
                     continue
                 if not end_opts and tok.startswith("-") and tok != "-":
-                    if takes_script and tok in ("-e", "-f", "--regexp", "--file"):
+                    if takes_script and tok in ("-e", "-f", "--regexp", "--file", "--expression"):
                         has_expr = True
                         i += 1
-                    elif takes_script and tok.startswith(("-e", "-f", "--regexp=", "--file=")):
+                    elif takes_script and tok.startswith(("-e", "-f", "--regexp=", "--file=", "--expression=")):
                         has_expr = True
                     elif tok in value_flags:
                         i += 1

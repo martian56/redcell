@@ -1155,7 +1155,9 @@ def test_code_review_prose_with_https_url_is_not_treated_as_code():
         "The endpoint redirects to https://example.com without checking the target host."
     )
     assert not pdf_mod._looks_like_code("The handler accepts user input; validation is missing.")
+    assert not pdf_mod._looks_like_code("The redirect goes to https://example.com/?next=/admin after login.")
     assert pdf_mod._looks_like_code("run(user_input);")
+    assert pdf_mod._looks_like_code("DEBUG=True\nALLOW_GUESTS=True")
     assert pdf_mod._looks_like_code("  42 | const q = 'SELECT * FROM users WHERE id=' + id;")
     assert pdf_mod._looks_like_code("src/auth.py:12: password = 'secret'")
 
@@ -1223,6 +1225,11 @@ def test_pdf_and_json_include_files_reviewed(monkeypatch):
     ("tail -f /src/a.py", ["a.py"]),
     ("sed -e p -f /src/x.sed /src/a.py", ["a.py"]),
     ("cat <<'EOF' > /tmp/x\ncat /src/a.py\nit's\nEOF", []),
+    ("cat <<'EOF'\nit's ignored\ncat /src/b.py\nEOF\ncat /src/a.py", ["a.py"]),
+    ("cat <<EOF > /tmp/x; cat /src/a.py\nEOF", ["a.py"]),
+    ("cd /src && rg --max-depth 2 req.body a.py", ["a.py"]),
+    ("cd /src && grep --context 3 req.body a.py", ["a.py"]),
+    ("sed --expression 's/x/b.py/' /src/a.py", ["a.py"]),
     ("cat '/src/a.py", []),
 ])
 def test_reviewed_files_reads_the_command_like_a_shell(command, files):
