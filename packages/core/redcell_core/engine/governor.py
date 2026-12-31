@@ -39,14 +39,12 @@ class NoiseGovernor:
             bucket.tokens = min(float(self.burst), bucket.tokens + elapsed / bucket.delay)
             bucket.last_refill = now
 
-            if bucket.tokens >= 1.0:
-                bucket.tokens -= 1.0
+            bucket.tokens -= 1.0
+            if bucket.tokens >= 0.0:
                 return 0.0
+            wait = -bucket.tokens * bucket.delay
 
-        wait = bucket.delay
         await asyncio.sleep(wait)
-        async with self._lock:
-            bucket.tokens = max(0, bucket.tokens - 1.0)
         return wait
 
     def backoff(self, host: str) -> None:

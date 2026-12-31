@@ -78,31 +78,9 @@ On OpenRouter, compare the shown cost against your OpenRouter dashboard for the 
 
 ## Model price reference
 
-USD per 1M tokens as (input, output). Estimates for the fallback table; OpenRouter reports its own.
-- `gpt-5.6` - 5.0 / 15.0
-- `gpt-5.5` - 3.0 / 10.0
-- `gpt-5.4` - 2.5 / 8.0
-- `gpt-5.4-mini` - 0.4 / 1.6
-- `o4-mini` - 1.1 / 4.4
-- `claude-opus-5` - 15.0 / 75.0
-- `claude-sonnet-5` - 3.0 / 15.0
-- `claude-haiku-4-5` - 0.8 / 4.0
-- `gemini-3.1-pro` - 2.5 / 10.0
-- `gemini-3.6-flash` - 0.3 / 2.5
-- `gemini-3.1-flash-lite` - 0.1 / 0.4
-- `deepseek-v4-pro` - 0.6 / 1.7
-- `deepseek-v4-flash` - 0.3 / 0.9
-- `deepseek-r2` - 0.7 / 2.4
-- `kimi-k3` - 0.6 / 2.5
-- `kimi-k2.7-code` - 0.5 / 2.0
-- `glm-5.3` - 0.6 / 2.2
-- `glm-5.2` - 0.5 / 1.8
-- `glm-4.6` - 0.4 / 1.6
-- `glm-4.5-air` - 0.2 / 1.1
-- `llama-4-70b` - 0.6 / 0.9
-- `qwen3-72b` - 0.6 / 0.9
-- `deepseek-v4` - 0.6 / 1.7
-- Ollama / local models - 0 (self-hosted, no API charge)
+The fallback prices are in `PRICES` in [`engine/pricing.py`](../packages/core/redcell_core/engine/pricing.py), as USD per 1M tokens `(input, output)`. They are estimates; OpenRouter reports its own.
+
+Ollama and other local models cost nothing: they are self-hosted, with no API charge.
 
 ## FAQ
 

@@ -2,12 +2,15 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import type { ProxyEntry } from '@redcell/api-client';
+import type { LootItem, ProxyEntry } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' };
   const entry = (id: string, method: string, url: string, status = 200): ProxyEntry => ({
     id, method, url, status, length: '120', ts: '2026-12-01T09:00:00Z',
+  });
+  const loot = (id: string, kind: LootItem['kind'], label: string, value: string): LootItem => ({
+    id, sessionId: 'ses-1', kind, label, value, source: 'proxy', ts: '2026-12-01T09:00:00Z',
   });
   const api = {
     proxy: {
@@ -18,6 +21,11 @@ const h = vi.hoisted(() => {
       ],
     },
     findings: { list: async () => [] },
+    loot: {
+      list: async () => [
+        loot('1', 'token', 'Session token', 'token-value'),
+      ],
+    },
   };
   return { ui, api };
 });
@@ -28,6 +36,7 @@ vi.mock('@/store/ui', () => ({
 }));
 
 import { ProxyPanel } from './ProxyPanel';
+import { LootPanel } from './LootPanel';
 
 function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -35,6 +44,17 @@ function renderPanel() {
     <QueryClientProvider client={qc}>
       <MemoryRouter>
         <ProxyPanel />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+function renderLootPanel() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter>
+        <LootPanel />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -97,5 +117,21 @@ describe('ProxyPanel rows', () => {
     expect(row).toHaveAttribute('aria-expanded', 'true');
     fireEvent.keyDown(row, { key: ' ' });
     expect(row).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows the exact time on hover', async () => {
+    renderPanel();
+    const row = (await screen.findByText('http://localhost:8081/rest/products')).closest('tr')!;
+    const when = within(row).getByText(/ago$|^just now$/, { selector: 'td[data-label="When"]' });
+    expect(when).toHaveAttribute('data-tip', new Date('2026-12-01T09:00:00Z').toLocaleString());
+  });
+});
+
+describe('LootPanel rows', () => {
+  it('shows the exact time on hover', async () => {
+    renderLootPanel();
+    const row = (await screen.findByText('Session token')).closest('tr')!;
+    const when = within(row).getByText(/ago$|^just now$/, { selector: 'td[data-label="When"]' });
+    expect(when).toHaveAttribute('data-tip', new Date('2026-12-01T09:00:00Z').toLocaleString());
   });
 });
