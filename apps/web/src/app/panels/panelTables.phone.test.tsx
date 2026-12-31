@@ -377,7 +377,7 @@ describe('session panel tables on a phone', () => {
       expect(listbox.parentElement).toBe(document.body);
       expect(listbox.style.position).toBe('fixed');
 
-      fireEvent.click(within(listbox).getByRole('button', { name: 'LOW: Verbose server banner' }));
+      fireEvent.click(within(listbox).getByRole('option', { name: 'LOW: Verbose server banner' }));
       await waitFor(() => {
         expect(bindEvidence).toHaveBeenCalledWith('ses-acme', 'RC-004', ['1099']);
       });

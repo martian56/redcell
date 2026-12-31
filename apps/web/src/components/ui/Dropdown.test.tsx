@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Dialog } from './Dialog';
-import { Dropdown } from './Dropdown';
+import { Dropdown, Select } from './Dropdown';
 
 describe('Dropdown', () => {
   it('portals the listbox outside overflow-hidden ancestors and selects options', () => {
@@ -30,7 +30,7 @@ describe('Dropdown', () => {
     expect(listbox.parentElement).toBe(document.body);
     expect(listbox.style.position).toBe('fixed');
 
-    fireEvent.click(within(listbox).getByRole('button', { name: 'Third option' }));
+    fireEvent.click(within(listbox).getByRole('option', { name: 'Third option' }));
     expect(onChange).toHaveBeenCalledWith('c');
     expect(screen.queryByRole('listbox')).toBeNull();
   });
@@ -133,7 +133,7 @@ describe('Dropdown', () => {
     await user.tab();
     expect(trigger).toHaveFocus();
     await user.keyboard('{Enter}');
-    expect(screen.getByRole('button', { name: 'Option A' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'Option A' })).toHaveFocus();
     await user.tab();
     await user.keyboard('{Enter}');
     expect(onChange).toHaveBeenCalledWith('b');
@@ -145,12 +145,53 @@ describe('Dropdown', () => {
     const user = userEvent.setup();
     const { trigger } = renderBetweenFields('c');
     await user.click(trigger);
-    expect(screen.getByRole('button', { name: 'Option C' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'Option C' })).toHaveFocus();
     await user.tab();
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(trigger).toHaveFocus();
     await user.tab();
     expect(screen.getByLabelText('Next field')).toHaveFocus();
+  });
+
+  it('moves between the options with the arrow keys, Home and End', async () => {
+    const user = userEvent.setup();
+    const { onChange, trigger } = renderBetweenFields('b');
+    await user.click(trigger);
+    const option = (name: string) => screen.getByRole('option', { name });
+    expect(option('Option B')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(option('Option C')).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
+    expect(option('Option A')).toHaveFocus();
+    await user.keyboard('{ArrowUp}');
+    expect(option('Option C')).toHaveFocus();
+    await user.keyboard('{Home}');
+    expect(option('Option A')).toHaveFocus();
+    await user.keyboard('{End}');
+    expect(option('Option C')).toHaveFocus();
+    expect(onChange).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenCalledWith('c');
+    expect(trigger).toHaveFocus();
+  });
+
+  it('marks only the chosen option as selected, also while the focus is on another one', async () => {
+    const user = userEvent.setup();
+    render(
+      <Select
+        value="b"
+        options={[
+          { value: 'a', label: 'Option A' },
+          { value: 'b', label: 'Option B' },
+        ]}
+        onChange={() => undefined}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: 'Option B' }));
+    await user.keyboard('{ArrowUp}');
+    expect(screen.getByRole('option', { name: 'Option A' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'Option A', selected: false })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Option B', selected: true })).toBeInTheDocument();
   });
 
   it('leaves focus on the field that was clicked outside the list', async () => {
@@ -239,9 +280,9 @@ describe('Dropdown', () => {
     ];
     const view = render(<Dropdown options={options} onChange={() => {}} trigger={<span>Open menu</span>} />);
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
-    expect(screen.getByRole('button', { name: 'First option' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'First option' })).toHaveFocus();
     view.rerender(<Dropdown options={options.slice(1)} onChange={() => {}} trigger={<span>Open menu</span>} />);
-    expect(screen.getByRole('button', { name: 'Second option' })).toHaveFocus();
+    expect(screen.getByRole('option', { name: 'Second option' })).toHaveFocus();
     view.rerender(<Dropdown options={[]} onChange={() => {}} trigger={<span>Open menu</span>} />);
     expect(screen.queryByRole('listbox')).toBeNull();
     expect(screen.getByRole('button', { name: 'Open menu' })).toHaveFocus();

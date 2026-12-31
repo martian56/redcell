@@ -20,10 +20,10 @@ describe('context settings', () => {
     render(<ContextLimits value={execution({ compactAtPercent: 73 })} onChange={onChange} />);
     const percent = screen.getByRole('group', { name: 'Compact at' });
     fireEvent.click(within(percent).getByRole('button', { name: '73%' }));
-    fireEvent.click(within(screen.getByRole('listbox')).getByRole('button', { name: '60%' }));
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: '60%' }));
     const cap = screen.getByRole('group', { name: 'Token limit for one sub-agent' });
     fireEvent.click(within(cap).getByRole('button'));
-    fireEvent.click(within(screen.getByRole('listbox')).getByRole('button', { name: '1.0M' }));
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: '1.0M' }));
     expect(onChange.mock.calls).toEqual([[{ compactAtPercent: 60 }], [{ agentTokenCap: 1_000_000 }]]);
   });
 

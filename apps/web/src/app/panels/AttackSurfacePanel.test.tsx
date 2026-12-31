@@ -78,7 +78,7 @@ describe('AttackSurfacePanel', () => {
     await screen.findByText('app.acme-corp.io');
     fireEvent.click(screen.getByText('All sources'));
     const list = screen.getByRole('listbox');
-    expect(within(list).getAllByRole('button').map((b) => b.textContent)).toEqual(['All sources', 'nmap', 'subfinder']);
+    expect(within(list).getAllByRole('option').map((b) => b.textContent)).toEqual(['All sources', 'nmap', 'subfinder']);
     fireEvent.click(within(list).getByText('subfinder'));
     expect(screen.queryByText('app.acme-corp.io')).not.toBeInTheDocument();
     expect(screen.getByText('api.acme-corp.io')).toBeInTheDocument();
