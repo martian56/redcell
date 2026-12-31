@@ -68,7 +68,7 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
         className="chip tab"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="VPN status"
+        aria-label={`VPN status: ${summary}`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className={`hd ${dot}`} />
@@ -139,7 +139,7 @@ function RunDetails({ summary, rows, model }: { summary: string; rows: [string, 
         className="chip tab"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Run details"
+        aria-label={`Run details: ${summary}`}
         onClick={() => setOpen((o) => !o)}
       >
         {summary}
