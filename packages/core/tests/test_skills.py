@@ -17,6 +17,7 @@ from redcell_core.skills import (
     select_skills,
     skill_index,
 )
+from redcell_core.skills.registry import _matches
 
 SHELL_BINARIES = {"curl", "hydra", "sqlmap", "ldapsearch", "id", "hostname"}
 
@@ -408,3 +409,15 @@ def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog, monkeypatch):
     for kind in SESSION_KINDS:
         assert kind in warning
 
+
+
+@pytest.mark.parametrize("term,haystack,found", [
+    (".env", "look for .env files", True),
+    (".git", "is .git exposed", True),
+    ("c++", "review the c++ service", True),
+    ("c#", "a c# api", True),
+    ("sql", "a nosql store", False),
+    (".env", "read config.env", False),
+])
+def test_keywords_match_whole_words(term, haystack, found):
+    assert _matches(term, haystack) is found
