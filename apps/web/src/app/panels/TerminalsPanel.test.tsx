@@ -6,7 +6,7 @@ import type { Shell } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' as string | null };
-  const state = { shells: [] as Shell[] };
+  const state = { shells: [] as Shell[], fetching: false };
   return { ui, state, close: vi.fn(async () => undefined), open: vi.fn() };
 });
 
@@ -14,7 +14,7 @@ vi.mock('@/store/ui', () => ({
   useUI: (sel: (s: typeof h.ui) => unknown) => sel(h.ui),
 }));
 vi.mock('@/features/hooks', () => ({
-  useShellList: () => ({ data: h.state.shells, isLoading: false }),
+  useShellList: () => ({ data: h.state.shells, isLoading: false, isFetching: h.state.fetching }),
   useOpenShell: () => ({ mutateAsync: h.open, isPending: false }),
   useCloseShell: () => ({ mutateAsync: h.close }),
 }));
@@ -41,6 +41,7 @@ beforeEach(() => {
   h.ui.activeSessionId = 'ses-1';
   useShells.setState({ active: {} });
   h.state.shells = [];
+  h.state.fetching = false;
 });
 
 let search = '';
@@ -183,6 +184,59 @@ it('moves to a running terminal after you close the selected one', async () => {
   expect(screen.getByRole('button', { name: 'sh-1' })).toHaveAttribute('aria-pressed', 'true');
   expect(useShells.getState().active['ses-1']).toBe('sh-1');
   expect(search).toBe('');
+});
+
+it('keeps the terminal picked while another one is closing', async () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {}), shell('sh-3', {})];
+  const view = render(<TerminalsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'sh-2' }));
+  let closed: () => void = () => undefined;
+  h.close.mockImplementationOnce(() => new Promise<undefined>((resolve) => { closed = () => resolve(undefined); }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'sh-3' }));
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', { status: 'closed' }), shell('sh-3', {})];
+  await act(async () => closed());
+  view.rerender(<TerminalsPanel />);
+
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-3');
+  expect(useShells.getState().active['ses-1']).toBe('sh-3');
+  expect(search).toBe('?terminal=sh-3');
+});
+
+it('leaves a terminal that was picked while it was closing', async () => {
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', {})];
+  const view = render(<TerminalsPanel />);
+  let closed: () => void = () => undefined;
+  h.close.mockImplementationOnce(() => new Promise<undefined>((resolve) => { closed = () => resolve(undefined); }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'sh-2' }));
+  h.state.shells = [shell('sh-1', {}), shell('sh-2', { status: 'closed' })];
+  await act(async () => closed());
+  view.rerender(<TerminalsPanel />);
+
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
+  expect(search).toBe('');
+});
+
+it('waits for the terminal list before it replaces a remembered terminal', () => {
+  h.state.shells = [shell('sh-1', {})];
+  h.state.fetching = true;
+  useShells.setState({ active: { 'ses-1': 'sh-new' } });
+  const view = render(<TerminalsPanel />);
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
+  expect(useShells.getState().active['ses-1']).toBe('sh-new');
+
+  h.state.shells = [shell('sh-1', {}), shell('sh-new', {})];
+  h.state.fetching = false;
+  view.rerender(<TerminalsPanel />);
+  expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-new');
+});
+
+it('replaces a remembered terminal that is missing from the settled list', () => {
+  h.state.shells = [shell('sh-1', {})];
+  useShells.setState({ active: { 'ses-1': 'gone' } });
+  render(<TerminalsPanel />);
+  expect(useShells.getState().active['ses-1']).toBe('sh-1');
 });
 
 it('does not change the URL when a new terminal opens after you left the panel', async () => {

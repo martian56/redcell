@@ -24,7 +24,7 @@ export function TerminalsPanel() {
   const { id: routeSession } = useParams();
   const sid = useUI((s) => s.activeSessionId);
   const query = useShellList(sid);
-  const { data: shells, isLoading } = query;
+  const { data: shells, isLoading, isFetching } = query;
   const [urlShell, setUrlShell] = useUrlState('terminal', { default: '', history: 'replace' });
   const remembered = useShells((s) => (sid ? s.active[sid] : undefined));
   const remember = useShells((s) => s.setActive);
@@ -37,9 +37,12 @@ export function TerminalsPanel() {
   const currentId = current?.id;
   const missingFromUrl = !urlShell && currentId === remembered && currentId !== fallback?.id ? currentId : undefined;
 
+  const awaitingRemembered = isFetching && !!remembered && !ordered.some((s) => s.id === remembered);
+
   useEffect(() => {
-    if (sid && currentId && (!urlShell || currentId === urlShell)) remember(sid, currentId);
-  }, [sid, currentId, urlShell, remember]);
+    if (!sid || !currentId) return;
+    if (currentId === urlShell || (!urlShell && !awaitingRemembered)) remember(sid, currentId);
+  }, [sid, currentId, urlShell, awaitingRemembered, remember]);
 
   useEffect(() => {
     if (missingFromUrl && routeSession === sid) setUrlShell(missingFromUrl);
@@ -79,8 +82,8 @@ export function TerminalsPanel() {
       return;
     }
     disposeTerminal(id);
-    if (id !== currentId) return;
-    if (sid) remember(sid, null);
+    if (!sid || useShells.getState().active[sid] !== id) return;
+    remember(sid, null);
     if (shownSession.current === sid) setUrlShell('');
   };
 
