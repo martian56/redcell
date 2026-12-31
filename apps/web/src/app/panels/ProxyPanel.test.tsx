@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -108,6 +108,17 @@ describe('ProxyPanel filters', () => {
 });
 
 describe('ProxyPanel rows', () => {
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    if (originalClipboard) {
+      Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    } else {
+      Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
   it('open and close with the keyboard', async () => {
     renderPanel();
     const row = (await screen.findByText('http://localhost:8081/rest/products')).closest('tr')!;
@@ -124,6 +135,49 @@ describe('ProxyPanel rows', () => {
     const row = (await screen.findByText('http://localhost:8081/rest/products')).closest('tr')!;
     const when = within(row).getByText(/ago$|^just now$/, { selector: 'td[data-label="When"]' });
     expect(when).toHaveAttribute('data-tip', new Date('2026-12-01T09:00:00Z').toLocaleString());
+  });
+
+  it('copies a captured HTTP request as curl and hides the button for non-HTTP rows', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    });
+    vi.spyOn(h.api.proxy, 'history').mockResolvedValue([
+      {
+        id: '10',
+        method: 'POST',
+        url: 'http://localhost:8081/rest/user/login',
+        status: 200,
+        length: '120',
+        ts: '2026-12-01T09:00:00Z',
+        requestHeaders: 'Host: localhost:8081\nContent-Length: 16\nContent-Type: application/json\nX-Test: 1',
+        requestBody: '{"user":"o\'brien"}',
+      },
+      {
+        id: '11',
+        method: 'NMAP_SCAN',
+        url: '10.0.0.5',
+        status: 0,
+        length: '0',
+        ts: '2026-12-01T09:01:00Z',
+      },
+    ]);
+
+    renderPanel();
+    const postRow = (await screen.findByText('http://localhost:8081/rest/user/login')).closest('tr')!;
+    fireEvent.click(postRow);
+    const copyBtn = await screen.findByRole('button', { name: 'Copy as curl' });
+    expect(copyBtn).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+    fireEvent.click(copyBtn);
+    await screen.findByRole('button', { name: 'Copied' });
+    expect(writeText).toHaveBeenCalledWith(
+      "curl -X 'POST' -H 'Content-Type: application/json' -H 'X-Test: 1' --data-raw '{\"user\":\"o'\\''brien\"}' 'http://localhost:8081/rest/user/login'",
+    );
+
+    const scanRow = screen.getByText('10.0.0.5').closest('tr')!;
+    fireEvent.click(scanRow);
+    expect(screen.queryByRole('button', { name: 'Copy as curl' })).not.toBeInTheDocument();
   });
 });
 
