@@ -1,7 +1,6 @@
 """All docker-compose*.yml files reject duplicate mapping keys at any depth."""
 
 import io
-from collections.abc import Hashable
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +11,6 @@ from yaml.constructor import ConstructorError
 _ROOT = Path(__file__).resolve().parents[3]
 _COMPOSE_FILES = sorted(_ROOT.glob("docker-compose*.yml"))
 _MERGE_TAG = "tag:yaml.org,2002:merge"
-_VALUE_TAG = "tag:yaml.org,2002:value"
-_STR_TAG = "tag:yaml.org,2002:str"
 
 
 class _NamedStringIO(io.StringIO):
@@ -27,24 +24,21 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
         super().__init__(stream)
         self._checked_nodes: set[yaml.MappingNode] = set()
 
-    def _reject_duplicate_keys(self, node: yaml.MappingNode, deep: bool) -> None:
+    def _reject_duplicate_keys(self, node: yaml.MappingNode) -> None:
         if node in self._checked_nodes:
             return
         self._checked_nodes.add(node)
-        seen: dict[tuple[bool, type, Any], int] = {}
+        seen: dict[tuple[bool, str], int] = {}
         for key_node, value_node in node.value:
             is_merge = key_node.tag == _MERGE_TAG
             if is_merge:
-                token: tuple[bool, type, Any] = (True, str, "<<")
-                label: Any = "<<"
+                token = (True, "<<")
+                label = "<<"
             else:
-                if key_node.tag == _VALUE_TAG:
-                    key_node.tag = _STR_TAG
-                key = self.construct_object(key_node, deep=deep)
-                if not isinstance(key, Hashable):
+                if not isinstance(key_node, yaml.ScalarNode):
                     continue
-                token = (False, type(key), key)
-                label = key
+                token = (False, key_node.value)
+                label = key_node.value
             line = key_node.start_mark.line + 1
             if token in seen:
                 raise ConstructorError(
@@ -55,19 +49,19 @@ class _UniqueKeySafeLoader(yaml.SafeLoader):
                 )
             seen[token] = line
             if is_merge:
-                self._check_merge_target(value_node, deep)
+                self._check_merge_target(value_node)
 
-    def _check_merge_target(self, value_node: yaml.Node, deep: bool) -> None:
+    def _check_merge_target(self, value_node: yaml.Node) -> None:
         if isinstance(value_node, yaml.MappingNode):
-            self._reject_duplicate_keys(value_node, deep)
+            self._reject_duplicate_keys(value_node)
         elif isinstance(value_node, yaml.SequenceNode):
             for subnode in value_node.value:
                 if isinstance(subnode, yaml.MappingNode):
-                    self._reject_duplicate_keys(subnode, deep)
+                    self._reject_duplicate_keys(subnode)
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         if isinstance(node, yaml.MappingNode):
-            self._reject_duplicate_keys(node, deep)
+            self._reject_duplicate_keys(node)
         return super().construct_mapping(node, deep=deep)
 
 
@@ -148,6 +142,12 @@ def test_rejects_duplicate_quoted_and_unquoted_key() -> None:
     assert "'name'" in message
     assert "line 1" in message
     assert "line 2" in message
+
+
+def test_compares_keys_by_their_text_like_compose() -> None:
+    with pytest.raises(ConstructorError, match="duplicate key '1'"):
+        load_yaml_strict("1: a\n\"1\": b\n")
+    load_yaml_strict("NO: a\nOFF: b\n")
 
 
 def test_rejects_duplicate_merge_key() -> None:
