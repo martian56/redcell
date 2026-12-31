@@ -40,8 +40,9 @@ async def open_footholds(s, session_id: str) -> list[SimpleNamespace]:
 def where_left(row) -> str:
     if not row.host:
         return row.location
-    leads = rf"(?:[a-z][a-z0-9+.-]*://)?\[?{re.escape(row.host)}\]?(?![\w.-])"
-    return row.location if re.match(leads, row.location, re.I) else f"{row.location} ({row.host})"
+    host = re.escape(row.host)
+    leads = rf"(?:[a-z][a-z0-9+.-]*://)?(?:\[{host}\]|{host})(?![\w.@-])"
+    return row.location if re.match(leads, row.location, re.I | re.A) else f"{row.location} ({row.host})"
 
 
 def left_summary(rows: list) -> str:

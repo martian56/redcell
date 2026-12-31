@@ -205,6 +205,10 @@ async def test_a_remote_listener_that_ended_is_not_reported_as_open(report, star
     ("web", "web-02:/tmp/x", True),
     ("10.0.0.5", "10.0.0.5:4444", False),
     ("web", "https://web/shell.php", False),
+    ("web", "https://" + "web" + "@other.lab/shell.php", True),
+    ("2001:db8::1", "https://[2001:db8::1:2]/shell.php", True),
+    ("2001:db8::1", "https://[2001:DB8::1]:8443/shell.php", False),
+    ("login", "https://log\u0131n/shell.php", True),
 ])
 def test_where_left_names_the_host_unless_the_location_starts_with_it(host, location, named):
     expected = f"{location} ({host})" if named else location
