@@ -1,7 +1,10 @@
 """Inline files get a resource policy that fits how the console and the API are deployed."""
 
+import io
+import zipfile
+
 import pytest
-from redcell_core.attachments import content_type_for, decode_text, resource_policy
+from redcell_core.attachments import content_type_for, decode_text, docx_text, resource_policy
 
 
 def test_resource_policy_follows_the_deployment():
@@ -33,3 +36,23 @@ def test_binary_data_that_starts_like_utf16_is_not_text():
     assert decode_text(b"\xff\xfe" + b"\x00" * 64) is None
     assert decode_text(b"\xff\xfe\x00\x00" + "open ports".encode("utf-32-le")) is None
     assert decode_text(b"\xff\xfe" + b"\x00\xd8" * 64) is None
+
+
+def _docx(body: str) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("word/document.xml", f"<w:document><w:body>{body}</w:body></w:document>")
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("tag", ["<w:br/>", "<w:br />", '<w:br w:type="page"/>', "<w:br></w:br>", "<w:cr/>"])
+def test_docx_line_break_inside_a_paragraph_starts_a_new_line(tag):
+    data = _docx(f"<w:p><w:r><w:t>one</w:t>{tag}<w:t>two</w:t></w:r></w:p><w:p><w:r><w:t>three</w:t></w:r></w:p>")
+    assert docx_text(data) == "one\ntwo\nthree"
+
+
+def test_docx_keeps_repeated_line_breaks_but_shortens_blank_paragraphs():
+    breaks = _docx("<w:p><w:r><w:t>one</w:t><w:br/><w:br/><w:br/><w:t>two</w:t></w:r></w:p>")
+    assert docx_text(breaks) == "one\n\n\ntwo"
+    paragraphs = _docx("<w:p><w:r><w:t>one</w:t></w:r></w:p>" + "<w:p></w:p>" * 4 + "<w:p><w:r><w:t>two</w:t></w:r></w:p>")
+    assert docx_text(paragraphs) == "one\n\ntwo"

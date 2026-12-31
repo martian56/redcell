@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { VpnKind, VpnProfile } from '@redcell/api-client';
 import { useCreateVpnProfile, useTestVpnProfile, useVpnProfiles } from '@/features/hooks';
@@ -77,6 +77,7 @@ export function ConfigInput({
   onFile?: (name: string) => void;
   placeholder?: string;
 }) {
+  const fileRef = useRef<HTMLInputElement>(null);
   return (
     <div className="grid gap-2">
       <textarea
@@ -87,23 +88,29 @@ export function ConfigInput({
         placeholder={placeholder ?? 'Paste the .ovpn file or the WireGuard .conf here'}
         onChange={(e) => onChange(e.target.value)}
       />
-      <label className="btn sm ghost" style={{ borderStyle: 'dashed', borderColor: 'var(--line)', justifyContent: 'center', cursor: 'pointer' }}>
+      <button
+        type="button"
+        className="btn sm ghost"
+        style={{ borderStyle: 'dashed', borderColor: 'var(--line)', justifyContent: 'center' }}
+        onClick={() => fileRef.current?.click()}
+      >
         <Icon name="upload" />
         Upload file
-        <input
-          type="file"
-          accept=".ovpn,.conf,.txt"
-          aria-label="VPN config file"
-          style={{ display: 'none' }}
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (!file) return;
-            onChange(await file.text());
-            onFile?.(file.name);
-          }}
-        />
-      </label>
+      </button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".ovpn,.conf,.txt"
+        aria-label="VPN config file"
+        style={{ display: 'none' }}
+        onChange={async (e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          onChange(await file.text());
+          onFile?.(file.name);
+        }}
+      />
     </div>
   );
 }
