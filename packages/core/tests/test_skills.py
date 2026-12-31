@@ -429,3 +429,17 @@ def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog, monkeypatch):
     for kind in SESSION_KINDS:
         assert kind in warning
 
+
+
+@pytest.mark.parametrize("front, field, value", [
+    ('keywords: ["first\n  second # line"]', "keywords", ["first second # line"]),
+    ('keywords: ["first\n  # second", b] # both', "keywords", ["first # second", "b"]),
+    ("keywords: [a, # one\n  b # two\n  ]", "keywords", ["a", "b"]),
+    ('description:\n  "first # line\n  second # line" # note', "description", "first # line second # line"),
+    ('description: "first\n  # second"', "description", "first # second"),
+    ("description: it is\n  plain # note\n  text", "description", "it is plain text"),
+])
+def test_frontmatter_quotes_stay_open_over_several_lines(front, field, value):
+    extra = "" if field == "description" else "description: d\n"
+    skill = parse_skill_text(f"---\nname: n\n{extra}{front}\n---\nBody")
+    assert getattr(skill, field) == value
