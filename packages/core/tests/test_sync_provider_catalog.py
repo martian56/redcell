@@ -160,3 +160,79 @@ def test_a_provider_models_dev_leaves_out_keeps_its_old_specialists():
     assert out["mistral"] == old["mistral"]
     assert list(out["openai"]) == ["text-embedding-3-small"]
     assert sync.specialists(payload)["groq"] == {}
+
+
+def _run_main(monkeypatch, tmp_path: Path, old: dict, payload: dict) -> tuple[int, dict]:
+    catalog_path = tmp_path / "provider_models.json"
+    catalog_path.write_text(json.dumps(old), encoding="utf-8")
+    monkeypatch.setattr(sync, "CATALOG", catalog_path)
+    monkeypatch.setattr(sync, "PRICES", tmp_path / "provider_prices.json")
+    monkeypatch.setattr(sync, "CAPABILITIES", tmp_path / "model_capabilities.json")
+    monkeypatch.setattr(sync, "SPECIALISTS", tmp_path / "specialists.json")
+    monkeypatch.setattr(sync, "fetch", lambda: payload)
+    monkeypatch.setattr("sys.argv", ["sync_provider_catalog.py"])
+    rc = sync.main()
+    return rc, json.loads(catalog_path.read_text(encoding="utf-8"))
+
+
+def test_main_reports_missing_provider_that_kept_old_list(monkeypatch, tmp_path, capsys):
+    old = {"perplexity": ["sonar-pro", "sonar-reasoning"], "openai": ["alpha-1"]}
+    payload = {"openai": {"models": _models(_model("alpha-1"))}}
+    rc, written = _run_main(monkeypatch, tmp_path, old, payload)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert written["perplexity"] == ["sonar-pro", "sonar-reasoning"]
+    assert "perplexity: 2 models (kept old list: provider missing from response)" in out
+    assert "openai: 1 models (0 added, 0 removed)" in out
+    assert "anthropic: 0 models (0 added, 0 removed)" in out
+
+
+def test_main_reports_all_deprecated_provider_that_kept_old_list(monkeypatch, tmp_path, capsys):
+    old = {"perplexity": ["sonar-pro", "sonar-reasoning"]}
+    payload = {"perplexity": {"models": _models(
+        _model("sonar-pro", status="deprecated"),
+        _model("sonar-reasoning", status="deprecated"),
+    )}}
+    rc, written = _run_main(monkeypatch, tmp_path, old, payload)
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert written["perplexity"] == ["sonar-pro", "sonar-reasoning"]
+    assert "perplexity: 2 models (kept old list: all models deprecated)" in out
+
+
+def test_kept_reason_and_build_with_reasons_edge_cases():
+    old = {
+        "cohere": ["command-r"],
+        "mistral": ["mistral-large"],
+        "groq": ["llama-3"],
+        "xai": ["grok-2"],
+        "perplexity": ["sonar-pro"],
+        "openai": ["alpha-1"],
+    }
+    payload = {
+        "cohere": "not-a-dict",
+        "mistral": {"models": {}},
+        "groq": {"models": _models(_model("llama-img", output="image"))},
+        "xai": {"models": {"old": _model("old", status="deprecated"), "bad": "ignored"}},
+        "perplexity": {"models": _models(
+            _model("sonar-old", status="deprecated"),
+            _model("sonar-img", output="image"),
+        )},
+        "openai": {"models": _models(_model("alpha-1"))},
+    }
+    catalog, kept = sync.build_with_reasons(payload, old, TODAY)
+    assert catalog["cohere"] == ["command-r"]
+    assert catalog["mistral"] == ["mistral-large"]
+    assert catalog["groq"] == ["llama-3"]
+    assert catalog["xai"] == ["grok-2"]
+    assert catalog["perplexity"] == ["sonar-pro"]
+    assert catalog["openai"] == ["alpha-1"]
+    assert kept == {
+        "cohere": "provider missing from response",
+        "mistral": "no models in response",
+        "groq": "no usable models",
+        "xai": "all models deprecated",
+        "perplexity": "no usable models",
+    }
+    assert "openai" not in kept
+    assert sync.build(payload, old, TODAY) == catalog
