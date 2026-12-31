@@ -30,6 +30,7 @@ _UPSTREAM_ENV_ORDER = ("all_proxy", "ALL_PROXY", "https_proxy", "HTTPS_PROXY", "
 _UPSTREAM_DEFAULT_PORTS = {"http": 80, "https": 443, "socks5": 1080, "socks5h": 1080}
 _MAX_PROXY_RESPONSE_BYTES = 65536
 _SOCKS_HOST_RE = re.compile(r"[A-Za-z0-9._:\[\]-]+")
+_PLAIN_HTTP_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS", "PATCH", "TRACE"})
 
 _NETWORK_SCHEMES = frozenset({"http", "https", "ws", "wss", "ftp"})
 _BRACKETED_RE = re.compile(r"\[([^\[\]]+)\](?::\d*)?")
@@ -44,6 +45,72 @@ _MAPPED_LAST = ipaddress.IPv6Address("::ffff:255.255.255.255")
 class ExclusionsUnreadable(Exception):
     def __init__(self) -> None:
         super().__init__(UNREADABLE)
+
+
+class _BlockedRequest(Exception):
+    def __init__(self, target_url: str, host: str, unreadable: bool) -> None:
+        self.target_url = target_url
+        self.host = host
+        self.unreadable = unreadable
+
+
+def _proxy_auth_header(proxy: UpstreamProxy) -> str | None:
+    if proxy.username is None:
+        return None
+    raw_creds = f"{proxy.username}:{proxy.password or ''}".encode()
+    token = base64.b64encode(raw_creds).decode("ascii")
+    return f"Proxy-Authorization: Basic {token}"
+
+
+def _http_authority(target_host: str, target_port: int, *, omit_default_http_port: bool = False) -> str:
+    if any(ch in target_host for ch in ("\r", "\n", " ", "\t")):
+        raise OSError("invalid target host for HTTP CONNECT")
+    host_part = f"[{target_host}]" if ":" in target_host else target_host
+    if omit_default_http_port and target_port == 80:
+        return host_part
+    return f"{host_part}:{target_port}"
+
+
+def _could_be_plain_http(data: bytes) -> bool:
+    if not data:
+        return True
+    space = data.find(b" ")
+    try:
+        token = data.decode("ascii") if space == -1 else data[:space].decode("ascii")
+    except UnicodeDecodeError:
+        return False
+    if space == -1:
+        return any(method.startswith(token) for method in _PLAIN_HTTP_METHODS)
+    return token in _PLAIN_HTTP_METHODS
+
+
+def _build_absolute_http_request(
+    proxy: UpstreamProxy,
+    dial_host: str,
+    target_port: int,
+    method: str,
+    origin_target: str,
+    version: str,
+    header_lines: list[str],
+) -> bytes:
+    authority = _http_authority(dial_host, target_port, omit_default_http_port=True)
+    lines = [f"{method} http://{authority}{origin_target} {version}"]
+    has_host = False
+    for line in header_lines:
+        name, sep, value = line.partition(":")
+        key = name.strip().lower() if sep else ""
+        if key in ("proxy-authorization", "proxy-connection", "keep-alive", "connection"):
+            continue
+        if key == "host" and value.strip():
+            has_host = True
+        lines.append(line)
+    if not has_host:
+        lines.append(f"Host: {authority}")
+    lines.append("Connection: close")
+    auth = _proxy_auth_header(proxy)
+    if auth is not None:
+        lines.append(auth)
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
 
 @dataclass(frozen=True)
@@ -720,6 +787,9 @@ class ExclusionProxy:
             if target is None:
                 return
             host, port = target
+            if self._use_http_upstream_peek(host, port):
+                await self._handle_http_upstream(host, port, reader, writer)
+                return
             code, address, streams = await self._connect(host, port)
             writer.write(bytes([5, code, 0, 1, 0, 0, 0, 0, 0, 0]))
             await writer.drain()
@@ -733,6 +803,230 @@ class ExclusionProxy:
             for stream in (writer, upstream):
                 if stream is not None:
                     stream.close()
+
+    def _use_http_upstream_peek(self, host: str, port: int) -> bool:
+        return (
+            self.upstream is not None
+            and not self.upstream.bypasses(host)
+            and self.upstream.scheme in ("http", "https")
+            and port != 443
+        )
+
+    def _log_upstream_error(self, host: str, port: int, exc: BaseException) -> None:
+        assert self.upstream is not None
+        reason = str(exc) or type(exc).__name__
+        print(
+            f"egress proxy {self.upstream.host}:{self.upstream.port} could not reach {host}:{port}: {reason}",
+            file=sys.stderr,
+        )
+
+    async def _resolve_and_check(self, host: str, port: int, *, direct: bool) -> tuple[int, list[str]]:
+        addresses: list[str] = []
+        refused = self._refuse_reason(host, [])
+        if refused is None and (direct or self._needs_address(host)):
+            try:
+                addresses = await self.resolve(host)
+            except (OSError, UnicodeError):
+                addresses = []
+            if addresses:
+                refused = self._refuse_reason(host, addresses)
+            elif direct:
+                return 4, []
+            else:
+                refused = (host, False)
+        if refused is not None:
+            label, unreadable = refused
+            self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
+            return 2, []
+        return 0, addresses
+
+    async def _read_client_opening(self, reader: Any) -> tuple[bytes, bool] | None:
+        buf = bytearray()
+        while True:
+            chunk = await reader.read(4096)
+            if not chunk:
+                if not buf:
+                    return None
+                return (bytes(buf), False) if not _could_be_plain_http(bytes(buf)) else None
+            buf.extend(chunk)
+            if not _could_be_plain_http(bytes(buf)):
+                return bytes(buf), False
+            sep = buf.find(b"\r\n\r\n")
+            if sep != -1:
+                if sep > _MAX_PROXY_RESPONSE_BYTES:
+                    raise OSError("HTTP request header too large")
+                return bytes(buf), True
+            if len(buf) > _MAX_PROXY_RESPONSE_BYTES:
+                raise OSError("HTTP request header too large")
+
+    async def _read_opening_tracked(self, host: str, address: str, reader: Any) -> tuple[bytes, bool] | None:
+        task = asyncio.create_task(asyncio.wait_for(self._read_client_opening(reader), CONNECT_SECONDS))
+        self.tunnels[task] = (host, address)
+        self.close_excluded()
+        try:
+            await asyncio.wait({task})
+        finally:
+            task.cancel()
+            self.tunnels.pop(task, None)
+        return None if task.cancelled() else task.result()
+
+    def _origin_target(self, target: str, expected_host: str, expected_port: int) -> str | None:
+        if any(ch in target for ch in ("\r", "\n", "\t", "\x00")):
+            raise OSError("invalid HTTP request target")
+        if target.startswith("/"):
+            return target
+        if not target.lower().startswith("http://"):
+            return None
+        rest = target[7:]
+        positions = [i for i in (rest.find("/"), rest.find("?")) if i != -1]
+        split_at = min(positions) if positions else len(rest)
+        authority_part = rest[:split_at]
+        tail = rest[split_at:]
+        if not tail:
+            origin_target = "/"
+        elif tail.startswith("?"):
+            origin_target = "/" + tail
+        else:
+            origin_target = tail
+        if "@" in authority_part:
+            raise OSError("invalid HTTP request target")
+        req_host = target_host(authority_part)
+        if not req_host:
+            raise OSError("invalid HTTP request target")
+        try:
+            parsed = urlparse(target)
+            req_port = parsed.port if parsed.port is not None else 80
+        except ValueError as exc:
+            raise OSError("invalid HTTP request target") from exc
+        refused = self._refuse_reason(req_host, [])
+        if refused is not None:
+            label, unreadable = refused
+            raise _BlockedRequest(f"{req_host}:{req_port}", label, unreadable)
+        if req_host != expected_host.lower().rstrip(".") or req_port != expected_port:
+            raise OSError("HTTP request target does not match tunnel destination")
+        return origin_target
+
+    def _parse_plain_http_head(
+        self, head: bytes, host: str, port: int
+    ) -> tuple[str, str, str, list[str]] | None:
+        if b"\x00" in head:
+            raise OSError("malformed HTTP request header")
+        raw_lines = head.split(b"\r\n")
+        if not raw_lines or any(b"\r" in line or b"\n" in line for line in raw_lines):
+            raise OSError("malformed HTTP request header")
+        parts = raw_lines[0].decode("latin-1").split(" ")
+        if len(parts) != 3:
+            return None
+        method, target, version = parts
+        if method not in _PLAIN_HTTP_METHODS or version not in ("HTTP/1.0", "HTTP/1.1"):
+            return None
+        header_lines = [line.decode("latin-1") for line in raw_lines[1:]]
+        host_headers: list[str] = []
+        is_upgrade = False
+        for line in header_lines:
+            if line.startswith((" ", "\t")):
+                continue
+            if ":" not in line:
+                raise OSError("malformed HTTP request header")
+            name, value = line.split(":", 1)
+            key = name.strip().lower()
+            val = value.strip()
+            if key == "host" and val:
+                if "@" in val or any(ch in val for ch in (" ", "\t", "/")):
+                    raise OSError("malformed Host header")
+                hdr_host = target_host(val)
+                if not hdr_host:
+                    raise OSError("malformed Host header")
+                host_headers.append(hdr_host)
+            elif key == "upgrade":
+                is_upgrade = True
+            elif key == "connection" and "upgrade" in {t.strip().lower() for t in val.split(",")}:
+                is_upgrade = True
+        for hdr_host in host_headers:
+            refused = self._refuse_reason(hdr_host, [])
+            if refused is not None:
+                label, unreadable = refused
+                raise _BlockedRequest(f"{hdr_host}:{port}", label, unreadable)
+        origin_target = self._origin_target(target, host, port)
+        if origin_target is None or is_upgrade:
+            return None
+        return method, origin_target, version, header_lines
+
+    async def _handle_http_upstream(self, host: str, port: int, reader: Any, writer: Any) -> None:
+        upstream = None
+        try:
+            code, addresses = await self._resolve_and_check(host, port, direct=False)
+            writer.write(bytes([5, code, 0, 1, 0, 0, 0, 0, 0, 0]))
+            await writer.drain()
+            if code != 0:
+                return
+            opening = await self._read_opening_tracked(host, addresses[0] if len(addresses) == 1 else "", reader)
+            if opening is None:
+                return
+            raw, has_header_end = opening
+            if not addresses and self._needs_address(host):
+                code, addresses = await self._resolve_and_check(host, port, direct=False)
+                if code != 0:
+                    return
+            else:
+                refused = self._refuse_reason(host, addresses)
+                if refused is not None:
+                    label, unreadable = refused
+                    self.blocked.record(
+                        url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable
+                    )
+                    return
+            parsed = None
+            rest = b""
+            if has_header_end:
+                sep = raw.find(b"\r\n\r\n")
+                head, rest = raw[:sep], raw[sep + 4:]
+                try:
+                    parsed = self._parse_plain_http_head(head, host, port)
+                except _BlockedRequest as exc:
+                    self.blocked.record(
+                        url=exc.target_url, host=exc.host, resource_type="Connection", unreadable=exc.unreadable
+                    )
+                    return
+            candidates = [(address, address) for address in addresses] if addresses else [(host, "")]
+            assert self.upstream is not None
+            for dial_host, recorded_address in candidates:
+                try:
+                    if parsed is not None:
+                        method, origin_target, version, header_lines = parsed
+                        payload = (
+                            _build_absolute_http_request(
+                                self.upstream, dial_host, port, method, origin_target, version, header_lines
+                            )
+                            + rest
+                        )
+                        streams = await self._attempt(
+                            host,
+                            recorded_address,
+                            lambda _d, _p, p=payload: self._send_upstream_http(p),
+                            dial_host,
+                            port,
+                        )
+                    else:
+                        streams = await self._attempt(
+                            host, recorded_address, self._connect_via_upstream, dial_host, port
+                        )
+                except (OSError, TimeoutError, EOFError, ValueError) as exc:
+                    self._log_upstream_error(host, port, exc)
+                    continue
+                if streams is None:
+                    return
+                up_reader, upstream = streams
+                if parsed is None:
+                    if self._refuse_reason(host, [recorded_address] if recorded_address else []) is not None:
+                        return
+                    upstream.write(raw)
+                    await upstream.drain()
+                await self._relay(host, recorded_address, (reader, writer), (up_reader, upstream))
+                return
+        finally:
+            if upstream is not None:
+                upstream.close()
 
     async def _read_target(self, reader: Any, writer: Any) -> tuple[str, int] | None:
         version, count = await reader.readexactly(2)
@@ -756,23 +1050,9 @@ class ExclusionProxy:
 
     async def _connect(self, host: str, port: int) -> tuple[int, str, tuple[Any, Any] | None]:
         direct = self.upstream is None or self.upstream.bypasses(host)
-        addresses: list[str] = []
-        refused = self._refuse_reason(host, [])
-        if refused is None and (direct or self._needs_address(host)):
-            try:
-                addresses = await self.resolve(host)
-            except (OSError, UnicodeError):
-                addresses = []
-            if addresses:
-                refused = self._refuse_reason(host, addresses)
-            elif direct:
-                return 4, "", None
-            else:
-                refused = (host, False)
-        if refused is not None:
-            label, unreadable = refused
-            self.blocked.record(url=f"{host}:{port}", host=label, resource_type="Connection", unreadable=unreadable)
-            return 2, "", None
+        code, addresses = await self._resolve_and_check(host, port, direct=direct)
+        if code != 0:
+            return code, "", None
         if direct:
             for address in addresses:
                 try:
@@ -786,11 +1066,7 @@ class ExclusionProxy:
             try:
                 streams = await self._attempt(host, recorded_address, self._connect_via_upstream, dial_host, port)
             except (OSError, TimeoutError, EOFError, ValueError) as exc:
-                reason = str(exc) or type(exc).__name__
-                print(
-                    f"egress proxy {self.upstream.host}:{self.upstream.port} could not reach {host}:{port}: {reason}",
-                    file=sys.stderr,
-                )
+                self._log_upstream_error(host, port, exc)
                 continue
             return (0, recorded_address, streams) if streams is not None else (2, "", None)
         return 5, "", None
@@ -816,13 +1092,27 @@ class ExclusionProxy:
             self.tunnels.pop(task, None)
         return None if task.cancelled() else task.result()
 
-    async def _connect_via_upstream(self, target_host: str, target_port: int) -> tuple[Any, Any]:
+    async def _open_upstream(self) -> tuple[Any, Any]:
         proxy = self.upstream
         assert proxy is not None
         if proxy.scheme == "https":
-            reader, writer = await self.connect(proxy.host, proxy.port, ssl=True)
-        else:
-            reader, writer = await self.connect(proxy.host, proxy.port)
+            return await self.connect(proxy.host, proxy.port, ssl=True)
+        return await self.connect(proxy.host, proxy.port)
+
+    async def _send_upstream_http(self, payload: bytes) -> tuple[Any, Any]:
+        reader, writer = await self._open_upstream()
+        try:
+            writer.write(payload)
+            await writer.drain()
+        except BaseException:
+            writer.close()
+            raise
+        return reader, writer
+
+    async def _connect_via_upstream(self, target_host: str, target_port: int) -> tuple[Any, Any]:
+        proxy = self.upstream
+        assert proxy is not None
+        reader, writer = await self._open_upstream()
         try:
             if proxy.scheme in ("http", "https"):
                 await self._handshake_http_connect(reader, writer, proxy, target_host, target_port)
@@ -841,14 +1131,11 @@ class ExclusionProxy:
         target_host: str,
         target_port: int,
     ) -> None:
-        if any(ch in target_host for ch in ("\r", "\n", " ", "\t")):
-            raise OSError("invalid target host for HTTP CONNECT")
-        authority = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
+        authority = _http_authority(target_host, target_port)
         lines = [f"CONNECT {authority} HTTP/1.1", f"Host: {authority}"]
-        if proxy.username is not None:
-            raw_creds = f"{proxy.username}:{proxy.password or ''}".encode()
-            token = base64.b64encode(raw_creds).decode("ascii")
-            lines.append(f"Proxy-Authorization: Basic {token}")
+        auth = _proxy_auth_header(proxy)
+        if auth is not None:
+            lines.append(auth)
         payload = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
         writer.write(payload)
         await writer.drain()
