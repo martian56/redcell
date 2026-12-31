@@ -169,8 +169,8 @@ class ToolsetMixin:
             return {"error": "url required"}
         if (blocked := await self._scope_block(url)):
             return blocked
-        cmd = webscan.build_ffuf_command(url, wordlist=args.get("wordlist"),
-                                         vhost=(args.get("mode") == "vhost"))
+        vhost = args.get("mode") == "vhost"
+        cmd = webscan.build_ffuf_command(url, wordlist=args.get("wordlist"), vhost=vhost)
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
@@ -178,7 +178,7 @@ class ToolsetMixin:
         problem = None if webscan.has_ffuf_report(output) else "ffuf wrote no readable report"
         if (failed := _scan_failure("ffuf", res, problem)):
             return failed
-        results = webscan.parse_ffuf_json(output)
+        results = webscan.parse_ffuf_json(output, vhost=vhost)
         return {"ok": True, "found": len(results), "results": results[:50]}
 
     @staticmethod

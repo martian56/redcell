@@ -298,6 +298,17 @@ async def test_run_web_discover_returns_paths():
     assert out["found"] == 2 and any(res["status"] == 301 for res in out["results"])
 
 
+async def test_run_web_discover_names_the_virtual_hosts():
+    hit = '{"input":{"FUZZ":"%s"},"status":200,"length":50,"url":"https://example.com","host":"%s.example.com"}'
+    report = '{"results":[' + ",".join(hit % (name, name) for name in ("dev", "api")) + "]}"
+    out = await _runner(report)._run_web_discover({"url": "https://example.com", "mode": "vhost"})
+    assert out["results"] == [
+        {"host": f"{name}.example.com", "url": "https://example.com", "status": 200, "length": 50}
+        for name in ("dev", "api")]
+    out = await _runner(report)._run_web_discover({"url": "https://example.com"})
+    assert all("host" not in res for res in out["results"])
+
+
 async def test_run_msf_search_parses_modules():
     r = _runner(MSF_SEARCH)
     out = await r._run_msf_search({"query": "struts"})

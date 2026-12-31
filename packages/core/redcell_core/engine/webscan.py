@@ -105,15 +105,17 @@ def has_ffuf_report(output: str) -> bool:
     return _ffuf_report(output) is not None
 
 
-def parse_ffuf_json(output: str) -> list[dict[str, Any]]:
-    """ffuf JSON report: {results: [{url, status, length, ...}]}."""
+def parse_ffuf_json(output: str, vhost: bool = False) -> list[dict[str, Any]]:
+    """ffuf JSON report: {results: [{url, status, length, ...}]}. In vhost mode every hit has the same URL, so the
+    host name that was tried is kept too."""
     out: list[dict[str, Any]] = []
     for r in (_ffuf_report(output) or {}).get("results") or []:
-        out.append({
+        hit = {
             "url": r.get("url", ""),
             "status": r.get("status", 0),
             "length": r.get("length", 0),
-        })
+        }
+        out.append({"host": r.get("host", ""), **hit} if vhost else hit)
     return out
 
 
