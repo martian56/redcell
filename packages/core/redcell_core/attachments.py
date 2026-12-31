@@ -7,6 +7,7 @@ from targets go through the same checks as the operator's uploads.
 
 from __future__ import annotations
 
+import html
 import io
 import mimetypes
 import re
@@ -140,8 +141,7 @@ def docx_text(data: bytes, limit: int = 20000) -> str | None:
         return None
     xml = re.sub(r"</w:p>", "\n", xml)
     xml = re.sub(r"<w:tab/>", "\t", xml)
-    text = re.sub(r"<[^>]+>", "", xml)
-    text = re.sub(r"&lt;", "<", re.sub(r"&gt;", ">", re.sub(r"&quot;", '"', text))).replace("&amp;", "&")
+    text = html.unescape(re.sub(r"<[^>]+>", "", xml))
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     return text[:limit] or None
 
