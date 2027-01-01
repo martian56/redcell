@@ -5,9 +5,10 @@ import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, NO_STATUS, OTHER_METHOD, PROXY_METHODS, PROXY_STATUS_BUCKETS } from '@/features/panelFilters';
 import { copyText } from '@/lib/clipboard';
 import { toCurl } from '@/lib/curl';
-import { timeAgo } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { FilterCount } from '@/components/ui/FilterCount';
 import { Icon } from '@/components/ui/Icon';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
@@ -161,6 +162,7 @@ export function ProxyPanel() {
   const [status, setStatus] = useUrlState('proxyStatus', { default: '', parse: oneOf(STATUS_OPTIONS.map((o) => o.value)), history: 'replace' });
 
   const filtered = useMemo(() => filterProxyEntries(data ?? [], method, q, status), [data, method, q, status]);
+  const isFiltered = Boolean(q.trim() || method || status);
 
   if (loadFailed(query)) return <LoadError what="the traffic" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
@@ -195,6 +197,7 @@ export function ProxyPanel() {
             options={STATUS_OPTIONS}
           />
         </div>
+        <FilterCount shown={filtered.length} total={data.length} filtered={isFiltered} noun="requests" />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-collapse text-xs tbl-cards panel-cards">
@@ -242,7 +245,7 @@ export function ProxyPanel() {
                 </td>
                 <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Type">{p.contentType || ''}</td>
                 <td className="px-3 py-2 font-mono tabular-nums text-muted" data-label="Len">{p.length}</td>
-                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(p.ts).toLocaleString()}>{timeAgo(p.ts)}</td>
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(p.ts).toLocaleString()}><TimeAgo iso={p.ts} /></td>
               </tr>
               {expandedId === p.id && engId && (
                 <EntryDetail entry={p} sessionId={engId} />
