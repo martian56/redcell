@@ -4,7 +4,7 @@ import io
 import zipfile
 
 import pytest
-from redcell_core.attachments import content_type_for, decode_text, docx_text, resource_policy
+from redcell_core.attachments import content_type_for, decode_text, docx_text, resource_policy, sniff
 
 
 def test_resource_policy_follows_the_deployment():
@@ -54,6 +54,23 @@ def test_replacement_characters_that_are_really_in_the_file_are_not_errors():
     assert decode_text(b"\xff\xfe" + "\ufffd".encode("utf-16-le")) == "\ufffd"
     assert decode_text(("\ufffd" * 40).encode()) == "\ufffd" * 40
     assert decode_text(b"\xff" * 40) is None
+
+
+@pytest.mark.parametrize(("head", "expected"), [
+    (b"GIF89a", "image/gif"),
+    (b"RIFF\0\0\0\0WEBP", "image/webp"),
+    (b"RIFF\0\0\0\0WAVE", "audio/wav"),
+    (b"\x1a\x45\xdf\xa3....webm", "video/webm"),
+    (b"\x1a\x45\xdf\xa3matroska", "application/x-matroska"),
+    (b"\0\0\0 ftypM4A ", "audio/mp4"),
+    (b"\0\0\0 ftypisom", "video/mp4"),
+    (b"ID3\x04", "audio/mpeg"),
+    (b"\xff\xfb\x90", "audio/mpeg"),
+    (b"<svg", None),
+    (b"", None),
+])
+def test_sniff_reads_the_type_from_the_first_bytes(head, expected):
+    assert sniff(head) == expected
 
 
 def _docx(body: str) -> bytes:
