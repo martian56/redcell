@@ -9,13 +9,22 @@ from redcell_core.schemas import LlmSettings
 from sqlalchemy.ext.asyncio import AsyncSession
 
 
+def _unknown(provider: str) -> HTTPException:
+    return HTTPException(422, f"There is no provider with id {provider[:80]}.")
+
+
+async def check_provider(s: AsyncSession, provider: str) -> None:
+    if provider not in {p.id for p in await providers_repo.list_all(s)}:
+        raise _unknown(provider)
+
+
 async def check_models(s: AsyncSession, choices: list[tuple[str | None, str]]) -> None:
     if not choices:
         return
     known = {p.id for p in await providers_repo.list_all(s)}
     for provider, model in choices:
         if provider and provider not in known:
-            raise HTTPException(422, f"There is no provider with id {provider[:80]}.")
+            raise _unknown(provider)
         if bad := model_ids.problem(model):
             raise HTTPException(422, bad)
 
