@@ -53,7 +53,8 @@ export function Combobox<T>({
     const w = Math.min(Math.max(block ? r.width : width, minWidth), window.innerWidth - 16);
     const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
     const belowSpace = window.innerHeight - r.bottom;
-    if (belowSpace < 300 && r.top > belowSpace) {
+    const needed = Math.max(300, (popRef.current?.offsetHeight ?? 0) + 12);
+    if (belowSpace < needed && r.top > belowSpace) {
       setPos({ left, width: w, bottom: window.innerHeight - r.top + 4 });
     } else {
       setPos({ left, width: w, top: r.bottom + 4 });

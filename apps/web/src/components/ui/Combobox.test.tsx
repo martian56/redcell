@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Combobox } from './Combobox';
@@ -20,6 +20,36 @@ function open(items = ['alpha', 'alpha-mini'], onSelect = vi.fn(), withCustom = 
 }
 
 const type = (value: string) => fireEvent.change(screen.getByPlaceholderText('Search…'), { target: { value } });
+
+describe('Combobox placement', () => {
+  const trigger = { left: 20, right: 300, top: 480, bottom: 524, width: 280, height: 44 } as DOMRect;
+  const items = ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7'];
+
+  function openWithHeight(height: number) {
+    vi.stubGlobal('innerHeight', 844);
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(height);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(trigger);
+    open(items);
+    return document.querySelector('[data-popover]') as HTMLElement;
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('opens upward when the list and its page arrows do not fit below', () => {
+    const popover = openWithHeight(363);
+    expect(popover.style.bottom).toBe('368px');
+    expect(popover.style.top).toBe('');
+  });
+
+  it('opens downward when the whole list fits below', () => {
+    const popover = openWithHeight(250);
+    expect(popover.style.top).toBe('528px');
+    expect(popover.style.bottom).toBe('');
+  });
+});
 
 describe('Combobox in a dialog', () => {
   it('returns focus to its trigger when Escape closes the list', async () => {
