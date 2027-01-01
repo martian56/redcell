@@ -11,15 +11,17 @@ from redcell_core.security import current_user
 from redcell_core.storage import storage
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..deps import db, require_session
+from ..deps import ListParams, db, list_params, require_session
 
 router = APIRouter(tags=["reports"], dependencies=[Depends(current_user)])
 
 
 @router.get("/sessions/{sid}/reports", response_model=list[Report])
-async def list_reports(sid: str, s: AsyncSession = Depends(db)) -> list[Report]:
+async def list_reports(sid: str, s: AsyncSession = Depends(db),
+                       p: ListParams = Depends(list_params)) -> list[Report]:
     await require_session(s, sid)
-    return [Report.model_validate(r) for r in await reports_repo.list_for_session(s, sid)]
+    rows = await reports_repo.list_for_session(s, sid, q=p.q, limit=p.limit, offset=p.offset)
+    return [Report.model_validate(r) for r in rows]
 
 
 @router.post("/sessions/{sid}/reports", response_model=Report)

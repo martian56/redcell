@@ -7,9 +7,13 @@ from ..models import Report
 from . import ids
 
 
-async def list_for_session(s: AsyncSession, sid: str) -> list[Report]:
-    return list((await s.scalars(
-        select(Report).where(Report.session_id == sid).order_by(Report.created_at.desc()))).all())
+async def list_for_session(s: AsyncSession, sid: str, *, q: str | None = None,
+                           limit: int | None = None, offset: int = 0) -> list[Report]:
+    from ._query import paginate, search
+    stmt = select(Report).where(Report.session_id == sid)
+    stmt = search(stmt, q, [Report.title])
+    stmt = paginate(stmt.order_by(Report.created_at.desc(), Report.id), limit, offset)
+    return list((await s.scalars(stmt)).all())
 
 
 async def get(s: AsyncSession, rid: str, *, lock: bool = False) -> Report | None:
