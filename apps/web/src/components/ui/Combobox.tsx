@@ -14,6 +14,7 @@ export function Combobox<T>({
   getMeta,
   onSelect,
   trigger,
+  label,
   placeholder = 'Search…',
   pageSize = 6,
   width = 280,
@@ -29,6 +30,7 @@ export function Combobox<T>({
   getMeta?: (t: T) => string;
   onSelect: (t: T) => void;
   trigger: ReactNode;
+  label?: string;
   placeholder?: string;
   pageSize?: number;
   width?: number;
@@ -116,6 +118,11 @@ export function Combobox<T>({
         }}
         className={cn('flex items-center', block && 'w-full')}
       >
+        {label ? (
+          <>
+            <span className="sr-only">{label}:</span>{' '}
+          </>
+        ) : null}
         {trigger}
       </button>
       {open && pos
@@ -174,6 +181,7 @@ export function Combobox<T>({
                 <div className="mt-1 flex items-center justify-between border-t border-border px-1 pt-1.5">
                   <button
                     type="button"
+                    aria-label="Previous page"
                     disabled={clampPage === 0}
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
                     className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
@@ -185,6 +193,7 @@ export function Combobox<T>({
                   </span>
                   <button
                     type="button"
+                    aria-label="Next page"
                     disabled={clampPage >= pages - 1}
                     onClick={() => setPage((p) => Math.min(pages - 1, p + 1))}
                     className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"

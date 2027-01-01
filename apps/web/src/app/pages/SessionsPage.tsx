@@ -3,11 +3,13 @@ import { useSessions } from '@/features/hooks';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { KIND_OPTIONS } from '@/lib/sessionKinds';
 import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
 
 const STATUSES = ['all', 'planning', 'active', 'idle', 'archived'] as const;
 const KINDS = ['all', 'general', 'network', 'osint', 'mobile', 'code'] as const;
+const SORTS = ['default', 'name', 'findings'] as const;
 
 export function SessionsPage() {
   const nav = useNavigate();
@@ -15,14 +17,32 @@ export function SessionsPage() {
   const { data: sessions, isLoading } = query;
   const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
+  const [sort, setSort] = useUrlState<string>('sort', { default: 'default', parse: oneOf(SORTS), history: 'replace' });
+  const [q, setQ] = useUrlState('q', { default: '', debounce: 250 });
+  const needle = q.trim().toLowerCase();
 
-  const rows = (sessions ?? []).filter(
-    (s) => (status === 'all' || sessionGroup(s) === status) && (kind === 'all' || s.kind === kind),
+  const rows = newestActivityFirst(
+    (sessions ?? []).filter(
+      (s) =>
+        (status === 'all' || sessionGroup(s) === status) &&
+        (kind === 'all' || s.kind === kind) &&
+        (!needle || [s.name, s.client ?? '', ...(s.targets ?? [])].join(' ').toLowerCase().includes(needle)),
+    ),
   );
+  if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  else if (sort === 'findings') rows.sort((a, b) => b.findingsCount - a.findingsCount);
 
   return (
     <div className="wrap">
       <div className="filters">
+        <input
+          className="input w-[240px] phone:w-full phone:basis-full"
+          aria-label="Filter sessions"
+          data-unsaved={false}
+          placeholder="Filter sessions"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
         <FilterMenu
           prefix="Status: "
           value={status}
@@ -40,13 +60,16 @@ export function SessionsPage() {
           prefix="Type: "
           value={kind}
           onChange={setKind}
+          options={[{ value: 'all', label: 'All' }, ...KIND_OPTIONS]}
+        />
+        <FilterMenu
+          prefix="Sort: "
+          value={sort}
+          onChange={setSort}
           options={[
-            { value: 'all', label: 'All' },
-            { value: 'general', label: 'General' },
-            { value: 'network', label: 'Network' },
-            { value: 'osint', label: 'OSINT' },
-            { value: 'mobile', label: 'Mobile' },
-            { value: 'code', label: 'Code scan' },
+            { value: 'default', label: 'Default' },
+            { value: 'name', label: 'Name' },
+            { value: 'findings', label: 'Most findings' },
           ]}
         />
       </div>
@@ -85,7 +108,7 @@ export function SessionsPage() {
                   </td>
                 </tr>
               ) : (
-                newestActivityFirst(rows).map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
+                rows.map((s) => <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />)
               )}
             </tbody>
           </table>

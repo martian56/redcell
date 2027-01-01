@@ -18,20 +18,6 @@ async def list_for_session(s: AsyncSession, sid: str, *, method: str | None = No
     return list((await s.scalars(stmt)).all())
 
 
-async def add_capped(s: AsyncSession, sid: str, data: dict, cap: int = 200) -> ProxyEntry:
-    row = ProxyEntry(id=ids.new_id("px"), session_id=sid, ts=data.get("ts") or ids.now_iso(),
-                     **{k: v for k, v in data.items() if k not in ("ts",)})
-    s.add(row)
-    await s.flush()
-    keep = (await s.scalars(
-        select(ProxyEntry.id).where(ProxyEntry.session_id == sid)
-        .order_by(ProxyEntry.ts.desc()).limit(cap))).all()
-    await s.execute(
-        ProxyEntry.__table__.delete().where(
-            ProxyEntry.session_id == sid, ProxyEntry.id.notin_(keep)))
-    return row
-
-
 async def create_full(s: AsyncSession, sid: str, data: dict) -> ProxyEntry:
     row = ProxyEntry(id=ids.new_id("px"), session_id=sid, ts=data.get("ts") or ids.now_iso(),
                      **{k: v for k, v in data.items() if k not in ("ts",)})

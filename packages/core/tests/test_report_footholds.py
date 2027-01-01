@@ -8,7 +8,7 @@ from redcell_core.bus import Bus
 from redcell_core.db import session_scope
 from redcell_core.engine.reporting import generate as generate_mod
 from redcell_core.engine.reporting import pdf as pdf_mod
-from redcell_core.engine.reporting.footholds import left_summary, listener_row, shell_row
+from redcell_core.engine.reporting.footholds import left_summary, listener_row, shell_row, where_left
 from redcell_core.engine.reporting.narrative import _count_sentence, write_narrative
 from redcell_core.engine.reporting.remediation import FIXES, NO_FIX, remediation_for
 from redcell_core.engine.runner import LiveRunner
@@ -90,6 +90,8 @@ def _printed(monkeypatch, ctx):
     shown = []
     paragraph = pdf_mod._p
     monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    verbatim = pdf_mod._verbatim
+    monkeypatch.setattr(pdf_mod, "_verbatim", lambda text, style: shown.append(text) or verbatim(text, style))
     pdf_mod.build_pdf(ctx)
     return shown
 
@@ -197,3 +199,20 @@ async def test_a_remote_listener_that_ended_is_not_reported_as_open(report, star
     runner.session_id, runner.backend = report.sid, Backend()
     await runner._remote_listener_bridge(4444, listener.id, shell.id)
     assert await report.generate() == []
+
+
+@pytest.mark.parametrize("host,location,named", [
+    ("web", "/var/www/web/shell.php", True),
+    ("10.0.0.5", "10.0.0.50:4444", True),
+    ("web", "web-02:/tmp/x", True),
+    ("10.0.0.5", "10.0.0.5:4444", False),
+    ("web", "https://web/shell.php", False),
+    ("web", "https://" + "web" + "@other.lab/shell.php", True),
+    ("2001:db8::1", "https://[2001:db8::1:2]/shell.php", True),
+    ("2001:db8::1", "https://[2001:DB8::1]:8443/shell.php", False),
+    ("login", "https://log\u0131n/shell.php", True),
+    ("web", "web\u00e9:/tmp/x", True),
+])
+def test_where_left_names_the_host_unless_the_location_starts_with_it(host, location, named):
+    expected = f"{location} ({host})" if named else location
+    assert where_left(SimpleNamespace(host=host, location=location)) == expected
