@@ -1908,13 +1908,13 @@ export function createMockClient(): ApiClient {
     servers: {
       async list() {
         await delay();
-        return structuredClone(db.servers);
+        return db.servers.map((server) => withRunningSessions(db, server));
       },
       async get(id) {
         await delay();
         const server = db.servers.find((s) => s.id === id);
         if (!server) throw new Error('404 server not found');
-        return structuredClone(server);
+        return withRunningSessions(db, server);
       },
       async create(input) {
         await delay(200);
@@ -1929,7 +1929,7 @@ export function createMockClient(): ApiClient {
           createdAt: now(),
         };
         db.servers.push(server);
-        return structuredClone(server);
+        return withRunningSessions(db, server);
       },
       async update(id, input) {
         await delay();
@@ -1942,7 +1942,7 @@ export function createMockClient(): ApiClient {
           ...(input.region !== undefined && { region: input.region }),
           status: 'unchecked' as const,
         });
-        return structuredClone(server);
+        return withRunningSessions(db, server);
       },
       async test(id) {
         await delay(700);
@@ -2557,6 +2557,14 @@ export function createMockClient(): ApiClient {
 }
 
 const LIVE_RUN_STATUSES: Run['status'][] = ['queued', 'running', 'paused'];
+
+function withRunningSessions(db: ReturnType<typeof makeFixtures>, server: Server): Server {
+  const live = new Set(db.runs.filter((r) => LIVE_RUN_STATUSES.includes(r.status)).map((r) => r.sessionId));
+  const using = db.sessions.filter(
+    (s) => live.has(s.id) && (s.serverId === server.id || s.servers?.some((x) => x.serverId === server.id)),
+  );
+  return { ...structuredClone(server), runningSessions: using.length };
+}
 
 function recentRuns(db: ReturnType<typeof makeFixtures>, limit: number): RecentRun[] {
   const rows: RecentRun[] = [];

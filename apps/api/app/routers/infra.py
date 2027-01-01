@@ -53,11 +53,16 @@ def _refuse_while_used(used: int, noun: str) -> None:
 
 
 # ---- servers ----
+async def _server_schemas(s: AsyncSession, rows: list) -> list[Server]:
+    running = await servers_repo.running_sessions(s, [x.id for x in rows])
+    return [Server.model_validate(x).model_copy(update={"running_sessions": running.get(x.id, 0)}) for x in rows]
+
+
 @router.get("/servers", response_model=list[Server])
 async def list_servers(s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
                        status: str | None = Query(None)) -> list[Server]:
     rows = await servers_repo.list_all(s, status=status, q=p.q, limit=p.limit, offset=p.offset)
-    return [Server.model_validate(x) for x in rows]
+    return await _server_schemas(s, rows)
 
 
 @router.get("/servers/{sid}", response_model=Server)
@@ -65,7 +70,7 @@ async def get_server(sid: str, s: AsyncSession = Depends(db)) -> Server:
     row = await servers_repo.get(s, sid)
     if row is None:
         raise HTTPException(404, "server not found")
-    return Server.model_validate(row)
+    return (await _server_schemas(s, [row]))[0]
 
 
 @router.post("/servers", response_model=Server)
@@ -74,7 +79,7 @@ async def create_server(body: CreateServerInput, s: AsyncSession = Depends(db)) 
     data = _checked({"name": body.name, "host": body.host, "username": body.username,
                      "region": body.region, "status": "unchecked"})
     row = await servers_repo.create(s, data, secret_plain=secret)
-    return Server.model_validate(row)
+    return (await _server_schemas(s, [row]))[0]
 
 
 @router.patch("/servers/{sid}", response_model=Server)
@@ -87,7 +92,7 @@ async def update_server(sid: str, body: UpdateServerInput, s: AsyncSession = Dep
     row = await servers_repo.update(s, sid, data, secret_plain=secret)
     if row is None:
         raise HTTPException(404, "server not found")
-    return Server.model_validate(row)
+    return (await _server_schemas(s, [row]))[0]
 
 
 @router.post("/servers/{sid}/test", response_model=ServerTestResult)
