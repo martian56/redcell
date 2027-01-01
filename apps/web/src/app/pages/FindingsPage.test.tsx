@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
@@ -446,4 +446,264 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  it('keeps the initially selected finding when new findings arrive', async () => {
+    const high: Finding = {
+      id: 'find-high',
+      sessionId: 's1',
+      runId: null,
+      title: 'SQL injection',
+      severity: 'high',
+      cvss: 8.8,
+      location: '10.0.0.5',
+      status: 'candidate',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const critical: Finding = {
+      ...high,
+      id: 'find-crit',
+      title: 'Remote code execution',
+      severity: 'critical',
+      cvss: 9.8,
+    };
+    const low: Finding = {
+      ...high,
+      id: 'find-low',
+      title: 'Missing header',
+      severity: 'low',
+      cvss: 3.1,
+    };
+    let items: Finding[] = [high];
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [...items]);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect((await screen.findAllByText('SQL injection')).length).toBeGreaterThanOrEqual(1);
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+
+      items = [critical, high];
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['findings'] });
+      });
+      expect(await screen.findByText('Remote code execution')).toBeInTheDocument();
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+      expect(document.querySelector('.detail')).not.toHaveTextContent('Remote code execution');
+
+      items = [critical, high, low];
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['findings'] });
+      });
+      expect(await screen.findByText('Missing header')).toBeInTheDocument();
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it('falls back when the selected finding disappears and stays on the fallback when a critical finding arrives', async () => {
+    const first: Finding = {
+      id: 'find-1',
+      sessionId: 's1',
+      runId: null,
+      title: 'SQL injection',
+      severity: 'high',
+      cvss: 8.8,
+      location: '10.0.0.5',
+      status: 'candidate',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const second: Finding = {
+      ...first,
+      id: 'find-2',
+      title: 'Weak TLS',
+      cvss: 7.1,
+    };
+    const critical: Finding = {
+      ...first,
+      id: 'find-crit',
+      title: 'Remote code execution',
+      severity: 'critical',
+      cvss: 9.8,
+    };
+    let items: Finding[] = [first, second];
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [...items]);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s1&finding=find-2']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect((await screen.findAllByText('Weak TLS')).length).toBeGreaterThanOrEqual(1);
+      expect(document.querySelector('.detail')).toHaveTextContent('Weak TLS');
+
+      items = [first];
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['findings'] });
+      });
+      await waitFor(() => {
+        expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+      });
+
+      items = [critical, first];
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['findings'] });
+      });
+      expect(await screen.findByText('Remote code execution')).toBeInTheDocument();
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+      expect(document.querySelector('.detail')).not.toHaveTextContent('Remote code execution');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it('moves selection when a filter hides it and keeps the replacement when a more severe match arrives', async () => {
+    const high: Finding = {
+      id: 'find-high',
+      sessionId: 's1',
+      runId: null,
+      title: 'SQL injection',
+      severity: 'high',
+      cvss: 8.8,
+      location: '10.0.0.5',
+      status: 'candidate',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const low: Finding = {
+      ...high,
+      id: 'find-low',
+      title: 'Missing HSTS',
+      severity: 'low',
+      cvss: 3.1,
+    };
+    const higherLow: Finding = {
+      ...high,
+      id: 'find-low-2',
+      title: 'Cookie without Secure',
+      severity: 'low',
+      cvss: 3.9,
+    };
+    let items: Finding[] = [high, low];
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [...items]);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect((await screen.findAllByText('SQL injection')).length).toBeGreaterThanOrEqual(1);
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+
+      const sevTrigger = screen.getByRole('button', { name: /Severity:\s*All/i });
+      fireEvent.click(sevTrigger);
+      const menu = sevTrigger.parentElement?.querySelector('.menu') as HTMLElement;
+      const lowOption = Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Low');
+      expect(lowOption).toBeTruthy();
+      fireEvent.click(lowOption as HTMLButtonElement);
+      expect(document.querySelector('.detail')).toHaveTextContent('Missing HSTS');
+
+      items = [high, higherLow, low];
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['findings'] });
+      });
+      expect(await screen.findByText('Cookie without Secure')).toBeInTheDocument();
+      expect(document.querySelector('.detail')).toHaveTextContent('Missing HSTS');
+      expect(document.querySelector('.detail')).not.toHaveTextContent('Cookie without Secure');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it('clears stale auto-selection when visiting an empty session before returning', async () => {
+    const high: Finding = {
+      id: 'find-high',
+      sessionId: 's1',
+      runId: null,
+      title: 'SQL injection',
+      severity: 'high',
+      cvss: 8.8,
+      location: '10.0.0.5',
+      status: 'candidate',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const critical: Finding = {
+      ...high,
+      id: 'find-crit',
+      title: 'Remote code execution',
+      severity: 'critical',
+      cvss: 9.8,
+    };
+    let s1Items: Finding[] = [high];
+    const origSessions = h.api.sessions.list.getMockImplementation();
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.sessions.list.mockImplementation(async () => [
+      { id: 's1', name: 'Session A', findingsCount: s1Items.length },
+      { id: 's2', name: 'Session B', findingsCount: 0 },
+    ]);
+    h.api.findings.list.mockImplementation(async (sessionId?: string | null) =>
+      sessionId === 's1' ? [...s1Items] : [],
+    );
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s1']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect((await screen.findAllByText('SQL injection')).length).toBeGreaterThanOrEqual(1);
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+
+      s1Items = [critical, high];
+      await act(async () => {
+        await qc.refetchQueries({ queryKey: ['findings'] });
+      });
+      expect(await screen.findByText('Remote code execution')).toBeInTheDocument();
+      expect(document.querySelector('.detail')).toHaveTextContent('SQL injection');
+
+      const switchSession = async (name: string) => {
+        const trigger = screen.getByRole('button', { name: /Session:/i });
+        fireEvent.click(trigger);
+        const menu = trigger.parentElement?.querySelector('.menu') as HTMLElement;
+        const option = Array.from(menu.querySelectorAll('button')).find((b) => b.textContent?.trim() === name);
+        expect(option).toBeTruthy();
+        fireEvent.click(option as HTMLButtonElement);
+      };
+
+      await switchSession('Session B');
+      expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+
+      await switchSession('Session A');
+      await waitFor(() => {
+        expect(document.querySelector('.detail')).toHaveTextContent('Remote code execution');
+      });
+      expect(document.querySelector('.detail')).not.toHaveTextContent('SQL injection');
+    } finally {
+      if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
 });
