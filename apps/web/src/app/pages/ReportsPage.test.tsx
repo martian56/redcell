@@ -206,7 +206,7 @@ it.each([
 
 it('lists the six most severe findings by severity and then by CVSS', async () => {
   const [base] = await h.client.findings.list('ses-acme');
-  const finding = (title: string, severity: Severity, cvss: number): Finding => ({ ...base!, id: title, title, severity, cvss, status: 'open' });
+  const finding = (title: string, severity: Severity, cvss: number): Finding => ({ ...base!, id: title, title, severity, cvss, status: 'verified' });
   vi.spyOn(h.client.findings, 'list').mockResolvedValue([
     finding('info', 'info', 10),
     finding('low', 'low', 9.9),
