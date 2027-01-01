@@ -8,6 +8,7 @@ import { useUI } from '@/store/ui';
 import { Button, Spinner } from '@/components/ui/primitives';
 import { draftPlaybooks, readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
+  useAgentGraph,
   useDecideInterceptionEvent,
   useFindings,
   useHelpers,
@@ -474,10 +475,12 @@ function PlaybookChip({ name, onRemove }: { name: string; onRemove: () => void }
 function ApprovalPromptCard({
   sessionId,
   event,
+  agentName,
   flashed,
 }: {
   sessionId: string;
   event: InterceptionEvent;
+  agentName?: string;
   flashed: boolean;
 }) {
   const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
@@ -502,6 +505,7 @@ function ApprovalPromptCard({
           Waiting for approval
         </span>
         <span className="font-mono text-[12.5px] font-semibold text-text">{event.toolName}</span>
+        {agentName ? <span className="text-[11px] text-muted">asked by {agentName}</span> : null}
         <span className="font-mono text-[11px] text-faint">
           {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
         </span>
@@ -589,6 +593,7 @@ export function ChatPanel() {
         .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
     [pendingInterceptions, chatRunId],
   );
+  const { data: agentGraph } = useAgentGraph(chatRunId);
   const waitingForApproval = pendingApprovals.length > 0 || activeWait?.kind === 'approval';
   const draftKey = sessionId ?? runId ?? '';
   const [text, setText] = useState(() => readDraft(draftKey));
@@ -1562,6 +1567,7 @@ export function ChatPanel() {
                       key={ev.id}
                       sessionId={sessionId}
                       event={ev}
+                      agentName={agentGraph?.nodes.find((a) => a.id === ev.agentId)?.name}
                       flashed={approvalFlash === ev.id}
                     />
                   ))

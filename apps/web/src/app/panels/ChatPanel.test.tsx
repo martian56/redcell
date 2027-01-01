@@ -81,6 +81,7 @@ const h = vi.hoisted(() => {
     },
     skills: { list: vi.fn(async () => skills) },
     events: { subscribe: vi.fn(() => () => undefined), history: vi.fn(async () => []), sessionHistory: vi.fn(async (): Promise<EventMsg[]> => []) },
+    agents: { graph: vi.fn(async () => ({ nodes: [], edges: [] })) },
     interceptions: {
       listEvents: vi.fn(async () => []),
       decideEvent: vi.fn(async () => ({})),
@@ -1311,6 +1312,17 @@ describe('inline approvals in chat', () => {
         approveToolForRun: true,
       }),
     );
+  });
+
+  it('names the agent that asks for the approval', async () => {
+    h.api.agents.graph.mockResolvedValue({ nodes: [{ id: 'ag-7', name: 'recon' }], edges: [] } as never);
+    h.api.interceptions.listEvents.mockResolvedValue([{ ...pendingApproval, agentId: 'ag-7' }] as never);
+    try {
+      renderPanel();
+      expect(await screen.findByText('asked by recon')).toBeInTheDocument();
+    } finally {
+      h.api.agents.graph.mockResolvedValue({ nodes: [], edges: [] });
+    }
   });
 
   it('scrolls and highlights the targeted approval card when approvalFocus is set', async () => {
