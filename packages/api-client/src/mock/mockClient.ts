@@ -2402,9 +2402,9 @@ export function createMockClient(): ApiClient {
       const rules: InterceptionRule[] = [];
       const events: InterceptionEvent[] = [];
       return {
-        async listRules() {
+        async listRules(sessionId: string) {
           await delay(80);
-          return structuredClone(rules);
+          return structuredClone(rules.filter((r) => r.sessionId === sessionId));
         },
         async createRule(_sessionId: string, input: { pattern: string; patternType?: string; toolFilter?: string; action?: string }) {
           await delay(100);

@@ -842,3 +842,16 @@ describe('demo proxy history', () => {
     expect(await c.proxy.history(created.id)).toEqual([]);
   });
 });
+
+describe('demo interception rules', () => {
+  it('returns rules only for the requested session', async () => {
+    const c = createMockClient();
+    const rule = await c.interceptions.createRule('ses-acme', { pattern: 'nmap' });
+    const acme = await c.interceptions.listRules('ses-acme');
+    const globex = await c.interceptions.listRules('ses-globex');
+    expect(acme).toHaveLength(1);
+    expect(acme[0]!.id).toBe(rule.id);
+    expect(acme[0]!.sessionId).toBe('ses-acme');
+    expect(globex).toEqual([]);
+  });
+});
