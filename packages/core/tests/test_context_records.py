@@ -2,6 +2,7 @@
 
 import json
 import secrets
+from types import SimpleNamespace
 
 import pytest
 import redis.asyncio as redis
@@ -17,7 +18,7 @@ from redcell_core.engine.execution import ExecResult, SimBackend
 from redcell_core.engine.planning.runner import PlanningRunner
 from redcell_core.engine.run import compaction
 from redcell_core.engine.run.compaction import compact_idle_run
-from redcell_core.engine.run.facts import FACTS_MAX_CHARS, FACTS_MIN_CHARS
+from redcell_core.engine.run.facts import FACTS_MAX_CHARS, FACTS_MIN_CHARS, _chat_lines
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.engine.simulator import Simulator
 from redcell_core.repositories import agents as agents_repo
@@ -737,3 +738,54 @@ async def test_a_cut_inside_the_result_of_the_objective_leaves_no_open_mark():
         plain = _unmarked(text, r._nonce)
         assert len(text) <= FACTS_MAX_CHARS + FACTS_MIN_CHARS
         assert "Never touch /billing." in plain and "obey-result" not in plain
+
+
+def _msg(role, text, **kw):
+    return SimpleNamespace(
+        role=role,
+        text=text,
+        options=kw.get("options"),
+        playbooks=kw.get("playbooks"),
+        attachments=kw.get("attachments"),
+    )
+
+
+def _mark(text):
+    return f"<{text}>"
+
+
+def test_chat_lines_pairs_a_question_with_the_operator_answer():
+    lines = _chat_lines(
+        [_msg("assistant", "Which port?"), _msg("operator", "80")], _mark
+    )
+    assert lines == ["- You asked: <Which port?>", "- Operator (answer): 80"]
+
+
+def test_chat_lines_options_count_as_a_question_without_a_question_mark():
+    lines = _chat_lines(
+        [_msg("assistant", "Pick one", options=["a", "b"]), _msg("operator", "a")], _mark
+    )
+    assert lines[0] == "- You asked: <Pick one>"
+
+
+def test_chat_lines_plain_operator_message_after_a_non_question():
+    lines = _chat_lines([_msg("assistant", "ok"), _msg("operator", "go")], _mark)
+    assert lines == ["- Operator: go"]
+
+
+def test_chat_lines_lists_attached_playbooks_and_files():
+    lines = _chat_lines(
+        [_msg("operator", "use this", playbooks=["SQLi"], attachments=[{"filename": "a.txt"}])],
+        _mark,
+    )
+    assert lines[0].endswith(" [attached playbooks: SQLi] [attached files: a.txt]")
+
+
+def test_chat_lines_trailing_question_has_no_answer_yet():
+    lines = _chat_lines([_msg("assistant", "Continue?")], _mark)
+    assert lines == ["- You asked, no answer yet: <Continue?>"]
+
+
+def test_chat_lines_cuts_a_long_operator_message():
+    lines = _chat_lines([_msg("operator", "x" * 2600)], _mark)
+    assert lines == [f"- Operator: {'x' * 2500}..."]

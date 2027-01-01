@@ -1,5 +1,7 @@
 """Cost resolution: OpenRouter real cost first, then LiteLLM, then the table."""
 
+from types import SimpleNamespace
+
 import litellm
 import pytest
 from redcell_core.engine.llm import LlmClient, _usage, _usage_cost
@@ -13,6 +15,17 @@ def test_price_exact():
 
 def test_price_strips_vendor_prefix():
     assert price_for("z-ai/glm-5.2") == (1.19516, 4.18306)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_price_uses_the_longest_matching_model_prefix(monkeypatch, reverse):
+    from redcell_core.engine import pricing
+
+    if reverse:
+        monkeypatch.setattr(pricing, "PRICES", dict(reversed(pricing.PRICES.items())))
+
+    assert price_for("gpt-5.4-mini-fast") == (0.75, 4.5)
+    assert price_for("gpt-5.4-fast") == (2.5, 15.0)
 
 
 def test_price_family_fallback_for_unknown_variant():
@@ -42,6 +55,28 @@ def test_usage_total_is_derived_when_missing():
 
 def test_usage_cost_extracted():
     assert _usage_cost({"usage": {"cost": 0.0123}}) == 0.0123
+
+
+@pytest.mark.parametrize("resp,expected", [
+    (None, (0, 0, 0)),
+    ({}, (0, 0, 0)),
+    ({"usage": {"total_tokens": 100, "prompt_tokens": 80}}, (100, 80, 20)),
+    ({"usage": {"total_tokens": 100}}, (100, 0, 0)),
+    ({"usage": {"prompt_tokens": None, "completion_tokens": "7"}}, (7, 0, 7)),
+    (
+        SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=3, completion_tokens=4, total_tokens=0)
+        ),
+        (7, 3, 4),
+    ),
+])
+def test_usage_other_shapes(resp, expected):
+    assert _usage(resp) == expected
+
+
+def test_usage_cost_unparseable_is_zero():
+    assert _usage_cost({"usage": {"cost": "x"}}) == 0.0
+    assert _usage_cost({"usage": {"cost": None}}) == 0.0
 
 
 def test_cost_prefers_openrouter_real_cost():

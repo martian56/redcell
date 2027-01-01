@@ -14,6 +14,7 @@ _FRONTMATTER = re.compile(r"^\ufeff?---[ \t]*\n(.*?)\n---[ \t]*(?:\n(.*))?$", re
 _BLOCK_SCALAR = re.compile(r"^[|>][0-9+-]{0,2}(?:\s+#.*)?$")
 _DOUBLE_QUOTED = re.compile(r'^"((?:[^"\\]|\\.)*)"$')
 _SINGLE_QUOTED = re.compile(r"^'((?:[^']|'')*)'$")
+_LIST_ITEM = re.compile(r"""\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*')\s*(?=,|\Z)|[^,]*""")
 _LIST_KEYS = ("kinds", "keywords", "tools")
 SESSION_KINDS = ("general", "network", "osint", "code", "mobile")
 
@@ -59,8 +60,20 @@ def _unquote(raw: str) -> str:
 def _split_list(raw: str) -> list[str]:
     text = raw.strip()
     if text.startswith("[") and text.endswith("]"):
-        text = text[1:-1]
-    return [item for item in (_unquote(part) for part in text.split(",")) if item]
+        parts = _split_bracket_items(text[1:-1])
+    else:
+        parts = text.split(",")
+    return [item for item in (_unquote(part) for part in parts) if item]
+
+
+def _split_bracket_items(text: str) -> list[str]:
+    parts: list[str] = []
+    start = 0
+    while start <= len(text):
+        item = _LIST_ITEM.match(text, start)
+        parts.append(item.group())
+        start = item.end() + 1
+    return parts
 
 
 def _flag(raw: object) -> bool:
@@ -169,7 +182,7 @@ def parse_skill(path: Path, *, builtin: bool = False) -> Skill | None:
     """Parse a SKILL.md file, returning None (and logging) if malformed."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         logger.warning("skill unreadable: %s (%s)", path, exc)
         return None
 

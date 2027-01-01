@@ -215,10 +215,21 @@ def test_findings_index_shows_the_whole_finding_id_on_one_line():
     assert all(len(c.blPara.lines) == 1 for c in cells)
 
 
-def test_build_pdf_with_no_findings_still_renders():
+def test_build_pdf_with_no_findings_still_renders(monkeypatch):
+    shown = []
+    paragraph = pdf_mod._p
+    monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+
     data = build_pdf(_base_ctx([], _narrative(with_findings=False)))
+
     assert data[:5] == b"%PDF-"
     assert len(data) > 1000
+    assert "No findings were recorded for this engagement." in shown
+    assert "Detailed Findings" not in shown
+
+    finding = _finding(remediation=None, evidence_request=None, evidence_response=None)
+    build_pdf(_base_ctx([finding], _narrative()))
+    assert "Detailed Findings" in shown
 
 
 @pytest.mark.parametrize("count, cover", [
@@ -456,6 +467,18 @@ def test_narrative_fallback_keeps_accepted_risk_apart_from_unresolved():
     mixed = narrative_mod._fallback(sess, [accepted, fixed], reason=narrative_mod.NO_MODEL)
     assert "1 fixed, 1 accepted risk, 0 unresolved" in mixed["executive_summary"]
     assert "All 1 recorded findings" not in mixed["executive_summary"]
+
+
+def test_narrative_fallback_without_findings_has_no_unresolved_recommendations():
+    sess = _session()
+    sess.kind = "network"
+    fallback = narrative_mod._fallback(sess, [], reason=narrative_mod.NO_MODEL)
+    assert fallback["recommendations"] == []
+    assert not any("unresolved" in r for r in fallback["recommendations"])
+
+    open_finding = _finding(remediation="Parameterize queries.")
+    with_open = narrative_mod._fallback(sess, [open_finding], reason=narrative_mod.NO_MODEL)
+    assert any("unresolved" in r for r in with_open["recommendations"])
 
 
 def test_reports_surface_reproducible_retest_conflict_on_fixed_finding(monkeypatch):
@@ -1106,3 +1129,39 @@ def test_every_session_kind_has_its_own_fallback_overview():
     overviews = narrative_mod._FALLBACK_OVERVIEW
     assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
     assert len(set(overviews.values())) == len(overviews)
+
+
+def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
+    from reportlab.pdfbase import pdfmetrics
+
+    samples = {
+        "cyrillic": "Проверка доступа",
+        "extended_latin": "Əlçatan şəbəkə",
+        "greek": "Έλεγχος πρόσβασης",
+    }
+    finding = _finding(
+        title=samples["cyrillic"],
+        description=samples["extended_latin"],
+        evidence_request=samples["greek"],
+        evidence_response=samples["cyrillic"],
+        remediation=samples["extended_latin"],
+    )
+    session = _session()
+    session.name = samples["cyrillic"]
+    ctx = _base_ctx(
+        [finding],
+        _narrative(),
+        session=session,
+        operator_fields={"finding-1": {"title"}},
+    )
+    data = build_pdf(ctx)
+    assert data[:5] == b"%PDF-"
+
+    styles = pdf_mod._styles()
+    for style_key in ("title", "body", "covervalue", "mono", "evidence"):
+        font = pdfmetrics.getFont(styles[style_key].fontName)
+        char_widths = getattr(getattr(font, "face", None), "charWidths", None)
+        assert isinstance(char_widths, dict), f"{style_key} font {font.fontName} is not a TrueType font"
+        for label, text in samples.items():
+            missing = [ch for ch in text if not ch.isspace() and ord(ch) not in char_widths]
+            assert not missing, f"{style_key} font {font.fontName} missing {label} glyphs: {missing}"

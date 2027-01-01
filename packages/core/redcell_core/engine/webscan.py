@@ -9,6 +9,7 @@ import re
 import secrets
 import shlex
 from typing import Any
+from urllib.parse import urlparse
 
 from ..repositories.findings import normalize_references
 
@@ -25,6 +26,26 @@ def build_nuclei_command(target: str, severity: str | None = None, tags: str | N
     if tags:
         parts += ["-tags", tags]
     return " ".join(shlex.quote(p) for p in parts)
+
+
+def _shortened(text: str, limit: int) -> str:
+    text = text.replace("\x00", "").strip()
+    return text if len(text) <= limit else f"{text[:limit]}\n[shortened, {len(text) - limit} more characters]"
+
+
+def _nuclei_evidence(obj: dict[str, Any]) -> str:
+    """What the match is based on: the template, the extracted values, the request and the start of the response."""
+    parts = []
+    if obj.get("template-id"):
+        parts.append(f"Flagged by nuclei template `{obj['template-id']}`.")
+    extracted = obj.get("extracted-results") or []
+    if isinstance(extracted, list):
+        extracted = "\n".join(str(value) for value in extracted)
+    for label, value, limit in (("Extracted", extracted, 500), ("Request", obj.get("request"), 1500),
+                                ("Response", obj.get("response"), 3000)):
+        if text := _shortened(str(value or ""), limit):
+            parts.append(f"{label}:\n{text}")
+    return "\n\n".join(parts)
 
 
 def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
@@ -57,15 +78,12 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         references = normalize_references(info.get("reference"))
         if references:
             finding["references"] = references
-        remediation = info.get("remediation")
-        template_id = obj.get("template-id")
-        notes = []
+        remediation = str(info.get("remediation") or "").strip()
         if remediation:
-            notes.append(str(remediation))
-        if template_id:
-            notes.append(f"Flagged by nuclei template `{template_id}`.")
-        if notes:
-            finding["remediation"] = " ".join(notes)
+            finding["remediation"] = remediation
+        evidence = _nuclei_evidence(obj)
+        if evidence:
+            finding["evidence"] = evidence
         findings.append(finding)
     return findings
 
@@ -80,7 +98,8 @@ def build_ffuf_command(url: str, wordlist: str | None = None, vhost: bool = Fals
     out, log = f"{base_path}.json", f"{base_path}.log"
     if vhost:
         base = url.rstrip("/")
-        host = re.sub(r"^https?://", "", base)
+        has_scheme = re.match(r"[a-z][a-z0-9+.-]*://", base, re.IGNORECASE)
+        host = urlparse(base if has_scheme else f"//{base}").netloc.rsplit("@", 1)[-1]
         target = ["-u", base, "-H", f"Host: FUZZ.{host}"]
     else:
         target = ["-u", url.rstrip("/") + "/FUZZ"]
@@ -106,15 +125,17 @@ def has_ffuf_report(output: str) -> bool:
     return _ffuf_report(output) is not None
 
 
-def parse_ffuf_json(output: str) -> list[dict[str, Any]]:
-    """ffuf JSON report: {results: [{url, status, length, ...}]}."""
+def parse_ffuf_json(output: str, vhost: bool = False) -> list[dict[str, Any]]:
+    """ffuf JSON report: {results: [{url, status, length, ...}]}. In vhost mode every hit has the same URL, so the
+    host name that was tried is kept too."""
     out: list[dict[str, Any]] = []
     for r in (_ffuf_report(output) or {}).get("results") or []:
-        out.append({
+        hit = {
             "url": r.get("url", ""),
             "status": r.get("status", 0),
             "length": r.get("length", 0),
-        })
+        }
+        out.append({"host": r.get("host", ""), **hit} if vhost else hit)
     return out
 
 
