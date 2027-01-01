@@ -364,6 +364,7 @@
     "z-ai/glm-5.3-prime": {"input": ["text"], "output": ["text"], "context": 1000000, "max_output": 131072},
     "z-ai/glm-5.3:tee": {"input": ["text"], "output": ["text"], "context": 1048576, "max_output": 943718},
     "z-ai/glm-5.4": {"input": ["text", "image", "video"], "output": ["text"], "context": 1048576, "max_output": 943718},
+    "z-ai/glm-5.4:tee": {"input": ["text", "image", "video"], "output": ["text"], "context": 262144, "max_output": 131072},
     "z-ai/glm-5v-turbo": {"input": ["text", "image", "video"], "output": ["text"], "context": 202752, "max_output": 131072}
   },
   "perplexity": {

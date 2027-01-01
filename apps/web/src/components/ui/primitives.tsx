@@ -21,7 +21,7 @@ export function Button({
   return (
     <button type="button"
       className={cn(
-        'inline-flex select-none items-center gap-2 rounded-[var(--radius)] px-3 h-8 text-xs font-semibold transition disabled:opacity-50',
+        'inline-flex select-none items-center gap-2 rounded-[var(--radius)] px-3 h-8 text-xs font-semibold transition disabled:opacity-50 phone:min-h-[var(--rc-tap-min)]',
         variants[variant],
         className,
       )}
@@ -129,6 +129,7 @@ export function PanelHeader({
 export function Spinner({ className }: { className?: string }) {
   return (
     <span
+      aria-hidden="true"
       className={cn(
         'inline-block h-4 w-4 animate-spin rounded-full border-2 border-border2 border-t-accent',
         className,
