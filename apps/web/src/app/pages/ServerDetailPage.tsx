@@ -11,17 +11,8 @@ import { changedFields } from '@/lib/changedFields';
 import { errorDetail, errorStatus } from '@/lib/errors';
 import { useFormError } from '@/lib/useFormError';
 import { PageShell } from './PageShell';
-import { serverTone } from './parts';
+import { Fact, serverTone } from './parts';
 import type { ServerTestResult } from '@redcell/api-client';
-
-function Fact({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
-      <span className="break-words font-mono text-[12px] text-text">{value}</span>
-    </div>
-  );
-}
 
 export function ServerDetailPage() {
   const { id = '' } = useParams();
