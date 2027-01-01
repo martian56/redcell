@@ -4,7 +4,7 @@ import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, NO_STATUS, OTHER_METHOD, PROXY_METHODS, PROXY_STATUS_BUCKETS } from '@/features/panelFilters';
 import { copyText } from '@/lib/clipboard';
-import { timeAgo } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { FilterCount } from '@/components/ui/FilterCount';
@@ -215,7 +215,7 @@ export function ProxyPanel() {
                 </td>
                 <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Type">{p.contentType || ''}</td>
                 <td className="px-3 py-2 font-mono tabular-nums text-muted" data-label="Len">{p.length}</td>
-                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(p.ts).toLocaleString()}>{timeAgo(p.ts)}</td>
+                <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When" data-tip={new Date(p.ts).toLocaleString()}><TimeAgo iso={p.ts} /></td>
               </tr>
               {expandedId === p.id && engId && (
                 <EntryDetail entry={p} sessionId={engId} />
