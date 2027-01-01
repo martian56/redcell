@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
@@ -25,6 +25,7 @@ const h = vi.hoisted(() => {
   ] as Finding[];
   return {
     phone: false,
+    toast: vi.fn(),
     api: {
       sessions: { list: vi.fn(async () => [{ id: 's1', name: 'Lab', findingsCount: 4 }]) },
       findings: {
@@ -39,6 +40,7 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+vi.mock('@/components/ui/toast', () => ({ toast: h.toast }));
 vi.mock('@/lib/useIsMobile', () => ({ useIsMobile: () => h.phone }));
 
 import { FindingsPage } from './FindingsPage';
@@ -84,6 +86,89 @@ describe('FindingsPage', () => {
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
     expect(scrollIntoView.mock.contexts[0]).toHaveClass('detail');
     expect(scrollIntoView.mock.contexts[0]).toHaveTextContent('Weak TLS');
+  });
+
+  describe('copying the location', () => {
+    const writeText = vi.fn();
+    beforeEach(() => {
+      writeText.mockReset().mockResolvedValue(undefined);
+      h.toast.mockClear();
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('passes the full location to the clipboard', async () => {
+      const long = `https://app.example.com/search?q=${'a'.repeat(300)}&next=%2Fadmin#top`;
+      h.api.findings.list.mockResolvedValueOnce([{ ...(await h.api.findings.list())[0]!, location: long }]);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const copy = await screen.findByRole('button', { name: 'Copy location' });
+      expect(copy).toHaveAttribute('data-tip', 'Copy location');
+      expect(copy).toHaveClass('phone:min-h-[var(--rc-tap-min)]', 'phone:min-w-[var(--rc-tap-min)]');
+      fireEvent.click(copy);
+      expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument();
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(long);
+      expect(h.toast).not.toHaveBeenCalled();
+    });
+
+    it('goes back to the copy icon when the location changes', async () => {
+      const finding = (await h.api.findings.list())[0]!;
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Copy location' }));
+      await screen.findByRole('button', { name: 'Copied' });
+      h.api.findings.list.mockResolvedValueOnce([{ ...finding, location: '10.0.0.6' }]);
+      await act(() => qc.invalidateQueries());
+      expect(await screen.findByRole('button', { name: 'Copy location' }, { timeout: 500 })).toBeInTheDocument();
+      expect(screen.getAllByText('10.0.0.6').length).toBeGreaterThan(0);
+    });
+
+    it('says so when the browser refuses', async () => {
+      writeText.mockRejectedValue(new Error('denied'));
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy location' }));
+      await vi.waitFor(() => expect(h.toast).toHaveBeenCalledWith('Could not copy to clipboard', 'error'));
+      expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+    });
+
+    it('shows the check for the full time after each copy', async () => {
+      await openPage();
+      vi.useFakeTimers();
+      try {
+        const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })));
+        await press('Copy location');
+        act(() => vi.advanceTimersByTime(1000));
+        await press('Copied');
+        act(() => vi.advanceTimersByTime(1000));
+        expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+        act(() => vi.advanceTimersByTime(600));
+        expect(screen.getByRole('button', { name: 'Copy location' })).toBeInTheDocument();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('goes back to the copy icon when a second try fails', async () => {
+      await openPage();
+      fireEvent.click(screen.getByRole('button', { name: 'Copy location' }));
+      const copied = await screen.findByRole('button', { name: 'Copied' });
+      writeText.mockRejectedValue(new Error('denied'));
+      await act(async () => fireEvent.click(copied));
+      expect(h.toast).toHaveBeenCalledWith('Could not copy to clipboard', 'error');
+      expect(screen.getByRole('button', { name: 'Copy location' })).toBeInTheDocument();
+    });
   });
 
   it('brings the details into view on a phone when a link names the finding', async () => {
@@ -227,4 +312,138 @@ describe('FindingsPage', () => {
       if (origList) h.api.findings.list.mockImplementation(origList);
     }
   });
+
+  it('moves focus and selection across findings with ArrowDown and ArrowUp without mobile scroll', async () => {
+    h.phone = true;
+    await openPage();
+    const first = screen.getAllByText('SQL injection')[0]?.closest('[role="button"]') as HTMLElement;
+    const second = screen.getByText('Weak TLS').closest('[role="button"]') as HTMLElement;
+    const third = screen.getByText('Missing HSTS').closest('[role="button"]') as HTMLElement;
+    const detail = document.querySelector('.detail');
+
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(first);
+
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(second);
+    expect(detail).toHaveTextContent('Weak TLS');
+
+    // Crosses severity group boundary (high -> low).
+    fireEvent.keyDown(second, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(third);
+    expect(detail).toHaveTextContent('Missing HSTS');
+
+    fireEvent.keyDown(third, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(second);
+    expect(detail).toHaveTextContent('Weak TLS');
+
+    await new Promise((r) => requestAnimationFrame(r));
+    expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  describe('CVSS vector and references', () => {
+    const vector = 'CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H';
+    const url = 'https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html';
+    const show = async (fields: Partial<Finding>) => {
+      const [first, ...rest] = await h.api.findings.list();
+      h.api.findings.list.mockResolvedValueOnce([{ ...first!, ...fields }, ...rest]);
+      await openPage('/findings?session=s1&finding=find-1');
+      return document.querySelector('.detail') as HTMLElement;
+    };
+
+    it('shows both, with only web addresses as links', async () => {
+      const detail = await show({ cvssVector: vector, references: [url, 'OWASP Testing Guide 4.7.5', 'javascript:alert(1)'] });
+      const row = Array.from(detail.querySelectorAll('.kv')).find((r) => r.querySelector('.k')?.textContent === 'CVSS vector');
+      expect(row?.querySelector('.v')).toHaveTextContent(vector);
+
+      const list = screen.getByRole('list', { name: 'References' });
+      expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+        url,
+        'OWASP Testing Guide 4.7.5',
+        'javascript:alert(1)',
+      ]);
+      const links = within(list).getAllByRole('link');
+      expect(links).toHaveLength(1);
+      expect(links[0]).toHaveAttribute('href', url);
+      expect(links[0]).toHaveAttribute('target', '_blank');
+      expect(links[0]).toHaveAttribute('rel', 'noopener noreferrer');
+    });
+
+    it.each([
+      ['missing', {}],
+      ['empty', { cvssVector: null, references: [] }],
+      ['blank', { cvssVector: '', references: ['  '] }],
+    ])('shows neither when they are %s', async (_, fields) => {
+      const detail = await show(fields);
+      expect(detail).toHaveTextContent('SQL injection');
+      expect(detail).not.toHaveTextContent('CVSS vector');
+      expect(detail).not.toHaveTextContent('References');
+    });
+  });
+
+  it.each([
+    ['CWE-639', 'https://cwe.mitre.org/data/definitions/639.html'],
+    ['CWE-79: Cross-site Scripting', 'https://cwe.mitre.org/data/definitions/79.html'],
+    ['CWE-CWE-89', 'https://cwe.mitre.org/data/definitions/89.html'],
+    ['cwe-079', 'https://cwe.mitre.org/data/definitions/79.html'],
+    ['CWE-79, CWE-89', 'https://cwe.mitre.org/data/definitions/79.html'],
+  ])('links %s to its MITRE CWE definition', async (cwe, expectedHref) => {
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [
+      {
+        id: 'find-cwe',
+        sessionId: 's1',
+        title: 'Linked CWE finding',
+        severity: 'high',
+        cvss: 8.2,
+        location: '/api/orders',
+        cwe,
+        status: 'candidate',
+        createdAt: '2026-12-29T00:00:00Z',
+      } as Finding,
+    ]);
+
+    try {
+      await openPage().catch(() => undefined);
+      const link = await screen.findByRole('link', { name: cwe });
+      expect(link).toHaveAttribute('href', expectedHref);
+      expect(link).toHaveAttribute('target', '_blank');
+      expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+      expect(link).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+      expect(link.closest('.kv')).toHaveClass('phone:items-center', 'phone:py-0!');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it.each(['CWE-TBD', 'custom-label', 'CWE-', '89', 'CWE-0', 'NOTCWE-89'])(
+    'leaves %s as plain text without a link',
+    async (cwe) => {
+      const origList = h.api.findings.list.getMockImplementation();
+      h.api.findings.list.mockImplementation(async () => [
+        {
+          id: 'find-cwe-plain',
+          sessionId: 's1',
+          title: 'Plain CWE finding',
+          severity: 'low',
+          cvss: 3.1,
+          location: '/api/info',
+          cwe,
+          status: 'candidate',
+          createdAt: '2026-12-29T00:00:00Z',
+        } as Finding,
+      ]);
+
+      try {
+        await openPage().catch(() => undefined);
+        const value = await screen.findByText(cwe);
+        expect(value.closest('a')).toBeNull();
+        expect(screen.queryByRole('link', { name: cwe })).not.toBeInTheDocument();
+        expect(value.closest('.kv')).not.toHaveClass('phone:py-0!');
+      } finally {
+        if (origList) h.api.findings.list.mockImplementation(origList);
+      }
+    },
+  );
 });

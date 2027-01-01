@@ -232,10 +232,14 @@ REPORT_SUBTITLES = {
 }
 
 
+# A4 less the two 20 mm margins and the 6 pt padding on each side of the frame.
+COVER_TEXT_WIDTH = A4[0] - 40 * mm - 12
+
+
 def _cover(st, ctx) -> list:
     out: list = []
     out.append(Spacer(1, 6 * mm))
-    logo = _logo_image(ctx.get("logo_data_url"), max_h=22 * mm)
+    logo = _logo_image(ctx.get("logo_data_url"), max_w=COVER_TEXT_WIDTH, max_h=22 * mm)
     if logo is not None:
         out.append(logo)
         out.append(Spacer(1, 10 * mm))
@@ -279,15 +283,15 @@ def _cover(st, ctx) -> list:
     return out
 
 
-def _logo_image(data_url, max_h):
+def _logo_image(data_url, max_w, max_h):
     if not data_url or "," not in data_url:
         return None
     try:
         raw = base64.b64decode(data_url.split(",", 1)[1])
         img = Image(BytesIO(raw))
-        ratio = img.imageWidth / max(1, img.imageHeight)
-        img.drawHeight = max_h
-        img.drawWidth = max_h * ratio
+        scale = min(max_w / max(1, img.imageWidth), max_h / max(1, img.imageHeight))
+        img.drawWidth = img.imageWidth * scale
+        img.drawHeight = img.imageHeight * scale
         img.hAlign = "LEFT"
         return img
     except Exception:
