@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMockClient, type ApiClient, type Finding } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
+import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
 vi.mock('@/lib/api', async (original) => ({
@@ -29,6 +30,7 @@ function showWithFinding(finding: Finding) {
 
 beforeEach(() => {
   h.client = createMockClient();
+  useToasts.setState({ toasts: [] });
 });
 
 describe('ContextPanel finding detail', () => {
@@ -92,6 +94,59 @@ describe('ContextPanel finding detail', () => {
     expect(await screen.findByRole('heading', { name: 'SQL injection' })).toBeInTheDocument();
     expect(screen.getByText('Use bound parameters.')).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+});
+
+describe('ContextPanel evidence copy buttons', () => {
+  const withEvidence: Finding = {
+    id: 'RC-20',
+    sessionId: 'ses-acme',
+    title: 'Reflected XSS',
+    severity: 'high',
+    cvss: 7.5,
+    location: '/search?q=1',
+    status: 'verified',
+    evidenceRequest: 'GET /search?q=<script>alert(1)</script> HTTP/1.1\nHost: example.com',
+    evidenceResponse: 'HTTP/1.1 200 OK\n\n<script>alert(1)</script>',
+    retestStatus: 'reproducible',
+    retestEvidence: 'Still reflected in 200 OK body.',
+    createdAt: '2026-12-29T00:00:00Z',
+  };
+
+  it('copies request, response and retest evidence verbatim', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    showWithFinding(withEvidence);
+
+    const requestBtn = await screen.findByRole('button', { name: 'Copy request' });
+    const responseBtn = screen.getByRole('button', { name: 'Copy response' });
+    const retestBtn = screen.getByRole('button', { name: 'Copy retest evidence' });
+
+    for (const btn of [requestBtn, responseBtn, retestBtn]) {
+      expect(btn).toHaveClass('phone:min-h-[var(--rc-tap-min)]', 'phone:min-w-[var(--rc-tap-min)]');
+    }
+
+    fireEvent.click(requestBtn);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(withEvidence.evidenceRequest));
+    expect(requestBtn).toHaveAccessibleName('Copied');
+
+    fireEvent.click(responseBtn);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(withEvidence.evidenceResponse));
+    expect(responseBtn).toHaveAccessibleName('Copied');
+
+    fireEvent.click(retestBtn);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(withEvidence.retestEvidence));
+    expect(retestBtn).toHaveAccessibleName('Copied');
+  });
+
+  it('shows a toast when copying fails', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    showWithFinding(withEvidence);
+
+    const requestBtn = await screen.findByRole('button', { name: 'Copy request' });
+    fireEvent.click(requestBtn);
+    await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
+    expect(requestBtn).toHaveAccessibleName('Copy request');
   });
 });
 
