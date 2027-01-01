@@ -3,6 +3,7 @@ import type {
   FileMeta,
   Finding,
   Host,
+  ID,
   Listener,
   LootItem,
   Proxy,
@@ -15,14 +16,17 @@ import type {
   Shell,
 } from '../types';
 
+export type MockProxyEntry = ProxyEntry & { sessionId: ID };
+
 export interface Fixtures {
   sessions: Session[];
   runs: Run[];
   findings: Finding[];
   shells: Shell[];
   listeners: Listener[];
-  proxy: ProxyEntry[];
+  proxy: MockProxyEntry[];
   hosts: Host[];
+  coverage: { hostId: string; tool: string; hits: number; lastTested: string }[];
   loot: LootItem[];
   chat: ChatMessage[];
   servers: Server[];
@@ -204,11 +208,11 @@ export function makeFixtures(): Fixtures {
     { id: 'ls-1', sessionId: s1, kind: 'tls', bind: '0.0.0.0:4444', status: 'listening', sessions: 1 },
   ];
 
-  const proxy: ProxyEntry[] = [
-    { id: '1042', method: 'GET', url: "/api/v2/search?q=1'", status: 500, length: '1.2k', ts: minutesAgo(1) },
-    { id: '1041', method: 'POST', url: '/oauth/token', status: 200, length: '842', ts: minutesAgo(2) },
-    { id: '1039', method: 'GET', url: '/api/v2/orders/1007', status: 403, length: '96', ts: minutesAgo(3) },
-    { id: '1036', method: 'GET', url: '/api/v2/orders/1008', status: 200, length: '1.9k', ts: minutesAgo(4) },
+  const proxy: MockProxyEntry[] = [
+    { id: '1042', sessionId: s1, method: 'GET', url: "/api/v2/search?q=1'", status: 500, length: '1.2k', ts: minutesAgo(1) },
+    { id: '1041', sessionId: s1, method: 'POST', url: '/oauth/token', status: 200, length: '842', ts: minutesAgo(2) },
+    { id: '1039', sessionId: s1, method: 'GET', url: '/api/v2/orders/1007', status: 403, length: '96', ts: minutesAgo(3) },
+    { id: '1036', sessionId: s1, method: 'GET', url: '/api/v2/orders/1008', status: 200, length: '1.9k', ts: minutesAgo(4) },
   ];
 
   const hosts: Host[] = [
@@ -216,6 +220,13 @@ export function makeFixtures(): Fixtures {
     { id: 'h2', sessionId: s1, host: 'api.acme-corp.io', ip: '203.0.113.25', ports: [{ port: 443, service: 'https' }], tech: ['Kong', 'PostgreSQL'], source: 'subfinder' },
     { id: 'h3', sessionId: s1, host: 'admin.acme-corp.io', ip: '203.0.113.26', ports: [{ port: 443, service: 'https' }], tech: ['nginx'], source: 'subfinder' },
     { id: 'h4', sessionId: s1, host: 'web-01.internal.acme-corp.io', ip: '10.0.3.9', ports: [{ port: 22, service: 'ssh', version: 'OpenSSH 9.6' }, { port: 80, service: 'http' }], tech: ['Apache'], source: 'reverse-shell' },
+  ];
+
+  const coverage: Fixtures['coverage'] = [
+    { hostId: 'h1', tool: 'nmap', hits: 2, lastTested: minutesAgo(38) },
+    { hostId: 'h1', tool: 'sqlmap', hits: 5, lastTested: minutesAgo(4) },
+    { hostId: 'h2', tool: 'httpx', hits: 3, lastTested: minutesAgo(21) },
+    { hostId: 'h4', tool: 'nmap', hits: 1, lastTested: minutesAgo(9) },
   ];
 
   const loot: LootItem[] = [
@@ -398,7 +409,7 @@ export function makeFixtures(): Fixtures {
       createdAt: minutesAgo(900),
     },
   ];
-  return { sessions, runs, findings, shells, listeners, proxy, hosts, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
+  return { sessions, runs, findings, shells, listeners, proxy, hosts, coverage, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
 }
 
 /** Terminal output lines for the mock shell stream, by shell kind. */

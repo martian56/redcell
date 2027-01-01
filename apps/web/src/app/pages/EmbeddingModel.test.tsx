@@ -29,14 +29,14 @@ function renderCard(choice?: EmbeddingChoice) {
 describe('Embedding model settings', () => {
   it('uses the local model by default', async () => {
     renderCard();
-    expect(screen.getByRole('button', { name: 'Automatic' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Knowledge search: Automatic' })).toBeInTheDocument();
     expect(await screen.findByText('sentence-transformers/all-MiniLM-L6-v2 (free, 384 dimensions)')).toBeInTheDocument();
   });
 
   it('offers models of providers with a key, with price and dimension', async () => {
     const onChange = renderCard();
     await screen.findByText(/384 dimensions/);
-    fireEvent.click(screen.getByRole('button', { name: 'Automatic' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Knowledge search: Automatic' }));
     expect(screen.queryByText('gemini-embedding-001')).toBeNull();
     const option = screen.getByText('text-embedding-3-small').closest('button')!;
     expect(option).toHaveTextContent('$0.02 per million tokens, 8K context, 1536 dimensions');
@@ -47,7 +47,7 @@ describe('Embedding model settings', () => {
   it('can be set to local', async () => {
     const onChange = renderCard({ mode: 'provider', provider: 'openai', model: 'text-embedding-3-small' });
     expect(await screen.findByText(/entries made with another model are indexed again/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'text-embedding-3-small' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Knowledge search: text-embedding-3-small' }));
     fireEvent.click(screen.getByText('Local'));
     expect(onChange).toHaveBeenCalledWith({ mode: 'local' });
   });

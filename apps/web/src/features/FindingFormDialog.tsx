@@ -13,15 +13,7 @@ import { Button } from '@/components/ui/primitives';
 import { toast } from '@/components/ui/toast';
 import { useCreateFinding, useUpdateFinding } from '@/features/hooks';
 import { errorDetail, errorStatus } from '@/lib/errors';
-import { SEVERITIES } from '@/lib/format';
-
-const SEVERITY_LABELS: Record<Severity, string> = {
-  critical: 'Critical',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  info: 'Info',
-};
+import { SEVERITIES, SEVERITY_LABEL } from '@/lib/format';
 
 export interface FindingFormDialogProps {
   open: boolean;
@@ -300,7 +292,7 @@ function FindingFormModal({
                 value={values.severity}
                 onChange={(v) => setField('severity', v)}
                 disabled={pending}
-                options={SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABELS[s] }))}
+                options={SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s] }))}
               />
             </div>
             {errors.severity ? (
