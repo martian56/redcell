@@ -22,6 +22,7 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 
 _FAILURE_OUTPUT = 1500
 _SUBDOMAIN_RECORD_LIMIT = 100
+_SECRET_RECORD_LIMIT = 30
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
 _MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
@@ -35,6 +36,11 @@ def _as_int(value: Any) -> int | None:
 
 def _subdomain_limit_note(total: int, recorded: int, not_recorded: int) -> str:
     return (f"Only the first {recorded} of {total} subdomains were recorded on the attack surface; "
+            f"{not_recorded} were not recorded.")
+
+
+def _secret_limit_note(total: int, recorded: int, not_recorded: int) -> str:
+    return (f"Only the first {recorded} of {total} secrets were recorded as findings; "
             f"{not_recorded} were not recorded.")
 
 
@@ -104,7 +110,9 @@ class ToolsetMixin:
         if self._was_interrupted(res):
             return {"interrupted": True}
         hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "")
-        for h in hits[:30]:
+        recorded = hits[:_SECRET_RECORD_LIMIT]
+        omitted = hits[_SECRET_RECORD_LIMIT:]
+        for h in recorded:
             await self._record_finding({
                 "title": f"Hard-coded {h['kind'].lower()} in {h['file']}",
                 "severity": "high",
@@ -113,7 +121,22 @@ class ToolsetMixin:
                 "remediation": ("Remove the secret from source control, rotate it, and load it at "
                                 "runtime from an environment variable or secret store."),
             })
-        return {"ok": True, "secrets": len(hits), "sample": hits[:20]}
+        limit_info = (
+            {
+                "not_recorded": len(omitted),
+                "omitted": [f"{h['file']}:{h['line']}" for h in omitted],
+                "note": _secret_limit_note(len(hits), len(recorded), len(omitted)),
+            }
+            if omitted
+            else {}
+        )
+        return {
+            "ok": True,
+            "secrets": len(hits),
+            "recorded": len(recorded),
+            "sample": hits[:20],
+            **limit_info,
+        }
 
     async def _run_nmap(self, args: dict[str, Any]) -> dict[str, Any]:
         target = str(args.get("target", "")).strip()

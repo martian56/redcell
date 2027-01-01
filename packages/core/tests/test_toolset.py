@@ -414,3 +414,43 @@ def test_osint_subdomains_tool_description_names_limit():
     tool = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "osint_subdomains")
     assert "100" in tool["description"]
     assert "records each" not in tool["description"]
+
+
+async def test_run_secret_scan_reports_omitted_hits(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:password = 'secretval{i:04d}'" for i in range(45)]
+    r = _runner("\n".join(lines), exit_code=0)
+    recorded: list[dict] = []
+
+    async def fake_finding(f, **kw):
+        recorded.append(f)
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["ok"] is True
+    assert out["secrets"] == 45
+    assert out["recorded"] == 30
+    assert out["not_recorded"] == 15
+    assert len(recorded) == 30
+    assert len(out["omitted"]) == 15
+    assert out["omitted"][0] == "/src/f30.py:31"
+    assert out["omitted"][-1] == "/src/f44.py:45"
+    assert "30 of 45" in out["note"]
+    assert "15 were not recorded" in out["note"]
+
+
+async def test_run_secret_scan_within_limit_has_no_omitted_note(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:password = 'secretval{i:04d}'" for i in range(30)]
+    r = _runner("\n".join(lines), exit_code=0)
+    recorded: list[dict] = []
+
+    async def fake_finding(f, **kw):
+        recorded.append(f)
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["secrets"] == 30
+    assert out["recorded"] == 30
+    assert len(recorded) == 30
+    assert "not_recorded" not in out
+    assert "omitted" not in out
+    assert "note" not in out
