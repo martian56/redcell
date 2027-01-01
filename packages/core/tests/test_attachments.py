@@ -36,6 +36,11 @@ def test_binary_data_that_starts_like_utf16_is_not_text():
     assert decode_text(b"\xff\xfe" + b"\x00" * 64) is None
     assert decode_text(b"\xff\xfe\x00\x00" + "open ports".encode("utf-32-le")) is None
     assert decode_text(b"\xff\xfe" + b"\x00\xd8" * 64) is None
+    assert decode_text(b"\xff\xfe" + b"\x00\xd8" * 16) is None
+
+
+def test_short_utf16_text_with_a_cut_off_character_is_still_read():
+    assert decode_text(b"\xff\xfe" + "open ports".encode("utf-16-le") + b"\x41") == "open ports\ufffd"
 
 
 def _docx(body: str) -> bytes:
