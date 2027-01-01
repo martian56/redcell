@@ -7,8 +7,8 @@ import {
   useMarkNotificationRead,
   useNotifications,
 } from '@/features/hooks';
-import { timeAgo } from '@/lib/format';
 import { requestLeave } from '@/lib/leaveGuard';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { Icon } from '@/components/ui/Icon';
 
 const WIDTH = 320;
@@ -66,7 +66,7 @@ export function NotificationRow({
       <span className="ntf-b">
         <span className="ntf-it-title">{n.title}</span>
         {n.body ? <span className="ntf-it-sub">{n.body}</span> : null}
-        <span className="ntf-it-time">{timeAgo(n.createdAt)}</span>
+        <span className="ntf-it-time"><TimeAgo iso={n.createdAt} /></span>
       </span>
       {!n.read ? <span className="ntf-unread" /> : null}
     </button>

@@ -1,5 +1,5 @@
 import { FitAddon } from '@xterm/addon-fit';
-import { Terminal as XTerm } from '@xterm/xterm';
+import { Terminal as XTerm, type IBuffer } from '@xterm/xterm';
 import { apiClient, apiMode } from '@/lib/api';
 import { errorStatus } from '@/lib/errors';
 import { trackLink } from '@/lib/liveLink';
@@ -309,4 +309,38 @@ export function reapTerminals(keep: Iterable<string>): void {
   for (const id of [...registry.keys()]) {
     if (!alive.has(id)) disposeTerminal(id, { keepInput: true });
   }
+}
+
+export async function readTerminalText(shellId: string): Promise<string> {
+  const entry = registry.get(shellId);
+  if (!entry) return '';
+  await new Promise<void>((resolve) => entry.term.write('', resolve));
+  return bufferText(entry.term);
+}
+
+export function bufferText(term: Pick<XTerm, 'buffer'>): string {
+  const { active, normal } = term.buffer;
+  const shown = active.type === 'alternate' ? [normal, active] : [active];
+  return shown.map(linesOf).filter(Boolean).join('\n');
+}
+
+function linesOf(buf: IBuffer): string {
+  const lines: string[] = [];
+  for (let i = 0; i < buf.length; i += 1) {
+    const line = buf.getLine(i);
+    if (!line) continue;
+    const next = buf.getLine(i + 1);
+    const nextWrapped = Boolean(next?.isWrapped);
+    const last = line.getCell(line.length - 1);
+    const padded =
+      nextWrapped && next?.getCell(0)?.getWidth() === 2 && last?.getWidth() === 1 && last.getChars() === '';
+    const text = line.translateToString(!nextWrapped, 0, padded ? line.length - 1 : line.length);
+    if (line.isWrapped && lines.length > 0) {
+      lines[lines.length - 1] += text;
+    } else {
+      lines.push(text);
+    }
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines.join('\n');
 }
