@@ -96,6 +96,13 @@ def test_method_detection(command, method, body):
     ("curl -G --data-urlencode 'q=1 or 1=1' http://t.lab/search", "http://t.lab/search?q=1%20or%201%3D1"),
     ("curl -G -d 'b=2' 'http://t.lab/search?a=1'", "http://t.lab/search?a=1&b=2"),
     ("curl --get --data-urlencode 'q=a&b' 'http://t.lab/search?x=1#top'", "http://t.lab/search?x=1&q=a%26b#top"),
+    ("curl -G -F q=value http://t.lab/search", "http://t.lab/search"),
+    ("curl -G -F f=1 -d q=1 http://t.lab/search", "http://t.lab/search?q=1"),
+    ("curl -G -d '' http://t.lab/search", "http://t.lab/search"),
+    ("curl -G -d '' -d q=1 http://t.lab/search", "http://t.lab/search?q=1"),
+    ("curl -G -d q=1 -d '' http://t.lab/search", "http://t.lab/search?q=1&"),
+    ("curl -G -d q=2 'http://t.lab/search&'", "http://t.lab/search&?q=2"),
+    ("curl -G -d q=2 'http://t.lab/search?a=1&'", "http://t.lab/search?a=1&q=2"),
 ])
 def test_curl_get_appends_data_to_query(command, expected_url):
     assert _reqs(command) == [("GET", expected_url, None)]

@@ -76,7 +76,8 @@ def _urlencode_curl_data(val: str) -> str:
 def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
     url: str | None = None
     method: str | None = None
-    data: list[tuple[str, bool]] = []
+    data: list[str] = []
+    query: list[str] = []
     head = get = upload = positional = False
     i = 0
     while i < len(args):
@@ -102,7 +103,9 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
                 elif name == "request":
                     method = val
                 elif name.startswith(("data", "form")) or name == "json":
-                    data.append((val, name == "data-urlencode"))
+                    data.append(val)
+                    if not name.startswith("form"):
+                        query.append(_urlencode_curl_data(val) if name == "data-urlencode" else val)
                 elif name == "upload-file":
                     upload = True
             elif name == "head":
@@ -119,7 +122,9 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
                 if ch == "X":
                     method = val
                 elif ch in "dF":
-                    data.append((val, False))
+                    data.append(val)
+                    if ch == "d":
+                        query.append(val)
                 elif ch == "T":
                     upload = True
                 break
@@ -139,16 +144,15 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
         verb = "PUT"
     else:
         verb = "POST" if data else "GET"
-    if data and get:
-        parts = [_urlencode_curl_data(v) if enc else v for v, enc in data]
-        query_str = "&".join(parts)
+    if not get:
+        return verb, url, "&".join(data) if data else None
+    while query and not query[0]:
+        query.pop(0)
+    if query:
         base, hash_sep, frag = url.partition("#")
-        sep = "" if base.endswith(("?", "&")) else ("&" if "?" in base else "?")
-        url = f"{base}{sep}{query_str}{hash_sep}{frag}"
-        body = None
-    else:
-        body = "&".join(v for v, _ in data) if data else None
-    return verb, url, body
+        sep = "?" if "?" not in base else "" if base.endswith(("?", "&")) else "&"
+        url = f"{base}{sep}{'&'.join(query)}{hash_sep}{frag}"
+    return verb, url, None
 
 
 def _parse_wget(args: list[str]) -> tuple[str, str, str | None] | None:
