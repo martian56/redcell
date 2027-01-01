@@ -106,7 +106,7 @@ describe('SessionRow with the keyboard', () => {
         </tbody>
       </table>,
     );
-    for (const name of ['Archive', 'Delete']) {
+    for (const name of ['Archive Acme web', 'Delete Acme web']) {
       expect(fireEvent.keyDown(screen.getByRole('button', { name }), { key: 'Enter' })).toBe(true);
       expect(fireEvent.keyDown(screen.getByRole('button', { name }), { key: ' ' })).toBe(true);
     }
