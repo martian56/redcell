@@ -13,6 +13,11 @@ def safe_filename(name: str | None) -> bool:
     return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
 
 
+def is_missing(exc: ClientError) -> bool:
+    """Whether a storage error says that the object does not exist."""
+    return exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404")
+
+
 _PUBLIC_POLICY = {
     "Version": "2012-10-17",
     "Statement": [{
