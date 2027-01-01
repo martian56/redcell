@@ -4,9 +4,17 @@ the parsed hosts onto the attack surface."""
 
 from __future__ import annotations
 
+import ipaddress
 import shlex
 import xml.etree.ElementTree as ET
 from typing import Any
+
+
+def _is_ipv6(target: str) -> bool:
+    try:
+        return ipaddress.ip_network(target, strict=False).version == 6
+    except ValueError:
+        return False
 
 
 def build_nmap_command(target: str, ports: str | None = None,
@@ -19,6 +27,8 @@ def build_nmap_command(target: str, ports: str | None = None,
     tunneled through a SOCKS proxy (proxychains), which cannot carry raw SYN
     packets."""
     parts = ["nmap", "-oX", "-", "-T4", "-Pn", "--max-retries", "2", "--host-timeout", "10m"]
+    if _is_ipv6(target):
+        parts.append("-6")
     if connect_scan:
         parts.append("-sT")
     if service_detection:
@@ -72,6 +82,13 @@ def scan_problem(output: str) -> str | None:
     return None
 
 
+def _service_name(service: ET.Element) -> str:
+    name = service.get("name", "")
+    if service.get("tunnel") != "ssl":
+        return name
+    return "https" if name in ("http", "https") else f"ssl/{name}"
+
+
 def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
     """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored.
 
@@ -97,7 +114,7 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
             if st is None or st.get("state") not in ("open", "open|filtered"):
                 continue
             svc = p.find("service")
-            service = svc.get("name", "") if svc is not None else ""
+            service = _service_name(svc) if svc is not None else ""
             product = svc.get("product", "") if svc is not None else ""
             version = svc.get("version", "") if svc is not None else ""
             ver = " ".join(x for x in (product, version) if x)

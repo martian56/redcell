@@ -1,10 +1,11 @@
 import { Fragment, useMemo, useState } from 'react';
-import type { ChatAttachment, Finding, FindingStatus } from '@redcell/api-client';
+import type { ChatAttachment, Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { onActivate } from '@/lib/onActivate';
+import { downloadCsv, findingsToCsv } from '@/lib/csv';
 import { useFindings, useMergeFindings, useRetestAllFindings, useRetestFinding, useSetFindingStatus, useEvidence, useFindingFiles } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
 import { FindingHistory } from '@/features/FindingHistory';
@@ -14,6 +15,7 @@ import {
   findingStatusLabel,
 } from '@/features/findingStatus';
 import { Button, Empty, SeverityTag, Spinner } from '@/components/ui/primitives';
+import { FilterCount } from '@/components/ui/FilterCount';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { Icon } from '@/components/ui/Icon';
@@ -21,6 +23,8 @@ import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
 const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
+const SORT_OPTIONS = ['newest', 'severity'] as const;
+const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
 function formatBytes(n: number): string {
   if (!n) return '0 B';
@@ -203,23 +207,27 @@ export function FindingsPanel() {
   const [q, setQ] = useUrlState('findingQuery', { default: '', debounce: 250 });
   const [sev, setSev] = useUrlState('findingSeverity', { default: '', parse: oneOf(SEVERITY_FILTER), history: 'replace' });
   const [statusFilter, setStatusFilter] = useUrlState<string>('findingStatus', { default: '', parse: oneOf(FINDING_STATUSES), history: 'replace' });
+  const [sort, setSort] = useUrlState<string>('findingSort', { default: 'newest', parse: oneOf(SORT_OPTIONS), history: 'replace' });
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
   const { dupsOf, isDup } = useMemo(() => duplicateGroups(data ?? []), [data]);
-  const filtered = useMemo(
-    () =>
-      (data ?? []).filter(
-        (f) =>
-          (!sev || f.severity === sev) &&
-          (!statusFilter || f.status === statusFilter) &&
-          (!q || `${f.title} ${f.location} ${f.id}`.toLowerCase().includes(q.toLowerCase())),
-      ),
-    [data, sev, statusFilter, q],
-  );
+  const filtered = useMemo(() => {
+    const base = (data ?? []).filter(
+      (f) =>
+        (!sev || f.severity === sev) &&
+        (!statusFilter || f.status === statusFilter) &&
+        (!q || `${f.title} ${f.location} ${f.id}`.toLowerCase().includes(q.toLowerCase())),
+    );
+    if (sort !== 'severity') {
+      return [...base].sort((a, b) => (Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+    }
+    return [...base].sort((a, b) => SEV_RANK[a.severity] - SEV_RANK[b.severity] || b.cvss - a.cvss);
+  }, [data, sev, statusFilter, q, sort]);
 
   if (loadFailed(query)) return <LoadError what="the findings" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   const rows = data ?? [];
+  const isFiltered = Boolean(q || sev || statusFilter);
 
   const th = 'sticky top-0 z-10 bg-bg2 px-3 py-2 text-left font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint border-b border-border';
 
@@ -251,13 +259,13 @@ export function FindingsPanel() {
   return (
     <div className="flex h-full flex-col">
       {confirmDialog}
-      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5 phone:flex-wrap">
+      <div className="flex flex-none flex-wrap items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
           data-unsaved={false}
           placeholder="Filter findings..."
-          className="h-7 min-w-0 flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
+          className="h-7 min-w-[140px] flex-1 rounded-[var(--radius)] border border-border bg-bg px-2 text-[11px] text-text outline-none placeholder:text-faint focus:border-accent phone:basis-full"
         />
         <div className="w-28 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
           <Select
@@ -283,6 +291,19 @@ export function FindingsPanel() {
             ]}
           />
         </div>
+        <div className="w-36 flex-none phone:w-auto phone:min-w-0 phone:flex-1">
+          <Select
+            value={sort}
+            onChange={setSort}
+            placeholder="Sort"
+            className="!h-7 !py-0 !text-[11px] phone:!h-auto phone:min-h-[var(--rc-tap-min)]"
+            options={[
+              { value: 'newest', label: 'Newest first' },
+              { value: 'severity', label: 'Most severe first' },
+            ]}
+          />
+        </div>
+        <FilterCount shown={filtered.length} total={rows.length} filtered={isFiltered} noun="findings" />
         <Button
           variant="primary"
           className="h-7 flex-none whitespace-nowrap px-2.5 text-[11px]"
@@ -301,6 +322,16 @@ export function FindingsPanel() {
             Retest All
           </Button>
         )}
+        <Button
+          variant="subtle"
+          className="h-7 flex-none whitespace-nowrap px-2 text-[11px] phone:min-h-[var(--rc-tap-min)]"
+          disabled={!engId || filtered.length === 0}
+          onClick={() => {
+            if (engId) downloadCsv(`findings-${engId}.csv`, findingsToCsv(filtered));
+          }}
+        >
+          Export CSV
+        </Button>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
       {rows.length === 0 ? (

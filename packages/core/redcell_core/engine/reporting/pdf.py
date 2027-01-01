@@ -6,6 +6,7 @@ from __future__ import annotations
 import base64
 import re
 from io import BytesIO
+from pathlib import Path
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -14,6 +15,8 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     BaseDocTemplate,
     Flowable,
@@ -75,40 +78,60 @@ def _status_style(st: dict, status: str | None):
     return st["small"]
 
 
+_FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+_FONT_SANS = "DejaVuSans"
+_FONT_SANS_BOLD = "DejaVuSans-Bold"
+_FONT_MONO = "DejaVuSansMono"
+_FONT_FILES = (
+    (_FONT_SANS, "DejaVuSans.ttf"),
+    (_FONT_SANS_BOLD, "DejaVuSans-Bold.ttf"),
+    (_FONT_MONO, "DejaVuSansMono.ttf"),
+)
+
+
+def _register_fonts() -> None:
+    registered = set(pdfmetrics.getRegisteredFontNames())
+    for name, filename in _FONT_FILES:
+        if name not in registered:
+            pdfmetrics.registerFont(TTFont(name, str(_FONTS_DIR / filename)))
+    pdfmetrics.registerFontFamily(_FONT_SANS, normal=_FONT_SANS, bold=_FONT_SANS_BOLD)
+
+
 def _styles():
+    _register_fonts()
     ss = getSampleStyleSheet()
     st = {
-        "title": ParagraphStyle("rc_title", parent=ss["Title"], fontName="Helvetica-Bold",
+        "title": ParagraphStyle("rc_title", parent=ss["Title"], fontName=_FONT_SANS_BOLD,
                                 fontSize=30, leading=34, textColor=INK, alignment=TA_LEFT),
-        "subtitle": ParagraphStyle("rc_sub", fontName="Helvetica", fontSize=13, leading=18,
+        "subtitle": ParagraphStyle("rc_sub", fontName=_FONT_SANS, fontSize=13, leading=18,
                                    textColor=MUTED),
-        "h1": ParagraphStyle("H1", fontName="Helvetica-Bold", fontSize=16, leading=20,
+        "h1": ParagraphStyle("H1", fontName=_FONT_SANS_BOLD, fontSize=16, leading=20,
                              textColor=INK, spaceBefore=6, spaceAfter=8),
-        "h2": ParagraphStyle("H2", fontName="Helvetica-Bold", fontSize=12.5, leading=16,
+        "h2": ParagraphStyle("H2", fontName=_FONT_SANS_BOLD, fontSize=12.5, leading=16,
                              textColor=INK, spaceBefore=12, spaceAfter=4),
-        "body": ParagraphStyle("rc_body", fontName="Helvetica", fontSize=10, leading=15,
+        "body": ParagraphStyle("rc_body", fontName=_FONT_SANS, fontSize=10, leading=15,
                                textColor=INK, spaceAfter=6),
-        "small": ParagraphStyle("rc_small", fontName="Helvetica", fontSize=8.5, leading=12,
+        "small": ParagraphStyle("rc_small", fontName=_FONT_SANS, fontSize=8.5, leading=12,
                                 textColor=MUTED),
-        "verified": ParagraphStyle("rc_verified", fontName="Helvetica-Bold", fontSize=8.5,
+        "verified": ParagraphStyle("rc_verified", fontName=_FONT_SANS_BOLD, fontSize=8.5,
                                    leading=12, textColor=colors.HexColor("#1a7f4b")),
-        "fixed": ParagraphStyle("rc_fixed", fontName="Helvetica-Bold", fontSize=8.5,
+        "fixed": ParagraphStyle("rc_fixed", fontName=_FONT_SANS_BOLD, fontSize=8.5,
                                 leading=12, textColor=colors.HexColor("#2f6f9f")),
-        "accepted_risk": ParagraphStyle("rc_accepted_risk", fontName="Helvetica-Bold", fontSize=8.5,
+        "accepted_risk": ParagraphStyle("rc_accepted_risk", fontName=_FONT_SANS_BOLD, fontSize=8.5,
                                         leading=12, textColor=colors.HexColor("#8a5a00")),
-        "dismissed": ParagraphStyle("rc_dismissed", fontName="Helvetica", fontSize=8.5,
+        "dismissed": ParagraphStyle("rc_dismissed", fontName=_FONT_SANS, fontSize=8.5,
                                     leading=12, textColor=MUTED),
-        "meta": ParagraphStyle("rc_meta", fontName="Helvetica", fontSize=9, leading=13, textColor=INK),
-        "mono": ParagraphStyle("rc_mono", fontName="Courier", fontSize=8, leading=11, textColor=INK),
-        "evidence": ParagraphStyle("rc_evidence", fontName="Courier", fontSize=8, leading=11, textColor=INK,
+        "meta": ParagraphStyle("rc_meta", fontName=_FONT_SANS, fontSize=9, leading=13, textColor=INK),
+        "mono": ParagraphStyle("rc_mono", fontName=_FONT_MONO, fontSize=8, leading=11, textColor=INK),
+        "evidence": ParagraphStyle("rc_evidence", fontName=_FONT_MONO, fontSize=8, leading=11, textColor=INK,
                                    backColor=PANEL, borderColor=RULE, borderWidth=0.4,
                                    borderPadding=(6, 8, 6, 8), leftIndent=8, rightIndent=8,
                                    spaceBefore=8, spaceAfter=10),
-        "label": ParagraphStyle("rc_label", fontName="Helvetica-Bold", fontSize=8, leading=11,
+        "label": ParagraphStyle("rc_label", fontName=_FONT_SANS_BOLD, fontSize=8, leading=11,
                                 textColor=MUTED),
-        "coverlabel": ParagraphStyle("rc_cl", fontName="Helvetica-Bold", fontSize=9, leading=12,
+        "coverlabel": ParagraphStyle("rc_cl", fontName=_FONT_SANS_BOLD, fontSize=9, leading=12,
                                      textColor=MUTED),
-        "covervalue": ParagraphStyle("rc_cv", fontName="Helvetica", fontSize=11, leading=15, textColor=INK),
+        "covervalue": ParagraphStyle("rc_cv", fontName=_FONT_SANS, fontSize=11, leading=15, textColor=INK),
     }
     return st
 
@@ -152,7 +175,7 @@ class _Bar(Flowable):
         c.setFillColor(self.color)
         c.roundRect(0, 0, self.width, self.height, 1.5, fill=1, stroke=0)
         c.setFillColor(colors.white)
-        c.setFont("Helvetica-Bold", 7.5)
+        c.setFont(_FONT_SANS_BOLD, 7.5)
         c.drawCentredString(self.width / 2, self.height / 2 - 2.6, self.label.upper())
 
 
@@ -174,7 +197,7 @@ class _Doc(BaseDocTemplate):
     def _decorate(self, canvas, doc):
         canvas.saveState()
         w, h = A4
-        canvas.setFont("Helvetica-Bold", 8)
+        canvas.setFont(_FONT_SANS_BOLD, 8)
         canvas.setFillColor(MUTED)
         canvas.drawString(20 * mm, h - 14 * mm, self.company.upper())
         canvas.drawRightString(w - 20 * mm, h - 14 * mm, self.classification.upper())
@@ -182,7 +205,7 @@ class _Doc(BaseDocTemplate):
         canvas.setLineWidth(0.5)
         canvas.line(20 * mm, h - 16 * mm, w - 20 * mm, h - 16 * mm)
         canvas.line(20 * mm, 15 * mm, w - 20 * mm, 15 * mm)
-        canvas.setFont("Helvetica", 7.5)
+        canvas.setFont(_FONT_SANS, 7.5)
         canvas.drawString(20 * mm, 11 * mm, self.classification.upper())
         canvas.drawCentredString(w / 2, 11 * mm, self.report_id)
         canvas.drawRightString(w - 20 * mm, 11 * mm, f"Page {doc.page - 1}")
@@ -209,15 +232,19 @@ REPORT_SUBTITLES = {
 }
 
 
+# A4 less the two 20 mm margins and the 6 pt padding on each side of the frame.
+COVER_TEXT_WIDTH = A4[0] - 40 * mm - 12
+
+
 def _cover(st, ctx) -> list:
     out: list = []
     out.append(Spacer(1, 6 * mm))
-    logo = _logo_image(ctx.get("logo_data_url"), max_h=22 * mm)
+    logo = _logo_image(ctx.get("logo_data_url"), max_w=COVER_TEXT_WIDTH, max_h=22 * mm)
     if logo is not None:
         out.append(logo)
         out.append(Spacer(1, 10 * mm))
     else:
-        out.append(_p(ctx["company"], ParagraphStyle("cc", fontName="Helvetica-Bold", fontSize=16,
+        out.append(_p(ctx["company"], ParagraphStyle("cc", fontName=_FONT_SANS_BOLD, fontSize=16,
                                                      textColor=ACCENT)))
         out.append(Spacer(1, 8 * mm))
     out.append(HRFlowable(width="100%", thickness=2, color=ACCENT, spaceAfter=14))
@@ -256,15 +283,15 @@ def _cover(st, ctx) -> list:
     return out
 
 
-def _logo_image(data_url, max_h):
+def _logo_image(data_url, max_w, max_h):
     if not data_url or "," not in data_url:
         return None
     try:
         raw = base64.b64decode(data_url.split(",", 1)[1])
         img = Image(BytesIO(raw))
-        ratio = img.imageWidth / max(1, img.imageHeight)
-        img.drawHeight = max_h
-        img.drawWidth = max_h * ratio
+        scale = min(max_w / max(1, img.imageWidth), max_h / max(1, img.imageHeight))
+        img.drawWidth = img.imageWidth * scale
+        img.drawHeight = img.imageHeight * scale
         img.hAlign = "LEFT"
         return img
     except Exception:
@@ -352,7 +379,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     spans = []
     if vector:
         spans.append(len(meta))
-        meta.append([_p("CVSS Vector", st["label"]), _p(vector, st["mono"]), blank, blank])
+        meta.append([_p("CVSS Vector", st["label"]), _verbatim(vector, st["mono"]), blank, blank])
     meta.append([_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
                  _p("Status", st["label"]), _p(_status_label(f.status, kind), _status_style(st, f.status))])
     retest_status = getattr(f, "retest_status", None)
@@ -363,7 +390,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         spans.append(len(meta))
         meta.append([_p("Retest", st["label"]), _p(retest_label, st["meta"]), blank, blank])
     spans.append(len(meta))
-    meta.append([_p("Location", st["label"]), _p(f.location or "-", st["meta"]), blank, blank])
+    meta.append([_p("Location", st["label"]), _verbatim(f.location or "-", st["meta"]), blank, blank])
     mt = Table(meta, colWidths=[22 * mm, None, 18 * mm, 26 * mm])
     mt.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -389,7 +416,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         block.append(_verbatim(ev, st["evidence"]))
     if evidence_entries:
         for pe in evidence_entries[:5]:
-            block.append(_p(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
+            block.append(_verbatim(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
             parts = []
             if pe.request_headers:
                 parts.append(f"Request Headers:\n{_clip(pe.request_headers, 600)}")
@@ -418,7 +445,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     if references:
         block.append(_p("References", st["label"]))
         for ref in references:
-            block.append(_p(ref, st["small"]))
+            block.append(_verbatim(ref, st["small"]))
     block.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceBefore=8, spaceAfter=8))
     return block
 
@@ -457,8 +484,8 @@ def build_pdf(ctx: dict) -> bytes:
 
     toc = TableOfContents()
     toc.levelStyles = [
-        ParagraphStyle("toc0", fontName="Helvetica-Bold", fontSize=11, leading=18, textColor=INK),
-        ParagraphStyle("toc1", fontName="Helvetica", fontSize=9.5, leading=15, leftIndent=12,
+        ParagraphStyle("toc0", fontName=_FONT_SANS_BOLD, fontSize=11, leading=18, textColor=INK),
+        ParagraphStyle("toc1", fontName=_FONT_SANS, fontSize=9.5, leading=15, leftIndent=12,
                        textColor=MUTED),
     ]
     story.append(_p("Contents", ParagraphStyle("TocTitle", parent=st["h1"])))
@@ -518,7 +545,7 @@ def build_pdf(ctx: dict) -> bytes:
         rows = [[_p("Host", st["label"]), _p("IP", st["label"]), _p("Ports", st["label"]),
                  _p("Tech", st["label"]), _p("Source", st["label"])]]
         for h in hosts:
-            rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
+            rows.append([_verbatim(h.host, st["meta"]), _verbatim(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
                          _p(", ".join(h.tech or []) or "-", st["small"]), _p(h.source or "-", st["small"])])
         t = Table(rows, colWidths=[None, 28 * mm, 40 * mm, 36 * mm, 22 * mm], repeatRows=1, splitInRow=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
@@ -537,7 +564,7 @@ def build_pdf(ctx: dict) -> bytes:
                  _p("Source", st["label"])]]
         for x in loot:
             rows.append([_p(x.kind, st["small"]), _p(x.label, st["meta"]),
-                         _p((x.value or "")[:60], st["mono"]), _p(x.source or "-", st["small"])])
+                         _verbatim((x.value or "")[:60], st["mono"]), _p(x.source or "-", st["small"])])
         t = Table(rows, colWidths=[20 * mm, None, 55 * mm, 26 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
@@ -554,7 +581,7 @@ def build_pdf(ctx: dict) -> bytes:
         rows = [[_p("Type", st["label"]), _p("Where", st["label"]), _p("What", st["label"]),
                  _p("Why it is still there", st["label"])]]
         for a in left:
-            rows.append([_p(a.kind, st["small"]), _p(where_left(a), st["mono"]), _p(a.description or "-", st["small"]),
+            rows.append([_p(a.kind, st["small"]), _verbatim(where_left(a), st["mono"]), _p(a.description or "-", st["small"]),
                          _p(a.note or "not yet cleaned up", st["small"])])
         t = Table(rows, colWidths=[18 * mm, 55 * mm, None, 40 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),

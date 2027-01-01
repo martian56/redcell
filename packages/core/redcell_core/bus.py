@@ -520,6 +520,11 @@ class Bus:
     def is_fallback(self) -> bool:
         return self._fallback
 
+    @property
+    def recovery_event(self) -> asyncio.Event | None:
+        """Event set when the current live fallback switches back to Redis."""
+        return self._recovered if self._fallback else None
+
     async def ping(self) -> bool:
         if self._redis is not None:
             try:
