@@ -322,6 +322,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         align="right"
         width={210}
         label="Report, panels and layout"
+        className="mobile-hide"
         options={[
           { value: '__settings', label: 'Session settings' },
           { value: '__report', label: 'Report' },
@@ -343,7 +344,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           }
         }}
         trigger={
-          <span className="iconbtn mobile-hide" data-tip="Report, panels and layout">
+          <span className="iconbtn" data-tip="Report, panels and layout">
             <Icon name="more" />
           </span>
         }
