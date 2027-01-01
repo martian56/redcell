@@ -9,7 +9,7 @@ import {
   findingStatusLabel,
 } from '@/features/findingStatus';
 import { Select } from '@/components/ui/Dropdown';
-import { SEVERITIES, sevVar } from '@/lib/format';
+import { SEVERITIES, SEVERITY_LABEL, sevVar } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
@@ -18,15 +18,13 @@ import { Link } from 'react-router-dom';
 import { runPath } from '../useConsoleRun';
 import { FilterMenu, onActivate } from './shared';
 
-const SEV_LABEL: Record<Severity, string> = {
-  critical: 'Critical',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  info: 'Info',
-};
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const shortId = (id: string) => id.replace(/^find-|^f-/, '').slice(0, 6);
+const CWE_ID_PATTERN = /\bCWE-0*([1-9]\d*)\b/i;
+const cweUrl = (value: string): string | null => {
+  const match = CWE_ID_PATTERN.exec(value);
+  return match ? `https://cwe.mitre.org/data/definitions/${match[1]}.html` : null;
+};
 const SEV_FILTER = ['all', ...SEVERITIES] as const;
 const STATUS_FILTER = ['all', ...FINDING_STATUSES] as const;
 
@@ -61,6 +59,8 @@ export function FindingsPage() {
   const selId = filtered.some((f) => f.id === selParam) ? selParam : (filtered[0]?.id ?? null);
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
+  const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
+  const cweHref = sel?.cwe ? cweUrl(sel.cwe) : null;
 
   const counts: Record<string, number> = {};
   filtered.forEach((f) => (counts[f.severity] = (counts[f.severity] ?? 0) + 1));
@@ -124,7 +124,7 @@ export function FindingsPage() {
           prefix="Severity: "
           value={sev}
           onChange={setSev}
-          options={[{ value: 'all', label: 'All' }, ...SEVERITIES.map((s) => ({ value: s, label: SEV_LABEL[s] }))]}
+          options={[{ value: 'all', label: 'All' }, ...SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s] }))]}
         />
         <FilterMenu
           prefix="Status: "
@@ -160,7 +160,7 @@ export function FindingsPage() {
                   f.severity !== lastSev ? (
                     <div className="grp" key={`g-${f.severity}`}>
                       <span className="gs" style={{ background: sevVar(f.severity) }} />
-                      {SEV_LABEL[f.severity]} <span className="gc">{counts[f.severity]}</span>
+                      {SEVERITY_LABEL[f.severity]} <span className="gc">{counts[f.severity]}</span>
                     </div>
                   ) : null;
                 lastSev = f.severity;
@@ -221,9 +221,28 @@ export function FindingsPage() {
                     <span className="v mono">{sel.location}</span>
                   </div>
                   {sel.cwe && (
-                    <div className="kv">
+                    <div className={cweHref ? 'kv phone:items-center phone:py-0!' : 'kv'}>
                       <span className="k">CWE</span>
-                      <span className="v">{sel.cwe}</span>
+                      <span className="v">
+                        {cweHref ? (
+                          <a
+                            className="text-accent-ink underline hover:opacity-80 phone:inline-flex phone:min-h-[var(--rc-tap-min)] phone:items-center phone:justify-end"
+                            href={cweHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {sel.cwe}
+                          </a>
+                        ) : (
+                          sel.cwe
+                        )}
+                      </span>
+                    </div>
+                  )}
+                  {sel.cvssVector && (
+                    <div className="kv">
+                      <span className="k">CVSS vector</span>
+                      <span className="v mono">{sel.cvssVector}</span>
                     </div>
                   )}
                   <div className="kv">
@@ -255,6 +274,35 @@ export function FindingsPage() {
                       <p style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: 0, whiteSpace: 'pre-wrap' }}>
                         {sel.remediation}
                       </p>
+                    </div>
+                  )}
+                  {references.length > 0 && (
+                    <div style={{ margin: '12px 0 4px' }}>
+                      <div className="meta" style={{ textTransform: 'uppercase', fontSize: '10px', marginBottom: 4 }}>
+                        References
+                      </div>
+                      <ul
+                        aria-label="References"
+                        className="[overflow-wrap:anywhere]"
+                        style={{ fontSize: '12.5px', color: 'var(--tx-2)', lineHeight: 1.55, margin: 0, padding: 0, listStyle: 'none' }}
+                      >
+                        {references.map((reference, i) => (
+                          <li key={i}>
+                            {/^https?:\/\//i.test(reference) ? (
+                              <a
+                                className="underline hover:text-text phone:flex phone:min-h-[var(--rc-tap-min)] phone:items-center"
+                                href={reference}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                {reference}
+                              </a>
+                            ) : (
+                              reference
+                            )}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
                   <div className="flex flex-wrap items-center gap-2" style={{ marginTop: 14 }}>
