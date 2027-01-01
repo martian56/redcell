@@ -308,12 +308,12 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         </button>
       )}
       {planning ? (
-        <button type="button" className="btn pri" disabled={starting} onClick={() => void startRun()}>
+        <button type="button" className="btn pri" aria-label="Start run" disabled={starting} onClick={() => void startRun()}>
           <Icon name="play" />
           <span className="btn-lbl">Start run</span>
         </button>
       ) : (
-        <button type="button" className="btn pri" onClick={() => setNewRun(true)}>
+        <button type="button" className="btn pri" aria-label="New run" onClick={() => setNewRun(true)}>
           <Icon name="plus" />
           <span className="btn-lbl">New run</span>
         </button>
@@ -322,6 +322,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         align="right"
         width={210}
         label="Report, panels and layout"
+        className="mobile-hide"
         options={[
           { value: '__settings', label: 'Session settings' },
           { value: '__report', label: 'Report' },
@@ -343,7 +344,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           }
         }}
         trigger={
-          <span className="iconbtn mobile-hide" data-tip="Report, panels and layout">
+          <span className="iconbtn" data-tip="Report, panels and layout">
             <Icon name="more" />
           </span>
         }

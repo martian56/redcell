@@ -354,6 +354,7 @@ export interface Shell {
   pty: boolean;
   buffer: string;
   bufferEnd?: number | null;
+  bufferStream?: string | null;
 }
 
 export interface Listener {
