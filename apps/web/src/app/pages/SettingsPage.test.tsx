@@ -422,7 +422,7 @@ describe('SettingsPage unsaved changes', () => {
       fireEvent.click(screen.getByRole('link', { name: 'Sessions' }));
       act(() => window.history.go(-2));
       await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
-      fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+      fireEvent.change(await screen.findByDisplayValue('kali'), { target: { value: 'kali:dev' } });
 
       act(() => window.history.forward());
       const dialog = await screen.findByRole('dialog');
