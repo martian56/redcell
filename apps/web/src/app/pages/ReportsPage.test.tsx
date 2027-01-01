@@ -153,6 +153,32 @@ it('keeps the default session when another session overtakes it and switches if 
   expect(screen.getByTestId('loc')).toHaveAttribute('data-nav', 'REPLACE');
 });
 
+it('keeps a linked session the cached list does not know until a refresh answers', async () => {
+  function Where() {
+    return <div data-testid="where">{useLocation().search}</div>;
+  }
+  const base = (await h.client.sessions.list())[0]!;
+  const alpha = { ...base, id: 'ses-a', name: 'Alpha', client: 'Org A' };
+  vi.spyOn(h.client.sessions, 'list').mockImplementation(async () => [alpha]);
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5_000 } } });
+  qc.setQueryData(['sessions'], [alpha], { updatedAt: Date.now() - 1_000 });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={['/reports?session=ses-new']}>
+        <ReportsPage />
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole('button', { name: /Session:\s*Alpha/i })).toBeInTheDocument();
+  expect(screen.getByTestId('where').textContent).toBe('?session=ses-new');
+
+  await act(async () => {
+    await qc.invalidateQueries({ queryKey: ['sessions'] });
+  });
+  await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?session=ses-a'));
+});
+
 it('asks before deleting a report and calls remove only on confirm', async () => {
   const report = await h.client.reports.create('ses-acme', { title: 'Old report', formats: ['pdf'] });
   const remove = vi.spyOn(h.client.reports, 'remove');

@@ -1134,6 +1134,26 @@ def test_every_session_kind_has_its_own_fallback_overview():
     assert len(set(overviews.values())) == len(overviews)
 
 
+def test_pdf_prints_locations_references_and_collected_values_as_stored(monkeypatch):
+    shown = _rendered(monkeypatch)
+    url = "https://t.lab/a?ids=1,,2"
+    finding = _finding(location=url, references=[f"{url}#ref", "Guide \u2013 4.7"], cvss_vector="CVSS:3.1/AV:N,,x",
+                       evidence_request=None, evidence_response=None, remediation=None)
+    traffic = SimpleNamespace(method="GET", url=f"{url}#sent", request_headers="", request_body="",
+                              response_headers="", response_body="")
+    data = build_pdf(_base_ctx(
+        [finding], _narrative(), evidence_map={finding.id: [traffic]},
+        hosts=[SimpleNamespace(host="a,,b.lab", ip="fe80::1,,2", ports=[], tech=[], source="nmap")],
+        loot=[SimpleNamespace(kind="credential", label="admin", value="Pa  ss ,rd", source="login")],
+        left_on_target=[SimpleNamespace(kind="file", location="/tmp/a ,b", host=None, description="", note="", status="left")],
+    ))
+
+    assert data[:5] == b"%PDF-"
+    for value in (url, f"{url}#ref", "Guide \u2013 4.7", "CVSS:3.1/AV:N,,x", f"Captured Traffic: GET {url}#sent",
+                  "a,,b.lab", "fe80::1,,2", "Pa&nbsp;&nbsp;ss ,rd", "/tmp/a ,b"):
+        assert value in shown, value
+
+
 def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
     from reportlab.pdfbase import pdfmetrics
 

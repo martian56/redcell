@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useDeleteReport, useFindings, useReports, useSessions } from '@/features/hooks';
+import { usePinnedSession } from '@/features/usePinnedSession';
 import { fileDownloadUrl } from '@/lib/api';
 import { sevVar, timeAgo } from '@/lib/format';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -16,7 +17,7 @@ const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low
 
 export function ReportsPage() {
   const sessionsQuery = useSessions();
-  const { data: sessions, isFetching: sessionsFetching } = sessionsQuery;
+  const { data: sessions } = sessionsQuery;
   const list = useMemo(() => sessions ?? [], [sessions]);
   const [sessionParam, setSessionId] = useUrlState<string>('session', { default: '', history: 'replace' });
 
@@ -25,11 +26,7 @@ export function ReportsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
-  useEffect(() => {
-    if (!sessionId || sessionParam === sessionId) return;
-    if (sessionParam && sessionsFetching) return;
-    setSessionId(sessionId, 'replace');
-  }, [sessionId, sessionParam, sessionsFetching, setSessionId]);
+  usePinnedSession(sessionId, sessionParam, sessionsQuery.dataUpdatedAt, setSessionId);
 
   const [reportParam, setReportParam] = useUrlState<string>('report', { default: '' });
   const reportNow = useRef(reportParam);
