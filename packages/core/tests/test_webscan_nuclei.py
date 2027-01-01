@@ -48,6 +48,18 @@ def test_parser_handles_no_remediation():
     assert remediation_for(finding) == FIXES["headers"]
 
 
+def test_parser_names_the_matcher_in_the_title():
+    base = {"template-id": "http-missing-security-headers", "matched-at": "https://x",
+            "info": {"name": "HTTP Missing Security Headers", "severity": "info"}}
+    lines = [{**base, "matcher-name": "x-frame-options"}, {**base, "matcher-name": "strict-transport-security"}, base]
+    out = "\n".join(json.dumps(line) for line in lines)
+    assert [f["title"] for f in webscan.parse_nuclei_jsonl(out)] == [
+        "HTTP Missing Security Headers (x-frame-options)",
+        "HTTP Missing Security Headers (strict-transport-security)",
+        "HTTP Missing Security Headers",
+    ]
+
+
 def _match(**fields):
     return webscan.parse_nuclei_jsonl(json.dumps({
         "template-id": "tech-detect", "matched-at": "https://t", "info": {"name": "nginx"}, **fields}))[0]

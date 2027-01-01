@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useShellList, useOpenShell, useCloseShell } from '@/features/hooks';
 import { useShells } from '@/store/shells';
-import { disposeTerminal, reapTerminals } from '@/lib/terminals';
+import { disposeTerminal, readTerminalText, reapTerminals } from '@/lib/terminals';
 import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
@@ -18,6 +18,10 @@ const KIND_TONE: Record<ShellKind, string> = {
   interactive: 'var(--color-faint)',
 };
 
+function safeFileName(label: string): string {
+  return label.trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'terminal';
+}
+
 export function TerminalsPanel() {
   const sid = useUI((s) => s.activeSessionId);
   const query = useShellList(sid);
@@ -27,6 +31,21 @@ export function TerminalsPanel() {
   const openShell = useOpenShell(sid);
   const closeShell = useCloseShell(sid);
   const ordered = useMemo(() => orderShells(shells ?? []), [shells]);
+  const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
+  const currentClosed = current ? isShellClosed(current) : false;
+
+  const saveOutput = async () => {
+    if (!current) return;
+    const text = await readTerminalText(current.id);
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeFileName(current.label)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
 
   useEffect(() => {
     if (ordered.length === 0) return;
@@ -106,14 +125,22 @@ export function TerminalsPanel() {
         <Icon name="plus" size={13} />
         New
       </button>
+      {current && (
+        <button
+          type="button"
+          onClick={() => void saveOutput()}
+          data-tip="Save output"
+          aria-label="Save output"
+          className="ml-auto flex flex-none items-center gap-1 rounded-[var(--radius)] border border-transparent px-2 py-1.5 font-mono text-xs text-muted hover:bg-panel hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:justify-center"
+        >
+          <Icon name="download" size={13} />
+        </button>
+      )}
     </div>
   );
 
   if (loadFailed(query)) return <LoadError what="the shells" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
-
-  const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
-  const currentClosed = current ? isShellClosed(current) : false;
 
   return (
     <div className="flex h-full flex-col">

@@ -89,3 +89,19 @@ describe('Combobox with typed values', () => {
     expect(screen.getByText('No matches')).toBeInTheDocument();
   });
 });
+
+describe('Combobox accessible label', () => {
+  it('prepends the label to the trigger button name', () => {
+    render(
+      <Combobox
+        label="Images"
+        items={['alpha']}
+        getKey={(m) => m}
+        getLabel={(m) => m}
+        onSelect={() => undefined}
+        trigger={<span>Automatic</span>}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Images: Automatic' })).toBeInTheDocument();
+  });
+});

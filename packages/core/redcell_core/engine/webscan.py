@@ -62,8 +62,10 @@ def parse_nuclei_jsonl(output: str, target: str = "") -> list[dict[str, Any]]:
         info = obj.get("info") or {}
         classification = info.get("classification") or {}
         cwe_ids = classification.get("cwe-id") or []
+        title = info.get("name") or obj.get("template-id") or "nuclei finding"
+        matcher = obj.get("matcher-name")
         finding = {
-            "title": info.get("name") or obj.get("template-id") or "nuclei finding",
+            "title": f"{title} ({matcher})" if matcher else title,
             "severity": (info.get("severity") or "info").lower(),
             "location": obj.get("matched-at") or obj.get("host") or target,
             "cwe": (cwe_ids[0].upper() if cwe_ids else "").replace("CWE-CWE-", "CWE-"),
