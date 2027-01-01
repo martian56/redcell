@@ -11,7 +11,6 @@ import {
   EgressNote,
   FIELD_LABELS,
   INTERCEPTION_OPTIONS,
-  KIND_OPTIONS,
   ModelSelect,
   NOISE_OPTIONS,
   Seg,
@@ -25,6 +24,7 @@ import {
   valuesOf,
   type SettingsLookups,
 } from './fields';
+import { KIND_OPTIONS } from '@/lib/sessionKinds';
 
 type EditKey = SettingsField | 'egress';
 

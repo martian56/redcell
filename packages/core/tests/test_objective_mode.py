@@ -77,6 +77,28 @@ def test_result_message_states_the_result_first():
     assert "\u2014" not in text and "\u2013" not in text
 
 
+def test_unmet_message_lists_what_was_tried():
+    plan = [{"title": "Scan", "status": "done", "note": "2 ports"}, {"title": "Login"}, {"status": "done"}]
+    lines = obj.unmet_message("Capture the flag.", "the budget ran out", plan, []).splitlines()
+    tried = lines.index("What was tried:")
+    assert lines[tried + 1:-1] == ["- Scan (done, 2 ports)", "- Login (pending)"]
+
+
+def test_unmet_message_without_a_plan():
+    lines = obj.unmet_message("Capture the flag.", "the budget ran out", [], []).splitlines()
+    assert "No task plan was written before the run ended." in lines
+    assert "What was tried:" not in lines
+
+
+@pytest.mark.parametrize(("candidates", "shown"), [
+    (["a", "b", "c", "d"], ["Possible result seen but not confirmed: a, b, c"]),
+    ([], []),
+])
+def test_unmet_message_shows_up_to_three_candidates(candidates, shown):
+    lines = obj.unmet_message("Capture the flag.", "the budget ran out", [], candidates).splitlines()
+    assert [line for line in lines if line.startswith("Possible result")] == shown
+
+
 def _runner(instruction=None, brief=None):
     r = LiveRunner(object(), "run-obj")
     r.instruction, r.brief, r.run_name = instruction, brief, "shop"
