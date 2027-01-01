@@ -111,7 +111,7 @@ def load_skills(extra_dir: Path | None = None) -> list[Skill]:
 def _matches(term: str, haystack: str) -> bool:
     if " " in term:
         return term in haystack
-    return re.search(rf"\b{re.escape(term)}\b", haystack) is not None
+    return re.search(rf"(?<!\w){re.escape(term)}(?!\w)", haystack) is not None
 
 
 def _is_public_host(host: str) -> bool:
