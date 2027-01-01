@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Session, SessionSettingsValues } from '@redcell/api-client';
 import { useRuns, useSession, useUpdateSession } from '@/features/hooks';
 import { useUI } from '@/store/ui';
-import { Empty } from '@/components/ui/primitives';
+import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
@@ -49,8 +49,9 @@ export function SessionSettingsPanel() {
     setSaved(server);
   }
 
+  if (!sessionId) return <Empty>No active session.</Empty>;
   if (loadFailed(query)) return <LoadError what="the session" onRetry={query.refetch} />;
-  if (!sessionId || !session || !values || !saved) return <Empty>No active session.</Empty>;
+  if (!session || !values || !saved) return <div className="grid h-full place-items-center"><Spinner /></div>;
 
   const planning = session.status === 'planning';
   const patch = changedPatch(saved, values);

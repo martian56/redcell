@@ -27,6 +27,10 @@ const h = vi.hoisted(() => {
       setEnabled: vi.fn(async (name: string, enabled: boolean) => ({ ...detail(skills.find((s) => s.name === name)!), enabled })),
       remove: vi.fn(async () => undefined),
     },
+    plugins: {
+      list: vi.fn(async () => []),
+      marketplaces: vi.fn(async () => []),
+    },
   };
   return { skills, api, toast: vi.fn() };
 });
@@ -213,5 +217,18 @@ describe('PlaybooksPage', () => {
     fireEvent.click(rowFor('Kerberoasting'));
     const text = await screen.findByText(/Guidance for Kerberoasting/);
     expect(text.textContent).not.toContain('description:');
+  });
+
+  it('marks the active Playbooks or Plugins tab with aria-pressed', async () => {
+    renderPage();
+    await screen.findByText('Kerberoasting', { selector: '.nn' });
+    const playbooks = screen.getByRole('button', { name: 'Playbooks' });
+    const plugins = screen.getByRole('button', { name: 'Plugins' });
+    expect(playbooks).toHaveAttribute('aria-pressed', 'true');
+    expect(plugins).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(plugins);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Plugins' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByRole('button', { name: 'Playbooks' })).toHaveAttribute('aria-pressed', 'false');
   });
 });

@@ -328,3 +328,27 @@ async def test_previous_run_context_carries_plan_and_closing_message():
 @pytest.mark.asyncio
 async def test_previous_run_context_none_for_unknown_run():
     assert await LiveRunner(object(), "run-plan-missing")._previous_run_context() is None
+
+
+@pytest.mark.parametrize(("statuses", "rest"), [
+    ([], "no task plan was written"),
+    (["done", "pending"], "1 plan item not done"),
+    (["done", "pending", "in_progress"], "2 plan items not done"),
+])
+def test_cut_short_note_counts_the_open_tasks(statuses, rest):
+    tasks = [{"title": status, "status": status} for status in statuses]
+    note = plan_mod.cut_short_note("the token budget ran out", tasks)
+    assert note == f"Stopped at the budget limit: the token budget ran out, {rest}"
+
+
+def test_cut_short_message_lists_only_the_open_tasks():
+    tasks = [{"title": "Scan", "status": "done"}, {"title": "Login", "status": "pending"},
+             {"title": "Report", "status": "in_progress"}]
+    assert plan_mod.cut_short_message("N", tasks, can_continue=True).splitlines() == [
+        "N.", "Not done:", "- Login", "- Report", "Send a message to continue this run, or start a new run."]
+
+
+def test_cut_short_message_of_a_run_that_cannot_continue():
+    tasks = [{"title": "Scan", "status": "done"}]
+    assert plan_mod.cut_short_message("N", tasks, can_continue=False).splitlines() == [
+        "N.", "Start a new run to carry on."]
