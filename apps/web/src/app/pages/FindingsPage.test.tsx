@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -446,4 +446,91 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  it('shows Clear filters when filters hide every finding and keeps the chosen session', async () => {
+    function Where() {
+      return <div data-testid="where">{useLocation().search}</div>;
+    }
+    const origSessions = h.api.sessions.list.getMockImplementation();
+    h.api.sessions.list.mockImplementation(async () => [
+      { id: 's1', name: 'Lab', findingsCount: 10 },
+      { id: 's2', name: 'Other', findingsCount: 4 },
+    ]);
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { unmount } = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s2&severity=critical&status=fixed']}>
+            <FindingsPage />
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+      const clear = screen.getByRole('button', { name: 'Clear filters' });
+      expect(clear).toHaveClass('btn', 'sm', 'phone:min-h-[var(--rc-tap-min)]!');
+      fireEvent.click(clear);
+
+      expect(screen.getByTestId('where').textContent).toBe('?session=s2');
+      expect((await screen.findAllByText('SQL injection')).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText('Server banner').length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+      unmount();
+
+      const qc2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc2}>
+          <MemoryRouter initialEntries={['/findings?session=s2&severity=critical']}>
+            <FindingsPage />
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+      expect(screen.getByTestId('where').textContent).toBe('?session=s2');
+      expect((await screen.findAllByText('Weak TLS')).length).toBeGreaterThanOrEqual(1);
+    } finally {
+      if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
+    }
+  });
+
+  it('does not show Clear filters while loading or when a session has no findings', async () => {
+    const origList = h.api.findings.list.getMockImplementation();
+    const callsBefore = h.api.findings.list.mock.calls.length;
+    let resolvePending: (v: Finding[]) => void = () => {};
+    h.api.findings.list.mockImplementation(() => new Promise<Finding[]>((r) => { resolvePending = r; }));
+    try {
+      const qcPending = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const rPending = render(
+        <QueryClientProvider client={qcPending}>
+          <MemoryRouter initialEntries={['/findings?session=s1&severity=critical']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      await waitFor(() => expect(h.api.findings.list.mock.calls.length).toBeGreaterThan(callsBefore));
+      expect(screen.getByText('Loading...')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+      resolvePending([]);
+      expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+      rPending.unmount();
+
+      h.api.findings.list.mockImplementation(async () => []);
+      const qcEmpty = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qcEmpty}>
+          <MemoryRouter initialEntries={['/findings?session=s1']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
 });

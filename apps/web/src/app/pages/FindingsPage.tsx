@@ -169,7 +169,26 @@ export function FindingsPage() {
               <LoadError what="the findings" onRetry={findingsQuery.refetch} />
             ) : filtered.length === 0 ? (
               <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? 'Loading...' : 'No findings match.'}
+                {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? (
+                  'Loading...'
+                ) : (
+                  <>
+                    <div>No findings match.</div>
+                    {(sev !== 'all' || status !== 'all') && (findings ?? []).length > 0 && (
+                      <button
+                        type="button"
+                        className="btn sm phone:min-h-[var(--rc-tap-min)]!"
+                        style={{ marginTop: 10 }}
+                        onClick={() => {
+                          setSev('all');
+                          setStatus('all');
+                        }}
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             ) : (
               filtered.map((f) => {
