@@ -2364,6 +2364,7 @@ export function createMockClient(): ApiClient {
       },
     },
     system: createMockSystem(),
+    reconnectLive() {},
     notifications: (() => {
       const iso = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       let items: Notification[] = [
