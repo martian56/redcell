@@ -578,16 +578,6 @@ def parse_openvpn_config_dns(config: str) -> OpenVpnDnsConfig:
     return result
 
 
-def extract_openvpn_dns(tokens: list[str]) -> tuple[list[tuple[int | None, str]], list[str]]:
-    cfg = OpenVpnDnsConfig()
-    apply_openvpn_dns_tokens(tokens, cfg, pulled=False)
-    servers: list[tuple[int | None, str]] = [(None, ip) for ip in cfg.legacy_servers]
-    for prio in sorted(cfg.server_records):
-        for ip in cfg.server_records[prio].addresses:
-            servers.append((prio, ip))
-    return servers, cfg.domains
-
-
 def merge_dns_entries(
     servers: list[tuple[int | None, str]],
     domains: list[str],
@@ -794,7 +784,3 @@ def parse_wireguard(text: str) -> ParsedConfig:
         "warnings": warnings,
     }
     return ParsedConfig(kind=WIREGUARD, config="\n".join(out) + "\n", summary=summary, warnings=warnings)
-
-
-def wireguard_dns(summary: dict | None) -> list[str]:
-    return list((summary or {}).get("dns") or [])
