@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -380,5 +382,39 @@ describe('KnowledgePage paging', () => {
       expect(region).toHaveClass('max-h-[60vh]', 'overflow-y-auto', 'phone:max-h-none', 'phone:overflow-visible');
       expect(region.style.maxHeight).toBe('');
     });
+  });
+});
+
+describe('KnowledgePage colors', () => {
+  const tokens = readFileSync(resolve(import.meta.dirname, '../../styles/tokens.css'), 'utf8');
+  const token = (value: string) => /var\((--[\w-]+)\)/.exec(value)?.[1] ?? '';
+
+  beforeEach(() => {
+    h.client = createMockClient();
+  });
+
+  it.each([
+    [0.4, '--crit'],
+    [0.6, '--med'],
+    [0.9, '--ok'],
+  ])('draws the confidence bar of an entry at %s with defined colors', async (confidence, fill) => {
+    const [entry] = await h.client.memory.knowledge();
+    vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue([{ ...entry!, confidence }]);
+    renderAt('/knowledge?tab=knowledge');
+    const track = (await screen.findByText(`${confidence * 100}%`)).previousElementSibling as HTMLElement;
+    const bar = track.firstElementChild as HTMLElement;
+    expect(token(bar.style.background)).toBe(fill);
+    expect(tokens).toContain(`${fill}:`);
+    expect(token(track.style.background)).toBe('--line');
+    expect(tokens).toContain('--line:');
+  });
+
+  it('draws the line between search results with a defined color', async () => {
+    const [entry] = await h.client.memory.knowledge();
+    vi.spyOn(h.client.memory, 'search').mockResolvedValue([{ ...entry!, content: 'Found entry' }]);
+    renderAt('/knowledge?q=sqli');
+    const row = (await screen.findAllByText('Found entry')).map((el) => el.closest<HTMLElement>('.fitem')).find(Boolean)!;
+    expect(token(row.style.borderBottom)).toBe('--line');
+    expect(tokens).toContain('--line:');
   });
 });
