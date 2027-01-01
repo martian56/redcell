@@ -18,6 +18,7 @@ import type {
   FindingHistoryAction,
   FindingHistoryEntry,
   FindingStatus,
+  CoverageHostEntry,
   Host,
   InterceptionEvent,
   InterceptionRule,
@@ -731,6 +732,13 @@ function createSkillsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): 
       await delay();
       const parsed = parseSkillDoc(name, body);
       const key = parsed.name.toLowerCase();
+      const skills = effective();
+      const slug = skillSlug(parsed.name);
+      const owner = skills.find((s) => skillSlug(s.name) === slug);
+      if (owner && !skills.some((s) => s.name.toLowerCase() === key)) {
+        const detail = `The playbook ${owner.name} already uses the command /${slug}. Choose another name.`;
+        throw Object.assign(new Error('409 Conflict'), { status: 409, detail });
+      }
       rows.set(key, { ...rows.get(key), name: parsed.name, body, enabled: rows.get(key)?.enabled ?? true });
       return find(parsed.name);
     },
@@ -872,6 +880,22 @@ export function createMockClient(): ApiClient {
       createdAt: new Date().toISOString(),
     });
   };
+
+  const coverageRows = (sessionId: string): CoverageHostEntry[] =>
+    db.hosts
+      .filter((host) => host.sessionId === sessionId)
+      .map((host) => {
+        const entries = db.coverage.filter((entry) => entry.hostId === host.id);
+        return {
+          hostId: host.id,
+          host: host.host,
+          ip: host.ip,
+          tools: entries.map((entry) => entry.tool),
+          hits: entries.reduce((sum, entry) => sum + entry.hits, 0),
+          lastTested: entries.map((entry) => entry.lastTested).sort().at(-1),
+          tested: entries.length > 0,
+        };
+      });
 
   const eventTemplates: Array<Pick<EventMsg, 'source' | 'type' | 'text'>> = [
     { source: 'web-exploit', type: 'tool', text: 'sqlmap -u ".../search?q=1" --batch --dump' },
@@ -1696,9 +1720,13 @@ export function createMockClient(): ApiClient {
     },
 
     proxy: {
-      async history() {
+      async history(sessionId) {
         await delay();
-        return structuredClone(db.proxy);
+        return structuredClone(
+          db.proxy
+            .filter((p) => p.sessionId === sessionId)
+            .map(({ sessionId: _sessionId, ...entry }) => entry),
+        );
       },
       async evidence(_sessionId, findingId) {
         await delay();
@@ -1729,13 +1757,20 @@ export function createMockClient(): ApiClient {
     },
 
     coverage: {
-      async stats() {
+      async stats(sessionId) {
         await delay();
-        return { totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 };
+        const rows = coverageRows(sessionId);
+        const tested = rows.filter((row) => row.tested).length;
+        return {
+          totalHosts: rows.length,
+          testedHosts: tested,
+          coveragePct: rows.length ? Math.round((tested / rows.length) * 1000) / 10 : 0,
+          totalHits: rows.reduce((sum, row) => sum + row.hits, 0),
+        };
       },
-      async hosts() {
+      async hosts(sessionId) {
         await delay();
-        return [];
+        return coverageRows(sessionId);
       },
     },
 

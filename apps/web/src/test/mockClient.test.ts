@@ -371,6 +371,26 @@ describe('findings', () => {
   });
 });
 
+describe('coverage', () => {
+  it('computes the stats from the hosts of the session', async () => {
+    const hosts = await client.coverage.hosts('ses-acme');
+    expect(hosts.some((host) => host.tested)).toBe(true);
+    expect(hosts.some((host) => !host.tested)).toBe(true);
+    const tested = hosts.filter((host) => host.tested).length;
+    expect(await client.coverage.stats('ses-acme')).toEqual({
+      totalHosts: hosts.length,
+      testedHosts: tested,
+      coveragePct: (tested / hosts.length) * 100,
+      totalHits: hosts.reduce((sum, host) => sum + host.hits, 0),
+    });
+  });
+
+  it('returns zeros for a session without hosts', async () => {
+    expect(await client.coverage.hosts('ses-none')).toEqual([]);
+    expect(await client.coverage.stats('ses-none')).toEqual({ totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 });
+  });
+});
+
 describe('servers.test', () => {
   it('reports a reachable private host as connected', async () => {
     const server = await client.servers.create({ name: 'lab', host: '10.0.0.5', username: 'root' });
@@ -842,5 +862,22 @@ describe('the steps of a demo agent that finishes', () => {
     }
     expect(finished.size).toBeGreaterThan(0);
     expect(moved).toEqual([]);
+  });
+});
+
+describe('demo proxy history', () => {
+  it('returns entries only for the requested session', async () => {
+    const c = createMockClient();
+    const acme = await c.proxy.history('ses-acme');
+    expect(acme.length).toBe(4);
+    expect(acme.every((e) => !('sessionId' in e))).toBe(true);
+
+    const created = await c.sessions.create({
+      name: 'Fresh session',
+      client: 'Example',
+      scope: [],
+      targets: ['https://example.com'],
+    });
+    expect(await c.proxy.history(created.id)).toEqual([]);
   });
 });

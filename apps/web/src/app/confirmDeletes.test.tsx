@@ -93,7 +93,7 @@ describe('deletes ask first', () => {
     },
     {
       what: 'a session', ui: <table><tbody><SessionRow s={session} onOpen={vi.fn()} /></tbody></table>,
-      open: () => screen.getByRole('button', { name: 'Delete' }),
+      open: () => screen.getByRole('button', { name: 'Delete Acme web' }),
       says: 'Delete session "Acme web"? This cannot be undone.', call: h.removeSession.mutate, id: 'ses-1',
     },
     {
