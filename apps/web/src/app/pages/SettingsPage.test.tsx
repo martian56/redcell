@@ -501,6 +501,43 @@ describe('SettingsPage unsaved changes', () => {
     }
   });
 
+  it('leaves after one confirmation when the Settings path changed behind the dialog', async () => {
+    window.history.replaceState(null, '', '/overview');
+    const { unmount } = render(
+      <BrowserRouter>
+        <Link to="/settings?tab=execution">Settings</Link>
+        <Link to="/settings/?tab=scope">Scope link</Link>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </BrowserRouter>,
+    );
+    try {
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      fireEvent.click(screen.getByRole('link', { name: 'Scope link' }));
+      await waitFor(() => expect(where()).toBe('/settings/?tab=scope'));
+      act(() => window.history.back());
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      fireEvent.change(await screen.findByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+
+      act(() => window.history.back());
+      await screen.findByRole('dialog');
+      await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+      act(() => window.history.forward());
+      await waitFor(() => expect(where()).toBe('/settings/?tab=scope'));
+
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(where()).toBe('/overview'));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
   it('does not ask when a Settings link differs only by a trailing slash', () => {
     renderWithLinks('/settings/?tab=execution');
     fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });

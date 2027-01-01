@@ -124,6 +124,7 @@ export function SettingsPage() {
     url: location.pathname + location.search + location.hash,
     state: window.history.state as unknown,
   });
+  const leaving = useRef(false);
 
   useEffect(() => {
     lastHistory.current = {
@@ -172,15 +173,14 @@ export function SettingsPage() {
     };
     const indexOf = (state: unknown) => (state as { idx?: number } | null)?.idx ?? Number.NaN;
     let restoring = false;
-    let leaving = false;
     const onPopState = (e: PopStateEvent) => {
       if (restoring) {
         restoring = false;
         e.stopImmediatePropagation();
         return;
       }
-      if (leaving) {
-        leaving = false;
+      if (leaving.current) {
+        leaving.current = false;
         return;
       }
       if (isHere(window.location.pathname)) {
@@ -199,7 +199,7 @@ export function SettingsPage() {
         askLeave(() => {
           const delta = targetIdx - indexOf(window.history.state);
           if (delta) {
-            leaving = true;
+            leaving.current = true;
             window.history.go(delta);
           }
         });
