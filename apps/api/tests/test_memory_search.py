@@ -139,6 +139,12 @@ def test_search_falls_back_to_keywords_when_nothing_can_embed(memory):
     assert r.status_code == 200 and [m["summary"] for m in r.json()] == [tag]
 
 
+@pytest.mark.parametrize("limit", [-1, 0, 501])
+def test_search_refuses_a_limit_out_of_range(client, limit):
+    r = client.post("/api/v1/memory/search", json={"query": "sql injection", "limit": limit})
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == ["body", "limit"]
+
+
 def test_the_default_is_automatic_with_the_local_model(client):
     _choose(client, {"mode": "automatic"})
     status = client.get("/api/v1/capabilities/embeddings").json()

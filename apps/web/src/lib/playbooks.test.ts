@@ -9,6 +9,7 @@ import {
   stripFrontmatter,
   withFrontmatterName,
 } from './playbooks';
+import { KIND_OPTIONS } from './sessionKinds';
 
 const doc = '---\nname: SQL injection testing\ndescription: Test inputs.\nkinds: [network]\n---\n\n## Steps\n\nProbe it.\n';
 
@@ -48,6 +49,7 @@ describe('playbook labels', () => {
   it('names kinds and treats an empty list as all kinds', () => {
     expect(kindsLabel(['network', 'osint'])).toBe('Network, OSINT');
     expect(kindsLabel([])).toBe('All kinds');
+    expect(kindsLabel(['code'])).toBe(KIND_OPTIONS.find((k) => k.value === 'code')?.label);
   });
 
   it('picks delete, reset or nothing', () => {
