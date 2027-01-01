@@ -79,6 +79,26 @@ def test_list_and_detail_builtin():
         assert c.get(_url("No such playbook")).status_code == 404
 
 
+def test_new_playbook_cannot_take_the_command_of_another():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        assert c.put(_url("Widget Audit"), json={"body": _doc("Widget Audit")}).status_code == 200
+        r = c.put(_url("widget-audit"), json={"body": _doc("widget-audit")})
+        assert r.status_code == 409
+        assert "Widget Audit" in r.json()["detail"] and "/widget-audit" in r.json()["detail"]
+        assert "widget-audit" not in _by_name(c.get(BASE).json())
+        r = c.put(_url("Widget Audit"), json={"body": _doc("Widget Audit", body="Check them twice.")})
+        assert r.status_code == 200 and "Check them twice." in r.json()["body"]
+        assert c.put(_url("widget audit"), json={"body": _doc("widget audit")}).status_code == 200
+
+        # A built-in playbook that is turned off keeps its command, and it can still be replaced.
+        assert c.patch(_url(SQLI), json={"enabled": False}).status_code == 200
+        taken = "sql-injection-testing"
+        assert c.put(_url(taken), json={"body": _doc(taken)}).status_code == 409
+        assert c.put(_url(SQLI), json={"body": _doc(SQLI)}).status_code == 200
+
+
 def test_create_custom_then_delete():
     asyncio.run(_boot())
     with TestClient(app) as c:
