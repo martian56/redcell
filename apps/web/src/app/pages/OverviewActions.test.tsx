@@ -14,7 +14,8 @@ const AI_KEY = 'Add an AI provider key';
 const NGROK = 'Connect ngrok for reverse shells';
 
 function Path() {
-  return <div data-testid="path">{useLocation().pathname}</div>;
+  const { pathname, search } = useLocation();
+  return <div data-testid="path">{pathname + search}</div>;
 }
 
 function show() {
@@ -70,9 +71,9 @@ describe('recommended actions', () => {
     expect(screen.queryByText('Recommended actions')).not.toBeInTheDocument();
   });
 
-  it('opens the settings from a step', async () => {
+  it('opens the integrations settings from the ngrok step', async () => {
     show();
     fireEvent.click(await screen.findByRole('button', { name: 'Add ngrok token' }));
-    expect(screen.getByTestId('path')).toHaveTextContent('/settings');
+    expect(screen.getByTestId('path').textContent).toBe('/settings?tab=integrations');
   });
 });
