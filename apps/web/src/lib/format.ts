@@ -21,7 +21,7 @@ export function sevShort(s: Severity): string {
 }
 
 export function fmtTokens(n: number): string {
-  if (n >= 1e6) return `${(n / 1e6).toFixed(2)}M`;
+  if (n >= 999_950) return `${(n / 1e6).toFixed(2)}M`;
   if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
   return String(n);
 }

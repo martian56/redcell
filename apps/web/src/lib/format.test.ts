@@ -42,8 +42,11 @@ describe('fmtTokens', () => {
   it('formats thousands with one decimal and a k suffix', () => {
     expect(fmtTokens(1000)).toBe('1.0k');
     expect(fmtTokens(1500)).toBe('1.5k');
+    expect(fmtTokens(999_949)).toBe('999.9k');
   });
   it('formats millions with two decimals and an M suffix', () => {
+    expect(fmtTokens(999_950)).toBe('1.00M');
+    expect(fmtTokens(999_999)).toBe('1.00M');
     expect(fmtTokens(1_000_000)).toBe('1.00M');
     expect(fmtTokens(2_500_000)).toBe('2.50M');
   });
