@@ -14,6 +14,7 @@ export function Combobox<T>({
   getMeta,
   onSelect,
   trigger,
+  label,
   placeholder = 'Search…',
   pageSize = 6,
   width = 280,
@@ -29,6 +30,7 @@ export function Combobox<T>({
   getMeta?: (t: T) => string;
   onSelect: (t: T) => void;
   trigger: ReactNode;
+  label?: string;
   placeholder?: string;
   pageSize?: number;
   width?: number;
@@ -116,6 +118,11 @@ export function Combobox<T>({
         }}
         className={cn('flex items-center', block && 'w-full')}
       >
+        {label ? (
+          <>
+            <span className="sr-only">{label}:</span>{' '}
+          </>
+        ) : null}
         {trigger}
       </button>
       {open && pos

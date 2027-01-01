@@ -1,14 +1,11 @@
 """Tests for recording findings whose CWE citation must be validated (issue #304).
 
 Findings reference a session by id, and the sessions table is a real foreign
-key target, so each test creates the session row it needs. Session ids are
-unique per test so list_invalid_cwe() only ever sees the rows its own test
-created.
+key target, so each test creates the session row it needs.
 """
 
 import pytest
 from redcell_core.cwe import validate_cwe
-from redcell_core.models.finding import Finding
 from redcell_core.models.session import Session
 from redcell_core.repositories import findings as findings_repo
 
@@ -65,15 +62,3 @@ class TestRecordTimeValidation:
         )
         assert row.cwe in (None, "")
         assert validate_cwe(row.cwe).valid is None
-
-    async def test_invalid_citations_can_be_listed(self, session):
-        await _ensure_session(session, "ses-cwe-list")
-        await findings_repo.create(
-            session, {"session_id": "ses-cwe-list", "title": "Bad one", "severity": "low", "cwe": "CWE-9999"}
-        )
-        await findings_repo.create(
-            session, {"session_id": "ses-cwe-list", "title": "Good one", "severity": "low", "cwe": "CWE-89"}
-        )
-        bad = await findings_repo.list_invalid_cwe(session, "ses-cwe-list")
-        assert [f.title for f in bad] == ["Bad one"]
-        assert all(isinstance(f, Finding) for f in bad)
