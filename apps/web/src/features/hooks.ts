@@ -866,45 +866,6 @@ export function useDeleteReport() {
   });
 }
 
-/** Chat/steer history with live assistant replies. */
-export function useChat(runId: string | null) {
-  const api = useApi();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setMessages([]);
-    setLoaded(false);
-    if (!runId) return;
-    api.chat
-      .history(runId)
-      .then((h) => {
-        if (active) setMessages((live) => [...h, ...live.filter((m) => !h.some((x) => x.id === m.id))]);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoaded(true);
-      });
-    // Dedupe by id: the operator's own message echoes back over the socket,
-    // and StrictMode can double-fire.
-    const add = (m: ChatMessage) =>
-      setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
-    const unsub = api.chat.subscribe(runId, add);
-    return () => {
-      active = false;
-      unsub();
-    };
-  }, [api, runId]);
-
-  const send = async (text: string, opts?: ChatSendOptions) => {
-    if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
-    const msg = await api.chat.send(runId, text.trim(), opts);
-    setMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
-  };
-
-  return { messages, send, loaded };
-}
-
 function sameAttachments(a: ChatMessage, b: ChatMessage): boolean {
   return JSON.stringify(a.attachments ?? null) === JSON.stringify(b.attachments ?? null);
 }
@@ -1154,6 +1115,18 @@ export function usePlan(runId: string | null) {
     queryFn: () => api.runs.plan(runId as string),
     enabled: !!runId,
     refetchInterval: live ? 15_000 : false,
+  });
+}
+
+export function useLiveUpdatesHealth() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['system', 'health'],
+    queryFn: () => api.system.health(),
+    enabled: typeof api.system?.health === 'function',
+    refetchInterval: (q) => (q.state.data?.checks.redis === 'down' ? 3_000 : 10_000),
+    refetchOnWindowFocus: true,
+    retry: false,
   });
 }
 

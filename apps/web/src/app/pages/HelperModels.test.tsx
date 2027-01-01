@@ -27,7 +27,9 @@ describe('Helper models settings', () => {
   it('lists the helper tasks with what automatic resolves to', async () => {
     renderCard();
     const voice = (await screen.findByText('Voice and audio')).closest('[data-helper]') as HTMLElement;
-    await waitFor(() => expect(within(voice).getByText('Automatic (gpt-4o-mini-transcribe)')).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Voice and audio: Automatic (gpt-4o-mini-transcribe)' })).toBeInTheDocument(),
+    );
     expect(
       within(voice).getByText('Automatic: gpt-4o-mini-transcribe, the cheapest capable model on OpenAI.'),
     ).toBeInTheDocument();
@@ -44,26 +46,23 @@ describe('Helper models settings', () => {
 
   it('picks a model for a task and goes back to automatic', async () => {
     const onChange = renderCard();
-    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
-    await waitFor(() => expect(within(images).getByText('Automatic (gpt-5.6)')).toBeInTheDocument());
-    fireEvent.click(within(images).getByText('Automatic (gpt-5.6)'));
+    const picker = await screen.findByRole('button', { name: 'Images: Automatic (gpt-5.6)' });
+    fireEvent.click(picker);
     fireEvent.click(await screen.findByText('gpt-5.6', { selector: 'button *, button' }));
     expect(onChange).toHaveBeenCalledWith({ see_image: { provider: 'openai', model: 'gpt-5.6' } });
   });
 
   it('offers Main model to send the content to the run model itself', async () => {
     const onChange = renderCard();
-    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
-    await waitFor(() => expect(within(images).getByText('Automatic (gpt-5.6)')).toBeInTheDocument());
-    fireEvent.click(within(images).getByText('Automatic (gpt-5.6)'));
+    const picker = await screen.findByRole('button', { name: 'Images: Automatic (gpt-5.6)' });
+    fireEvent.click(picker);
     fireEvent.click(await screen.findByText('Main model', { selector: 'button *, button' }));
     expect(onChange).toHaveBeenCalledWith({ see_image: { provider: '', model: '', main: true } });
   });
 
   it('shows Main model when it is chosen', async () => {
     renderCard({ see_image: { provider: '', model: '', main: true } });
-    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
-    expect(within(images).getByText('Main model')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Images: Main model' })).toBeInTheDocument();
   });
 
   it('says when the capabilities of the main model are not known', () => {
@@ -77,8 +76,7 @@ describe('Helper models settings', () => {
 
   it('shows a chosen model in its row', async () => {
     renderCard({ hear_audio: { provider: 'openai', model: 'whisper-1' } });
-    const voice = (await screen.findByText('Voice and audio')).closest('[data-helper]') as HTMLElement;
-    expect(within(voice).getByText('whisper-1')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Voice and audio: whisper-1' })).toBeInTheDocument();
   });
 
   it('describes native handling without naming a helper', () => {
@@ -91,9 +89,8 @@ describe('Helper models settings', () => {
 
   it('takes a typed model id for a provider that is set up', async () => {
     const onChange = renderCard();
-    const images = (await screen.findByText('Images')).closest('[data-helper]') as HTMLElement;
-    await waitFor(() => expect(within(images).getByText('Automatic (gpt-5.6)')).toBeInTheDocument());
-    fireEvent.click(within(images).getByText('Automatic (gpt-5.6)'));
+    const picker = await screen.findByRole('button', { name: 'Images: Automatic (gpt-5.6)' });
+    fireEvent.click(picker);
     fireEvent.change(await screen.findByPlaceholderText('Search models…'), { target: { value: 'text-model' } });
     const offers = await screen.findAllByRole('button', { name: /Use "text-model"/ });
     const openai = offers.find((o) => o.textContent?.includes('OpenAI'))!;
