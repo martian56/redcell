@@ -50,6 +50,8 @@ class ContextMixin:
             hosts = await hosts_repo.list_for_session(s, self.session_id)
             events = await events_repo.list_for_run(s, self.run_id, limit=100)
 
+        findings = [f for f in findings if getattr(f, "status", "") != "dismissed"]
+
         summary_parts = [f"Run: {self.run_name}"]
         asked = self._objective_state().text or (self.instruction or "").strip() or (self.brief or "").strip()
         if asked:
