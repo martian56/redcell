@@ -3,7 +3,8 @@ import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
 import { errorDetail } from '@/lib/errors';
-import { formatBytes, timeAgo } from '@/lib/format';
+import { formatBytes } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
@@ -80,7 +81,7 @@ export function FilesPanel() {
                   <span>·</span>
                   <span>{formatBytes(f.size)}</span>
                   <span>·</span>
-                  <span>{timeAgo(f.createdAt)}</span>
+                  <span><TimeAgo iso={f.createdAt} /></span>
                 </div>
               </div>
               <button
