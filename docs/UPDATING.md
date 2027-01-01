@@ -196,16 +196,18 @@ After the restart, the Updates page shows the new version and reads Up to date.
 The version endpoint returns the running and latest versions. It needs a signed-in session, so sign in first and pass the session cookie with the request:
 
 ```bash
-IFS= read -rp "Username: " username
-IFS= read -rsp "Password: " password; echo
-cookies=$(mktemp)
-printf '{"username":"%s","password":"%s"}' "$username" "$password" |
-  curl -fsS -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login &&
-  curl -fsS -b "$cookies" https://your-domain/api/v1/system/version
-rm -f "$cookies"; unset username password
+(
+  cookies=$(mktemp)
+  trap 'rm -f "$cookies"' EXIT
+  IFS= read -rp "Username: " username
+  IFS= read -rsp "Password: " password; echo
+  printf '{"username":"%s","password":"%s"}' "$username" "$password" |
+    curl -fsS -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login &&
+    curl -fsS -b "$cookies" https://your-domain/api/v1/system/version
+)
 ```
 
-The password is read from the prompt, so it does not end up in the shell history. If your username or password contains a `"` or a `\`, type a `\` before that character. If the sign-in fails, `curl` prints the error and the version is not requested: 401 means the username or password is wrong.
+The password is read from the prompt, so it does not end up in the shell history. The session cookie is deleted when the commands finish or you press Ctrl+C. If your username or password contains a `"` or a `\`, type a `\` before that character. If the sign-in fails, `curl` prints the error and the version is not requested: 401 means the username or password is wrong.
 
 `docker compose ps` should show the app containers recently recreated.
 
