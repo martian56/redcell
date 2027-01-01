@@ -396,7 +396,10 @@ export function useRetestFinding() {
     meta: { failure: 'Could not start the retest.' },
     mutationFn: ({ sessionId, findingId }: { sessionId: string; findingId: string }) =>
       api.findings.retest(sessionId, findingId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      toast('Retest started.', 'success');
+    },
   });
 }
 
@@ -406,7 +409,11 @@ export function useRetestAllFindings() {
   return useMutation({
     meta: { failure: 'Could not start the retests.' },
     mutationFn: (sessionId: string) => api.findings.retestAll(sessionId),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['findings'] }),
+    onSuccess: ({ queued }) => {
+      void qc.invalidateQueries({ queryKey: ['findings'] });
+      if (queued === 0) toast('There are no findings to retest.', 'info');
+      else toast(`Retest started for ${queued} finding${queued === 1 ? '' : 's'}.`, 'success');
+    },
   });
 }
 

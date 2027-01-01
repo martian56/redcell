@@ -218,4 +218,32 @@ describe('FindingsPanel', () => {
     fireEvent.click(within(screen.getByRole('listbox')).getByText('Most severe first'));
     expect(rowIds()).toEqual(['f-crit', 'f-high-top', 'f-high-low', 'f-info']);
   });
+
+  it('shows a toast when Retest starts for a finding', async () => {
+    h.toast.mockReset();
+    const base = createMockClient();
+    const retest = vi.fn(base.findings.retest);
+    h.client = { ...base, findings: { ...base.findings, retest } };
+    show();
+    const row = (await screen.findByText('RC-001')).closest('tr') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Retest' }));
+    await waitFor(() => expect(retest).toHaveBeenCalledWith('ses-acme', 'RC-001'));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Retest started.', 'success'));
+  });
+
+  it.each([
+    [4, 'Retest started for 4 findings.', 'success'],
+    [1, 'Retest started for 1 finding.', 'success'],
+    [0, 'There are no findings to retest.', 'info'],
+  ])('shows a toast when Retest All queues %d findings', async (queued, message, tone) => {
+    h.toast.mockReset();
+    const base = createMockClient();
+    const retestAll = vi.fn(async () => ({ queued }));
+    h.client = { ...base, findings: { ...base.findings, retestAll } };
+    show();
+    await screen.findByText('RC-001');
+    fireEvent.click(screen.getByRole('button', { name: 'Retest All' }));
+    await waitFor(() => expect(retestAll).toHaveBeenCalledWith('ses-acme'));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith(message, tone));
+  });
 });
