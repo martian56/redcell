@@ -195,6 +195,10 @@ def _strip_marker(text: str, marker: str) -> str:
     """Drop the sentinel line (and the trailing prompt fragment) from captured
     output, so callers see just what the command printed. An interactive shell
     echoes the command back, sentinel included, so that echo is dropped too."""
+    echoed = text.find(marker + ":$?")
+    if echoed >= 0:
+        line_end = text.find("\n", echoed)
+        text = text[line_end + 1:] if line_end >= 0 else ""
     marker_low = marker.lower()
     text = "".join(
         line for line in text.splitlines(keepends=True)

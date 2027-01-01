@@ -188,6 +188,18 @@ def test_strip_marker_handles_long_marker_free_line():
     assert pivot._strip_marker(f"{long_line}\nRCabcdef123456:0\n", "RCabcdef123456") == long_line
 
 
+def test_strip_marker_drops_a_wrapped_posix_echo():
+    text = "$ cat /etc/very-long-pa \rth; echo RCabc:$?\r\n$ cat /etc/very-long-path; echo RCabc:$?\r\nroot\r\nRCabc:0\r\n$ "
+    assert pivot._strip_marker(text, "RCabc") == "root"
+
+
+def test_strip_marker_keeps_a_powershell_error_that_quotes_the_command():
+    text = ("nosuch : The term 'nosuch' is not recognized\r\nAt line:1 char:31\r\n"
+            '+ nosuch; $_ok = $?; Write-Output "RCabc:$_rc"\r\n    + CategoryInfo : ObjectNotFound\r\nRCabc:1\r\n')
+    out = pivot._strip_marker(text, "RCabc")
+    assert out.startswith("nosuch : The term") and out.endswith("ObjectNotFound") and "RCabc" not in out
+
+
 def test_format_command_powershell_prioritizes_final_cmdlet_status():
     cmd = pivot._format_command("cmd /c exit 1; Write-Output ok", "RC1", "powershell")
     assert "$_ok = $?" in cmd
