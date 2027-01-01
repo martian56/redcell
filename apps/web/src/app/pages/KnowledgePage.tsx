@@ -55,7 +55,7 @@ function ConfidenceBar({ value }: { value: number }) {
           width: 48,
           height: 4,
           borderRadius: 2,
-          background: 'var(--border2)',
+          background: 'var(--line)',
           display: 'inline-block',
           position: 'relative',
           overflow: 'hidden',
@@ -68,7 +68,7 @@ function ConfidenceBar({ value }: { value: number }) {
             top: 0,
             bottom: 0,
             width: `${pct}%`,
-            background: pct >= 80 ? 'var(--ok)' : pct >= 50 ? 'var(--warn)' : 'var(--crit)',
+            background: pct >= 80 ? 'var(--ok)' : pct >= 50 ? 'var(--med)' : 'var(--crit)',
             borderRadius: 2,
           }}
         />
@@ -456,7 +456,7 @@ export function KnowledgePage() {
               searchResults.map((item, i) => {
                 const isMemory = 'summary' in item;
                 return (
-                  <div key={`sr-${i}`} className="fitem" style={{ padding: '10px 14px', borderBottom: '1px solid var(--border)' }}>
+                  <div key={`sr-${i}`} className="fitem" style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
                     <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px', marginRight: 8 }}>
                       {isMemory ? 'engagement' : 'knowledge'}
                     </span>
