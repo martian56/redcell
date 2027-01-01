@@ -23,6 +23,7 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 _FAILURE_OUTPUT = 1500
 _SUBDOMAIN_RECORD_LIMIT = 100
 _SECRET_RECORD_LIMIT = 30
+_SECRET_SCAN_LIMIT = 200
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
 _MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
@@ -120,10 +121,10 @@ class ToolsetMixin:
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
         from .. import secrets_scan
         path = str(args.get("path") or "/src").strip() or "/src"
-        res = await self._exec(secrets_scan.build_grep_command(path))
+        res = await self._exec(secrets_scan.build_grep_command(path, max_hits=_SECRET_SCAN_LIMIT))
         if self._was_interrupted(res):
             return {"interrupted": True}
-        hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "")
+        hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "", max_hits=_SECRET_SCAN_LIMIT)
         attempted = hits[:_SECRET_RECORD_LIMIT]
         omitted = hits[_SECRET_RECORD_LIMIT:]
         recorded_count = 0

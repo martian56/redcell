@@ -444,6 +444,18 @@ async def test_run_secret_scan_reports_omitted_hits(monkeypatch):
     assert "15 were not recorded" in out["note"]
 
 
+async def test_run_secret_scan_lists_every_hit_the_scan_returned(monkeypatch):
+    r = _runner("\n".join(f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(150)), exit_code=0)
+
+    async def fake_finding(f, **kw):
+        return {"recorded": True}
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert (out["secrets"], out["recorded"], out["not_recorded"]) == (150, 30, 120)
+    assert out["omitted"][-1] == "/src/f149.py:150"
+
+
 async def test_run_secret_scan_within_limit_has_no_omitted_note(monkeypatch):
     lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(30)]
     r = _runner("\n".join(lines), exit_code=0)
