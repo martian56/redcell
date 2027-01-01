@@ -240,6 +240,8 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
     exclusions = [e.strip() for e in body.exclusions if e.strip()]
     if problem := draft.exclusion_problem(exclusions):
         raise HTTPException(422, problem)
+    if body.noise_profile not in draft.NOISE:
+        raise HTTPException(422, f"noise_profile must be one of {', '.join(draft.NOISE)}.")
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
