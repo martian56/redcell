@@ -14,7 +14,7 @@ async def list_for_session(s: AsyncSession, sid: str, *, status: str | None = No
     if status:
         stmt = stmt.where(Listener.status == status)
     stmt = search(stmt, q, [Listener.bind, Listener.kind])
-    stmt = paginate(stmt, limit, offset)
+    stmt = paginate(stmt.order_by(Listener.created_at, Listener.id), limit, offset)
     return list((await s.scalars(stmt)).all())
 
 

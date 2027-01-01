@@ -22,7 +22,7 @@ async def list_for_session(s: AsyncSession, sid: str, *, kind: str | None = None
     if status:
         stmt = stmt.where(Shell.status == status)
     stmt = search(stmt, q, [Shell.label, Shell.host])
-    stmt = paginate(stmt, limit, offset)
+    stmt = paginate(stmt.order_by(Shell.created_at, Shell.id), limit, offset)
     return list((await s.scalars(stmt)).all())
 
 
