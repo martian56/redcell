@@ -24,6 +24,7 @@ import { toast } from '@/components/ui/toast';
 import { Switch } from '@/components/ui/Switch';
 import { useUI } from '@/store/ui';
 import { oneOf, useUrlState } from '@/lib/urlState';
+import { notifyPermission, requestNotifyPermission, type NotifyPermission } from '@/lib/notify';
 import { EmbeddingModel } from './EmbeddingModel';
 import { HelperModels } from './HelperModels';
 import { ContextLimits } from './ContextLimits';
@@ -83,10 +84,35 @@ export function SettingsPage() {
   const [confirm, confirmDialog] = useConfirm();
   const autoOpenPanels = useUI((s) => s.autoOpenPanels);
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
+  const [notifPerm, setNotifPerm] = useState<NotifyPermission>(() => notifyPermission());
 
   const location = useLocation();
   const navigate = useNavigate();
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
+
+  useEffect(() => {
+    setNotifPerm(notifyPermission());
+    if (tab !== 'notifications') return;
+    const refresh = () => setNotifPerm(notifyPermission());
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    let permStatus: PermissionStatus | undefined;
+    let cancelled = false;
+    navigator.permissions
+      ?.query({ name: 'notifications' as PermissionName })
+      .then((status) => {
+        if (cancelled) return;
+        permStatus = status;
+        status.addEventListener('change', refresh);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+      permStatus?.removeEventListener('change', refresh);
+    };
+  }, [tab]);
   const [draft, setDraft] = useState<Settings | null>(null);
   const [saved, setSaved] = useState<Settings | null>(null);
   const [keyFor, setKeyFor] = useState<ProviderCatalogEntry | null>(null);
@@ -292,7 +318,7 @@ export function SettingsPage() {
       <div className="settings">
         <div className="subnav">
           {TABS.map((t) => (
-            <button type="button" key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <button type="button" key={t.id} className={tab === t.id ? 'on' : ''} aria-pressed={tab === t.id} onClick={() => setTab(t.id)}>
               {t.label}
             </button>
           ))}
@@ -320,6 +346,7 @@ export function SettingsPage() {
                       <span className="label">Provider</span>
                       <Combobox
                         block
+                        label="Provider"
                         items={providers}
                         current={provider}
                         getKey={(p) => p.id}
@@ -334,6 +361,7 @@ export function SettingsPage() {
                       {models.length > 0 ? (
                         <Combobox
                           block
+                          label="Model"
                           items={models}
                           current={draft.llm.model}
                           getKey={(m) => m}
@@ -361,7 +389,7 @@ export function SettingsPage() {
                     <span className="label">Reasoning effort</span>
                     <div className="seg" style={{ width: 'fit-content' }}>
                       {(['low', 'medium', 'high', 'xhigh'] as const).map((v) => (
-                        <button type="button" key={v} className={draft.llm.reasoningEffort === v ? 'on' : ''} onClick={() => setLLM({ reasoningEffort: v })}>
+                        <button type="button" key={v} className={draft.llm.reasoningEffort === v ? 'on' : ''} aria-pressed={draft.llm.reasoningEffort === v} onClick={() => setLLM({ reasoningEffort: v })}>
                           {v === 'xhigh' ? 'xHigh' : v[0]!.toUpperCase() + v.slice(1)}
                         </button>
                       ))}
@@ -620,6 +648,39 @@ export function SettingsPage() {
                     onChange={setAutoOpenPanels}
                     label="Open panels when the agent starts using them"
                   />
+                </div>
+                <div className="formrow">
+                  <div>
+                    <div className="ft">Browser notifications</div>
+                    <div className="fd">
+                      {notifPerm === 'granted'
+                        ? 'On. You get an alert when a run waits for your answer and this tab is in the background.'
+                        : notifPerm === 'denied'
+                          ? 'Blocked by this browser. Allow notifications for this site in the browser settings.'
+                          : notifPerm === 'unsupported'
+                            ? 'Not supported in this browser.'
+                            : 'Off. Turn them on to get an alert when a run waits for your answer and this tab is in the background.'}
+                    </div>
+                  </div>
+                  {notifPerm === 'default' ? (
+                    <button
+                      type="button"
+                      className="btn phone:min-h-[var(--rc-tap-min)]!"
+                      onClick={() => {
+                        void requestNotifyPermission().then((next) => setNotifPerm(next));
+                      }}
+                    >
+                      Enable browser notifications
+                    </button>
+                  ) : (
+                    <span className="cs">
+                      {notifPerm === 'granted'
+                        ? 'Enabled'
+                        : notifPerm === 'denied'
+                          ? 'Blocked'
+                          : 'Not supported'}
+                    </span>
+                  )}
                 </div>
                 <button type="button" className="btn pri" disabled={save.isPending} aria-busy={save.isPending} onClick={onSave}>
                   Save notifications
