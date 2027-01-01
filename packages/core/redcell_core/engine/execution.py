@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from ..config import settings
-from ..schemas import ExecutionSettings
+from ..schemas import DEFAULT_KALI_IMAGE, DEFAULT_MOBILE_IMAGE, ExecutionSettings
 
 OnOutput = Callable[[str], Awaitable[None]]
 KILL_TIMEOUT = 10.0
@@ -429,7 +429,7 @@ class RemoteDockerBackend(ExecutionBackend):
     supports_vpn = True
 
     def __init__(self, host: str, user: str, password: str | None = None, private_key: str | None = None,
-                 image: str = "redcell/kali:latest", name: str = "redcell-exec",
+                 image: str = DEFAULT_KALI_IMAGE, name: str = "redcell-exec",
                  proxy_env: dict[str, str] | None = None, mounts: list[str] | None = None,
                  vpn: str | None = None) -> None:
         self.host = host
@@ -739,7 +739,7 @@ class DeviceHostBackend(RemoteDockerBackend, _RedroidProvision):
     kind = "device-host"
 
     def __init__(self, host: str, user: str | None = None, password: str | None = None,
-                 private_key: str | None = None, image: str = "ghcr.io/martian56/redcell-mobile:latest",
+                 private_key: str | None = None, image: str = DEFAULT_MOBILE_IMAGE,
                  name: str = "redcell-exec", proxy_env: dict[str, str] | None = None,
                  mounts: list[str] | None = None,
                  redroid_image: str = "redroid/redroid:13.0.0_64only-latest",
@@ -770,7 +770,7 @@ class LocalDeviceHostBackend(LocalDockerBackend, _RedroidProvision):
 
     kind = "local-device-host"
 
-    def __init__(self, image: str = "ghcr.io/martian56/redcell-mobile:latest",
+    def __init__(self, image: str = DEFAULT_MOBILE_IMAGE,
                  name: str = "redcell-exec", proxy_env: dict[str, str] | None = None,
                  mounts: list[str] | None = None,
                  redroid_image: str = "redroid/redroid:13.0.0_64only-latest",
