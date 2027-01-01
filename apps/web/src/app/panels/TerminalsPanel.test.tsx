@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render as baseRender, screen } from '@testing-library/react';
+import { act, fireEvent, render as baseRender, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { Shell } from '@redcell/api-client';
@@ -7,7 +7,13 @@ import type { Shell } from '@redcell/api-client';
 const h = vi.hoisted(() => {
   const ui = { activeSessionId: 'ses-1' as string | null };
   const state = { shells: [] as Shell[], fetching: false };
-  return { ui, state, close: vi.fn(async () => undefined), open: vi.fn() };
+  return {
+    ui,
+    state,
+    close: vi.fn(async () => undefined),
+    open: vi.fn(),
+    readTerminalText: vi.fn(async () => 'line 1\nline 2'),
+  };
 });
 
 vi.mock('@/store/ui', () => ({
@@ -21,6 +27,7 @@ vi.mock('@/features/hooks', () => ({
 vi.mock('@/lib/terminals', () => ({
   disposeTerminal: vi.fn(),
   reapTerminals: vi.fn(),
+  readTerminalText: h.readTerminalText,
 }));
 vi.mock('./Terminal', () => ({
   Terminal: ({ shellId, closed }: { shellId: string; closed?: boolean }) => (
@@ -260,4 +267,40 @@ it('does not change the URL when a new terminal opens after you left the panel',
   await act(async () => opened(shell('sh-new', {})));
 
   expect(screen.getByTestId('path')).toHaveTextContent('/elsewhere');
+});
+
+it('hides Save output when no shell is open and downloads sanitized label.txt when open', async () => {
+  const { rerender } = render(<TerminalsPanel />);
+  expect(screen.queryByRole('button', { name: 'Save output' })).not.toBeInTheDocument();
+
+  h.state.shells = [shell('rev-1', { label: 'root@target: /tmp', status: 'closed' })];
+  rerender(<TerminalsPanel />);
+
+  const saveBtn = screen.getByRole('button', { name: 'Save output' });
+  expect(saveBtn).toHaveAttribute('data-tip', 'Save output');
+  expect(saveBtn).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:term');
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+  const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  let downloadedName = '';
+  const origAppend = document.body.appendChild.bind(document.body);
+  const appendSpy = vi.spyOn(document.body, 'appendChild').mockImplementation((node) => {
+    if (node instanceof HTMLAnchorElement) downloadedName = node.download;
+    return origAppend(node);
+  });
+
+  try {
+    fireEvent.click(saveBtn);
+    expect(h.readTerminalText).toHaveBeenCalledWith('rev-1');
+    await waitFor(() => expect(createUrl).toHaveBeenCalledTimes(1));
+    expect(downloadedName).toBe('root_target_tmp.txt');
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+    expect(revokeUrl).toHaveBeenCalledWith('blob:term');
+  } finally {
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+    clickSpy.mockRestore();
+    appendSpy.mockRestore();
+  }
 });
