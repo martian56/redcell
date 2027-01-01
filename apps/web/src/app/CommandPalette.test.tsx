@@ -47,6 +47,23 @@ describe('CommandPalette', () => {
     expect(screen.getByText('burp')).toBeTruthy();
   });
 
+  it('tells screen readers which result is picked', () => {
+    render(<CommandPalette open onClose={() => {}} />);
+    const input = screen.getByRole('combobox', { name: 'Search' });
+    const picked = () => screen.getByRole('option', { selected: true });
+    expect(input).toHaveAttribute('aria-controls', screen.getByRole('listbox', { name: 'Results' }).id);
+    expect(input).toHaveAttribute('aria-activedescendant', picked().id);
+    expect(picked()).toHaveTextContent('New session');
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(picked()).toHaveTextContent('Overview');
+    expect(input).toHaveAttribute('aria-activedescendant', picked().id);
+
+    fireEvent.change(input, { target: { value: 'nothing like this' } });
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+  });
+
   it('scrolls the highlighted item into view with the arrow keys', () => {
     const original = Element.prototype.scrollIntoView;
     const scrollIntoView = vi.fn();
@@ -57,7 +74,7 @@ describe('CommandPalette', () => {
       scrollIntoView.mockClear();
 
       fireEvent.keyDown(input, { key: 'ArrowDown' });
-      const second = screen.getByRole('button', { name: /Overview/ });
+      const second = screen.getByRole('option', { name: /Overview/ });
       expect(second).toHaveClass('act');
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(scrollIntoView.mock.contexts[0]).toBe(second);
@@ -65,7 +82,7 @@ describe('CommandPalette', () => {
       scrollIntoView.mockClear();
       fireEvent.keyDown(input, { key: 'ArrowUp' });
       fireEvent.keyDown(input, { key: 'ArrowUp' });
-      const last = screen.getByRole('button', { name: /Updates/ });
+      const last = screen.getByRole('option', { name: /Updates/ });
       expect(last).toHaveClass('act');
       expect(scrollIntoView).toHaveBeenCalledTimes(2);
       expect(scrollIntoView.mock.contexts[1]).toBe(last);
