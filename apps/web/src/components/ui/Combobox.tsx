@@ -159,7 +159,7 @@ export function Combobox<T>({
                           setOpen(false);
                         }}
                         className={cn(
-                          'flex w-full flex-col rounded-[4px] px-2.5 py-1.5 text-left',
+                          'flex w-full flex-col rounded-[4px] px-2.5 py-1.5 text-left phone:min-h-[var(--rc-tap-min)] phone:justify-center',
                           active ? 'bg-accent-dim' : 'hover:bg-elev',
                         )}
                       >
@@ -183,7 +183,7 @@ export function Combobox<T>({
                     type="button"
                     disabled={clampPage === 0}
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
+                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40 phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
                   >
                     <Icon name="chevronLeft" size={14} />
                   </button>
@@ -194,7 +194,7 @@ export function Combobox<T>({
                     type="button"
                     disabled={clampPage >= pages - 1}
                     onClick={() => setPage((p) => Math.min(pages - 1, p + 1))}
-                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
+                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40 phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
                   >
                     <Icon name="chevronRight" size={14} />
                   </button>

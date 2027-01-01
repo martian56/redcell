@@ -248,7 +248,7 @@ export function Dropdown<T extends string>({
                     onChange(o.value);
                   }}
                   className={cn(
-                    'flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-xs',
+                    'flex w-full items-center gap-2 rounded-[4px] px-2.5 py-1.5 text-left text-xs phone:min-h-[var(--rc-tap-min)]',
                     o.value === value ? 'bg-accent-dim text-accent-ink' : 'text-muted hover:bg-elev hover:text-text',
                   )}
                 >
