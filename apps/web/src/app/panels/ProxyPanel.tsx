@@ -1,9 +1,10 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, NO_STATUS, OTHER_METHOD, PROXY_METHODS, PROXY_STATUS_BUCKETS } from '@/features/panelFilters';
 import { copyText } from '@/lib/clipboard';
+import { toCurl } from '@/lib/curl';
 import { TimeAgo } from '@/components/ui/TimeAgo';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
@@ -60,9 +61,37 @@ function DetailBlock({ label, text }: { label: string; text: string | null | und
   );
 }
 
+function CopyCurlButton({ command }: { command: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+
+  useEffect(() => () => {
+    if (timer.current !== undefined) window.clearTimeout(timer.current);
+  }, []);
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        void copyText(command).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (timer.current !== undefined) window.clearTimeout(timer.current);
+          timer.current = window.setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+      className="inline-flex h-6 select-none items-center gap-1.5 rounded-[var(--radius)] border border-transparent bg-elev px-2 text-[11px] font-semibold text-text transition hover:brightness-110 phone:min-h-[var(--rc-tap-min)] phone:px-3 phone:text-xs"
+    >
+      <Icon name={copied ? 'check' : 'copy'} className={copied ? 'h-3 w-3 text-accent' : 'h-3 w-3'} />
+      {copied ? 'Copied' : 'Copy as curl'}
+    </button>
+  );
+}
+
 function EntryDetail({ entry, sessionId }: { entry: ProxyEntry; sessionId: string }) {
   const { data: findings } = useFindings(sessionId);
   const bind = useBindEvidence(sessionId);
+  const curl = toCurl(entry);
 
   const findingOptions = (findings ?? [])
     .filter((f) => f.status !== 'dismissed')
@@ -72,7 +101,7 @@ function EntryDetail({ entry, sessionId }: { entry: ProxyEntry; sessionId: strin
     <tr className="panel-card-detail">
       <td colSpan={7} className="bg-panel2 p-0">
         <div className="max-w-full overflow-hidden px-4 py-3 phone:px-3">
-          <div className="flex items-center gap-2 mb-3">
+          <div className="flex flex-wrap items-center gap-2 mb-3">
             {entry.findingId && (
               <span className="rounded bg-accent-dim px-2 py-0.5 font-mono text-[10px] font-bold text-accent-ink">
                 EVIDENCE
@@ -90,6 +119,7 @@ function EntryDetail({ entry, sessionId }: { entry: ProxyEntry; sessionId: strin
                 width={320}
               />
             )}
+            {curl && <CopyCurlButton command={curl} />}
           </div>
           <div className="grid grid-cols-2 gap-4 phone:grid-cols-1">
             <div className="min-w-0">
