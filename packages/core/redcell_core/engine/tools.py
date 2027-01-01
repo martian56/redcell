@@ -688,7 +688,7 @@ EXECUTOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "osint_subdomains",
-            "description": "Passive subdomain enumeration with subfinder. Parses discovered subdomains and records each as a host on the attack surface. Returns a structured sample. Use on OSINT and recon engagements.",
+            "description": "Passive subdomain enumeration with subfinder. Parses discovered subdomains and records up to the first 100 as hosts on the attack surface. When more are found, the result reports how many were recorded and how many were not. Returns a structured sample of up to 40. Use on OSINT and recon engagements.",
             "parameters": {
                 "type": "object",
                 "properties": {
