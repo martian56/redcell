@@ -180,9 +180,9 @@ describe('ProxyPanel copy buttons', () => {
     vi.useFakeTimers();
     await press('Copy request headers');
     act(() => vi.advanceTimersByTime(1000));
-    await press('Copied');
+    await press('Copied request headers');
     act(() => vi.advanceTimersByTime(1000));
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copied request headers' })).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(600));
     expect(screen.getByRole('button', { name: 'Copy request headers' })).toBeInTheDocument();
   });
@@ -191,7 +191,7 @@ describe('ProxyPanel copy buttons', () => {
     await openRow({ requestHeaders: 'Host: a' });
     await press('Copy request headers');
     writeText.mockRejectedValue(new Error('denied'));
-    await press('Copied');
+    await press('Copied request headers');
     expect(useToasts.getState().toasts).toMatchObject([{ title: 'Could not copy to clipboard', tone: 'error' }]);
     expect(screen.getByRole('button', { name: 'Copy request headers' })).toBeInTheDocument();
   });
