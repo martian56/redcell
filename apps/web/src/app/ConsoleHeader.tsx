@@ -247,7 +247,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       {run && !(wait && !otherLive) && (
         <span className={`pill ${pillCls}`}>
           <span className="d" />
-          {pillTxt}
+          <span className={wait ? 'phone:sr-only' : 'truncate phone:max-w-[72px]'}>{pillTxt}</span>
         </span>
       )}
       {wait && (
