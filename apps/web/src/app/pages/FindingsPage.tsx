@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
@@ -48,6 +48,7 @@ export function FindingsPage() {
   const { data: findings, isLoading: findingsLoading } = findingsQuery;
   const setStatusM = useSetFindingStatus();
   const detailRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
@@ -71,6 +72,21 @@ export function FindingsPage() {
   const pick = (id: string) => {
     setSelId(id);
     if (isMobile) showDetails();
+  };
+
+  const onFindingKey = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.fitem[data-id]') ?? []);
+      const at = rows.indexOf(e.currentTarget);
+      const next = rows[at + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (next?.dataset.id) {
+        next.focus();
+        setSelId(next.dataset.id, 'replace');
+      }
+      return;
+    }
+    onActivate(() => pick(id))(e);
   };
 
   // The finding a link opened the page on. Its details are brought into view once it has loaded.
@@ -148,7 +164,7 @@ export function FindingsPage() {
       </div>
       <div className="tri">
         <div className="card">
-          <div style={{ padding: 0 }}>
+          <div style={{ padding: 0 }} ref={listRef}>
             {loadFailed(findingsQuery) ? (
               <LoadError what="the findings" onRetry={findingsQuery.refetch} />
             ) : filtered.length === 0 ? (
@@ -170,10 +186,11 @@ export function FindingsPage() {
                     {head}
                     <div
                       className={`fitem${f.id === selId ? ' sel' : ''}${f.status === 'dismissed' ? ' dismissed' : ''}`}
+                      data-id={f.id}
                       role="button"
                       tabIndex={0}
                       onClick={() => pick(f.id)}
-                      onKeyDown={onActivate(() => pick(f.id))}
+                      onKeyDown={(e) => onFindingKey(e, f.id)}
                     >
                       <span className={`sev ${f.severity}`} />
                       <span className="fid mono">{shortId(f.id)}</span>
