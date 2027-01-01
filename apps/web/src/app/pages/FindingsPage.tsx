@@ -9,7 +9,7 @@ import {
   findingStatusLabel,
 } from '@/features/findingStatus';
 import { Select } from '@/components/ui/Dropdown';
-import { SEVERITIES, sevVar } from '@/lib/format';
+import { SEVERITIES, SEVERITY_LABEL, sevVar } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
@@ -18,13 +18,6 @@ import { Link } from 'react-router-dom';
 import { runPath } from '../useConsoleRun';
 import { FilterMenu, onActivate } from './shared';
 
-const SEV_LABEL: Record<Severity, string> = {
-  critical: 'Critical',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  info: 'Info',
-};
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const shortId = (id: string) => id.replace(/^find-|^f-/, '').slice(0, 6);
 const CWE_ID_PATTERN = /\bCWE-0*([1-9]\d*)\b/i;
@@ -131,7 +124,7 @@ export function FindingsPage() {
           prefix="Severity: "
           value={sev}
           onChange={setSev}
-          options={[{ value: 'all', label: 'All' }, ...SEVERITIES.map((s) => ({ value: s, label: SEV_LABEL[s] }))]}
+          options={[{ value: 'all', label: 'All' }, ...SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s] }))]}
         />
         <FilterMenu
           prefix="Status: "
@@ -167,7 +160,7 @@ export function FindingsPage() {
                   f.severity !== lastSev ? (
                     <div className="grp" key={`g-${f.severity}`}>
                       <span className="gs" style={{ background: sevVar(f.severity) }} />
-                      {SEV_LABEL[f.severity]} <span className="gc">{counts[f.severity]}</span>
+                      {SEVERITY_LABEL[f.severity]} <span className="gc">{counts[f.severity]}</span>
                     </div>
                   ) : null;
                 lastSev = f.severity;

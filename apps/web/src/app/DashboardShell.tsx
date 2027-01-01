@@ -240,7 +240,7 @@ export function DashboardShell() {
               {sub && <span className="sub">{sub}</span>}
               <div className="grow" />
               {showNew && (
-                <button type="button" className="btn pri" onClick={() => navigate('/new')}>
+                <button type="button" className="btn pri" aria-label="New session" onClick={() => navigate('/new')}>
                   <Icon name="plus" />
                   <span className="btn-lbl">New session</span>
                 </button>

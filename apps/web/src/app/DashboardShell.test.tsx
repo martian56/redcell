@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -97,4 +99,26 @@ it('asks the open page before signing out', async () => {
   await act(async () => leave());
   await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
   clear();
+});
+
+it('names the New session button on a phone', async () => {
+  const style = document.createElement('style');
+  style.textContent = readFileSync(path.resolve(import.meta.dirname, '../styles/mobile.css'), 'utf8');
+  document.head.appendChild(style);
+  document.documentElement.classList.add('rc-phone');
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/sessions']}>
+          <DashboardShell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const header = document.querySelector('header')!;
+    expect(getComputedStyle(within(header).getByText('New session')).display).toBe('none');
+    expect(within(header).getByRole('button', { name: 'New session' })).toBeInTheDocument();
+  } finally {
+    document.documentElement.classList.remove('rc-phone');
+    style.remove();
+  }
 });
