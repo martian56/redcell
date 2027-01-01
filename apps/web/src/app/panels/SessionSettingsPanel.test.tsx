@@ -41,6 +41,31 @@ beforeEach(() => {
   h.ui.activeSessionId = 'ses-initech';
 });
 
+describe('Session settings loading', () => {
+  it('shows a spinner instead of saying there is no session while loading', async () => {
+    const get = h.client.sessions.get.bind(h.client.sessions);
+    let resolveSession: (value: Awaited<ReturnType<typeof get>>) => void = () => undefined;
+    vi.spyOn(h.client.sessions, 'get').mockReturnValue(
+      new Promise((resolve) => {
+        resolveSession = resolve;
+      }),
+    );
+
+    const { container } = renderPanel();
+    expect(screen.queryByText('No active session.')).toBeNull();
+    expect(container.querySelector('.animate-spin')).toBeInTheDocument();
+
+    resolveSession(await get('ses-initech'));
+    expect(await screen.findByText(/Changes apply to the next run/)).toBeInTheDocument();
+  });
+
+  it('says there is no active session when no session is selected', () => {
+    h.ui.activeSessionId = null;
+    renderPanel();
+    expect(screen.getByText('No active session.')).toBeInTheDocument();
+  });
+});
+
 describe('Session settings egress', () => {
   it('choosing a VPN clears and disables the proxy, and the reverse', async () => {
     renderPanel();

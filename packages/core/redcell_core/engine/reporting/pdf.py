@@ -232,10 +232,14 @@ REPORT_SUBTITLES = {
 }
 
 
+# A4 less the two 20 mm margins and the 6 pt padding on each side of the frame.
+COVER_TEXT_WIDTH = A4[0] - 40 * mm - 12
+
+
 def _cover(st, ctx) -> list:
     out: list = []
     out.append(Spacer(1, 6 * mm))
-    logo = _logo_image(ctx.get("logo_data_url"), max_h=22 * mm)
+    logo = _logo_image(ctx.get("logo_data_url"), max_w=COVER_TEXT_WIDTH, max_h=22 * mm)
     if logo is not None:
         out.append(logo)
         out.append(Spacer(1, 10 * mm))
@@ -279,15 +283,15 @@ def _cover(st, ctx) -> list:
     return out
 
 
-def _logo_image(data_url, max_h):
+def _logo_image(data_url, max_w, max_h):
     if not data_url or "," not in data_url:
         return None
     try:
         raw = base64.b64decode(data_url.split(",", 1)[1])
         img = Image(BytesIO(raw))
-        ratio = img.imageWidth / max(1, img.imageHeight)
-        img.drawHeight = max_h
-        img.drawWidth = max_h * ratio
+        scale = min(max_w / max(1, img.imageWidth), max_h / max(1, img.imageHeight))
+        img.drawWidth = img.imageWidth * scale
+        img.drawHeight = img.imageHeight * scale
         img.hAlign = "LEFT"
         return img
     except Exception:
@@ -375,7 +379,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     spans = []
     if vector:
         spans.append(len(meta))
-        meta.append([_p("CVSS Vector", st["label"]), _p(vector, st["mono"]), blank, blank])
+        meta.append([_p("CVSS Vector", st["label"]), _verbatim(vector, st["mono"]), blank, blank])
     meta.append([_p("CWE", st["label"]), _p(f.cwe or "-", st["meta"]),
                  _p("Status", st["label"]), _p(_status_label(f.status, kind), _status_style(st, f.status))])
     retest_status = getattr(f, "retest_status", None)
@@ -386,7 +390,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         spans.append(len(meta))
         meta.append([_p("Retest", st["label"]), _p(retest_label, st["meta"]), blank, blank])
     spans.append(len(meta))
-    meta.append([_p("Location", st["label"]), _p(f.location or "-", st["meta"]), blank, blank])
+    meta.append([_p("Location", st["label"]), _verbatim(f.location or "-", st["meta"]), blank, blank])
     mt = Table(meta, colWidths=[22 * mm, None, 18 * mm, 26 * mm])
     mt.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
@@ -412,7 +416,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
         block.append(_verbatim(ev, st["evidence"]))
     if evidence_entries:
         for pe in evidence_entries[:5]:
-            block.append(_p(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
+            block.append(_verbatim(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
             parts = []
             if pe.request_headers:
                 parts.append(f"Request Headers:\n{_clip(pe.request_headers, 600)}")
@@ -441,7 +445,7 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     if references:
         block.append(_p("References", st["label"]))
         for ref in references:
-            block.append(_p(ref, st["small"]))
+            block.append(_verbatim(ref, st["small"]))
     block.append(HRFlowable(width="100%", thickness=0.4, color=RULE, spaceBefore=8, spaceAfter=8))
     return block
 
@@ -541,7 +545,7 @@ def build_pdf(ctx: dict) -> bytes:
         rows = [[_p("Host", st["label"]), _p("IP", st["label"]), _p("Ports", st["label"]),
                  _p("Tech", st["label"]), _p("Source", st["label"])]]
         for h in hosts:
-            rows.append([_p(h.host, st["meta"]), _p(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
+            rows.append([_verbatim(h.host, st["meta"]), _verbatim(h.ip or "-", st["meta"]), _p(_ports_text(h.ports), st["small"]),
                          _p(", ".join(h.tech or []) or "-", st["small"]), _p(h.source or "-", st["small"])])
         t = Table(rows, colWidths=[None, 28 * mm, 40 * mm, 36 * mm, 22 * mm], repeatRows=1, splitInRow=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
@@ -560,7 +564,7 @@ def build_pdf(ctx: dict) -> bytes:
                  _p("Source", st["label"])]]
         for x in loot:
             rows.append([_p(x.kind, st["small"]), _p(x.label, st["meta"]),
-                         _p((x.value or "")[:60], st["mono"]), _p(x.source or "-", st["small"])])
+                         _verbatim((x.value or "")[:60], st["mono"]), _p(x.source or "-", st["small"])])
         t = Table(rows, colWidths=[20 * mm, None, 55 * mm, 26 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),
                                ("LINEBELOW", (0, 0), (-1, -1), 0.4, RULE),
@@ -577,7 +581,7 @@ def build_pdf(ctx: dict) -> bytes:
         rows = [[_p("Type", st["label"]), _p("Where", st["label"]), _p("What", st["label"]),
                  _p("Why it is still there", st["label"])]]
         for a in left:
-            rows.append([_p(a.kind, st["small"]), _p(where_left(a), st["mono"]), _p(a.description or "-", st["small"]),
+            rows.append([_p(a.kind, st["small"]), _verbatim(where_left(a), st["mono"]), _p(a.description or "-", st["small"]),
                          _p(a.note or "not yet cleaned up", st["small"])])
         t = Table(rows, colWidths=[18 * mm, 55 * mm, None, 40 * mm], repeatRows=1)
         t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), PANEL),

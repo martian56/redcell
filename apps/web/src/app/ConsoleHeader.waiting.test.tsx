@@ -144,6 +144,17 @@ describe('ConsoleHeader waiting for the operator', () => {
     expect(screen.getByRole('button', { name: /waiting for your answer/i })).toBeInTheDocument();
   });
 
+  it('leaves only the dot of the viewed run on a phone while another run is waiting', () => {
+    h.state.runs = h.make(true);
+    useUI.setState({ activeRunId: 'run-1' });
+    const { unmount } = renderHeader();
+    expect(screen.getByText('completed')).toHaveClass('phone:sr-only');
+    unmount();
+    h.state.runs = h.make(false);
+    renderHeader();
+    expect(screen.getByText('completed')).not.toHaveClass('phone:sr-only');
+  });
+
   it('shows Waiting for approval, updates the tab title, and focuses the approval in Chat', () => {
     h.state.runs = h.make('approval');
     const reveal = vi.spyOn(useWorkspace.getState(), 'revealPanel');
