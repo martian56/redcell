@@ -1004,40 +1004,111 @@ const eventTime = (e: EventMsg) => {
   return Number.isNaN(t) ? Number.MAX_VALUE : t;
 };
 
-function mergeEvents(live: EventMsg[], history: EventMsg[], max: number): EventMsg[] {
-  const seen = new Set(live.map((e) => e.id));
-  return [...live, ...history.filter((e) => !seen.has(e.id))]
-    .sort((a, b) => eventTime(b) - eventTime(a))
-    .slice(0, max);
+interface EventLogState {
+  events: EventMsg[];
+  hasMore: boolean;
 }
 
-/** Run event stream, newest first, capped. Loads durable history on mount, then merges live events. */
+const EMPTY_LOG: EventLogState = { events: [], hasMore: false };
+
+function mergeEvents(live: EventMsg[], history: EventMsg[], cap?: number): { events: EventMsg[]; cut: boolean } {
+  const seen = new Set(live.map((e) => e.id));
+  const merged = [...live, ...history.filter((e) => !seen.has(e.id))]
+    .sort((a, b) => eventTime(b) - eventTime(a));
+  if (cap === undefined || merged.length <= cap) return { events: merged, cut: false };
+  return { events: merged.slice(0, cap), cut: true };
+}
+
+function leavesGap(shown: EventMsg[], page: EventMsg[], max: number): boolean {
+  const oldest = shown[shown.length - 1];
+  const last = page[page.length - 1];
+  if (!oldest || !last || page.length < max) return false;
+  return eventTime(last) > eventTime(oldest) && !shown.some((e) => e.id === last.id);
+}
+
+/** Run event stream, newest first. Loads durable history on mount, merges live events, and pages older ones. */
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
-  const [events, setEvents] = useState<EventMsg[]>([]);
+  const [state, setState] = useState<EventLogState>(EMPTY_LOG);
+  const logRef = useRef<EventLogState>(EMPTY_LOG);
+  const setLog = useCallback((next: EventLogState) => {
+    logRef.current = next;
+    setState(next);
+  }, []);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
+  const expandedRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const beforeDropRef = useRef<EventMsg[] | null>(null);
+  const dropsRef = useRef(0);
+  const lateRef = useRef<EventMsg[]>([]);
+  const genRef = useRef(0);
+  const pageRef = useRef(0);
+
   useEffect(() => {
-    setEvents([]);
+    expandedRef.current = false;
+    loadingMoreRef.current = false;
+    beforeDropRef.current = null;
+    lateRef.current = [];
+    setLog(EMPTY_LOG);
+    setLoadingMore(false);
+    setLoadMoreFailed(false);
     setFailed(false);
-  }, [api, runId, max, setFailed]);
+    return () => {
+      genRef.current += 1;
+    };
+  }, [api, runId, max, setFailed, setLog]);
 
   useEffect(() => {
     let active = true;
     if (!runId) return;
-    const load = () =>
-      api.events.history(runId, { limit: max }).then((h) => {
-        if (!active) return;
-        setEvents((live) => mergeEvents(live, h, max));
+    let requested = 0;
+    let applied = 0;
+    const load = () => {
+      const request = (requested += 1);
+      const drops = dropsRef.current;
+      return api.events.history(runId, { limit: max }).then((h) => {
+        if (!active || request < applied) return;
+        applied = request;
+        const { events: shown, hasMore } = logRef.current;
+        const restart = leavesGap(beforeDropRef.current ?? shown, h, max);
+        if (restart) {
+          pageRef.current += 1;
+          expandedRef.current = false;
+          loadingMoreRef.current = false;
+          lateRef.current = [];
+          setLoadingMore(false);
+        }
+        const { events, cut } = mergeEvents(shown, h, expandedRef.current || loadingMoreRef.current ? undefined : max);
+        setLog({ events, hasMore: restart || (expandedRef.current ? hasMore : h.length >= max || cut) });
+        beforeDropRef.current = drops === dropsRef.current ? null : events;
         settle(true);
       });
+    };
     const link = trackLink(`events:${runId}`, load);
     // Subscribe first so no live event is lost while history loads.
     const unsub = api.events.subscribe(
       runId,
       (e) => {
-        setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, max)));
+        const { events: shown, hasMore } = logRef.current;
+        if (shown.some((x) => x.id === e.id)) return;
+        const growing = expandedRef.current || loadingMoreRef.current;
+        const oldest = shown[shown.length - 1];
+        if (growing && hasMore && oldest && eventTime(e) < eventTime(oldest)) {
+          if (loadingMoreRef.current) lateRef.current.push(e);
+          return;
+        }
+        const { events, cut } = mergeEvents([e], shown, growing ? undefined : max);
+        setLog({ events, hasMore: hasMore || cut });
       },
-      link.report,
+      (up) => {
+        if (!up) {
+          dropsRef.current += 1;
+          beforeDropRef.current ??= logRef.current.events;
+        }
+        link.report(up);
+      },
     );
     const since = loads.current;
     load().catch(() => {
@@ -1048,8 +1119,48 @@ export function useRunEventLog(runId: string | null, max = 60) {
       unsub();
       link.release();
     };
-  }, [api, runId, max, attempt, settle, loads]);
-  return { events, failed, retry };
+  }, [api, runId, max, attempt, settle, loads, setLog]);
+
+  const loadMore = useCallback(async () => {
+    if (!runId || loadingMoreRef.current || !logRef.current.hasMore) return;
+    const gen = genRef.current;
+    const page = (pageRef.current += 1);
+    const stale = () => gen !== genRef.current || page !== pageRef.current;
+    const offset = logRef.current.events.length;
+    lateRef.current = [];
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreFailed(false);
+    try {
+      const older = await api.events.history(runId, { limit: max, offset });
+      if (stale() || leavesGap(logRef.current.events, older, max)) return;
+      if (older.length > 0) expandedRef.current = true;
+      const { events } = mergeEvents(logRef.current.events, older);
+      const hasMore = older.length >= max;
+      const oldest = events[events.length - 1];
+      const late = lateRef.current.filter((e) => !hasMore || !oldest || eventTime(e) >= eventTime(oldest));
+      setLog({ events: mergeEvents(events, late).events, hasMore });
+    } catch {
+      if (stale()) return;
+      setLoadMoreFailed(true);
+    } finally {
+      if (!stale()) {
+        loadingMoreRef.current = false;
+        lateRef.current = [];
+        setLoadingMore(false);
+      }
+    }
+  }, [api, runId, max, setLog]);
+
+  return {
+    events: state.events,
+    failed,
+    retry,
+    hasMore: state.hasMore,
+    loadingMore,
+    loadMoreFailed,
+    loadMore,
+  };
 }
 
 export function useRunEvents(runId: string | null, max = 60): EventMsg[] {

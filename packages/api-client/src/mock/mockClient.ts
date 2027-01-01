@@ -907,6 +907,29 @@ export function createMockClient(): ApiClient {
     { source: 'listener', type: 'net', text: 'heartbeat from session #3 (10.0.3.9)' },
   ];
 
+  const seededRuns = new Set(db.runs.map((r) => r.id));
+  const eventLogs = new Map<string, EventMsg[]>();
+
+  const eventLog = (runId: string): EventMsg[] => {
+    const known = eventLogs.get(runId);
+    if (known) return known;
+    const newest = Date.now();
+    const log = Array.from({ length: seededRuns.has(runId) ? 200 : eventTemplates.length }, (_, i): EventMsg => {
+      const tpl = eventTemplates[i % eventTemplates.length]!;
+      return { ...tpl, id: nid('ev'), ts: new Date(newest - i * 5000).toISOString(), runId };
+    });
+    eventLogs.set(runId, log);
+    return log;
+  };
+
+  const eventSubs = new Map<string, Set<(e: EventMsg) => void>>();
+  const eventTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+  const logEvent = (e: EventMsg) => {
+    const log = eventLog(e.runId);
+    if (!log.some((x) => x.id === e.id)) log.unshift(e);
+  };
+
   const requireSession = (id: string): Session => {
     const found = db.sessions.find((e) => e.id === id);
     if (!found) throw notFound('session not found');
@@ -2273,9 +2296,8 @@ export function createMockClient(): ApiClient {
             .filter((e) => !params.agentId || e.agentId === params.agentId)
             .slice(0, params.limit);
         }
-        return eventTemplates.slice(0, 8).map((tpl) => ({
-          id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
-        }));
+        const offset = params?.offset ?? 0;
+        return structuredClone(eventLog(runId).slice(offset, offset + (params?.limit ?? 1000)));
       },
       async sessionHistory(sessionId, params) {
         await delay();
@@ -2287,14 +2309,30 @@ export function createMockClient(): ApiClient {
         return events.filter((e) => !params?.type || e.type === params.type);
       },
       subscribe(runId, cb): Unsubscribe {
-        const timer = setInterval(() => {
-          const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
-          cb({ id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text });
-        }, 2200);
-        const off = context.onEvent(runId, cb);
+        const subs = eventSubs.get(runId) ?? new Set();
+        eventSubs.set(runId, subs);
+        subs.add(cb);
+        if (!eventTimers.has(runId)) {
+          eventTimers.set(
+            runId,
+            setInterval(() => {
+              const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
+              const e: EventMsg = { ...tpl, id: nid('ev'), ts: now(), runId };
+              logEvent(e);
+              subs.forEach((fn) => fn(structuredClone(e)));
+            }, 2200),
+          );
+        }
+        const off = context.onEvent(runId, (e) => {
+          logEvent(e);
+          cb(e);
+        });
         return () => {
-          clearInterval(timer);
           off();
+          subs.delete(cb);
+          if (subs.size > 0) return;
+          clearInterval(eventTimers.get(runId));
+          eventTimers.delete(runId);
         };
       },
     },
