@@ -598,6 +598,14 @@
       0.07,
       0.281
     ],
+    "accounts/fireworks/models/kimi-k3p2-flash": [
+      0.3,
+      1.2
+    ],
+    "accounts/fireworks/models/ultramarine-1p5-flash": [
+      0.3,
+      1.0
+    ],
     "accounts/fireworks/models/minimax-m4": [
       0.8,
       3.1

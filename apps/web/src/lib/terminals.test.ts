@@ -6,22 +6,41 @@ const h = vi.hoisted(() => {
   const write = vi.fn(async (_id: string, _data: string): Promise<void> => undefined);
   const invalidate = vi.fn();
   const written: string[] = [];
-  const link: { cb?: (chunk: string, end?: number) => void; onLink?: (up: boolean) => void } = {};
+  const link: { cb?: (chunk: string, end?: number, stream?: string) => void; onLink?: (up: boolean) => void } = {};
   const list = vi.fn(async (_sessionId: string): Promise<unknown[]> => []);
-  return { handlers, terms, write, invalidate, written, link, list };
+  const bufferLines: { text: string; isWrapped?: boolean }[] = [];
+  return { handlers, terms, write, invalidate, written, link, list, bufferLines };
 });
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     options: Record<string, unknown>;
+    buffer = {
+      active: {
+        get length() {
+          return h.bufferLines.length;
+        },
+        getLine(i: number) {
+          const row = h.bufferLines[i];
+          if (!row) return undefined;
+          return {
+            isWrapped: Boolean(row.isWrapped),
+            length: row.text.length,
+            getCell: (x: number) => ({ getWidth: () => 1, getChars: () => row.text[x] ?? '' }),
+            translateToString: (trimRight = false) => (trimRight ? row.text.replace(/\s+$/, '') : row.text),
+          };
+        },
+      },
+    };
     constructor(opts: Record<string, unknown>) {
       this.options = { ...opts };
       h.terms.push(this);
     }
     loadAddon() {}
     open() {}
-    write(text: string) {
+    write(text: string, done?: () => void) {
       h.written.push(text);
+      done?.();
     }
     reset() {
       h.written.length = 0;
@@ -39,7 +58,7 @@ vi.mock('@/lib/api', () => ({
   apiClient: {
     shells: { write: h.write, list: h.list },
     shellIO: {
-      subscribe: (_id: string, cb: (chunk: string, end?: number) => void, onLink: (up: boolean) => void) => {
+      subscribe: (_id: string, cb: (chunk: string, end?: number, stream?: string) => void, onLink: (up: boolean) => void) => {
         h.link.cb = cb;
         h.link.onLink = onLink;
         return () => undefined;
@@ -53,7 +72,7 @@ vi.mock('@/lib/query', () => ({
   },
 }));
 
-import { acquireTerminal, disposeTerminal, notYetIn, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
+import { acquireTerminal, disposeTerminal, notYetIn, readTerminalText, reapTerminals, setTerminalInput, shellInputsInUse } from './terminals';
 
 beforeEach(() => {
   disposeTerminal('sh-1');
@@ -66,6 +85,7 @@ beforeEach(() => {
   h.written.length = 0;
   h.list.mockReset();
   h.list.mockImplementation(async () => []);
+  h.bufferLines.length = 0;
 });
 
 describe('setTerminalInput', () => {
@@ -408,5 +428,108 @@ describe('output with stream positions', () => {
     await vi.advanceTimersByTimeAsync(1000);
     vi.useRealTimers();
     expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('shows new output when a new stream starts below the previous position', async () => {
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'after\n', bufferEnd: 56, bufferStream: 's2' }]);
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'before\n', end: 500, stream: 's1' });
+    h.link.cb?.('after\n', 56, 's2');
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe('before\nafter\n');
+  });
+
+  it('refills from zero without repeating when handover changes stream', async () => {
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'before-during', bufferEnd: 1013, bufferStream: 'r1' }]);
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'during', end: 2006, stream: 'm1' });
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe('before-during');
+    h.link.cb?.('-after', 1019, 'r1');
+    expect(h.written.join('')).toBe('before-during-after');
+  });
+
+  it('does not repeat held output when the stream changes during a refill', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('two\n', 108, 's1');
+    h.link.cb?.('three\n', 1000, 's2');
+    h.link.cb?.('four\n', 1005, 's2');
+    answers[0]!([{ id: 'sh-1', buffer: 'one\ntwo\nthree\n', bufferEnd: 1000, bufferStream: 's2' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\nfour\n');
+  });
+
+  it('keeps held output of the old stream that the server lost', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('two\n', 108, 's1');
+    answers[0]!([{ id: 'sh-1', buffer: 'three\n', bufferEnd: 1000, bufferStream: 's2' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('shows a stream that starts after the saved output was read', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('three\n', 50, 's2');
+    answers[0]!([{ id: 'sh-1', buffer: 'one\ntwo\n', bufferEnd: 108, bufferStream: 's1' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('keeps held output of a third stream that starts at a lower position', async () => {
+    const answers = holdLists();
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    h.link.cb?.('three\n', 50, 's3');
+    answers[0]!([{ id: 'sh-1', buffer: 'one\ntwo\n', bufferEnd: 108, bufferStream: 's2' }]);
+    await settle();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('fills in missed output when a new stream starts after a failed refill', async () => {
+    vi.useFakeTimers();
+    h.list.mockRejectedValueOnce(new Error('503'));
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'one\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    await vi.advanceTimersByTimeAsync(0);
+    h.link.cb?.('three\n', 1000, 's2');
+    h.list.mockResolvedValue([
+      { id: 'sh-1', buffer: 'one\ntwo\nthree\n', bufferEnd: 1000, bufferStream: 's2' },
+    ]);
+    await vi.advanceTimersByTimeAsync(1000);
+    vi.useRealTimers();
+    expect(h.written.join('')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('keeps the screen when a new stream has none of the older output', async () => {
+    h.list.mockResolvedValue([{ id: 'sh-1', buffer: 'new\n', bufferEnd: 5000, bufferStream: 's2' }]);
+    acquireTerminal('sh-1', 'ses-1', 'root@target', { text: 'old\n', end: 104, stream: 's1' });
+    h.link.onLink?.(true);
+    await settle();
+    expect(h.written.join('')).toBe('old\nnew\n');
+  });
+});
+
+describe('readTerminalText', () => {
+  it('returns empty string when no terminal is registered', async () => {
+    expect(await readTerminalText('missing')).toBe('');
+  });
+
+  it('joins wrapped lines, preserves scrollback, and trims trailing blank lines', async () => {
+    acquireTerminal('sh-1', 'ses-1', 'root@target');
+    h.bufferLines.push(
+      { text: 'scrollback line   ' },
+      { text: 'very long ' },
+      { text: 'wrapped output   ', isWrapped: true },
+      { text: 'last line' },
+      { text: '   ' },
+      { text: '' },
+    );
+    expect(await readTerminalText('sh-1')).toBe('scrollback line\nvery long wrapped output\nlast line');
   });
 });

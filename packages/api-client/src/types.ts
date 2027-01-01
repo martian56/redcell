@@ -354,6 +354,7 @@ export interface Shell {
   pty: boolean;
   buffer: string;
   bufferEnd?: number | null;
+  bufferStream?: string | null;
 }
 
 export interface Listener {
@@ -1236,4 +1237,15 @@ export interface PluginUpdateResult {
   kept: PluginSkillNote[];
   skipped: PluginSkillNote[];
   plugin: PluginDetail;
+}
+
+export type HealthCheckState = 'ok' | 'down';
+
+export interface HealthStatus {
+  status: 'ok' | 'degraded';
+  checks: {
+    db: HealthCheckState;
+    redis: HealthCheckState;
+    storage: HealthCheckState;
+  };
 }
