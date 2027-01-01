@@ -138,11 +138,13 @@ def docx_text(data: bytes, limit: int = 20000) -> str | None:
             xml = zf.read(info).decode("utf-8", errors="replace")
     except (KeyError, zipfile.BadZipFile, OSError):
         return None
+    # Runs of blank paragraphs are shortened; line breaks typed inside one are all kept.
     xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<w:(?:br|cr)\b[^>]*>", "\x0b", xml)
     xml = re.sub(r"<w:tab/>", "\t", xml)
     text = re.sub(r"<[^>]+>", "", xml)
     text = re.sub(r"&lt;", "<", re.sub(r"&gt;", ">", re.sub(r"&quot;", '"', text))).replace("&amp;", "&")
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    text = re.sub(r"\n{3,}", "\n\n", text).replace("\x0b", "\n").strip()
     return text[:limit] or None
 
 
