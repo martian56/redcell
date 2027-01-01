@@ -85,6 +85,7 @@ import type {
   SkillDetail,
   User,
   Capabilities,
+  HealthStatus,
   SystemVersion,
   UpdateStarted,
   ReleasesInfo,
@@ -187,6 +188,7 @@ export interface CreateProxyInput {
 }
 
 export interface ApiClient {
+  reconnectLive?(): void;
   auth: {
     firstRun(): Promise<{ needsSetup: boolean; adminPasswordHint?: string }>;
     login(username: string, password: string): Promise<User>;
@@ -356,6 +358,7 @@ export interface ApiClient {
     screenUrl(sessionId: string): string;
   };
   system: {
+    health(): Promise<HealthStatus>;
     version(): Promise<SystemVersion>;
     update(): Promise<UpdateStarted>;
     capabilities(): Promise<Capabilities>;

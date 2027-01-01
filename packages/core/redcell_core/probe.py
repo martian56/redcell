@@ -60,6 +60,8 @@ async def probe_proxy(url: str, timeout: float = 12.0) -> dict:
             egress = (r.text or "").strip()[:64]
         return {"ok": True, "latency_ms": latency, "egress_ip": egress,
                 "output": f"egress IP via proxy: {egress}"}
+    except httpx.TimeoutException:
+        return {"ok": False, "error": f"The proxy did not answer within {timeout:g} seconds."}
     except Exception as exc:
         return {"ok": False, "error": (str(exc) or type(exc).__name__)[:220]}
 
