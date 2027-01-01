@@ -6,6 +6,7 @@ import { useSession } from '@/features/hooks';
 import { openerShowsConsole, startPanelAnnouncer, type PanelAnnouncer } from '@/lib/popout';
 import { writeUrlParams } from '@/lib/urlState';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { LoadError } from '@/components/ui/LoadError';
 import { PanelView } from './panels/PanelView';
 
 export function panelAllowed(panel: PanelId, kind: string): boolean {
@@ -30,7 +31,7 @@ export function PanelWindowPage() {
   const panelId = panel && SWAPPABLE.includes(panel as PanelId) ? (panel as PanelId) : null;
   const setActiveSession = useUI((s) => s.setActiveSession);
   const setActiveRun = useUI((s) => s.setActiveRun);
-  const { data: session, isLoading, isError } = useSession(sessionId);
+  const { data: session, isLoading, isError, refetch } = useSession(sessionId);
   const announcer = useRef<PanelAnnouncer | null>(null);
   const label = panelId ? PANEL_LABELS[panelId] : '';
   const allowed = !!session && !!panelId && panelAllowed(panelId, session.kind);
@@ -98,7 +99,11 @@ export function PanelWindowPage() {
       </div>
     );
   } else if (!session) {
-    body = <Empty>{isError ? 'This session could not be loaded.' : 'This session was not found.'}</Empty>;
+    body = isError ? (
+      <LoadError what="the session" onRetry={refetch} />
+    ) : (
+      <Empty>This session was not found.</Empty>
+    );
   } else if (!panelAllowed(panelId, session.kind)) {
     body = <Empty>{`${label} is not part of this session.`}</Empty>;
   } else {
