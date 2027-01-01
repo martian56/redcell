@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from ..config import settings
-from ..schemas import ExecutionSettings
+from ..schemas import DEFAULT_KALI_IMAGE, DEFAULT_MOBILE_IMAGE, ExecutionSettings
 
 OnOutput = Callable[[str], Awaitable[None]]
 KILL_TIMEOUT = 10.0
@@ -36,11 +36,6 @@ def _job_tag() -> str:
 def _write_bytes(fd: int, data: bytes) -> None:
     with os.fdopen(fd, "wb") as f:
         f.write(data)
-
-
-def _read_bytes(path: str) -> bytes:
-    with open(path, "rb") as f:
-        return f.read()
 
 
 def _kill_script(tag: str, setsid: bool) -> str:
@@ -434,7 +429,7 @@ class RemoteDockerBackend(ExecutionBackend):
     supports_vpn = True
 
     def __init__(self, host: str, user: str, password: str | None = None, private_key: str | None = None,
-                 image: str = "redcell/kali:latest", name: str = "redcell-exec",
+                 image: str = DEFAULT_KALI_IMAGE, name: str = "redcell-exec",
                  proxy_env: dict[str, str] | None = None, mounts: list[str] | None = None,
                  vpn: str | None = None) -> None:
         self.host = host
@@ -683,13 +678,6 @@ class _RedroidProvision:
                 f"{self.redroid_image} androidboot.redroid_width={w} androidboot.redroid_height={h} "
                 f"androidboot.redroid_gpu_mode=guest")
 
-    def _boot_wait_script(self, tries: int = 60) -> str:
-        s = self.DEVICE_SERIAL
-        return ("adb start-server >/dev/null 2>&1; "
-                f"for i in $(seq 1 {tries}); do adb connect {s} >/dev/null 2>&1; "
-                f"[ \"$(adb -s {s} shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')\" = \"1\" ] "
-                "&& exit 0; sleep 3; done; exit 1")
-
     async def _wait_redroid_boot(self, tries: int = 60) -> bool:
         for _ in range(tries):
             code, out = await self._host_sh(
@@ -739,14 +727,6 @@ class _RedroidProvision:
         if on_status:
             await on_status(f"Android device ready (adb online at {self.DEVICE_SERIAL})")
 
-    async def device_ready(self) -> bool:
-        r = await self.run(f"adb connect {self.DEVICE_SERIAL} >/dev/null 2>&1; "
-                           f"adb -s {self.DEVICE_SERIAL} shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r'")
-        return r.output.strip().endswith("1")
-
-    async def teardown_device(self) -> None:
-        await self._host_sh(f"docker rm -f {self.redroid_name} >/dev/null 2>&1")
-
     async def _refresh_tools_image(self) -> None:
         if str(self.image).endswith(":latest"):
             await self._host_sh(f"docker pull {self.image} >/dev/null 2>&1 || true")
@@ -759,7 +739,7 @@ class DeviceHostBackend(RemoteDockerBackend, _RedroidProvision):
     kind = "device-host"
 
     def __init__(self, host: str, user: str | None = None, password: str | None = None,
-                 private_key: str | None = None, image: str = "ghcr.io/martian56/redcell-mobile:latest",
+                 private_key: str | None = None, image: str = DEFAULT_MOBILE_IMAGE,
                  name: str = "redcell-exec", proxy_env: dict[str, str] | None = None,
                  mounts: list[str] | None = None,
                  redroid_image: str = "redroid/redroid:13.0.0_64only-latest",
@@ -790,7 +770,7 @@ class LocalDeviceHostBackend(LocalDockerBackend, _RedroidProvision):
 
     kind = "local-device-host"
 
-    def __init__(self, image: str = "ghcr.io/martian56/redcell-mobile:latest",
+    def __init__(self, image: str = DEFAULT_MOBILE_IMAGE,
                  name: str = "redcell-exec", proxy_env: dict[str, str] | None = None,
                  mounts: list[str] | None = None,
                  redroid_image: str = "redroid/redroid:13.0.0_64only-latest",
