@@ -845,3 +845,20 @@ describe('the steps of a demo agent that finishes', () => {
     expect(moved).toEqual([]);
   });
 });
+
+describe('demo proxy history', () => {
+  it('returns entries only for the requested session', async () => {
+    const c = createMockClient();
+    const acme = await c.proxy.history('ses-acme');
+    expect(acme.length).toBe(4);
+    expect(acme.every((e) => !('sessionId' in e))).toBe(true);
+
+    const created = await c.sessions.create({
+      name: 'Fresh session',
+      client: 'Example',
+      scope: [],
+      targets: ['https://example.com'],
+    });
+    expect(await c.proxy.history(created.id)).toEqual([]);
+  });
+});

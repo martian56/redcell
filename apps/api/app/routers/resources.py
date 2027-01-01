@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import attachments as attachment_files
@@ -107,6 +106,7 @@ from redcell_core.schemas import (
 from redcell_core.security import current_login_id, current_user
 from redcell_core.shell_output import pick_buffer
 from redcell_core.signing import signed
+from redcell_core.skills import skill_slug
 from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1075,10 +1075,6 @@ async def run_decisions(rid: str, s: AsyncSession = Depends(db),
     return [Decision.model_validate(d) for d in rows]
 
 
-def _playbook_slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-
-
 async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) -> list[str]:
     """Canonical names of the playbooks attached to a message, or a 422 naming the first that
     is unknown, turned off, or not meant for this session's kind."""
@@ -1088,7 +1084,7 @@ async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) 
     kind = (session.kind if session is not None else None) or "general"
     available = {}
     for skill in await skills_repo.effective(s):
-        available.setdefault(_playbook_slug(skill.name), skill)
+        available.setdefault(skill_slug(skill.name), skill)
         available[skill.name.lower()] = skill
     names: list[str] = []
     for raw in requested:
