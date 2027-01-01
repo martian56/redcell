@@ -90,6 +90,21 @@ describe('server and proxy forms', () => {
     await waitFor(() => expect(update).toHaveBeenCalledWith(path.split('/')[2], input));
   });
 
+  it.each([
+    ['/servers', /add server/i, 'Auth method', 'Password'],
+    ['/servers/srv-1', 'Edit', 'Replace credential (optional)', 'Password'],
+    ['/proxies', /add proxy/i, 'Auth', 'Credentials'],
+    ['/proxies/px-1', 'Edit', 'Auth', 'Credentials'],
+  ] as const)('%s (%s) keeps the choice when the label "%s" is clicked', async (path, open, label, choice) => {
+    renderAt(path);
+    fireEvent.click(await screen.findByRole('button', { name: open }));
+    fireEvent.click(screen.getByRole('button', { name: choice }));
+    const password = () => screen.getByLabelText(/^(new )?password/i);
+    expect(password()).toBeInTheDocument();
+    fireEvent.click(screen.getAllByText(label).at(-1)!);
+    expect(password()).toBeInTheDocument();
+  });
+
   const forms = [
     ['servers', '/servers', 'create', /add server/i, 'Add'],
     ['proxies', '/proxies', 'create', /add proxy/i, 'Add'],
