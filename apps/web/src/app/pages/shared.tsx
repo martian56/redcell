@@ -133,6 +133,7 @@ function SessionCells({
           <button
             type="button"
             className="font-mono text-[11px] text-faint hover:text-text"
+            aria-label={`${archived ? 'Restore' : 'Archive'} ${s.name}`}
             data-tip={archived ? 'Restore to active' : 'Archive session'}
             onClick={(e) => {
               e.stopPropagation();
@@ -151,6 +152,7 @@ function SessionCells({
           <button
             type="button"
             className="font-mono text-[11px] text-faint hover:text-[color:var(--crit)]"
+            aria-label={`Delete ${s.name}`}
             data-tip="Delete session"
             onClick={(e) => {
               e.stopPropagation();
