@@ -53,6 +53,15 @@ beforeEach(() => {
 });
 
 describe('InterceptionPanel add rule form', () => {
+  it('names every field with the word above it', async () => {
+    h.api.interceptions.createRule.mockRejectedValue(new Error('500'));
+    await submitRule();
+    expect(screen.getByLabelText('Pattern')).toBe(patternInput());
+    expect(screen.getByLabelText('Tool')).toBe(toolInput());
+    expect(screen.getByRole('button', { name: 'Type: Literal' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Action: Pause' })).toBeInTheDocument();
+  });
+
   it('keeps the text and shows the reason when the server refuses the rule', async () => {
     h.api.interceptions.createRule.mockRejectedValue(Object.assign(new Error('404'), { detail: 'session not found' }));
     await submitRule();

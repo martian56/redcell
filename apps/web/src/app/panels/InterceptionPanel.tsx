@@ -163,6 +163,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
         <div className="flex flex-col gap-1">
           <span className="font-mono text-[9px] uppercase text-faint">Pattern</span>
           <input
+            aria-label="Pattern"
             value={pattern}
             onChange={(e) => setPattern(e.target.value)}
             placeholder="e.g. nmap, rm -rf, .sql"
@@ -173,6 +174,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
           <span className="font-mono text-[9px] uppercase text-faint">Type</span>
           <div className="w-24">
             <Select
+              label="Type"
               value={patternType}
               onChange={(v) => setPatternType(v as InterceptionPatternType)}
               className="!h-7 !py-0 !text-[11px]"
@@ -187,6 +189,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
         <div className="flex flex-col gap-1">
           <span className="font-mono text-[9px] uppercase text-faint">Tool</span>
           <input
+            aria-label="Tool"
             value={toolFilter}
             onChange={(e) => setToolFilter(e.target.value)}
             placeholder="any"
@@ -197,6 +200,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
           <span className="font-mono text-[9px] uppercase text-faint">Action</span>
           <div className="w-24">
             <Select
+              label="Action"
               value={action}
               onChange={(v) => setAction(v as InterceptionAction)}
               className="!h-7 !py-0 !text-[11px]"
