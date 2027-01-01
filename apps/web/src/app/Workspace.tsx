@@ -112,9 +112,10 @@ function TileToolbar({ tileId, path }: { tileId: TileId; path: MosaicPath }) {
       >
         {shown.map((p) => (
           <span key={p} className={`ptab${p === current ? ' on' : ''}`}>
-            <button type="button"
-
+            <button
+              type="button"
               className="ptab-label"
+              aria-pressed={p === current}
               onMouseDown={(e) => e.stopPropagation()}
               onClick={() => setActive(tileId, p)}
             >

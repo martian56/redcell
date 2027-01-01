@@ -166,6 +166,8 @@
   ],
   "fireworks": [
     "accounts/fireworks/models/hy4p1-flash",
+    "accounts/fireworks/models/kimi-k3p2-flash",
+    "accounts/fireworks/models/ultramarine-1p5-flash",
     "accounts/fireworks/models/minimax-m4",
     "accounts/fireworks/models/glm-5p4",
     "accounts/fireworks/models/inkling-2-mini",
