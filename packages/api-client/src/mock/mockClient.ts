@@ -12,11 +12,13 @@ import type {
   HelperStatus,
   HelperTask,
   EventMsg,
+  EvidenceEntry,
   Finding,
   FindingFieldChange,
   FindingHistoryAction,
   FindingHistoryEntry,
   FindingStatus,
+  CoverageHostEntry,
   Host,
   InterceptionEvent,
   InterceptionRule,
@@ -851,6 +853,14 @@ export function createMockClient(): ApiClient {
 
   const AUDIT_FIELD_KEYS: Record<string, string> = { cvssVector: 'cvss_vector' };
 
+  const evidenceOf = (findingId: string): EvidenceEntry[] => {
+    const finding = db.findings.find((f) => f.id === findingId);
+    if (!finding) throw notFound(`finding ${findingId} not found`);
+    return db.proxy
+      .filter((entry) => entry.findingId === findingId)
+      .map(({ length: _length, ...entry }) => ({ ...entry, findingTitle: finding.title }));
+  };
+
   const recordFindingHistory = (
     finding: Finding,
     action: FindingHistoryAction,
@@ -872,6 +882,22 @@ export function createMockClient(): ApiClient {
     });
   };
 
+  const coverageRows = (sessionId: string): CoverageHostEntry[] =>
+    db.hosts
+      .filter((host) => host.sessionId === sessionId)
+      .map((host) => {
+        const entries = db.coverage.filter((entry) => entry.hostId === host.id);
+        return {
+          hostId: host.id,
+          host: host.host,
+          ip: host.ip,
+          tools: entries.map((entry) => entry.tool),
+          hits: entries.reduce((sum, entry) => sum + entry.hits, 0),
+          lastTested: entries.map((entry) => entry.lastTested).sort().at(-1),
+          tested: entries.length > 0,
+        };
+      });
+
   const eventTemplates: Array<Pick<EventMsg, 'source' | 'type' | 'text'>> = [
     { source: 'web-exploit', type: 'tool', text: 'sqlmap -u ".../search?q=1" --batch --dump' },
     { source: 'recon', type: 'net', text: 'httpx: 12 new endpoints discovered' },
@@ -881,6 +907,29 @@ export function createMockClient(): ApiClient {
     { source: 'orchestrator', type: 'steer', text: 'reprioritizing: focus on auth surface' },
     { source: 'listener', type: 'net', text: 'heartbeat from session #3 (10.0.3.9)' },
   ];
+
+  const seededRuns = new Set(db.runs.map((r) => r.id));
+  const eventLogs = new Map<string, EventMsg[]>();
+
+  const eventLog = (runId: string): EventMsg[] => {
+    const known = eventLogs.get(runId);
+    if (known) return known;
+    const newest = Date.now();
+    const log = Array.from({ length: seededRuns.has(runId) ? 200 : eventTemplates.length }, (_, i): EventMsg => {
+      const tpl = eventTemplates[i % eventTemplates.length]!;
+      return { ...tpl, id: nid('ev'), ts: new Date(newest - i * 5000).toISOString(), runId };
+    });
+    eventLogs.set(runId, log);
+    return log;
+  };
+
+  const eventSubs = new Map<string, Set<(e: EventMsg) => void>>();
+  const eventTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+  const logEvent = (e: EventMsg) => {
+    const log = eventLog(e.runId);
+    if (!log.some((x) => x.id === e.id)) log.unshift(e);
+  };
 
   const requireSession = (id: string): Session => {
     const found = db.sessions.find((e) => e.id === id);
@@ -1703,13 +1752,17 @@ export function createMockClient(): ApiClient {
             .map(({ sessionId: _sessionId, ...entry }) => entry),
         );
       },
-      async evidence() {
+      async evidence(_sessionId, findingId) {
         await delay();
-        return [];
+        return evidenceOf(findingId);
       },
-      async bindEvidence() {
+      async bindEvidence(_sessionId, findingId, entryIds) {
         await delay();
-        return [];
+        evidenceOf(findingId);
+        for (const entry of db.proxy) {
+          if (entryIds.includes(entry.id)) entry.findingId = findingId;
+        }
+        return evidenceOf(findingId);
       },
     },
 
@@ -1728,13 +1781,20 @@ export function createMockClient(): ApiClient {
     },
 
     coverage: {
-      async stats() {
+      async stats(sessionId) {
         await delay();
-        return { totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 };
+        const rows = coverageRows(sessionId);
+        const tested = rows.filter((row) => row.tested).length;
+        return {
+          totalHosts: rows.length,
+          testedHosts: tested,
+          coveragePct: rows.length ? Math.round((tested / rows.length) * 1000) / 10 : 0,
+          totalHits: rows.reduce((sum, row) => sum + row.hits, 0),
+        };
       },
-      async hosts() {
+      async hosts(sessionId) {
         await delay();
-        return [];
+        return coverageRows(sessionId);
       },
     },
 
@@ -2237,9 +2297,8 @@ export function createMockClient(): ApiClient {
             .filter((e) => !params.agentId || e.agentId === params.agentId)
             .slice(0, params.limit);
         }
-        return eventTemplates.slice(0, 8).map((tpl) => ({
-          id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
-        }));
+        const offset = params?.offset ?? 0;
+        return structuredClone(eventLog(runId).slice(offset, offset + (params?.limit ?? 1000)));
       },
       async sessionHistory(sessionId, params) {
         await delay();
@@ -2251,14 +2310,30 @@ export function createMockClient(): ApiClient {
         return events.filter((e) => !params?.type || e.type === params.type);
       },
       subscribe(runId, cb): Unsubscribe {
-        const timer = setInterval(() => {
-          const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
-          cb({ id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text });
-        }, 2200);
-        const off = context.onEvent(runId, cb);
+        const subs = eventSubs.get(runId) ?? new Set();
+        eventSubs.set(runId, subs);
+        subs.add(cb);
+        if (!eventTimers.has(runId)) {
+          eventTimers.set(
+            runId,
+            setInterval(() => {
+              const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
+              const e: EventMsg = { ...tpl, id: nid('ev'), ts: now(), runId };
+              logEvent(e);
+              subs.forEach((fn) => fn(structuredClone(e)));
+            }, 2200),
+          );
+        }
+        const off = context.onEvent(runId, (e) => {
+          logEvent(e);
+          cb(e);
+        });
         return () => {
-          clearInterval(timer);
           off();
+          subs.delete(cb);
+          if (subs.size > 0) return;
+          clearInterval(eventTimers.get(runId));
+          eventTimers.delete(runId);
         };
       },
     },
@@ -2328,6 +2403,7 @@ export function createMockClient(): ApiClient {
       },
     },
     system: createMockSystem(),
+    reconnectLive() {},
     notifications: (() => {
       const iso = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       let items: Notification[] = [

@@ -13,7 +13,7 @@ from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import settings as settings_repo
 from redcell_core.repositories import system_updates as updates_repo
 from redcell_core.repositories.runs import LIVE_STATUSES
-from redcell_core.schemas import Camel
+from redcell_core.schemas import DEFAULT_KALI_IMAGE, DEFAULT_MOBILE_IMAGE, Camel
 from redcell_core.security import User, current_user
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -299,7 +299,7 @@ async def update_checks(s: AsyncSession = Depends(db)) -> UpdateChecks:
 @router.get("/system/kali", response_model=ImageInfo)
 async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
-    image = str((cfg.execution or {}).get("docker_image") or "ghcr.io/martian56/redcell-kali:latest")
+    image = str((cfg.execution or {}).get("docker_image") or DEFAULT_KALI_IMAGE)
     top = rel.latest(await rel.refresh())
     return ImageInfo(**await kali_mod.image_status(kali_mod.KALI, image, top.kali_version if top else None))
 
@@ -307,7 +307,7 @@ async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
 @router.get("/system/mobile", response_model=ImageInfo)
 async def mobile(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
-    image = str((cfg.execution or {}).get("mobile_docker_image") or "ghcr.io/martian56/redcell-mobile:latest")
+    image = str((cfg.execution or {}).get("mobile_docker_image") or DEFAULT_MOBILE_IMAGE)
     top = rel.latest(await rel.refresh())
     return ImageInfo(**await kali_mod.image_status(kali_mod.MOBILE, image, top.mobile_version if top else None))
 

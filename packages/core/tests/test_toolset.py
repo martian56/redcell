@@ -349,6 +349,13 @@ async def test_dispatch_toolset_unknown():
     assert "error" in await r._dispatch_toolset("nope", {})
 
 
+@pytest.mark.parametrize("target,ipv6", [
+    ("2001:db8::1", True), ("2001:db8::/120", True), ("10.0.0.5", False), ("example.com", False),
+])
+def test_build_nmap_command_adds_6_only_for_ipv6(target, ipv6):
+    assert ("-6" in build_nmap_command(target).split()) is ipv6
+
+
 @pytest.mark.parametrize("count", [3, 100])
 async def test_run_osint_subdomains_within_limit(monkeypatch, count):
     lines = [f"s{i}.example.com" for i in range(count)]
