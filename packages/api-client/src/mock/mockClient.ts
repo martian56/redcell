@@ -1811,18 +1811,19 @@ export function createMockClient(): ApiClient {
       },
       async create(sessionId, input) {
         await delay(200);
+        const formats = input.formats?.length ? input.formats : (['pdf', 'json', 'sarif'] as const);
         const report = {
           id: nid('rep'),
           sessionId,
           title: input.title,
           status: 'ready' as const,
-          format: 'pdf',
-          formats: input.formats ?? (['pdf', 'json', 'sarif'] as const),
-          artifacts: { pdf: nid('f'), json: nid('f'), sarif: nid('f') },
+          format: formats[0],
+          formats,
+          artifacts: Object.fromEntries(formats.map((format) => [format, nid('f')])),
           summary: 'Mock report generated.',
           createdAt: now(),
         };
-        (db.reports ??= []).push(report as never);
+        (db.reports ??= []).unshift(report as never);
         return structuredClone(report) as never;
       },
       async remove(id) {

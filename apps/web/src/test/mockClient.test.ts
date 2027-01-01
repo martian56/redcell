@@ -910,3 +910,14 @@ describe('demo interception rules', () => {
     expect(globex).toEqual([]);
   });
 });
+
+describe('reports', () => {
+  it('makes only the chosen files and lists the newest report first', async () => {
+    const first = await client.reports.create('ses-acme', { title: 'First', formats: ['json'] });
+    expect(first.format).toBe('json');
+    expect(Object.keys(first.artifacts ?? {})).toEqual(['json']);
+    const second = await client.reports.create('ses-acme', { title: 'Second', formats: ['sarif', 'pdf'] });
+    expect(second.format).toBe('sarif');
+    expect((await client.reports.list('ses-acme')).map((r) => r.title)).toEqual(['Second', 'First']);
+  });
+});
