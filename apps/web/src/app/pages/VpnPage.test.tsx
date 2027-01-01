@@ -235,4 +235,25 @@ describe('VpnDetailPage', () => {
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('VPN profile updated', 'success'));
     expect((await h.client.vpn.get('vpn-2')).name).toBe('Lab WG');
   });
+
+  it('uses a focusable button to trigger VPN config file upload', async () => {
+    const first = renderAt('/vpn');
+    await screen.findByText('HackTheBox EU', { selector: '.nn' });
+    fireEvent.click(screen.getByRole('button', { name: /add vpn/i }));
+    const addBtn = screen.getByRole('button', { name: 'Upload file' });
+    const addInput = screen.getByLabelText('VPN config file') as HTMLInputElement;
+    const addClick = vi.spyOn(addInput, 'click');
+    fireEvent.click(addBtn);
+    expect(addClick).toHaveBeenCalledTimes(1);
+    first.unmount();
+
+    renderAt('/vpn/vpn-2');
+    await screen.findByText('Configuration');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    const editBtn = screen.getByRole('button', { name: 'Upload file' });
+    const editInput = screen.getByLabelText('VPN config file') as HTMLInputElement;
+    const editClick = vi.spyOn(editInput, 'click');
+    fireEvent.click(editBtn);
+    expect(editClick).toHaveBeenCalledTimes(1);
+  });
 });

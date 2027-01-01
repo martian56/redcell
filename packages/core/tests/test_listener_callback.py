@@ -63,3 +63,48 @@ def test_callback_hosts_are_read_from_open_listeners():
     r._listener_callbacks[4444] = {"listener_id": "ls-1", "callback": "Host.Docker.Internal:4444"}
     r._listener_callbacks[4445] = {"listener_id": "ls-2", "callback": "[2001:db8::1]:4445"}
     assert r._callback_hosts() == {"host.docker.internal", "2001:db8::1"}
+
+
+@pytest.mark.asyncio
+async def test_start_listener_error_omits_callback_and_does_not_store_it(monkeypatch):
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    from redcell_core.engine import live
+    from redcell_core.engine.run import reverse_shell
+
+    @asynccontextmanager
+    async def fake_scope():
+        yield object()
+
+    async def fake_get_secret(s, key):
+        return None
+
+    async def fake_create(s, data):
+        return SimpleNamespace(id="ls-fail")
+
+    async def fake_event(*args, **kwargs):
+        return None
+
+    class FakeManager:
+        async def start(self, lid):
+            return "error"
+
+    monkeypatch.setattr(reverse_shell, "session_scope", fake_scope)
+    monkeypatch.setattr(reverse_shell.secrets_repo, "get_secret", fake_get_secret)
+    monkeypatch.setattr(reverse_shell.listeners_repo, "create", fake_create)
+    monkeypatch.setattr(live, "get_listener_manager", lambda: FakeManager())
+
+    r = LiveRunner(bus=Bus(settings.redis_url), run_id="run-listener-err")
+    r.session_id = "ses-listener"
+    r._event = fake_event
+    port = settings.callback_port_min
+    result = await r._start_listener(port, method="direct")
+
+    assert result["status"] == "error"
+    assert "error" in result
+    assert str(port) in result["error"]
+    assert f"{settings.callback_port_min}-{settings.callback_port_max}" in result["error"]
+    assert "callback" not in result
+    assert "note" not in result
+    assert port not in r._listener_callbacks

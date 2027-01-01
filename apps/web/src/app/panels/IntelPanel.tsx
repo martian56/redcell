@@ -1,8 +1,10 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useIntel } from '@/features/hooks';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { Icon } from '@/components/ui/Icon';
+import { copyText } from '@/lib/clipboard';
 import type { IntelEntity } from '@redcell/api-client';
 
 const TYPE_TONE: Record<string, string> = {
@@ -19,6 +21,31 @@ const TYPE_TONE: Record<string, string> = {
 
 function tone(type: string): string {
   return TYPE_TONE[type] ?? 'var(--color-faint)';
+}
+
+function CopyValueButton({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  async function copy() {
+    if (!(await copyText(value))) return;
+    setCopied(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(false), 1500);
+  }
+
+  return (
+    <button
+      type="button"
+      aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
+      onClick={() => void copy()}
+      className="flex h-6 w-6 shrink-0 items-center justify-center self-center rounded text-faint transition-colors hover:bg-elev hover:text-text phone:h-[var(--rc-tap-min)] phone:w-[var(--rc-tap-min)]"
+    >
+      <Icon name={copied ? 'check' : 'copy'} className={copied ? 'h-3.5 w-3.5 text-accent' : 'h-3.5 w-3.5'} />
+    </button>
+  );
 }
 
 export function IntelPanel() {
@@ -79,6 +106,7 @@ export function IntelPanel() {
                     {e.value}
                   </span>
                   {e.source ? <span className="font-mono text-[10px] text-faint">{e.source}</span> : null}
+                  <CopyValueButton value={e.value} />
                 </div>
                 {e.label ? <div className="mt-0.5 text-[11px] text-muted">{e.label}</div> : null}
                 {rels.length ? (

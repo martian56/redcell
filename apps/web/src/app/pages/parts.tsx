@@ -23,6 +23,15 @@ export function Section({
   );
 }
 
+export function Fact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-0.5">
+      <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
+      <span className="break-words font-mono text-[12px] text-text">{value}</span>
+    </div>
+  );
+}
+
 export function StatTile({ k, v, children }: { k: string; v: string; children?: ReactNode }) {
   return (
     <div className="rounded-[var(--radius)] border border-border bg-panel p-4">
