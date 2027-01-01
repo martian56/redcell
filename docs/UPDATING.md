@@ -205,7 +205,7 @@ curl -s https://your-domain/api/v1/system/version
 
 **No Update badge.** Either you are already up to date or the build is `dev`. The badge only depends on a newer release existing. `REDCELL_COMPOSE_DIR` does not affect the badge; it decides whether the in-app updater can run once you open the Updates page.
 
-**"In-app update is not available on this deployment."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
+**"Updating from the app is not set up on this server."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
 
 **Updater cannot run compose.** The updater image lacks the compose plugin. Set `REDCELL_UPDATER_IMAGE` to an image that includes it.
 
