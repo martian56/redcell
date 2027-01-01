@@ -3,6 +3,7 @@ import { useSessions } from '@/features/hooks';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { KIND_OPTIONS } from '@/lib/sessionKinds';
 import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
 
@@ -59,14 +60,7 @@ export function SessionsPage() {
           prefix="Type: "
           value={kind}
           onChange={setKind}
-          options={[
-            { value: 'all', label: 'All' },
-            { value: 'general', label: 'General' },
-            { value: 'network', label: 'Network' },
-            { value: 'osint', label: 'OSINT' },
-            { value: 'mobile', label: 'Mobile' },
-            { value: 'code', label: 'Code scan' },
-          ]}
+          options={[{ value: 'all', label: 'All' }, ...KIND_OPTIONS]}
         />
         <FilterMenu
           prefix="Sort: "

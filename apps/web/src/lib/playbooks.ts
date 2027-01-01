@@ -1,17 +1,6 @@
-import type { SessionKind, Skill } from '@redcell/api-client';
+import type { Skill } from '@redcell/api-client';
 import { errorDetail, errorStatus } from './errors';
-
-export const PLAYBOOK_KINDS: { value: SessionKind; label: string }[] = [
-  { value: 'general', label: 'General' },
-  { value: 'network', label: 'Network' },
-  { value: 'osint', label: 'OSINT' },
-  { value: 'mobile', label: 'Mobile' },
-  { value: 'code', label: 'Code scan' },
-];
-
-export function kindLabel(kind: string): string {
-  return PLAYBOOK_KINDS.find((k) => k.value === kind)?.label ?? kind;
-}
+import { kindLabel } from './sessionKinds';
 
 export function kindsLabel(kinds: string[]): string {
   return kinds.length ? kinds.map(kindLabel).join(', ') : 'All kinds';
