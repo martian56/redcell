@@ -12,11 +12,13 @@ import type {
   HelperStatus,
   HelperTask,
   EventMsg,
+  EvidenceEntry,
   Finding,
   FindingFieldChange,
   FindingHistoryAction,
   FindingHistoryEntry,
   FindingStatus,
+  CoverageHostEntry,
   Host,
   InterceptionEvent,
   InterceptionRule,
@@ -850,6 +852,14 @@ export function createMockClient(): ApiClient {
 
   const AUDIT_FIELD_KEYS: Record<string, string> = { cvssVector: 'cvss_vector' };
 
+  const evidenceOf = (findingId: string): EvidenceEntry[] => {
+    const finding = db.findings.find((f) => f.id === findingId);
+    if (!finding) throw notFound(`finding ${findingId} not found`);
+    return db.proxy
+      .filter((entry) => entry.findingId === findingId)
+      .map(({ length: _length, ...entry }) => ({ ...entry, findingTitle: finding.title }));
+  };
+
   const recordFindingHistory = (
     finding: Finding,
     action: FindingHistoryAction,
@@ -870,6 +880,22 @@ export function createMockClient(): ApiClient {
       createdAt: new Date().toISOString(),
     });
   };
+
+  const coverageRows = (sessionId: string): CoverageHostEntry[] =>
+    db.hosts
+      .filter((host) => host.sessionId === sessionId)
+      .map((host) => {
+        const entries = db.coverage.filter((entry) => entry.hostId === host.id);
+        return {
+          hostId: host.id,
+          host: host.host,
+          ip: host.ip,
+          tools: entries.map((entry) => entry.tool),
+          hits: entries.reduce((sum, entry) => sum + entry.hits, 0),
+          lastTested: entries.map((entry) => entry.lastTested).sort().at(-1),
+          tested: entries.length > 0,
+        };
+      });
 
   const eventTemplates: Array<Pick<EventMsg, 'source' | 'type' | 'text'>> = [
     { source: 'web-exploit', type: 'tool', text: 'sqlmap -u ".../search?q=1" --batch --dump' },
@@ -1702,13 +1728,17 @@ export function createMockClient(): ApiClient {
             .map(({ sessionId: _sessionId, ...entry }) => entry),
         );
       },
-      async evidence() {
+      async evidence(_sessionId, findingId) {
         await delay();
-        return [];
+        return evidenceOf(findingId);
       },
-      async bindEvidence() {
+      async bindEvidence(_sessionId, findingId, entryIds) {
         await delay();
-        return [];
+        evidenceOf(findingId);
+        for (const entry of db.proxy) {
+          if (entryIds.includes(entry.id)) entry.findingId = findingId;
+        }
+        return evidenceOf(findingId);
       },
     },
 
@@ -1727,13 +1757,20 @@ export function createMockClient(): ApiClient {
     },
 
     coverage: {
-      async stats() {
+      async stats(sessionId) {
         await delay();
-        return { totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 };
+        const rows = coverageRows(sessionId);
+        const tested = rows.filter((row) => row.tested).length;
+        return {
+          totalHosts: rows.length,
+          testedHosts: tested,
+          coveragePct: rows.length ? Math.round((tested / rows.length) * 1000) / 10 : 0,
+          totalHits: rows.reduce((sum, row) => sum + row.hits, 0),
+        };
       },
-      async hosts() {
+      async hosts(sessionId) {
         await delay();
-        return [];
+        return coverageRows(sessionId);
       },
     },
 
@@ -2327,6 +2364,7 @@ export function createMockClient(): ApiClient {
       },
     },
     system: createMockSystem(),
+    reconnectLive() {},
     notifications: (() => {
       const iso = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       let items: Notification[] = [

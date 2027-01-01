@@ -856,13 +856,13 @@ export function useCreateReport(sessionId: string | null) {
   });
 }
 
-export function useDeleteReport(sessionId: string | null) {
+export function useDeleteReport() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     meta: { failure: 'Could not delete the report.' },
     mutationFn: (id: string) => api.reports.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['reports', sessionId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['reports'] }),
   });
 }
 
@@ -1154,6 +1154,18 @@ export function usePlan(runId: string | null) {
     queryFn: () => api.runs.plan(runId as string),
     enabled: !!runId,
     refetchInterval: live ? 15_000 : false,
+  });
+}
+
+export function useLiveUpdatesHealth() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['system', 'health'],
+    queryFn: () => api.system.health(),
+    enabled: typeof api.system?.health === 'function',
+    refetchInterval: (q) => (q.state.data?.checks.redis === 'down' ? 3_000 : 10_000),
+    refetchOnWindowFocus: true,
+    retry: false,
   });
 }
 
