@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import type { ProviderCatalogEntry, Settings } from '@redcell/api-client';
 import {
   useCapabilities,
@@ -32,6 +33,7 @@ import { ModelFactsLine } from '@/features/ModelFacts';
 import { customModelId } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
 import { followUntouched } from '@/lib/followUntouched';
+import { setLeaveGuard } from '@/lib/leaveGuard';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 
 const TAB_IDS = ['providers', 'execution', 'scope', 'branding', 'notifications', 'integrations'] as const;
@@ -84,6 +86,8 @@ export function SettingsPage() {
   const setAutoOpenPanels = useUI((s) => s.setAutoOpenPanels);
   const [notifPerm, setNotifPerm] = useState<NotifyPermission>(() => notifyPermission());
 
+  const location = useLocation();
+  const navigate = useNavigate();
   const [tab, setTab] = useUrlState<Tab>('tab', { default: 'providers', parse: oneOf(TAB_IDS) });
 
   useEffect(() => {
@@ -114,6 +118,112 @@ export function SettingsPage() {
   const [keyFor, setKeyFor] = useState<ProviderCatalogEntry | null>(null);
   const [keyInput, setKeyInput] = useState('');
   const [ngrokInput, setNgrokInput] = useState('');
+
+  const unsaved = ngrokInput !== '' || (!!draft && !!saved && JSON.stringify(draft) !== JSON.stringify(saved));
+  const lastHistory = useRef({
+    url: location.pathname + location.search + location.hash,
+    state: window.history.state as unknown,
+  });
+  const leaving = useRef(false);
+
+  useEffect(() => {
+    lastHistory.current = {
+      url: location.pathname + location.search + location.hash,
+      state: window.history.state as unknown,
+    };
+  }, [location.key, location.pathname, location.search, location.hash]);
+
+  useEffect(() => {
+    if (!unsaved) return;
+    const askLeave = (run: () => void) =>
+      confirm({
+        title: 'Unsaved changes',
+        body: 'Your changes on this page have not been saved. Leave without saving?',
+        action: 'Leave',
+        run,
+      });
+    const bare = (path: string) => path.replace(/\/+$/, '');
+    const isHere = (path: string) => bare(path) === bare(location.pathname);
+    const isOtherPage = (to: string) => {
+      try {
+        const next = new URL(to, window.location.href);
+        return next.origin === window.location.origin && !isHere(next.pathname);
+      } catch {
+        return false;
+      }
+    };
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const anchor = (e.target instanceof Element ? e.target : null)?.closest('a[href]');
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if ((anchor.target && anchor.target !== '_self') || anchor.hasAttribute('download')) return;
+      try {
+        const next = new URL(anchor.href, window.location.href);
+        if (next.origin !== window.location.origin || isHere(next.pathname)) return;
+        e.preventDefault();
+        const to = next.pathname + next.search + next.hash;
+        askLeave(() => navigate(to));
+      } catch {
+        return;
+      }
+    };
+    const indexOf = (state: unknown) => (state as { idx?: number } | null)?.idx ?? Number.NaN;
+    let restoring = false;
+    const onPopState = (e: PopStateEvent) => {
+      if (restoring) {
+        restoring = false;
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (leaving.current) {
+        leaving.current = false;
+        return;
+      }
+      if (isHere(window.location.pathname)) {
+        lastHistory.current = {
+          url: window.location.pathname + window.location.search + window.location.hash,
+          state: window.history.state as unknown,
+        };
+        return;
+      }
+      e.stopImmediatePropagation();
+      const targetIdx = indexOf(window.history.state);
+      const steps = targetIdx - indexOf(lastHistory.current.state);
+      if (steps) {
+        restoring = true;
+        window.history.go(-steps);
+        askLeave(() => {
+          const delta = targetIdx - indexOf(window.history.state);
+          if (delta) {
+            leaving.current = true;
+            window.history.go(delta);
+          }
+        });
+        return;
+      }
+      const to = window.location.pathname + window.location.search + window.location.hash;
+      window.history.pushState(lastHistory.current.state, '', lastHistory.current.url);
+      askLeave(() => navigate(to, { replace: true }));
+    };
+    const clearGuard = setLeaveGuard((to, proceed) => {
+      if (!isOtherPage(to)) return false;
+      askLeave(proceed);
+      return true;
+    });
+    window.addEventListener('beforeunload', onBeforeUnload);
+    document.addEventListener('click', onClick, true);
+    window.addEventListener('popstate', onPopState, true);
+    return () => {
+      clearGuard();
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('click', onClick, true);
+      window.removeEventListener('popstate', onPopState, true);
+    };
+  }, [unsaved, location.pathname, confirm, navigate]);
 
   useEffect(() => {
     if (!initial) return;
@@ -208,7 +318,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="wrap" data-unsaved={ngrokInput !== '' || JSON.stringify(draft) !== JSON.stringify(saved)}>
+    <div className="wrap" data-unsaved={unsaved}>
       <div className="settings">
         <div className="subnav">
           {TABS.map((t) => (
@@ -218,6 +328,15 @@ export function SettingsPage() {
           ))}
         </div>
         <div>
+          {unsaved && (
+            <div role="status" className="mb-3 flex flex-wrap items-center gap-2">
+              <span className="badge warn">
+                <span className="hd warn" />
+                Unsaved changes
+              </span>
+              <span className="meta">Save your changes before leaving this page.</span>
+            </div>
+          )}
           {tab === 'providers' && (
             <>
               <div className="card">

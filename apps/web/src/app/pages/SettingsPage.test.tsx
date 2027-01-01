@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { BrowserRouter, Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { requestLeave } from '@/lib/leaveGuard';
 
 const mobileCss = readFileSync(path.resolve(import.meta.dirname, '../../styles/mobile.css'), 'utf8');
 
@@ -281,17 +282,268 @@ describe('removing saved credentials', () => {
 });
 
 describe('SettingsPage unsaved changes', () => {
+  const renderWithLinks = (url = '/settings?tab=execution') =>
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <Link to="/sessions">Sessions</Link>
+        <Link to="/settings?tab=scope">Scope link</Link>
+        <SettingsPage />
+        <Where />
+      </MemoryRouter>,
+    );
+
   it('counts a typed setting as unsaved only until it is saved', async () => {
     renderPage('/settings?tab=execution');
     const image = screen.getByDisplayValue('kali');
     const page = image.closest('[data-unsaved]');
     expect(page).toHaveAttribute('data-unsaved', 'false');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
     fireEvent.change(image, { target: { value: 'kali:dev' } });
     expect(page).toHaveAttribute('data-unsaved', 'true');
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+    fireEvent.click(tab('Scope guardrails'));
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     });
     expect(page).toHaveAttribute('data-unsaved', 'false');
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('clears the unsaved note when an edit is reverted', () => {
+    renderPage('/settings?tab=execution');
+    const image = screen.getByDisplayValue('kali');
+    fireEvent.change(image, { target: { value: 'kali:dev' } });
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+    fireEvent.change(image, { target: { value: 'kali' } });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('shows the unsaved note for an ngrok token until it is saved', async () => {
+    renderPage('/settings?tab=integrations');
+    fireEvent.change(screen.getByPlaceholderText('2a…'), { target: { value: 'token' } });
+    expect(screen.getByRole('status')).toHaveTextContent('Unsaved changes');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save token' }));
+    });
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+  });
+
+  it('asks before following a link to another page while unsaved', () => {
+    renderWithLinks();
+    fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Sessions' }), { ctrlKey: true });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Sessions' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Unsaved changes');
+    expect(where()).toBe('/settings?tab=execution');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(where()).toBe('/settings?tab=execution');
+    expect(screen.getByDisplayValue('kali:dev')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Sessions' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave' }));
+    expect(where()).toBe('/sessions');
+  });
+
+  it('leaves without asking when clean or switching tabs', async () => {
+    renderWithLinks();
+    fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Scope link' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(where()).toBe('/settings?tab=scope');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    fireEvent.click(screen.getByRole('link', { name: 'Sessions' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(where()).toBe('/sessions');
+  });
+
+  it('guards programmatic navigation to another page while unsaved', () => {
+    renderWithLinks();
+    const go = vi.fn();
+    requestLeave('/reports', go);
+    expect(go).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+    const goTab = vi.fn();
+    requestLeave('/settings?tab=scope', goTab);
+    expect(goTab).toHaveBeenCalledTimes(1);
+
+    const goAway = vi.fn();
+    act(() => requestLeave('/reports', goAway));
+    expect(goAway).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave' }));
+    expect(goAway).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns on beforeunload only while unsaved', async () => {
+    renderPage('/settings?tab=execution');
+    const clean = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+
+    fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+    const dirty = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    });
+    const savedEvent = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(savedEvent);
+    expect(savedEvent.defaultPrevented).toBe(false);
+  });
+
+  it('asks before leaving with Back or Forward and keeps the browser history', async () => {
+    window.history.replaceState(null, '', '/overview');
+    const { unmount } = render(
+      <BrowserRouter>
+        <Link to="/settings?tab=execution">Settings</Link>
+        <Link to="/reports">Reports</Link>
+        <Link to="/sessions">Sessions</Link>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </BrowserRouter>,
+    );
+    try {
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      fireEvent.click(screen.getByRole('link', { name: 'Reports' }));
+      fireEvent.click(screen.getByRole('link', { name: 'Sessions' }));
+      act(() => window.history.go(-2));
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      fireEvent.change(await screen.findByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+
+      act(() => window.history.forward());
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(where()).toBe('/settings?tab=execution');
+      expect(screen.getByDisplayValue('kali:dev')).toBeInTheDocument();
+
+      act(() => window.history.forward());
+      const again = await screen.findByRole('dialog');
+      await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+      fireEvent.click(within(again).getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(where()).toBe('/reports'));
+
+      act(() => window.history.forward());
+      await waitFor(() => expect(where()).toBe('/sessions'));
+    } finally {
+      unmount();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('tracks history index across same-URL pushes and recomputes leave delta', async () => {
+    window.history.replaceState(null, '', '/overview');
+    let pushSettings = () => {};
+    function PushControl() {
+      const navigate = useNavigate();
+      pushSettings = () => navigate('/settings?tab=execution');
+      return null;
+    }
+    const { unmount } = render(
+      <BrowserRouter>
+        <Link to="/settings?tab=execution">Settings</Link>
+        <Link to="/reports">Reports</Link>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <PushControl />
+        <Where />
+      </BrowserRouter>,
+    );
+    try {
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      const firstIdx = (window.history.state as { idx: number }).idx;
+
+      act(() => pushSettings());
+      await waitFor(() => expect((window.history.state as { idx: number }).idx).toBe(firstIdx + 1));
+      const secondIdx = (window.history.state as { idx: number }).idx;
+
+      fireEvent.change(await screen.findByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+
+      act(() => window.history.go(-2));
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect((window.history.state as { idx: number }).idx).toBe(secondIdx));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(where()).toBe('/settings?tab=execution');
+      expect((window.history.state as { idx: number }).idx).toBe(secondIdx);
+
+      act(() => window.history.go(-2));
+      const secondDialog = await screen.findByRole('dialog');
+      await waitFor(() => expect((window.history.state as { idx: number }).idx).toBe(secondIdx));
+      const targetIdx = secondIdx - 2;
+      window.history.replaceState({ ...(window.history.state as object), idx: secondIdx - 1 }, '', '/settings?tab=execution');
+      const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+      try {
+        fireEvent.click(within(secondDialog).getByRole('button', { name: 'Leave' }));
+        expect(goSpy).toHaveBeenCalledWith(targetIdx - (secondIdx - 1));
+      } finally {
+        goSpy.mockRestore();
+      }
+    } finally {
+      unmount();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('leaves after one confirmation when the Settings path changed behind the dialog', async () => {
+    window.history.replaceState(null, '', '/overview');
+    const { unmount } = render(
+      <BrowserRouter>
+        <Link to="/settings?tab=execution">Settings</Link>
+        <Link to="/settings/?tab=scope">Scope link</Link>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </BrowserRouter>,
+    );
+    try {
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      fireEvent.click(screen.getByRole('link', { name: 'Scope link' }));
+      await waitFor(() => expect(where()).toBe('/settings/?tab=scope'));
+      act(() => window.history.back());
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      fireEvent.change(await screen.findByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+
+      act(() => window.history.back());
+      await screen.findByRole('dialog');
+      await waitFor(() => expect(window.location.pathname).toBe('/settings'));
+      act(() => window.history.forward());
+      await waitFor(() => expect(where()).toBe('/settings/?tab=scope'));
+
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Leave' }));
+      await waitFor(() => expect(where()).toBe('/overview'));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    } finally {
+      unmount();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
+  it('does not ask when a Settings link differs only by a trailing slash', () => {
+    renderWithLinks('/settings/?tab=execution');
+    fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+    fireEvent.click(screen.getByRole('link', { name: 'Scope link' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(where()).toBe('/settings?tab=scope');
   });
 });
 

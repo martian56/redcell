@@ -7,6 +7,7 @@ import { useMe, useNotifications, useVersion } from '@/features/hooks';
 import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
 import { runBeforeSignOut } from '@/lib/beforeSignOut';
+import { requestLeave } from '@/lib/leaveGuard';
 import { CommandPalette } from './CommandPalette';
 import { ConsoleHeader } from './ConsoleHeader';
 import { MobileNav } from './MobileNav';
@@ -98,13 +99,14 @@ export function DashboardShell() {
     return () => document.removeEventListener('keydown', h);
   }, [menu]);
 
-  const onSignOut = async () => {
+  const signOutNow = async () => {
     await runBeforeSignOut();
     await api.auth.logout().catch(() => undefined);
     signOut();
     qc.clear();
     navigate('/overview');
   };
+  const onSignOut = () => requestLeave('/overview', () => void signOutNow());
   const flipTheme = () => {
     toggleTheme();
     force((n) => n + 1);
@@ -134,7 +136,7 @@ export function DashboardShell() {
           ) : null}
           {version?.updateAvailable ? (
             <button type="button" className="upd-badge"
-              onClick={() => navigate('/updates')}
+              onClick={() => requestLeave('/updates', () => navigate('/updates'))}
               data-tip={`Update available: ${version.latest}`}
             >
               Update
@@ -196,7 +198,7 @@ export function DashboardShell() {
                 className="menu-item"
                 onClick={() => {
                   setMenu(null);
-                  navigate('/notifications');
+                  requestLeave('/notifications', () => navigate('/notifications'));
                 }}
               >
                 Notifications
@@ -293,7 +295,7 @@ export function DashboardShell() {
         onClose={() => setDrawer(false)}
         version={version}
         unread={notifUnread}
-        onUpdate={() => navigate('/updates')}
+        onUpdate={() => requestLeave('/updates', () => navigate('/updates'))}
         onToggleTheme={flipTheme}
         onSignOut={onSignOut}
       />

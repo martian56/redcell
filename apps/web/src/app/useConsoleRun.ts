@@ -5,6 +5,7 @@ import { useRuns, useSetActiveRun } from '@/features/hooks';
 import { useUI } from '@/store/ui';
 import { toast } from '@/components/ui/toast';
 import { errorStatus } from '@/lib/errors';
+import { requestLeave } from '@/lib/leaveGuard';
 import { useUrlState, writeUrlParams } from '@/lib/urlState';
 import { APPROVE_PARAM, ASK_PARAM } from './useJumpToQuestion';
 
@@ -49,7 +50,8 @@ export function useOpenRun() {
         writeUrlParams(location, navigate, { [RUN_PARAM]: runId, ...extra }, 'push');
       } else {
         const suffix = new URLSearchParams(extra).toString();
-        navigate(suffix ? `${runPath(sessionId, runId)}&${suffix}` : runPath(sessionId, runId));
+        const to = suffix ? `${runPath(sessionId, runId)}&${suffix}` : runPath(sessionId, runId);
+        requestLeave(to, () => navigate(to));
       }
     },
     [location, navigate, revealRun],

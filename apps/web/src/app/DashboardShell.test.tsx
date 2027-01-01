@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
 vi.mock('@/lib/api', () => ({ useApi: () => h.client }));
 
 import { onBeforeSignOut } from '@/lib/beforeSignOut';
+import { setLeaveGuard } from '@/lib/leaveGuard';
 import { DashboardShell } from './DashboardShell';
 
 beforeEach(() => {
@@ -76,6 +77,28 @@ it('lets open panels finish before the session is closed', async () => {
   await act(async () => finish());
   await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
   forget();
+});
+
+it('asks the open page before signing out', async () => {
+  let leave: () => void = () => undefined;
+  const clear = setLeaveGuard((_to, proceed) => {
+    leave = proceed;
+    return true;
+  });
+  const logout = vi.spyOn(h.client.auth, 'logout');
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/findings']}>
+        <DashboardShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByText('Sign out'));
+  await act(async () => undefined);
+  expect(logout).not.toHaveBeenCalled();
+  await act(async () => leave());
+  await vi.waitFor(() => expect(logout).toHaveBeenCalledTimes(1));
+  clear();
 });
 
 it('names the New session button on a phone', async () => {
