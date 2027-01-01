@@ -6,8 +6,8 @@ import { useUI } from '@/store/ui';
 import { useRun, useRuns } from '@/features/hooks';
 import { notifyToast } from '@/components/ui/toast';
 import { browserNotify, requestNotifyPermission } from '@/lib/notify';
-import type { EventMsg, Notification } from '@redcell/api-client';
-import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
+import type { EventMsg, Notification, RunStatus } from '@redcell/api-client';
+import { LIVE_RUN_STATUSES, liveRunOf, runPath, sessionPath } from './useConsoleRun';
 
 // Headless: bridges the active run's chat/event streams to in-app toasts and
 // browser notifications. Mounted once at the app root.
@@ -29,12 +29,13 @@ export function LiveNotifier() {
   const runId = liveRunOf(runs)?.id ?? shownRunId;
   const { data: run } = useRun(runId);
   const navigate = useNavigate();
-  const lastStatus = useRef<string | null>(null);
+  const lastStatus = useRef<RunStatus | null>(null);
   const lastRunId = useRef<string | null>(null);
 
-  const focusSession = () => {
-    if (sessionId) navigate(runId ? runPath(sessionId, runId) : sessionPath(sessionId));
+  const focusRun = (id: string | null) => {
+    if (sessionId) navigate(id ? runPath(sessionId, id) : sessionPath(sessionId));
   };
+  const focusSession = () => focusRun(runId);
 
   const qc = useQueryClient();
 
@@ -126,25 +127,22 @@ export function LiveNotifier() {
 
   // Run status transitions -> completed / failed / stopped by a limit.
   useEffect(() => {
-    const st = run?.status ?? null;
+    const prevId = lastRunId.current;
     const prev = lastStatus.current;
-    if (st && prev && st !== prev && (st === 'completed' || st === 'failed')) {
-      const good = st === 'completed';
-      browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
-        tag: `st-${runId}`,
-        onClick: focusSession,
-      });
-    }
-    const reason = run?.failureReason?.trim();
-    if (st === 'stopped' && reason && prev && st !== prev && lastRunId.current === runId) {
-      browserNotify('REDCELL: run stopped at the budget limit', {
-        body: reason,
-        tag: `st-${runId}`,
-        onClick: focusSession,
-      });
-    }
-    lastStatus.current = st;
+    const ended = prevId && prevId !== runId ? runs?.find((r) => r.id === prevId) : run;
+    lastStatus.current = run?.status ?? null;
     lastRunId.current = runId;
+    if (!ended || !prev || ended.status === prev) return;
+    if (ended.id !== runId && !LIVE_RUN_STATUSES.has(prev)) return;
+    const tag = `st-${ended.id}`;
+    const onClick = () => focusRun(ended.id);
+    if (ended.status === 'completed' || ended.status === 'failed') {
+      browserNotify(ended.status === 'completed' ? 'REDCELL: run completed' : 'REDCELL: run failed', { tag, onClick });
+    }
+    const reason = ended.failureReason?.trim();
+    if (ended.status === 'stopped' && reason) {
+      browserNotify('REDCELL: run stopped at the budget limit', { body: reason, tag, onClick });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run?.status, runId]);
 
