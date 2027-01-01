@@ -63,7 +63,7 @@ describe('SettingsCard exclusions', () => {
     });
     const updateSpy = vi.spyOn(h.client.sessions, 'update');
     renderCard(session);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit exclusions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit exclusions: admin.example.com' }));
     const editor = screen.getByRole('textbox', { name: 'Exclusions' });
     fireEvent.change(editor, { target: { value: 'admin.example.com:8443\npayroll' } });
     fireEvent.blur(editor);
@@ -99,13 +99,40 @@ describe('SettingsCard exclusions', () => {
   });
 });
 
+describe('SettingsCard accessible names', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+    h.toast.mockReset();
+  });
+
+  it('includes current values in edit button names for screen readers', async () => {
+    const session = await h.client.sessions.create({
+      name: 'Acme External',
+      client: 'Acme',
+      kind: 'network',
+      scope: ['*.example.com'],
+      targets: ['https://app.example.com'],
+      exclusions: [],
+      roe: '',
+      provider: 'openai',
+      model: 'test-model',
+    });
+    renderCard(session);
+    expect(screen.getByRole('button', { name: 'Edit scope: *.example.com' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit targets: https://app.example.com' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit name: Acme External' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Edit model: test-model/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit rules of engagement: Not set' })).toBeInTheDocument();
+  });
+});
+
 describe('SettingsCard focus', () => {
   beforeEach(() => {
     h.client = createMockClient();
     h.toast.mockReset();
   });
 
-  const open = async (label: string) => {
+  const open = async (label: RegExp) => {
     const session = await h.client.sessions.create({
       name: 'Acme', client: 'Acme', kind: 'network', scope: ['*.example.com'], targets: ['https://app.example.com'],
     });
@@ -116,29 +143,29 @@ describe('SettingsCard focus', () => {
   };
 
   it.each(['Enter', 'Escape'])('returns to the row button after %s', async (key) => {
-    await open('Edit name');
+    await open(/^Edit name: /);
     const editor = screen.getByRole('textbox', { name: 'Name' });
     expect(editor).toHaveFocus();
     fireEvent.keyDown(editor, { key });
-    expect(screen.getByRole('button', { name: 'Edit name' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Edit name: / })).toHaveFocus();
   });
 
   it('focuses the dropdown of the server row when it opens', async () => {
-    await open('Edit execution server');
+    await open(/^Edit execution server: /);
     expect(document.querySelector('[data-editor="serverId"] button')).toHaveFocus();
   });
 
   it('returns to the row button after Done', async () => {
-    await open('Edit egress');
+    await open(/^Edit egress: /);
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.getByRole('button', { name: 'Edit egress' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: /^Edit egress: / })).toHaveFocus();
   });
 
   it('leaves the focus alone when you click somewhere else', async () => {
-    await open('Edit name');
+    await open(/^Edit name: /);
     const elsewhere = screen.getByRole('button', { name: 'Keep planning' });
     act(() => elsewhere.focus());
-    expect(screen.getByRole('button', { name: 'Edit name' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Edit name: / })).toBeInTheDocument();
     expect(elsewhere).toHaveFocus();
   });
 });

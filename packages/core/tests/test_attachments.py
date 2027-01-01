@@ -61,3 +61,19 @@ def test_docx_keeps_repeated_line_breaks_but_shortens_blank_paragraphs():
     assert docx_text(breaks) == "one\n\n\ntwo"
     paragraphs = _docx("<w:p><w:r><w:t>one</w:t></w:r></w:p>" + "<w:p></w:p>" * 4 + "<w:p><w:r><w:t>two</w:t></w:r></w:p>")
     assert docx_text(paragraphs) == "one\n\ntwo"
+
+
+def test_docx_text_reads_every_kind_of_character_reference():
+    data = _docx(
+        "<w:p><w:t>Don&apos;t scan &amp; AT&amp;T &lt;b&gt; &quot;x&quot; &#8217;&#x2019;</w:t></w:p>"
+        "<w:p><w:t>write &amp;lt; for a tag</w:t></w:p>")
+    assert docx_text(data) == "Don't scan & AT&T <b> \"x\" \u2019\u2019\nwrite &lt; for a tag"
+
+
+@pytest.mark.parametrize(("reference", "shown"), [
+    ("&#127;", "\x7f"), ("&#128;", "\x80"), ("&#x1F600;", "\U0001f600"), ("&#" + "0" * 4400 + "65;", "A"),
+    ("&#0;", "\ufffd"), ("&#11;", "\ufffd"), ("&#xD800;", "\ufffd"), ("&#" + "9" * 4400 + ";", "\ufffd"),
+    ("&copy;", "&copy;"),
+])
+def test_docx_character_references_follow_the_xml_rules(reference, shown):
+    assert docx_text(_docx(f"<w:p><w:t>a{reference}b</w:t></w:p>")) == f"a{shown}b"
