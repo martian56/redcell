@@ -34,7 +34,7 @@ export function ReportsPanel() {
   const reportsQuery = useReports(sid);
   const { data: reports } = reportsQuery;
   const create = useCreateReport(sid);
-  const del = useDeleteReport(sid);
+  const del = useDeleteReport();
   const [confirm, confirmDialog] = useConfirm();
 
   const [title, setTitle] = useState('');
