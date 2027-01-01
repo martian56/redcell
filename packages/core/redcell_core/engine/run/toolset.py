@@ -147,9 +147,11 @@ class ToolsetMixin:
         if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
             return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
-        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20],
+        ports_shown = [h["ports"][:20] + [p for p in h["ports"][20:] if "scripts" in p] for h in hosts]
+        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": ports,
                     "timed_out": h["timed_out"], **({"scripts": h["scripts"]} if "scripts" in h else {})}
-                   for h in hosts[:20]]
+                   for i, (h, ports) in enumerate(zip(hosts, ports_shown, strict=True))
+                   if i < 20 or "scripts" in h or any("scripts" in p for p in ports)]
         result = {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
         if timed_out := [h["ip"] or "".join(h["hostnames"][:1]) for h in hosts if h["timed_out"]]:
             more = len(timed_out) - 20
