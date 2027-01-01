@@ -8,6 +8,7 @@ import { followStops } from '@/features/stoppingRuns';
 import { useAutoReadAloud } from '@/features/autoReadAloud';
 import { startPopoutHost } from '@/lib/popout';
 import { queryClient } from '@/lib/query';
+import { reapTerminals } from '@/lib/terminals';
 import { Empty, Spinner } from '@/components/ui/primitives';
 import { errorStatus } from '@/lib/errors';
 import { Workspace } from './Workspace';
@@ -56,6 +57,8 @@ export function ConsolePage() {
   }, [id]);
 
   useEffect(() => followStops(queryClient), []);
+
+  useEffect(() => () => reapTerminals([]), [id]);
 
   useEffect(() => {
     if (!session) return;
