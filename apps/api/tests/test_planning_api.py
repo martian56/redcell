@@ -265,3 +265,19 @@ def test_yes_after_a_start_card_and_trailing_text_starts_the_run(enqueued, start
         assert after["status"] == "active" and after["activeRunId"] != rid
         assert enqueued[-1] == ("run_engagement", after["activeRunId"])
         c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_an_empty_chat_message_is_refused(enqueued):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        for blank in ({}, {"text": "  "}, {"text": "", "attachments": [], "playbooks": []}):
+            assert c.post(f"/api/v1/runs/{rid}/chat", json=blank).status_code == 422, blank
+        assert c.get(f"/api/v1/sessions/{sid}/chat").json() == []
+        file = c.post(f"/api/v1/sessions/{sid}/attachments", files={"file": ("a.txt", b"notes", "text/plain")}).json()
+        r = c.post(f"/api/v1/runs/{rid}/chat", json={"text": "", "attachments": [file]})
+        assert r.status_code == 200, r.text
+        assert len(c.get(f"/api/v1/sessions/{sid}/chat").json()) == 1
+        c.delete(f"/api/v1/sessions/{sid}")
