@@ -70,17 +70,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:where(.rc-phone) .head .pill {
-  flex: none;
-  gap: 0;
-  padding: 0 7px;
-  font-size: 0;
-}
-:where(.rc-phone) .head .pill.waiting {
-  gap: 6px;
-  padding: 0 9px 0 7px;
-  font-size: 11.5px;
-}
 :where(.rc-phone) .head .btn {
   padding: 0 10px;
 }

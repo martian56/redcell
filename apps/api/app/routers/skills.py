@@ -7,7 +7,8 @@ from redcell_core.repositories import plugins as plugins_repo
 from redcell_core.repositories import skills as skills_repo
 from redcell_core.schemas import SkillDetail, SkillEnabledInput, SkillSaveInput, SkillSummary
 from redcell_core.security import current_user
-from redcell_core.skills import Skill, SkillError, validate_custom_skill
+from redcell_core.skills import Skill, SkillError, skill_slug, validate_custom_skill
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db
@@ -51,6 +52,18 @@ async def _refuse_shadowed(s: AsyncSession, name: str) -> None:
                              "Remove the plugin to change this one.")
 
 
+async def _refuse_taken_command(s: AsyncSession, name: str) -> None:
+    """Refuse a new playbook whose slash command another one already has: the chat menu shows only one."""
+    slug = skill_slug(name)
+    await s.execute(select(func.pg_advisory_xact_lock(func.hashtext(f"skills:{slug}"))))
+    skills = await skills_repo.effective(s, include_disabled=True)
+    if any(k.name.lower() == name.lower() for k in skills):
+        return
+    owner = next((k for k in skills if skill_slug(k.name) == slug), None)
+    if owner is not None:
+        raise HTTPException(409, f"The playbook {owner.name} already uses the command /{slug}. Choose another name.")
+
+
 async def _require(s: AsyncSession, name: str) -> Skill:
     skill = await skills_repo.find(s, name)
     if skill is None:
@@ -75,6 +88,7 @@ async def save_skill(name: str, body: SkillSaveInput, s: AsyncSession = Depends(
     except SkillError as exc:
         raise HTTPException(422, str(exc)) from exc
     await _refuse_shadowed(s, parsed.name)
+    await _refuse_taken_command(s, parsed.name)
     await skills_repo.save_body(s, parsed.name, parsed.text)
     return _detail(await _require(s, parsed.name))
 

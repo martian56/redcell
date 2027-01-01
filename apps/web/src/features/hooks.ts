@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useIsMutating, useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryOptions } from '@tanstack/react-query';
 import { forgetDraftFiles } from '@/app/panels/chat/pending';
+import { LIVE_RUN_STATUSES, liveRunOf } from '@/app/useConsoleRun';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
@@ -176,34 +177,54 @@ export function useElapsed(run: Run | undefined): number {
 
 // Panels poll while open to track a live run without a per-entity websocket.
 const LIVE = 2500;
+const IDLE = 30_000;
+
+function useRunPoll<T>(live: boolean | undefined, options: UseQueryOptions<T>) {
+  const query = useQuery({ ...options, refetchInterval: live === false ? IDLE : LIVE });
+  const qc = useQueryClient();
+  const wasLive = useRef(false);
+  const loading = useRef(false);
+  loading.current = qc.getQueryState(options.queryKey)?.fetchStatus === 'fetching';
+  const { refetch } = query;
+  useEffect(() => {
+    if (wasLive.current && live === false) {
+      const startedWhileLive = loading.current;
+      const load = refetch({ cancelRefetch: false });
+      if (startedWhileLive) void load.then(() => refetch({ cancelRefetch: false }));
+    }
+    wasLive.current = live === true;
+  }, [live, refetch]);
+  return query;
+}
+
+function useSessionPoll<T>(sessionId: string | null, options: UseQueryOptions<T>) {
+  const { data: runs } = useRuns(sessionId);
+  return useRunPoll(runs ? !!liveRunOf(runs) : undefined, { ...options, enabled: !!sessionId });
+}
 
 export function useAgentGraph(runId: string | null) {
   const api = useApi();
-  return useQuery({
+  const { data: run } = useRun(runId);
+  return useRunPoll(run ? LIVE_RUN_STATUSES.has(run.status) : undefined, {
     queryKey: ['agents', runId],
     queryFn: () => api.agents.graph(runId as string),
     enabled: !!runId,
-    refetchInterval: LIVE,
   });
 }
 
 export function useFindings(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['findings', sessionId],
     queryFn: () => api.findings.list(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
 export function useShellList(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['shells', sessionId],
     queryFn: () => api.shells.list(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
@@ -230,21 +251,17 @@ export function useCloseShell(sessionId: string | null) {
 
 export function useListeners(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['listeners', sessionId],
     queryFn: () => api.listeners.list(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
 export function useProxy(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['proxy', sessionId],
     queryFn: () => api.proxy.history(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
@@ -273,41 +290,33 @@ export function useBindEvidence(sessionId: string | null) {
 
 export function useAttackSurface(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['hosts', sessionId],
     queryFn: () => api.attackSurface.hosts(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
 export function useLoot(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['loot', sessionId],
     queryFn: () => api.loot.list(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
 export function useCoverageStats(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['coverage-stats', sessionId],
     queryFn: () => api.coverage.stats(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
 export function useCoverageHosts(sessionId: string | null) {
   const api = useApi();
-  return useQuery({
+  return useSessionPoll(sessionId, {
     queryKey: ['coverage-hosts', sessionId],
     queryFn: () => api.coverage.hosts(sessionId as string),
-    enabled: !!sessionId,
-    refetchInterval: LIVE,
   });
 }
 
@@ -847,13 +856,13 @@ export function useCreateReport(sessionId: string | null) {
   });
 }
 
-export function useDeleteReport(sessionId: string | null) {
+export function useDeleteReport() {
   const api = useApi();
   const qc = useQueryClient();
   return useMutation({
     meta: { failure: 'Could not delete the report.' },
     mutationFn: (id: string) => api.reports.remove(id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['reports', sessionId] }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['reports'] }),
   });
 }
 
