@@ -29,6 +29,8 @@ describe('Toaster', () => {
 
 describe('toast limit and display times', () => {
   const titles = () => useToasts.getState().toasts.map((t) => t.title);
+  const show = (toast: Parameters<typeof notifyToast>[0]) => act(() => notifyToast(toast));
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -43,18 +45,20 @@ describe('toast limit and display times', () => {
     ['error', 6000],
     ['critical', 10_000],
   ] as const)('shows a %s toast for %i ms', (tone, ms) => {
-    notifyToast({ title: 'Hi', tone });
-    vi.advanceTimersByTime(ms - 1);
+    render(<Toaster />);
+    show({ title: 'Hi', tone });
+    wait(ms - 1);
     expect(titles()).toEqual(['Hi']);
-    vi.advanceTimersByTime(1);
+    wait(1);
     expect(titles()).toEqual([]);
   });
 
   it('keeps a toast with a duration of 0 until it is dismissed', () => {
-    notifyToast({ title: 'Hi', durationMs: 0 });
-    vi.advanceTimersByTime(60_000);
+    render(<Toaster />);
+    show({ title: 'Hi', durationMs: 0 });
+    wait(60_000);
     expect(titles()).toEqual(['Hi']);
-    useToasts.getState().dismiss(useToasts.getState().toasts[0]!.id);
+    act(() => useToasts.getState().dismiss(useToasts.getState().toasts[0]!.id));
     expect(titles()).toEqual([]);
   });
 });
