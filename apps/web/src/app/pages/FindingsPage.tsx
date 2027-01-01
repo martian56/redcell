@@ -8,6 +8,7 @@ import {
   findingStatusColor,
   findingStatusLabel,
 } from '@/features/findingStatus';
+import { CopyButton } from '@/components/ui/CopyButton';
 import { Select } from '@/components/ui/Dropdown';
 import { SEVERITIES, SEVERITY_LABEL, sevVar } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -218,7 +219,10 @@ export function FindingsPage() {
                   )}
                   <div className="kv">
                     <span className="k">Location</span>
-                    <span className="v mono">{sel.location}</span>
+                    <span className="v flex items-center gap-1.5">
+                      <span className="mono min-w-0">{sel.location}</span>
+                      <CopyButton key={`${sel.id} ${sel.location}`} text={sel.location} label="Copy location" />
+                    </span>
                   </div>
                   {sel.cwe && (
                     <div className={cweHref ? 'kv phone:items-center phone:py-0!' : 'kv'}>
