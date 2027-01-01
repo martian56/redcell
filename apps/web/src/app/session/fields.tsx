@@ -256,6 +256,7 @@ export function ModelSelect({
     <div className="flex flex-col gap-1">
       <Combobox
         block
+        label="Model"
         items={items}
         current={current}
         getKey={(m) => `${m.provider}:${m.model}`}
