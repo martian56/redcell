@@ -121,6 +121,18 @@ describe('voice messages', () => {
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   });
 
+  it('keeps the running clock out of what a screen reader announces', async () => {
+    render(<Harness onSend={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
+    const status = await screen.findByRole('status');
+    expect(status.textContent).toBe('Recording');
+    expect(screen.getByText('0:00')).toBeInTheDocument();
+    h.api.chat.transcribe.mockRejectedValueOnce(Object.assign(new Error('502'), { detail: 'Try again.' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(status.textContent).toBe('Transcribing your voice message'));
+    await waitFor(() => expect(status.textContent).toBe('Try again.'));
+  });
+
   it('cancels without uploading anything', async () => {
     render(<Harness onSend={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));

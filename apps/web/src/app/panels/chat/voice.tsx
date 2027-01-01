@@ -230,11 +230,30 @@ export function MicButton({
 export function VoiceBar({ voice }: { voice: ReturnType<typeof useVoiceMessage> }) {
   if (voice.state === 'idle') return null;
   return (
-    <div className="flex flex-wrap items-center gap-2 px-1 pb-2 pt-1 text-[12.5px]" role="status">
+    <div className="flex flex-wrap items-center gap-2 px-1 pb-2 pt-1 text-[12.5px]">
+      {voice.state === 'recording' ? (
+        <span className="h-2 w-2 flex-none animate-pulse rounded-full bg-crit" />
+      ) : voice.state === 'working' ? (
+        <Spinner className="h-3.5 w-3.5" />
+      ) : null}
+      <span
+        role="status"
+        className={
+          voice.state === 'recording'
+            ? 'text-text'
+            : voice.state === 'working'
+              ? 'text-muted'
+              : 'min-w-0 flex-1 text-crit'
+        }
+      >
+        {voice.state === 'recording'
+          ? 'Recording'
+          : voice.state === 'working'
+            ? 'Transcribing your voice message'
+            : voice.error}
+      </span>
       {voice.state === 'recording' ? (
         <>
-          <span className="h-2 w-2 flex-none animate-pulse rounded-full bg-crit" />
-          <span className="text-text">Recording</span>
           <span className="font-mono text-faint">{clock(voice.elapsed)}</span>
           <span className="ml-auto flex gap-1.5">
             <button type="button" className="btn sm" onClick={voice.cancel}>
@@ -245,23 +264,15 @@ export function VoiceBar({ voice }: { voice: ReturnType<typeof useVoiceMessage> 
             </button>
           </span>
         </>
-      ) : voice.state === 'working' ? (
-        <>
-          <Spinner className="h-3.5 w-3.5" />
-          <span className="text-muted">Transcribing your voice message</span>
-        </>
-      ) : (
-        <>
-          <span className="min-w-0 flex-1 text-crit">{voice.error}</span>
-          <span className="flex gap-1.5">
-            <button type="button" className="btn sm" onClick={voice.discard}>
-              Discard
-            </button>
-            <button type="button" className="btn sm pri" onClick={() => void voice.retry()}>
-              Try again
-            </button>
-          </span>
-        </>
+      ) : voice.state === 'working' ? null : (
+        <span className="flex gap-1.5">
+          <button type="button" className="btn sm" onClick={voice.discard}>
+            Discard
+          </button>
+          <button type="button" className="btn sm pri" onClick={() => void voice.retry()}>
+            Try again
+          </button>
+        </span>
       )}
     </div>
   );
