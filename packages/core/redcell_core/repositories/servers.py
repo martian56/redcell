@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..crypto import decrypt, encrypt
-from ..models import Server, Session, SessionServer
+from ..models import Run, Server, Session, SessionServer
 from . import ids
+from .runs import LIVE_STATUSES
 
 
 async def list_all(s: AsyncSession, *, status: str | None = None, q: str | None = None,
@@ -47,6 +48,17 @@ async def sessions_using(s: AsyncSession, sid: str) -> int:
     attached = select(SessionServer.session_id).where(SessionServer.server_id == sid)
     stmt = select(func.count()).select_from(Session).where(or_(Session.server_id == sid, Session.id.in_(attached)))
     return int((await s.scalar(stmt)) or 0)
+
+
+async def running_sessions(s: AsyncSession, sids: list[str]) -> dict[str, int]:
+    used = union(
+        select(Session.server_id, Session.id.label("session_id")).where(Session.server_id.in_(sids)),
+        select(SessionServer.server_id, SessionServer.session_id).where(SessionServer.server_id.in_(sids)),
+    ).subquery()
+    live = select(Run.session_id).where(Run.status.in_(LIVE_STATUSES))
+    stmt = (select(used.c.server_id, func.count()).where(used.c.session_id.in_(live))
+            .group_by(used.c.server_id))
+    return {sid: count for sid, count in (await s.execute(stmt)).all()}
 
 
 async def delete(s: AsyncSession, sid: str) -> bool:

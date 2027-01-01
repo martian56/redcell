@@ -530,6 +530,20 @@ describe('session servers', () => {
   });
 });
 
+describe('running sessions of a server', () => {
+  it('counts the sessions that use the server and have a live run', async () => {
+    const count = async (id: string) => {
+      const listed = (await client.servers.list()).find((server) => server.id === id);
+      const { runningSessions } = await client.servers.get(id);
+      expect(listed?.runningSessions).toBe(runningSessions);
+      return runningSessions;
+    };
+    expect([await count('srv-1'), await count('srv-2'), await count('srv-3')]).toEqual([1, 2, 0]);
+    await client.runs.stop('run-acme-1');
+    expect([await count('srv-1'), await count('srv-2')]).toEqual([0, 1]);
+  });
+});
+
 describe('servers and proxies in use', () => {
   const base = { name: 'S', client: 'C', scope: [], targets: ['10.10.10.3'] };
 
