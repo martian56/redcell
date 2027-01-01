@@ -52,7 +52,9 @@ describe('empty answers of the HTTP client', () => {
   it('resolves to undefined for a 204 without reading the body', async () => {
     const res = answer(null, { status: 204 });
     const json = vi.spyOn(res, 'json');
+    const text = vi.spyOn(res, 'text');
     await expect(api.sessions.remove('s')).resolves.toBeUndefined();
     expect(json).not.toHaveBeenCalled();
+    expect(text).not.toHaveBeenCalled();
   });
 });
