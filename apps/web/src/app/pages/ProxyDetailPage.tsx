@@ -165,7 +165,11 @@ export function ProxyDetailPage() {
           <div className="mb-3 flex items-center justify-between">
             <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Configuration</div>
             {!edit ? (
-              <button type="button" onClick={startEdit} className="text-[11px] font-semibold text-muted hover:text-text">
+              <button
+                type="button"
+                onClick={startEdit}
+                className="text-[11px] font-semibold text-muted hover:text-text phone:inline-flex phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:items-center phone:justify-center"
+              >
                 Edit
               </button>
             ) : null}
