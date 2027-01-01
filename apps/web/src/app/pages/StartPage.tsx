@@ -11,11 +11,14 @@ import { SlashMenu, type ChatCommand } from '@/components/ui/SlashMenu';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { filterSlashItems, removeToken, slashToken } from '@/lib/slashCommands';
+import { readDraft, useChatDrafts } from '@/store/chatDrafts';
 import { PLANNING_KIND, useWorkspace } from '@/store/workspace';
 import { QuickStarts } from '../panels/ChatPanel';
 import { PendingRows } from '../panels/chat/Attachments';
 import { usePendingFiles } from '../panels/chat/pending';
 import { START_PLACEHOLDER, StartHead } from './StartWelcome';
+
+const DRAFT_KEY = 'new-session';
 
 export function StartPage() {
   const nav = useNavigate();
@@ -23,7 +26,7 @@ export function StartPage() {
   const openSession = useWorkspace((s) => s.openSession);
   const freshLayout = useWorkspace((s) => s.freshLayout);
   const revealPanel = useWorkspace((s) => s.revealPanel);
-  const [text, setText] = useState('');
+  const [text, setText] = useState(() => readDraft(DRAFT_KEY));
   const [caret, setCaret] = useState(0);
   const [slashIndex, setSlashIndex] = useState(0);
   const [dismissed, setDismissed] = useState<number | null>(null);
@@ -64,8 +67,13 @@ export function StartPage() {
     [api],
   );
 
-  const land = (session: Session, settings: boolean) => {
+  useEffect(() => {
+    useChatDrafts.getState().setDraft(DRAFT_KEY, text);
+  }, [text]);
+
+  const land = (session: Session, settings: boolean, sent: string) => {
     kept.current = true;
+    if (readDraft(DRAFT_KEY) === sent) useChatDrafts.getState().setDraft(DRAFT_KEY, '');
     openSession(session.id, { fresh: true });
     freshLayout(PLANNING_KIND);
     if (settings) revealPanel('settings');
@@ -74,6 +82,7 @@ export function StartPage() {
 
   const open = async (message: string, settings: boolean) => {
     if (create.isPending || busy) return;
+    const sent = readDraft(DRAFT_KEY);
     if (draft.current) {
       setBusy(true);
       const ready = pending.take();
@@ -85,7 +94,7 @@ export function StartPage() {
           });
         }
         pending.settle(ready);
-        land(session, settings);
+        land(session, settings, sent);
       } catch (err) {
         pending.restore(ready);
         toast(errorDetail(err) ?? 'The message could not be sent.', 'error');
@@ -96,7 +105,7 @@ export function StartPage() {
     }
     try {
       const session = await create.mutateAsync(message ? { text: message } : {});
-      land(session, settings);
+      land(session, settings, sent);
     } catch (err) {
       toast(errorDetail(err) ?? 'The session could not be created.', 'error');
     }

@@ -27,6 +27,10 @@ const h = vi.hoisted(() => {
       setEnabled: vi.fn(async (name: string, enabled: boolean) => ({ ...detail(skills.find((s) => s.name === name)!), enabled })),
       remove: vi.fn(async () => undefined),
     },
+    plugins: {
+      list: vi.fn(async () => []),
+      marketplaces: vi.fn(async () => []),
+    },
   };
   return { skills, api, toast: vi.fn() };
 });
@@ -90,6 +94,16 @@ describe('PlaybooksPage', () => {
     fireEvent.click(sw);
     await waitFor(() => expect(h.api.skills.setEnabled).toHaveBeenCalledWith('Kerberoasting', false));
     await waitFor(() => expect(h.toast).toHaveBeenCalledWith('Playbook turned off', 'success'));
+  });
+
+  it.each([
+    ['the reason the server gives', { status: 409, detail: 'Turn on the web-kit plugin to use this playbook.' }, 'Turn on the web-kit plugin to use this playbook.'],
+    ['a general message without a reason', { status: 500 }, 'Could not change the playbook'],
+  ])('shows %s when a playbook cannot be turned on', async (_, error, message) => {
+    h.api.skills.setEnabled.mockRejectedValueOnce(Object.assign(new Error('refused'), error));
+    renderPage();
+    fireEvent.click(await screen.findByRole('switch', { name: 'Passive OSINT' }));
+    await waitFor(() => expect(h.toast).toHaveBeenCalledWith(message, 'error'));
   });
 
   const openEditor = async (row: string) => {
@@ -203,5 +217,18 @@ describe('PlaybooksPage', () => {
     fireEvent.click(rowFor('Kerberoasting'));
     const text = await screen.findByText(/Guidance for Kerberoasting/);
     expect(text.textContent).not.toContain('description:');
+  });
+
+  it('marks the active Playbooks or Plugins tab with aria-pressed', async () => {
+    renderPage();
+    await screen.findByText('Kerberoasting', { selector: '.nn' });
+    const playbooks = screen.getByRole('button', { name: 'Playbooks' });
+    const plugins = screen.getByRole('button', { name: 'Plugins' });
+    expect(playbooks).toHaveAttribute('aria-pressed', 'true');
+    expect(plugins).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(plugins);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Plugins' })).toHaveAttribute('aria-pressed', 'true'));
+    expect(screen.getByRole('button', { name: 'Playbooks' })).toHaveAttribute('aria-pressed', 'false');
   });
 });

@@ -71,6 +71,7 @@ export function EmbeddingModel({
           <div className="w-full md:w-72">
             <Combobox
               block
+              label="Knowledge search"
               items={[AUTO, LOCAL, ...options]}
               current={picked}
               getKey={(m) => `${m.provider}:${m.model}`}

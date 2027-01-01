@@ -5,7 +5,7 @@ import { useCreateProxy, useProxies, useTestProxy } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
-import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, GroupField, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { useFormError } from '@/lib/useFormError';
@@ -203,7 +203,7 @@ export function ProxiesPage() {
               onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))}
             />
           </Field>
-          <Field label="Kind">
+          <GroupField label="Kind">
             <Segmented
               value={form.kind}
               options={[
@@ -213,8 +213,8 @@ export function ProxiesPage() {
               ]}
               onChange={(v) => setForm((f) => ({ ...f, kind: v }))}
             />
-          </Field>
-          <Field label="Auth">
+          </GroupField>
+          <GroupField label="Auth">
             <Segmented
               value={form.auth}
               options={[
@@ -223,7 +223,7 @@ export function ProxiesPage() {
               ]}
               onChange={(v) => setForm((f) => ({ ...f, auth: v }))}
             />
-          </Field>
+          </GroupField>
           {form.auth === 'credentials' ? (
             <div className="grid grid-cols-2 gap-3.5">
               <Field label="Username">
