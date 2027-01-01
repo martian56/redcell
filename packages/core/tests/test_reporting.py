@@ -1234,6 +1234,17 @@ def test_pdf_and_json_include_files_reviewed(monkeypatch):
     ("cd /src && grep --context 3 req.body a.py", ["a.py"]),
     ("sed --expression 's/x/b.py/' /src/a.py", ["a.py"]),
     ("cat '/src/a.py", []),
+    ("cat < /src/a.py", ["a.py"]),
+    ("grep -n secret 0</src/a.py >/src/out.txt", ["a.py"]),
+    ("cat /src/a.py < /src/b.py", ["a.py"]),
+    ("cat - /src/a.py < /src/b.py", ["a.py", "b.py"]),
+    ("cat 3< /src/a.py", []),
+    ("cat < /src/a.py <<< text", []),
+    ("cat /src/app/[ab].py", []),
+    ("cat < /src/app/[ab].py", []),
+    ("cat '/src/app/[id]/page.tsx' /src/app/\\[slug\\]/page.tsx", ["app/[id]/page.tsx", "app/[slug]/page.tsx"]),
+    ("grep -n [ab] /src/a.py", ["a.py"]),
+    ("cd /src/[ab] && cat a.py /src/b.py", ["b.py"]),
 ])
 def test_reviewed_files_reads_the_command_like_a_shell(command, files):
     assert reviewed_files([SimpleNamespace(type="tool", text=f"$ {command}")]) == files

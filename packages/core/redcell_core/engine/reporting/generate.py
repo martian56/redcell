@@ -145,11 +145,22 @@ _SHELL_TOKEN = re.compile(r"""
 """, re.VERBOSE | re.DOTALL)
 
 
-def _split_shell_segments(command: str) -> list[list[str]]:
-    """The words of each simple command, without redirections and comments."""
+_QUOTED = re.compile(r"""\\.|'[^']*'|"(?:[^"\\]|\\.)*\"""", re.DOTALL)
+_BRACKET_GLOB = re.compile(r"\[[^\]]+\]")
+
+
+def _shell_words(raw: str) -> list[str]:
+    """The word without its quotes, or `*` when it holds an unquoted bracket glob."""
+    if _BRACKET_GLOB.search(_QUOTED.sub("x", raw)):
+        return ["*"]
+    return shlex.split(raw)
+
+
+def _split_shell_segments(command: str) -> list[tuple[list[str], str | None]]:
+    """The words of each simple command and the file it reads as standard input."""
     text = _HEREDOC.sub(r"\3", command).replace("\\\n", "")
-    segments: list[list[str]] = [[]]
-    redirected = False
+    segments: list[tuple[list[str], str | None]] = [([], None)]
+    redirect = None
     pos = 0
     while pos < len(text):
         token = _SHELL_TOKEN.match(text, pos)
@@ -159,23 +170,30 @@ def _split_shell_segments(command: str) -> list[list[str]]:
         if token.lastgroup == "heredoc":
             break
         if token.lastgroup == "redirect":
-            redirected = True
+            redirect = token.group()
         elif token.lastgroup == "separator":
-            segments.append([])
-            redirected = False
+            segments.append(([], None))
+            redirect = None
         elif token.lastgroup == "word":
-            if not redirected:
-                segments[-1].extend(shlex.split(token.group()))
-            redirected = False
-    return [segment for segment in segments if segment]
+            words, stdin = segments[-1]
+            if redirect is None:
+                words.extend(_shell_words(token.group()))
+            elif redirect in ("<", "0<"):
+                segments[-1] = (words, "".join(_shell_words(token.group())))
+            elif redirect in ("<<<", "0<<<", "<&", "0<&", "<>", "0<>"):
+                segments[-1] = (words, None)
+            redirect = None
+    return [(words, stdin) for words, stdin in segments if words]
 
 
 def _normalize_src_file(token: str, cwd: str) -> str | None:
-    if not token or token.endswith("/") or any(ch in token for ch in ("*", "?", "$")):
+    if not token or token.endswith("/"):
         return None
     if re.match(r"^[a-z]+://", token, re.I):
         return None
-    joined = token if token.startswith("/") else posixpath.join(cwd, token)
+    joined = posixpath.join(cwd, token)
+    if any(ch in joined for ch in ("*", "?", "$")):
+        return None
     norm = posixpath.normpath(joined)
     if norm == _SOURCE_ROOT or not norm.startswith(_SOURCE_ROOT + "/"):
         return None
@@ -199,7 +217,7 @@ def reviewed_files(events) -> list[str]:
         if not text.startswith("$ "):
             continue
         cwd = _HOME
-        for seg in _split_shell_segments(text[2:]):
+        for seg, stdin in _split_shell_segments(text[2:]):
             cmd = posixpath.basename(seg[0])
             if cmd == "cd":
                 target = next((arg for arg in seg[1:] if arg != "--"), "~")
@@ -212,6 +230,7 @@ def reviewed_files(events) -> list[str]:
             takes_script = cmd in _SCRIPT_COMMANDS
             has_expr = not takes_script
             end_opts = False
+            operands: list[str] = []
             i = 1
             while i < len(seg):
                 tok = seg[i]
@@ -231,9 +250,10 @@ def reviewed_files(events) -> list[str]:
                 if not has_expr:
                     has_expr = True
                     continue
-                rel = _normalize_src_file(tok, cwd)
-                if rel:
-                    found.add(rel)
+                operands.append(tok)
+            if stdin and (not operands or "-" in operands):
+                operands.append(stdin)
+            found.update(rel for tok in operands if (rel := _normalize_src_file(tok, cwd)))
     return sorted(found)
 
 
