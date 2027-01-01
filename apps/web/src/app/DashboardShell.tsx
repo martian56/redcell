@@ -1,9 +1,9 @@
 import { LogoMark, Wordmark } from '@/components/ui/Logo';
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { useApi } from '@/lib/api';
-import { useMe, useNotifications, useVersion } from '@/features/hooks';
+import { useMe, useNotifications, useSession as useSessionData, useVersion } from '@/features/hooks';
 import { useSession } from '@/store/session';
 import { toggleTheme } from '@/lib/theme';
 import { runBeforeSignOut } from '@/lib/beforeSignOut';
@@ -111,7 +111,15 @@ export function DashboardShell() {
   };
 
   const consoleMatch = pathname.match(/^\/sessions\/([^/]+)$/);
-  const consoleId = consoleMatch && consoleMatch[1] !== 'new' ? consoleMatch[1] : null;
+  const consoleId = consoleMatch && consoleMatch[1] && consoleMatch[1] !== 'new' ? consoleMatch[1] : null;
+  const { data: consoleSession } = useSessionData(consoleId);
+  const [waitingTitle, setWaitingTitle] = useState<{ sessionId: string; title: string } | null>(null);
+  const setConsoleWaitingTitle = useCallback(
+    (next: string | null) => {
+      setWaitingTitle(consoleId && next ? { sessionId: consoleId, title: next } : null);
+    },
+    [consoleId],
+  );
   const fallbackTitle: [string, string] = pathname.startsWith('/servers/')
     ? ['Server', '· execution host']
     : pathname.startsWith('/proxies/')
@@ -120,7 +128,24 @@ export function DashboardShell() {
         ? ['VPN profile', '']
         : ['REDCELL', ''];
   const [title, sub] = TITLES[pathname] ?? fallbackTitle;
+  const consoleSessionName = consoleSession?.name?.trim();
+  const pageTitle = consoleId
+    ? `${consoleSessionName || 'Session'} - REDCELL`
+    : title === 'REDCELL'
+      ? 'REDCELL'
+      : `${title} - REDCELL`;
+  const activeWaitingTitle = consoleId && waitingTitle?.sessionId === consoleId ? waitingTitle.title : null;
   const showNew = pathname === '/overview' || pathname === '/sessions';
+
+  useEffect(() => {
+    document.title = activeWaitingTitle ?? pageTitle;
+  }, [activeWaitingTitle, pageTitle]);
+
+  useEffect(() => {
+    return () => {
+      document.title = 'REDCELL';
+    };
+  }, []);
 
   return (
     <div className={`app-shell${collapsed ? ' collapsed' : ''}`}>
@@ -231,7 +256,7 @@ export function DashboardShell() {
             <Icon name="sidebar" />
           </button>
           {consoleId ? (
-            <ConsoleHeader sessionId={consoleId} />
+            <ConsoleHeader sessionId={consoleId} onWaitingTitleChange={setConsoleWaitingTitle} />
           ) : (
             <>
               <h1>{title}</h1>
