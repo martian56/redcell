@@ -1,10 +1,13 @@
 """Unit tests for the report generators: the prose humanizer, the SARIF
 exporter, and a smoke test of the PDF builder. All pure, no DB or infra."""
 
+import base64
 import json
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from redcell_core.engine.reporting import narrative as narrative_mod
 from redcell_core.engine.reporting import pdf as pdf_mod
 from redcell_core.engine.reporting.generate import build_json_export, select_report_findings
@@ -1131,6 +1134,26 @@ def test_every_session_kind_has_its_own_fallback_overview():
     assert len(set(overviews.values())) == len(overviews)
 
 
+def test_pdf_prints_locations_references_and_collected_values_as_stored(monkeypatch):
+    shown = _rendered(monkeypatch)
+    url = "https://t.lab/a?ids=1,,2"
+    finding = _finding(location=url, references=[f"{url}#ref", "Guide \u2013 4.7"], cvss_vector="CVSS:3.1/AV:N,,x",
+                       evidence_request=None, evidence_response=None, remediation=None)
+    traffic = SimpleNamespace(method="GET", url=f"{url}#sent", request_headers="", request_body="",
+                              response_headers="", response_body="")
+    data = build_pdf(_base_ctx(
+        [finding], _narrative(), evidence_map={finding.id: [traffic]},
+        hosts=[SimpleNamespace(host="a,,b.lab", ip="fe80::1,,2", ports=[], tech=[], source="nmap")],
+        loot=[SimpleNamespace(kind="credential", label="admin", value="Pa  ss ,rd", source="login")],
+        left_on_target=[SimpleNamespace(kind="file", location="/tmp/a ,b", host=None, description="", note="", status="left")],
+    ))
+
+    assert data[:5] == b"%PDF-"
+    for value in (url, f"{url}#ref", "Guide \u2013 4.7", "CVSS:3.1/AV:N,,x", f"Captured Traffic: GET {url}#sent",
+                  "a,,b.lab", "fe80::1,,2", "Pa&nbsp;&nbsp;ss ,rd", "/tmp/a ,b"):
+        assert value in shown, value
+
+
 def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
     from reportlab.pdfbase import pdfmetrics
 
@@ -1165,3 +1188,20 @@ def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
         for label, text in samples.items():
             missing = [ch for ch in text if not ch.isspace() and ord(ch) not in char_widths]
             assert not missing, f"{style_key} font {font.fontName} missing {label} glyphs: {missing}"
+
+
+@pytest.mark.parametrize(("size", "width", "height"), [
+    ((1000, 100), pdf_mod.COVER_TEXT_WIDTH, pdf_mod.COVER_TEXT_WIDTH / 10),
+    ((300, 300), 22 * mm, 22 * mm),
+    ((40, 20), 44 * mm, 22 * mm),
+])
+def test_a_logo_fits_the_cover_and_keeps_its_proportions(size, width, height):
+    png = BytesIO()
+    Image.new("RGB", size, "navy").save(png, "PNG")
+    url = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+    logo = pdf_mod._cover(pdf_mod._styles(), {
+        "logo_data_url": url, "title": "T", "report_id": "R", "classification": "C",
+        "generated_at": "2026-12-01T09:00:00Z", "session": SimpleNamespace(client="", name="S", targets=[]),
+    })[1]
+    assert (logo.drawWidth, logo.drawHeight) == pytest.approx((width, height))
+    assert logo.drawWidth <= 170 * mm
