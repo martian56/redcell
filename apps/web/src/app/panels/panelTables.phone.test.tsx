@@ -414,7 +414,9 @@ describe('session panel tables on a phone', () => {
         runId: 'run-1',
         sessionId: 'ses-acme',
         toolName: 'sqlmap',
-        arguments: { url: 'https://app.acme-corp.io/search' },
+        arguments: {
+          command: `sqlmap -u "https://app.acme-corp.io/search?q=${'a'.repeat(120)}" --batch --risk=2 --level=3`,
+        },
         status: 'approved',
         decidedBy: 'human',
         decidedAt: '2026-12-01T09:05:00Z',
@@ -475,10 +477,15 @@ describe('session panel tables on a phone', () => {
       const historyCells = Array.from(toolCell.closest('tr')!.querySelectorAll('td'));
       expect(historyCells.map((c) => c.getAttribute('data-label'))).toEqual([
         'Tool',
+        'Arguments',
         'Status',
         'Decided by',
         'When',
       ]);
+      expect(historyCells[1]).toHaveClass('panel-card-stack', 'panel-card-val');
+      const showAll = within(historyCells[1]!).getByRole('button', { name: 'Show all' });
+      expect(showAll).toHaveAttribute('aria-expanded', 'false');
+      expect(showAll).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
     });
   });
 });
