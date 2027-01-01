@@ -160,6 +160,7 @@ export function TerminalsPanel() {
             prompt={current.kind === 'reverse' ? 'root@target' : 'operator@kali'}
             buffer={current.buffer}
             bufferEnd={current.bufferEnd}
+            bufferStream={current.bufferStream}
             closed={currentClosed}
           />
         ) : (

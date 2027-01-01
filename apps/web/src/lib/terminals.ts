@@ -80,12 +80,16 @@ const THEME = {
   brightWhite: '#ffffff',
 };
 
-type Output = { text: string; end?: number };
+type Output = { text: string; end?: number; stream?: string };
 
 async function savedOutput(shellId: string, sessionId: string): Promise<Output> {
   const fresh = await apiClient.shells.list(sessionId);
   const found = fresh.find((s) => s.id === shellId);
-  return { text: found?.buffer ?? '', end: found?.bufferEnd ?? undefined };
+  return {
+    text: found?.buffer ?? '',
+    end: found?.bufferEnd ?? undefined,
+    stream: found?.bufferStream ?? undefined,
+  };
 }
 
 const encoder = new TextEncoder();
@@ -117,6 +121,14 @@ export function notYetIn(saved: string, chunks: string): string {
     if (saved[i] === chunks[n]) n += 1;
   }
   return chunks.slice(n);
+}
+
+function countBefore(saved: Output, chunks: Output[], known?: string): number {
+  if (!saved.stream || saved.stream === known) return 0;
+  const first = chunks.findIndex((chunk) => chunk.stream === saved.stream);
+  if (first >= 0) return first;
+  const newer = chunks.findIndex((chunk) => chunk.stream !== known);
+  return newer < 0 ? chunks.length : newer;
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -173,18 +185,23 @@ export function acquireTerminal(
   }
 
   let position = saved?.end;
+  let stream = saved?.stream;
   let behind = false;
   let gap = false;
-  const show = ({ text, end }: Output) => {
-    if (end !== undefined && position !== undefined && end <= position) return;
-    if (behind && end !== undefined && (position === undefined || end - byteLength(text) > position)) gap = true;
+  const show = ({ text, end, stream: nextStream }: Output) => {
+    const sameStream = stream === undefined || nextStream === undefined || stream === nextStream;
+    if (sameStream && end !== undefined && position !== undefined && end <= position) return;
+    const skipped = end !== undefined && (position === undefined || end - byteLength(text) > position);
+    if (behind && (!sameStream || skipped)) gap = true;
     print(text);
     position = end;
+    if (nextStream !== undefined) stream = nextStream;
   };
 
-  const restore = ({ text, end }: Output) => {
+  const restore = ({ text, end, stream: nextStream }: Output) => {
     if (!text) return;
-    const missed = end !== undefined && position !== undefined ? end - position : undefined;
+    const sameStream = stream === undefined || nextStream === undefined || stream === nextStream;
+    const missed = sameStream && end !== undefined && position !== undefined ? end - position : undefined;
     const moved = missed !== undefined && missed > byteLength(text) && shown !== '' && text.includes(shown);
     if (gap) {
       repaint(text);
@@ -192,10 +209,12 @@ export function acquireTerminal(
       print(lastBytes(text, missed));
     } else {
       const at = trimmed ? text.lastIndexOf(shown) : text.startsWith(shown) ? 0 : -1;
-      if (at < 0) repaint(text);
-      else print(text.slice(at + shown.length));
+      if (at >= 0) print(text.slice(at + shown.length));
+      else if (sameStream || text.includes(shown)) repaint(text);
+      else print(notYetIn(shown, text));
     }
-    if (end !== undefined) position = gap ? end : Math.max(end, position ?? end);
+    if (end !== undefined) position = gap || !sameStream ? end : Math.max(end, position ?? end);
+    if (nextStream !== undefined) stream = nextStream;
   };
 
   let disposed = false;
@@ -212,12 +231,14 @@ export function acquireTerminal(
       if (!disposed && mine === refills) {
         const live = held;
         held = null;
+        const placed = live.every((chunk) => chunk.end !== undefined);
         if (fresh) {
+          if (placed) live.splice(0, countBefore(fresh, live, stream)).forEach(show);
           restore(fresh);
           behind = false;
           gap = false;
         }
-        if (live.every((chunk) => chunk.end !== undefined)) {
+        if (placed) {
           live.forEach(show);
         } else {
           show({ text: notYetIn(fresh?.text ?? '', live.map((chunk) => chunk.text).join('')) });
@@ -228,9 +249,9 @@ export function acquireTerminal(
   const link = trackLink(`shell:${shellId}`, refill);
   const unsub = apiClient.shellIO.subscribe(
     shellId,
-    (text, end) => {
-      if (held) held.push({ text, end });
-      else show({ text, end });
+    (text, end, nextStream) => {
+      if (held) held.push({ text, end, stream: nextStream });
+      else show({ text, end, stream: nextStream });
     },
     link.report,
   );

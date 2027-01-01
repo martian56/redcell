@@ -36,6 +36,7 @@ export interface HttpClientOptions {
 
 export function createHttpClient(baseUrl: string, rawWsUrl: string, options: HttpClientOptions = {}): ApiClient {
   const wsUrl = resolveWsUrl(rawWsUrl);
+  const liveSockets = new Set<() => void>();
   let logins = 0;
   const call = async (path: string, init: RequestInit): Promise<Response> => {
     const login = path === '/auth/login';
@@ -129,9 +130,22 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
         onLink?.(false);
       };
     };
+    const reconnect = () => {
+      if (closed) return;
+      clearTimeout(retry);
+      clearTimeout(waiting);
+      delay = 1000;
+      owed = true;
+      const prev = ws;
+      ws = null;
+      prev?.close();
+      open();
+    };
+    liveSockets.add(reconnect);
     open();
     return () => {
       closed = true;
+      liveSockets.delete(reconnect);
       clearTimeout(retry);
       clearTimeout(waiting);
       ws?.close();
@@ -180,6 +194,9 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
   };
 
   return {
+    reconnectLive: () => {
+      for (const reconnect of [...liveSockets]) reconnect();
+    },
     auth: {
       firstRun: () => req('/auth/first-run'),
       login: (username, password) => req('/auth/login', json({ username, password })),
@@ -390,8 +407,8 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
               cb(frame);
               return;
             }
-            const chunk = JSON.parse(frame) as { data: string; end: number | null };
-            cb(chunk.data, chunk.end ?? undefined);
+            const chunk = JSON.parse(frame) as { data: string; end: number | null; stream?: string | null };
+            cb(chunk.data, chunk.end ?? undefined, chunk.stream ?? undefined);
           },
           onLink,
           true,
@@ -454,6 +471,7 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
       screenUrl: (sessionId) => `${wsUrl}/device/${encodeURIComponent(sessionId)}`,
     },
     system: {
+      health: () => req('/health'),
       version: () => req('/system/version'),
       update: () => req('/system/update', { method: 'POST' }),
       capabilities: () => req('/system/capabilities'),

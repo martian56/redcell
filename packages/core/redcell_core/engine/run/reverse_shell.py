@@ -54,8 +54,20 @@ class ReverseShellMixin:
         else:
             from ..live import get_listener_manager, get_ngrok_manager
             status = await get_listener_manager().start(lid)
+            if status != "listening":
+                await self._event("listener", "net", f"listener {bind} failed ({status})")
+                return {
+                    "listenerId": lid,
+                    "bind": bind,
+                    "status": status,
+                    "error": (
+                        f"could not open listener on port {port} (status: {status}); "
+                        f"the port may already be in use. Retry start_listener with another port "
+                        f"in {settings.callback_port_min}-{settings.callback_port_max}."
+                    ),
+                }
             callback = f"{settings.callback_host}:{port}"
-            if use_ngrok and status == "listening":
+            if use_ngrok:
                 try:
                     callback = await get_ngrok_manager().open(lid, port, token)
                 except Exception as exc:

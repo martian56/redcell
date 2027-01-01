@@ -50,8 +50,8 @@ async def _announce(ws: WebSocket, subscribed: asyncio.Event) -> None:
 
 async def _shell_frames(shell_id: str, subscribed: asyncio.Event, positions: bool) -> AsyncIterator[str]:
     async with aclosing(bus.subscribe_shell(shell_id, subscribed)) as chunks:
-        async for text, end in chunks:
-            yield json.dumps({"data": text, "end": end}) if positions else text
+        async for text, end, stream in chunks:
+            yield json.dumps({"data": text, "end": end, "stream": stream}) if positions else text
 
 
 async def _forward(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.Event, announce: bool) -> None:
@@ -78,22 +78,34 @@ async def _drain(ws: WebSocket) -> None:
 
 async def _pump(ws: WebSocket, channel: str, announce: bool = False) -> None:
     subscribed = asyncio.Event()
-    await _relay(ws, bus.subscribe(channel, subscribed), subscribed, announce)
+    recovered = getattr(bus, "recovery_event", None)
+    await _relay(ws, bus.subscribe(channel, subscribed), subscribed, announce, recovered)
 
 
 async def _pump_shell(ws: WebSocket, shell_id: str, announce: bool = False) -> None:
     subscribed = asyncio.Event()
-    await _relay(ws, _shell_frames(shell_id, subscribed, announce), subscribed, announce)
+    recovered = getattr(bus, "recovery_event", None)
+    await _relay(ws, _shell_frames(shell_id, subscribed, announce), subscribed, announce, recovered)
 
 
-async def _relay(ws: WebSocket, frames: AsyncIterator[str], subscribed: asyncio.Event, announce: bool) -> None:
-    await _pump_stream(ws, _forward(ws, frames, subscribed, announce))
+async def _relay(
+    ws: WebSocket,
+    frames: AsyncIterator[str],
+    subscribed: asyncio.Event,
+    announce: bool,
+    recovered: asyncio.Event | None = None,
+) -> None:
+    await _pump_stream(ws, _forward(ws, frames, subscribed, announce), recovered)
 
 
-async def _pump_stream(ws: WebSocket, stream) -> None:
+async def _pump_stream(ws: WebSocket, stream, recovered: asyncio.Event | None = None) -> None:
     forward = asyncio.create_task(stream)
     drain = asyncio.create_task(_drain(ws))
-    _, pending = await asyncio.wait({forward, drain}, return_when=asyncio.FIRST_COMPLETED)
+    tasks = {forward, drain}
+    watch = asyncio.create_task(recovered.wait()) if recovered is not None else None
+    if watch is not None:
+        tasks.add(watch)
+    done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     for t in pending:
         t.cancel()
     for t in pending:
@@ -101,6 +113,9 @@ async def _pump_stream(ws: WebSocket, stream) -> None:
             await t
         except (asyncio.CancelledError, Exception):
             pass
+    if watch is not None and watch in done:
+        with contextlib.suppress(Exception):
+            await ws.close(code=1012)
 
 
 def _parse_browser_rev(payload: str) -> int | None:
