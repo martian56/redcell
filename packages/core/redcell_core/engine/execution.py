@@ -38,11 +38,6 @@ def _write_bytes(fd: int, data: bytes) -> None:
         f.write(data)
 
 
-def _read_bytes(path: str) -> bytes:
-    with open(path, "rb") as f:
-        return f.read()
-
-
 def _kill_script(tag: str, setsid: bool) -> str:
     f = f"/tmp/rc-{tag}.pg"
     if setsid:
@@ -683,13 +678,6 @@ class _RedroidProvision:
                 f"{self.redroid_image} androidboot.redroid_width={w} androidboot.redroid_height={h} "
                 f"androidboot.redroid_gpu_mode=guest")
 
-    def _boot_wait_script(self, tries: int = 60) -> str:
-        s = self.DEVICE_SERIAL
-        return ("adb start-server >/dev/null 2>&1; "
-                f"for i in $(seq 1 {tries}); do adb connect {s} >/dev/null 2>&1; "
-                f"[ \"$(adb -s {s} shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r')\" = \"1\" ] "
-                "&& exit 0; sleep 3; done; exit 1")
-
     async def _wait_redroid_boot(self, tries: int = 60) -> bool:
         for _ in range(tries):
             code, out = await self._host_sh(
@@ -738,14 +726,6 @@ class _RedroidProvision:
                                f"ensure {self.image} is current (it must include adb/frida)")
         if on_status:
             await on_status(f"Android device ready (adb online at {self.DEVICE_SERIAL})")
-
-    async def device_ready(self) -> bool:
-        r = await self.run(f"adb connect {self.DEVICE_SERIAL} >/dev/null 2>&1; "
-                           f"adb -s {self.DEVICE_SERIAL} shell getprop sys.boot_completed 2>/dev/null | tr -d '\\r'")
-        return r.output.strip().endswith("1")
-
-    async def teardown_device(self) -> None:
-        await self._host_sh(f"docker rm -f {self.redroid_name} >/dev/null 2>&1")
 
     async def _refresh_tools_image(self) -> None:
         if str(self.image).endswith(":latest"):
