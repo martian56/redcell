@@ -83,9 +83,14 @@ function Label({ children }: { children: ReactNode }) {
 function CodeCopyButton({ text, label }: { text: string; label: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
 
-  useEffect(() => () => {
-    if (timer.current) clearTimeout(timer.current);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
   }, []);
 
   return (
@@ -95,7 +100,7 @@ function CodeCopyButton({ text, label }: { text: string; label: string }) {
       className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded text-faint transition-colors hover:bg-elev hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
       onClick={() => {
         void copyText(text).then((ok) => {
-          if (!ok) return;
+          if (!ok || !mounted.current) return;
           setCopied(true);
           if (timer.current) clearTimeout(timer.current);
           timer.current = setTimeout(() => setCopied(false), 1500);
@@ -114,7 +119,7 @@ function CodeCopyButton({ text, label }: { text: string; label: string }) {
 function Code({ text, label }: { text: string; label: string }) {
   return (
     <div className="relative">
-      <CodeCopyButton text={text} label={label} />
+      <CodeCopyButton key={text} text={text} label={label} />
       <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-[var(--radius)] border border-border bg-black py-2.5 pl-3 pr-10 font-mono text-[11.5px] leading-relaxed text-[#c9d1dc] phone:min-h-[calc(var(--rc-tap-min)+12px)] phone:pr-[calc(var(--rc-tap-min)+14px)]">
         {text}
       </pre>
