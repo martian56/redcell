@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
+from ...finding_match import _NOT_A_PARAM
 from ...repositories.findings import canonical_location
 
 _DEFAULT_PORT = {"http": 80, "https": 443}
@@ -21,12 +22,6 @@ _TITLE_PARAM_RES = (
     re.compile(r"\b([\w-]+)\s+(?:(?:get|post|query|url|body|form|json)\s+)?param(?:eter)?\b", re.I),
     re.compile(r"[?&]([\w.\[\]-]+)="),
 )
-_NOT_A_PARAM = frozenset({
-    "a", "an", "the", "this", "that", "one", "any", "all", "each", "some", "via", "in", "on", "of", "through", "by", "to",
-    "get", "post", "put", "query", "url", "uri", "body", "form", "json", "http", "request", "input", "string", "path",
-    "user-supplied", "supplied", "controlled", "user-controlled", "unsanitized", "unsanitised", "unvalidated",
-    "unescaped", "vulnerable", "hidden", "multiple", "several", "same", "injectable", "reflected", "affected",
-})
 
 
 @dataclass(frozen=True)
