@@ -3,6 +3,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '
 import { useUI } from '@/store/ui';
 import { KIND_PANELS, PANEL_LABELS, SWAPPABLE, type PanelId } from '@/store/workspace';
 import { useSession } from '@/features/hooks';
+import { errorStatus } from '@/lib/errors';
 import { openerShowsConsole, startPanelAnnouncer, type PanelAnnouncer } from '@/lib/popout';
 import { writeUrlParams } from '@/lib/urlState';
 import { Empty, Spinner } from '@/components/ui/primitives';
@@ -31,7 +32,7 @@ export function PanelWindowPage() {
   const panelId = panel && SWAPPABLE.includes(panel as PanelId) ? (panel as PanelId) : null;
   const setActiveSession = useUI((s) => s.setActiveSession);
   const setActiveRun = useUI((s) => s.setActiveRun);
-  const { data: session, isLoading, isError, refetch } = useSession(sessionId);
+  const { data: session, error, isLoading, isError, refetch } = useSession(sessionId);
   const announcer = useRef<PanelAnnouncer | null>(null);
   const label = panelId ? PANEL_LABELS[panelId] : '';
   const allowed = !!session && !!panelId && panelAllowed(panelId, session.kind);
@@ -99,7 +100,7 @@ export function PanelWindowPage() {
       </div>
     );
   } else if (!session) {
-    body = isError ? (
+    body = isError && errorStatus(error) !== 404 ? (
       <LoadError what="the session" onRetry={refetch} />
     ) : (
       <Empty>This session was not found.</Empty>
