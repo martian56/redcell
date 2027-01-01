@@ -68,6 +68,19 @@ describe('the context meter', () => {
     expect(screen.queryByRole('dialog', { name: 'Context' })).not.toBeInTheDocument();
   });
 
+  it('takes the focus when it is opened with a click, not by hovering', async () => {
+    show(<ChatPanel />);
+    const button = await meter();
+    const before = document.activeElement;
+    fireEvent.pointerEnter(button.parentElement as HTMLElement, { pointerType: 'mouse' });
+    const box = await screen.findByRole('dialog', { name: 'Context' });
+    expect(document.activeElement).toBe(before);
+    fireEvent.click(button);
+    expect(box).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(button).toHaveFocus();
+  });
+
   it('opens a sub-agent from the details', async () => {
     show(<ChatPanel />);
     fireEvent.click(await meter());

@@ -202,6 +202,10 @@ export function ContextMeter({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open === 'pinned') panel.current?.focus();
+  }, [open]);
+
   const agent = context?.agent;
   if (!runId || !context || !agent || !hasContext(agent)) return null;
 
@@ -245,6 +249,7 @@ export function ContextMeter({
           style={place}
           role="dialog"
           aria-label="Context"
+          tabIndex={-1}
           className="fixed z-50 overflow-auto rounded-xl border border-border2 bg-panel p-3.5 text-left shadow-lg"
         >
           <MeterPopover
