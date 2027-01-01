@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fmtElapsed, fmtTokens, formatBytes, hhmmss, sevShort, sevVar, shortDate, shortDateTime, timeAgo } from './format';
+import { fmtDuration, fmtElapsed, fmtTokens, formatBytes, hhmmss, sevShort, sevVar, shortDate, shortDateTime, timeAgo } from './format';
 
 describe('sevVar', () => {
   it('maps each severity to its color token', () => {
@@ -58,10 +58,39 @@ describe('fmtElapsed', () => {
   });
 });
 
+describe('fmtDuration', () => {
+  it('shows only seconds under a minute', () => {
+    expect(fmtDuration(0)).toBe('0s');
+    expect(fmtDuration(59.9)).toBe('59s');
+  });
+  it('shows minutes and seconds under an hour', () => {
+    expect(fmtDuration(60)).toBe('1m 00s');
+    expect(fmtDuration(3599)).toBe('59m 59s');
+  });
+  it('shows hours and minutes from an hour on', () => {
+    expect(fmtDuration(3600)).toBe('1h 00m');
+    expect(fmtDuration(90_061)).toBe('25h 01m');
+  });
+});
+
 describe('hhmmss', () => {
   it('renders the local wall-clock time of an ISO string', () => {
     // No trailing Z: parsed as local time, so the output is timezone-stable.
     expect(hhmmss('2026-08-12T09:07:05')).toBe('09:07:05');
+  });
+});
+
+describe('shortDate', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('is empty for text that is not a date', () => {
+    expect(shortDate('nope')).toBe('');
+  });
+  it('shows the year only when it is not the current one', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-08-12T12:00:00Z'));
+    expect(shortDate('2026-03-05T12:00:00Z')).not.toContain('2026');
+    expect(shortDate('2024-03-05T12:00:00Z')).toContain('2024');
   });
 });
 
