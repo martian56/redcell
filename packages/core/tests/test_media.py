@@ -359,3 +359,19 @@ async def test_a_custom_endpoint_without_an_address_is_never_called(monkeypatch,
     await run()
     assert called[0]["api_base"] == base
     assert task != "speak" or called[0]["voice"] == "alloy"
+
+
+@pytest.mark.parametrize(
+    ("duration_ms", "size", "mime", "resp", "expected"),
+    [
+        (5000, 1, "audio/wav", types.SimpleNamespace(duration=90), 1.5),
+        (None, 1, "audio/wav", {"duration": 30}, 0.5),
+        (90000, 1, "audio/wav", None, 1.5),
+        (None, 1920000, "audio/wav", None, 1.0),
+        (None, 1920000, "audio/webm", None, 2.0),
+        (None, 10, "audio/webm", None, pytest.approx(1 / 60)),
+        (None, 1920000, "audio/webm", {"duration": 0}, 2.0),
+    ],
+)
+def test_minutes_prefers_reply_then_ms_then_size(duration_ms, size, mime, resp, expected):
+    assert media._minutes(duration_ms, size, mime, resp) == expected
