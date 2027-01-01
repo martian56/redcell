@@ -341,6 +341,8 @@ class GatingMixin:
             approved_tools.add(tool_name)
         if decision != "approved":
             return {"error": f"tool call '{tool_name}' denied by operator"}
+        if getattr(self, "_stop_requested", False):
+            return stopped
         return None
 
     async def _begin_approval_wait(self) -> None:

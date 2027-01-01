@@ -263,6 +263,23 @@ async def test_stop_denies_every_waiting_call(monkeypatch):
     assert x.runner._approval_wait_count == 0
 
 
+async def test_stop_while_an_approval_is_being_cleared_keeps_the_call_from_running(monkeypatch):
+    state, _ = _setup_fakes(monkeypatch)
+    x = _Executors(monkeypatch, {"recon": [_call("run_command", command="id")]})
+    end_wait = x.runner._end_approval_wait
+
+    async def end_wait_then_stop():
+        await end_wait()
+        x.runner._stop_requested = True
+
+    x.runner._end_approval_wait = end_wait_then_stop
+    task = x.start()
+    await _until(lambda: state["notified"])
+    await x.decide(state["created"][0], status="approved")
+    await asyncio.wait_for(task, 5)
+    assert x.ran == []
+
+
 async def test_cancelling_an_executor_denies_its_waiting_call(monkeypatch):
     state, _ = _setup_fakes(monkeypatch)
     x = _Executors(monkeypatch, {"recon": [_call("run_command", command="id")]})

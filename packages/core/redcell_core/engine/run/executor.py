@@ -407,10 +407,16 @@ class ExecutorMixin:
 
     async def _interception_refusal(self, agent_name: str, agent_id: str, cname: str,
                                     cargs: dict[str, Any]) -> dict[str, Any] | None:
-        blocked = await self._intercept_tool(
-            cname, cargs, agent_id=agent_id, source=agent_name,
-            before_asking=lambda: self._target_refusal(agent_name, cname, cargs))
-        if blocked is not None or self._interception_mode == "autonomous":
+        asked = False
+
+        async def before_asking() -> dict[str, Any] | None:
+            nonlocal asked
+            asked = True
+            return await self._target_refusal(agent_name, cname, cargs)
+
+        blocked = await self._intercept_tool(cname, cargs, agent_id=agent_id, source=agent_name,
+                                             before_asking=before_asking)
+        if blocked is not None or not asked:
             return blocked
         if getattr(self, "_objective_met", False) and cname not in _WIND_DOWN_TOOLS:
             return {"error": _OBJECTIVE_MET_NOTE}
