@@ -84,14 +84,14 @@ describe('planning in the session chat', () => {
     const update = vi.spyOn(h.client.sessions, 'update');
     renderPanel();
     const card = await latestCard();
-    fireEvent.click(within(card).getByRole('button', { name: 'Edit client' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit client: Hack The Box' }));
     const input = within(card).getByRole('textbox', { name: 'Client' });
     fireEvent.change(input, { target: { value: 'HTB lab' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(update).toHaveBeenCalledWith('ses-lame', { client: 'HTB lab' }));
     expect(await within(card).findByText('HTB lab')).toBeInTheDocument();
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Edit noise profile' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit noise profile: Aggressive' }));
     fireEvent.click(within(card).getByRole('button', { name: 'Quiet' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith('ses-lame', { noiseProfile: 'quiet' }));
   });
@@ -100,7 +100,7 @@ describe('planning in the session chat', () => {
     const update = vi.spyOn(h.client.sessions, 'update');
     renderPanel();
     const card = await latestCard();
-    fireEvent.click(within(card).getByRole('button', { name: 'Edit egress' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit egress: VPN vpn-1' }));
     fireEvent.click(await within(card).findByText('HackTheBox EU'));
     fireEvent.click(await screen.findByRole('button', { name: 'No VPN' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith('ses-lame', { vpnProfileId: null }));
@@ -210,7 +210,7 @@ describe('planning follow ups', () => {
     expect(text).not.toHaveClass('line-clamp-4');
     fireEvent.click(within(card).getByRole('button', { name: 'Show less' }));
     expect(text).toHaveClass('line-clamp-4');
-    fireEvent.click(within(card).getByRole('button', { name: 'Edit engagement brief' }));
+    fireEvent.click(within(card).getByRole('button', { name: /^Edit engagement brief: / }));
     expect((within(card).getByRole('textbox', { name: 'Engagement brief' }) as HTMLTextAreaElement).value).toBe(long);
   });
 
