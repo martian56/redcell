@@ -49,7 +49,7 @@
     "google/gemini-helium": {"input": 1.5, "output": 7.5, "image": 1.5, "audio": 1.5},
     "google/gemma-4-26b-a4b-it": {"input": 0.0455, "output": 0.221},
     "google/gemma-4-26b-a4b-it:tee": {"input": 0.032, "output": 0.117},
-    "google/gemma-4-31b-it": {"input": 0.059, "output": 0.098},
+    "google/gemma-4-31b-it": {"input": 0.079, "output": 0.132},
     "google/gemma-4-31b-it:tee": {"input": 0.095, "output": 0.29},
     "liquid/lfm-2.5-24b-a2b": {"input": 0.05, "output": 0.7},
     "liquid/lfm-3-1.7b": {"input": 0.08, "output": 0.2},
@@ -118,14 +118,14 @@
     "qwen/qwen3-coder-next": {"input": 0.12, "output": 0.8},
     "qwen/qwen3-coder-next:tee": {"input": 0.11, "output": 0.8},
     "qwen/qwen3.5-122b-a10b": {"input": 0.26, "output": 2.08},
-    "qwen/qwen3.5-27b": {"input": 0.26, "output": 2.6},
+    "qwen/qwen3.5-27b": {"input": 0.195, "output": 1.56},
     "qwen/qwen3.5-27b:tee": {"input": 0.225, "output": 1.88},
     "qwen/qwen3.5-35b-a3b": {"input": 0.14, "output": 1.0},
     "qwen/qwen3.5-397b-a17b": {"input": 0.5, "output": 3.6},
     "qwen/qwen3.5-9b": {"input": 0.085, "output": 0.125},
     "qwen/qwen3.5-flash-02-23": {"input": 0.065, "output": 0.26},
     "qwen/qwen3.5-plus-20260420": {"input": 0.3, "output": 1.8},
-    "qwen/qwen3.6-27b": {"input": 0.45, "output": 3.2},
+    "qwen/qwen3.6-27b": {"input": 0.32, "output": 3.2},
     "qwen/qwen3.6-27b:tee": {"input": 0.31, "output": 3.04},
     "qwen/qwen3.6-35b-a3b": {"input": 0.12, "output": 0.9},
     "qwen/qwen3.6-flash": {"input": 0.1875, "output": 1.125},
@@ -165,6 +165,7 @@
     "z-ai/glm-5.3-prime": {"input": 1.68, "output": 5.28},
     "z-ai/glm-5.3:tee": {"input": 1.8, "output": 5.75},
     "z-ai/glm-5.4": {"input": 1.4, "output": 4.4},
+    "z-ai/glm-5.4:tee": {"input": 1.4, "output": 4.4},
     "z-ai/glm-5v-turbo": {"input": 1.2, "output": 4.0}
   }
 }

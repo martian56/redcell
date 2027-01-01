@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Link, MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
-import { createMockClient, type ApiClient, type Session } from '@redcell/api-client';
+import { createMockClient, type ApiClient, type Finding, type Session, type Severity } from '@redcell/api-client';
 import { useToasts } from '@/components/ui/toast';
 import { mutationCache } from '@/lib/query';
 
@@ -266,4 +266,38 @@ it('puts Delete in the last cell with a 44px tap target on phones', async () => 
   const style = getComputedStyle(deleteBtn);
   expect(style.minHeight).toBe('44px');
   expect(style.minWidth).toBe('44px');
+});
+
+it.each([
+  ['the URL names no session', '/reports', 'Busy'],
+  ['the URL names one', '/reports?session=s-quiet', 'Quiet'],
+  ['the named session does not exist', '/reports?session=gone', 'Busy'],
+])('picks the session when %s', async (_, url, name) => {
+  const [base] = await h.client.sessions.list();
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([
+    { ...base!, id: 's-quiet', name: 'Quiet', findingsCount: 1 },
+    { ...base!, id: 's-busy', name: 'Busy', findingsCount: 9 },
+    { ...base!, id: 's-middle', name: 'Middle', findingsCount: 4 },
+  ]);
+  renderReports(url);
+  expect(await screen.findByRole('heading', { name: `${base!.client} / ${name}` })).toBeInTheDocument();
+});
+
+it('lists the six most severe findings by severity and then by CVSS', async () => {
+  const [base] = await h.client.findings.list('ses-acme');
+  const finding = (title: string, severity: Severity, cvss: number): Finding => ({ ...base!, id: title, title, severity, cvss, status: 'verified' });
+  vi.spyOn(h.client.findings, 'list').mockResolvedValue([
+    finding('info', 'info', 10),
+    finding('low', 'low', 9.9),
+    finding('high 7', 'high', 7),
+    finding('medium 5', 'medium', 5),
+    finding('high 8', 'high', 8),
+    finding('critical', 'critical', 6),
+    finding('medium 6', 'medium', 6),
+  ]);
+  const { container } = renderReports();
+  await screen.findByText('critical');
+  expect([...container.querySelectorAll('.findline .ft')].map((e) => e.textContent)).toEqual([
+    'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
+  ]);
 });
