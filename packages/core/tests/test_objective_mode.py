@@ -584,6 +584,8 @@ def test_normalize_steps_keeps_ip_and_version_numbers():
         "2) Tested credentials",
         "- Extracted flag",
         "* Wrote report",
+        "3.",
+        "-",
     ]
     assert obj.normalize_steps(steps) == [
         "10.0.0.5 was scanned with nmap",
