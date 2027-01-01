@@ -1423,6 +1423,12 @@ export function createMockClient(): ApiClient {
             detail: 'This session is still planning. Start the run from the chat or Session settings.',
           });
         }
+        if (db.runs.some((r) => r.sessionId === sessionId && LIVE_RUN_STATUSES.includes(r.status))) {
+          throw Object.assign(new Error('409 Conflict'), {
+            status: 409,
+            detail: 'this session already has a run in progress; stop it or wait for it to finish',
+          });
+        }
         const run: Run = {
           id: nid('run'),
           sessionId,
@@ -1441,6 +1447,7 @@ export function createMockClient(): ApiClient {
             settings.llm.model,
         };
         db.runs.unshift(run);
+        session.activeRunId = run.id;
         return structuredClone(run);
       },
       async pause(id) {
