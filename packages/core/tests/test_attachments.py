@@ -4,7 +4,7 @@ import io
 import zipfile
 
 import pytest
-from redcell_core.attachments import docx_text, resource_policy
+from redcell_core.attachments import content_type_for, docx_text, resource_policy
 
 
 def test_resource_policy_follows_the_deployment():
@@ -54,3 +54,19 @@ def test_docx_text_reads_every_kind_of_character_reference():
 ])
 def test_docx_character_references_follow_the_xml_rules(reference, shown):
     assert docx_text(_docx(f"<w:p><w:t>a{reference}b</w:t></w:p>")) == f"a{shown}b"
+
+
+_WEBM = b"\x1a\x45\xdf\xa3....webm"
+
+
+@pytest.mark.parametrize(("filename", "content_type", "head", "voice", "expected"), [
+    ("r.webm", "audio/webm", _WEBM, False, "audio/webm"),
+    ("r.webm", "video/webm", _WEBM, True, "audio/webm"),
+    ("r.webm", "video/webm", _WEBM, False, "video/webm"),
+    ("x.png", "image/png", b"<svg", False, "application/octet-stream"),
+    ("x.pdf", None, b"no", False, "application/octet-stream"),
+    ("x.png", "text/plain", b"\x89PNG\r\n\x1a\n", False, "image/png"),
+    ("a.html", "text/html; charset=utf-8", b"<html", False, "text/html"),
+])
+def test_the_stored_type_follows_the_bytes_and_then_the_browser(filename, content_type, head, voice, expected):
+    assert content_type_for(filename, content_type, head, voice=voice) == expected
