@@ -54,21 +54,98 @@ class FootholdResult:
     timed_out: bool = False
 
 
+# Cache detected shell dialect per reverse shell id so we only probe once.
+_SHELL_TYPES: dict[str, str] = {}
+
+
+def infer_shell_type(label: str | None) -> str | None:
+    """Guess the shell dialect from a reverse shell label when it is obvious."""
+    low = (label or "").lower()
+    if "powershell" in low or "pwsh" in low:
+        return "powershell"
+    if "cmd.exe" in low or "windows/shell" in low or "windows/x64/shell" in low or low == "cmd":
+        return "cmd"
+    return None
+
+
+def _format_command(command: str, marker: str, shell_type: str) -> str:
+    if shell_type == "cmd":
+        # Put echo on its own line so cmd.exe expands %ERRORLEVEL% after command runs.
+        return f"{command}\necho {marker}:%ERRORLEVEL%\n"
+    if shell_type == "powershell":
+        return (
+            f"$global:LASTEXITCODE = $null; {command}; "
+            f'if ($null -ne $LASTEXITCODE) {{ Write-Output "{marker}:$LASTEXITCODE" }} '
+            f'elseif ($?) {{ Write-Output "{marker}:0" }} '
+            f'else {{ Write-Output "{marker}:1" }}\n'
+        )
+    return f"{command}; echo {marker}:$?\n"
+
+
 class FootholdRunner:
     """Run a command on a caught reverse shell and capture its output.
 
     A raw shell only streams bytes, so each command is terminated with a unique
-    sentinel (`echo <marker>:$?`); output is read from `shell:{id}` until the
+    sentinel matching the shell dialect (POSIX `$?`, cmd.exe `%ERRORLEVEL%`, or
+    PowerShell `$LASTEXITCODE`/`$?`); output is read from `shell:{id}` until the
     sentinel appears, and the exit code is parsed from it. Backgrounded commands
     (chisel daemons) return as soon as their trailing `echo` runs.
     """
 
-    def __init__(self, bus: Bus, shell_id: str, *, settle: float = 0.3) -> None:
+    def __init__(
+        self, bus: Bus, shell_id: str, *, settle: float = 0.3, shell_type: str = "posix"
+    ) -> None:
         self.bus = bus
         self.shell_id = shell_id
         self.settle = settle  # give the subscription time to attach before sending
+        self.shell_type = shell_type
+
+    async def detect_shell(self, *, timeout: float = 5.0) -> str:
+        """Probe the shell once to distinguish POSIX, cmd.exe, and PowerShell."""
+        cached = _SHELL_TYPES.get(self.shell_id)
+        if cached is not None:
+            return cached
+        probe = "RC" + secrets.token_hex(6)
+        echo_literal = f"{probe}:$?:%ERRORLEVEL%"
+        cmd_re = re.compile(re.escape(probe) + r":\$\?:(-?\d+)[\r\n]")
+        ps_re = re.compile(re.escape(probe) + r":(?:True|False):%ERRORLEVEL%[\r\n]", re.I)
+        posix_re = re.compile(re.escape(probe) + r":(-?\d+)(?::%ERRORLEVEL%)?[\r\n]")
+        collected: list[str] = []
+
+        async def reader() -> str:
+            async for chunk in self.bus.subscribe(shell_channel(self.shell_id)):
+                collected.append(chunk)
+                text = "".join(collected)
+                cleaned = re.sub(
+                    r"[^\r\n]*" + re.escape(echo_literal) + r"[^\r\n]*(?:\r?\n|$)",
+                    "",
+                    text,
+                )
+                if cmd_re.search(cleaned):
+                    return "cmd"
+                if ps_re.search(cleaned):
+                    return "powershell"
+                if posix_re.search(cleaned):
+                    return "posix"
+            return "posix"
+
+        task = asyncio.create_task(reader())
+        await asyncio.sleep(self.settle)
+        await self.bus.publish(shell_input_channel(self.shell_id), f"echo {echo_literal}\n")
+        try:
+            detected = await asyncio.wait_for(task, timeout)
+        except TimeoutError:
+            task.cancel()
+            detected = "posix"
+        _SHELL_TYPES[self.shell_id] = detected
+        return detected
 
     async def run(self, command: str, *, timeout: float = 30.0) -> FootholdResult:
+        kind = (
+            await self.detect_shell(timeout=min(timeout, 5.0))
+            if self.shell_type == "auto"
+            else self.shell_type
+        )
         marker = "RC" + secrets.token_hex(6)
         pattern = re.compile(re.escape(marker) + r":(-?\d+)[\r\n]")
         collected: list[str] = []
@@ -83,7 +160,9 @@ class FootholdRunner:
 
         task = asyncio.create_task(reader())
         await asyncio.sleep(self.settle)
-        await self.bus.publish(shell_input_channel(self.shell_id), f"{command}; echo {marker}:$?\n")
+        await self.bus.publish(
+            shell_input_channel(self.shell_id), _format_command(command, marker, kind)
+        )
         try:
             code = await asyncio.wait_for(task, timeout)
         except TimeoutError:
@@ -96,10 +175,15 @@ def _strip_marker(text: str, marker: str) -> str:
     """Drop the sentinel line (and the trailing prompt fragment) from captured
     output, so callers see just what the command printed. An interactive shell
     echoes the command back, sentinel included, so that echo is dropped too."""
-    echoed = text.find(marker + ":$?")
-    if echoed >= 0:
-        line_end = text.find("\n", echoed)
-        text = text[line_end + 1:] if line_end >= 0 else ""
+    echo_re = re.compile(
+        r"[^\r\n]*(?:"
+        + re.escape(marker)
+        + r":(?:\$\?|%ERRORLEVEL%|\$LASTEXITCODE)|Write-Output\s+\""
+        + re.escape(marker)
+        + r":)[^\r\n]*(?:\r?\n|$)",
+        re.I,
+    )
+    text = echo_re.sub("", text)
     m = re.search(re.escape(marker) + r":-?\d+", text)
     if m:
         return text[:m.start()].rstrip("\r\n ")

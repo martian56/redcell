@@ -1,8 +1,41 @@
+import asyncio
+import re
+
 import pytest
-from redcell_core.bus import Bus
+from redcell_core.bus import Bus, shell_channel, shell_input_channel
 from redcell_core.config import settings
+from redcell_core.engine import pivot
 from redcell_core.engine.runner import LiveRunner
 from redcell_core.engine.tools import EXECUTOR_TOOLS, ORCHESTRATOR_TOOLS
+
+
+class _FakeBus:
+    def __init__(self, handler) -> None:
+        self.handler = handler
+        self.subs: dict[str, list[asyncio.Queue]] = {}
+        self.sent: list[str] = []
+
+    async def subscribe(self, channel: str):
+        q: asyncio.Queue = asyncio.Queue()
+        self.subs.setdefault(channel, []).append(q)
+        while True:
+            yield await q.get()
+
+    async def publish(self, channel: str, data: str) -> None:
+        if channel.startswith("shellin:"):
+            self.sent.append(data)
+            shell_id = channel.split(":", 1)[1]
+            reply = self.handler(data)
+            if reply is not None:
+                asyncio.create_task(self._emit(shell_channel(shell_id), reply))
+        else:
+            for q in self.subs.get(channel, []):
+                await q.put(data)
+
+    async def _emit(self, channel: str, data: str) -> None:
+        await asyncio.sleep(0.01)
+        for q in self.subs.get(channel, []):
+            await q.put(data)
 
 
 def _names(ts):
@@ -28,3 +61,74 @@ async def test_shell_exec_blocks_destructive():
     r.session_id = "ses-se"
     res = await r._shell_exec({"shellId": "sh1", "command": "rm -rf /"})
     assert "error" in res and "destructive" in res["error"]
+
+
+def test_infer_shell_type_from_label():
+    assert pivot.infer_shell_type("windows/shell_reverse_tcp") == "cmd"
+    assert pivot.infer_shell_type("cmd.exe") == "cmd"
+    assert pivot.infer_shell_type("PowerShell reverse") == "powershell"
+    assert pivot.infer_shell_type("linux/x64/shell") is None
+
+
+@pytest.mark.asyncio
+async def test_foothold_runner_detects_cmd_and_parses_errorlevel():
+    pivot._SHELL_TYPES.pop("sh-cmd", None)
+
+    def handle(data: str) -> str:
+        if ":$?:%ERRORLEVEL%" in data:
+            probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
+            return f"C:\\>echo {probe}:$?:%ERRORLEVEL%\r\n{probe}:$?:0\r\nC:\\>"
+        marker = re.search(r"echo (RC[0-9a-f]+):%ERRORLEVEL%", data).group(1)
+        return f"whoami\r\ndesktop\\alice\r\nC:\\>echo {marker}:%ERRORLEVEL%\r\n{marker}:2\r\nC:\\>"
+
+    bus = _FakeBus(handle)
+    runner = pivot.FootholdRunner(bus, "sh-cmd", settle=0.01, shell_type="auto")
+    res = await runner.run("whoami", timeout=2)
+    assert res.timed_out is False
+    assert res.exit_code == 2
+    assert res.output == "whoami\r\ndesktop\\alice"
+    assert "%ERRORLEVEL%" in bus.sent[1]
+    assert ";" not in bus.sent[1]
+
+
+@pytest.mark.asyncio
+async def test_foothold_runner_detects_powershell_and_strips_echo():
+    pivot._SHELL_TYPES.pop("sh-ps", None)
+
+    def handle(data: str) -> str:
+        if ":$?:%ERRORLEVEL%" in data:
+            probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
+            return f"{probe}:True:%ERRORLEVEL%\r\n"
+        marker = re.search(r'Write-Output "(RC[0-9a-f]+):\$LASTEXITCODE"', data).group(1)
+        return (
+            f'PS C:\\> $global:LASTEXITCODE = $null; whoami; Write-Output "{marker}:$LASTEXITCODE"\r\n'
+            f"desktop\\bob\r\n{marker}:0\r\nPS C:\\>"
+        )
+
+    bus = _FakeBus(handle)
+    runner = pivot.FootholdRunner(bus, "sh-ps", settle=0.01, shell_type="auto")
+    res = await runner.run("whoami", timeout=2)
+    assert res.timed_out is False
+    assert res.exit_code == 0
+    assert res.output == "desktop\\bob"
+    assert "$LASTEXITCODE" in bus.sent[1]
+
+
+@pytest.mark.asyncio
+async def test_foothold_runner_caches_detected_shell_per_id():
+    pivot._SHELL_TYPES.pop("sh-posix-cache", None)
+
+    def handle(data: str) -> str:
+        if ":$?:%ERRORLEVEL%" in data:
+            probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
+            return f"{probe}:0:%ERRORLEVEL%\n"
+        marker = re.search(r"echo (RC[0-9a-f]+):\$\?", data).group(1)
+        return f"ok\n{marker}:0\n"
+
+    bus = _FakeBus(handle)
+    runner = pivot.FootholdRunner(bus, "sh-posix-cache", settle=0.01, shell_type="auto")
+    first = await runner.run("echo ok", timeout=2)
+    second = await runner.run("echo ok", timeout=2)
+    assert first.exit_code == 0 and second.exit_code == 0
+    assert len(bus.sent) == 3  # 1 probe + 2 commands
+    assert shell_input_channel("sh-posix-cache").startswith("shellin:")
