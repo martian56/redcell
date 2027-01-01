@@ -1,11 +1,13 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useProxy, useFindings, useBindEvidence } from '@/features/hooks';
 import { filterProxyEntries, NO_STATUS, OTHER_METHOD, PROXY_METHODS, PROXY_STATUS_BUCKETS } from '@/features/panelFilters';
+import { copyText } from '@/lib/clipboard';
 import { timeAgo } from '@/lib/format';
 import { onActivate } from '@/lib/onActivate';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { Icon } from '@/components/ui/Icon';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dropdown, Select } from '@/components/ui/Dropdown';
 import type { ProxyEntry } from '@redcell/api-client';
@@ -19,11 +21,37 @@ function statusTone(status: number): string {
   return 'var(--color-live)';
 }
 
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const [clicks, setClicks] = useState(0);
+  const copied = clicks > 0;
+
+  useEffect(() => {
+    if (!clicks) return;
+    const timer = setTimeout(() => setClicks(0), 1500);
+    return () => clearTimeout(timer);
+  }, [clicks]);
+
+  return (
+    <button
+      type="button"
+      aria-label={copied ? label.replace('Copy', 'Copied') : label}
+      data-tip={label}
+      className="flex h-6 w-6 flex-none items-center justify-center rounded text-faint transition-colors hover:bg-elev hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
+      onClick={() => void copyText(text).then((ok) => setClicks((n) => (ok ? n + 1 : 0)))}
+    >
+      <Icon name={copied ? 'check' : 'copy'} className={copied ? 'h-3.5 w-3.5 text-accent' : 'h-3.5 w-3.5'} />
+    </button>
+  );
+}
+
 function DetailBlock({ label, text }: { label: string; text: string | null | undefined }) {
   if (!text) return null;
   return (
     <div className="mb-2">
-      <div className="mb-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint">{label}</div>
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <div className="font-mono text-[9.5px] font-bold uppercase tracking-wider text-faint">{label}</div>
+        <CopyButton text={text} label={`Copy ${label.toLowerCase()}`} />
+      </div>
       <pre className="max-h-48 overflow-auto rounded border border-border bg-bg p-2 font-mono text-[11px] text-muted whitespace-pre-wrap break-all">
         {text}
       </pre>
