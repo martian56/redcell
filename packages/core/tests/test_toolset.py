@@ -140,6 +140,23 @@ def test_parse_nmap_xml_keeps_udp_open_filtered_and_drops_filtered_tcp():
     ]
 
 
+@pytest.mark.parametrize("attributes,service", [
+    ('name="http" tunnel="ssl"', "https"),
+    ('name="https" tunnel="ssl"', "https"),
+    ('name="imap" tunnel="ssl"', "ssl/imap"),
+    ('name="unknown" tunnel="ssl"', "ssl/unknown"),
+    ('name="http"', "http"),
+])
+def test_parse_nmap_xml_shows_tls_in_the_service_name(attributes, service):
+    xml = f"""<nmaprun><host><status state="up"/>
+    <address addr="10.0.0.9" addrtype="ipv4"/>
+    <ports><port protocol="tcp" portid="8443"><state state="open"/><service {attributes} product="nginx"/></port></ports>
+    </host></nmaprun>"""
+    assert parse_nmap_xml(xml)[0]["ports"] == [
+        {"port": 8443, "protocol": "tcp", "service": service, "version": "nginx"},
+    ]
+
+
 def test_parse_nmap_xml_empty_and_truncated_reports():
     assert parse_nmap_xml("") == []
     assert parse_nmap_xml("<nmaprun><host>") == []
@@ -299,6 +316,17 @@ async def test_run_web_discover_returns_paths():
     r = _runner(FFUF_JSON)
     out = await r._run_web_discover({"url": "https://x"})
     assert out["found"] == 2 and any(res["status"] == 301 for res in out["results"])
+
+
+async def test_run_web_discover_names_the_virtual_hosts():
+    hit = '{"input":{"FUZZ":"%s"},"status":200,"length":50,"url":"https://example.com","host":"%s.example.com"}'
+    report = '{"results":[' + ",".join(hit % (name, name) for name in ("dev", "api")) + "]}"
+    out = await _runner(report)._run_web_discover({"url": "https://example.com", "mode": "vhost"})
+    assert out["results"] == [
+        {"host": f"{name}.example.com", "url": "https://example.com", "status": 200, "length": 50}
+        for name in ("dev", "api")]
+    out = await _runner(report)._run_web_discover({"url": "https://example.com"})
+    assert all("host" not in res for res in out["results"])
 
 
 async def test_run_msf_search_parses_modules():

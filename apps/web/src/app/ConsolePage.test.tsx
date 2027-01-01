@@ -7,11 +7,12 @@ import { usedPanels, useWorkspace } from '@/store/workspace';
 
 type FakeSession = { id: string; kind: string; status: string };
 
-const h = vi.hoisted(() => ({ sessions: {} as Record<string, unknown>, fetching: false, failed: false, error: null as unknown }));
+const h = vi.hoisted(() => ({ sessions: {} as Record<string, unknown>, fetching: false, failed: false, error: null as unknown, reap: vi.fn() }));
 
 vi.mock('@/features/hooks', () => ({
   useSession: (id: string | null) => ({ data: id ? h.sessions[id] : undefined, isLoading: false, isFetching: h.fetching, isRefetchError: h.failed, error: h.error }),
 }));
+vi.mock('@/lib/terminals', () => ({ reapTerminals: h.reap }));
 vi.mock('@/features/panelHints', () => ({ usePanelHints: () => undefined }));
 vi.mock('@/features/autoReadAloud', () => ({ useAutoReadAloud: () => undefined }));
 vi.mock('./useConsoleRun', () => ({ RUN_PARAM: 'run', useConsoleRun: () => undefined }));
@@ -298,6 +299,15 @@ describe('ConsolePage layouts', () => {
     expect(useWorkspace.getState().kind).toBe('osint');
     expect(shown()).toContain('intel');
   });
+});
+
+it('closes the terminals only when you leave the session', () => {
+  render(tree('/sessions/a'));
+  h.reap.mockClear();
+  act(() => useWorkspace.getState().toggleMaximize(tileOf('chat')));
+  expect(h.reap).not.toHaveBeenCalled();
+  act(() => go('/sessions'));
+  expect(h.reap).toHaveBeenCalledWith([]);
 });
 
 it('says so when the session does not exist', () => {

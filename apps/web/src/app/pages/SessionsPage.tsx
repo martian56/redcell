@@ -3,6 +3,7 @@ import { useSessions } from '@/features/hooks';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
+import { KIND_OPTIONS } from '@/lib/sessionKinds';
 import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, FilterMenu, sessionHref } from './shared';
 
@@ -15,14 +16,27 @@ export function SessionsPage() {
   const { data: sessions, isLoading } = query;
   const [status, setStatus] = useUrlState<string>('status', { default: 'all', parse: oneOf(STATUSES), history: 'replace' });
   const [kind, setKind] = useUrlState<string>('type', { default: 'all', parse: oneOf(KINDS), history: 'replace' });
+  const [q, setQ] = useUrlState('q', { default: '', debounce: 250 });
+  const needle = q.trim().toLowerCase();
 
   const rows = (sessions ?? []).filter(
-    (s) => (status === 'all' || sessionGroup(s) === status) && (kind === 'all' || s.kind === kind),
+    (s) =>
+      (status === 'all' || sessionGroup(s) === status) &&
+      (kind === 'all' || s.kind === kind) &&
+      (!needle || [s.name, s.client ?? '', ...(s.targets ?? [])].join(' ').toLowerCase().includes(needle)),
   );
 
   return (
     <div className="wrap">
       <div className="filters">
+        <input
+          className="input w-[240px] phone:w-full phone:basis-full"
+          aria-label="Filter sessions"
+          data-unsaved={false}
+          placeholder="Filter sessions"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+        />
         <FilterMenu
           prefix="Status: "
           value={status}
@@ -40,14 +54,7 @@ export function SessionsPage() {
           prefix="Type: "
           value={kind}
           onChange={setKind}
-          options={[
-            { value: 'all', label: 'All' },
-            { value: 'general', label: 'General' },
-            { value: 'network', label: 'Network' },
-            { value: 'osint', label: 'OSINT' },
-            { value: 'mobile', label: 'Mobile' },
-            { value: 'code', label: 'Code scan' },
-          ]}
+          options={[{ value: 'all', label: 'All' }, ...KIND_OPTIONS]}
         />
       </div>
       <div className="card">
