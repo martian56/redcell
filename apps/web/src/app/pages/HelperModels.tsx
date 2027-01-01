@@ -87,6 +87,7 @@ export function HelperModels({
               <div className="w-full md:w-72">
                 <Combobox
                   block
+                  label={row.label}
                   items={[AUTO, MAIN, ...options]}
                   current={picked || AUTO}
                   getKey={(m) => `${m.provider}:${m.model}`}
