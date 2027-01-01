@@ -4,9 +4,17 @@ the parsed hosts onto the attack surface."""
 
 from __future__ import annotations
 
+import ipaddress
 import shlex
 import xml.etree.ElementTree as ET
 from typing import Any
+
+
+def _is_ipv6(target: str) -> bool:
+    try:
+        return ipaddress.ip_network(target, strict=False).version == 6
+    except ValueError:
+        return False
 
 
 def build_nmap_command(target: str, ports: str | None = None,
@@ -19,6 +27,8 @@ def build_nmap_command(target: str, ports: str | None = None,
     tunneled through a SOCKS proxy (proxychains), which cannot carry raw SYN
     packets."""
     parts = ["nmap", "-oX", "-", "-T4", "-Pn", "--max-retries", "2", "--host-timeout", "10m"]
+    if _is_ipv6(target):
+        parts.append("-6")
     if connect_scan:
         parts.append("-sT")
     if service_detection:
