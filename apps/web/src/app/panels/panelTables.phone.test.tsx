@@ -192,7 +192,9 @@ describe('session panel tables on a phone', () => {
 
       const evButton = await screen.findByRole('button', { name: /GET/ });
       expect(evButton).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+      expect(evButton).toHaveAttribute('aria-expanded', 'false');
       fireEvent.click(evButton);
+      expect(evButton).toHaveAttribute('aria-expanded', 'true');
       const reqHeaders = await screen.findByText('Req Headers');
       const grid = reqHeaders.parentElement?.parentElement as HTMLElement;
       expect(grid).toHaveClass('phone:grid-cols-1', 'phone:ml-0');

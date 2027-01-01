@@ -146,6 +146,7 @@ function EvidenceSection({ sessionId, findingId }: { sessionId: string; findingI
         <div key={e.id} className="mb-1">
           <button
             type="button"
+            aria-expanded={expandedId === e.id}
             onClick={() => setExpandedId(expandedId === e.id ? null : e.id)}
             className="flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-elev phone:min-h-[var(--rc-tap-min)]"
           >
