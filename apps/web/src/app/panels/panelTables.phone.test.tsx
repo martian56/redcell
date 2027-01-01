@@ -451,7 +451,7 @@ describe('session panel tables on a phone', () => {
       ]);
       expect(pendingCells[1]).toHaveClass('panel-card-stack', 'panel-card-val');
 
-      fireEvent.click(screen.getByRole('button', { name: 'Rules' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
       const deleteBtn = await screen.findByRole('button', { name: 'Delete' });
       const rulesTable = screen.getByRole('table');
       expect(rulesTable).toHaveClass('tbl-cards', 'panel-cards');
@@ -467,7 +467,7 @@ describe('session panel tables on a phone', () => {
         null,
       ]);
 
-      fireEvent.click(screen.getByRole('button', { name: 'History' }));
+      fireEvent.click(screen.getByRole('tab', { name: 'History' }));
       const toolCell = await screen.findByText('sqlmap');
       const historyTable = screen.getByRole('table');
       expect(historyTable).toHaveClass('tbl-cards', 'panel-cards');

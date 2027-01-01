@@ -337,21 +337,25 @@ export function InterceptionPanel() {
         <span className="mr-2 font-mono text-[10px] uppercase tracking-wider text-faint">
           Interception
         </span>
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            className={cn(
-              'rounded-[var(--radius)] px-2.5 py-1 font-mono text-[11px] transition-colors',
-              tab === t.key
-                ? 'bg-elev text-text'
-                : 'text-muted hover:bg-elev/50 hover:text-text',
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+        <div className="flex items-center gap-1" role="tablist" aria-label="Interception">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => setTab(t.key)}
+              className={cn(
+                'rounded-[var(--radius)] px-2.5 py-1 font-mono text-[11px] transition-colors',
+                tab === t.key
+                  ? 'bg-elev text-text'
+                  : 'text-muted hover:bg-elev/50 hover:text-text',
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {tab === 'pending' && <PendingTab sessionId={sessionId} />}
