@@ -68,13 +68,16 @@ export function FindingsPage() {
       : (filtered[0]?.id ?? null);
 
   useEffect(() => {
-    if (!selId) return;
+    if (!selId) {
+      if (autoSel !== null && autoSel.sessionId !== sessionId) setAutoSel(null);
+      return;
+    }
     if (hasSelParam) {
       if (autoSelId !== null) setAutoSel(null);
     } else if (autoSelId !== selId) {
       setAutoSel({ sessionId, id: selId });
     }
-  }, [sessionId, selId, hasSelParam, autoSelId]);
+  }, [sessionId, selId, hasSelParam, autoSel, autoSelId]);
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
   const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
