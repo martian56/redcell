@@ -63,6 +63,7 @@ def _without_comment(text: str, quote: str = "") -> tuple[str, str]:
     `quote` is the quote that is still open from the line before, if any. The one still open at the end of this
     line is returned with the text."""
     in_brackets = False
+    last_close = text.rfind("]")
     item_start = True
     i = 0
     while i < len(text):
@@ -74,7 +75,7 @@ def _without_comment(text: str, quote: str = "") -> tuple[str, str]:
                 quote = ""
         elif ch in "\"'" and item_start:
             quote = ch
-        elif ch == "#" and not (in_brackets and "]" in text[i:]) and (i == 0 or text[i - 1].isspace()):
+        elif ch == "#" and not (in_brackets and i < last_close) and (i == 0 or text[i - 1].isspace()):
             return text[:i].rstrip(), ""
         elif ch == "[" and i == 0:
             in_brackets = True

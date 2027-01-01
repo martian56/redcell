@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 import pytest
 from redcell_core.engine.tools import EXECUTOR_TOOLS
@@ -470,3 +471,12 @@ def test_frontmatter_quotes_stay_open_over_several_lines(front, field, value):
 ])
 def test_keywords_match_whole_words(term, haystack, found):
     assert _matches(term, haystack) is found
+
+
+def test_an_open_bracket_before_many_hash_signs_is_read_in_linear_time():
+    hashes = "#" * (1 << 20)
+    started = time.perf_counter()
+    text = f"---\nname: x\ndescription: [{hashes}\n---\nbody"
+    assert parse_skill_text(text).description == f"[{hashes}"
+    # The scan took over 30 seconds here when each # searched the rest of the value.
+    assert time.perf_counter() - started < 5
