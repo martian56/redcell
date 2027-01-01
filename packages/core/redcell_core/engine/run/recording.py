@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 from typing import Any
+from urllib.parse import quote
 
 from ...cvss import Rating, rate
 from ...cvss import merge as merge_rating
@@ -63,10 +64,19 @@ def _host_has_variable(url: str) -> bool:
     return not authority or "$" in authority or "`" in authority
 
 
+def _urlencode_curl_data(val: str) -> str:
+    if "=" in val:
+        name, _eq, content = val.partition("=")
+        if name:
+            return f"{name}={quote(content, safe='')}"
+        return quote(content, safe="")
+    return quote(val, safe="")
+
+
 def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
     url: str | None = None
     method: str | None = None
-    data: list[str] = []
+    data: list[tuple[str, bool]] = []
     head = get = upload = positional = False
     i = 0
     while i < len(args):
@@ -92,7 +102,7 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
                 elif name == "request":
                     method = val
                 elif name.startswith(("data", "form")) or name == "json":
-                    data.append(val)
+                    data.append((val, name == "data-urlencode"))
                 elif name == "upload-file":
                     upload = True
             elif name == "head":
@@ -109,7 +119,7 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
                 if ch == "X":
                     method = val
                 elif ch in "dF":
-                    data.append(val)
+                    data.append((val, False))
                 elif ch == "T":
                     upload = True
                 break
@@ -129,7 +139,15 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
         verb = "PUT"
     else:
         verb = "POST" if data else "GET"
-    body = "&".join(data) if data and not get else None
+    if data and get:
+        parts = [_urlencode_curl_data(v) if enc else v for v, enc in data]
+        query_str = "&".join(parts)
+        base, hash_sep, frag = url.partition("#")
+        sep = "" if base.endswith(("?", "&")) else ("&" if "?" in base else "?")
+        url = f"{base}{sep}{query_str}{hash_sep}{frag}"
+        body = None
+    else:
+        body = "&".join(v for v, _ in data) if data else None
     return verb, url, body
 
 
