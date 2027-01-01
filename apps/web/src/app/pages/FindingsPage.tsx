@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
@@ -8,8 +8,9 @@ import {
   findingStatusColor,
   findingStatusLabel,
 } from '@/features/findingStatus';
+import { CopyButton } from '@/components/ui/CopyButton';
 import { Select } from '@/components/ui/Dropdown';
-import { SEVERITIES, sevVar } from '@/lib/format';
+import { SEVERITIES, SEVERITY_LABEL, sevVar } from '@/lib/format';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { oneOf, useUrlState } from '@/lib/urlState';
@@ -18,15 +19,13 @@ import { Link } from 'react-router-dom';
 import { runPath } from '../useConsoleRun';
 import { FilterMenu, onActivate } from './shared';
 
-const SEV_LABEL: Record<Severity, string> = {
-  critical: 'Critical',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  info: 'Info',
-};
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const shortId = (id: string) => id.replace(/^find-|^f-/, '').slice(0, 6);
+const CWE_ID_PATTERN = /\bCWE-0*([1-9]\d*)\b/i;
+const cweUrl = (value: string): string | null => {
+  const match = CWE_ID_PATTERN.exec(value);
+  return match ? `https://cwe.mitre.org/data/definitions/${match[1]}.html` : null;
+};
 const SEV_FILTER = ['all', ...SEVERITIES] as const;
 const STATUS_FILTER = ['all', ...FINDING_STATUSES] as const;
 
@@ -49,6 +48,7 @@ export function FindingsPage() {
   const { data: findings, isLoading: findingsLoading } = findingsQuery;
   const setStatusM = useSetFindingStatus();
   const detailRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
 
@@ -62,6 +62,7 @@ export function FindingsPage() {
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
   const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
+  const cweHref = sel?.cwe ? cweUrl(sel.cwe) : null;
 
   const counts: Record<string, number> = {};
   filtered.forEach((f) => (counts[f.severity] = (counts[f.severity] ?? 0) + 1));
@@ -71,6 +72,21 @@ export function FindingsPage() {
   const pick = (id: string) => {
     setSelId(id);
     if (isMobile) showDetails();
+  };
+
+  const onFindingKey = (e: KeyboardEvent<HTMLDivElement>, id: string) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.fitem[data-id]') ?? []);
+      const at = rows.indexOf(e.currentTarget);
+      const next = rows[at + (e.key === 'ArrowDown' ? 1 : -1)];
+      if (next?.dataset.id) {
+        next.focus();
+        setSelId(next.dataset.id, 'replace');
+      }
+      return;
+    }
+    onActivate(() => pick(id))(e);
   };
 
   // The finding a link opened the page on. Its details are brought into view once it has loaded.
@@ -125,7 +141,7 @@ export function FindingsPage() {
           prefix="Severity: "
           value={sev}
           onChange={setSev}
-          options={[{ value: 'all', label: 'All' }, ...SEVERITIES.map((s) => ({ value: s, label: SEV_LABEL[s] }))]}
+          options={[{ value: 'all', label: 'All' }, ...SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s] }))]}
         />
         <FilterMenu
           prefix="Status: "
@@ -148,7 +164,7 @@ export function FindingsPage() {
       </div>
       <div className="tri">
         <div className="card">
-          <div style={{ padding: 0 }}>
+          <div style={{ padding: 0 }} ref={listRef}>
             {loadFailed(findingsQuery) ? (
               <LoadError what="the findings" onRetry={findingsQuery.refetch} />
             ) : filtered.length === 0 ? (
@@ -161,7 +177,7 @@ export function FindingsPage() {
                   f.severity !== lastSev ? (
                     <div className="grp" key={`g-${f.severity}`}>
                       <span className="gs" style={{ background: sevVar(f.severity) }} />
-                      {SEV_LABEL[f.severity]} <span className="gc">{counts[f.severity]}</span>
+                      {SEVERITY_LABEL[f.severity]} <span className="gc">{counts[f.severity]}</span>
                     </div>
                   ) : null;
                 lastSev = f.severity;
@@ -170,10 +186,11 @@ export function FindingsPage() {
                     {head}
                     <div
                       className={`fitem${f.id === selId ? ' sel' : ''}${f.status === 'dismissed' ? ' dismissed' : ''}`}
+                      data-id={f.id}
                       role="button"
                       tabIndex={0}
                       onClick={() => pick(f.id)}
-                      onKeyDown={onActivate(() => pick(f.id))}
+                      onKeyDown={(e) => onFindingKey(e, f.id)}
                     >
                       <span className={`sev ${f.severity}`} />
                       <span className="fid mono">{shortId(f.id)}</span>
@@ -219,12 +236,28 @@ export function FindingsPage() {
                   )}
                   <div className="kv">
                     <span className="k">Location</span>
-                    <span className="v mono">{sel.location}</span>
+                    <span className="v flex items-center gap-1.5">
+                      <span className="mono min-w-0">{sel.location}</span>
+                      <CopyButton key={`${sel.id} ${sel.location}`} text={sel.location} label="Copy location" />
+                    </span>
                   </div>
                   {sel.cwe && (
-                    <div className="kv">
+                    <div className={cweHref ? 'kv phone:items-center phone:py-0!' : 'kv'}>
                       <span className="k">CWE</span>
-                      <span className="v">{sel.cwe}</span>
+                      <span className="v">
+                        {cweHref ? (
+                          <a
+                            className="text-accent-ink underline hover:opacity-80 phone:inline-flex phone:min-h-[var(--rc-tap-min)] phone:items-center phone:justify-end"
+                            href={cweHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            {sel.cwe}
+                          </a>
+                        ) : (
+                          sel.cwe
+                        )}
+                      </span>
                     </div>
                   )}
                   {sel.cvssVector && (
