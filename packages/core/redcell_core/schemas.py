@@ -1130,18 +1130,27 @@ class KnowledgeEntry(Camel):
     updated_at: str
 
 
-class CreateKnowledgeInput(Camel):
+class KnowledgeInput(Camel):
+    @field_validator("content", check_fields=False)
+    @classmethod
+    def _validate_content(cls, v: str | None) -> str | None:
+        if v is not None and not v.strip():
+            raise ValueError("content must not be empty")
+        return v
+
+
+class CreateKnowledgeInput(KnowledgeInput):
     content: str
     category: str = "technique"
     tags: list[str] = []
-    confidence: float = 1.0
+    confidence: float = Field(default=1.0, ge=0, le=1)
 
 
-class UpdateKnowledgeInput(Camel):
+class UpdateKnowledgeInput(KnowledgeInput):
     content: str | None = None
     category: str | None = None
     tags: list[str] | None = None
-    confidence: float | None = None
+    confidence: float | None = Field(default=None, ge=0, le=1)
 
 
 class MemoryCount(Camel):

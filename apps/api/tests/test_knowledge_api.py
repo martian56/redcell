@@ -246,3 +246,19 @@ def test_engagements_list_each_tag_once_for_rows_saved_with_repeats():
             assert [r["tags"] for r in rows] == [["high", "info"]]
     finally:
         _db(remove())
+
+
+def test_blank_content_and_a_confidence_outside_0_to_1_are_refused():
+    with TestClient(app) as c:
+        _login(c)
+        r = c.post("/api/v1/memory/knowledge", json={"content": "Check the login", "confidence": 0})
+        assert r.status_code == 201, r.text
+        kid = r.json()["id"]
+        try:
+            for bad in ({"content": ""}, {"content": "  "}, {"confidence": 50}, {"confidence": -3}):
+                assert c.post("/api/v1/memory/knowledge", json={"content": "x", **bad}).status_code == 422, bad
+                assert c.put(f"/api/v1/memory/knowledge/{kid}", json=bad).status_code == 422, bad
+            r = c.put(f"/api/v1/memory/knowledge/{kid}", json={"confidence": 0.5})
+            assert (r.json()["content"], r.json()["confidence"]) == ("Check the login", 0.5)
+        finally:
+            c.delete(f"/api/v1/memory/knowledge/{kid}")
