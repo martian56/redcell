@@ -445,6 +445,62 @@ describe('SettingsPage unsaved changes', () => {
     }
   });
 
+  it('tracks history index across same-URL pushes and recomputes leave delta', async () => {
+    window.history.replaceState(null, '', '/overview');
+    let pushSettings = () => {};
+    function PushControl() {
+      const navigate = useNavigate();
+      pushSettings = () => navigate('/settings?tab=execution');
+      return null;
+    }
+    const { unmount } = render(
+      <BrowserRouter>
+        <Link to="/settings?tab=execution">Settings</Link>
+        <Link to="/reports">Reports</Link>
+        <Routes>
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <PushControl />
+        <Where />
+      </BrowserRouter>,
+    );
+    try {
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      await waitFor(() => expect(where()).toBe('/settings?tab=execution'));
+      const firstIdx = (window.history.state as { idx: number }).idx;
+
+      act(() => pushSettings());
+      await waitFor(() => expect((window.history.state as { idx: number }).idx).toBe(firstIdx + 1));
+      const secondIdx = (window.history.state as { idx: number }).idx;
+
+      fireEvent.change(await screen.findByDisplayValue('kali'), { target: { value: 'kali:dev' } });
+
+      act(() => window.history.go(-2));
+      const dialog = await screen.findByRole('dialog');
+      await waitFor(() => expect((window.history.state as { idx: number }).idx).toBe(secondIdx));
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      expect(where()).toBe('/settings?tab=execution');
+      expect((window.history.state as { idx: number }).idx).toBe(secondIdx);
+
+      act(() => window.history.go(-2));
+      const secondDialog = await screen.findByRole('dialog');
+      await waitFor(() => expect((window.history.state as { idx: number }).idx).toBe(secondIdx));
+      const targetIdx = secondIdx - 2;
+      window.history.replaceState({ ...(window.history.state as object), idx: secondIdx - 1 }, '', '/settings?tab=execution');
+      const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+      try {
+        fireEvent.click(within(secondDialog).getByRole('button', { name: 'Leave' }));
+        expect(goSpy).toHaveBeenCalledWith(targetIdx - (secondIdx - 1));
+      } finally {
+        goSpy.mockRestore();
+      }
+    } finally {
+      unmount();
+      window.history.replaceState(null, '', '/');
+    }
+  });
+
   it('does not ask when a Settings link differs only by a trailing slash', () => {
     renderWithLinks('/settings/?tab=execution');
     fireEvent.change(screen.getByDisplayValue('kali'), { target: { value: 'kali:dev' } });

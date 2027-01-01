@@ -130,7 +130,7 @@ export function SettingsPage() {
       url: location.pathname + location.search + location.hash,
       state: window.history.state as unknown,
     };
-  }, [location.pathname, location.search, location.hash]);
+  }, [location.key, location.pathname, location.search, location.hash]);
 
   useEffect(() => {
     if (!unsaved) return;
@@ -191,13 +191,17 @@ export function SettingsPage() {
         return;
       }
       e.stopImmediatePropagation();
-      const steps = indexOf(window.history.state) - indexOf(lastHistory.current.state);
+      const targetIdx = indexOf(window.history.state);
+      const steps = targetIdx - indexOf(lastHistory.current.state);
       if (steps) {
         restoring = true;
         window.history.go(-steps);
         askLeave(() => {
-          leaving = true;
-          window.history.go(steps);
+          const delta = targetIdx - indexOf(window.history.state);
+          if (delta) {
+            leaving = true;
+            window.history.go(delta);
+          }
         });
         return;
       }
