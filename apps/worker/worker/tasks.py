@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections import Counter
 from dataclasses import dataclass
@@ -21,19 +22,45 @@ LOST_RUN = "The worker behind this run is gone. It crashed, or the run passed th
 RETEST_CONCURRENCY = 5
 PLANNING_RETRY = 10
 RETEST_BROKEN = "Some retests could not finish, see the worker log."
-_VERDICT = re.compile(r"\b(?P<non>non[- ]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?", re.I)
-_NEGATION = re.compile(r"\b(?:not|no|never|cannot|\w+n['\u2019]t)\b", re.I)
+_VERDICT = re.compile(
+    r"\b(?P<non>non[-\s\u2010-\u2013]?)?(?P<verdict>reproducible|fixed|inconclusive)\b(?P<asked>\s*\?)?",
+    re.I,
+)
+_NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\b", re.I)
+_DIRECT_NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\s+$", re.I)
+_FENCED_JSON = re.compile(r"\A```(?:json)?\s*(\{.*)\s*```\Z", re.I | re.S)
+_JSON_VERDICT_KEYS = ("verdict", "status", "result")
+
+
+def _text_verdict(text: str) -> str:
+    cleaned = re.sub(r"[*_`]", "", text)
+    found = _VERDICT.search(cleaned)
+    if found is None or found["non"] or found["asked"]:
+        return "inconclusive"
+    prefix = cleaned[:found.start()]
+    sentence = re.split(r"[.!?\n]", prefix)[-1]
+    if _NEGATION.search(sentence) or _DIRECT_NEGATION.search(prefix):
+        return "inconclusive"
+    return found["verdict"].lower()
 
 
 def _verdict(reply: str) -> str:
-    text = re.sub(r"[*_`]", "", reply)
-    found = _VERDICT.search(text)
-    if found is None or found["non"] or found["asked"]:
+    stripped = reply.strip()
+    fenced = _FENCED_JSON.match(stripped)
+    candidate = fenced.group(1) if fenced else re.sub(r"^[\s*_`:]+", "", stripped)
+    if candidate.startswith("{"):
+        try:
+            data, _ = json.JSONDecoder().raw_decode(candidate)
+        except json.JSONDecodeError:
+            return "inconclusive"
+        if isinstance(data, dict):
+            lowered = {str(k).lower(): v for k, v in data.items()}
+            for key in _JSON_VERDICT_KEYS:
+                value = lowered.get(key)
+                if isinstance(value, str):
+                    return _text_verdict(value)
         return "inconclusive"
-    sentence = re.split(r"[.!?\n]", text[:found.start()])[-1]
-    if _NEGATION.search(sentence):
-        return "inconclusive"
-    return found["verdict"].lower()
+    return _text_verdict(stripped)
 
 
 @dataclass(frozen=True)
@@ -178,10 +205,34 @@ async def generate_report(ctx, report_id: str) -> None:
 
 
 RETEST_BODY = {
-    "reproducible": "The problem is still there.",
-    "fixed": "The problem no longer reproduces.",
-    "inconclusive": "The retest gave no clear answer. Open the finding to see what it found.",
+    "reproducible": "The model review marked this reproducible, without contacting the target.",
+    "fixed": "The model review marked this fixed, without contacting the target.",
+    "inconclusive": "No target check was run, and the retest gave no clear answer. Open the finding for details.",
 }
+
+
+def _retest_prompt(finding, session) -> str:
+    from redcell_core.engine.kinds import get_kind
+
+    kind = get_kind(getattr(session, "kind", None))
+    details = [f"Session type: {kind.label} ({kind.id})."]
+    if kind.id == "code":
+        details.append("This finding comes from a source-code review, not a live network target.")
+    else:
+        article = "an" if kind.label[0].lower() in "aeiou" else "a"
+        details.append(f"This finding comes from {article} {kind.label} session, not a source-code review.")
+    if getattr(finding, "verification_method", None):
+        details.append(f"How it was confirmed: {finding.verification_method}.")
+    return (
+        f"You previously found this vulnerability: {finding.title} at {finding.location}. "
+        f"{' '.join(details)} "
+        f"Evidence request: {finding.evidence_request or 'N/A'}. "
+        f"Evidence response: {finding.evidence_response or 'N/A'}. "
+        "You have no tools and cannot contact the target or read updated files in this check. "
+        "Do not guess or claim to have reproduced the issue or verified a fix. "
+        "Reply with plain text starting with INCONCLUSIVE, REPRODUCIBLE, or FIXED and a brief explanation, "
+        "not JSON. Choose INCONCLUSIVE unless the provided evidence alone determines the answer."
+    )
 
 
 async def _save_retest(finding_id: str, status: str, evidence: str, title: str, body: str,
@@ -238,13 +289,7 @@ async def _retest(finding_id: str, *, announce: bool) -> RetestResult | None:
         return await _save_retest(finding_id, "inconclusive", problem, f"Retest skipped: {finding.title}",
                                   problem, announce=announce, problem=problem)
 
-    prompt = (
-        f"You previously found this vulnerability: {finding.title} at {finding.location}. "
-        f"Evidence request: {finding.evidence_request or 'N/A'}. "
-        f"Evidence response: {finding.evidence_response or 'N/A'}. "
-        "Reproduce it and confirm if it is still present. "
-        "Reply with REPRODUCIBLE, FIXED, or INCONCLUSIVE and a brief explanation."
-    )
+    prompt = _retest_prompt(finding, session)
 
     llm = LlmClient(LlmSettings(provider=provider, model=model, api_key=api_key,
                                  api_base=api_base, reasoning_effort=base.reasoning_effort))
