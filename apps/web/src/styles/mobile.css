@@ -431,9 +431,15 @@
     padding: 4px 8px;
   }
   .rc-phone .mws-tab {
+    position: relative;
     min-height: 28px;
     padding: 2px 10px;
     font-size: 12.5px;
+  }
+  .rc-phone .mws-tab::after {
+    content: '';
+    position: absolute;
+    inset: -5px -1px;
   }
 }
 
@@ -465,6 +471,9 @@
   color: var(--tx-3);
   font-size: 13px;
   white-space: nowrap;
+}
+:where(.rc-phone) .mws-tab {
+  min-height: var(--rc-tap-min);
 }
 .mws-tab.on {
   background: var(--bg-active);
