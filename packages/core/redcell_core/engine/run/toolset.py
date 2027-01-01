@@ -39,9 +39,23 @@ def _subdomain_limit_note(total: int, recorded: int, not_recorded: int) -> str:
             f"{not_recorded} were not recorded.")
 
 
-def _secret_limit_note(total: int, recorded: int, not_recorded: int) -> str:
-    return (f"Only the first {recorded} of {total} secrets were recorded as findings; "
-            f"{not_recorded} were not recorded.")
+def _secret_limit_note(total: int, recorded: int, omitted: int, rejected: int = 0) -> str:
+    if rejected == 0:
+        return (
+            f"Only the first {recorded} of {total} secrets were recorded as findings; "
+            f"{omitted} were not recorded."
+        )
+    if omitted == 0:
+        verb = "was" if rejected == 1 else "were"
+        return (
+            f"Recorded {recorded} of {total} secrets as findings; "
+            f"{rejected} {verb} skipped as already dismissed or covered."
+        )
+    return (
+        f"Recorded {recorded} of {total} secrets as findings "
+        f"({rejected} skipped as already dismissed or covered; "
+        f"{omitted} omitted by the {_SECRET_RECORD_LIMIT}-finding cap)."
+    )
 
 
 def _scan_failure(tool: str, res: Any, problem: str | None = None) -> dict[str, Any] | None:
@@ -110,10 +124,12 @@ class ToolsetMixin:
         if self._was_interrupted(res):
             return {"interrupted": True}
         hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "")
-        recorded = hits[:_SECRET_RECORD_LIMIT]
+        attempted = hits[:_SECRET_RECORD_LIMIT]
         omitted = hits[_SECRET_RECORD_LIMIT:]
-        for h in recorded:
-            await self._record_finding({
+        recorded_count = 0
+        rejected = 0
+        for h in attempted:
+            rec = await self._record_finding({
                 "title": f"Hard-coded {h['kind'].lower()} in {h['file']}",
                 "severity": "high",
                 "location": f"{h['file']}:{h['line']}",
@@ -121,19 +137,23 @@ class ToolsetMixin:
                 "remediation": ("Remove the secret from source control, rotate it, and load it at "
                                 "runtime from an environment variable or secret store."),
             })
-        limit_info = (
-            {
-                "not_recorded": len(omitted),
-                "omitted": [f"{h['file']}:{h['line']}" for h in omitted],
-                "note": _secret_limit_note(len(hits), len(recorded), len(omitted)),
-            }
-            if omitted
-            else {}
-        )
+            if isinstance(rec, dict) and rec.get("recorded") is False:
+                rejected += 1
+            else:
+                recorded_count += 1
+        not_recorded = len(omitted) + rejected
+        limit_info: dict[str, Any] = {}
+        if not_recorded:
+            limit_info["not_recorded"] = not_recorded
+            if omitted:
+                limit_info["omitted"] = [f"{h['file']}:{h['line']}" for h in omitted]
+            limit_info["note"] = _secret_limit_note(
+                len(hits), recorded_count, len(omitted), rejected
+            )
         return {
             "ok": True,
             "secrets": len(hits),
-            "recorded": len(recorded),
+            "recorded": recorded_count,
             "sample": hits[:20],
             **limit_info,
         }

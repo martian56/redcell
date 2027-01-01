@@ -417,7 +417,7 @@ def test_osint_subdomains_tool_description_names_limit():
 
 
 async def test_run_secret_scan_reports_omitted_hits(monkeypatch):
-    lines = [f"/src/f{i}.py:{i + 1}:password = 'secretval{i:04d}'" for i in range(45)]
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(45)]
     r = _runner("\n".join(lines), exit_code=0)
     recorded: list[dict] = []
 
@@ -439,7 +439,7 @@ async def test_run_secret_scan_reports_omitted_hits(monkeypatch):
 
 
 async def test_run_secret_scan_within_limit_has_no_omitted_note(monkeypatch):
-    lines = [f"/src/f{i}.py:{i + 1}:password = 'secretval{i:04d}'" for i in range(30)]
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(30)]
     r = _runner("\n".join(lines), exit_code=0)
     recorded: list[dict] = []
 
@@ -454,3 +454,40 @@ async def test_run_secret_scan_within_limit_has_no_omitted_note(monkeypatch):
     assert "not_recorded" not in out
     assert "omitted" not in out
     assert "note" not in out
+
+
+async def test_run_secret_scan_counts_accepted_findings_when_rejected(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(2)]
+    r = _runner("\n".join(lines), exit_code=0)
+    calls = 0
+
+    async def fake_partial(f, **kw):
+        nonlocal calls
+        calls += 1
+        return {"recorded": False, "duplicate": True} if calls == 2 else {"recorded": True}
+
+    monkeypatch.setattr(r, "_record_finding", fake_partial)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["secrets"] == 2
+    assert out["recorded"] == 1
+    assert out["not_recorded"] == 1
+    assert "omitted" not in out
+    assert "1 was skipped" in out["note"]
+
+    many = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(35)]
+    r2 = _runner("\n".join(many), exit_code=0)
+    calls = 0
+
+    async def fake_capped(f, **kw):
+        nonlocal calls
+        calls += 1
+        return {"recorded": False, "rollup": True} if calls in (2, 5) else {"recorded": True}
+
+    monkeypatch.setattr(r2, "_record_finding", fake_capped)
+    out2 = await r2._run_secret_scan({"path": "/src"})
+    assert out2["secrets"] == 35
+    assert out2["recorded"] == 28
+    assert out2["not_recorded"] == 7
+    assert len(out2["omitted"]) == 5
+    assert "2 skipped" in out2["note"]
+    assert "5 omitted" in out2["note"]
