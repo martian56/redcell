@@ -70,6 +70,9 @@ def _urlencode_curl_data(val: str) -> str:
         if name:
             return f"{name}={quote(content, safe='')}"
         return quote(content, safe="")
+    name, at, path = val.partition("@")
+    if at:
+        return f"{name}=@{path}" if name else val
     return quote(val, safe="")
 
 
