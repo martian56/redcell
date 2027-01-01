@@ -416,6 +416,12 @@ def test_osint_subdomains_tool_description_names_limit():
     assert "records each" not in tool["description"]
 
 
+def test_scan_secrets_tool_description_names_limit():
+    tool = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "scan_secrets")
+    assert "30 hits" in tool["description"]
+    assert "each hit" not in tool["description"]
+
+
 async def test_run_secret_scan_reports_omitted_hits(monkeypatch):
     lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(45)]
     r = _runner("\n".join(lines), exit_code=0)
