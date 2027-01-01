@@ -1,103 +1,20 @@
 # Mobile Sessions and New Session
 
 Notes on the mobile card list and the stacked New Session layout.
-- r1: Each session renders as a card instead of a table row.
-- r2: SessionRow cells carry data-label attributes for the card labels.
-- r3: The tbl-cards class opts a session table into the card layout.
-- r4: Overview reuses SessionRow so its recent sessions also become cards.
-- r5: The session name and client form the card title.
-- r6: Each remaining cell shows its label on the left and value on the right.
-- r7: The card layout overrides the horizontal scroll fallback.
-- r8: The filter row wraps when it runs out of width.
-- r9: New session opens the start view, one centered composer at full width.
-- r10: Paired form rows collapse from two columns to one on mobile.
-- r11: A planning session opens on the Chat tab, with Session settings as its own tab.
-- r12: Form fields span the full width with comfortable spacing.
-- r13: The desktop tables and two column form are unchanged.
-- r14: All Sessions rules are scoped to the 768px media query.
-- r15: Cards read top to bottom like a mobile list.
-- r16: The Sessions list becomes a stacked card list on mobile.
-- r17: Each session renders as a card instead of a table row.
-- r18: SessionRow cells carry data-label attributes for the card labels.
-- r19: The tbl-cards class opts a session table into the card layout.
-- r20: Overview reuses SessionRow so its recent sessions also become cards.
-- r21: The session name and client form the card title.
-- r22: Each remaining cell shows its label on the left and value on the right.
-- r23: The card layout overrides the horizontal scroll fallback.
-- r24: The filter row wraps when it runs out of width.
-- r25: New session opens the start view, one centered composer at full width.
-- r26: Paired form rows collapse from two columns to one on mobile.
-- r27: A planning session opens on the Chat tab, with Session settings as its own tab.
-- r28: Form fields span the full width with comfortable spacing.
-- r29: The desktop tables and two column form are unchanged.
-- r30: All Sessions rules are scoped to the 768px media query.
-- r31: Cards read top to bottom like a mobile list.
-- r32: The Sessions list becomes a stacked card list on mobile.
-- r33: Each session renders as a card instead of a table row.
-- r34: SessionRow cells carry data-label attributes for the card labels.
-- r35: The tbl-cards class opts a session table into the card layout.
-- r36: Overview reuses SessionRow so its recent sessions also become cards.
-- r37: The session name and client form the card title.
-- r38: Each remaining cell shows its label on the left and value on the right.
-- r39: The card layout overrides the horizontal scroll fallback.
-- r40: The filter row wraps when it runs out of width.
-- r41: New session opens the start view, one centered composer at full width.
-- r42: Paired form rows collapse from two columns to one on mobile.
-- r43: A planning session opens on the Chat tab, with Session settings as its own tab.
-- r44: Form fields span the full width with comfortable spacing.
-- r45: The desktop tables and two column form are unchanged.
-- r46: All Sessions rules are scoped to the 768px media query.
-- r47: Cards read top to bottom like a mobile list.
-- r48: The Sessions list becomes a stacked card list on mobile.
-- r49: Each session renders as a card instead of a table row.
-- r50: SessionRow cells carry data-label attributes for the card labels.
-- r51: The tbl-cards class opts a session table into the card layout.
-- r52: Overview reuses SessionRow so its recent sessions also become cards.
-- r53: The session name and client form the card title.
-- r54: Each remaining cell shows its label on the left and value on the right.
-- r55: The card layout overrides the horizontal scroll fallback.
-- r56: The filter row wraps when it runs out of width.
-- r57: New session opens the start view, one centered composer at full width.
-- r58: Paired form rows collapse from two columns to one on mobile.
-- r59: A planning session opens on the Chat tab, with Session settings as its own tab.
-- r60: Form fields span the full width with comfortable spacing.
-- r61: The desktop tables and two column form are unchanged.
-- r62: All Sessions rules are scoped to the 768px media query.
-- r63: Cards read top to bottom like a mobile list.
-- r64: The Sessions list becomes a stacked card list on mobile.
-- r65: Each session renders as a card instead of a table row.
-- r66: SessionRow cells carry data-label attributes for the card labels.
-- r67: The tbl-cards class opts a session table into the card layout.
-- r68: Overview reuses SessionRow so its recent sessions also become cards.
-- r69: The session name and client form the card title.
-- r70: Each remaining cell shows its label on the left and value on the right.
-- r71: The card layout overrides the horizontal scroll fallback.
-- r72: The filter row wraps when it runs out of width.
-- r73: New session opens the start view, one centered composer at full width.
-- r74: Paired form rows collapse from two columns to one on mobile.
-- r75: A planning session opens on the Chat tab, with Session settings as its own tab.
-- r76: Form fields span the full width with comfortable spacing.
-- r77: The desktop tables and two column form are unchanged.
-- r78: All Sessions rules are scoped to the 768px media query.
-- r79: Cards read top to bottom like a mobile list.
-- r80: The Sessions list becomes a stacked card list on mobile.
-- r81: Each session renders as a card instead of a table row.
-- r82: SessionRow cells carry data-label attributes for the card labels.
-- r83: The tbl-cards class opts a session table into the card layout.
-- r84: Overview reuses SessionRow so its recent sessions also become cards.
-- r85: The session name and client form the card title.
-- r86: Each remaining cell shows its label on the left and value on the right.
-- r87: The card layout overrides the horizontal scroll fallback.
-- r88: The filter row wraps when it runs out of width.
-- r89: New session opens the start view, one centered composer at full width.
-- r90: Paired form rows collapse from two columns to one on mobile.
-- r91: A planning session opens on the Chat tab, with Session settings as its own tab.
-- r92: Form fields span the full width with comfortable spacing.
-- r93: The desktop tables and two column form are unchanged.
-- r94: All Sessions rules are scoped to the 768px media query.
-- r95: Cards read top to bottom like a mobile list.
-- r96: The Sessions list becomes a stacked card list on mobile.
-- r97: Each session renders as a card instead of a table row.
-- r98: SessionRow cells carry data-label attributes for the card labels.
-- r99: The tbl-cards class opts a session table into the card layout.
-- r100: Overview reuses SessionRow so its recent sessions also become cards.
+
+- Each session renders as a card instead of a table row.
+- SessionRow cells carry data-label attributes for the card labels.
+- The tbl-cards class opts a session table into the card layout.
+- Overview reuses SessionRow so its recent sessions also become cards.
+- The session name and client form the card title.
+- Each remaining cell shows its label on the left and value on the right.
+- The card layout overrides the horizontal scroll fallback.
+- The filter row wraps when it runs out of width.
+- New session opens the start view, one centered composer at full width.
+- Paired form rows collapse from two columns to one on mobile.
+- A planning session opens on the Chat tab, with Session settings as its own tab.
+- Form fields span the full width with comfortable spacing.
+- The desktop tables and two column form are unchanged.
+- All Sessions rules are scoped to the 768px media query.
+- Cards read top to bottom like a mobile list.
+- The Sessions list becomes a stacked card list on mobile.
