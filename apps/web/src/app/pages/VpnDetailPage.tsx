@@ -10,7 +10,7 @@ import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { errorDetail, errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
-import { vpnTone } from './parts';
+import { Fact, vpnTone } from './parts';
 import {
   ConfigField,
   ConfigInput,
@@ -23,15 +23,6 @@ import {
   vpnSessionNames,
 } from './VpnPage';
 import type { VpnTestResult } from '@redcell/api-client';
-
-function Fact({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
-      <span className="break-words font-mono text-[12px] text-text">{value}</span>
-    </div>
-  );
-}
 
 export function VpnDetailPage() {
   const { id = '' } = useParams();

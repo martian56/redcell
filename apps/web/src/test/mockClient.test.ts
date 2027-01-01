@@ -176,6 +176,25 @@ describe('knowledge used by runs', () => {
   });
 });
 
+describe('evidence', () => {
+  it('returns the proxy entries bound to a finding', async () => {
+    const findings = await client.findings.list('ses-acme');
+    const first = findings[0]!;
+    const second = findings[1]!;
+    expect(await client.proxy.evidence('ses-acme', first.id)).toEqual([]);
+
+    const bound = await client.proxy.bindEvidence('ses-acme', first.id, ['1042']);
+    expect(bound).toMatchObject([{ id: '1042', findingId: first.id, findingTitle: first.title }]);
+    expect(await client.proxy.evidence('ses-acme', first.id)).toEqual(bound);
+    expect(await client.proxy.evidence('ses-acme', second.id)).toEqual([]);
+    expect((await client.proxy.history('ses-acme')).find((entry) => entry.id === '1042')?.findingId).toBe(first.id);
+  });
+
+  it('refuses an unknown finding', async () => {
+    await expect(client.proxy.bindEvidence('ses-acme', 'f-none', ['1042'])).rejects.toMatchObject({ status: 404 });
+  });
+});
+
 describe('knowledge list and count', () => {
   it.each([
     [{}, ['ke-1', 'ke-2', 'ke-3', 'ke-4']],
@@ -349,6 +368,26 @@ describe('findings', () => {
     const after = await client.findings.list(sessionId);
     expect(after.find((f) => f.id === dup!.id)!.status).toBe('dismissed');
     expect(after.find((f) => f.id === primary!.id)!.status).not.toBe('dismissed');
+  });
+});
+
+describe('coverage', () => {
+  it('computes the stats from the hosts of the session', async () => {
+    const hosts = await client.coverage.hosts('ses-acme');
+    expect(hosts.some((host) => host.tested)).toBe(true);
+    expect(hosts.some((host) => !host.tested)).toBe(true);
+    const tested = hosts.filter((host) => host.tested).length;
+    expect(await client.coverage.stats('ses-acme')).toEqual({
+      totalHosts: hosts.length,
+      testedHosts: tested,
+      coveragePct: (tested / hosts.length) * 100,
+      totalHits: hosts.reduce((sum, host) => sum + host.hits, 0),
+    });
+  });
+
+  it('returns zeros for a session without hosts', async () => {
+    expect(await client.coverage.hosts('ses-none')).toEqual([]);
+    expect(await client.coverage.stats('ses-none')).toEqual({ totalHosts: 0, testedHosts: 0, coveragePct: 0, totalHits: 0 });
   });
 });
 
