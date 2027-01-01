@@ -99,9 +99,9 @@ async def test_foothold_runner_detects_powershell_and_strips_echo():
         if ":$?:%ERRORLEVEL%" in data:
             probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
             return f"{probe}:True:%ERRORLEVEL%\r\n"
-        marker = re.search(r'Write-Output "(RC[0-9a-f]+):\$LASTEXITCODE"', data).group(1)
+        marker = re.search(r'Write-Output "(RC[0-9a-f]+):\$_rc"', data).group(1)
         return (
-            f'PS C:\\> $global:LASTEXITCODE = $null; whoami; Write-Output "{marker}:$LASTEXITCODE"\r\n'
+            f'PS C:\\> $global:LASTEXITCODE = $null; whoami; Write-Output "{marker}:$_rc"\r\n'
             f"desktop\\bob\r\n{marker}:0\r\nPS C:\\>"
         )
 
@@ -111,6 +111,7 @@ async def test_foothold_runner_detects_powershell_and_strips_echo():
     assert res.timed_out is False
     assert res.exit_code == 0
     assert res.output == "desktop\\bob"
+    assert "$_ok = $?" in bus.sent[1]
     assert "$LASTEXITCODE" in bus.sent[1]
 
 
@@ -132,3 +133,63 @@ async def test_foothold_runner_caches_detected_shell_per_id():
     assert first.exit_code == 0 and second.exit_code == 0
     assert len(bus.sent) == 3  # 1 probe + 2 commands
     assert shell_input_channel("sh-posix-cache").startswith("shellin:")
+
+
+@pytest.mark.asyncio
+async def test_detect_shell_does_not_cache_timeout_fallback():
+    pivot._SHELL_TYPES.pop("sh-timeout", None)
+    calls = 0
+
+    def handle(data: str) -> str | None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return None
+        probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
+        return f"{probe}:$?:0\r\n"
+
+    bus = _FakeBus(handle)
+    runner = pivot.FootholdRunner(bus, "sh-timeout", settle=0.01, shell_type="auto")
+    assert await runner.detect_shell(timeout=0.05) == "posix"
+    assert "sh-timeout" not in pivot._SHELL_TYPES
+    assert await runner.detect_shell(timeout=1.0) == "cmd"
+    assert pivot._SHELL_TYPES["sh-timeout"] == "cmd"
+    assert calls == 2
+
+
+@pytest.mark.asyncio
+async def test_detect_shell_cancels_reader_on_publish_error():
+    pivot._SHELL_TYPES.pop("sh-pub-err", None)
+    state = {"active": 0, "entered": False}
+
+    class _FailingBus:
+        async def subscribe(self, channel: str):
+            state["entered"] = True
+            state["active"] += 1
+            try:
+                while True:
+                    await asyncio.sleep(10)
+                    yield ""
+            finally:
+                state["active"] -= 1
+
+        async def publish(self, channel: str, data: str) -> None:
+            raise RuntimeError("bus down")
+
+    runner = pivot.FootholdRunner(_FailingBus(), "sh-pub-err", settle=0.01, shell_type="auto")
+    with pytest.raises(RuntimeError, match="bus down"):
+        await runner.detect_shell(timeout=1.0)
+    assert state["entered"] is True
+    assert state["active"] == 0
+
+
+def test_strip_marker_handles_long_marker_free_line():
+    long_line = "a" * 20000
+    assert pivot._strip_marker(f"{long_line}\nRCabcdef123456:0\n", "RCabcdef123456") == long_line
+
+
+def test_format_command_powershell_prioritizes_final_cmdlet_status():
+    cmd = pivot._format_command("cmd /c exit 1; Write-Output ok", "RC1", "powershell")
+    assert "$_ok = $?" in cmd
+    assert "if ($_ok)" in cmd
+    assert cmd.index("$_ok = $?") < cmd.index("elseif ($LASTEXITCODE")

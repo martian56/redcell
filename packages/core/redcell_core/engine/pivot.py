@@ -28,6 +28,7 @@ callback is not reachable and pivoting does not apply there.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import secrets
 from dataclasses import dataclass
@@ -74,10 +75,11 @@ def _format_command(command: str, marker: str, shell_type: str) -> str:
         return f"{command}\necho {marker}:%ERRORLEVEL%\n"
     if shell_type == "powershell":
         return (
-            f"$global:LASTEXITCODE = $null; {command}; "
-            f'if ($null -ne $LASTEXITCODE) {{ Write-Output "{marker}:$LASTEXITCODE" }} '
-            f'elseif ($?) {{ Write-Output "{marker}:0" }} '
-            f'else {{ Write-Output "{marker}:1" }}\n'
+            f"$global:LASTEXITCODE = $null; {command}; $_ok = $?; "
+            f"if ($_ok) {{ $_rc = 0 }} "
+            f"elseif ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) {{ $_rc = $LASTEXITCODE }} "
+            f"else {{ $_rc = 1 }}; "
+            f'Write-Output "{marker}:$_rc"\n'
         )
     return f"{command}; echo {marker}:$?\n"
 
@@ -112,14 +114,12 @@ class FootholdRunner:
         posix_re = re.compile(re.escape(probe) + r":(-?\d+)(?::%ERRORLEVEL%)?[\r\n]")
         collected: list[str] = []
 
-        async def reader() -> str:
+        async def reader() -> str | None:
             async for chunk in self.bus.subscribe(shell_channel(self.shell_id)):
                 collected.append(chunk)
                 text = "".join(collected)
-                cleaned = re.sub(
-                    r"[^\r\n]*" + re.escape(echo_literal) + r"[^\r\n]*(?:\r?\n|$)",
-                    "",
-                    text,
+                cleaned = "".join(
+                    line for line in text.splitlines(keepends=True) if echo_literal not in line
                 )
                 if cmd_re.search(cleaned):
                     return "cmd"
@@ -127,18 +127,24 @@ class FootholdRunner:
                     return "powershell"
                 if posix_re.search(cleaned):
                     return "posix"
-            return "posix"
+            return None
 
         task = asyncio.create_task(reader())
-        await asyncio.sleep(self.settle)
-        await self.bus.publish(shell_input_channel(self.shell_id), f"echo {echo_literal}\n")
         try:
+            await asyncio.sleep(self.settle)
+            await self.bus.publish(shell_input_channel(self.shell_id), f"echo {echo_literal}\n")
             detected = await asyncio.wait_for(task, timeout)
         except TimeoutError:
-            task.cancel()
-            detected = "posix"
-        _SHELL_TYPES[self.shell_id] = detected
-        return detected
+            detected = None
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        if detected is not None:
+            _SHELL_TYPES[self.shell_id] = detected
+            return detected
+        return "posix"
 
     async def run(self, command: str, *, timeout: float = 30.0) -> FootholdResult:
         kind = (
@@ -171,19 +177,29 @@ class FootholdRunner:
         return FootholdResult(_strip_marker("".join(collected), marker), code)
 
 
+def _is_echoed_sentinel(line: str, marker_low: str) -> bool:
+    low = line.lower()
+    if marker_low not in low:
+        return False
+    return (
+        f"{marker_low}:$?" in low
+        or f"{marker_low}:%errorlevel%" in low
+        or f"{marker_low}:$lastexitcode" in low
+        or f"{marker_low}:$_rc" in low
+        or f'"{marker_low}:' in low
+        or f"'{marker_low}:" in low
+    )
+
+
 def _strip_marker(text: str, marker: str) -> str:
     """Drop the sentinel line (and the trailing prompt fragment) from captured
     output, so callers see just what the command printed. An interactive shell
     echoes the command back, sentinel included, so that echo is dropped too."""
-    echo_re = re.compile(
-        r"[^\r\n]*(?:"
-        + re.escape(marker)
-        + r":(?:\$\?|%ERRORLEVEL%|\$LASTEXITCODE)|Write-Output\s+\""
-        + re.escape(marker)
-        + r":)[^\r\n]*(?:\r?\n|$)",
-        re.I,
+    marker_low = marker.lower()
+    text = "".join(
+        line for line in text.splitlines(keepends=True)
+        if not _is_echoed_sentinel(line, marker_low)
     )
-    text = echo_re.sub("", text)
     m = re.search(re.escape(marker) + r":-?\d+", text)
     if m:
         return text[:m.start()].rstrip("\r\n ")
