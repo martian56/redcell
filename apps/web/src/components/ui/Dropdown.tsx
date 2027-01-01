@@ -37,7 +37,6 @@ export function Select<T extends string>({
   label?: string;
 }) {
   const current = options.find((o) => o.value === value);
-  const shown = current ? current.label : placeholder;
   return (
     <Dropdown
       block
@@ -45,11 +44,15 @@ export function Select<T extends string>({
       value={value || undefined}
       options={options}
       onChange={onChange}
-      label={label && typeof shown === 'string' ? `${label}: ${shown}` : label}
       trigger={
         <span className={cn('selectn flex items-center text-left', className)}>
+          {label ? (
+            <>
+              <span className="sr-only">{label}:</span>{' '}
+            </>
+          ) : null}
           <span className={cn('min-w-0 flex-1 truncate', current ? '' : 'text-faint')}>
-            {shown}
+            {current ? current.label : placeholder}
           </span>
         </span>
       }
