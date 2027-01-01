@@ -7,10 +7,10 @@ import sys
 from pathlib import Path
 
 import pytest
-import yaml
+from test_compose_keys import load_compose_yaml
 
 _COMPOSE = Path(__file__).resolve().parents[3] / "docker-compose.yml"
-_SERVICES = yaml.safe_load(_COMPOSE.read_text(encoding="utf-8"))["services"]
+_SERVICES = load_compose_yaml(_COMPOSE)["services"]
 _SH = shutil.which("sh")
 
 

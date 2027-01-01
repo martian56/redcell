@@ -29,7 +29,7 @@ function renderCard() {
       </tbody>
     </table>,
   );
-  return ['Archive', 'Delete'].map((name) => getComputedStyle(screen.getByRole('button', { name })));
+  return ['Archive Acme web', 'Delete Acme web'].map((name) => getComputedStyle(screen.getByRole('button', { name })));
 }
 
 beforeEach(() => document.head.appendChild(style));
@@ -50,4 +50,26 @@ it('leaves the session row actions as they are on a desktop', () => {
   for (const button of renderCard()) {
     expect(button.minHeight).not.toBe('44px');
   }
+});
+
+it('includes the session name in Archive, Restore, and Delete accessible names', () => {
+  const { rerender } = render(
+    <table>
+      <tbody>
+        <SessionRow s={session} onOpen={() => undefined} />
+      </tbody>
+    </table>,
+  );
+  expect(screen.getByRole('button', { name: 'Archive Acme web' })).toHaveTextContent('Archive');
+  expect(screen.getByRole('button', { name: 'Delete Acme web' })).toHaveTextContent('Delete');
+
+  rerender(
+    <table>
+      <tbody>
+        <SessionRow s={{ ...session, status: 'archived' }} onOpen={() => undefined} />
+      </tbody>
+    </table>,
+  );
+  expect(screen.getByRole('button', { name: 'Restore Acme web' })).toHaveTextContent('Restore');
+  expect(screen.getByRole('button', { name: 'Delete Acme web' })).toHaveTextContent('Delete');
 });
