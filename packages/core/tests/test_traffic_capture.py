@@ -78,7 +78,7 @@ def test_url_option():
     ("curl --json '{}' http://t/a", "POST", "{}"),
     ("curl -sI http://t/a", "HEAD", None),
     ("curl --head http://t/a", "HEAD", None),
-    ("curl -G -d q=1 http://t/a", "GET", None),
+    ("curl -G http://t/a", "GET", None),
     ("curl -T f.txt http://t/a", "PUT", None),
     ("curl -sSkd 'x=1' http://t/a", "POST", "x=1"),
     ("wget -qO- http://t/a", "GET", None),
@@ -88,6 +88,28 @@ def test_url_option():
 ])
 def test_method_detection(command, method, body):
     assert _reqs(command) == [(method, "http://t/a", body)]
+
+
+@pytest.mark.parametrize("command,expected_url", [
+    ("curl -G -d q=1 http://t.lab/search", "http://t.lab/search?q=1"),
+    ("curl -G -d 'a=1' -d 'b=2' http://t.lab/search", "http://t.lab/search?a=1&b=2"),
+    ("curl -G --data-urlencode 'q=1 or 1=1' http://t.lab/search", "http://t.lab/search?q=1%20or%201%3D1"),
+    ("curl -G -d 'b=2' 'http://t.lab/search?a=1'", "http://t.lab/search?a=1&b=2"),
+    ("curl --get --data-urlencode 'q=a&b' 'http://t.lab/search?x=1#top'", "http://t.lab/search?x=1&q=a%26b#top"),
+    ("curl -G --data-urlencode q@params.txt http://t.lab/search", "http://t.lab/search?q=@params.txt"),
+    ("curl -G --data-urlencode @params.txt http://t.lab/search", "http://t.lab/search?@params.txt"),
+    ("curl -G --data-urlencode 'mail=a@b' http://t.lab/search", "http://t.lab/search?mail=a%40b"),
+    ("curl -G -F q=value http://t.lab/search", "http://t.lab/search"),
+    ("curl -G -F f=1 -d q=1 http://t.lab/search", "http://t.lab/search?q=1"),
+    ("curl -G -d '' http://t.lab/search", "http://t.lab/search"),
+    ("curl -G -d '' -d q=1 http://t.lab/search", "http://t.lab/search?q=1"),
+    ("curl -G -d q=1 -d '' http://t.lab/search", "http://t.lab/search?q=1&"),
+    ("curl -G -d q=2 'http://t.lab/search&'", "http://t.lab/search&?q=2"),
+    ("curl -G -d q=2 'http://t.lab/search?a=1&'", "http://t.lab/search?a=1&q=2"),
+    ("curl -G -d b=2 'http://t.lab/search?a=?'", "http://t.lab/search?a=?&b=2"),
+])
+def test_curl_get_appends_data_to_query(command, expected_url):
+    assert _reqs(command) == [("GET", expected_url, None)]
 
 
 def test_wrappers_and_shell_c():

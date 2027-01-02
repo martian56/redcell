@@ -6,6 +6,7 @@ import json
 import re
 import shlex
 from typing import Any
+from urllib.parse import quote
 
 from ...cvss import Rating, rate
 from ...cvss import merge as merge_rating
@@ -63,10 +64,23 @@ def _host_has_variable(url: str) -> bool:
     return not authority or "$" in authority or "`" in authority
 
 
+def _urlencode_curl_data(val: str) -> str:
+    if "=" in val:
+        name, _eq, content = val.partition("=")
+        if name:
+            return f"{name}={quote(content, safe='')}"
+        return quote(content, safe="")
+    name, at, path = val.partition("@")
+    if at:
+        return f"{name}=@{path}" if name else val
+    return quote(val, safe="")
+
+
 def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
     url: str | None = None
     method: str | None = None
     data: list[str] = []
+    query: list[str] = []
     head = get = upload = positional = False
     i = 0
     while i < len(args):
@@ -93,6 +107,8 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
                     method = val
                 elif name.startswith(("data", "form")) or name == "json":
                     data.append(val)
+                    if not name.startswith("form"):
+                        query.append(_urlencode_curl_data(val) if name == "data-urlencode" else val)
                 elif name == "upload-file":
                     upload = True
             elif name == "head":
@@ -110,6 +126,8 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
                     method = val
                 elif ch in "dF":
                     data.append(val)
+                    if ch == "d":
+                        query.append(val)
                 elif ch == "T":
                     upload = True
                 break
@@ -129,8 +147,16 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
         verb = "PUT"
     else:
         verb = "POST" if data else "GET"
-    body = "&".join(data) if data and not get else None
-    return verb, url, body
+    if not get:
+        return verb, url, "&".join(data) if data else None
+    while query and not query[0]:
+        query.pop(0)
+    if query:
+        base, hash_sep, frag = url.partition("#")
+        _, mark, existing = base.partition("?")
+        sep = "?" if not mark else "" if not existing or existing.endswith("&") else "&"
+        url = f"{base}{sep}{'&'.join(query)}{hash_sep}{frag}"
+    return verb, url, None
 
 
 def _parse_wget(args: list[str]) -> tuple[str, str, str | None] | None:
