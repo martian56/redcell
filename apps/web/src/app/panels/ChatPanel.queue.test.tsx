@@ -51,17 +51,18 @@ async function say(text: string) {
 
 const queue = () => screen.findByRole('region', { name: 'Queued messages' });
 const thread = async () =>
-  (await h.client.chat.history(h.ui.activeRunId!)).map((m) => (m.role === 'operator' ? m.text : 'reply'));
+  (await h.client.chat.history(h.ui.activeRunId!)).map((m) => (m.role === 'operator' || m.card?.type === 'stopped' ? m.text : 'reply'));
 
 describe('messages sent while the chat is thinking', () => {
   it('lists them above the composer and delivers each after the reply before it', async () => {
     renderPanel();
+    await screen.findByText('What are you testing?');
     await say('first');
     await screen.findByText('first');
     await say('second\nwith more detail');
     await say('third');
     const list = await queue();
-    await waitFor(() => expect(within(list).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['second', 'third']));
+    await waitFor(() => expect(within(list).getAllByRole('listitem').map((li) => li.firstChild?.textContent)).toEqual(['second', 'third']));
     expect(list.compareDocumentPosition(document.querySelector('[data-composer]')!)).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
@@ -75,6 +76,7 @@ describe('messages sent while the chat is thinking', () => {
 
   it('removes one that is no longer wanted', async () => {
     renderPanel();
+    await screen.findByText('What are you testing?');
     await say('first');
     await screen.findByText('first');
     await say('second');
@@ -85,8 +87,83 @@ describe('messages sent while the chat is thinking', () => {
     await waitFor(async () => expect(await thread()).toEqual(['first', 'reply']));
   });
 
+  it('collapses to one line and stays collapsed after a refresh', async () => {
+    const view = renderPanel();
+    await screen.findByText('What are you testing?');
+    await say('first');
+    await screen.findByText('first');
+    await say('second');
+    await say('third');
+    const toggle = await screen.findByRole('button', { name: 'Queued 2' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveClass('phone:h-[var(--rc-tap-min)]');
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('third')).toBeNull();
+    view.unmount();
+    renderPanel();
+    expect(await screen.findByRole('button', { name: /^Queued/ })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('sends a queued message now, ahead of the others', async () => {
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    await say('first');
+    await screen.findByText('first');
+    await say('second');
+    await say('third');
+    fireEvent.click(await screen.findByRole('button', { name: 'Send now: third' }));
+    await waitFor(async () =>
+      expect(await thread()).toEqual(['first', 'Stopped.', 'third', 'reply', 'second', 'reply']),
+    );
+  });
+
+  it('turns Send into Stop while a reply is on its way and the input is empty', async () => {
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    await say('first');
+    await screen.findByText('first');
+    const stop = await screen.findByRole('button', { name: 'Stop reply' });
+    const box = screen.getByRole('textbox', { name: 'Message' });
+    fireEvent.change(box, { target: { value: 'next' } });
+    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+    fireEvent.change(box, { target: { value: '' } });
+    expect(stop).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+    expect((await screen.findAllByText('Stopped.')).length).toBeGreaterThan(0);
+    await waitFor(() => expect(screen.queryByText('Thinking')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(await thread()).toEqual(['first', 'Stopped.']);
+  });
+
+  it('stops only the current step of a live run', async () => {
+    h.ui.activeSessionId = 'ses-acme';
+    h.ui.activeRunId = 'run-acme-1';
+    expect((await h.client.runs.get('run-acme-1')).status).toBe('running');
+    renderPanel();
+    await screen.findByText(/This is the page after signing in/);
+    await say('look at the login');
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop current step' }));
+    await waitFor(async () => expect(await thread()).toContain('Any running commands were cancelled. The run continues.'));
+    expect(screen.getAllByText('Any running commands were cancelled. The run continues.').length).toBeGreaterThan(0);
+    expect((await h.client.runs.get('run-acme-1')).status).toBe('running');
+  });
+
+  it('leaves Thinking when there was no reply left to stop', async () => {
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    await say('first');
+    await screen.findByText('first');
+    vi.spyOn(h.client.chat, 'stopReply').mockRejectedValue(Object.assign(new Error('409'), { status: 409 }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop reply' }));
+    await waitFor(() => expect(screen.queryByText('Thinking')).toBeNull());
+  });
+
   it('still shows the queue after a refresh', async () => {
     const view = renderPanel();
+    await screen.findByText('What are you testing?');
     await say('first');
     await screen.findByText('first');
     await say('second');

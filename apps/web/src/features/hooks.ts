@@ -911,7 +911,7 @@ function useHistoryRetry() {
 }
 
 function isSpokenReply(m: ChatMessage): boolean {
-  return m.role === 'assistant' && (!m.card || m.card.type === 'retry') && !!m.text.trim();
+  return m.role === 'assistant' && (!m.card || m.card.type === 'retry' || m.card.type === 'stopped') && !!m.text.trim();
 }
 
 export function useSessionChat(sessionId: string | null, runId: string | null) {
@@ -1001,6 +1001,7 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
 }
 
 const QUEUE_POLL_MS = 3000;
+const NOTHING_QUEUED: ChatMessage[] = [];
 
 export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
   const api = useApi();
@@ -1012,7 +1013,7 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
     refetchInterval: (q) => (q.state.data?.length ? QUEUE_POLL_MS : false),
   });
   const queued = useMemo(() => {
-    if (!data?.length) return [];
+    if (!data?.length) return NOTHING_QUEUED;
     const delivered = new Set(messages.map((m) => m.id));
     return data.filter((m) => !delivered.has(m.id));
   }, [data, messages]);
@@ -1033,7 +1034,24 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
       qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) => prev?.filter((m) => m.id !== msg.id)),
     onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
   });
-  return { queued, add, remove };
+  const sendNow = useMutation({
+    meta: { failure: 'Could not send the queued message now.' },
+    mutationFn: (msg: ChatMessage) => api.chat.sendQueued(msg.runId, msg.id),
+    onSuccess: (_, msg) =>
+      qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) =>
+        prev?.some((m) => m.id === msg.id) ? [msg, ...prev.filter((m) => m.id !== msg.id)] : prev,
+      ),
+    onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
+  });
+  return { queued, add, remove, sendNow };
+}
+
+export function useStopReply(runId: string | null) {
+  const api = useApi();
+  return useMutation({
+    meta: { failure: 'Could not stop the reply.' },
+    mutationFn: (messageId?: string) => api.chat.stopReply(runId as string, messageId),
+  });
 }
 
 const eventTime = (e: EventMsg) => {

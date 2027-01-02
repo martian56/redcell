@@ -22,9 +22,10 @@ import {
   useSession,
   useSessionChat,
   useSkills,
+  useStopReply,
 } from '@/features/hooks';
 import { useApi } from '@/lib/api';
-import { errorDetail } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { shortDate, timeAgo } from '@/lib/format';
 import {
   MAX_PLAYBOOKS_PER_MESSAGE,
@@ -75,6 +76,8 @@ import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const MAX_FOCUS = 1000;
+const REPLY_WAIT_MS = 10 * 60_000;
+const LIVE_WAIT_MS = 2 * 60_000;
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
   thought: 'Thinking',
@@ -555,7 +558,7 @@ export function ChatPanel() {
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
   const { messages, liveReply, send: sendMessage, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
-  const { queued, add: addQueued, remove: unqueue } = useChatQueue(chatRunId, messages);
+  const { queued, add: addQueued, remove: unqueue, sendNow } = useChatQueue(chatRunId, messages);
   const send = async (...args: Parameters<typeof sendMessage>) => {
     const msg = await sendMessage(...args);
     if (msg?.queued) addQueued(msg);
@@ -772,6 +775,17 @@ export function ChatPanel() {
     return () => clearTimeout(t);
   }, [approvalFlash]);
 
+  const chatStatus = otherLive ? otherLive.status : run?.status;
+  const runIsLive = chatStatus === 'running' || chatStatus === 'queued' || chatStatus === 'paused';
+  const resumedFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!loaded || !chatRunId || !chatStatus || resumedFor.current === chatRunId) return;
+    resumedFor.current = chatRunId;
+    const last = messages[messages.length - 1];
+    if (runIsLive || last?.role !== 'operator' || last.runId !== chatRunId) return;
+    if (Date.now() - Date.parse(last.ts) < REPLY_WAIT_MS) setPending(true);
+  }, [loaded, chatRunId, chatStatus, runIsLive, messages]);
+
   const wasQueued = useRef(new Set<string>());
   useEffect(() => {
     queued.forEach((m) => wasQueued.current.add(m.id));
@@ -789,9 +803,9 @@ export function ChatPanel() {
   }, [cardCount, sessionId, qc]);
   useEffect(() => {
     if (!pending) return;
-    const t = setTimeout(() => setPending(false), 120000);
+    const t = setTimeout(() => setPending(false), runIsLive ? LIVE_WAIT_MS : REPLY_WAIT_MS);
     return () => clearTimeout(t);
-  }, [pending, messages.length]);
+  }, [pending, messages.length, runIsLive]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -904,7 +918,9 @@ export function ChatPanel() {
   );
 
   const controlRunId = chatRunId;
-  const runStatus = otherLive ? otherLive.status : run?.status;
+  const runStatus = chatStatus;
+  const stopReply = useStopReply(chatRunId);
+  const queueCollapsed = useChatDrafts((s) => s.queueCollapsed[draftKey] ?? false);
   const pauseRun = controls.pause.mutate;
   const resumeRun = controls.resume.mutate;
   const stopRun = controls.stop.mutate;
@@ -1128,7 +1144,7 @@ export function ChatPanel() {
     pendingApprovals.length === 0 &&
     (planning || (onlySelectedRun && !(run && !LIVE_RUN.has(run.status))));
   const live = run?.status === 'running' || run?.status === 'paused';
-  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id;
+  const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant' && m.card?.type !== 'stopped')?.id;
   const latestSettingsId = planning
     ? [...messages].reverse().find((m) => m.runId === runId && m.card?.type === 'settings')?.id
     : undefined;
@@ -1156,6 +1172,23 @@ export function ChatPanel() {
     } finally {
       setRetrying(false);
     }
+  };
+
+  const canStop =
+    pending &&
+    (!runIsLive || chatStatus === 'running') &&
+    !text.trim() &&
+    !files.length &&
+    !playbooks.length &&
+    voice.state === 'idle';
+  const stopCurrent = () => {
+    const answeringTo = [...messages].reverse().find((m) => m.role === 'operator' && m.runId === chatRunId);
+    stopReply.mutate(answeringTo?.id, {
+      onError: (err) => {
+        if (errorStatus(err) === 409) setPending(false);
+      },
+    });
+    inputRef.current?.focus();
   };
 
   const composer = (
@@ -1192,8 +1225,11 @@ export function ChatPanel() {
       ) : null}
       <QueuedMessages
         messages={queued}
-        removing={unqueue.isPending ? unqueue.variables.id : null}
+        busy={unqueue.isPending ? unqueue.variables.id : sendNow.isPending ? sendNow.variables.id : null}
+        collapsed={queueCollapsed}
+        onCollapse={(next) => useChatDrafts.getState().setQueueCollapsed(draftKey, next)}
         onRemove={(m) => unqueue.mutate(m)}
+        onSendNow={(m) => sendNow.mutate(m)}
       />
       <div ref={composerRef} data-composer className="relative">
         {slashOpen ? (
@@ -1217,6 +1253,16 @@ export function ChatPanel() {
             (!text.trim() && !pendingFiles.ready && !playbooks.length) ||
             pendingFiles.uploading ||
             voice.state !== 'idle'
+          }
+          stop={
+            canStop
+              ? {
+                  label: runIsLive ? 'Stop current step' : 'Stop reply',
+                  tip: runIsLive ? 'Stop current step: cancels running commands, the run continues' : 'Stop reply',
+                  busy: stopReply.isPending,
+                  onStop: stopCurrent,
+                }
+              : null
           }
           textareaRef={inputRef}
           highlight={priority ? 'orange' : null}
@@ -1460,7 +1506,9 @@ export function ChatPanel() {
                     ) : newDay && !row.opened && dayLabel(m.ts) ? (
                       <div className="text-center text-[11.5px] text-faint">{dayLabel(m.ts)}</div>
                     ) : null}
-                    {m.card && m.card.type !== 'retry' ? (
+                    {m.card?.type === 'stopped' ? (
+                      <div className="msg-in text-[12.5px] text-faint">{m.text}</div>
+                    ) : m.card && m.card.type !== 'retry' ? (
                       <div className="msg-in flex flex-col items-start">
                         {m.card.type === 'settings' ? (
                           <SettingsCard
