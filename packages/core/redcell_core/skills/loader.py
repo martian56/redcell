@@ -57,6 +57,36 @@ def _unquote(raw: str) -> str:
     return text
 
 
+def _without_comment(text: str, quote: str = "") -> tuple[str, str]:
+    """Drop a YAML comment: a `#` at the start or after a space, outside quotes and closed brackets.
+
+    `quote` is the quote that is still open from the line before, if any. The one still open at the end of this
+    line is returned with the text."""
+    in_brackets = False
+    last_close = text.rfind("]")
+    item_start = True
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote:
+            if (quote == '"' and ch == "\\") or (quote == "'" and text[i:i + 2] == "''"):
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'" and item_start:
+            quote = ch
+        elif ch == "#" and not (in_brackets and i < last_close) and (i == 0 or text[i - 1].isspace()):
+            return text[:i].rstrip(), ""
+        elif ch == "[" and i == 0:
+            in_brackets = True
+        elif ch == "]":
+            in_brackets = False
+        if not ch.isspace():
+            item_start = ch in "[,"
+        i += 1
+    return text, quote
+
+
 def _split_list(raw: str) -> list[str]:
     text = raw.strip()
     if text.startswith("[") and text.endswith("]"):
@@ -81,34 +111,28 @@ def _flag(raw: object) -> bool:
 
 
 def _list_value(value: str, block: list[str]) -> list[str]:
+    value, quote = _without_comment(value)
     items = [line for line in block if not line.startswith("#")]
     if not value and items and all(line == "-" or line.startswith("- ") for line in items):
-        return [item for item in (_unquote(line[1:]) for line in items) if item]
-    return _split_list(" ".join([value, *items]))
+        return [item for item in (_unquote(_without_comment(line[1:].strip())[0]) for line in items) if item]
+    parts = [value]
+    for line in block:
+        line, quote = _without_comment(line, quote)
+        parts.append(line)
+    return _split_list(" ".join(part for part in parts if part))
 
 
 def _text_value(value: str, block: list[str]) -> str:
     if _BLOCK_SCALAR.match(value):
         return " ".join(" ".join(block).split())
-    quote = value[:1] if value[:1] in ('"', "'") else ""
-    is_open = bool(quote) and not _closes(value[1:], quote)
-    lines = []
-    for line in block:
-        if is_open:
-            lines.append(line)
-            is_open = not _closes(line, quote)
-        elif not line.startswith("#"):
-            lines.append(line)
-    return _unquote(" ".join(part for part in [value, *lines] if part))
-
-
-def _closes(text: str, quote: str) -> bool:
-    if not text.endswith(quote):
-        return False
-    if quote == "'":
-        return (len(text) - len(text.rstrip("'"))) % 2 == 1
-    body = text[:-1]
-    return (len(body) - len(body.rstrip("\\"))) % 2 == 0
+    parts: list[str] = []
+    quote = ""
+    for line in [value, *block]:
+        line, still_open = _without_comment(line, quote)
+        if line:
+            parts.append(line)
+        quote = still_open if parts and parts[0][0] in "\"'" else ""
+    return _unquote(" ".join(parts))
 
 
 def _parse_frontmatter(block: str) -> dict[str, object]:

@@ -1,7 +1,7 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Skill } from '@redcell/api-client';
 import { useRemoveSkill, useSaveSkill, useSetSkillEnabled, useSkill, useSkills } from '@/features/hooks';
-import { errorStatus } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { useIsMobile } from '@/lib/useIsMobile';
 import {
   frontmatterName,
@@ -419,7 +419,7 @@ function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
       { name: s.name, enabled: next },
       {
         onSuccess: () => toast(next ? 'Playbook turned on' : 'Playbook turned off', 'success'),
-        onError: () => toast('Could not change the playbook', 'error'),
+        onError: (err) => toast(errorDetail(err) ?? 'Could not change the playbook', 'error'),
       },
     );
   };
