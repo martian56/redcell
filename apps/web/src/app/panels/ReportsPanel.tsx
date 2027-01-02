@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useFindings, useReports, useCreateReport, useDeleteReport, useSession } from '@/features/hooks';
 import { fileDownloadUrl } from '@/lib/api';
-import { Button, Empty, StatusDot } from '@/components/ui/primitives';
+import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -114,6 +114,8 @@ export function ReportsPanel() {
         <div className="mb-2 font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Reports</div>
         {loadFailed(reportsQuery) ? (
           <LoadError what="the reports" onRetry={reportsQuery.refetch} />
+        ) : reportsQuery.isLoading ? (
+          <div className="grid h-full place-items-center"><Spinner /></div>
         ) : !reports || reports.length === 0 ? (
           <Empty>No reports yet. Generate one above.</Empty>
         ) : (
