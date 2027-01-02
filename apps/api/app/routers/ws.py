@@ -9,9 +9,10 @@ import re
 import shlex
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from urllib.parse import urlsplit
 
 import jwt
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, WebSocketException
 from redcell_core import steer
 from redcell_core.bus import (
     agents_channel,
@@ -29,7 +30,30 @@ from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.security import COOKIE_NAME
 
-router = APIRouter()
+
+def _origin_allowed(ws: WebSocket) -> bool:
+    origin = ws.headers.get("origin")
+    if origin is None:
+        return True
+    origin = origin.strip().lower()
+    if origin in {o.lower().rstrip("/") for o in settings.origins}:
+        return True
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False
+    forwarded = ws.headers.get("x-forwarded-host", "").split(",")[0]
+    return parts.netloc in {ws.headers.get("host", "").strip().lower(), forwarded.strip().lower()}
+
+
+async def _require_known_origin(ws: WebSocket) -> None:
+    if not _origin_allowed(ws):
+        raise WebSocketException(code=4403, reason="origin not allowed")
+
+
+router = APIRouter(dependencies=[Depends(_require_known_origin)])
 
 SUBSCRIBED_FRAME = b'{"type":"subscribed"}'
 
