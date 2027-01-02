@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createMockClient, type ApiClient, type Finding } from '@redcell/api-client';
 import { useUI } from '@/store/ui';
+import { useToasts } from '@/components/ui/toast';
 
 const h = vi.hoisted(() => ({ client: null as unknown as ApiClient }));
 vi.mock('@/lib/api', async (original) => ({
@@ -29,6 +30,7 @@ function showWithFinding(finding: Finding) {
 
 beforeEach(() => {
   h.client = createMockClient();
+  useToasts.setState({ toasts: [] });
 });
 
 describe('ContextPanel finding detail', () => {
@@ -92,6 +94,130 @@ describe('ContextPanel finding detail', () => {
     expect(await screen.findByRole('heading', { name: 'SQL injection' })).toBeInTheDocument();
     expect(screen.getByText('Use bound parameters.')).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toEqual([]);
+  });
+});
+
+describe('ContextPanel evidence copy buttons', () => {
+  const withEvidence: Finding = {
+    id: 'RC-20',
+    sessionId: 'ses-acme',
+    title: 'Reflected XSS',
+    severity: 'high',
+    cvss: 7.5,
+    location: '/search?q=1',
+    status: 'verified',
+    evidenceRequest: 'GET /search?q=<script>alert(1)</script> HTTP/1.1\nHost: example.com',
+    evidenceResponse: 'HTTP/1.1 200 OK\n\n<script>alert(1)</script>',
+    retestStatus: 'reproducible',
+    retestEvidence: 'Still reflected in 200 OK body.',
+    createdAt: '2026-12-29T00:00:00Z',
+  };
+
+  it('copies request, response and retest evidence verbatim', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    showWithFinding(withEvidence);
+
+    const requestBtn = await screen.findByRole('button', { name: 'Copy request' });
+    const responseBtn = screen.getByRole('button', { name: 'Copy response' });
+    const retestBtn = screen.getByRole('button', { name: 'Copy retest evidence' });
+
+    for (const btn of [requestBtn, responseBtn, retestBtn]) {
+      expect(btn).toHaveClass('phone:min-h-[var(--rc-tap-min)]', 'phone:min-w-[var(--rc-tap-min)]');
+    }
+
+    fireEvent.click(requestBtn);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(withEvidence.evidenceRequest));
+    expect(requestBtn).toHaveAccessibleName('Copied');
+
+    fireEvent.click(responseBtn);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(withEvidence.evidenceResponse));
+    expect(responseBtn).toHaveAccessibleName('Copied');
+
+    fireEvent.click(retestBtn);
+    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(withEvidence.retestEvidence));
+    expect(retestBtn).toHaveAccessibleName('Copied');
+  });
+
+  it('shows a toast when copying fails', async () => {
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+    showWithFinding(withEvidence);
+
+    const requestBtn = await screen.findByRole('button', { name: 'Copy request' });
+    fireEvent.click(requestBtn);
+    await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
+    expect(requestBtn).toHaveAccessibleName('Copy request');
+  });
+
+  it('resets copy feedback when switching to a finding with different evidence', async () => {
+    const secondFinding: Finding = {
+      ...withEvidence,
+      id: 'RC-21',
+      title: 'SQL injection',
+      evidenceRequest: 'POST /login HTTP/1.1\nHost: example.com',
+    };
+    const base = createMockClient();
+    h.client = {
+      ...base,
+      findings: { ...base.findings, list: async () => [withEvidence, secondFinding] },
+    };
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    useUI.setState({ activeSessionId: 'ses-acme', activeRunId: null, selection: { type: 'finding', id: withEvidence.id } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ContextPanel />
+      </QueryClientProvider>,
+    );
+
+    const requestBtn = await screen.findByRole('button', { name: 'Copy request' });
+    fireEvent.click(requestBtn);
+    await waitFor(() => expect(requestBtn).toHaveAccessibleName('Copied'));
+
+    act(() => useUI.setState({ selection: { type: 'finding', id: secondFinding.id } }));
+    expect(await screen.findByRole('heading', { name: 'SQL injection' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy request' })).toBeInTheDocument();
+  });
+
+  it('ignores a pending copy completion after switching findings', async () => {
+    const secondFinding: Finding = {
+      ...withEvidence,
+      id: 'RC-22',
+      title: 'Open redirect',
+      evidenceRequest: 'GET /next?url=https://evil.example HTTP/1.1',
+    };
+    const base = createMockClient();
+    h.client = {
+      ...base,
+      findings: { ...base.findings, list: async () => [withEvidence, secondFinding] },
+    };
+    let resolveCopy!: () => void;
+    const writeText = vi.fn().mockImplementation(
+      () => new Promise<void>((resolve) => {
+        resolveCopy = resolve;
+      }),
+    );
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    useUI.setState({ activeSessionId: 'ses-acme', activeRunId: null, selection: { type: 'finding', id: withEvidence.id } });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <ContextPanel />
+      </QueryClientProvider>,
+    );
+
+    const requestBtn = await screen.findByRole('button', { name: 'Copy request' });
+    fireEvent.click(requestBtn);
+    act(() => useUI.setState({ selection: { type: 'finding', id: secondFinding.id } }));
+    expect(await screen.findByRole('heading', { name: 'Open redirect' })).toBeInTheDocument();
+
+    await act(async () => {
+      resolveCopy();
+      await Promise.resolve();
+    });
+    expect(screen.getByRole('button', { name: 'Copy request' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Copied' })).toBeNull();
   });
 });
 

@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { copyText } from '@/lib/clipboard';
 import { useUI } from '@/store/ui';
 import { useAgentGraph, useFindings, useSession } from '@/features/hooks';
 import { useLiveUsage } from '@/features/contextHooks';
@@ -79,11 +80,50 @@ function Label({ children }: { children: ReactNode }) {
   );
 }
 
-function Code({ children }: { children: ReactNode }) {
+function CodeCopyButton({ text, label }: { text: string; label: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mounted = useRef(true);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, []);
+
   return (
-    <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-[var(--radius)] border border-border bg-black px-3 py-2.5 font-mono text-[11.5px] leading-relaxed text-[#c9d1dc]">
-      {children}
-    </pre>
+    <button
+      type="button"
+      aria-label={copied ? 'Copied' : label}
+      className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded text-faint transition-colors hover:bg-elev hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
+      onClick={() => {
+        void copyText(text).then((ok) => {
+          if (!ok || !mounted.current) return;
+          setCopied(true);
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? (
+        <Icon name="check" className="h-3.5 w-3.5 text-accent" />
+      ) : (
+        <Icon name="copy" className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
+function Code({ text, label }: { text: string; label: string }) {
+  return (
+    <div className="relative">
+      <CodeCopyButton key={text} text={text} label={label} />
+      <pre className="overflow-x-auto whitespace-pre-wrap break-all rounded-[var(--radius)] border border-border bg-black py-2.5 pl-3 pr-10 font-mono text-[11.5px] leading-relaxed text-[#c9d1dc] phone:min-h-[calc(var(--rc-tap-min)+12px)] phone:pr-[calc(var(--rc-tap-min)+14px)]">
+        {text}
+      </pre>
+    </div>
   );
 }
 
@@ -127,13 +167,13 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
       {finding.evidenceRequest ? (
         <div>
           <Label>Evidence · request</Label>
-          <Code>{finding.evidenceRequest}</Code>
+          <Code text={finding.evidenceRequest} label="Copy request" />
         </div>
       ) : null}
       {finding.evidenceResponse ? (
         <div>
           <Label>Response</Label>
-          <Code>{finding.evidenceResponse}</Code>
+          <Code text={finding.evidenceResponse} label="Copy response" />
         </div>
       ) : null}
       {finding.remediation ? (
@@ -167,7 +207,7 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
               </span>
             )}
           </div>
-          {finding.retestEvidence && <Code>{finding.retestEvidence}</Code>}
+          {finding.retestEvidence && <Code text={finding.retestEvidence} label="Copy retest evidence" />}
         </div>
       ) : null}
     </div>
