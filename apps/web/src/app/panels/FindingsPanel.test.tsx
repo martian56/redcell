@@ -218,4 +218,23 @@ describe('FindingsPanel', () => {
     fireEvent.click(within(screen.getByRole('listbox')).getByText('Most severe first'));
     expect(rowIds()).toEqual(['f-crit', 'f-high-top', 'f-high-low', 'f-info']);
   });
+
+  it('lists capitalized severity labels in the filter dropdown', async () => {
+    show();
+    await screen.findByText('RC-001');
+    const all = await h.client.findings.list('ses-acme');
+    const criticalCount = all.filter((f) => f.severity === 'critical').length;
+    expect(criticalCount).toBeGreaterThan(0);
+    expect(criticalCount).toBeLessThan(all.length);
+
+    fireEvent.click(screen.getByText('All severities'));
+    const listbox = screen.getByRole('listbox');
+    for (const label of ['Critical', 'High', 'Medium', 'Low', 'Info']) {
+      expect(within(listbox).getByRole('button', { name: label })).toBeInTheDocument();
+    }
+    fireEvent.click(within(listbox).getByRole('button', { name: 'Critical' }));
+    await waitFor(() =>
+      expect(within(screen.getByRole('status')).getByText(`${criticalCount} of ${all.length} findings`)).toBeInTheDocument(),
+    );
+  });
 });
