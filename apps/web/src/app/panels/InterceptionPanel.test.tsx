@@ -261,3 +261,30 @@ describe('InterceptionPanel pending calls', () => {
     expect(screen.getByText('start_listener')).toBeInTheDocument();
   });
 });
+
+describe('InterceptionPanel relative times', () => {
+  it('keeps counting while the events do not change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      h.api.interceptions.listEvents.mockResolvedValue([
+        {
+          id: 'ev-1', sessionId: 'ses-1', runId: 'run-1', toolName: 'run_command', status: 'pending',
+          arguments: { command: 'id' }, createdAt: new Date(Date.now() - 5000).toISOString(),
+        },
+      ]);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter>
+            <InterceptionPanel />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText(/^\d+s ago$/)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+      expect(screen.getByText('5m ago')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

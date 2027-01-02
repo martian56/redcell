@@ -4,11 +4,11 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 
 const h = vi.hoisted(() => ({
   sessions: [
-    { id: 's1', name: 'Acme web', client: 'Acme Corp', targets: ['app.acme.io'], status: 'active', runStatus: 'running', kind: 'network' },
-    { id: 's4', name: 'Umbrella done', client: 'Umbrella', targets: ['bio.umbrella.test'], status: 'active', runStatus: 'completed', kind: 'network' },
-    { id: 's2', name: 'Globex osint', client: 'Globex', targets: ['globex.example'], status: 'archived', kind: 'osint' },
-    { id: 's5', name: 'Hooli live', client: 'Hooli', targets: ['hooli.xyz'], status: 'archived', runStatus: 'running', kind: 'network' },
-    { id: 's3', name: 'Initech draft', client: 'Initech', targets: ['initech.internal'], status: 'planning', kind: 'general' },
+    { id: 's1', name: 'Acme web', client: 'Acme Corp', targets: ['app.acme.io'], status: 'active', runStatus: 'running', kind: 'network', findingsCount: 3, createdAt: '2026-12-01T10:00:00Z' },
+    { id: 's4', name: 'Umbrella done', client: 'Umbrella', targets: ['bio.umbrella.test'], status: 'active', runStatus: 'completed', kind: 'network', findingsCount: 8, createdAt: '2026-12-01T09:00:00Z' },
+    { id: 's2', name: 'Globex osint', client: 'Globex', targets: ['globex.example'], status: 'archived', kind: 'osint', findingsCount: 0, createdAt: '2026-12-01T08:00:00Z' },
+    { id: 's5', name: 'Hooli live', client: 'Hooli', targets: ['hooli.xyz'], status: 'archived', runStatus: 'running', kind: 'network', findingsCount: 8, createdAt: '2026-12-01T07:00:00Z' },
+    { id: 's3', name: 'Initech draft', client: 'Initech', targets: ['initech.internal'], status: 'planning', kind: 'general', findingsCount: 1, createdAt: '2026-12-01T06:00:00Z' },
   ],
 }));
 
@@ -67,11 +67,12 @@ describe('SessionsPage', () => {
     expect(screen.queryByText(/new session/i)).toBeNull();
   });
 
-  it('keeps the status and type filters', () => {
+  it('keeps the status, type, and sort menus', () => {
     renderPage();
-    expect(screen.getAllByTestId('filter')).toHaveLength(2);
+    expect(screen.getAllByTestId('filter')).toHaveLength(3);
     expect(screen.getByText(/^Status:/, { selector: 'span' })).toBeInTheDocument();
     expect(screen.getByText(/^Type:/, { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getByText(/^Sort:/, { selector: 'span' })).toBeInTheDocument();
   });
 
   it('keeps the filters in the URL and reads them back', () => {
@@ -115,5 +116,54 @@ describe('SessionsPage', () => {
     renderPage('/sessions?q=umbrella');
     expect(screen.getByLabelText('Filter sessions')).toHaveValue('umbrella');
     expect(names()).toEqual(['Umbrella done']);
+  });
+
+  it('sorts by default, name, or most findings without mutating the data', () => {
+    const original = h.sessions;
+    h.sessions = Object.freeze([
+      { id: 'a', name: 'Zeta api', status: 'active', runStatus: 'running', kind: 'network', findingsCount: 2, createdAt: '2026-12-01T01:00:00Z', lastActiveAt: '2026-12-01T05:00:00Z' },
+      { id: 'b', name: 'alpha web', status: 'active', runStatus: 'running', kind: 'network', findingsCount: 9, createdAt: '2026-12-01T02:00:00Z', lastActiveAt: '2026-12-01T07:00:00Z' },
+      { id: 'c', name: 'Alpha web', status: 'active', runStatus: 'running', kind: 'network', findingsCount: 9, createdAt: '2026-12-01T03:00:00Z', lastActiveAt: '2026-12-01T09:00:00Z' },
+      { id: 'd', name: 'Middle box', status: 'active', runStatus: 'running', kind: 'network', findingsCount: 0, createdAt: '2026-12-01T04:00:00Z', lastActiveAt: '2026-12-01T11:00:00Z' },
+    ]) as unknown as typeof h.sessions;
+    const before = h.sessions.map((s) => s.id);
+    try {
+      renderPage();
+      const sort = () => screen.getAllByTestId('filter')[2];
+      expect(sort()).toHaveAttribute('data-value', 'default');
+      expect(names()).toEqual(['Middle box', 'Alpha web', 'alpha web', 'Zeta api']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Sort: Name' }));
+      expect(screen.getByTestId('where').textContent).toBe('?sort=name');
+      expect(names()).toEqual(['Alpha web', 'alpha web', 'Middle box', 'Zeta api']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Sort: Most findings' }));
+      expect(screen.getByTestId('where').textContent).toBe('?sort=findings');
+      expect(names()).toEqual(['Alpha web', 'alpha web', 'Zeta api', 'Middle box']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'Sort: Default' }));
+      expect(screen.getByTestId('where').textContent).toBe('');
+      expect(names()).toEqual(['Middle box', 'Alpha web', 'alpha web', 'Zeta api']);
+
+      expect(h.sessions.map((s) => s.id)).toEqual(before);
+    } finally {
+      h.sessions = original;
+    }
+  });
+
+  it('reads sort from the URL on load and ignores unknown values', () => {
+    const { unmount } = renderPage('/sessions?sort=name');
+    expect(screen.getAllByTestId('filter')[2]).toHaveAttribute('data-value', 'name');
+    expect(names()).toEqual(['Acme web', 'Globex osint', 'Hooli live', 'Initech draft', 'Umbrella done']);
+    unmount();
+
+    const r2 = renderPage('/sessions?sort=findings');
+    expect(screen.getAllByTestId('filter')[2]).toHaveAttribute('data-value', 'findings');
+    expect(names()).toEqual(['Umbrella done', 'Hooli live', 'Acme web', 'Initech draft', 'Globex osint']);
+    r2.unmount();
+
+    renderPage('/sessions?sort=bogus');
+    expect(screen.getAllByTestId('filter')[2]).toHaveAttribute('data-value', 'default');
+    expect(names()).toEqual(['Acme web', 'Umbrella done', 'Globex osint', 'Hooli live', 'Initech draft']);
   });
 });
