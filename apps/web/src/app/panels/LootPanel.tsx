@@ -95,7 +95,7 @@ export function LootPanel() {
                   <button
                     type="button"
                     data-tip={`${l.value}\n\nClick to copy`}
-                    aria-label="Copy value to clipboard"
+                    aria-label={`Copy ${l.label}: ${l.value}`}
                     onClick={() => void copyValue(l.value)}
                     className="block max-w-[180px] cursor-pointer truncate text-left font-mono text-faint hover:text-text phone:flex phone:min-h-[var(--rc-tap-min)] phone:w-full phone:max-w-none phone:items-center phone:whitespace-normal phone:break-all phone:py-1"
                   >
