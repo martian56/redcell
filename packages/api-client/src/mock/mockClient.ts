@@ -2332,17 +2332,17 @@ export function createMockClient(): ApiClient {
       },
       async replyInProgress(runId) {
         await delay();
-        const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
-        return { messageId: (answering.has(runId) && !isLive(runId) && last?.id) || null };
+        return { messageId: replyInProgress(runId)?.messageId ?? null };
       },
       async stopReply(runId, messageId) {
         await delay();
+        const reply = replyInProgress(runId);
+        const stopped = !!reply && (!messageId || messageId === reply.messageId) && stopAnswer(runId);
         if (db.runs.find((r) => r.id === runId)?.status === 'running') {
           postAssistant(runId, 'Any running commands were cancelled. The run continues.', { type: 'stopped' });
           return;
         }
-        const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
-        if ((messageId && messageId !== last?.id) || !stopAnswer(runId)) {
+        if (!stopped) {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'There is no reply in progress to stop.' });
         }
       },

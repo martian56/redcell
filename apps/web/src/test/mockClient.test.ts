@@ -778,6 +778,19 @@ describe('messages sent while the chat is busy', () => {
     expect((await client.chat.send('run-acme-1', 'two')).queued).toBeUndefined();
   });
 
+  it('names and stops the message being answered, not the newest one', async () => {
+    const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
+    await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
+    const two = await client.chat.send(session.activeRunId!, 'two');
+    const three = await client.chat.send(session.activeRunId!, 'three');
+    const { run } = await client.sessions.start(session.id);
+    await client.runs.stop(run.id);
+    expect((await client.chat.replyInProgress(run.id)).messageId).toBe(two.id);
+    await expect(client.chat.stopReply(run.id, three.id)).rejects.toMatchObject({ status: 409 });
+    await client.chat.stopReply(run.id, two.id);
+    expect((await client.chat.replyInProgress(run.id)).messageId).toBe(three.id);
+  });
+
   it('answers a message sent now before the ones handed to the run', async () => {
     const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
     await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
