@@ -60,7 +60,9 @@ async def test_retest_all_sends_one_summary(model):
     await tasks.retest_findings({}, sid, fids)
     notes = await _notes(sid)
     assert [n.title for n in notes] == ["Retest finished: 4 findings"]
-    assert notes[0].body == "2 still reproduce, 1 fixed, 1 inconclusive. LLM call failed: model offline"
+    assert notes[0].body == (
+        "2 marked reproducible, 1 marked fixed, 1 inconclusive (target not contacted). LLM call failed: model offline"
+    )
     assert [await _status(f) for f in fids] == ["reproducible", "reproducible", "fixed", "inconclusive"]
 
 
@@ -69,7 +71,9 @@ async def test_retest_all_leaves_out_results_that_did_not_happen(model):
     sid, fids = await _session("one")
     await tasks.retest_findings({}, sid, [*fids, "F-gone"])
     notes = await _notes(sid)
-    assert [(n.title, n.body) for n in notes] == [("Retest finished: 1 finding", "1 still reproduces")]
+    assert [(n.title, n.body) for n in notes] == [
+        ("Retest finished: 1 finding", "1 marked reproducible (target not contacted)"),
+    ]
 
 
 async def test_retest_all_sends_nothing_when_every_finding_is_gone(model):
@@ -90,7 +94,9 @@ async def test_one_broken_retest_does_not_lose_the_summary(model, monkeypatch):
 
     monkeypatch.setattr(findings_repo, "set_retest", set_retest)
     await tasks.retest_findings({}, sid, fids)
-    assert [n.body for n in await _notes(sid)] == [f"1 fixed, 1 inconclusive. {tasks.RETEST_BROKEN}"]
+    assert [n.body for n in await _notes(sid)] == [
+        f"1 marked fixed, 1 inconclusive (target not contacted). {tasks.RETEST_BROKEN}",
+    ]
 
 
 async def test_a_single_retest_only_reports_a_change(model):

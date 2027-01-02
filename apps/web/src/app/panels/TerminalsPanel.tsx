@@ -1,9 +1,11 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
+import { useParams } from 'react-router-dom';
 import { cn } from '@/lib/cn';
 import { useUI } from '@/store/ui';
 import { useShellList, useOpenShell, useCloseShell } from '@/features/hooks';
 import { useShells } from '@/store/shells';
-import { disposeTerminal, reapTerminals } from '@/lib/terminals';
+import { useUrlState } from '@/lib/urlState';
+import { disposeTerminal, readTerminalText, reapTerminals } from '@/lib/terminals';
 import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
@@ -18,34 +20,74 @@ const KIND_TONE: Record<ShellKind, string> = {
   interactive: 'var(--color-faint)',
 };
 
+function safeFileName(label: string): string {
+  return label.trim().replace(/[^a-zA-Z0-9._-]+/g, '_').replace(/^_+|_+$/g, '') || 'terminal';
+}
+
 export function TerminalsPanel() {
+  const { id: routeSession } = useParams();
   const sid = useUI((s) => s.activeSessionId);
   const query = useShellList(sid);
-  const { data: shells, isLoading } = query;
-  const active = useShells((s) => s.active);
-  const setActive = useShells((s) => s.setActive);
+  const { data: shells, isLoading, isFetching } = query;
+  const [urlShell, setUrlShell] = useUrlState('terminal', { default: '', history: 'replace' });
+  const remembered = useShells((s) => (sid ? s.active[sid] : undefined));
+  const remember = useShells((s) => s.setActive);
   const openShell = useOpenShell(sid);
   const closeShell = useCloseShell(sid);
   const ordered = useMemo(() => orderShells(shells ?? []), [shells]);
+  const fallback = defaultShell(ordered);
+  const current = ordered.find((s) => s.id === (urlShell || remembered)) ?? fallback;
+  const currentId = current?.id;
+  const currentClosed = current ? isShellClosed(current) : false;
+
+  const saveOutput = async () => {
+    if (!current) return;
+    const text = await readTerminalText(current.id);
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeFileName(current.label)}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const missingFromUrl = !urlShell && currentId === remembered && currentId !== fallback?.id ? currentId : undefined;
+
+  const awaitingRemembered = isFetching && !!remembered && !ordered.some((s) => s.id === remembered);
 
   useEffect(() => {
-    if (ordered.length === 0) return;
-    const activeExists = active && ordered.some((s) => s.id === active);
-    if (!activeExists) {
-      const first = defaultShell(ordered);
-      if (first) setActive(first.id);
-    }
-  }, [ordered, active, setActive]);
+    if (!sid || !currentId) return;
+    if (currentId === urlShell || (!urlShell && !awaitingRemembered)) remember(sid, currentId);
+  }, [sid, currentId, urlShell, awaitingRemembered, remember]);
+
+  useEffect(() => {
+    if (missingFromUrl && routeSession === sid) setUrlShell(missingFromUrl);
+  }, [missingFromUrl, routeSession, sid, setUrlShell]);
 
   useEffect(() => {
     if (!shells) return;
     reapTerminals(shells.map((s) => s.id));
   }, [shells]);
 
+  const shownSession = useRef(sid);
+  useEffect(() => {
+    shownSession.current = sid;
+    return () => {
+      shownSession.current = null;
+    };
+  }, [sid]);
+
+  const select = (id: string) => {
+    if (sid) remember(sid, id);
+    if (shownSession.current === sid) setUrlShell(id);
+  };
+
   const newTerminal = async () => {
     try {
       const shell = await openShell.mutateAsync(undefined);
-      setActive(shell.id);
+      select(shell.id);
     } catch {
       return;
     }
@@ -58,7 +100,9 @@ export function TerminalsPanel() {
       return;
     }
     disposeTerminal(id);
-    if (active === id) setActive(null);
+    if (!sid || useShells.getState().active[sid] !== id) return;
+    remember(sid, null);
+    if (shownSession.current === sid) setUrlShell('');
   };
 
   const tabBar = (
@@ -70,15 +114,15 @@ export function TerminalsPanel() {
             key={s.id}
             className={cn(
               'group flex flex-none items-center rounded-[var(--radius)] border font-mono text-xs',
-              s.id === active
+              s.id === currentId
                 ? cn('border-border2 bg-panel2', closed ? 'text-muted' : 'text-text')
                 : cn('border-transparent hover:bg-panel', closed ? 'text-faint' : 'text-muted'),
             )}
           >
             <button
               type="button"
-              aria-pressed={s.id === active}
-              onClick={() => setActive(s.id)}
+              aria-pressed={s.id === currentId}
+              onClick={() => select(s.id)}
               className="flex items-center gap-2 py-1.5 pl-3 pr-2"
             >
               <StatusDot color={closed ? 'var(--color-faint)' : KIND_TONE[s.kind]} glow={s.status === 'running'} />
@@ -106,14 +150,22 @@ export function TerminalsPanel() {
         <Icon name="plus" size={13} />
         New
       </button>
+      {current && (
+        <button
+          type="button"
+          onClick={() => void saveOutput()}
+          data-tip="Save output"
+          aria-label="Save output"
+          className="ml-auto flex flex-none items-center gap-1 rounded-[var(--radius)] border border-transparent px-2 py-1.5 font-mono text-xs text-muted hover:bg-panel hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:justify-center"
+        >
+          <Icon name="download" size={13} />
+        </button>
+      )}
     </div>
   );
 
   if (loadFailed(query)) return <LoadError what="the shells" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
-
-  const current = ordered.find((s) => s.id === active) ?? defaultShell(ordered);
-  const currentClosed = current ? isShellClosed(current) : false;
 
   return (
     <div className="flex h-full flex-col">
