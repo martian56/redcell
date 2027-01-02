@@ -32,6 +32,13 @@ export function SessionsPage() {
   if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   else if (sort === 'findings') rows.sort((a, b) => b.findingsCount - a.findingsCount);
 
+  const hasFilters = status !== 'all' || kind !== 'all' || needle.length > 0;
+  const clearFilters = () => {
+    setStatus('all');
+    setKind('all');
+    if (q) setQ('');
+  };
+
   return (
     <div className="wrap">
       <div className="filters">
@@ -104,7 +111,18 @@ export function SessionsPage() {
               ) : rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                    No sessions match.
+                    <div>No sessions match.</div>
+                    {hasFilters ? (
+                      <div style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="btn sm phone:min-h-[var(--rc-tap-min)]"
+                          onClick={clearFilters}
+                        >
+                          Clear filters
+                        </button>
+                      </div>
+                    ) : null}
                   </td>
                 </tr>
               ) : (

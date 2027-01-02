@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import type { Finding } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
@@ -446,4 +446,45 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  it('shows Clear filters when filters hide all findings and keeps the session', async () => {
+    function Where() {
+      return <div data-testid="where">{useLocation().search}</div>;
+    }
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter initialEntries={['/findings?session=s1&severity=critical&status=fixed']}>
+          <FindingsPage />
+          <Where />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+    const clear = screen.getByRole('button', { name: 'Clear filters' });
+    expect(clear).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+
+    fireEvent.click(clear);
+    expect(screen.getByTestId('where').textContent).toBe('?session=s1');
+    expect((await screen.findAllByText('Weak TLS')).length).toBeGreaterThan(0);
+  });
+
+  it('hides Clear filters when no filter is set and there are no findings', async () => {
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => []);
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText('No findings match.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
 });
