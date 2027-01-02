@@ -505,6 +505,14 @@ export function FindingsPanel() {
                           <p className="m-0 whitespace-pre-wrap text-xs text-muted">{f.description}</p>
                         </div>
                       )}
+                      {f.remediation && (
+                        <div className="mb-3">
+                          <div className="mb-1 font-mono text-[9.5px] font-bold uppercase tracking-wider text-accent">
+                            Remediation
+                          </div>
+                          <p className="m-0 whitespace-pre-wrap text-xs text-muted">{f.remediation}</p>
+                        </div>
+                      )}
                       <FindingFilesSection sessionId={engId} findingId={f.id} />
                       <EvidenceSection sessionId={engId} findingId={f.id} />
                       <FindingHistory findingId={f.id} />
