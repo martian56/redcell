@@ -1037,6 +1037,7 @@ export function useRunEventLog(runId: string | null, max = 60) {
   }, []);
   const [loadingMore, setLoadingMore] = useState(false);
   const [loadMoreFailed, setLoadMoreFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
   const expandedRef = useRef(false);
   const loadingMoreRef = useRef(false);
@@ -1052,6 +1053,7 @@ export function useRunEventLog(runId: string | null, max = 60) {
     beforeDropRef.current = null;
     lateRef.current = [];
     setLog(EMPTY_LOG);
+    setLoaded(false);
     setLoadingMore(false);
     setLoadMoreFailed(false);
     setFailed(false);
@@ -1082,6 +1084,7 @@ export function useRunEventLog(runId: string | null, max = 60) {
         }
         const { events, cut } = mergeEvents(shown, h, expandedRef.current || loadingMoreRef.current ? undefined : max);
         setLog({ events, hasMore: restart || (expandedRef.current ? hasMore : h.length >= max || cut) });
+        setLoaded(true);
         beforeDropRef.current = drops === dropsRef.current ? null : events;
         settle(true);
       });
@@ -1154,6 +1157,7 @@ export function useRunEventLog(runId: string | null, max = 60) {
 
   return {
     events: state.events,
+    loaded,
     failed,
     retry,
     hasMore: state.hasMore,

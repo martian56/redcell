@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useUI } from '@/store/ui';
-import { useRunEventLog } from '@/features/hooks';
+import { useRun, useRunEventLog } from '@/features/hooks';
 import { hhmmss } from '@/lib/format';
 import { cn } from '@/lib/cn';
 import { LoadError } from '@/components/ui/LoadError';
 import { eventText, isFeedEvent } from '@/lib/plan';
-import { Empty } from '@/components/ui/primitives';
+import { Empty, Spinner } from '@/components/ui/primitives';
 import { Reconnecting } from '@/components/ui/Reconnecting';
 import type { EventMsg, EventType } from '@redcell/api-client';
 
@@ -80,8 +80,10 @@ const EVENTS_PAGE = 80;
 
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
+  const { data: run } = useRun(runId);
   const log = useRunEventLog(runId, EVENTS_PAGE);
   const events = log.events.filter(isFeedEvent);
+  const ended = run?.status === 'completed' || run?.status === 'failed' || run?.status === 'stopped';
 
   if (!runId) return <Empty>No active run.</Empty>;
 
@@ -90,7 +92,14 @@ export function LiveFeedPanel() {
       <Reconnecting link={`events:${runId}`} />
       <div className="@container min-h-0 flex-1 overflow-auto">
         {events.length === 0 && log.failed ? <LoadError what="the activity" onRetry={log.retry} /> : null}
-        {events.length === 0 && !log.failed ? <Empty>Waiting for activity…</Empty> : null}
+        {events.length === 0 && !log.failed && !log.loaded ? (
+          <div role="status" aria-label="Loading activity" className="grid h-full place-items-center">
+            <Spinner />
+          </div>
+        ) : null}
+        {events.length === 0 && !log.failed && log.loaded ? (
+          <Empty>{ended ? 'This run has no recorded activity.' : 'Waiting for activity.'}</Empty>
+        ) : null}
         {events.map((e, i) => (
           <FeedRow key={e.id} e={e} sameSource={events[i - 1]?.source === e.source} />
         ))}
