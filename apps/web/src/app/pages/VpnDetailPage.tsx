@@ -10,7 +10,7 @@ import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
 import { errorDetail, errorStatus } from '@/lib/errors';
 import { PageShell } from './PageShell';
-import { vpnTone } from './parts';
+import { Fact, vpnTone } from './parts';
 import {
   ConfigField,
   ConfigInput,
@@ -23,15 +23,6 @@ import {
   vpnSessionNames,
 } from './VpnPage';
 import type { VpnTestResult } from '@redcell/api-client';
-
-function Fact({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
-      <span className="break-words font-mono text-[12px] text-text">{value}</span>
-    </div>
-  );
-}
 
 export function VpnDetailPage() {
   const { id = '' } = useParams();
@@ -147,6 +138,7 @@ export function VpnDetailPage() {
           <div className="mt-4 grid gap-1.5 sm:max-w-[320px]">
             <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Test on</span>
             <Select
+              label="Test on"
               value={serverId}
               onChange={setServerId}
               options={[
@@ -179,7 +171,11 @@ export function VpnDetailPage() {
           <div className="mb-3 flex items-center justify-between">
             <div className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">Configuration</div>
             {!edit ? (
-              <button type="button" onClick={startEdit} className="text-[11px] font-semibold text-muted hover:text-text">
+              <button
+                type="button"
+                onClick={startEdit}
+                className="text-[11px] font-semibold text-muted hover:text-text phone:inline-flex phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:items-center phone:justify-center"
+              >
                 Edit
               </button>
             ) : null}

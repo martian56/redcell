@@ -1,10 +1,9 @@
 import { useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Skill } from '@redcell/api-client';
 import { useRemoveSkill, useSaveSkill, useSetSkillEnabled, useSkill, useSkills } from '@/features/hooks';
-import { errorStatus } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { useIsMobile } from '@/lib/useIsMobile';
 import {
-  PLAYBOOK_KINDS,
   frontmatterName,
   kindsLabel,
   playbookErrorMessage,
@@ -14,6 +13,7 @@ import {
   stripFrontmatter,
   withFrontmatterName,
 } from '@/lib/playbooks';
+import { KIND_OPTIONS } from '@/lib/sessionKinds';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
@@ -30,7 +30,7 @@ type ConfirmState = { skill: Skill; action: 'delete' | 'reset' };
 
 const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const TABS = ['playbooks', 'plugins'] as const;
-const KIND_FILTER = ['all', ...PLAYBOOK_KINDS.map((k) => k.value)];
+const KIND_FILTER = ['all', ...KIND_OPTIONS.map((k) => k.value)];
 
 function focusLater(el: HTMLElement | null, fallback?: () => HTMLElement | null) {
   requestAnimationFrame(() => {
@@ -357,10 +357,10 @@ export function PlaybooksPage() {
   const [tab, setTab] = useUrlState<(typeof TABS)[number]>('tab', { default: 'playbooks', parse: oneOf(TABS) });
   const tabs = (
     <div className="flex gap-2">
-      <button type="button" className={`chip${tab === 'playbooks' ? ' active' : ''}`} onClick={() => setTab('playbooks')}>
+      <button type="button" className={`chip${tab === 'playbooks' ? ' active' : ''}`} aria-pressed={tab === 'playbooks'} onClick={() => setTab('playbooks')}>
         Playbooks
       </button>
-      <button type="button" className={`chip${tab === 'plugins' ? ' active' : ''}`} onClick={() => setTab('plugins')}>
+      <button type="button" className={`chip${tab === 'plugins' ? ' active' : ''}`} aria-pressed={tab === 'plugins'} onClick={() => setTab('plugins')}>
         Plugins
       </button>
     </div>
@@ -419,7 +419,7 @@ function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
       { name: s.name, enabled: next },
       {
         onSuccess: () => toast(next ? 'Playbook turned on' : 'Playbook turned off', 'success'),
-        onError: () => toast('Could not change the playbook', 'error'),
+        onError: (err) => toast(errorDetail(err) ?? 'Could not change the playbook', 'error'),
       },
     );
   };
@@ -491,7 +491,7 @@ function PlaybooksTab({ tabs }: { tabs: ReactNode }) {
           prefix="Kind: "
           value={kind}
           onChange={setKind}
-          options={[{ value: 'all', label: 'All' }, ...PLAYBOOK_KINDS]}
+          options={[{ value: 'all', label: 'All' }, ...KIND_OPTIONS]}
         />
         <div className="grow" />
         <button ref={newBtn} type="button" className="btn pri sm" onClick={() => openEditor({ mode: 'new' })}>

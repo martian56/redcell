@@ -13,7 +13,7 @@ import {
 import { PANEL_LABELS, SWAPPABLE, panelsFor, poppedFor, useWorkspace, usedPanels, type PanelId } from '@/store/workspace';
 import { openPanelWindow } from '@/lib/popout';
 import { useUI } from '@/store/ui';
-import { fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
+import { fmtCost, fmtElapsed, fmtTokens, timeAgo } from '@/lib/format';
 import { Dropdown } from '@/components/ui/Dropdown';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { costUnknown } from '@/lib/modelMeta';
@@ -68,7 +68,7 @@ export function VpnStatus({ session, live }: { session: Session; live: boolean }
         className="chip tab"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="VPN status"
+        aria-label={`VPN status: ${summary}`}
         onClick={() => setOpen((o) => !o)}
       >
         <span className={`hd ${dot}`} />
@@ -139,7 +139,7 @@ function RunDetails({ summary, rows, model }: { summary: string; rows: [string, 
         className="chip tab"
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Run details"
+        aria-label={`Run details: ${summary}`}
         onClick={() => setOpen((o) => !o)}
       >
         {summary}
@@ -184,7 +184,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const elapsed = useElapsed(run);
   const facts = useModelFacts(run?.provider, run?.model);
   const noCost = !!run && costUnknown(run.costUsd, run.tokens, facts, run.provider);
-  const cost = noCost ? 'cost unknown' : `$${(run?.costUsd ?? 0).toFixed(2)}`;
+  const cost = noCost ? 'cost unknown' : fmtCost(run?.costUsd ?? 0);
   const controls = useRunControls();
   const jumpToQuestion = useJumpToQuestion();
   const jumpToApproval = useJumpToApproval();
@@ -247,7 +247,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
       {run && !(wait && !otherLive) && (
         <span className={`pill ${pillCls}`}>
           <span className="d" />
-          {pillTxt}
+          <span className={wait ? 'phone:sr-only' : 'truncate phone:max-w-[72px]'}>{pillTxt}</span>
         </span>
       )}
       {wait && (
@@ -308,12 +308,12 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         </button>
       )}
       {planning ? (
-        <button type="button" className="btn pri" disabled={starting} onClick={() => void startRun()}>
+        <button type="button" className="btn pri" aria-label="Start run" disabled={starting} onClick={() => void startRun()}>
           <Icon name="play" />
           <span className="btn-lbl">Start run</span>
         </button>
       ) : (
-        <button type="button" className="btn pri" onClick={() => setNewRun(true)}>
+        <button type="button" className="btn pri" aria-label="New run" onClick={() => setNewRun(true)}>
           <Icon name="plus" />
           <span className="btn-lbl">New run</span>
         </button>
@@ -322,6 +322,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
         align="right"
         width={210}
         label="Report, panels and layout"
+        className="mobile-hide"
         options={[
           { value: '__settings', label: 'Session settings' },
           { value: '__report', label: 'Report' },
@@ -343,7 +344,7 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
           }
         }}
         trigger={
-          <span className="iconbtn mobile-hide" data-tip="Report, panels and layout">
+          <span className="iconbtn" data-tip="Report, panels and layout">
             <Icon name="more" />
           </span>
         }
