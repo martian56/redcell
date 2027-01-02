@@ -116,6 +116,13 @@ export function FindingsPage() {
 
   let lastSev: string | null = null;
 
+  const isFindingsLoading = findingsLoading || sessions === undefined || (!sessionId && list.length > 0);
+  const hasFilters = sev !== 'all' || status !== 'all';
+  const clearFilters = () => {
+    setSev('all');
+    setStatus('all');
+  };
+
   if (loadFailed(sessionsQuery)) {
     return (
       <div className="wrap">
@@ -169,7 +176,24 @@ export function FindingsPage() {
               <LoadError what="the findings" onRetry={findingsQuery.refetch} />
             ) : filtered.length === 0 ? (
               <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? 'Loading...' : 'No findings match.'}
+                {isFindingsLoading ? (
+                  'Loading...'
+                ) : (
+                  <>
+                    <div>No findings match.</div>
+                    {hasFilters ? (
+                      <div style={{ marginTop: 10 }}>
+                        <button
+                          type="button"
+                          className="btn sm phone:min-h-[var(--rc-tap-min)]"
+                          onClick={clearFilters}
+                        >
+                          Clear filters
+                        </button>
+                      </div>
+                    ) : null}
+                  </>
+                )}
               </div>
             ) : (
               filtered.map((f) => {

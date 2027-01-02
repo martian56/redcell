@@ -166,4 +166,27 @@ describe('SessionsPage', () => {
     expect(screen.getAllByTestId('filter')[2]).toHaveAttribute('data-value', 'default');
     expect(names()).toEqual(['Acme web', 'Umbrella done', 'Globex osint', 'Hooli live', 'Initech draft']);
   });
+
+  it('shows Clear filters when filters hide all rows and resets status and type', () => {
+    renderPage('/sessions?status=planning&type=osint');
+    expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+    const clear = screen.getByRole('button', { name: 'Clear filters' });
+    expect(clear).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
+
+    fireEvent.click(clear);
+    expect(screen.getByTestId('where').textContent).toBe('');
+    expect(names()).toEqual(['Acme web', 'Umbrella done', 'Globex osint', 'Hooli live', 'Initech draft']);
+  });
+
+  it('hides Clear filters when no filter is set and there are no sessions', () => {
+    const original = h.sessions;
+    h.sessions = [];
+    try {
+      renderPage('/sessions');
+      expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    } finally {
+      h.sessions = original;
+    }
+  });
 });
