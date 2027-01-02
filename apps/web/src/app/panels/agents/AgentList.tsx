@@ -116,7 +116,7 @@ function OpenRow({ agent, now, selected, onSelect }: RowProps) {
   );
 }
 
-function CompactRow({ agent, now, selected, onSelect }: RowProps) {
+function CompactRow({ agent, now, selected, onSelect, showStatus = false }: RowProps & { showStatus?: boolean }) {
   const group = groupOf(agent.status);
   const text = agent.objective || agent.action;
   const tokens = agentTokens(agent);
@@ -124,6 +124,16 @@ function CompactRow({ agent, now, selected, onSelect }: RowProps) {
     <RowButton agent={agent} selected={selected} onSelect={onSelect} className="py-1.5 phone:py-2.5">
       <span className="flex items-center gap-2" data-tip={agent.outcome || undefined}>
         <StatusDot color={GROUP_TONE[group]} className="flex-none" />
+        {showStatus ? (
+          <span
+            className={cn(
+              'w-[48px] flex-none font-mono text-[10px]',
+              group === 'failed' ? 'font-semibold text-crit' : 'text-faint',
+            )}
+          >
+            {GROUP_LABEL[group]}
+          </span>
+        ) : null}
         <span className="w-[104px] flex-none truncate @lg:w-[132px] font-mono text-[11px] text-muted">{agent.name}</span>
         <span className="min-w-0 flex-1 truncate text-[11px] text-faint">{text}</span>
         <span className="flex flex-none gap-2 font-mono text-[10.5px] tabular-nums text-faint">
@@ -197,7 +207,7 @@ export function AgentList({
       ) : null}
       {sort !== 'status'
         ? sortAgents(agents, sort).map((a) => (
-            <CompactRow key={a.id} agent={a} now={now} selected={selectedId === a.id} onSelect={onSelect} />
+            <CompactRow key={a.id} agent={a} now={now} selected={selectedId === a.id} onSelect={onSelect} showStatus />
           ))
         : null}
       {(sort === 'status' ? AGENT_GROUPS : []).map((group) => {
