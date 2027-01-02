@@ -1,13 +1,16 @@
 """Unit tests for the report generators: the prose humanizer, the SARIF
 exporter, and a smoke test of the PDF builder. All pure, no DB or infra."""
 
+import base64
 import json
+from io import BytesIO
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from redcell_core.engine.reporting import narrative as narrative_mod
 from redcell_core.engine.reporting import pdf as pdf_mod
-from redcell_core.engine.reporting.generate import build_json_export, select_report_findings
+from redcell_core.engine.reporting.generate import build_json_export, reviewed_files, select_report_findings
 from redcell_core.engine.reporting.pdf import build_pdf
 from redcell_core.engine.reporting.sarif import build_sarif
 from redcell_core.engine.reporting.text import humanize
@@ -1125,10 +1128,166 @@ def test_fallback_overview_does_not_describe_a_network_test(kind):
     assert "exploitable conditions" not in overview
 
 
+def test_code_review_renders_prose_evidence_as_body_and_numbered_lines_in_box():
+    prose = _finding(
+        evidence_request=None,
+        evidence_response="The login handler builds a SQL query by concatenating user input without escaping.",
+        remediation="Parameterize the query.",
+    )
+    numbered = _finding(
+        evidence_request=None,
+        evidence_response="214: cursor.execute(f\"SELECT * FROM users WHERE id={uid}\")",
+        remediation="Parameterize the query.",
+    )
+    st = pdf_mod._styles()
+    prose_block = pdf_mod._finding_detail(st, prose, {}, kind="code")
+    ev_idx = next(i for i, b in enumerate(prose_block) if getattr(b, "getPlainText", lambda: "")() == "Evidence")
+    assert prose_block[ev_idx + 1].style.name == "rc_body"
+
+    numbered_block = pdf_mod._finding_detail(st, numbered, {}, kind="code")
+    ev_idx = next(i for i, b in enumerate(numbered_block) if getattr(b, "getPlainText", lambda: "")() == "Evidence")
+    assert numbered_block[ev_idx + 1].style.name == "rc_evidence"
+
+    network_block = pdf_mod._finding_detail(st, prose, {}, kind="network")
+    ev_idx = next(i for i, b in enumerate(network_block) if getattr(b, "getPlainText", lambda: "")() == "Evidence")
+    assert network_block[ev_idx + 1].style.name == "rc_evidence"
+
+
+def test_code_review_prose_with_https_url_is_not_treated_as_code():
+    assert not pdf_mod._looks_like_code(
+        "The endpoint redirects to https://example.com without checking the target host."
+    )
+    assert not pdf_mod._looks_like_code("The handler accepts user input; validation is missing.")
+    assert not pdf_mod._looks_like_code("The redirect goes to https://example.com/?next=/admin after login.")
+    assert pdf_mod._looks_like_code("run(user_input);")
+    assert pdf_mod._looks_like_code("DEBUG=True\nALLOW_GUESTS=True")
+    assert pdf_mod._looks_like_code("  42 | const q = 'SELECT * FROM users WHERE id=' + id;")
+    assert pdf_mod._looks_like_code("src/auth.py:12: password = 'secret'")
+
+
+def test_reviewed_files_extracts_source_files_from_tool_events():
+    events = [
+        SimpleNamespace(type="thought", text="$ cat /src/ignored.py"),
+        SimpleNamespace(type="tool", text="note without command prefix /src/ignored2.py"),
+        SimpleNamespace(type="tool", text="$ nl -ba /src/app/auth.py | sed -n '1,40p'"),
+        SimpleNamespace(type="tool", text="$ sed -n '10,30p' /src/api/users.py"),
+        SimpleNamespace(type="tool", text="$ sed -n -e '1,5p' /src/api/roles.py"),
+        SimpleNamespace(type="tool", text="$ rg -n 'a|b' /src/db/queries.py /src/db /src"),
+        SimpleNamespace(type="tool", text="$ grep -rn -e secret /src/config/settings.py /src/config/ 2>/dev/null"),
+        SimpleNamespace(type="tool", text="$ cd /src/web && head -n 50 views.py && cat ../Dockerfile"),
+        SimpleNamespace(type="tool", text="$ cat /src/.git/HEAD /etc/passwd /src/app/*.py"),
+        SimpleNamespace(type="tool", text="$ find /src -name '*.py'"),
+        SimpleNamespace(type="tool", text='$ cat "/src/My App/main.py" /src/app/auth.py'),
+    ]
+    assert reviewed_files(events) == [
+        "Dockerfile",
+        "My App/main.py",
+        "api/roles.py",
+        "api/users.py",
+        "app/auth.py",
+        "config/settings.py",
+        "db/queries.py",
+        "web/views.py",
+    ]
+
+
+def test_pdf_and_json_include_files_reviewed(monkeypatch):
+    files = [f"src/mod{i:03d}.py" for i in range(pdf_mod.MAX_REVIEWED_FILES + 2)]
+    shown = _rendered(monkeypatch)
+    data = build_pdf(_base_ctx([], _narrative(with_findings=False), kind="code", files_reviewed=files))
+    assert data[:5] == b"%PDF-"
+    assert "Files Reviewed" in shown
+    assert f"{len(files)} source files named in the read commands recorded during this review." in shown
+    assert any("src/mod000.py" in t and "and 2 more" in t for t in shown)
+    assert all("src/mod200.py" not in t for t in shown)
+
+    export = build_json_export(
+        report_ref="R", title="T", kind="code", generated_at="t", session=_session(),
+        findings=[], hosts=[], loot=[], intel_entities=[], narrative={}, files_reviewed=files,
+    )
+    assert export["filesReviewed"] == files
+
+    shown.clear()
+    build_pdf(_base_ctx([], _narrative(with_findings=False), kind="code"))
+    assert "Files Reviewed" not in shown
+
+
+@pytest.mark.parametrize(("command", "files"), [
+    ("head -n 5 /src/a.py>/tmp/out.txt", ["a.py"]),
+    ("cat /src/a.py 2>&1 >/src/out.txt", ["a.py"]),
+    ("cd /src/app\ncat auth.py", ["app/auth.py"]),
+    ("cat \\\n  /src/a.py", ["a.py"]),
+    ("cat /src/a.py # inspect handler's input", ["a.py"]),
+    ("cat '/src/a#1.py'", ["a#1.py"]),
+    ("grep -n ';' /src/a.py", ["a.py"]),
+    ("(cd /src && cat a.py)", ["a.py"]),
+    ("cd /tmp && cat config.py", []),
+    ("cd /src && cd && cat config.py", []),
+    ("cat notes.txt", []),
+    ("cat -e /src/a.py", ["a.py"]),
+    ("tail -f /src/a.py", ["a.py"]),
+    ("sed -e p -f /src/x.sed /src/a.py", ["a.py"]),
+    ("cat <<'EOF' > /tmp/x\ncat /src/a.py\nit's\nEOF", []),
+    ("cat <<'EOF'\nit's ignored\ncat /src/b.py\nEOF\ncat /src/a.py", ["a.py"]),
+    ("cat <<EOF > /tmp/x; cat /src/a.py\nEOF", ["a.py"]),
+    ("cd /src && rg --max-depth 2 req.body a.py", ["a.py"]),
+    ("cd /src && grep --context 3 req.body a.py", ["a.py"]),
+    ("sed --expression 's/x/b.py/' /src/a.py", ["a.py"]),
+    ("cat '/src/a.py", []),
+    ("cat < /src/a.py", ["a.py"]),
+    ("grep -n secret 0</src/a.py >/src/out.txt", ["a.py"]),
+    ("cat /src/a.py < /src/b.py", ["a.py"]),
+    ("cat - /src/a.py < /src/b.py", ["a.py", "b.py"]),
+    ("cat 3< /src/a.py", []),
+    ("cat < /src/a.py <<< text", []),
+    ("cat /src/app/[ab].py", []),
+    ("cat < /src/app/[ab].py", []),
+    ("cat '/src/app/[id]/page.tsx' /src/app/\\[slug\\]/page.tsx", ["app/[id]/page.tsx", "app/[slug]/page.tsx"]),
+    ("grep -n [ab] /src/a.py", ["a.py"]),
+    ("cd /src/[ab] && cat a.py /src/b.py", ["b.py"]),
+])
+def test_reviewed_files_reads_the_command_like_a_shell(command, files):
+    assert reviewed_files([SimpleNamespace(type="tool", text=f"$ {command}")]) == files
+
+
+def test_code_review_prose_evidence_keeps_its_spacing():
+    finding = _finding(evidence_request=None, evidence_response="open('my  file.txt')",
+                       remediation="Validate the name.")
+    block = pdf_mod._finding_detail(pdf_mod._styles(), finding, {}, kind="code")
+    assert any("my\xa0\xa0file.txt" in getattr(b, "getPlainText", lambda: "")() for b in block)
+
+
+def test_executors_can_pass_evidence_with_a_reported_finding():
+    from redcell_core.engine.tools import EXECUTOR_TOOLS
+
+    report = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "report")
+    assert "evidence" in report["parameters"]["properties"]["finding"]["properties"]
+
+
 def test_every_session_kind_has_its_own_fallback_overview():
     overviews = narrative_mod._FALLBACK_OVERVIEW
     assert overviews.keys() == narrative_mod._FALLBACK_METHOD.keys()
     assert len(set(overviews.values())) == len(overviews)
+
+
+def test_pdf_prints_locations_references_and_collected_values_as_stored(monkeypatch):
+    shown = _rendered(monkeypatch)
+    url = "https://t.lab/a?ids=1,,2"
+    finding = _finding(location=url, references=[f"{url}#ref", "Guide \u2013 4.7"], cvss_vector="CVSS:3.1/AV:N,,x",
+                       evidence_request=None, evidence_response=None, remediation=None)
+    traffic = SimpleNamespace(method="GET", url=f"{url}#sent", request_headers="", request_body="",
+                              response_headers="", response_body="")
+    data = build_pdf(_base_ctx(
+        [finding], _narrative(), evidence_map={finding.id: [traffic]},
+        hosts=[SimpleNamespace(host="a,,b.lab", ip="fe80::1,,2", ports=[], tech=[], source="nmap")],
+        loot=[SimpleNamespace(kind="credential", label="admin", value="Pa  ss ,rd", source="login")],
+        left_on_target=[SimpleNamespace(kind="file", location="/tmp/a ,b", host=None, description="", note="", status="left")],
+    ))
+
+    assert data[:5] == b"%PDF-"
+    for value in (url, f"{url}#ref", "Guide \u2013 4.7", "CVSS:3.1/AV:N,,x", f"Captured Traffic: GET {url}#sent",
+                  "a,,b.lab", "fe80::1,,2", "Pa&nbsp;&nbsp;ss ,rd", "/tmp/a ,b"):
+        assert value in shown, value
 
 
 def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
@@ -1165,3 +1324,20 @@ def test_pdf_fonts_have_glyphs_for_cyrillic_extended_latin_and_greek():
         for label, text in samples.items():
             missing = [ch for ch in text if not ch.isspace() and ord(ch) not in char_widths]
             assert not missing, f"{style_key} font {font.fontName} missing {label} glyphs: {missing}"
+
+
+@pytest.mark.parametrize(("size", "width", "height"), [
+    ((1000, 100), pdf_mod.COVER_TEXT_WIDTH, pdf_mod.COVER_TEXT_WIDTH / 10),
+    ((300, 300), 22 * mm, 22 * mm),
+    ((40, 20), 44 * mm, 22 * mm),
+])
+def test_a_logo_fits_the_cover_and_keeps_its_proportions(size, width, height):
+    png = BytesIO()
+    Image.new("RGB", size, "navy").save(png, "PNG")
+    url = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()
+    logo = pdf_mod._cover(pdf_mod._styles(), {
+        "logo_data_url": url, "title": "T", "report_id": "R", "classification": "C",
+        "generated_at": "2026-12-01T09:00:00Z", "session": SimpleNamespace(client="", name="S", targets=[]),
+    })[1]
+    assert (logo.drawWidth, logo.drawHeight) == pytest.approx((width, height))
+    assert logo.drawWidth <= 170 * mm

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ChatAttachment, FileMeta } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
 import { useApi } from '@/lib/api';
+import { formatBytes } from '@/lib/format';
 import { Dialog } from '@/components/ui/Dialog';
 import { Icon } from '@/components/ui/Icon';
 import { Spinner } from '@/components/ui/primitives';
@@ -9,13 +10,6 @@ import { useModelFacts } from '@/features/hooks';
 import { modelMetaText } from '@/lib/modelMeta';
 
 const RASTER = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
-
-export function formatBytes(n: number): string {
-  if (!n) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
 
 export function fileKind(name: string, contentType?: string): string {
   const ext = name.includes('.') ? name.split('.').pop() : '';

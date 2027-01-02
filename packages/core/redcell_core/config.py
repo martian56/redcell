@@ -107,7 +107,6 @@ class Settings(BaseSettings):
     s3_secret_key_file: str | None = None
     s3_region: str = "us-east-1"
     s3_public_base_url: str | None = None
-    s3_presign_endpoint: str | None = None
 
     checkpoint_enabled: bool = True
 
@@ -126,7 +125,6 @@ class Settings(BaseSettings):
     bucket_loot: str = "loot"
     bucket_reports: str = "reports"
     bucket_public: str = "public"
-    presign_ttl_seconds: int = 600
 
     @property
     def secure_cookies(self) -> bool:
