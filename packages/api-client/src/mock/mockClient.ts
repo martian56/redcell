@@ -1132,13 +1132,13 @@ export function createMockClient(): ApiClient {
     return status === 'running' || status === 'queued' || status === 'paused';
   };
 
-  const stopAnswer = (runId: string): boolean => {
+  const stopAnswer = (runId: string, next: (runId: string) => void = answerNext): boolean => {
     const timer = answering.get(runId);
     if (timer === undefined || isLive(runId)) return false;
     clearTimeout(timer);
     answering.delete(runId);
     postAssistant(runId, 'Stopped.', { type: 'stopped' });
-    answerNext(runId);
+    next(runId);
     return true;
   };
 
@@ -2316,7 +2316,7 @@ export function createMockClient(): ApiClient {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This message is no longer in the queue.' });
         }
         waitingMessages.unshift(...waitingMessages.splice(at, 1));
-        if (!stopAnswer(runId)) deliverQueued(runId);
+        if (!stopAnswer(runId, deliverQueued)) deliverQueued(runId);
       },
       async replyInProgress(runId) {
         await delay();

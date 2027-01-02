@@ -745,6 +745,23 @@ describe('messages sent while the chat is busy', () => {
       'two', 'three', 'Stopped.', 'Stopped.',
     ]);
   });
+
+  it('answers a message sent now before the ones handed to the run', async () => {
+    const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
+    await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
+    await client.chat.send(session.activeRunId!, 'two');
+    await client.chat.send(session.activeRunId!, 'three');
+    const { run } = await client.sessions.start(session.id);
+    await client.runs.stop(run.id);
+    const four = await client.chat.send(run.id, 'four');
+    expect(four.queued).toBe(true);
+    await client.chat.sendQueued(run.id, four.id);
+    const said = async () =>
+      (await client.chat.history(run.id)).map((m) => (m.role === 'operator' || m.card ? m.text : 'reply'));
+    expect(await said()).toEqual(['two', 'three', 'Stopped.', 'four']);
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(await said()).toEqual(['two', 'three', 'Stopped.', 'four', 'reply', 'reply']);
+  });
 });
 
 describe('chat media', () => {
