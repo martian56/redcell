@@ -1283,7 +1283,7 @@ async def _answer_next(rid: str) -> bool:
 async def _answer_waiting(rid: str) -> None:
     """Answer the queued messages of a run one after another, each once the reply before it is done."""
     while True:
-        turn = await steer.begin_answering(rid)
+        turn = await steer.wait_to_answer(rid)
         if turn is None:
             await asyncio.sleep(QUEUE_POLL)
             continue

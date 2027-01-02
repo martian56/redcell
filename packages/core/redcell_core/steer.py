@@ -548,6 +548,15 @@ async def begin_answering(run_id: str) -> str | None:
         return token
 
 
+async def wait_to_answer(run_id: str) -> str | None:
+    """Like `begin_answering`, but waits while Redis is down instead of going ahead, so that only one worker
+    at a time answers what is queued."""
+    token = secrets.token_hex(8)
+    taken = await until_redis_answers(
+        lambda: _r.set(_answering_key(run_id), token, nx=True, ex=ANSWER_LOCK_TTL))
+    return token if taken else None
+
+
 async def end_answering(run_id: str, token: str) -> None:
     try:
         await _r.eval(_CLEAR_IF_SAME, 1, _answering_key(run_id), token)

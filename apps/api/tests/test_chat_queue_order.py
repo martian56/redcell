@@ -101,6 +101,7 @@ def chat(monkeypatch):
     monkeypatch.setattr(resources.chat_queue, "deliver_next", deliver)
     monkeypatch.setattr(resources.chat_queue, "waiting", waiting)
     monkeypatch.setattr(resources.steer, "begin_answering", c.begin)
+    monkeypatch.setattr(resources.steer, "wait_to_answer", c.begin)
     monkeypatch.setattr(resources.steer, "end_answering", c.end)
     monkeypatch.setattr(resources.steer, "answering", held)
     monkeypatch.setattr(resources.steer, "awaiting_token", token)
@@ -134,6 +135,24 @@ async def test_each_message_gets_its_own_reply_in_the_order_sent(chat):
     await asyncio.wait_for(background.drain(), 3)
     assert chat.log == ["start one", "reply one", "start two", "reply two", "start three", "reply three"]
     assert chat.holder is None
+
+
+async def test_an_outage_does_not_let_two_workers_answer_the_queue_at_once(chat, monkeypatch):
+    chat.queue = [SimpleNamespace(id=f"q-{text}", text=text, attachments=None, priority=False, playbooks=None)
+                  for text in ("one", "two")]
+
+    async def unrecorded(rid):
+        return object()
+
+    monkeypatch.setattr(resources.steer, "begin_answering", unrecorded)
+    workers = [background.spawn(resources._answer_waiting(RUN)) for _ in range(2)]
+    await _until(lambda: chat.log)
+    await asyncio.sleep(0.05)
+    assert chat.log == ["start one"]
+    chat.let_go("one")
+    chat.let_go("two")
+    await asyncio.wait_for(asyncio.gather(*workers), 3)
+    assert chat.log == ["start one", "reply one", "start two", "reply two"]
 
 
 async def test_a_message_taken_back_is_never_answered(chat):
