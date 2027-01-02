@@ -186,6 +186,37 @@ describe('KnowledgePage origins', () => {
     expect(within(dialog).getByLabelText('Confidence (0.0 to 1.0)')).toHaveClass('input');
   });
 
+  it('saves confidence 0 as 0 and falls back to 1 when empty', async () => {
+    const create = vi.spyOn(h.client.memory, 'createKnowledge');
+    renderAt('/knowledge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    let dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Content'), { target: { value: 'Zero confidence note.' } });
+    fireEvent.change(within(dialog).getByLabelText('Confidence (0.0 to 1.0)'), { target: { value: '0' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenNthCalledWith(1, {
+      content: 'Zero confidence note.',
+      category: 'technique',
+      tags: [],
+      confidence: 0,
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add entry' }));
+    dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Content'), { target: { value: 'Blank confidence note.' } });
+    fireEvent.change(within(dialog).getByLabelText('Confidence (0.0 to 1.0)'), { target: { value: '' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create).toHaveBeenNthCalledWith(2, {
+      content: 'Blank confidence note.',
+      category: 'technique',
+      tags: [],
+      confidence: 1,
+    });
+  });
+
   it('opens an empty form again after saving a new entry', async () => {
     renderAt('/knowledge');
     fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
