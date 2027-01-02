@@ -25,9 +25,9 @@ async def create_rule(s: AsyncSession, data: dict) -> InterceptionRule:
     return row
 
 
-async def delete_rule(s: AsyncSession, rule_id: str) -> bool:
+async def delete_rule(s: AsyncSession, session_id: str, rule_id: str) -> bool:
     row = await s.get(InterceptionRule, rule_id)
-    if not row:
+    if row is None or row.session_id != session_id:
         return False
     await s.delete(row)
     await s.flush()

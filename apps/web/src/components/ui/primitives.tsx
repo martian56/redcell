@@ -30,21 +30,6 @@ export function Button({
   );
 }
 
-export function IconButton({
-  className,
-  ...props
-}: ButtonHTMLAttributes<HTMLButtonElement>) {
-  return (
-    <button type="button"
-      className={cn(
-        'grid h-7 w-7 place-items-center rounded-[var(--radius)] text-faint transition hover:bg-panel hover:text-text',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
 export function Pill({
   children,
   tone = 'muted',
@@ -99,30 +84,6 @@ export function SeverityTag({ sev, cvss }: { sev: Severity; cvss?: number }) {
       {sevShort(sev)}
       {cvss !== undefined ? ` ${cvss.toFixed(1)}` : ''}
     </span>
-  );
-}
-
-export function PanelHeader({
-  title,
-  right,
-  className,
-}: {
-  title: ReactNode;
-  right?: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={cn(
-        'flex h-9 flex-none items-center gap-2 border-b border-border bg-bg2 px-3',
-        className,
-      )}
-    >
-      <h3 className="font-mono text-[10.5px] font-bold uppercase tracking-[0.14em] text-muted">
-        {title}
-      </h3>
-      {right ? <div className="ml-auto flex items-center gap-2">{right}</div> : null}
-    </div>
   );
 }
 

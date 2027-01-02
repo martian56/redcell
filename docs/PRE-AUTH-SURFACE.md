@@ -129,11 +129,11 @@ A version string lets an attacker fingerprint the exact build and look up issues
 
 Mass scanners key off banners and version strings. Removing them keeps the instance out of automated target lists.
 
-Operators still need the version. Expose it only after authentication (Settings), never on the login page.
+Operators still need the version. Expose it only after authentication (in the sidebar header and on the Updates page), never on the login page.
 
 ## FAQ
 
-**Where can I see the version now?** After signing in. A future change exposes it in Settings for authenticated operators.
+**Where can I see the version now?** After signing in, in the sidebar header (the menu drawer on mobile) and on the Updates page (`/updates`).
 
 **Why did the login page show credentials?** Only in dev, when the admin password is still the default. Set `REDCELL_ADMIN_*` for production and the hint disappears.
 

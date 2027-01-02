@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useRemoveServer, useServer, useTestServer, useUpdateServer } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
-import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, GroupField, Segmented, TextInput } from '@/components/ui/fields';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
@@ -203,7 +203,7 @@ export function ServerDetailPage() {
               <Field label="SSH username">
                 <TextInput value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} />
               </Field>
-              <Field label="Replace credential (optional)">
+              <GroupField label="Replace credential (optional)">
                 <Segmented
                   value={form.authMethod}
                   options={[
@@ -212,7 +212,7 @@ export function ServerDetailPage() {
                   ]}
                   onChange={(v) => setForm((f) => ({ ...f, authMethod: v }))}
                 />
-              </Field>
+              </GroupField>
               {form.authMethod === 'password' ? (
                 <Field label="New password" hint="Leave blank to keep the existing credential.">
                   <TextInput type="password" value={form.password} onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))} />

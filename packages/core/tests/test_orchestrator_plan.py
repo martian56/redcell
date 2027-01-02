@@ -154,7 +154,7 @@ async def test_update_plan_error_does_not_store():
 
 
 def _finish_ready(monkeypatch, r):
-    async def no_block(name, args, agent_id=None):
+    async def no_block(name, args, **_kwargs):
         return None
 
     async def idle():
