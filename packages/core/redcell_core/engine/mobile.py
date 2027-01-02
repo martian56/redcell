@@ -109,7 +109,9 @@ def input_action(kind: str, value: str) -> str:
     if kind == "tap":
         return adb(f"shell input tap {value}")
     if kind == "text":
-        return adb(f"shell input text {_q(value)}")
+        # Android's `input text` interprets %s as space and runs inside the device shell.
+        encoded = value.replace(" ", "%s")
+        return adb(f"shell {_q(f'input text {_q(encoded)}')}")
     if kind == "key":
         return adb(f"shell input keyevent {_q(value)}")
     return adb(f"shell input {kind} {_q(value)}")

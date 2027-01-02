@@ -1,20 +1,12 @@
 import { useNavigate } from 'react-router-dom';
 import type { Severity } from '@redcell/api-client';
 import { useDismissSetupAction, useSessions, useSetupStatus } from '@/features/hooks';
-import { SEVERITIES, sevVar, timeAgo } from '@/lib/format';
+import { SEVERITIES, SEVERITY_LABEL, sevVar, timeAgo } from '@/lib/format';
 import { newestActivityFirst } from '@/lib/lastActive';
 import { AreaChart } from '@/components/ui/AreaChart';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { sessionGroup } from '@/lib/sessionState';
 import { SessionRow, sessionHref } from './shared';
-
-const SEV_LABEL: Record<Severity, string> = {
-  critical: 'Critical',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  info: 'Info',
-};
 
 const RECOMMENDED: { key: string; satisfied: (s: { hasAiKey: boolean; hasNgrok: boolean }) => boolean; title: string; desc: string; cta: string; to: string }[] = [
   {
@@ -174,7 +166,7 @@ export function OverviewPage() {
                 <div className="sevrow" key={s}>
                   <span className="sl">
                     <span className="sdq" style={{ background: sevVar(s) }} />
-                    {SEV_LABEL[s]}
+                    {SEVERITY_LABEL[s]}
                   </span>
                   <div className="track">
                     <i style={{ width: `${(sevTotals[s] / sevMax) * 100}%`, background: sevVar(s) }} />
