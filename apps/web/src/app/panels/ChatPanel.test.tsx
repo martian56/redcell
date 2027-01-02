@@ -112,6 +112,7 @@ vi.mock('@/components/ui/MarkdownBody', async (importOriginal) => {
 });
 const voiceHook = vi.hoisted(() => ({
   onSend: null as null | ((text: string, att: ChatAttachment) => Promise<void> | void),
+  shown: {} as { state?: 'working' | 'failed'; error?: string },
 }));
 vi.mock('./chat/voice', async (importOriginal) => {
   const real = await importOriginal<typeof import('./chat/voice')>();
@@ -119,7 +120,7 @@ vi.mock('./chat/voice', async (importOriginal) => {
     ...real,
     useVoiceMessage: (opts: Parameters<typeof real.useVoiceMessage>[0]) => {
       voiceHook.onSend = opts.onSend;
-      return real.useVoiceMessage(opts);
+      return { ...real.useVoiceMessage(opts), ...voiceHook.shown };
     },
   };
 });
@@ -698,6 +699,45 @@ describe('the draft of each session', () => {
     expect(chip()).toBeInTheDocument();
     expect(screen.getByText('scope.txt')).toBeInTheDocument();
     expect(priority()).toHaveAttribute('aria-pressed', 'true');
+  });
+});
+
+describe('voice status', () => {
+  it('stays in the page when the first message moves the composer and then fails', async () => {
+    const solo: Run = { ...h.runs[1]!, id: 'run-solo', name: 'Solo', status: 'running' };
+    const before = h.ui.activeRunId;
+    h.ui.activeRunId = 'run-solo';
+    h.sessionHistory.mockResolvedValueOnce([]);
+    h.api.chat.history.mockResolvedValueOnce([]);
+    h.api.runs.list.mockImplementation(async () => [solo]);
+    h.api.runs.get.mockResolvedValueOnce(solo as never);
+    const heading = () => screen.queryByRole('heading', { name: 'The run is live. Where should it go?' });
+    voiceHook.shown = { state: 'working' };
+    try {
+      renderPanel();
+      await waitFor(() => expect(heading()).toBeInTheDocument());
+      const status = screen.getByText('Transcribing your voice message', { selector: '[role="status"]' });
+      const att: ChatAttachment = { fileId: 'f-voice', filename: 'voice.wav', contentType: 'audio/wav', size: 10, voice: true };
+      let refuse: (err: Error) => void = () => undefined;
+      h.send.mockImplementationOnce(() => new Promise<never>((_, no) => (refuse = no)));
+      let sent: Promise<void> | void;
+      act(() => {
+        sent = voiceHook.onSend!('check the login page', att);
+      });
+      expect(heading()).toBeNull();
+      voiceHook.shown = { state: 'failed', error: 'The message was not sent.' };
+      await act(async () => {
+        refuse(new Error('500'));
+        await Promise.resolve(sent).catch(() => undefined);
+      });
+      expect(heading()).toBeInTheDocument();
+      expect(status).toBeInTheDocument();
+      expect(status).toHaveTextContent('The message was not sent.');
+    } finally {
+      voiceHook.shown = {};
+      h.ui.activeRunId = before;
+      h.api.runs.list.mockImplementation(async () => h.runs);
+    }
   });
 });
 
