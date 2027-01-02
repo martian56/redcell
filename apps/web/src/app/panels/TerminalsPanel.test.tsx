@@ -127,6 +127,13 @@ it('gives each terminal its own labelled close button', () => {
   const close = screen.getByRole('button', { name: 'Close sh-2' });
   expect(close).not.toHaveAttribute('tabindex', '-1');
   expect(close.parentElement!.closest('button')).toBeNull();
+  expect(close).toHaveClass(
+    'opacity-0',
+    'group-hover:opacity-100',
+    'phone:opacity-100',
+    'phone:min-h-[var(--rc-tap-min)]',
+    'phone:min-w-[var(--rc-tap-min)]',
+  );
   fireEvent.click(close);
   expect(h.close).toHaveBeenCalledWith('sh-2');
 });
