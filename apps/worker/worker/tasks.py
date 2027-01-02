@@ -28,19 +28,23 @@ _VERDICT = re.compile(
 )
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\b", re.I)
 _HEDGE = re.compile(
-    r"\b(?:whether|unclear|unknown|unsure|uncertain|if|may|maybe|might|could|perhaps|likely|unlikely|probably|possibly"
-    r"|presumably|appears?|seems?)\b",
+    r"\b(?:whether|unclear|unknown|unsure|uncertain|if|maybe|might|could|perhaps|likely|unlikely|probably|possibly"
+    r"|presumably|appears?|seems?|may\s+(?:be|have|not|still|now|also|well|already|or|\w+ly))\b",
     re.I,
 )
 _DIRECT_NEGATION = re.compile(
     r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)(?:\s+(?:yet|been|be))*\s+$", re.I)
+_CANNOT = r"(?:cannot|can not|can['\u2019]?t|could not|couldn['\u2019]?t|unable to|not able to)[ \t]+"
 _DISCLAIMER = re.compile(
     r"[ \t]+(?:is|was|remains)[ \t]+(?:not|un\w+)\b"
-    r"|[ \t,;:()\u2013\u2014-]*(?:(?:but|though|although|because|since|as|and|i|we|it|this|that|which|is|was)[ \t]+)*"
-    r"(?:(?:cannot|can not|can['\u2019]?t|could not|couldn['\u2019]?t|unable to|not able to)[ \t]+(?:be[ \t]+)?(?:\w+ly[ \t]+)?"
-    r"(?:confirm|verif|determin|establish|claim|prove|conclude|assess|say|tell|be sure|sure)"
-    r"|not[ \t]+(?:\w+ly[ \t]+)?(?:confirmed|verified|certain|sure|something i can)|unconfirmed|unverified)",
-    re.I,
+    r"|[ \t,;:()\u2013\u2014-]*(?:(?:but|though|although|because|since|as|and)[ \t]+)*(?:"
+    r"(?:(?:it|this|that|which)[ \t]+)?(?:(?:is|was)[ \t]+)?(?:" + _CANNOT + r"be[ \t]+(?:\w+ly[ \t]+)?"
+    r"(?:confirmed|verified|determined|established|proven|sure)"
+    r"|not[ \t]+(?:\w+ly[ \t]+)?(?:confirmed|verified|certain|sure)|unconfirmed|unverified)\b"
+    r"|(?:i|we)[ \t]+(?:am[ \t]+|are[ \t]+)?(?:" + _CANNOT + r"|not[ \t]+)(?:\w+ly[ \t]+)?"
+    r"(?:confirm|verify|determine|establish|claim|prove|conclude|assess|say|tell|be sure|sure|certain)\b"
+    r"|" + _CANNOT + r"(?:confirm|verify|determine|establish|prove|say|tell)(?:[ \t]+(?:it|this|that|whether)\b|[ \t]*(?:[.,;)]|$)))",
+    re.I | re.M,
 )
 _JSON_LEAD = re.compile(r"\A[\s*_`:]*(?:json\s*(?=\{))?", re.I)
 _JSON_VERDICT_KEYS = ("verdict", "status", "result")
