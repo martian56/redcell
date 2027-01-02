@@ -5,7 +5,7 @@ import { useCreateVpnProfile, useTestVpnProfile, useVpnProfiles } from '@/featur
 import { Button } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
-import { Field, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, GroupField, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { timeAgo } from '@/lib/format';
@@ -268,7 +268,7 @@ export function VpnPage() {
               onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
             />
           </Field>
-          <Field label="Type">
+          <GroupField label="Type">
             <Segmented
               value={form.kind}
               options={[
@@ -277,7 +277,7 @@ export function VpnPage() {
               ]}
               onChange={(v) => setForm((f) => ({ ...f, kind: v }))}
             />
-          </Field>
+          </GroupField>
           <ConfigField hint="Keys and passwords are encrypted and never shown again. Scripts in the file never run.">
             <ConfigInput
               value={form.config}

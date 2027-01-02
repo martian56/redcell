@@ -386,7 +386,7 @@ class RecordingMixin:
         found = matching(entries, title, loc, default)[:MAX_BOUND_REQUESTS]
         if not found:
             return
-        await proxy_repo.bind_to_finding(s, [r.id for r in found], finding.id)
+        await proxy_repo.bind_to_finding(s, self.session_id, [r.id for r in found], finding.id)
         if fresh:
             evidence_req = found[0].request_body or found[0].url
             evidence_resp = found[0].response_body

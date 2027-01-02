@@ -105,6 +105,7 @@ start() {
     i=$((i + 1))
   done
   echo "browser failed to start" >&2
+  teardown
   return 1
 }
 
