@@ -41,7 +41,7 @@ beforeEach(() => {
 
 it('keeps the finding filters', async () => {
   const view = show(<FindingsPanel />, '?run=run-1');
-  await pick('All severities', 'critical');
+  await pick('All severities', 'Critical');
   await pick('All statuses', 'Verified');
   fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'sql' } });
   await waitFor(() => expect(where().get('findingQuery')).toBe('sql'));
@@ -52,7 +52,7 @@ it('keeps the finding filters', async () => {
   view.unmount();
   show(<FindingsPanel />, search);
   expect(await screen.findByPlaceholderText('Filter findings...')).toHaveValue('sql');
-  expect(screen.getByText('critical', { selector: 'button span' })).toBeInTheDocument();
+  expect(screen.getByText('Critical', { selector: 'button span' })).toBeInTheDocument();
   expect(screen.getByText('Verified', { selector: 'button span' })).toBeInTheDocument();
 });
 

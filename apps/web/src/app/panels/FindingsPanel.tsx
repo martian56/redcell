@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import type { ChatAttachment, Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
-import { formatBytes } from '@/lib/format';
+import { SEVERITIES, SEVERITY_LABEL, formatBytes } from '@/lib/format';
 import { oneOf, useUrlState } from '@/lib/urlState';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
@@ -23,7 +23,6 @@ import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { ImageThumb, Lightbox, fromFile, showsInline } from './chat/Attachments';
 
-const SEVERITY_FILTER = ['critical', 'high', 'medium', 'low', 'info'];
 const SORT_OPTIONS = ['newest', 'severity'] as const;
 const SEV_RANK: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 
@@ -200,7 +199,7 @@ export function FindingsPanel() {
   const busy = setStatus.isPending || merge.isPending || retest.isPending || retestAll.isPending;
 
   const [q, setQ] = useUrlState('findingQuery', { default: '', debounce: 250 });
-  const [sev, setSev] = useUrlState('findingSeverity', { default: '', parse: oneOf(SEVERITY_FILTER), history: 'replace' });
+  const [sev, setSev] = useUrlState<string>('findingSeverity', { default: '', parse: oneOf(SEVERITIES), history: 'replace' });
   const [statusFilter, setStatusFilter] = useUrlState<string>('findingStatus', { default: '', parse: oneOf(FINDING_STATUSES), history: 'replace' });
   const [sort, setSort] = useUrlState<string>('findingSort', { default: 'newest', parse: oneOf(SORT_OPTIONS), history: 'replace' });
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
@@ -270,7 +269,7 @@ export function FindingsPanel() {
             className="!h-7 !py-0 !text-[11px]"
             options={[
               { value: '', label: 'All severities' },
-              ...SEVERITY_FILTER.map((s) => ({ value: s, label: s })),
+              ...SEVERITIES.map((s) => ({ value: s, label: SEVERITY_LABEL[s] })),
             ]}
           />
         </div>
