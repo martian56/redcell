@@ -31,7 +31,7 @@ function proxyBadge(status: ProxyHealth) {
 export function ProxiesPage() {
   const nav = useNavigate();
   const query = useProxies();
-  const { data: proxies } = query;
+  const { data: proxies, isLoading } = query;
   const create = useCreateProxy();
   const test = useTestProxy();
   const [open, setOpen] = useState(false);
@@ -127,6 +127,12 @@ export function ProxiesPage() {
                 <tr>
                   <td colSpan={6}>
                     <LoadError what="the proxies" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : isLoading ? (
+                <tr>
+                  <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                    Loading proxies…
                   </td>
                 </tr>
               ) : list.length === 0 ? (

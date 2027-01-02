@@ -130,7 +130,7 @@ const EMPTY = { name: '', kind: 'openvpn' as VpnKind, config: '', username: '', 
 export function VpnPage() {
   const nav = useNavigate();
   const query = useVpnProfiles(VPN_STATUS_REFRESH_MS);
-  const { data: profiles } = query;
+  const { data: profiles, isLoading } = query;
   const create = useCreateVpnProfile();
   const test = useTestVpnProfile();
   const [open, setOpen] = useState(false);
@@ -199,6 +199,12 @@ export function VpnPage() {
                 <tr>
                   <td colSpan={6}>
                     <LoadError what="the VPN profiles" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : isLoading ? (
+                <tr>
+                  <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                    Loading VPN profiles…
                   </td>
                 </tr>
               ) : list.length === 0 ? (
