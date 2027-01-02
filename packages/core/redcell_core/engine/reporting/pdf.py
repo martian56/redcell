@@ -51,6 +51,23 @@ SEV = {
     "info": colors.HexColor("#5b6675"),
 }
 COVER_TARGETS = 5
+MAX_REVIEWED_FILES = 200
+_CODE_EVIDENCE = re.compile(
+    r"(?m)(?:^\s*\d+\s*[:|\t]\s*\S"
+    r"|^\S+:\d+:\s*\S"
+    r"|^(?: {2,}|\t)\S"
+    r"|;\s*$|[{}]"
+    r"|^\s*[\w.\[\]-]+=\S"
+    r"|=>|==|!=|:=|(?<!:)//|/\*|\s=\s"
+    r"|\bSELECT\b.+\bFROM\b"
+    r"|^\s*(?:GET|POST|PUT|PATCH|DELETE)\s+/|HTTP/\d\.\d)"
+)
+
+
+def _looks_like_code(text: str) -> bool:
+    return bool(_CODE_EVIDENCE.search(text or ""))
+
+
 SEV_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 _STATUS_LABELS = {
     "candidate": "Candidate",
@@ -413,7 +430,10 @@ def _finding_detail(st, f, narrative, evidence_entries=None, images=None, kind: 
     ev = _evidence_text(f.evidence_request, f.evidence_response)
     if ev.strip():
         block.append(_p("Evidence", st["label"]))
-        block.append(_verbatim(ev, st["evidence"]))
+        if kind == "code" and not _looks_like_code(ev):
+            block.append(_verbatim(ev, st["body"]))
+        else:
+            block.append(_verbatim(ev, st["evidence"]))
     if evidence_entries:
         for pe in evidence_entries[:5]:
             block.append(_verbatim(f"Captured Traffic: {pe.method} {pe.url}", st["label"]))
@@ -606,6 +626,18 @@ def build_pdf(ctx: dict) -> bytes:
                                ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                                ("LEFTPADDING", (0, 0), (-1, -1), 6), ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
         story.append(t)
+
+    files_reviewed = ctx.get("files_reviewed") or []
+    if files_reviewed:
+        story.append(PageBreak())
+        story.append(_p("Files Reviewed", st["h1"]))
+        count = len(files_reviewed)
+        noun = "file" if count == 1 else "files"
+        story.append(_p(f"{count} source {noun} named in the read commands recorded during this review.", st["small"]))
+        shown_files = files_reviewed[:MAX_REVIEWED_FILES]
+        if count > MAX_REVIEWED_FILES:
+            shown_files = [*shown_files, f"and {count - MAX_REVIEWED_FILES} more"]
+        story.append(_verbatim("\n".join(shown_files), st["mono"]))
 
     recs = narrative.get("recommendations") or []
     if recs:

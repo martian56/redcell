@@ -294,6 +294,7 @@ function CardRows({
           'serverId',
           lookups.serverName(values.serverId),
           <Select
+            label="Execution server"
             value={values.serverId}
             options={lookups.serverOptions}
             onChange={(serverId) => {
@@ -312,12 +313,14 @@ function CardRows({
           editor={
             <div className="grid gap-1.5">
               <Select
+                label="Egress proxy"
                 value={values.proxyId}
                 disabled={!!values.vpnProfileId}
                 options={lookups.proxyOptions}
                 onChange={(proxyId) => commit(proxyId ? { proxyId, vpnProfileId: '' } : { proxyId }, true)}
               />
               <Select
+                label="VPN"
                 value={values.vpnProfileId}
                 disabled={!!values.proxyId || isMobile}
                 options={lookups.vpnOptions}

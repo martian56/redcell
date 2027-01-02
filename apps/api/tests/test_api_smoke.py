@@ -72,6 +72,11 @@ def test_api_smoke():
         sid = r.json()["id"]
         check("sessions-list", any(x["id"] == sid for x in c.get("/api/v1/sessions").json()))
         check("session-get", c.get(f"/api/v1/sessions/{sid}").status_code == 200)
+        quiet = c.post("/api/v1/sessions", json={"name": "Quiet", "client": "QA", "noiseProfile": "quiet"}).json()["id"]
+        check("session-noise-profile", c.get(f"/api/v1/sessions/{quiet}").json()["noiseProfile"] == "quiet")
+        check("session-noise-profile-delete", c.delete(f"/api/v1/sessions/{quiet}").status_code == 204)
+        loud = c.post("/api/v1/sessions", json={"name": "Loud", "client": "QA", "noiseProfile": "Quiet"})
+        check("session-noise-profile-unknown", loud.status_code == 422)
         check("session-404", c.get("/api/v1/sessions/nope").status_code == 404)
         tmp = c.post("/api/v1/sessions", json={"name": "Tmp", "client": "QA", "scope": ["*.t"], "targets": ["https://t"]}).json()["id"]
         pr = c.patch(f"/api/v1/sessions/{tmp}", json={"status": "archived", "client": "QA2"})
