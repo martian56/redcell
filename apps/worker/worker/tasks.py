@@ -42,7 +42,7 @@ _DISCLAIMER = re.compile(
     r"|not[ \t]+(?:\w+ly[ \t]+)?(?:confirmed|verified|certain|sure|something i can)|unconfirmed|unverified)",
     re.I,
 )
-_FENCED_JSON = re.compile(r"\A```(?:json)?\s*(\{.*)\s*```\Z", re.I | re.S)
+_JSON_LEAD = re.compile(r"\A[\s*_`:]*(?:json\s*(?=\{))?", re.I)
 _JSON_VERDICT_KEYS = ("verdict", "status", "result")
 
 
@@ -63,23 +63,19 @@ def _text_verdict(text: str) -> str:
 
 def _verdict(reply: str) -> str:
     stripped = reply.strip()
-    fenced = _FENCED_JSON.match(stripped)
-    candidate = fenced.group(1).rstrip() if fenced else re.sub(r"^[\s*_`:]+", "", stripped)
-    if candidate.startswith("{"):
-        try:
-            data, end = json.JSONDecoder().raw_decode(candidate)
-        except (ValueError, RecursionError):
-            return "inconclusive"
-        if end != len(candidate):
-            return _text_verdict(stripped)
-        if isinstance(data, dict):
-            lowered = {str(k).lower(): v for k, v in data.items()}
-            for key in _JSON_VERDICT_KEYS:
-                value = lowered.get(key)
-                if isinstance(value, str):
-                    return _text_verdict(value)
+    candidate = _JSON_LEAD.sub("", stripped)
+    if not candidate.startswith("{"):
+        return _text_verdict(stripped)
+    try:
+        data, end = json.JSONDecoder().raw_decode(candidate)
+    except (ValueError, RecursionError):
         return "inconclusive"
-    return _text_verdict(stripped)
+    lowered = {str(k).lower(): v for k, v in data.items()}
+    for key in _JSON_VERDICT_KEYS:
+        value = lowered.get(key)
+        if isinstance(value, str) and (key == "verdict" or _VERDICT.search(value)):
+            return _text_verdict(value)
+    return _text_verdict(candidate[end:])
 
 
 @dataclass(frozen=True)
