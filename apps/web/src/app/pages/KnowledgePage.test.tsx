@@ -418,3 +418,24 @@ describe('KnowledgePage colors', () => {
     expect(tokens).toContain('--line:');
   });
 });
+
+describe('KnowledgePage tags', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+  });
+
+  it('shows the hidden tag count when a knowledge entry has more than three tags', async () => {
+    const [entry] = await h.client.memory.knowledge();
+    vi.spyOn(h.client.memory, 'knowledge').mockResolvedValue([
+      { ...entry!, id: 'ke-five', content: 'Entry with five tags', tags: ['t1', 't2', 't3', 't4', 't5'] },
+      { ...entry!, id: 'ke-three', content: 'Entry with three tags', tags: ['a1', 'a2', 'a3'] },
+    ]);
+    renderAt('/knowledge?tab=knowledge');
+    const fiveRow = (await screen.findByText('Entry with five tags')).closest('tr')!;
+    expect(within(fiveRow).getByText('t1, t2, t3 +2')).toBeInTheDocument();
+    expect(within(fiveRow).queryByText(/t4|t5/)).toBeNull();
+    const threeRow = screen.getByText('Entry with three tags').closest('tr')!;
+    expect(within(threeRow).getByText('a1, a2, a3')).toBeInTheDocument();
+    expect(within(threeRow).queryByText(/\+/)).toBeNull();
+  });
+});
