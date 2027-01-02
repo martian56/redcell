@@ -2277,7 +2277,11 @@ export function createMockClient(): ApiClient {
         const pending = pendingStart.delete(runId);
         const lastSaid = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'assistant');
         const starting = !!planning && pending && lastSaid?.card?.type === 'start' && CONFIRM.test(text);
-        if (!isLive(runId) && !starting && (answering.has(runId) || waitingMessages.some((m) => m.runId === runId))) {
+        const live = isLive(runId);
+        const asked = !!db.runs.find((r) => r.id === runId)?.waitingForOperator;
+        const direct = starting || asked || (live && !!opts?.priority);
+        const busy = waitingMessages.some((m) => m.runId === runId) || (!live && answering.has(runId));
+        if (busy && !direct) {
           const waiting: ChatMessage = { ...msg, queued: true };
           waitingMessages.push(waiting);
           return structuredClone(waiting);

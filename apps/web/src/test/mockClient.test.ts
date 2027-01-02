@@ -746,6 +746,18 @@ describe('messages sent while the chat is busy', () => {
     ]);
   });
 
+  it('keeps the queue in order after the run resumes, except for priority messages', async () => {
+    const runId = 'run-acme-1';
+    await client.runs.stop(runId);
+    await client.chat.send(runId, 'one');
+    expect((await client.chat.send(runId, 'two')).queued).toBe(true);
+    await client.runs.resume(runId);
+    const three = await client.chat.send(runId, 'three');
+    const urgent = await client.chat.send(runId, 'urgent', { priority: true });
+    expect([three.queued, urgent.queued]).toEqual([true, undefined]);
+    expect((await client.chat.queue(runId)).map((m) => m.text)).toEqual(['two', 'three']);
+  });
+
   it('answers a message sent now before the ones handed to the run', async () => {
     const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
     await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
