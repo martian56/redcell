@@ -7,6 +7,8 @@ from redcell_core import queue, seed
 from redcell_core.config import settings
 from redcell_core.db import engine, session_scope
 from redcell_core.models import File, Report
+from redcell_core.repositories import files as files_repo
+from redcell_core.storage import storage
 from sqlalchemy import func, select
 
 
@@ -58,3 +60,24 @@ def test_an_unknown_session_is_a_404_and_stores_nothing(client):
     ]
     assert [(r.status_code, r.json()) for r in answers] == [(404, {"detail": "session not found"})] * 5
     assert client.portal.call(_stored) == (0, 0)
+
+
+async def _drop_object(fid: str) -> None:
+    async with session_scope() as s:
+        row = await files_repo.get(s, fid)
+        await storage.delete(row.bucket, row.object_key)
+
+
+def test_a_file_that_is_gone_from_storage_is_a_404(client):
+    sid = client.post("sessions/draft", json={}).json()["id"]
+    try:
+        fid = client.post(f"sessions/{sid}/files", files={"file": ("a.png", b"\x89PNG\r\n\x1a\n" + b"0" * 200_000)}).json()["id"]
+        assert len(client.get(f"files/{fid}").content) == 200_008
+        empty = client.post(f"sessions/{sid}/files", files={"file": ("empty.txt", b"")}).json()["id"]
+        assert client.get(f"files/{empty}").content == b""
+        client.portal.call(_drop_object, fid)
+        for path in (f"files/{fid}", f"files/{fid}/view"):
+            r = client.get(path)
+            assert (r.status_code, r.json()) == (404, {"detail": "This file is no longer in storage."}), path
+    finally:
+        client.delete(f"sessions/{sid}")

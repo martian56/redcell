@@ -20,7 +20,8 @@ _DECISION_SUMMARY_MAX = 4000
 _UNTRUSTED_FRAME_RE = re.compile(r"^\[REDCELL:/?UNTRUSTED [^\]]*\]$")
 _TRUNCATED_ERROR_RE = re.compile(r'^\{\s*"error"\s*:\s*"(?P<msg>[^"]*)')
 _BLOCK_PREFIXES = ("blocked", "command targets out-of-scope host")
-_BLOCK_ERROR_MARKERS = ("is out of scope", "denied by interception rule")
+_BLOCK_ERROR_MARKERS = ("is out of scope", "denied by interception rule", "denied by operator",
+                        "was not approved in time", "cancelled because the run stopped")
 
 
 def _decision_text(result: Any) -> str:

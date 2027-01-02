@@ -574,3 +574,24 @@ async def test_a_cancelled_executor_still_closes_its_tool_shell(monkeypatch):
         assert [sh.status for sh in await _tool_shells(sid)] == ["idle"]
     finally:
         await _cleanup(sid)
+
+
+def test_normalize_steps_keeps_ip_and_version_numbers():
+    steps = [
+        "10.0.0.5 was scanned with nmap",
+        "2.4.49 is the Apache version",
+        "1. Found login page",
+        "2) Tested credentials",
+        "- Extracted flag",
+        "* Wrote report",
+        "3.",
+        "-",
+    ]
+    assert obj.normalize_steps(steps) == [
+        "10.0.0.5 was scanned with nmap",
+        "2.4.49 is the Apache version",
+        "Found login page",
+        "Tested credentials",
+        "Extracted flag",
+        "Wrote report",
+    ]
