@@ -138,36 +138,6 @@ def severity_rank(value: str | None) -> int:
     return _SEVERITY_RANK.get((value or "info").lower(), 0)
 
 
-def max_severity(a: str | None, b: str | None) -> str:
-    sa, sb = (a or "info"), (b or "info")
-    return sa if _SEVERITY_RANK.get(sa.lower(), 0) >= _SEVERITY_RANK.get(sb.lower(), 0) else sb
-
-
-async def find_open_duplicate(s: AsyncSession, session_id: str, location: str, cwe) -> Finding | None:
-    """An open finding on the same asset+port with the same CWE class is the same issue
-    restated. Returns it so the caller can refine it instead of filing a duplicate.
-    Dedupe needs both a location and a resolvable CWE; without them it returns None."""
-    from ..cwe import normalize_cwe_id
-
-    norm = normalize_cwe_id(cwe)
-    if not location or not norm:
-        return None
-    target = canonical_location(location)
-    stmt = (
-        select(Finding)
-        .where(
-            Finding.session_id == session_id,
-            Finding.cwe == norm,
-            Finding.status != "dismissed",
-        )
-        .order_by(Finding.created_at.asc())
-    )
-    for row in (await s.scalars(stmt)).all():
-        if canonical_location(row.location) == target:
-            return row
-    return None
-
-
 async def list_open(s: AsyncSession, session_id: str) -> list[Finding]:
     stmt = (select(Finding)
             .where(Finding.session_id == session_id, Finding.status != "dismissed")
@@ -503,28 +473,3 @@ async def merge(
                 changes={"status": {"from": old_status, "to": "dismissed"}},
             )
     return primary
-
-
-async def list_invalid_cwe(s: AsyncSession, session_id: str) -> list[Finding]:
-    """Return findings from a session whose CWE citation is invalid.
-
-    A citation that parses but is unknown or deprecated is considered invalid.
-    A finding with no citation at all is NOT invalid.
-
-    Args:
-        s: The database session.
-        session_id: The session to search.
-
-    Returns:
-        List of findings with invalid CWE citations.
-    """
-    from ..cwe import validate_cwe
-
-    findings = await list_for_session(s, session_id)
-    invalid = []
-    for f in findings:
-        if f.cwe:
-            verdict = validate_cwe(f.cwe)
-            if verdict.valid is False:
-                invalid.append(f)
-    return invalid
