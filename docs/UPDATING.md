@@ -193,11 +193,21 @@ Going back past 0.12.16 also changes where files are kept. That release moved up
 
 After the restart, the Updates page shows the new version and reads Up to date.
 
-The version endpoint returns the running and latest versions:
+The version endpoint returns the running and latest versions. It needs a signed-in session, so sign in first and pass the session cookie with the request:
 
 ```bash
-curl -s https://your-domain/api/v1/system/version
+(
+  cookies=$(mktemp)
+  trap 'rm -f "$cookies"' EXIT
+  IFS= read -rp "Username: " username
+  IFS= read -rsp "Password: " password; echo
+  printf '{"username":"%s","password":"%s"}' "$username" "$password" |
+    curl -fsS -o /dev/null -c "$cookies" -H 'Content-Type: application/json' -d @- https://your-domain/api/v1/auth/login &&
+    curl -fsS -b "$cookies" https://your-domain/api/v1/system/version
+)
 ```
+
+The password is read from the prompt, so it does not end up in the shell history. The session cookie is deleted when the commands finish or you press Ctrl+C. If your username or password contains a `"` or a `\`, type a `\` before that character. If the sign-in fails, `curl` prints the error and the version is not requested: 401 means the username or password is wrong.
 
 `docker compose ps` should show the app containers recently recreated.
 
@@ -205,7 +215,7 @@ curl -s https://your-domain/api/v1/system/version
 
 **No Update badge.** Either you are already up to date or the build is `dev`. The badge only depends on a newer release existing. `REDCELL_COMPOSE_DIR` does not affect the badge; it decides whether the in-app updater can run once you open the Updates page.
 
-**"In-app update is not available on this deployment."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
+**"Updating from the app is not set up on this server."** `REDCELL_COMPOSE_DIR` is not set. `deploy.sh` sets it; add it to `.env` and `docker compose up -d`.
 
 **Updater cannot run compose.** The updater image lacks the compose plugin. Set `REDCELL_UPDATER_IMAGE` to an image that includes it.
 

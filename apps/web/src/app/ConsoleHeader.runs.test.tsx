@@ -54,6 +54,7 @@ describe('ConsoleHeader run selection', () => {
   afterEach(() => {
     h.stopping = [];
     h.kind = 'general';
+    h.runs[0]!.costUsd = 0;
     useUI.setState({ activeRunId: null });
   });
 
@@ -80,6 +81,17 @@ describe('ConsoleHeader run selection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop live run' }));
     expect(h.stop.mutate).toHaveBeenCalledWith('run-2');
     expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+  });
+
+  it.each([
+    [0.004, 'under $0.01'],
+    [0, '$0.00'],
+    [6.814, '$6.81'],
+  ])('shows a cost of %s as %s', (costUsd, text) => {
+    h.runs[0]!.costUsd = costUsd;
+    useUI.setState({ activeRunId: 'run-2' });
+    renderHeader();
+    expect(screen.getAllByText(text, { exact: false })).not.toHaveLength(0);
   });
 
   it('names the menu with the report, panels and layout', () => {
