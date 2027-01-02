@@ -1,10 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter } from 'react-router-dom';
-import type { Finding } from '@redcell/api-client';
+import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
+import type { Finding, Session } from '@redcell/api-client';
 
 const h = vi.hoisted(() => {
   const finding = (id: string, title: string, cvss: number) => ({
@@ -310,6 +310,175 @@ describe('FindingsPage', () => {
       expect(css).toMatch(/\.kv\s+\.v\s*\{[^}]*min-width:\s*0[^}]*overflow-wrap:\s*anywhere/s);
     } finally {
       if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
+
+  it('keeps the default session when another session overtakes it and switches if it is deleted', async () => {
+    function LocationProbe() {
+      const location = useLocation();
+      const navigationType = useNavigationType();
+      return (
+        <div data-testid="loc" data-nav={navigationType}>
+          {location.pathname}
+          {location.search}
+        </div>
+      );
+    }
+
+    let sessions = [
+      { id: 's1', name: 'Alpha', findingsCount: 4 },
+      { id: 's2', name: 'Beta', findingsCount: 1 },
+    ];
+    const bySession: Record<string, Finding[]> = {
+      s1: [
+        {
+          id: 'find-alpha',
+          sessionId: 's1',
+          runId: null,
+          title: 'Alpha finding',
+          severity: 'high',
+          cvss: 8.1,
+          location: '10.0.0.1',
+          status: 'candidate',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+      s2: [
+        {
+          id: 'find-beta',
+          sessionId: 's2',
+          runId: null,
+          title: 'Beta finding',
+          severity: 'high',
+          cvss: 9.0,
+          location: '10.0.0.2',
+          status: 'candidate',
+          createdAt: '2026-12-01T00:00:00Z',
+        },
+      ],
+    };
+
+    const origSessionsList = h.api.sessions.list.getMockImplementation();
+    const origFindingsList = h.api.findings.list.getMockImplementation();
+    h.api.sessions.list.mockImplementation(async () => [...sessions]);
+    h.api.findings.list.mockImplementation(async (sid?: string) => (sid ? (bySession[sid] ?? []) : []));
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/overview', '/findings']} initialIndex={1}>
+            <FindingsPage />
+            <LocationProbe />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      expect((await screen.findAllByText('Alpha finding')).length).toBeGreaterThanOrEqual(1);
+      await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('/findings?session=s1'));
+      expect(screen.getByTestId('loc')).toHaveAttribute('data-nav', 'REPLACE');
+      expect(screen.getByRole('button', { name: /Session:\s*Alpha/i })).toBeInTheDocument();
+
+      sessions = [
+        { id: 's1', name: 'Alpha', findingsCount: 4 },
+        { id: 's2', name: 'Beta', findingsCount: 12 },
+      ];
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: ['sessions'] });
+      });
+      await waitFor(() => {
+        const cached = qc.getQueryData<Session[]>(['sessions']);
+        expect(cached?.find((s) => s.id === 's2')?.findingsCount).toBe(12);
+      });
+
+      expect(screen.getByRole('button', { name: /Session:\s*Alpha/i })).toBeInTheDocument();
+      expect(screen.getAllByText('Alpha finding').length).toBeGreaterThanOrEqual(1);
+      expect(screen.queryByText('Beta finding')).not.toBeInTheDocument();
+      expect(screen.getByTestId('loc')).toHaveTextContent('/findings?session=s1');
+
+      sessions = [{ id: 's2', name: 'Beta', findingsCount: 12 }];
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: ['sessions'] });
+      });
+
+      expect((await screen.findAllByText('Beta finding')).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByRole('button', { name: /Session:\s*Beta/i })).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByTestId('loc')).toHaveTextContent('/findings?session=s2'));
+      expect(screen.getByTestId('loc')).toHaveAttribute('data-nav', 'REPLACE');
+    } finally {
+      if (origSessionsList) h.api.sessions.list.mockImplementation(origSessionsList);
+      if (origFindingsList) h.api.findings.list.mockImplementation(origFindingsList);
+    }
+  });
+
+  it('keeps the linked session in the URL while a list from before that session is refreshed', async () => {
+    function Where() {
+      return <div data-testid="where">{useLocation().search}</div>;
+    }
+    const origSessions = h.api.sessions.list.getMockImplementation();
+    let answer: (rows: { id: string; name: string; findingsCount: number }[]) => void = () => undefined;
+    h.api.sessions.list.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      qc.setQueryData(['sessions'], [{ id: 's1', name: 'Lab', findingsCount: 4 }]);
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s-new']}>
+            <FindingsPage />
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByRole('button', { name: /Session:\s*Lab/i })).toBeInTheDocument();
+      expect(screen.getByTestId('where').textContent).toBe('?session=s-new');
+      await act(async () =>
+        answer([
+          { id: 's1', name: 'Lab', findingsCount: 4 },
+          { id: 's-new', name: 'Fresh', findingsCount: 0 },
+        ]),
+      );
+      expect(await screen.findByRole('button', { name: /Session:\s*Fresh/i })).toBeInTheDocument();
+      expect(screen.getByTestId('where').textContent).toBe('?session=s-new');
+    } finally {
+      if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
+    }
+  });
+
+  it('keeps a linked session the cached list does not know until a refresh answers', async () => {
+    const origSessions = h.api.sessions.list.getMockImplementation();
+    h.api.sessions.list.mockImplementation(async () => {
+      throw new Error('offline');
+    });
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 5_000 } } });
+      qc.setQueryData(['sessions'], [{ id: 's1', name: 'Lab', findingsCount: 4 }], { updatedAt: Date.now() - 1_000 });
+      function Where() {
+        return <div data-testid="where">{useLocation().search}</div>;
+      }
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s-new']}>
+            <FindingsPage />
+            <Where />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByRole('button', { name: /Session:\s*Lab/i })).toBeInTheDocument();
+      expect(screen.getByTestId('where').textContent).toBe('?session=s-new');
+
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: ['sessions'] });
+      });
+      expect(qc.getQueryState(['sessions'])?.status).toBe('error');
+      expect(screen.getByTestId('where').textContent).toBe('?session=s-new');
+
+      h.api.sessions.list.mockImplementation(async () => [{ id: 's1', name: 'Lab', findingsCount: 4 }]);
+      await act(async () => {
+        await qc.invalidateQueries({ queryKey: ['sessions'] });
+      });
+      await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('?session=s1'));
+    } finally {
+      if (origSessions) h.api.sessions.list.mockImplementation(origSessions);
     }
   });
 

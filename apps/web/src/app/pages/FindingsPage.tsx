@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { Finding, FindingStatus, Severity } from '@redcell/api-client';
 import { useFindings, useSessions, useSetFindingStatus } from '@/features/hooks';
+import { usePinnedSession } from '@/features/usePinnedSession';
 import { FindingFormDialog } from '@/features/FindingFormDialog';
 import { FindingHistory } from '@/features/FindingHistory';
 import {
@@ -43,6 +44,8 @@ export function FindingsPage() {
     if (list.some((s) => s.id === sessionParam)) return sessionParam;
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
+
+  usePinnedSession(sessionId, sessionParam, sessionsQuery.dataUpdatedAt, setSessionId);
 
   const findingsQuery = useFindings(sessionId || null);
   const { data: findings, isLoading: findingsLoading } = findingsQuery;

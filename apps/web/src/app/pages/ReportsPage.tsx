@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import type { ReportFormat, Severity } from '@redcell/api-client';
 import { useCreateReport, useDeleteReport, useFindings, useReports, useSessions } from '@/features/hooks';
+import { usePinnedSession } from '@/features/usePinnedSession';
 import { fileDownloadUrl } from '@/lib/api';
 import { sevVar, timeAgo } from '@/lib/format';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
@@ -24,6 +25,8 @@ export function ReportsPage() {
     if (list.some((s) => s.id === sessionParam)) return sessionParam;
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
+
+  usePinnedSession(sessionId, sessionParam, sessionsQuery.dataUpdatedAt, setSessionId);
 
   const [reportParam, setReportParam] = useUrlState<string>('report', { default: '' });
   const reportNow = useRef(reportParam);
