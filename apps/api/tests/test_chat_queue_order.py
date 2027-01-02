@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from redcell_core.schemas import ChatSendInput, StopReplyInput
 
 RUN = "run-1"
+ANSWER_CHAT = resources._answer_chat
 
 
 class _Chat:
@@ -220,6 +221,61 @@ async def test_a_reply_that_lost_the_chat_is_stopped_and_given_again(chat, monke
     await asyncio.wait_for(background.drain(), 3)
     assert chat.log == ["start one", "start one", "reply one"]
     assert chat.unanswered == [] and chat.holder is None
+
+
+@pytest.fixture
+def broken_answer(chat, monkeypatch):
+    state = SimpleNamespace(down=True, steered=[], lines=[])
+    monkeypatch.setattr(resources, "_answer_chat", ANSWER_CHAT)
+    monkeypatch.setattr(resources, "QUEUE_RETRY", 0.01)
+
+    async def run(s, rid):
+        return chat.run
+
+    async def line(rid, text, card=None, answers=None):
+        if state.down:
+            raise ConnectionError("database is down")
+        state.lines.append(text)
+        await resources._settle(answers)
+
+    async def answer(rid, text):
+        return {"text": f"Reply to {text}"}
+
+    async def push(rid, text, **kw):
+        state.steered.append(text)
+        return True
+
+    async def publish(channel, payload):
+        if payload.get("action") and state.down:
+            raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(resources.runs_repo, "get", run)
+    monkeypatch.setattr(resources, "_post_assistant_line", line)
+    monkeypatch.setattr(resources.steer, "push_steer", push)
+    monkeypatch.setattr(resources.bus, "publish_json", publish)
+    monkeypatch.setattr("redcell_core.engine.assistant.answer_run", answer)
+    return state
+
+
+@pytest.mark.parametrize("direct", [True, False])
+async def test_a_reply_that_could_not_be_saved_is_given_once_it_can_be(chat, broken_answer, direct):
+    if direct:
+        sent = await _send("one")
+    else:
+        sent = await resources.chat_queue.add(None, RUN, "one")
+        background.spawn(resources._answer_waiting(RUN))
+    await asyncio.sleep(0.1)
+    assert [m.id for m in chat.unanswered] == [sent.id] and broken_answer.lines == []
+    broken_answer.down = False
+    await asyncio.wait_for(background.drain(), 3)
+    assert broken_answer.lines == ["Reply to one"] and chat.unanswered == []
+
+
+async def test_a_message_the_run_already_has_is_not_passed_on_again(chat, broken_answer):
+    chat.run.status = "running"
+    await resources.chat_queue.add(None, RUN, "one")
+    await asyncio.wait_for(resources._answer_waiting(RUN), 3)
+    assert broken_answer.steered == ["one"] and chat.unanswered == []
 
 
 async def test_a_reply_settles_its_message_in_the_same_transaction(monkeypatch):

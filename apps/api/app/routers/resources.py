@@ -1278,9 +1278,13 @@ async def _in_turn(rid: str, turn: str, reply, message_id: str) -> None:
         async with steer.keeping_answering(rid, turn):
             await reply
             await _settle(message_id)
+        return
     except steer.AnsweringLost:
         get_logger("api.chat").warning("lost the chat of run %s during a reply, which will be given again", rid)
-        await _answer_waiting(rid)
+    except Exception:
+        get_logger("api.chat").exception("could not finish a reply in run %s, which will be given again", rid)
+        await asyncio.sleep(QUEUE_RETRY)
+    await _answer_waiting(rid)
 
 
 async def _settle(message_id: str) -> None:
@@ -1390,8 +1394,10 @@ async def _answer_chat(rid: str, text: str, *,
     keeps the steer for resume; a run that is not live is answered from the orchestrator's
     own saved conversation. Attached playbooks always reopen a finished run, since they only
     mean something when the next executor loads them. `queued` means the send already kept
-    the directive; otherwise a directive Redis did not keep is reported and nothing starts."""
+    the directive; otherwise a directive Redis did not keep is reported and nothing starts.
+    Raises when neither a reply was saved nor the run has the message, so it can be answered again."""
     from redcell_core.engine.assistant import answer_run
+    handed_over = queued
     try:
         async with session_scope() as s:
             run = await runs_repo.get(s, rid)
@@ -1400,10 +1406,12 @@ async def _answer_chat(rid: str, text: str, *,
         status = run.status
 
         async def keep(directive: str) -> bool:
+            nonlocal handed_over
             if queued:
                 return True
             if await _queue_directive(rid, directive, attachments=attachments,
                                       priority=priority, playbooks=playbooks, message_id=message_id):
+                handed_over = True
                 return True
             await _post_assistant_line(rid, _STEER_LOST, answers=message_id)
             return False
@@ -1453,4 +1461,5 @@ async def _answer_chat(rid: str, text: str, *,
             await _post_assistant_line(
                 rid, "Sorry, I could not process that message. Please try again.", answers=message_id)
         except Exception:
-            pass
+            if not handed_over:
+                raise
