@@ -33,6 +33,17 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
   const isThought = e.type === 'thought';
   const collapsible = isThought && e.text.length > 180;
   const time = hhmmss(e.ts);
+  const content = (
+    <>
+      <span
+        className="mr-2 rounded-[3px] px-1.5 py-0.5 font-mono text-[9px] font-bold not-italic"
+        style={{ color: t.color, backgroundColor: `color-mix(in srgb, ${t.color} 18%, transparent)` }}
+      >
+        {t.label}
+      </span>
+      {eventText(e)}
+    </>
+  );
   return (
     <div
       className={cn(
@@ -54,24 +65,27 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
           {e.source}
         </span>
       </span>
-      <span
-        className={cn(
-          'min-w-0 text-text',
-          isThought && 'italic text-muted',
-          collapsible && 'cursor-pointer',
-          collapsible && !open && 'line-clamp-3',
-        )}
-        onClick={collapsible ? () => setOpen((o) => !o) : undefined}
-        title={collapsible ? (open ? 'Click to collapse' : 'Click to expand reasoning') : time}
-      >
-        <span
-          className="mr-2 rounded-[3px] px-1.5 py-0.5 font-mono text-[9px] font-bold not-italic"
-          style={{ color: t.color, backgroundColor: `color-mix(in srgb, ${t.color} 18%, transparent)` }}
+      {collapsible ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          className={cn(
+            'min-w-0 cursor-pointer border-0 bg-transparent p-0 text-left text-xs italic text-muted',
+            !open && 'line-clamp-3',
+          )}
+          onClick={() => setOpen((o) => !o)}
+          title={open ? 'Click to collapse' : 'Click to expand reasoning'}
         >
-          {t.label}
+          {content}
+        </button>
+      ) : (
+        <span
+          className={cn('min-w-0 text-text', isThought && 'italic text-muted')}
+          title={time}
+        >
+          {content}
         </span>
-        {eventText(e)}
-      </span>
+      )}
     </div>
   );
 }

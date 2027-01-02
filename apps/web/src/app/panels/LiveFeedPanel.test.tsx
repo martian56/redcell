@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type { EventMsg, ListQuery } from '@redcell/api-client';
 
 const h = vi.hoisted(() => ({ api: null as unknown }));
@@ -115,4 +116,51 @@ it('keeps current rows and shows an error when loading earlier events fails, the
   expect(await screen.findByText('step 1')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show earlier' })).toBeNull();
+});
+
+it('lets keyboard users expand and collapse long reasoning while keeping short entries plain text', async () => {
+  const longText = `Reasoning detail: ${'a'.repeat(185)}`;
+  const shortText = 'Short note.';
+  mockEvents([
+    {
+      id: 'ev-long',
+      runId: 'run-1',
+      source: 'orch',
+      type: 'thought',
+      text: longText,
+      ts: '2026-12-01T09:00:02Z',
+    },
+    {
+      id: 'ev-short',
+      runId: 'run-1',
+      source: 'orch',
+      type: 'thought',
+      text: shortText,
+      ts: '2026-12-01T09:00:01Z',
+    },
+  ]);
+
+  const user = userEvent.setup();
+  render(<LiveFeedPanel />);
+
+  const toggle = await screen.findByRole('button', { name: new RegExp(longText) });
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  expect(screen.getByText(shortText).closest('button')).toBeNull();
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(toggle).toHaveClass('line-clamp-3');
+
+  await user.tab();
+  expect(toggle).toHaveFocus();
+
+  await user.keyboard('{Enter}');
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).not.toHaveClass('line-clamp-3');
+
+  await user.keyboard(' ');
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(toggle).toHaveClass('line-clamp-3');
+
+  await user.click(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).not.toHaveClass('line-clamp-3');
 });
