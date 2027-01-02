@@ -3,6 +3,8 @@ becomes a chat message, with the same id, when it is delivered."""
 
 from __future__ import annotations
 
+import datetime as dt
+
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -37,6 +39,25 @@ async def remove(s: AsyncSession, run_id: str, message_id: str) -> bool:
         delete(QueuedMessage).where(QueuedMessage.run_id == run_id, QueuedMessage.id == message_id))
     await s.flush()
     return (result.rowcount or 0) > 0
+
+
+async def move_to_front(s: AsyncSession, run_id: str, message_id: str) -> bool:
+    """Make a waiting message the next one. The queue stays locked until the transaction ends, so nothing is
+    delivered from it meanwhile. False when the message no longer waits."""
+    stmt = (select(QueuedMessage).where(QueuedMessage.run_id == run_id)
+            .order_by(QueuedMessage.ts, QueuedMessage.id).with_for_update())
+    rows = list((await s.scalars(stmt)).all())
+    row = next((r for r in rows if r.id == message_id), None)
+    if row is None:
+        return False
+    if row is not rows[0]:
+        row.ts = before(rows[0].ts)
+        await s.flush()
+    return True
+
+
+def before(ts: str) -> str:
+    return (dt.datetime.fromisoformat(ts) - dt.timedelta(microseconds=1)).isoformat()
 
 
 async def deliver_next(s: AsyncSession, run_id: str, to_run: str | None = None) -> ChatMessage | None:

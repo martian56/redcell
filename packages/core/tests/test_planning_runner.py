@@ -951,3 +951,18 @@ async def test_a_queued_message_can_be_taken_back_until_it_is_delivered():
         assert (delivered.id, delivered.role, delivered.text) == (three, "operator", "three")
         assert await chat_queue.remove(s, rid, three) is False
         assert await chat_queue.deliver_next(s, rid) is None
+
+
+async def test_a_stopped_reply_is_not_tried_again_and_the_queue_goes_on(monkeypatch):
+    sid, rid = await _draft("one")
+    await _queue(rid, "two")
+    _, _, chat, _ = await _state(sid, rid)
+    assert await steer.stop_reply(rid, chat[0].id)
+    r, _ = await _turn(rid, [_call("request_start", summary="Go"), _say("should not be said")], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    assert r.llm.seen == []
+    assert [(m.role, m.text) for m in chat] == [("operator", "one"), ("assistant", "Stopped."), ("operator", "two")]
+    assert chat[1].card == {"type": "stopped"} and not run.planner.get("confirm")
+    await _turn(rid, [_say("Reply to two")], monkeypatch)
+    _, _, chat, _ = await _state(sid, rid)
+    assert chat[-1].text == "Reply to two"

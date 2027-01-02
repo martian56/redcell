@@ -580,6 +580,56 @@ async def keeping_answering(run_id: str, token: str) -> AsyncIterator[None]:
         await end_answering(run_id, token)
 
 
+REPLY_STOP_TTL = 900
+REPLY_STOP_POLL = 0.5
+
+
+class ReplyStopped(Exception):
+    """The operator stopped the reply that was being produced."""
+
+
+def _reply_stop_key(run_id: str) -> str:
+    return f"reply-stop:{run_id}"
+
+
+async def stop_reply(run_id: str, message_id: str) -> bool:
+    """Ask for the reply to this message to be stopped; False when Redis did not keep it. Naming the message
+    keeps a late request from stopping the reply to the next one."""
+    try:
+        await _r.set(_reply_stop_key(run_id), message_id, ex=REPLY_STOP_TTL)
+        return True
+    except Exception:
+        return False
+
+
+async def reply_stopped(run_id: str, message_ids: set[str]) -> bool:
+    if not message_ids:
+        return False
+    try:
+        return await _r.get(_reply_stop_key(run_id)) in message_ids
+    except Exception:
+        return False
+
+
+async def unless_stopped[T](run_id: str, message_ids: set[str], work: Callable[[], Awaitable[T]]) -> T:
+    """Do a part of the reply to these messages. It is cancelled and ReplyStopped raised once the operator stops
+    the reply, also when that happened just before or just after the work."""
+    if await reply_stopped(run_id, message_ids):
+        raise ReplyStopped(run_id)
+    task = asyncio.ensure_future(work())
+    try:
+        while not (await asyncio.wait({task}, timeout=REPLY_STOP_POLL))[0]:
+            if await reply_stopped(run_id, message_ids):
+                raise ReplyStopped(run_id)
+        if await reply_stopped(run_id, message_ids):
+            raise ReplyStopped(run_id)
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 PLANNING_LOCK_TTL = 60
 PLANNING_LOCK_RENEW = 20
 PLANNING_LOCK_MARGIN = 10

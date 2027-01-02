@@ -602,6 +602,10 @@ class ChatSendInput(Camel):
     playbooks: list[str] | None = Field(default=None, max_length=8)
 
 
+class StopReplyInput(Camel):
+    message_id: str | None = None
+
+
 class CreateDraftSessionInput(Camel):
     text: str = Field(default="", max_length=20000)
     attachments: list[ChatAttachment] | None = None
