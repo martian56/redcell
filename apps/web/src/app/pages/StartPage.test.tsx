@@ -59,6 +59,57 @@ describe('StartPage', () => {
     expect(useWorkspace.getState().kind).toBe('planning');
   });
 
+  it('keeps unsent text when the page is left', () => {
+    const { unmount } = renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    unmount();
+    renderPage();
+    expect(box().value).toBe('Pentest https://shop.acme.io');
+  });
+
+  it('starts empty after the session was created', async () => {
+    const { unmount } = renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await screen.findByText(/^session ses-/);
+    unmount();
+    renderPage();
+    expect(box().value).toBe('');
+  });
+
+  it('keeps text typed while the session was being created', async () => {
+    const create = h.client.sessions.createDraft.bind(h.client.sessions);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const createDraft = vi.spyOn(h.client.sessions, 'createDraft').mockImplementation(async (input) => {
+      await gate;
+      return create(input);
+    });
+    const { unmount } = renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(createDraft).toHaveBeenCalled());
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io and the API' } });
+    release();
+    await screen.findByText(/^session ses-/);
+    unmount();
+    renderPage();
+    expect(box().value).toBe('Pentest https://shop.acme.io and the API');
+  });
+
+  it('keeps the text when the session could not be created', async () => {
+    vi.spyOn(h.client.sessions, 'createDraft').mockRejectedValue(new Error('offline'));
+    const { unmount } = renderPage();
+    fireEvent.change(box(), { target: { value: 'Pentest https://shop.acme.io' } });
+    fireEvent.keyDown(box(), { key: 'Enter' });
+    await waitFor(() => expect(h.toast).toHaveBeenCalled());
+    unmount();
+    renderPage();
+    expect(box().value).toBe('Pentest https://shop.acme.io');
+  });
+
   it('leaves the layout of the session opened before alone', async () => {
     useWorkspace.getState().openSession('ses-before');
     useWorkspace.getState().freshLayout('network');

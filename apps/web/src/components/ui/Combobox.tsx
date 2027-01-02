@@ -181,6 +181,7 @@ export function Combobox<T>({
                 <div className="mt-1 flex items-center justify-between border-t border-border px-1 pt-1.5">
                   <button
                     type="button"
+                    aria-label="Previous page"
                     disabled={clampPage === 0}
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
                     className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
@@ -192,6 +193,7 @@ export function Combobox<T>({
                   </span>
                   <button
                     type="button"
+                    aria-label="Next page"
                     disabled={clampPage >= pages - 1}
                     onClick={() => setPage((p) => Math.min(pages - 1, p + 1))}
                     className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
