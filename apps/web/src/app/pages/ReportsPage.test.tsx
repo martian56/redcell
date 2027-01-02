@@ -169,6 +169,22 @@ it('spans all five columns when empty', async () => {
   expect(emptyCell).toHaveAttribute('colspan', '5');
 });
 
+it('shows Loading... instead of No reports yet while reports are loading', async () => {
+  vi.spyOn(h.client.reports, 'list').mockReturnValue(new Promise(() => undefined));
+  renderReports();
+  const loadingCell = (await screen.findByText('Loading...')).closest('td')!;
+  expect(loadingCell).toHaveAttribute('colspan', '5');
+  expect(screen.queryByText(/No reports yet/)).toBeNull();
+});
+
+it('says there are no sessions when no sessions exist', async () => {
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([]);
+  renderReports('/reports');
+  const cell = (await screen.findByText('No sessions yet. Reports are made from a session.')).closest('td')!;
+  expect(cell).toHaveAttribute('colspan', '5');
+  expect(screen.queryByText(/No reports yet/)).toBeNull();
+});
+
 it('spans all five columns when reports fail to load', async () => {
   vi.spyOn(h.client.reports, 'list').mockRejectedValue(new Error('boom'));
   renderReports();

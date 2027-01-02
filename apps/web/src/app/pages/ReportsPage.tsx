@@ -136,6 +136,18 @@ export function ReportsPage() {
                       <LoadError what="the reports" onRetry={refetch} />
                     </td>
                   </tr>
+                ) : sessionsQuery.isLoading || (sessionId && reportsQuery.isLoading) ? (
+                  <tr>
+                    <td colSpan={5} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                      Loading...
+                    </td>
+                  </tr>
+                ) : !sessionId ? (
+                  <tr>
+                    <td colSpan={5} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                      No sessions yet. Reports are made from a session.
+                    </td>
+                  </tr>
                 ) : rows.length === 0 ? (
                   <tr>
                     <td colSpan={5} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
