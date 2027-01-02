@@ -436,7 +436,6 @@ export interface CreateInterceptionRuleInput {
 
 export interface DecideInterceptionEventInput {
   status: 'approved' | 'denied';
-  decidedBy?: InterceptionDecider;
   approveToolForRun?: boolean;
 }
 
