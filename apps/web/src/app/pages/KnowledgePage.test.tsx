@@ -418,3 +418,88 @@ describe('KnowledgePage colors', () => {
     expect(tokens).toContain('--line:');
   });
 });
+
+describe('KnowledgePage search results', () => {
+  beforeEach(() => {
+    h.client = createMockClient();
+  });
+
+  const resultRow = (text: string) =>
+    screen.getAllByText(text).map((el) => el.closest<HTMLElement>('button.fitem')).find(Boolean)!;
+
+  async function searchFor(results: (KnowledgeEntry | EngagementMemory)[], path = '/knowledge?q=sqli') {
+    vi.spyOn(h.client.memory, 'search').mockResolvedValue(results);
+    renderWithUrl(path);
+    await screen.findByRole('button', { name: 'Clear' });
+  }
+
+  async function entries() {
+    return h.client.memory.knowledge();
+  }
+
+  function memory(summary: string): EngagementMemory {
+    return {
+      id: 'em-found',
+      sessionId: 'ses-initech',
+      runId: 'run-initech-1',
+      summary,
+      category: 'technique',
+      tags: [],
+      createdAt: new Date().toISOString(),
+    };
+  }
+
+  it('selects the entry of a knowledge result', async () => {
+    const [entry] = await entries();
+    await searchFor([entry!]);
+    fireEvent.click(resultRow(entry!.content));
+    expect(screen.getByTestId('where')).toHaveTextContent(`entry=${entry!.id}`);
+    await waitFor(() => expect(document.querySelector('tr[aria-current="true"]')).toHaveTextContent(entry!.content));
+  });
+
+  it('opens the summary of an engagement result', async () => {
+    await searchFor([memory('Found a summary')]);
+    fireEvent.click(resultRow('Found a summary'));
+    const dialog = await screen.findByRole('dialog', { name: 'Engagement summary' });
+    expect(within(dialog).getByRole('region', { name: 'Full summary' })).toHaveTextContent('Found a summary');
+  });
+
+  it('shows the knowledge tab when a result is picked from the engagement history', async () => {
+    const [entry] = await entries();
+    await searchFor([entry!], '/knowledge?tab=engagements&q=sqli');
+    fireEvent.click(resultRow(entry!.content));
+    await waitFor(() => expect(document.querySelector('tr[aria-current="true"]')).toHaveTextContent(entry!.content));
+    expect(screen.getByRole('button', { name: 'Knowledge Base' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('drops an origin filter that would hide the picked entry', async () => {
+    const imported = (await entries()).find((k) => k.content.startsWith('WSTG-SESS-10'))!;
+    await searchFor([imported], '/knowledge?origin=learned&q=sqli');
+    fireEvent.click(resultRow(imported.content));
+    await waitFor(() => expect(document.querySelector('tr[aria-current="true"]')).toHaveTextContent('WSTG-SESS-10'));
+    expect(screen.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('keeps an origin filter that already shows the picked entry', async () => {
+    const imported = (await entries()).find((k) => k.content.startsWith('WSTG-SESS-10'))!;
+    await searchFor([imported], '/knowledge?origin=imported&q=sqli');
+    fireEvent.click(resultRow(imported.content));
+    expect(screen.getByTestId('where')).toHaveTextContent('origin=imported');
+    expect(screen.getByTestId('where')).toHaveTextContent(`entry=${imported.id}`);
+  });
+
+  it.each([
+    ['empty text', '', ''],
+    ['200 characters', 'a'.repeat(200), 'a'.repeat(200)],
+    ['201 characters', 'a'.repeat(201), `${'a'.repeat(200)}...`],
+    ['an emoji as the 200th character', `${'a'.repeat(199)}\u{1F600}`, `${'a'.repeat(199)}\u{1F600}`],
+    ['an emoji across the cut', `${'a'.repeat(199)}\u{1F600}b`, `${'a'.repeat(199)}\u{1F600}...`],
+    ['a space before the cut', `${'a'.repeat(199)} b`, `${'a'.repeat(199)}...`],
+  ])('shortens a result with %s', async (_name, content, shown) => {
+    const [entry] = await entries();
+    await searchFor([{ ...entry!, content }, memory(content)]);
+    const rows = [...document.querySelectorAll('button.fitem .ftt')];
+    expect(rows.map((el) => el.textContent)).toEqual([shown, shown]);
+  });
+
+});
