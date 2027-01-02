@@ -26,7 +26,7 @@ vi.mock('@/features/hooks', () => ({
   useMarkAllNotificationsRead: () => ({ mutate: markAll }),
 }));
 
-import { NotificationsBell } from './NotificationsBell';
+import { NotificationsBell, NotificationRow } from './NotificationsBell';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -69,5 +69,28 @@ describe('NotificationsBell', () => {
     fireEvent.click(screen.getByRole('button', { name: /unread notifications/i }));
     fireEvent.click(screen.getByText('Mark all read'));
     expect(markAll).toHaveBeenCalled();
+  });
+
+  it('uses the alert icon and failed styling for report_failed notifications', () => {
+    const base = {
+      title: 'Report failed',
+      body: 'Export failed.',
+      link: 'sessions/s1',
+      read: false,
+      createdAt: new Date().toISOString(),
+    };
+    const { container } = render(
+      <>
+        <NotificationRow n={{ ...base, id: 'n-report-failed', kind: 'report_failed' }} onOpen={vi.fn()} />
+        <NotificationRow n={{ ...base, id: 'n-run-failed', kind: 'run_failed' }} onOpen={vi.fn()} />
+        <NotificationRow n={{ ...base, id: 'n-server', kind: 'infra' }} onOpen={vi.fn()} />
+      </>,
+    );
+    const reportIcon = container.querySelector('.ntf-ic.report_failed');
+    const runFailedIcon = container.querySelector('.ntf-ic.run_failed');
+    const serverIcon = container.querySelector('.ntf-ic.infra');
+    expect(reportIcon).not.toBeNull();
+    expect(reportIcon?.querySelector('svg')?.innerHTML).toBe(runFailedIcon?.querySelector('svg')?.innerHTML);
+    expect(reportIcon?.querySelector('svg')?.innerHTML).not.toBe(serverIcon?.querySelector('svg')?.innerHTML);
   });
 });

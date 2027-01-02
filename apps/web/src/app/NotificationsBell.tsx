@@ -21,6 +21,7 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
         <Icon name="check" />
       );
     case 'run_failed':
+    case 'report_failed':
       return (
         <Icon name="alert" />
       );

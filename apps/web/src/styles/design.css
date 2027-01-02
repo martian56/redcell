@@ -750,7 +750,8 @@
   fill: none;
   stroke-width: 1.6;
 }
-.ntf-ic.run_failed {
+.ntf-ic.run_failed,
+.ntf-ic.report_failed {
   color: var(--crit);
 }
 .ntf-ic.finding {
