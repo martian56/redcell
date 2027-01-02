@@ -134,7 +134,7 @@ export function TerminalsPanel() {
               data-tip="Close terminal"
               aria-label={`Close ${s.label}`}
               onClick={() => void closeTab(s.id)}
-              className="mr-2 rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel focus-visible:opacity-100 group-hover:opacity-100"
+              className="mr-2 rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel focus-visible:opacity-100 group-hover:opacity-100 phone:mr-0 phone:flex phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)] phone:items-center phone:justify-center phone:opacity-100"
             >
               <Icon name="close" size={12} />
             </button>
