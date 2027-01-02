@@ -864,10 +864,6 @@
       0.09,
       0.34
     ],
-    "google/gemma-4-31B-it-Ultra": [
-      0.27,
-      0.76
-    ],
     "google/gemma-4-31B-it": [
       0.2,
       0.4
@@ -927,10 +923,6 @@
     "openai/gpt-oss-20b": [
       0.03,
       0.14
-    ],
-    "openai/gpt-oss-120b-Ultra": [
-      0.2,
-      0.95
     ],
     "openai/gpt-oss-120b": [
       0.037,
