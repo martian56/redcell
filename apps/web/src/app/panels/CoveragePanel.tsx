@@ -10,10 +10,10 @@ function Ring({ pct }: { pct: number }) {
   const r = 36;
   const c = 2 * Math.PI * r;
   const filled = (pct / 100) * c;
-  const color = pct >= 75 ? 'var(--green)' : pct >= 40 ? 'var(--amber)' : 'var(--red)';
+  const color = pct >= 75 ? 'var(--ok)' : pct >= 40 ? 'var(--med)' : 'var(--crit)';
   return (
     <svg viewBox="0 0 80 80" className="h-20 w-20">
-      <circle cx="40" cy="40" r={r} fill="none" stroke="var(--border)" strokeWidth="6" />
+      <circle cx="40" cy="40" r={r} fill="none" stroke="var(--line)" strokeWidth="6" />
       <circle
         cx="40"
         cy="40"
@@ -84,7 +84,7 @@ export function CoveragePanel() {
                   <td className="px-3 py-2">
                     <span
                       className="inline-block h-2.5 w-2.5 rounded-full"
-                      style={{ background: h.tested ? 'var(--green)' : 'var(--red)' }}
+                      style={{ background: h.tested ? 'var(--ok)' : 'var(--crit)' }}
                     />
                   </td>
                   <td className="px-3 py-2 font-mono text-text">{h.host}</td>
