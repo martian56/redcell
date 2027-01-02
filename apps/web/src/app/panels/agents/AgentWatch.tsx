@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Agent, Decision, EventMsg, Finding } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
+import { copyText } from '@/lib/clipboard';
 import { fmtCost, fmtDuration, fmtShort, hhmmss, sevVar } from '@/lib/format';
 import { eventText } from '@/lib/plan';
 import { parseCompaction } from '@/lib/compaction';
@@ -31,12 +32,44 @@ export function previewOf(output: string): { text: string; cut: boolean } {
   return { text, cut: text.length < output.length };
 }
 
+function OutputCopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  return (
+    <button
+      type="button"
+      aria-label={copied ? 'Copied' : 'Copy output'}
+      className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded text-faint transition-colors hover:bg-elev hover:text-text phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
+      onClick={() => {
+        void copyText(text).then((ok) => {
+          if (!ok) return;
+          setCopied(true);
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => setCopied(false), 1500);
+        });
+      }}
+    >
+      {copied ? (
+        <Icon name="check" className="h-3.5 w-3.5 text-accent" />
+      ) : (
+        <Icon name="copy" className="h-3.5 w-3.5" />
+      )}
+    </button>
+  );
+}
+
 function Output({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
   const { text: short, cut } = previewOf(text);
   return (
-    <div className="mt-1.5 rounded-[6px] border border-border bg-bg2">
-      <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words px-2.5 py-2 font-mono text-[11px] leading-relaxed text-muted">
+    <div className="relative mt-1.5 rounded-[6px] border border-border bg-bg2">
+      <OutputCopyButton text={text} />
+      <pre className="max-h-[420px] overflow-auto whitespace-pre-wrap break-words py-2 pl-2.5 pr-9 font-mono text-[11px] leading-relaxed text-muted phone:min-h-[calc(var(--rc-tap-min)+8px)] phone:pr-[calc(var(--rc-tap-min)+8px)]">
         {open ? text : short}
       </pre>
       {cut ? (
