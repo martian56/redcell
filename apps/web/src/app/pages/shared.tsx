@@ -202,10 +202,16 @@ export function FilterMenu({
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     document.addEventListener('mousedown', onDown);
-    const target = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0];
-    target?.focus();
     return () => document.removeEventListener('mousedown', onDown);
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const focused = document.activeElement;
+    if (focused !== buttonRef.current && focused !== document.body) return;
+    const target = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0];
+    target?.focus();
+  }, [open, options.length]);
 
   const close = () => {
     setOpen(false);

@@ -75,3 +75,25 @@ it('closes when the focus or a click leaves it', async () => {
   await user.click(document.body);
   expect(screen.queryByRole('menu')).toBeNull();
 });
+
+it('moves the focus to an option when the options arrive in an open menu', async () => {
+  const user = userEvent.setup();
+  const menu = (options: { value: string; label: string }[]) => (
+    <FilterMenu prefix="Session: " value="b" onChange={() => undefined} options={options} />
+  );
+  const a = { value: 'a', label: 'Alpha' };
+  const b = { value: 'b', label: 'Beta' };
+  const { rerender } = render(menu([]));
+  const button = screen.getByRole('button', { name: 'Session: All' });
+  button.focus();
+  await user.keyboard('{Enter}');
+  expect(button).toHaveFocus();
+
+  rerender(menu([a, b]));
+  expect(option('Beta')).toHaveFocus();
+  await user.keyboard('{ArrowUp}');
+  expect(option('Alpha')).toHaveFocus();
+
+  rerender(menu([a, b, { value: 'c', label: 'Gamma' }]));
+  expect(option('Alpha')).toHaveFocus();
+});
