@@ -94,7 +94,8 @@ describe('deletes ask first', () => {
     {
       what: 'a session', ui: <table><tbody><SessionRow s={session} onOpen={vi.fn()} /></tbody></table>,
       open: () => screen.getByRole('button', { name: 'Delete Acme web' }),
-      says: 'Delete session "Acme web"? This cannot be undone.', call: h.removeSession.mutate, id: 'ses-1',
+      says: 'Delete session "Acme web"? Its runs, findings, files and reports are deleted too. This cannot be undone.',
+      call: h.removeSession.mutate, id: 'ses-1',
     },
     {
       what: 'a report', ui: <ReportsPanel />, open: () => document.querySelector('[data-tip="Delete report"]')!,

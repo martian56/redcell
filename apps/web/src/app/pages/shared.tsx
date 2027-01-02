@@ -158,7 +158,7 @@ function SessionCells({
               e.stopPropagation();
               confirm({
                 title: 'Delete session',
-                body: `Delete session "${s.name}"? This cannot be undone.`,
+                body: `Delete session "${s.name}"? Its runs, findings, files and reports are deleted too. This cannot be undone.`,
                 action: 'Delete',
                 run: () => remove.mutate(s.id),
               });
