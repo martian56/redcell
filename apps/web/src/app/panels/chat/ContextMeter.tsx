@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Agent, RunContext } from '@redcell/api-client';
 import { cn } from '@/lib/cn';
@@ -202,6 +202,10 @@ export function ContextMeter({
     };
   }, [open]);
 
+  useEffect(() => {
+    if (open === 'pinned') panel.current?.focus();
+  }, [open]);
+
   const agent = context?.agent;
   if (!runId || !context || !agent || !hasContext(agent)) return null;
 
@@ -210,6 +214,17 @@ export function ContextMeter({
   };
   const leave = (e: PointerEvent) => {
     if (e.pointerType === 'mouse') later(() => setOpen((o) => (o === 'hover' ? false : o)), CLOSE_DELAY);
+  };
+  // The dialog is at the end of the body, so Tab has to go on from the meter
+  const onTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab') return;
+    const items = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')];
+    const at = document.activeElement;
+    const leaves = e.shiftKey ? at === e.currentTarget || at === items[0] : at === (items.at(-1) ?? e.currentTarget);
+    if (!leaves) return;
+    if (e.shiftKey) e.preventDefault();
+    button.current?.focus();
+    setOpen(false);
   };
   const color = TONE_COLOR[contextTone(agent, context.compactAtTokens)];
   const short = contextShort(agent);
@@ -245,6 +260,8 @@ export function ContextMeter({
           style={place}
           role="dialog"
           aria-label="Context"
+          tabIndex={-1}
+          onKeyDown={onTab}
           className="fixed z-50 overflow-auto rounded-xl border border-border2 bg-panel p-3.5 text-left shadow-lg"
         >
           <MeterPopover
