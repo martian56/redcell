@@ -1097,7 +1097,7 @@ export function createMockClient(): ApiClient {
   };
 
   const waitingMessages: ChatMessage[] = [];
-  const answering = new Set<string>();
+  const answering = new Map<string, ReturnType<typeof setTimeout>>();
 
   const deliverQueued = (runId: string, toRun = runId): boolean => {
     const at = waitingMessages.findIndex((m) => m.runId === runId);
@@ -1112,12 +1112,27 @@ export function createMockClient(): ApiClient {
   };
 
   const answerLater = (runId: string, ms: number, answer: () => void) => {
-    answering.add(runId);
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       answer();
       answering.delete(runId);
       deliverQueued(runId);
     }, ms);
+    answering.set(runId, timer);
+  };
+
+  const isLive = (runId: string) => {
+    const status = db.runs.find((r) => r.id === runId)?.status;
+    return status === 'running' || status === 'queued' || status === 'paused';
+  };
+
+  const stopAnswer = (runId: string): boolean => {
+    const timer = answering.get(runId);
+    if (timer === undefined || isLive(runId)) return false;
+    clearTimeout(timer);
+    answering.delete(runId);
+    postAssistant(runId, 'Stopped.', { type: 'stopped' });
+    deliverQueued(runId);
+    return true;
   };
 
   const runReply = (runId: string, text: string) =>
@@ -2253,9 +2268,7 @@ export function createMockClient(): ApiClient {
         const pending = pendingStart.delete(runId);
         const lastSaid = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'assistant');
         const starting = !!planning && pending && lastSaid?.card?.type === 'start' && CONFIRM.test(text);
-        const status = db.runs.find((r) => r.id === runId)?.status;
-        const live = status === 'running' || status === 'queued' || status === 'paused';
-        if (!live && !starting && (answering.has(runId) || waitingMessages.some((m) => m.runId === runId))) {
+        if (!isLive(runId) && !starting && (answering.has(runId) || waitingMessages.some((m) => m.runId === runId))) {
           const waiting: ChatMessage = { ...msg, queued: true };
           waitingMessages.push(waiting);
           return structuredClone(waiting);
@@ -2286,6 +2299,26 @@ export function createMockClient(): ApiClient {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This message is no longer in the queue.' });
         }
         waitingMessages.splice(at, 1);
+      },
+      async sendQueued(runId, messageId) {
+        await delay();
+        const at = waitingMessages.findIndex((m) => m.runId === runId && m.id === messageId);
+        if (at < 0) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This message is no longer in the queue.' });
+        }
+        waitingMessages.unshift(...waitingMessages.splice(at, 1));
+        if (!stopAnswer(runId)) deliverQueued(runId);
+      },
+      async stopReply(runId, messageId) {
+        await delay();
+        if (db.runs.find((r) => r.id === runId)?.status === 'running') {
+          postAssistant(runId, 'Any running commands were cancelled. The run continues.', { type: 'stopped' });
+          return;
+        }
+        const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
+        if ((messageId && messageId !== last?.id) || !stopAnswer(runId)) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'There is no reply in progress to stop.' });
+        }
       },
       async transcribe(runId) {
         await delay(400);

@@ -596,7 +596,8 @@ export type SettingsField = keyof SessionSettingsValues;
 export type ChatCard =
   | { type: 'settings'; values: SessionSettingsValues; changed: SettingsField[] }
   | { type: 'start'; summary: string; values: SessionSettingsValues }
-  | { type: 'retry' };
+  | { type: 'retry' }
+  | { type: 'stopped' };
 
 export interface StartSessionResult {
   session: Session;
