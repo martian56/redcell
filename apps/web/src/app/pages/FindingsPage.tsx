@@ -51,6 +51,7 @@ export function FindingsPage() {
   const listRef = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
   const [dialog, setDialog] = useState<{ mode: 'create' } | { mode: 'edit'; finding: Finding } | null>(null);
+  const [fallbackId, setFallbackId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     return (findings ?? [])
@@ -58,7 +59,15 @@ export function FindingsPage() {
       .sort((a, b) => sevRank[a.severity] - sevRank[b.severity] || b.cvss - a.cvss);
   }, [findings, sev, status]);
 
-  const selId = filtered.some((f) => f.id === selParam) ? selParam : (filtered[0]?.id ?? null);
+  const selId = filtered.some((f) => f.id === selParam)
+    ? selParam
+    : filtered.some((f) => f.id === fallbackId)
+      ? fallbackId
+      : (filtered[0]?.id ?? null);
+
+  useEffect(() => {
+    if (selId !== fallbackId) setFallbackId(selId);
+  }, [selId, fallbackId]);
 
   const sel = filtered.find((f) => f.id === selId) ?? null;
   const references = (sel?.references ?? []).map((r) => r.trim()).filter(Boolean);
@@ -133,6 +142,7 @@ export function FindingsPage() {
           onChange={(v) => {
             setSessionId(v);
             setSelId('', 'replace');
+            setFallbackId(null);
           }}
           icon
           options={list.map((s) => ({ value: s.id, label: s.name }))}
