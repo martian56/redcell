@@ -476,6 +476,7 @@ EXECUTOR_TOOLS = [
                             "cvss": {"type": "number", "description": "CVSS 3.1 base score 0-10."},
                             "location": {"type": "string"},
                             "cwe": {"type": "string"},
+                            "evidence": {"type": "string", "description": "Short proof: the output, or for code the source lines with their numbers, that shows the issue."},
                         },
                     },
                 },
