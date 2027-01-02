@@ -139,7 +139,7 @@ function FindingDetail({ finding, noiseProfile }: { finding: Finding; noiseProfi
       {finding.remediation ? (
         <div>
           <Label>Remediation</Label>
-          <p className="text-xs text-muted">{finding.remediation}</p>
+          <p className="whitespace-pre-wrap text-xs text-muted">{finding.remediation}</p>
         </div>
       ) : null}
       {finding.retestStatus ? (
