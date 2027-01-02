@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { EventMsg, ListQuery } from '@redcell/api-client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { EventMsg, ListQuery, RunStatus } from '@redcell/api-client';
 
 const h = vi.hoisted(() => ({ api: null as unknown }));
 
@@ -23,7 +24,7 @@ function makeEvents(count: number): EventMsg[] {
   });
 }
 
-function mockEvents(store: EventMsg[]) {
+function mockEvents(store: EventMsg[], status: RunStatus = 'running') {
   const history = vi.fn(async (_runId: string, params?: ListQuery) => {
     const offset = params?.offset ?? 0;
     const limit = params?.limit ?? store.length;
@@ -34,8 +35,20 @@ function mockEvents(store: EventMsg[]) {
       history,
       subscribe: () => () => undefined,
     },
+    runs: {
+      get: vi.fn(async (id: string) => ({ id, status })),
+    },
   };
   return history;
+}
+
+function renderPanel() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <LiveFeedPanel />
+    </QueryClientProvider>,
+  );
 }
 
 beforeEach(() => {
@@ -49,7 +62,7 @@ afterEach(() => {
 it('loads older events when clicking Show earlier without hiding current rows, then hides the button', async () => {
   const store = makeEvents(120);
   const history = mockEvents(store);
-  render(<LiveFeedPanel />);
+  renderPanel();
 
   expect(await screen.findByText('step 120')).toBeInTheDocument();
   expect(screen.getByText('step 41')).toBeInTheDocument();
@@ -79,7 +92,7 @@ it('loads older events when clicking Show earlier without hiding current rows, t
 
 it('hides Show earlier when there are fewer than 80 events', async () => {
   mockEvents(makeEvents(25));
-  render(<LiveFeedPanel />);
+  renderPanel();
 
   expect(await screen.findByText('step 25')).toBeInTheDocument();
   expect(screen.getByText('step 1')).toBeInTheDocument();
@@ -88,7 +101,7 @@ it('hides Show earlier when there are fewer than 80 events', async () => {
 
 it('hides Show earlier once a run with exactly 80 events returns no older rows', async () => {
   mockEvents(makeEvents(80));
-  render(<LiveFeedPanel />);
+  renderPanel();
 
   expect(await screen.findByText('step 80')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Show earlier' }));
@@ -101,7 +114,7 @@ it('hides Show earlier once a run with exactly 80 events returns no older rows',
 it('keeps current rows and shows an error when loading earlier events fails, then retries', async () => {
   const store = makeEvents(95);
   const history = mockEvents(store);
-  render(<LiveFeedPanel />);
+  renderPanel();
 
   expect(await screen.findByText('step 95')).toBeInTheDocument();
   history.mockRejectedValueOnce(new Error('503'));
@@ -115,4 +128,38 @@ it('keeps current rows and shows an error when loading earlier events fails, the
   expect(await screen.findByText('step 1')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show earlier' })).toBeNull();
+});
+
+it('shows a spinner instead of Waiting for activity while history is still loading', async () => {
+  h.api = {
+    events: {
+      history: vi.fn(() => new Promise<EventMsg[]>(() => undefined)),
+      subscribe: () => () => undefined,
+    },
+    runs: {
+      get: vi.fn(async (id: string) => ({ id, status: 'running' as const })),
+    },
+  };
+  const { container } = renderPanel();
+
+  expect(await screen.findByRole('status', { name: 'Loading activity' })).toBeInTheDocument();
+  expect(container.querySelector('.animate-spin')).toBeInTheDocument();
+  expect(screen.queryByText('Waiting for activity.')).toBeNull();
+  expect(screen.queryByText('This run has no recorded activity.')).toBeNull();
+});
+
+it('says a completed run has no recorded activity when history resolves empty', async () => {
+  mockEvents([], 'completed');
+  renderPanel();
+
+  expect(await screen.findByText('This run has no recorded activity.')).toBeInTheDocument();
+  expect(screen.queryByRole('status', { name: 'Loading activity' })).toBeNull();
+});
+
+it('says Waiting for activity on a running run once empty history resolves', async () => {
+  mockEvents([], 'running');
+  renderPanel();
+
+  expect(await screen.findByText('Waiting for activity.')).toBeInTheDocument();
+  expect(screen.queryByRole('status', { name: 'Loading activity' })).toBeNull();
 });

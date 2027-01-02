@@ -119,8 +119,17 @@ it('loads what an earlier run missed when a new run starts while the chat is off
   history.mockRestore();
 });
 
+function renderFeed() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={qc}>
+      <LiveFeedPanel />
+    </QueryClientProvider>,
+  );
+}
+
 it('puts missed activity in its place, newest first', async () => {
-  render(<LiveFeedPanel />);
+  renderFeed();
   await settle();
   act(() => h.eventLinks[0]!(false));
   expect(screen.getByRole('status')).toHaveTextContent(LOST);
@@ -142,7 +151,7 @@ it('puts missed activity in its place, newest first', async () => {
 
 it('clears a failed load once a reconnect brings the activity in', async () => {
   const load = vi.spyOn(h.api.events, 'history').mockRejectedValueOnce(new Error('503'));
-  render(<LiveFeedPanel />);
+  renderFeed();
   await settle();
   expect(screen.getByRole('alert')).toHaveTextContent('Could not load the activity.');
   act(() => h.eventLinks[0]!(false));
