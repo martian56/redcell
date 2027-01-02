@@ -8,16 +8,18 @@ const h = vi.hoisted(() => {
     createdAt: '2026-12-01T09:00:00Z', findingsCount: 0,
     severityCounts: { critical: 0, high: 0, medium: 0, low: 0, info: 0 }, servers: [],
   });
+  const initial = [
+    session('one', 'active', 'running'),
+    session('two', 'active', 'paused'),
+    session('three', 'active', 'completed'),
+    session('four', 'active', null),
+    session('five', 'planning', null),
+    session('six', 'archived', 'running'),
+    session('seven', 'archived', 'completed'),
+  ];
   return {
-    sessions: [
-      session('one', 'active', 'running'),
-      session('two', 'active', 'paused'),
-      session('three', 'active', 'completed'),
-      session('four', 'active', null),
-      session('five', 'planning', null),
-      session('six', 'archived', 'running'),
-      session('seven', 'archived', 'completed'),
-    ],
+    initial,
+    sessions: initial as typeof initial | undefined,
   };
 });
 
@@ -45,4 +47,33 @@ it('counts only sessions with a live run as active', () => {
   expect(screen.getByText('1 archived')).toBeInTheDocument();
   expect(screen.getByText('Idle · completed')).toBeInTheDocument();
   expect(screen.getByText('Paused')).toBeInTheDocument();
+});
+
+it('shows an empty message when sessions have loaded and the list is empty', () => {
+  h.sessions = [];
+  try {
+    render(
+      <MemoryRouter>
+        <OverviewPage />
+      </MemoryRouter>,
+    );
+    const cell = screen.getByText('No sessions yet. Start one with New session.').closest('td');
+    expect(cell).toHaveAttribute('colspan', '8');
+  } finally {
+    h.sessions = h.initial;
+  }
+});
+
+it('does not show the empty message before sessions have loaded', () => {
+  h.sessions = undefined;
+  try {
+    render(
+      <MemoryRouter>
+        <OverviewPage />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText('No sessions yet. Start one with New session.')).toBeNull();
+  } finally {
+    h.sessions = h.initial;
+  }
 });
