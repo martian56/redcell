@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate } from 'react-router-dom';
 import type { Notification, NotificationKind } from '@redcell/api-client';
@@ -7,6 +7,7 @@ import {
   useMarkNotificationRead,
   useNotifications,
 } from '@/features/hooks';
+import { useRestoreFocusOnClose } from '@/components/ui/Dialog';
 import { TimeAgo } from '@/components/ui/TimeAgo';
 import { Icon } from '@/components/ui/Icon';
 
@@ -72,6 +73,73 @@ export function NotificationRow({
   );
 }
 
+interface PopupPos {
+  left: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+}
+
+function NotificationsPopup({
+  popRef,
+  pos,
+  unread,
+  items,
+  onMarkAll,
+  onOpenItem,
+  onSeeAll,
+}: {
+  popRef: RefObject<HTMLDivElement | null>;
+  pos: PopupPos;
+  unread: number;
+  items: Notification[];
+  onMarkAll: () => void;
+  onOpenItem: (id: string, link?: string) => void;
+  onSeeAll: () => void;
+}) {
+  useRestoreFocusOnClose(popRef);
+
+  useEffect(() => {
+    if (!popRef.current?.contains(document.activeElement)) popRef.current?.focus();
+  }, [popRef]);
+
+  return createPortal(
+    <div
+      ref={popRef}
+      role="dialog"
+      aria-label="Notifications"
+      tabIndex={-1}
+      className="ntf-panel outline-none"
+      style={{ position: 'fixed', ...pos, width: WIDTH }}
+    >
+      <div className="ntf-head">
+        <span className="ntf-title">Notifications</span>
+        <button
+          type="button"
+          className="ntf-all"
+          disabled={unread === 0}
+          onClick={onMarkAll}
+        >
+          Mark all read
+        </button>
+      </div>
+      <div className="ntf-list">
+        {items.length === 0 ? (
+          <div className="ntf-empty">Nothing yet. Runs, findings and reports show up here.</div>
+        ) : (
+          items.slice(0, 12).map((n) => (
+            <NotificationRow key={n.id} n={n} onOpen={(x) => onOpenItem(x.id, x.link)} />
+          ))
+        )}
+      </div>
+      <button type="button" className="ntf-foot" onClick={onSeeAll}>
+        See all notifications
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
 export function NotificationsBell({ below = false }: { below?: boolean }) {
   const { data: feed } = useNotifications();
   const markRead = useMarkNotificationRead();
@@ -83,7 +151,7 @@ export function NotificationsBell({ below = false }: { below?: boolean }) {
 
   const wrapRef = useRef<HTMLDivElement>(null);
   const popRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; maxHeight: number } | null>(null);
+  const [pos, setPos] = useState<PopupPos | null>(null);
   const open = pos !== null;
 
   const place = useCallback(() => {
@@ -140,49 +208,20 @@ export function NotificationsBell({ below = false }: { below?: boolean }) {
         <Icon name="bell" />
         {unread > 0 ? <span className="ntf-dot" /> : null}
       </button>
-      {open && pos
-        ? createPortal(
-            <div
-              ref={popRef}
-              role="dialog"
-              aria-label="Notifications"
-              className="ntf-panel"
-              style={{ position: 'fixed', ...pos, width: WIDTH }}
-            >
-              <div className="ntf-head">
-                <span className="ntf-title">Notifications</span>
-                <button
-                  type="button"
-                  className="ntf-all"
-                  disabled={unread === 0}
-                  onClick={() => markAll.mutate()}
-                >
-                  Mark all read
-                </button>
-              </div>
-              <div className="ntf-list">
-                {items.length === 0 ? (
-                  <div className="ntf-empty">Nothing yet. Runs, findings and reports show up here.</div>
-                ) : (
-                  items.slice(0, 12).map((n) => (
-                    <NotificationRow key={n.id} n={n} onOpen={(x) => openItem(x.id, x.link)} />
-                  ))
-                )}
-              </div>
-              <button
-                type="button"
-                className="ntf-foot"
-                onClick={() => {
-                  close();
-                  navigate('/notifications');
-                }}
-              >
-                See all notifications
-              </button>
-            </div>,
-            document.body,
-          )
-        : null}
+      {open && pos ? (
+        <NotificationsPopup
+          popRef={popRef}
+          pos={pos}
+          unread={unread}
+          items={items}
+          onMarkAll={() => markAll.mutate()}
+          onOpenItem={openItem}
+          onSeeAll={() => {
+            close();
+            navigate('/notifications');
+          }}
+        />
+      ) : null}
     </div>
   );
 }
