@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from redcell_core import attachments as attachment_files
@@ -107,6 +106,7 @@ from redcell_core.schemas import (
 from redcell_core.security import current_login_id, current_user
 from redcell_core.shell_output import pick_buffer
 from redcell_core.signing import signed
+from redcell_core.skills import skill_slug
 from redcell_core.storage import storage
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -256,11 +256,15 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
         await _check_server(s, body.server_id)
     for sv in body.servers:
         await _check_server(s, sv.server_id)
+        if sv.role not in session_servers_repo.VALID_ROLES:
+            raise HTTPException(422, f"invalid server role: {sv.role}")
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
     exclusions = [e.strip() for e in body.exclusions if e.strip()]
     if problem := draft.exclusion_problem(exclusions):
         raise HTTPException(422, problem)
+    if body.noise_profile not in draft.NOISE:
+        raise HTTPException(422, f"noise_profile must be one of {', '.join(draft.NOISE)}.")
     if body.model:
         await check_models(s, [(body.provider, body.model)])
     row = await sessions_repo.create(s, {
@@ -270,7 +274,7 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
         "status": "active", "server_id": body.server_id, "proxy_id": body.proxy_id or None,
         "vpn_profile_id": body.vpn_profile_id or None,
         "provider": body.provider, "model": body.model,
-        "interception_mode": body.interception_mode,
+        "interception_mode": body.interception_mode, "noise_profile": body.noise_profile,
     })
     if body.server_id:
         await session_servers_repo.attach(s, row.id, body.server_id, "execution")
@@ -1096,10 +1100,6 @@ async def run_decisions(rid: str, s: AsyncSession = Depends(db),
     return [Decision.model_validate(d) for d in rows]
 
 
-def _playbook_slug(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-
-
 async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) -> list[str]:
     """Canonical names of the playbooks attached to a message, or a 422 naming the first that
     is unknown, turned off, or not meant for this session's kind."""
@@ -1109,7 +1109,7 @@ async def _resolve_playbooks(s: AsyncSession, run, requested: list[str] | None) 
     kind = (session.kind if session is not None else None) or "general"
     available = {}
     for skill in await skills_repo.effective(s):
-        available.setdefault(_playbook_slug(skill.name), skill)
+        available.setdefault(skill_slug(skill.name), skill)
         available[skill.name.lower()] = skill
     names: list[str] = []
     for raw in requested:

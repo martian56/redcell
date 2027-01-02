@@ -359,3 +359,30 @@ async def test_a_custom_endpoint_without_an_address_is_never_called(monkeypatch,
     await run()
     assert called[0]["api_base"] == base
     assert task != "speak" or called[0]["voice"] == "alloy"
+
+
+@pytest.mark.parametrize(
+    ("caps", "expected"),
+    [
+        (None, "mp3"),
+        (types.SimpleNamespace(formats=["wav", "pcm"]), "wav"),
+        (types.SimpleNamespace(formats=["pcm", "opus"]), "pcm"),
+        (types.SimpleNamespace(formats=["opus", "aac"]), "opus"),
+    ],
+)
+def test_pick_format_prefers_mp3_then_wav_then_pcm_then_first(caps, expected):
+    assert media.pick_format(caps) == expected
+
+
+@pytest.mark.parametrize(
+    ("caps", "expected"),
+    [
+        (types.SimpleNamespace(price={"per_million_chars": 15}), 0.045),
+        (types.SimpleNamespace(price={"per_second": 0.0002}), 0.04),
+        (types.SimpleNamespace(price={"per_million_tokens": [0.6, 12]}), 0.06045),
+        (None, 0.0),
+        (types.SimpleNamespace(price={"per_million_tokens": [1]}), 0.0),
+    ],
+)
+def test_speech_cost_by_pricing_model(caps, expected):
+    assert media.speech_cost(caps, "a" * 3000) == expected

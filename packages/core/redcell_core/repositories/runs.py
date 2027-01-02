@@ -276,10 +276,6 @@ async def engagement_count(s: AsyncSession, sid: str) -> int:
     return int(await s.scalar(stmt) or 0)
 
 
-async def has_engagement_run(s: AsyncSession, sid: str) -> bool:
-    return await engagement_count(s, sid) > 0
-
-
 async def default_name(s: AsyncSession, sid: str, instruction: str | None, brief: str | None) -> str:
     earlier = await engagement_count(s, sid)
     if not earlier and not (instruction or "").strip():
