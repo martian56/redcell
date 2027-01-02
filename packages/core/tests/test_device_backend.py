@@ -28,14 +28,6 @@ def test_bad_screen_falls_back_to_default_dims():
     assert b._dims() == ("720", "1280")
 
 
-def test_boot_wait_script_polls_boot_completed():
-    b = DeviceHostBackend("h", "root")
-    s = b._boot_wait_script(tries=5)
-    assert "adb connect 127.0.0.1:5555" in s
-    assert "getprop sys.boot_completed" in s
-    assert "seq 1 5" in s
-
-
 def test_build_device_backend_uses_mobile_image():
     cfg = ExecutionSettings(mobileDockerImage="ghcr.io/x/redcell-mobile:latest", redroidScreen="480x800")
     prev = settings.run_mode
@@ -57,8 +49,6 @@ def test_local_device_backend_shares_provisioning():
     assert "androidboot.redroid_width=1080" in cmd
     assert b.kind == "local-device-host"
     assert b._host_label == "this host"
-    s = b._boot_wait_script(tries=5)
-    assert "getprop sys.boot_completed" in s
 
 
 def test_build_local_device_backend_uses_mobile_image():

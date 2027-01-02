@@ -26,6 +26,7 @@ export interface Fixtures {
   listeners: Listener[];
   proxy: MockProxyEntry[];
   hosts: Host[];
+  coverage: { hostId: string; tool: string; hits: number; lastTested: string }[];
   loot: LootItem[];
   chat: ChatMessage[];
   servers: Server[];
@@ -221,6 +222,13 @@ export function makeFixtures(): Fixtures {
     { id: 'h4', sessionId: s1, host: 'web-01.internal.acme-corp.io', ip: '10.0.3.9', ports: [{ port: 22, service: 'ssh', version: 'OpenSSH 9.6' }, { port: 80, service: 'http' }], tech: ['Apache'], source: 'reverse-shell' },
   ];
 
+  const coverage: Fixtures['coverage'] = [
+    { hostId: 'h1', tool: 'nmap', hits: 2, lastTested: minutesAgo(38) },
+    { hostId: 'h1', tool: 'sqlmap', hits: 5, lastTested: minutesAgo(4) },
+    { hostId: 'h2', tool: 'httpx', hits: 3, lastTested: minutesAgo(21) },
+    { hostId: 'h4', tool: 'nmap', hits: 1, lastTested: minutesAgo(9) },
+  ];
+
   const loot: LootItem[] = [
     { id: 'l1', sessionId: s1, kind: 'credential', label: 'admin@acme-corp.io', value: 'Spr1ng2026!', source: 'users_dump.csv', ts: minutesAgo(5) },
     { id: 'l2', sessionId: s1, kind: 'hash', label: 'svc_deploy', value: '$2b$12$e9Xk...', source: 'acme_prod.users', ts: minutesAgo(8) },
@@ -401,7 +409,7 @@ export function makeFixtures(): Fixtures {
       createdAt: minutesAgo(900),
     },
   ];
-  return { sessions, runs, findings, shells, listeners, proxy, hosts, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
+  return { sessions, runs, findings, shells, listeners, proxy, hosts, coverage, loot, chat, servers, proxies, vpnProfiles, reports: [], files };
 }
 
 /** Terminal output lines for the mock shell stream, by shell kind. */
