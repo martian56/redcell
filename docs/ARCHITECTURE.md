@@ -26,8 +26,17 @@ flowchart LR
 - **`apps/api`** - FastAPI. REST routers, WebSocket fan-out, cookie/JWT auth. It
   does **not** run agents: it queues a run and relays worker output to the browser.
 - **`apps/worker`** - an `arq` worker. Consumes jobs from Redis and executes them:
-  `run_engagement`, `resume_running` (checkpoint recovery on restart),
-  `operate_shell`, `generate_report`.
+  - `run_engagement` - runs an engagement.
+  - `plan_turn` - runs one turn of a session's planning conversation.
+  - `resume_running` - checkpoint recovery on restart.
+  - `operate_shell` - runs an interactive operator shell.
+  - `generate_report` - generates a report.
+  - `retest_finding` - retests a single finding (notifies if its status changes).
+  - `retest_findings` - retests multiple findings for a session with one summary
+    notification.
+  - `reindex_embeddings` - embeds knowledge entries and run summaries (also a cron
+    job every 10 minutes and at startup).
+  - `compact_run` - compacts an idle run's context.
 - **`packages/core/redcell_core`** - the shared library:
   - `engine/` - the agent loop (`runner.py`, a LangGraph plan/act loop over an
     orchestrator and executor agents), the structured tools (`nmap`, `webscan`,

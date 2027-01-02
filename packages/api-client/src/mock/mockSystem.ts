@@ -143,6 +143,9 @@ export function createMockSystem(): ApiClient['system'] {
   });
 
   return {
+    async health() {
+      return { status: 'ok', checks: { db: 'ok', redis: 'ok', storage: 'ok' } };
+    },
     async version() {
       await delay();
       offline();
@@ -152,7 +155,7 @@ export function createMockSystem(): ApiClient['system'] {
     async update() {
       await delay(300);
       settle();
-      if (active) throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'an update is already in progress' });
+      if (active) throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'An update is already in progress.' });
       const id = `upd-${Math.random().toString(16).slice(2, 10).padEnd(8, '0')}`;
       active = { id, started: Date.now(), startedAt: new Date().toISOString(), from: installed, to: latest.version };
       return { started: true, id, detail: 'Update started (mock).' };

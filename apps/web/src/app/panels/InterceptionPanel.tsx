@@ -8,7 +8,7 @@ import {
   useDeleteInterceptionRule,
   useDecideInterceptionEvent,
 } from '@/features/hooks';
-import { timeAgo } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -44,8 +44,8 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
   const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
     decide.mutate(
       approveToolForRun
-        ? { status, decidedBy: 'human', approveToolForRun: true }
-        : { status, decidedBy: 'human' },
+        ? { status, approveToolForRun: true }
+        : { status },
     );
 
   return (
@@ -61,7 +61,7 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
       </td>
       <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
         <FieldName>When</FieldName>
-        {timeAgo(event.createdAt)}
+        <TimeAgo iso={event.createdAt} />
       </td>
       <td className="px-3 py-2 panel-card-actions">
         <span className="flex flex-wrap items-center gap-1.5">
@@ -253,7 +253,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
                       {rule.action}
                     </span>
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Created">{timeAgo(rule.createdAt)}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Created"><TimeAgo iso={rule.createdAt} /></td>
                   <td className="px-3 py-2 panel-card-actions">
                     <Button
                       variant="ghost"
@@ -310,7 +310,7 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
             </td>
             <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Decided by">{ev.decidedBy || '-'}</td>
             <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
-              {ev.decidedAt ? timeAgo(ev.decidedAt) : '-'}
+              {ev.decidedAt ? <TimeAgo iso={ev.decidedAt} /> : '-'}
             </td>
           </tr>
         ))}
@@ -337,21 +337,25 @@ export function InterceptionPanel() {
         <span className="mr-2 font-mono text-[10px] uppercase tracking-wider text-faint">
           Interception
         </span>
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => setTab(t.key)}
-            className={cn(
-              'rounded-[var(--radius)] px-2.5 py-1 font-mono text-[11px] transition-colors',
-              tab === t.key
-                ? 'bg-elev text-text'
-                : 'text-muted hover:bg-elev/50 hover:text-text',
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
+        <div className="flex items-center gap-1" role="tablist" aria-label="Interception">
+          {tabs.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={tab === t.key}
+              onClick={() => setTab(t.key)}
+              className={cn(
+                'rounded-[var(--radius)] px-2.5 py-1 font-mono text-[11px] transition-colors',
+                tab === t.key
+                  ? 'bg-elev text-text'
+                  : 'text-muted hover:bg-elev/50 hover:text-text',
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {tab === 'pending' && <PendingTab sessionId={sessionId} />}

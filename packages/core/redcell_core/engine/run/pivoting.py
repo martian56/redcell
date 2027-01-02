@@ -40,7 +40,7 @@ class PivotMixin:
             return None
         return {"error": f"blocked: this shell is on {remote}, which is excluded; do not touch excluded hosts"}
 
-    async def _shell_exec(self, args: dict[str, Any], source: str = "orchestrator") -> dict[str, Any]:
+    async def _shell_exec_block(self, args: dict[str, Any]) -> dict[str, Any] | None:
         shell_id = str(args.get("shellId", "")).strip()
         command = str(args.get("command", "")).strip()
         if not shell_id or not command:
@@ -53,14 +53,20 @@ class PivotMixin:
             return {"error": "reverse shell not found in this session"}
         if shell.kind != "reverse" or shell.status != "running":
             return {"error": "target must be a running reverse shell"}
-        if (blocked := await self._excluded_shell_block(shell) or await self._exclusion_block(command)):
+        return await self._excluded_shell_block(shell) or await self._exclusion_block(command)
+
+    async def _shell_exec(self, args: dict[str, Any], source: str = "orchestrator") -> dict[str, Any]:
+        if (blocked := await self._shell_exec_block(args)):
             return blocked
+        shell_id = str(args.get("shellId", "")).strip()
+        command = str(args.get("command", "")).strip()
         await self._event(source, "tool", f"[shell {shell_id[:8]}] $ {command[:100]}")
         try:
             timeout = float(args.get("timeout", 30) or 30)
         except (TypeError, ValueError):
             timeout = 30.0
-        result = await pivot.FootholdRunner(self.bus, shell_id).run(command, timeout=min(timeout, 300))
+        runner = pivot.FootholdRunner(self.bus, shell_id, shell_type="auto")
+        result = await runner.run(command, timeout=min(timeout, 300))
         await self._advance_phase("Post-Exploitation")
         output, note = await self._clip_output(result.output)
         out = {"output": output, "exitCode": result.exit_code, "timedOut": result.timed_out}
