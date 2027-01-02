@@ -105,7 +105,7 @@ export function DevicePanel() {
     <div className="flex h-full flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-2">
         <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Device</span>
-        <span className="min-w-0 truncate font-mono text-[10px] text-muted">
+        <span role="status" className="min-w-0 truncate font-mono text-[10px] text-muted">
           {status === 'disconnected' || status === 'error'
             ? 'device not up yet (it boots on the first mobile run; Reconnect to retry)'
             : status}

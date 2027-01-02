@@ -528,4 +528,16 @@ describe('BrowserPanel', () => {
     act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 4 }));
     expect(screen.getByText(/agent has control/)).toBeInTheDocument();
   });
+
+  it('announces connection and control state changes via role="status"', async () => {
+    render(<BrowserPanel />);
+    const status = await screen.findByRole('status');
+    expect(status).toHaveTextContent('connected');
+
+    await takeControl();
+    expect(status).toHaveTextContent(/connected\s*·\s*you have control/);
+
+    act(() => h.instances[0]?.serverClosed());
+    expect(status).toHaveTextContent(/disconnected/);
+  });
 });
