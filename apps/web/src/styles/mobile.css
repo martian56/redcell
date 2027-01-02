@@ -192,9 +192,6 @@
 :where(.rc-phone) .prow .pm {
   overflow-wrap: anywhere;
 }
-:where(.rc-phone) .chatcard {
-  height: 420px;
-}
 :where(.rc-phone) .filters {
   flex-wrap: wrap;
 }
