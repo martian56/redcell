@@ -44,6 +44,12 @@ export function FindingsPage() {
     return [...list].sort((a, b) => b.findingsCount - a.findingsCount)[0]?.id ?? '';
   }, [list, sessionParam]);
 
+  useEffect(() => {
+    if (sessionId && sessionParam !== sessionId) {
+      setSessionId(sessionId, 'replace');
+    }
+  }, [sessionId, sessionParam, setSessionId]);
+
   const findingsQuery = useFindings(sessionId || null);
   const { data: findings, isLoading: findingsLoading } = findingsQuery;
   const setStatusM = useSetFindingStatus();
