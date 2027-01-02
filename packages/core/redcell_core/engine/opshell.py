@@ -58,7 +58,7 @@ async def _make_backend(shell_id: str, on_status: OnOutput | None = None):
             proxy_url = proxy_url_with_creds(proxy, await proxies_repo.get_secret(s, session.proxy_id))
         needs_vpn = bool(session.vpn_profile_id)
         vpn_state = session.vpn_state or {}
-        exec_name = f"redcell-exec-{session.id[:12]}"
+        exec_name = f"redcell-exec-{session.id}"
     if needs_vpn:
         if vpn_state.get("status") not in ("connected", "reconnecting"):
             raise TerminalError("this session goes out through a VPN that is not connected. "

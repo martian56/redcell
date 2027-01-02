@@ -314,7 +314,7 @@ async def ws_browser(ws: WebSocket, session_id: str) -> None:
     if session.server_id:
         await ws.close(code=4403)  # live view for remote servers not supported yet
         return
-    container = f"redcell-exec-{session_id[:12]}"
+    container = f"redcell-exec-{session_id}"
     await ws.accept()
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -409,7 +409,7 @@ async def ws_device(ws: WebSocket, session_id: str) -> None:
             server = await servers_repo.get(s, row.server_id)
             secret = await servers_repo.get_secret(s, row.server_id)
 
-    container = f"redcell-exec-{session_id[:12]}"
+    container = f"redcell-exec-{session_id}"
     cap = (f"adb connect {_DEVICE_SERIAL} >/dev/null 2>&1; "
            f"adb -s {_DEVICE_SERIAL} exec-out screencap -p")
 

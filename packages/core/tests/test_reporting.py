@@ -209,7 +209,7 @@ def test_json_export_lists_the_ports_of_each_host():
 
 
 def test_findings_index_shows_the_whole_finding_id_on_one_line():
-    ids = ["RC-57d2e1ab", "RC-00000000", "RC-98765432"]
+    ids = ["RC-57d2e1ab", "RC-00000000", "RC-98765432", "RC-57d2e1ab98765432", "RC-" + "0" * 16]
     findings = [SimpleNamespace(id=i, title="t", severity="high", cvss=None, status="open") for i in ids]
     table = pdf_mod._findings_index(pdf_mod._styles(), findings)
     table.wrap(170 * mm, 250 * mm)

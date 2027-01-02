@@ -171,7 +171,7 @@ def rollup_of(rows: list[Finding], title: str, location: str, text: str, cwe=Non
     from ..finding_match import candidate, covers, title_families
 
     by_id = {row.id: row for row in rows}
-    cited = [fid for fid in dict.fromkeys(re.findall(r"\bRC-[0-9a-f]{8}\b", text or "")) if fid in by_id]
+    cited = [fid for fid in dict.fromkeys(re.findall(r"\bRC-[0-9a-f]{8,16}\b", text or "")) if fid in by_id]
     if len(cited) >= 2:
         new = candidate(title, canonical_location(location), cwe, default)
         restated = all(new.families & candidate(by_id[f].title, canonical_location(by_id[f].location),

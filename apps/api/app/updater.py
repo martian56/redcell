@@ -17,7 +17,7 @@ DATA_ROOT = "/var/lib/redcell"
 STALL_SECONDS = 40 * 60
 GONE_GRACE_SECONDS = 120
 ERROR_TAIL = 1500
-_ID = re.compile(r"^upd-[0-9a-f]{8}$")
+_ID = re.compile(r"^upd-[0-9a-f]{8,16}$")
 
 STEPS: list[tuple[str, str]] = [
     ("files", "Refresh the install files"),

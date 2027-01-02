@@ -635,7 +635,7 @@ class LiveRunner(
             self.llm = LlmClient(llm_cfg, fallbacks=[LlmClient(c) for c in fallback_cfgs], raise_overflow=True)
         if self.backend is None:
             # Name the container per session so a session's runs reuse it.
-            exec_name = f"redcell-exec-{self.session_id[:12]}"
+            exec_name = f"redcell-exec-{self.session_id}"
             mobile_hosts = self.role_servers.get("mobile") or []
             if self.kind == "mobile" and mobile_hosts:
                 dev = mobile_hosts[0]
