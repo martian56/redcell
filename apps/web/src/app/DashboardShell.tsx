@@ -120,7 +120,7 @@ export function DashboardShell() {
   const flipTheme = () => {
     toggleTheme();
     force((n) => n + 1);
-    closeMenu();
+    setMenu(null);
   };
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Tab') {
@@ -250,7 +250,15 @@ export function DashboardShell() {
                 </span>
               </button>
               <div className="menu-sep" role="separator" />
-              <button type="button" role="menuitem" className="menu-item" onClick={flipTheme}>
+              <button
+                type="button"
+                role="menuitem"
+                className="menu-item"
+                onClick={() => {
+                  flipTheme();
+                  closeMenu();
+                }}
+              >
                 Toggle theme
               </button>
               <div className="menu-sep" role="separator" />

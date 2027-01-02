@@ -143,3 +143,24 @@ it('works as a menu with the keyboard', async () => {
   expect(side.queryByRole('menu')).toBeNull();
   expect(account).toHaveFocus();
 });
+
+it('keeps the focus on the theme button of the header, and returns it from the account menu', async () => {
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter initialEntries={['/findings']}>
+        <DashboardShell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  const theme = within(document.querySelector('header')!).getByRole('button', { name: 'Toggle theme' });
+  await user.click(theme);
+  expect(theme).toHaveFocus();
+
+  const side = within(screen.getByRole('complementary'));
+  const account = side.getAllByRole('button').find((b) => b.getAttribute('aria-haspopup') === 'menu')!;
+  await user.click(account);
+  await user.click(side.getByRole('menuitem', { name: 'Toggle theme' }));
+  expect(side.queryByRole('menu')).toBeNull();
+  expect(account).toHaveFocus();
+});
