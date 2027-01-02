@@ -1631,7 +1631,7 @@ export function ChatPanel() {
                           isUser ? 'right-0 flex-row-reverse' : 'left-0 flex-row',
                           m.id === lastAssistantId && !pending
                             ? 'mt-1 opacity-100'
-                            : 'absolute top-full z-10 opacity-0 focus-within:opacity-100 group-hover:opacity-100',
+                            : 'absolute top-full z-10 opacity-0 focus-within:opacity-100 group-hover:opacity-100 phone:static phone:mt-1 phone:opacity-100',
                         )}
                       >
                         <CopyButton text={m.text} />
