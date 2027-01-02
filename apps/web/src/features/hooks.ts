@@ -1051,7 +1051,7 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
 const REPLY_POLL_MS = 1000;
 export const REPLY_WAIT_MS = 10 * 60_000;
 
-export function useReplyInProgress(runId: string | null, expecting: boolean, last?: ChatMessage): boolean {
+export function useReplyInProgress(runId: string | null, expecting: boolean, last?: ChatMessage): string | null {
   const api = useApi();
   const lastMessageId = last?.id;
   const unanswered = () =>
@@ -1065,7 +1065,7 @@ export function useReplyInProgress(runId: string | null, expecting: boolean, las
   useEffect(() => {
     if (runId && lastMessageId) void refetch();
   }, [runId, lastMessageId, refetch]);
-  return !!runId && !!data?.messageId;
+  return (runId && data?.messageId) || null;
 }
 
 export function useStopReply(runId: string | null) {

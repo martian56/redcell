@@ -201,6 +201,17 @@ describe('messages sent while the chat is thinking', () => {
     expect((await h.client.runs.get('run-acme-1')).status).toBe('running');
   });
 
+  it('stops the reply the server names, also on a run that was resumed meanwhile', async () => {
+    h.ui.activeSessionId = 'ses-acme';
+    h.ui.activeRunId = 'run-acme-1';
+    vi.spyOn(h.client.chat, 'replyInProgress').mockResolvedValue({ messageId: 'm-before-the-resume' });
+    const stop = vi.spyOn(h.client.chat, 'stopReply').mockResolvedValue(undefined);
+    renderPanel();
+    await screen.findByText(/This is the page after signing in/);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop current step' }));
+    await waitFor(() => expect(stop).toHaveBeenCalledWith('run-acme-1', 'm-before-the-resume'));
+  });
+
   it('leaves Thinking when there was no reply left to stop', async () => {
     renderPanel();
     await screen.findByText('What are you testing?');

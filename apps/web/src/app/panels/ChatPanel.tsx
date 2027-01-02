@@ -651,8 +651,8 @@ export function ChatPanel() {
   const chatStatus = otherLive ? otherLive.status : run?.status;
   const runIsLive = chatStatus === 'running' || chatStatus === 'queued' || chatStatus === 'paused';
   const [expecting, setPending] = useState(false);
-  const replying = useReplyInProgress(runIsLive ? null : chatRunId, expecting, messages[messages.length - 1]);
-  const pending = expecting || replying;
+  const replying = useReplyInProgress(chatRunId, expecting, messages[messages.length - 1]);
+  const pending = expecting || !!replying;
   const [retrying, setRetrying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrap = useRef<HTMLDivElement>(null);
@@ -1192,8 +1192,8 @@ export function ChatPanel() {
     !playbooks.length &&
     voice.state === 'idle';
   const stopCurrent = () => {
-    const answeringTo = [...messages].reverse().find((m) => m.role === 'operator' && m.runId === chatRunId);
-    stopReply.mutate(answeringTo?.id, {
+    const lastSent = [...messages].reverse().find((m) => m.role === 'operator' && m.runId === chatRunId);
+    stopReply.mutate(replying ?? lastSent?.id, {
       onError: (err) => {
         if (errorStatus(err) === 409) setPending(false);
       },
