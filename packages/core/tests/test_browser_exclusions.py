@@ -500,8 +500,8 @@ async def test_api_start_browser_syncs_exclusions_before_starting(monkeypatch):
     res = await resources._start_browser(session)
     assert res["ok"] is True
     assert len(calls) == 2
-    assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-12345678", "rc-browser", "exclusions")
-    assert calls[1] == ("docker", "exec", "redcell-exec-ses-12345678", "rc-browserd", "start")
+    assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-1234567890ab", "rc-browser", "exclusions")
+    assert calls[1] == ("docker", "exec", "redcell-exec-ses-1234567890ab", "rc-browserd", "start")
 
 
 SHARED_MATCHER = (
@@ -1132,12 +1132,12 @@ async def test_api_browser_start_passes_session_proxy_env_and_scrubs_creds(monke
     assert "supersecret" not in str(res["detail"])
     assert "proxy.local:8080" in str(res["detail"])
     assert len(calls) == 2
-    assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-99999999", "rc-browser", "exclusions")
+    assert calls[0][:5] == ("docker", "exec", "redcell-exec-ses-999999999999", "rc-browser", "exclusions")
     assert f"http_proxy={PROXY_WITH_LOGIN}" in calls[1]
     assert f"https_proxy={PROXY_WITH_LOGIN}" in calls[1]
     assert f"all_proxy={PROXY_WITH_LOGIN}" in calls[1]
     assert "NO_PROXY=localhost,127.0.0.1,::1" in calls[1]
-    assert calls[1][-3:] == ("redcell-exec-ses-99999999", "rc-browserd", "start")
+    assert calls[1][-3:] == ("redcell-exec-ses-999999999999", "rc-browserd", "start")
 
 
 def _upstream_proxy(mod, tmp_path, exclusions, answers, reply=b"HTTP/1.1 200 OK\r\n\r\n", **upstream):

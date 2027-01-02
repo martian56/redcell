@@ -679,7 +679,7 @@ def _last_json_object(text: str) -> dict[str, object]:
 async def _start_browser(session: SessionRow, *, proxy_env: dict[str, str] | None = None) -> dict[str, object]:
     if session.server_id:
         return {"ok": False, "detail": "live browser view is local-only for now"}
-    container = f"redcell-exec-{session.id[:12]}"
+    container = f"redcell-exec-{session.id}"
     exclusions = [str(e).strip() for e in (session.exclusions or []) if str(e).strip()]
     ok, raw = await _docker_exec(container, "rc-browser", "exclusions", json.dumps(exclusions))
     parsed = _last_json_object(raw) if ok else {}

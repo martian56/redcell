@@ -359,7 +359,7 @@ def _findings_index(st, findings, kind: str = "", operator_fields=None) -> Table
             _p(_status_label(f.status, kind), _status_style(st, f.status)),
         ])
     status_w = 28 * mm if kind == "code" else 24 * mm
-    t = Table(rows, colWidths=[26 * mm, None, 26 * mm, 14 * mm, status_w], repeatRows=1)
+    t = Table(rows, colWidths=[41 * mm, None, 26 * mm, 14 * mm, status_w], repeatRows=1)
     t.setStyle(TableStyle(style))
     return t
 

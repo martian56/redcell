@@ -477,7 +477,7 @@ class PlanningRunner(LiveRunner):
             await self._load_vpn(s, session, proxy_url)
         vpn_kind = self._vpn_spec.kind if self._vpn_spec else None
         return build_backend(exec_cfg, server=server, server_secret=secret, proxy_url=proxy_url,
-                             name=f"redcell-plan-{self.session_id[:12]}", vpn=vpn_kind)
+                             name=f"redcell-plan-{self.session_id}", vpn=vpn_kind)
 
     async def _propose(self, fields: dict[str, Any]) -> dict[str, Any]:
         if not await self._still_planning():

@@ -247,7 +247,7 @@ async def test_operator_terminal_opens_in_the_session_vpn_container(monkeypatch)
                                                               "profile_id": vid}})
         backend = await opshell._make_backend(sh.id)
         assert isinstance(backend, Probe)
-        assert built["name"] == f"redcell-exec-{sid[:12]}" and built["vpn"] == "openvpn" and built["server"] is None
+        assert built["name"] == f"redcell-exec-{sid}" and built["vpn"] == "openvpn" and built["server"] is None
     finally:
         monkeypatch.setattr(settings, "run_mode", "sim")
         await _cleanup(sid, rid, vid)

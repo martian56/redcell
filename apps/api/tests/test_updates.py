@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from redcell_core import seed
 from redcell_core.db import engine, session_scope
 from redcell_core.models import Notification, SystemUpdate
+from redcell_core.repositories import ids
 from redcell_core.repositories import settings as settings_repo
 from redcell_core.repositories import system_updates as updates_repo
 from redcell_core.schemas import User
@@ -198,7 +199,8 @@ def test_build_steps_reports_a_skipped_step():
     assert steps[0]["startedAt"] == "t1" and steps[0]["finishedAt"] == "t2"
 
 
-def test_launch_runs_updater_with_state_volume(monkeypatch):
+@pytest.mark.parametrize("update_id", ["upd-0123abcd", ids.new_id("upd")], ids=["old id", "new id"])
+def test_launch_runs_updater_with_state_volume(monkeypatch, update_id):
     monkeypatch.setenv("REDCELL_COMPOSE_DIR", "/srv/redcell")
     monkeypatch.setenv("HOSTNAME", "abc123")
     seen = []
@@ -210,12 +212,12 @@ def test_launch_runs_updater_with_state_volume(monkeypatch):
         return 0, "container-id"
 
     monkeypatch.setattr(updater, "_exec", fake_exec)
-    assert asyncio.run(updater.launch("upd-0123abcd")) is True
+    assert asyncio.run(updater.launch(update_id)) is True
     run = seen[-1]
     assert run[:4] == ("docker", "run", "-d", "--rm")
     assert "redcell_redcell_data:/state" in run and "/srv/redcell:/srv/redcell" in run
     assert run[run.index("-w") + 1] == "/srv/redcell"
-    assert "RC_UPDATE_ID=upd-0123abcd" in run and "RC_COMPOSE_DIR=/srv/redcell" in run
+    assert f"RC_UPDATE_ID={update_id}" in run and "RC_COMPOSE_DIR=/srv/redcell" in run
     with pytest.raises(ValueError):
         asyncio.run(updater.launch("upd-x; rm -rf /"))
 
