@@ -4,9 +4,11 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const nav = vi.fn();
+const acme = { id: 'ses-42', name: 'Acme External', client: 'Acme Corp', targets: ['acme.com'] };
+let sessions = [acme];
 vi.mock('react-router-dom', () => ({ useNavigate: () => nav }));
 vi.mock('@/features/hooks', () => ({
-  useSessions: () => ({ data: [{ id: 'ses-42', name: 'Acme External', client: 'Acme Corp', targets: ['acme.com'] }] }),
+  useSessions: () => ({ data: sessions }),
   useServers: () => ({ data: [{ id: 'srv-1', name: 'kali-eu', host: '10.0.0.5' }] }),
   useProxies: () => ({ data: [{ id: 'px-1', label: 'burp', url: 'http://127.0.0.1:8080' }] }),
   useVpnProfiles: () => ({
@@ -64,6 +66,25 @@ describe('CommandPalette', () => {
     expect(input).not.toHaveAttribute('aria-activedescendant');
   });
 
+  it('keeps a result picked when the picked one goes away', () => {
+    sessions = [acme, { ...acme, id: 'ses-43', name: 'Acme Internal' }];
+    try {
+      const { rerender } = render(<CommandPalette open onClose={() => {}} />);
+      const input = screen.getByRole('combobox', { name: 'Search' });
+      const picked = () => screen.getByRole('option', { selected: true });
+      fireEvent.change(input, { target: { value: 'acme' } });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(picked()).toHaveTextContent('Acme Internal');
+
+      sessions = [acme];
+      rerender(<CommandPalette open onClose={() => {}} />);
+      expect(picked()).toHaveTextContent('Acme External');
+      expect(input).toHaveAttribute('aria-activedescendant', picked().id);
+    } finally {
+      sessions = [acme];
+    }
+  });
+
   it('scrolls the highlighted item into view with the arrow keys', () => {
     const original = Element.prototype.scrollIntoView;
     const scrollIntoView = vi.fn();
@@ -114,15 +135,9 @@ describe('CommandPalette', () => {
     expect(input).toHaveFocus();
 
     await user.tab({ shift: true });
-    const paletteButtons = screen.getByRole('dialog', { name: 'Command palette' }).querySelectorAll('button');
-    expect(paletteButtons[paletteButtons.length - 1]).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Page behind' })).not.toHaveFocus();
-
+    expect(input).toHaveFocus();
     await user.tab();
     expect(input).toHaveFocus();
-
-    await user.tab();
-    expect(paletteButtons[0]).toHaveFocus();
 
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();

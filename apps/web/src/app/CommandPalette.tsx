@@ -47,7 +47,7 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   const { data: proxies } = useProxies();
   const { data: vpnProfiles } = useVpnProfiles();
   const [q, setQ] = useState('');
-  const [active, setActive] = useState(0);
+  const [highlighted, setActive] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,6 +83,8 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
     const hit = (it: Item) => `${it.label} ${it.sub ?? ''} ${it.keywords ?? ''}`.toLowerCase().includes(query);
     return [...ACTIONS, ...PAGES, ...entities].filter(hit).slice(0, 50);
   }, [q, entities]);
+  // A refresh can leave fewer results than before
+  const active = Math.min(highlighted, Math.max(items.length - 1, 0));
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -148,10 +150,10 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
               else if (e.key === 'Escape') onClose();
               else if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setActive((a) => (a + 1) % Math.max(items.length, 1));
+                setActive((active + 1) % Math.max(items.length, 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setActive((a) => (a - 1 + items.length) % Math.max(items.length, 1));
+                setActive((active - 1 + items.length) % Math.max(items.length, 1));
               }
             }}
           />
@@ -177,6 +179,7 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
                     type="button"
                     id={`${listId}-${i}`}
                     role="option"
+                    tabIndex={-1}
                     aria-selected={i === active}
                     data-index={i}
                     className={`palette-item${i === active ? ' act' : ''}`}
