@@ -169,7 +169,13 @@ export function FindingsPage() {
               <LoadError what="the findings" onRetry={findingsQuery.refetch} />
             ) : filtered.length === 0 ? (
               <div className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                {findingsLoading || sessions === undefined || (!sessionId && list.length > 0) ? 'Loading...' : 'No findings match.'}
+                {findingsLoading || sessions === undefined || (!sessionId && list.length > 0)
+                  ? 'Loading...'
+                  : list.length === 0
+                    ? 'No sessions yet.'
+                    : (findings ?? []).length === 0
+                      ? 'No findings in this session yet.'
+                      : 'No findings match these filters.'}
               </div>
             ) : (
               filtered.map((f) => {
