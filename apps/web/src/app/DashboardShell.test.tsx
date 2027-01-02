@@ -99,3 +99,25 @@ it('names the New session button on a phone', async () => {
     style.remove();
   }
 });
+
+it.each([
+  ['Win32', 'Ctrl K'],
+  ['Linux x86_64', 'Ctrl K'],
+  ['MacIntel', '⌘K'],
+])('shows the search shortcut for %s as %s', (platform, expected) => {
+  const spy = vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue(platform);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <MemoryRouter initialEntries={['/sessions']}>
+          <DashboardShell />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const side = screen.getByRole('complementary');
+    const search = within(side).getByRole('button', { name: /Search/ });
+    expect(search.querySelector('.kbd')).toHaveTextContent(expected);
+  } finally {
+    spy.mockRestore();
+  }
+});
