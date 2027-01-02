@@ -730,6 +730,21 @@ describe('messages sent while the chat is busy', () => {
     expect(await client.chat.queue(session.activeRunId!)).toEqual([]);
     expect((await client.chat.history(run.id)).map((m) => m.text)).toEqual(['skip the blog']);
   });
+
+  it('answers the messages handed to a run one after another, so stop leaves no reply behind', async () => {
+    const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
+    await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
+    await client.chat.send(session.activeRunId!, 'two');
+    await client.chat.send(session.activeRunId!, 'three');
+    const { run } = await client.sessions.start(session.id);
+    await client.runs.stop(run.id);
+    await client.chat.stopReply(run.id);
+    await client.chat.stopReply(run.id);
+    await new Promise((r) => setTimeout(r, 2500));
+    expect((await client.chat.history(run.id)).map((m) => (m.role === 'operator' || m.card ? m.text : 'reply'))).toEqual([
+      'two', 'three', 'Stopped.', 'Stopped.',
+    ]);
+  });
 });
 
 describe('chat media', () => {

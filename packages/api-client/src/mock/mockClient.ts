@@ -1098,6 +1098,7 @@ export function createMockClient(): ApiClient {
 
   const waitingMessages: ChatMessage[] = [];
   const answering = new Map<string, ReturnType<typeof setTimeout>>();
+  const unanswered = new Map<string, string[]>();
 
   const deliverQueued = (runId: string, toRun = runId): boolean => {
     const at = waitingMessages.findIndex((m) => m.runId === runId);
@@ -1115,9 +1116,15 @@ export function createMockClient(): ApiClient {
     const timer = setTimeout(() => {
       answer();
       answering.delete(runId);
-      deliverQueued(runId);
+      answerNext(runId);
     }, ms);
     answering.set(runId, timer);
+  };
+
+  const answerNext = (runId: string) => {
+    const text = unanswered.get(runId)?.shift();
+    if (text === undefined) deliverQueued(runId);
+    else runReply(runId, text);
   };
 
   const isLive = (runId: string) => {
@@ -1131,12 +1138,14 @@ export function createMockClient(): ApiClient {
     clearTimeout(timer);
     answering.delete(runId);
     postAssistant(runId, 'Stopped.', { type: 'stopped' });
-    deliverQueued(runId);
+    answerNext(runId);
     return true;
   };
 
-  const runReply = (runId: string, text: string) =>
-    answerLater(runId, 950, () => void postAssistant(runId, assistantReply(text)));
+  const runReply = (runId: string, text: string) => {
+    if (answering.has(runId)) unanswered.set(runId, [...(unanswered.get(runId) ?? []), text]);
+    else answerLater(runId, 950, () => void postAssistant(runId, assistantReply(text)));
+  };
 
   const planReply = (runId: string, text: string) => {
     answerLater(runId, 900, () => {
