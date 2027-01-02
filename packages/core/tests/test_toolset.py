@@ -554,3 +554,22 @@ async def test_run_secret_scan_counts_accepted_findings_when_rejected(monkeypatc
     assert len(out2["omitted"]) == 5
     assert "2 skipped" in out2["note"]
     assert "5 omitted" in out2["note"]
+
+
+async def test_run_secret_scan_reports_when_scan_limit_is_truncated(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(201)]
+    r = _runner("\n".join(lines), exit_code=0)
+
+    async def fake_finding(f, **kw):
+        return {"recorded": True}
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["ok"] is True
+    assert out["secrets"] == 200
+    assert out["recorded"] == 30
+    assert out["not_recorded"] == 170
+    assert out["truncated"] is True
+    assert len(out["omitted"]) == 170
+    assert "lower bounds" in out["note"]
+    assert "narrower path" in out["note"]

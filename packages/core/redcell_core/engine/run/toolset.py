@@ -121,10 +121,12 @@ class ToolsetMixin:
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
         from .. import secrets_scan
         path = str(args.get("path") or "/src").strip() or "/src"
-        res = await self._exec(secrets_scan.build_grep_command(path, max_hits=_SECRET_SCAN_LIMIT))
+        res = await self._exec(secrets_scan.build_grep_command(path, max_hits=_SECRET_SCAN_LIMIT + 1))
         if self._was_interrupted(res):
             return {"interrupted": True}
-        hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "", max_hits=_SECRET_SCAN_LIMIT)
+        raw_hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "", max_hits=_SECRET_SCAN_LIMIT + 1)
+        scan_truncated = len(raw_hits) > _SECRET_SCAN_LIMIT
+        hits = raw_hits[:_SECRET_SCAN_LIMIT]
         attempted = hits[:_SECRET_RECORD_LIMIT]
         omitted = hits[_SECRET_RECORD_LIMIT:]
         recorded_count = 0
@@ -148,8 +150,21 @@ class ToolsetMixin:
             limit_info["not_recorded"] = not_recorded
             if omitted:
                 limit_info["omitted"] = [f"{h['file']}:{h['line']}" for h in omitted]
-            limit_info["note"] = _secret_limit_note(
+            note = _secret_limit_note(
                 len(hits), recorded_count, len(omitted), rejected
+            )
+            if scan_truncated:
+                limit_info["truncated"] = True
+                note += (
+                    f" The scan hit the {_SECRET_SCAN_LIMIT}-match limit, so totals are lower bounds; "
+                    "scan narrower path values to inspect remaining matches."
+                )
+            limit_info["note"] = note
+        elif scan_truncated:
+            limit_info["truncated"] = True
+            limit_info["note"] = (
+                f"The scan hit the {_SECRET_SCAN_LIMIT}-match limit, so totals are lower bounds; "
+                "scan narrower path values to inspect remaining matches."
             )
         return {
             "ok": True,
