@@ -319,7 +319,9 @@ export function SettingsPage() {
                                   .slice(0, 3)
                                   .map((m) => `${m} (${modelMetaText(factsOf(p.id, m))})`)
                                   .join(', ')
-                              : 'no key needed'}
+                              : p.needsKey
+                                ? 'No models listed. Type the model name when you pick a model.'
+                                : 'No key needed'}
                           </div>
                         </div>
                         {has ? (

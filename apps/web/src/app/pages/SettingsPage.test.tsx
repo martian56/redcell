@@ -17,12 +17,13 @@ const h = vi.hoisted(() => {
   const mutation = { mutateAsync: async () => undefined, isPending: false };
   const removeKey = { mutateAsync: vi.fn(async (_providerId?: string) => undefined), isPending: false };
   const clearNgrok = { mutateAsync: vi.fn(async (_none?: undefined) => undefined), isPending: false };
-  return { settings, mutation, removeKey, clearNgrok, keys: [] as unknown[], ngrok: false };
+  const providers = [{ id: 'openai', label: 'OpenAI', models: ['gpt'], needsKey: true }];
+  return { settings, mutation, removeKey, clearNgrok, providers, keys: [] as unknown[], ngrok: false };
 });
 
 vi.mock('@/features/hooks', () => ({
   useSettings: () => ({ data: h.settings }),
-  useProviders: () => ({ data: [{ id: 'openai', label: 'OpenAI', models: ['gpt'], needsKey: true }] }),
+  useProviders: () => ({ data: h.providers }),
   useProviderKeys: () => ({ data: h.keys }),
   useCapabilities: () => ({ data: undefined }),
   useNgrokStatus: () => ({ data: { configured: h.ngrok } }),
@@ -397,6 +398,27 @@ describe('SettingsPage browser notifications', () => {
       expect(screen.getByText('Enabled')).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('SettingsPage model providers', () => {
+  it('tells the user to type a model name when a keyed provider lists no models', () => {
+    const prev = h.providers;
+    h.providers = [
+      { id: 'custom', label: 'Custom endpoint', models: [], needsKey: true },
+      { id: 'ollama', label: 'Ollama', models: [], needsKey: false },
+    ];
+    try {
+      renderPage('/settings');
+      const customRow = screen.getByText('Custom endpoint').closest('.prow') as HTMLElement;
+      expect(customRow).toHaveTextContent('No models listed. Type the model name when you pick a model.');
+      expect(customRow).not.toHaveTextContent(/no key needed/i);
+
+      const ollamaRow = screen.getByText('Ollama').closest('.prow') as HTMLElement;
+      expect(ollamaRow).toHaveTextContent('No key needed');
+    } finally {
+      h.providers = prev;
     }
   });
 });
