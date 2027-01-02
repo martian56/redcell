@@ -1324,6 +1324,18 @@ describe('inline approvals in chat', () => {
     );
   });
 
+  it('gives Approve, Approve all, and Deny a 44 px tap height on a phone while keeping h-7 on desktop', async () => {
+    h.sessionHistory.mockResolvedValue([]);
+    h.api.interceptions.listEvents.mockResolvedValue([pendingApproval] as never);
+    renderPanel();
+
+    const card = (await screen.findByText('Waiting for approval')).closest('[data-approval-id="ie-1"]') as HTMLElement;
+    for (const name of ['Approve', 'Approve all of this kind for this run', 'Deny']) {
+      const btn = within(card).getByRole('button', { name });
+      expect(btn).toHaveClass('h-7', 'phone:h-auto', 'phone:min-h-[var(--rc-tap-min)]');
+    }
+  });
+
   it('scrolls and highlights the targeted approval card when approvalFocus is set', async () => {
     const scrollIntoView = vi.fn();
     const orig = Element.prototype.scrollIntoView;
