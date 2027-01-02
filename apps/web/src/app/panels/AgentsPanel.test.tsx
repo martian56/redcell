@@ -120,6 +120,24 @@ describe('agents list', () => {
     await renderPanel();
     expect(within(group('Stopped')).getByText('Stopped before it finished')).toBeInTheDocument();
   });
+
+  it('shows each agent status as text when sorted by tokens', async () => {
+    await renderPanel();
+    fireEvent.click(screen.getByText('Sort by status'));
+    fireEvent.click(within(screen.getByRole('listbox')).getByText('Tokens'));
+    expect(screen.queryByRole('region')).not.toBeInTheDocument();
+    const failedRow = screen.getByRole('button', { name: /Try the admin page/ });
+    expect(within(failedRow).getByText('Failed')).toBeInTheDocument();
+    const runningRow = screen.getByRole('button', { name: /Test the login form/ });
+    expect(within(runningRow).getByText('Running')).toBeInTheDocument();
+    expect(new URLSearchParams(search).get('agentSort')).toBe('tokens');
+  });
+
+  it('does not repeat the Done status label on rows grouped under Done', async () => {
+    await renderPanel('/?agentDone=open');
+    const doneRow = within(group('Done')).getByRole('button', { name: /Finished job 2/ });
+    expect(within(doneRow).queryByText('Done')).not.toBeInTheDocument();
+  });
 });
 
 describe('agents graph', () => {
