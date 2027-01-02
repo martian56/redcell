@@ -186,6 +186,22 @@ describe('KnowledgePage origins', () => {
     expect(within(dialog).getByLabelText('Confidence (0.0 to 1.0)')).toHaveClass('input');
   });
 
+  it('keeps the chosen category when clicking the Category label', async () => {
+    renderAt('/knowledge');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));
+    const dialog = await screen.findByRole('dialog');
+    const group = within(dialog).getByRole('group', { name: 'Category' });
+    const pitfall = within(group).getByRole('button', { name: 'pitfall' });
+    const technique = within(group).getByRole('button', { name: 'technique' });
+    fireEvent.click(pitfall);
+    expect(pitfall).toHaveAttribute('aria-pressed', 'true');
+    expect(technique).toHaveAttribute('aria-pressed', 'false');
+
+    fireEvent.click(within(group).getByText('Category'));
+    expect(pitfall).toHaveAttribute('aria-pressed', 'true');
+    expect(technique).toHaveAttribute('aria-pressed', 'false');
+  });
+
   it('opens an empty form again after saving a new entry', async () => {
     renderAt('/knowledge');
     fireEvent.click(await screen.findByRole('button', { name: 'Add entry' }));

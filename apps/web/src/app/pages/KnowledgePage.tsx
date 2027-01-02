@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { EngagementMemory, KnowledgeEntry, Session } from '@redcell/api-client';
 import {
@@ -124,6 +124,7 @@ function KnowledgeDialog({
   const [category, setCategory] = useState(initial?.category ?? 'technique');
   const [tags, setTags] = useState(initial?.tags?.join(', ') ?? '');
   const [confidence, setConfidence] = useState(String(initial?.confidence ?? 1.0));
+  const categoryLabelId = useId();
 
   return (
     <Dialog
@@ -163,21 +164,22 @@ function KnowledgeDialog({
             placeholder="Describe the technique, pattern, or finding..."
           />
         </label>
-        <label className="flex flex-col gap-1 text-xs font-medium">
-          Category
+        <div className="flex flex-col gap-1 text-xs font-medium" role="group" aria-labelledby={categoryLabelId}>
+          <span id={categoryLabelId}>Category</span>
           <div className="flex gap-1.5 flex-wrap">
             {CATEGORIES.map((c) => (
               <button
                 key={c}
                 type="button"
                 className={`chip${c === category ? ' active' : ''}`}
+                aria-pressed={c === category}
                 onClick={() => setCategory(c)}
               >
                 {c}
               </button>
             ))}
           </div>
-        </label>
+        </div>
         <label className="flex flex-col gap-1 text-xs font-medium">
           Tags (comma-separated)
           <input
