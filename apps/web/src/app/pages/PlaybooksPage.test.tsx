@@ -83,7 +83,7 @@ describe('PlaybooksPage', () => {
     expect(screen.getByText('No playbooks match.')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Filter playbooks'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: /Kind: All/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'OSINT' }));
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'OSINT' }));
     const names = screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'));
     expect(names).toEqual(['Passive OSINT', 'Team recon notes']);
   });
