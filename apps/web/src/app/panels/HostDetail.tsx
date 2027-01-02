@@ -164,11 +164,11 @@ export function HostDetail({ host, sessionId, onBack }: { host: Host; sessionId:
                     )}
                   >
                     <td className="px-3 py-2"><SeverityTag sev={f.severity} cvss={f.cvss} /></td>
-                    <td className="px-3 py-2">
+                    <td className="w-full max-w-0 px-3 py-2">
                       <div className="text-text">{f.title}</div>
                       <div className="truncate font-mono text-[11px] text-faint">{f.location}</div>
                     </td>
-                    <td className={cn('px-3 py-2 font-mono text-[11px]', f.status === 'verified' ? 'font-bold text-live' : 'text-faint')}>
+                    <td className={cn('whitespace-nowrap px-3 py-2 font-mono text-[11px]', f.status === 'verified' ? 'font-bold text-live' : 'text-faint')}>
                       {findingStatusLabel(f.status)}
                     </td>
                   </tr>
