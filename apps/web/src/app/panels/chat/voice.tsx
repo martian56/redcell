@@ -184,6 +184,15 @@ function statusText(voice: ReturnType<typeof useVoiceMessage>) {
   return voice.state === 'working' ? 'Transcribing your voice message' : voice.error;
 }
 
+/** Render it where it stays mounted: a status that appears with its text is often not announced. */
+export function VoiceStatus({ voice }: { voice: ReturnType<typeof useVoiceMessage> }) {
+  return (
+    <span role="status" className="sr-only">
+      {statusText(voice)}
+    </span>
+  );
+}
+
 export function MicButton({
   voice,
   available,
@@ -199,43 +208,37 @@ export function MicButton({
   const label = recording ? 'Stop and send the voice message' : 'Record a voice message';
   const tip = available ? (recording ? 'Stop and send' : 'Voice message') : reason || 'Voice messages need a transcription model';
   return (
-    <>
-      <button
-        type="button"
-        aria-label={label}
-        aria-pressed={recording}
-        disabled={!available || voice.state === 'working'}
-        data-tip={tip}
-        className={cn(
-          'flex h-8 w-8 flex-none items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-40',
-          recording ? 'bg-elev text-crit' : 'text-faint hover:bg-elev hover:text-text',
-        )}
-        onPointerDown={() => {
-          if (!available || voice.state !== 'idle') return;
-          pressed.current = Date.now();
-          fresh.current = true;
-          void voice.start();
-        }}
-        onPointerUp={() => {
-          if (pressed.current && Date.now() - pressed.current >= HOLD_MS) voice.stop();
-          pressed.current = 0;
-        }}
-        onClick={() => {
-          if (fresh.current) {
-            fresh.current = false;
-            return;
-          }
-          if (voice.state === 'idle') void voice.start();
-          else if (recording) voice.stop();
-        }}
-      >
-        <Icon name={recording ? 'stop' : 'mic'} size={recording ? 12 : 16} />
-      </button>
-      {/* Always in the page, because a status that appears with its text is often not announced */}
-      <span role="status" className="sr-only">
-        {statusText(voice)}
-      </span>
-    </>
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={recording}
+      disabled={!available || voice.state === 'working'}
+      data-tip={tip}
+      className={cn(
+        'flex h-8 w-8 flex-none items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+        recording ? 'bg-elev text-crit' : 'text-faint hover:bg-elev hover:text-text',
+      )}
+      onPointerDown={() => {
+        if (!available || voice.state !== 'idle') return;
+        pressed.current = Date.now();
+        fresh.current = true;
+        void voice.start();
+      }}
+      onPointerUp={() => {
+        if (pressed.current && Date.now() - pressed.current >= HOLD_MS) voice.stop();
+        pressed.current = 0;
+      }}
+      onClick={() => {
+        if (fresh.current) {
+          fresh.current = false;
+          return;
+        }
+        if (voice.state === 'idle') void voice.start();
+        else if (recording) voice.stop();
+      }}
+    >
+      <Icon name={recording ? 'stop' : 'mic'} size={recording ? 12 : 16} />
+    </button>
   );
 }
 

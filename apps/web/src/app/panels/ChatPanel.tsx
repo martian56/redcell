@@ -70,7 +70,7 @@ import { AutoReadPref, ReadAloudBar, ReadAloudPrefs } from './chat/ReadAloudCont
 import { ReplyAnnouncer } from './chat/ReplyAnnouncer';
 import { useReadAloud } from '@/store/readAloud';
 import { Reconnecting } from '@/components/ui/Reconnecting';
-import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
+import { MicButton, VoiceBar, VoiceStatus, canRecord, useVoiceMessage } from './chat/voice';
 
 const MAX_FOCUS = 1000;
 
@@ -1285,6 +1285,7 @@ export function ChatPanel() {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
+      <VoiceStatus voice={voice} />
       {empty ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-auto px-4 py-8 phone-short:justify-start phone-short:py-3">
           <div className="w-full max-w-3xl">

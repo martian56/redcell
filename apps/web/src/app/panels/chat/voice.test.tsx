@@ -16,7 +16,7 @@ const h = vi.hoisted(() => {
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
 
 import { useToasts } from '@/components/ui/toast';
-import { MicButton, VoiceBar, canRecord, clock, useVoiceMessage } from './voice';
+import { MicButton, VoiceBar, VoiceStatus, canRecord, clock, useVoiceMessage } from './voice';
 
 class FakeRecorder {
   static instances: FakeRecorder[] = [];
@@ -53,6 +53,7 @@ function Harness({
   const voice = useVoiceMessage({ sessionId, runId: 'run-1', onSend });
   return (
     <div>
+      <VoiceStatus voice={voice} />
       <VoiceBar voice={voice} />
       <MicButton voice={voice} available={available} reason="No model you have a key for can transcribe audio." />
     </div>
