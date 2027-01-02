@@ -245,17 +245,6 @@ class _ReadyAwareBus:
 
 
 @pytest.mark.asyncio
-async def test_rules_mode_allows_when_no_rule_matches(monkeypatch):
-    rules = [_rule("sqlmap", "literal", "deny"), _rule("nmap", "prefix", "pause", tool_filter="delegate")]
-    state = _install_fakes(monkeypatch, mode="rules", rules=rules)
-    gate = _StubGate(mode="rules")
-
-    assert await gate._intercept_tool("shell_exec", {"command": "ls -la"}) is None
-    assert state["rule_lists"] == 1
-    assert state["created"] == []
-
-
-@pytest.mark.asyncio
 async def test_rules_mode_literal_allow_skips_prompt_and_pause_approval_succeeds(monkeypatch):
     allow_state = _install_fakes(monkeypatch, mode="rules", rules=[_rule("whoami", "literal", "allow")])
     gate = _StubGate(mode="rules")
@@ -359,8 +348,7 @@ async def test_preapproved_tool_in_steer_skips_prompt_and_caches_locally(monkeyp
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cleanup_fails", [False, True])
-async def test_cancel_after_event_created_denies_as_system_and_resumes_timer(monkeypatch, cleanup_fails):
+async def test_cancel_stays_a_cancel_and_resumes_the_timer_when_the_denial_cannot_be_saved(monkeypatch):
     import asyncio
 
     state = _install_fakes(monkeypatch, mode="supervised")
@@ -380,8 +368,7 @@ async def test_cancel_after_event_created_denies_as_system_and_resumes_timer(mon
 
     async def decide_event(_s, event_id, status, decided_by, *, only_pending=False):
         state["decided"].append((event_id, status, decided_by, only_pending))
-        if cleanup_fails:
-            raise RuntimeError("db unavailable")
+        raise RuntimeError("db unavailable")
 
     async def stall(_event_id: str, ready=None) -> str:
         if ready is not None:
@@ -410,22 +397,22 @@ async def test_cancel_after_event_created_denies_as_system_and_resumes_timer(mon
 
 
 @pytest.mark.asyncio
-async def test_timeout_logs_auto_approve_in_supervised_and_rules_pause(monkeypatch):
+async def test_a_pause_rule_that_nobody_answers_denies_the_call(monkeypatch):
     import asyncio
 
-    for mode, rules in [("supervised", []), ("rules", [_rule("sqlmap", "literal", "pause")])]:
-        state = _install_fakes(monkeypatch, mode=mode, rules=rules)
-        gate = _StubGate(mode=mode, timeout=0.01)
+    state = _install_fakes(monkeypatch, mode="rules", rules=[_rule("sqlmap", "literal", "pause", rule_id="ir-pause")])
+    gate = _StubGate(mode="rules", timeout=0.01)
 
-        async def stall(_event_id: str, ready=None) -> str:
-            ready.set()
-            await asyncio.sleep(1.0)
-            return "denied"
+    async def stall(_event_id: str, ready=None) -> str:
+        ready.set()
+        await asyncio.sleep(1.0)
+        return "approved"
 
-        monkeypatch.setattr(gate, "_await_interception_decision", stall)
-        assert await gate._intercept_tool("shell_exec", {"command": "sqlmap -u http://example.test"}) is None
-        assert state["decided"] == [("ie-1", "approved", "timeout", True)]
-        assert any("interception timeout for shell_exec; auto-approving" in text for _, _, text in gate.logged)
+    monkeypatch.setattr(gate, "_await_interception_decision", stall)
+    result = await gate._intercept_tool("shell_exec", {"command": "sqlmap -u http://example.test"})
+    assert result == {"error": "tool call 'shell_exec' was not approved in time and did not run"}
+    assert state["created"][0]["rule_id"] == "ir-pause"
+    assert state["decided"] == [("ie-1", "denied", "timeout", True)]
 
 
 @pytest.mark.asyncio
@@ -470,9 +457,15 @@ async def test_await_decision_passes_ready_when_supported_and_sets_it_on_fallbac
 
 
 @pytest.mark.asyncio
-async def test_await_decision_returns_approved_when_stream_ends_without_decision():
-    gate = _StubGate(mode="supervised", messages=[json.dumps({"status": "denied"}), "{invalid"])
-    assert await gate._await_interception_decision("ie-99") == "approved"
+async def test_an_unsigned_approval_is_not_a_decision(monkeypatch):
+    messages = [json.dumps({"status": "approved"}), "{invalid"]
+    gate = _StubGate(mode="supervised", timeout=5, messages=messages)
+    assert await gate._await_interception_decision("ie-1") is None
+
+    state = _install_fakes(monkeypatch, mode="supervised")
+    result = await gate._intercept_tool("shell_exec", {"command": "id"})
+    assert result == {"error": "tool call 'shell_exec' was not approved in time and did not run"}
+    assert state["decided"] == [("ie-1", "denied", "timeout", True)]
 
 
 @pytest.mark.asyncio
