@@ -953,6 +953,24 @@ async def test_a_queued_message_can_be_taken_back_until_it_is_delivered():
         assert await chat_queue.deliver_next(s, rid) is None
 
 
+async def test_a_delivered_message_is_kept_until_it_is_answered():
+    _, rid = await _draft("one")
+    two, three = await _queue(rid, "two", "three")
+    async with session_scope() as s:
+        assert (await chat_queue.deliver_next(s, rid, keep=True)).id == two
+    async with session_scope() as s:
+        assert (await chat_queue.unanswered(s, rid)).id == two
+        assert [m.id for m in await chat_queue.list_for_run(s, rid)] == [three]
+        assert await chat_queue.remove(s, rid, two) is False
+        assert await chat_queue.move_to_front(s, rid, two) is False
+        await chat_queue.answered(s, three)
+        await chat_queue.answered(s, two)
+    async with session_scope() as s:
+        assert await chat_queue.unanswered(s, rid) is None
+        assert (await chat_queue.deliver_next(s, rid)).id == three
+        assert await chat_queue.waiting(s, rid) is False
+
+
 async def test_a_message_sent_now_is_delivered_first_when_a_delivery_was_already_waiting():
     _, rid = await _draft("one")
     _, three = await _queue(rid, "two", "three")

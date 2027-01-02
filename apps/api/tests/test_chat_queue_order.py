@@ -17,6 +17,7 @@ class _Chat:
         self.run = SimpleNamespace(id=RUN, kind="engagement", session_id="ses-1", status=status, tokens=0,
                                    budget_tokens=0)
         self.queue = []
+        self.unanswered = []
         self.log = []
         self.holder = None
         self.awaiting = None
@@ -63,11 +64,20 @@ def chat(monkeypatch):
     async def get_run(s, rid):
         return c.run
 
-    async def deliver(s, rid):
-        return c.queue.pop(0) if c.queue else None
+    async def deliver(s, rid, keep=False):
+        msg = c.queue.pop(0) if c.queue else None
+        if msg and keep:
+            c.unanswered.append(msg)
+        return msg
+
+    async def unanswered(s, rid):
+        return c.unanswered[0] if c.unanswered else None
+
+    async def answered(s, mid):
+        c.unanswered = [m for m in c.unanswered if m.id != mid]
 
     async def waiting(s, rid):
-        return bool(c.queue)
+        return bool(c.queue or c.unanswered)
 
     async def held(rid):
         return c.holder is not None
@@ -99,6 +109,8 @@ def chat(monkeypatch):
     monkeypatch.setattr(resources.chat_repo, "create", create)
     monkeypatch.setattr(resources.chat_queue, "add", add)
     monkeypatch.setattr(resources.chat_queue, "deliver_next", deliver)
+    monkeypatch.setattr(resources.chat_queue, "unanswered", unanswered)
+    monkeypatch.setattr(resources.chat_queue, "answered", answered)
     monkeypatch.setattr(resources.chat_queue, "waiting", waiting)
     monkeypatch.setattr(resources.steer, "begin_answering", c.begin)
     monkeypatch.setattr(resources.steer, "wait_to_answer", c.begin)
@@ -153,6 +165,58 @@ async def test_an_outage_does_not_let_two_workers_answer_the_queue_at_once(chat,
     chat.let_go("two")
     await asyncio.wait_for(asyncio.gather(*workers), 3)
     assert chat.log == ["start one", "reply one", "start two", "reply two"]
+
+
+async def test_a_reply_cut_off_by_a_shutdown_is_given_after_the_restart(chat, monkeypatch):
+    await _send("one")
+    await _send("two")
+    await _send("three")
+    chat.let_go("one")
+    await _until(lambda: "start two" in chat.log)
+    await background.shutdown(grace=0.01)
+    assert [m.text for m in chat.queue] == ["three"] and chat.holder is None
+    chat.log.clear()
+    chat.let_go("two")
+    chat.let_go("three")
+
+    async def runs_waiting(s):
+        return [RUN] if chat.queue or chat.unanswered else []
+
+    monkeypatch.setattr(resources.chat_queue, "runs_waiting", runs_waiting)
+    await resources.resume_waiting_chats()
+    await asyncio.wait_for(background.drain(), 3)
+    assert chat.log == ["start two", "reply two", "start three", "reply three"]
+    await resources.resume_waiting_chats()
+    assert not background.pending()
+
+
+async def test_a_reply_settles_its_message_in_the_same_transaction(monkeypatch):
+    done = []
+
+    class _Scope:
+        async def __aenter__(self):
+            return "session"
+
+        async def __aexit__(self, *exc):
+            done.append("commit")
+            return False
+
+    async def create(s, rid, role, text, card=None):
+        done.append((s, text))
+        return SimpleNamespace(id="m2", ts="2027-01-01T00:00:00+00:00")
+
+    async def answered(s, mid):
+        done.append((s, mid))
+
+    async def publish(channel, payload):
+        done.append("shown")
+
+    monkeypatch.setattr(resources, "session_scope", _Scope)
+    monkeypatch.setattr(resources.chat_repo, "create", create)
+    monkeypatch.setattr(resources.chat_queue, "answered", answered)
+    monkeypatch.setattr(resources.bus, "publish_json", publish)
+    await resources._post_assistant_line(RUN, "Here it is.", answers="m1")
+    assert done == [("session", "Here it is."), ("session", "m1"), "commit", "shown"]
 
 
 async def test_a_message_taken_back_is_never_answered(chat):
@@ -293,8 +357,8 @@ async def test_a_stopped_answer_posts_a_note_instead_of_the_reply(monkeypatch):
     async def run(s, rid):
         return SimpleNamespace(id=rid, status="completed", tokens=0, budget_tokens=0)
 
-    async def line(rid, text, card=None):
-        lines.append((text, card))
+    async def line(rid, text, card=None, answers=None):
+        lines.append((text, card, answers))
 
     async def stopped(rid, message_ids):
         return message_ids == {"m1"}
@@ -308,4 +372,4 @@ async def test_a_stopped_answer_posts_a_note_instead_of_the_reply(monkeypatch):
     monkeypatch.setattr(resources.steer, "reply_stopped", stopped)
     monkeypatch.setattr("redcell_core.engine.assistant.answer_run", answer)
     await resources._answer_chat(RUN, "dig deeper", message_id="m1")
-    assert lines == [("Stopped.", {"type": "stopped"})]
+    assert lines == [("Stopped.", {"type": "stopped"}, "m1")]

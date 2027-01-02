@@ -1266,17 +1266,23 @@ async def _in_turn(rid: str, turn: str, reply) -> None:
 
 
 async def _answer_next(rid: str) -> bool:
-    """Deliver the oldest queued message and answer it. False when none is left."""
+    """Answer the message whose reply was cut off, or deliver the oldest queued one and answer that. False when
+    none is left."""
     async with session_scope() as s:
-        msg = await chat_queue.deliver_next(s, rid)
+        msg = cut_off = await chat_queue.unanswered(s, rid)
+        if msg is None:
+            msg = await chat_queue.deliver_next(s, rid, keep=True)
     if msg is None:
         return False
-    try:
-        await publish_message(bus, msg)
-    except Exception:
-        get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
+    if cut_off is None:
+        try:
+            await publish_message(bus, msg)
+        except Exception:
+            get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
     await _answer_chat(rid, msg.text, attachments=msg.attachments, priority=msg.priority,
                        playbooks=msg.playbooks, message_id=msg.id)
+    async with session_scope() as s:
+        await chat_queue.answered(s, msg.id)
     return True
 
 
@@ -1297,7 +1303,7 @@ async def _answer_waiting(rid: str) -> None:
 
 
 async def resume_waiting_chats() -> None:
-    """Pick up the messages that were still queued when the API stopped."""
+    """Pick up the messages that were still queued or being answered when the API stopped."""
     try:
         async with session_scope() as s:
             waiting = await chat_queue.runs_waiting(s)
@@ -1319,9 +1325,14 @@ async def chat_attachments(s: AsyncSession, session_id: str, items) -> list[dict
         raise HTTPException(422, str(exc)) from None
 
 
-async def _post_assistant_line(rid: str, text: str, card: dict | None = None) -> None:
+async def _post_assistant_line(rid: str, text: str, card: dict | None = None, *,
+                               answers: str | None = None) -> None:
+    """Post a line in the chat. `answers` names the operator message it replies to, which is settled in the same
+    transaction, so a restart neither drops the reply nor repeats it."""
     async with session_scope() as s:
         m = await chat_repo.create(s, rid, "assistant", text, card=card)
+        if answers:
+            await chat_queue.answered(s, answers)
         payload = {"id": m.id, "runId": rid, "role": "assistant", "text": text,
                    "options": None, "attachments": None, "priority": False, "card": card, "ts": m.ts}
     await bus.publish_json(chat_channel(rid), payload)
@@ -1372,7 +1383,7 @@ async def _answer_chat(rid: str, text: str, *,
             if await _queue_directive(rid, directive, attachments=attachments,
                                       priority=priority, playbooks=playbooks, message_id=message_id):
                 return True
-            await _post_assistant_line(rid, _STEER_LOST)
+            await _post_assistant_line(rid, _STEER_LOST, answers=message_id)
             return False
 
         if status in _LIVE_STATUSES:
@@ -1383,7 +1394,8 @@ async def _answer_chat(rid: str, text: str, *,
         if status == "paused":
             if await keep(text):
                 await _post_assistant_line(
-                    rid, "The run is paused. I will pick up your message when it resumes.")
+                    rid, "The run is paused. I will pick up your message when it resumes.",
+                    answers=message_id)
             return
 
         if playbooks:
@@ -1395,15 +1407,15 @@ async def _answer_chat(rid: str, text: str, *,
                 result = await steer.unless_stopped(rid, {message_id} if message_id else set(),
                                                     lambda: answer_run(rid, text))
             except steer.ReplyStopped:
-                await _post_assistant_line(rid, "Stopped.", {"type": "stopped"})
+                await _post_assistant_line(rid, "Stopped.", {"type": "stopped"}, answers=message_id)
                 return
         continuing = result.get("kind") == "continue"
         if continuing and runs_repo.over_budget(run.tokens, run.budget_tokens):
-            await _post_assistant_line(rid, _OUT_OF_TOKENS)
+            await _post_assistant_line(rid, _OUT_OF_TOKENS, answers=message_id)
             return
         if continuing and not await keep(result.get("instruction") or text):
             return
-        await _post_assistant_line(rid, result.get("text") or "(no response)")
+        await _post_assistant_line(rid, result.get("text") or "(no response)", answers=message_id)
         if continuing:
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
@@ -1417,6 +1429,6 @@ async def _answer_chat(rid: str, text: str, *,
         get_logger("api.chat").exception("chat answer failed for run %s", rid)
         try:
             await _post_assistant_line(
-                rid, "Sorry, I could not process that message. Please try again.")
+                rid, "Sorry, I could not process that message. Please try again.", answers=message_id)
         except Exception:
             pass

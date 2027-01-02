@@ -1,4 +1,4 @@
-from sqlalchemy import String, Text
+from sqlalchemy import String, Text, false
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -28,3 +28,4 @@ class QueuedMessage(Base):
     priority: Mapped[bool] = mapped_column(default=False)
     playbooks: Mapped[list | None] = mapped_column(JSONB, nullable=True)
     ts: Mapped[str] = mapped_column(String)
+    delivered: Mapped[bool] = mapped_column(default=False, server_default=false())
