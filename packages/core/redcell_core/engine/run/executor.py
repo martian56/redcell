@@ -18,7 +18,7 @@ from ...shell_output import persist as persist_shell_output
 from ...skills import load_skills, read_section, render_skills, select_skills, shortened_skills, skill_index
 from .. import context_window, scope
 from ..browser import result_limit as browser_result_limit
-from ..engagement import is_restricted
+from ..engagement import READ_ONLY, is_restricted
 from ..kinds import get_kind
 from ..llm import LlmClient
 from ..tools import EXECUTOR_TOOLS, READ_PLAYBOOK_TOOL
@@ -41,6 +41,7 @@ _executor_llm: ContextVar[LlmClient | None] = ContextVar("redcell_executor_llm",
 
 _WIND_DOWN_TOOLS = {"report", "record_finding", "record_loot", "record_host", "record_entity", "save_file",
                     "record_target_artifact"}
+_OBJECTIVE_MET_NOTE = "not run: the run's objective is met and the run is ending"
 
 
 def _finding_line(title: str, result: Any) -> str:
@@ -363,6 +364,68 @@ class ExecutorMixin:
             return "a Metasploit reverse-shell handoff to a REDCELL listener"
         return None
 
+    async def _guardrail_refusal(self, agent_name: str, cname: str, cargs: dict[str, Any]) -> str | None:
+        """Why the scope or the engagement mode refuses an executor's tool call, or None."""
+        if cname == "run_command" or (cname == "mobile" and str(cargs.get("action", "")) == "shell"):
+            cmd = str(cargs.get("command") or "") if cname == "mobile" else cargs.get("command", "")
+            if scope.is_destructive(cmd):
+                await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
+                return "blocked: the scope guardrail refused a destructive command"
+            if (why := scope.engagement_block(cmd, self._engagement_mode)):
+                return await self._engagement_refuse(agent_name, cmd, why)
+            blocked = await self._command_scope_block(cmd)
+            return blocked["error"] if blocked else None
+        if cname == "shell_exec":
+            return await self._foothold_block(cname, agent_name, "executor")
+        if (why := self._msf_engagement_block(cname, cargs)):
+            return await self._engagement_refuse(
+                agent_name, str(cargs.get("module") or cargs.get("payload") or ""), why)
+        return None
+
+    async def _target_refusal(self, agent_name: str, cname: str, cargs: dict[str, Any]) -> dict[str, Any] | None:
+        """The refusal a tool would give for its target once it runs, looked up before the operator is asked."""
+        if cname in ("nmap_scan", "nuclei_scan", "web_discover"):
+            target = str(cargs.get("url" if cname == "web_discover" else "target") or "").strip()
+            return await self._scope_block(target) if target else None
+        if cname == "osint_subdomains":
+            domain = str(cargs.get("domain") or "").strip()
+            excluded = scope.is_excluded(domain, await self._current_exclusions())
+            return await self._scope_block(domain) if excluded else None
+        if cname == "msf_run":
+            return await self._msf_target_block(cargs)
+        if cname == "shell_exec":
+            return await self._shell_exec_block(cargs)
+        if cname == "mobile":
+            return await self._mobile_block(cargs)
+        if cname == "browser_open":
+            return await self._browser_open_block(str(cargs.get("url") or ""), await self._current_exclusions())
+        if cname == "browser_eval":
+            if self._engagement_mode == READ_ONLY:
+                return {"error": await self._engagement_refuse(agent_name, cname, "running scripts in the page")}
+            if (blocked := await self._eval_page_block()) is not None:
+                return blocked
+            return await self._exclusion_block(str(cargs.get("expression") or ""))
+        return None
+
+    async def _interception_refusal(self, agent_name: str, agent_id: str, cname: str,
+                                    cargs: dict[str, Any]) -> dict[str, Any] | None:
+        asked = False
+
+        async def before_asking() -> dict[str, Any] | None:
+            nonlocal asked
+            asked = True
+            return await self._target_refusal(agent_name, cname, cargs)
+
+        blocked = await self._intercept_tool(cname, cargs, agent_id=agent_id, source=agent_name,
+                                             before_asking=before_asking)
+        if blocked is not None:
+            return blocked
+        if getattr(self, "_objective_met", False) and cname not in _WIND_DOWN_TOOLS:
+            return {"error": _OBJECTIVE_MET_NOTE}
+        if not asked:
+            return None
+        return await self._exclusion_block(cargs.get("command", "")) if cname == "run_command" else None
+
     async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
                         skills: list | None = None, objective_id: str | None = None,
                         keep: bool = False) -> dict[str, Any]:
@@ -461,7 +524,7 @@ class ExecutorMixin:
                 cargs, problem = parse_tool_args(call["arguments"])
                 if getattr(self, "_objective_met", False) and cname not in _WIND_DOWN_TOOLS:
                     messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                     "content": "not run: the run's objective is met and the run is ending"})
+                                     "content": _OBJECTIVE_MET_NOTE})
                     continue
                 dec_id = await self._decision_open(
                     agent_name, cname, call["arguments"] if problem else cargs, intent=objective,
@@ -478,24 +541,19 @@ class ExecutorMixin:
                         step_result = not_run_result(cname, problem)
                         messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
                                          "content": json.dumps(step_result)})
-                    elif cname == "run_command":
+                        continue
+                    refused = await self._guardrail_refusal(agent_name, cname, cargs)
+                    if refused is None:
+                        step_result = await self._interception_refusal(agent_name, agent_id, cname, cargs)
+                        refused = step_result["error"] if step_result else None
+                    if refused is not None:
+                        if cname in ("run_command", "shell_exec"):
+                            command_records.append((str(cargs.get("command", "")), "blocked"))
+                        messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
+                                         "content": refused})
+                        continue
+                    if cname == "run_command":
                         cmd = cargs.get("command", "")
-                        if scope.is_destructive(cmd):
-                            command_records.append((cmd, "blocked"))
-                            await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
-                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                             "content": "blocked: the scope guardrail refused a destructive command"})
-                            continue
-                        if (why := scope.engagement_block(cmd, self._engagement_mode)):
-                            command_records.append((cmd, "blocked"))
-                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                             "content": await self._engagement_refuse(agent_name, cmd, why)})
-                            continue
-                        if (blk := await self._command_scope_block(cmd)):
-                            command_records.append((cmd, "blocked"))
-                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                             "content": blk["error"]})
-                            continue
                         cmd_hosts = scope.hosts_in_command(cmd)
                         for h in cmd_hosts[:1]:
                             await self._governor_acquire(h, source=agent_name)
@@ -569,12 +627,6 @@ class ExecutorMixin:
                             await self._capture_traffic("browser_open", cargs, res)
                     elif cname in ("nmap_scan", "nuclei_scan", "web_discover", "msf_search", "msf_run",
                                    "msf_payload", "scan_secrets", "osint_subdomains"):
-                        if (why := self._msf_engagement_block(cname, cargs)):
-                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                             "content": await self._engagement_refuse(
-                                                 agent_name,
-                                                 str(cargs.get("module") or cargs.get("payload") or ""), why)})
-                            continue
                         calls += 1
                         label = str(cargs.get("target") or cargs.get("url") or cargs.get("query")
                                     or cargs.get("module") or cargs.get("path") or cargs.get("domain") or "")[:60]
@@ -595,11 +647,6 @@ class ExecutorMixin:
                                 await self._record_coverage_for_url(cname, target)
                         await self._capture_traffic(cname, cargs, res)
                     elif cname == "shell_exec":
-                        if (refused := await self._foothold_block(cname, agent_name, "executor")):
-                            command_records.append((str(cargs.get("command", "")), "blocked"))
-                            messages.append({"role": "tool", "tool_call_id": call["id"], "name": cname,
-                                             "content": refused})
-                            continue
                         calls += 1
                         async with session_scope() as s:
                             await agents_repo.update(s, agent_id, action=f"shell {str(cargs.get('command',''))[:70]}".strip(), calls=calls)
@@ -629,7 +676,7 @@ class ExecutorMixin:
                     elif cname in ("record_finding", "record_loot", "record_host", "record_entity",
                                    "save_file", "load_file", "list_shells", "show_to_operator",
                                    "record_target_artifact"):
-                        res = await self._dispatch(cname, cargs)
+                        res = await self._run_tool(cname, cargs)
                         if cname == "record_finding" and cargs.get("title"):
                             findings_here.append(_finding_line(cargs["title"], res))
                         if cname == "record_finding":

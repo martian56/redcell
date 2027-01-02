@@ -1003,9 +1003,16 @@ class LiveRunner(
             return await self._request_mode_change(args)
         if name == "objective_met":
             return await self._declare_objective_met(args)
-        blocked = await self._intercept_tool(name, args, agent_id=self.orch_id)
+        blocked = await self._intercept_tool(
+            name, args, agent_id=self.orch_id,
+            before_asking=lambda: self._target_refusal("orchestrator", name, args))
         if blocked is not None:
             return blocked
+        return await self._run_tool(name, args, operator_playbooks)
+
+    async def _run_tool(self, name: str, args: dict[str, Any],
+                        operator_playbooks: list[str] | None = None) -> dict[str, Any]:
+        """Run a tool call that has already been through the gates."""
         if name == "delegate":
             if self._objective_met:
                 return {"skipped": True, "note": _AFTER_OBJECTIVE_NOTE}

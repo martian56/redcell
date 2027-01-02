@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from urllib.parse import quote
 
+from botocore.exceptions import ClientError
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response, StreamingResponse
 from redcell_core import attachments
@@ -12,7 +14,7 @@ from redcell_core.repositories import files as files_repo
 from redcell_core.repositories import ids
 from redcell_core.schemas import ChatAttachment, FileMeta
 from redcell_core.security import current_user
-from redcell_core.storage import safe_filename, storage
+from redcell_core.storage import is_missing, safe_filename, storage
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db, require_session
@@ -20,6 +22,7 @@ from ..deps import db, require_session
 router = APIRouter(tags=["files"], dependencies=[Depends(current_user)])
 
 _LOCKED = "default-src 'none'; sandbox"
+_GONE = "This file is no longer in storage."
 
 
 def _disposition(kind: str, raw: str) -> str:
@@ -104,6 +107,24 @@ async def list_finding_files(sid: str, fid: str, s: AsyncSession = Depends(db)) 
     return [FileMeta.model_validate(f) for f in await files_repo.list_for_finding(s, sid, fid)]
 
 
+async def _open(bucket: str, key: str) -> AsyncIterator[bytes]:
+    """The content of a stored file, read once before the response starts so a missing one is a 404."""
+    chunks = storage.stream_get(bucket, key)
+    try:
+        first = await anext(chunks, b"")
+    except ClientError as exc:
+        if is_missing(exc):
+            raise HTTPException(404, _GONE) from None
+        raise
+
+    async def content() -> AsyncIterator[bytes]:
+        yield first
+        async for chunk in chunks:
+            yield chunk
+
+    return content()
+
+
 @router.get("/files/{fid}")
 async def download(fid: str, s: AsyncSession = Depends(db)):
     row = await files_repo.get(s, fid)
@@ -113,7 +134,7 @@ async def download(fid: str, s: AsyncSession = Depends(db)):
     if not (ct in attachments.INLINE or ct == "application/pdf" or ct in attachments.TEXT_TYPES):
         ct = "application/octet-stream"
     return StreamingResponse(
-        storage.stream_get(row.bucket, row.object_key),
+        await _open(row.bucket, row.object_key),
         media_type=ct,
         headers={
             "Content-Disposition": _disposition("attachment", row.filename or fid),
@@ -130,7 +151,12 @@ async def _inline_bytes(s: AsyncSession, fid: str):
         raise HTTPException(404, "file not found")
     if int(row.size or 0) > attachments.VIEW_MAX_BYTES:
         raise HTTPException(413, "This file is too large to show here. Download it instead.")
-    data = await storage.get_bytes(row.bucket, row.object_key)
+    try:
+        data = await storage.get_bytes(row.bucket, row.object_key)
+    except ClientError as exc:
+        if is_missing(exc):
+            raise HTTPException(404, _GONE) from None
+        raise
     if len(data) > attachments.VIEW_MAX_BYTES:
         raise HTTPException(413, "This file is too large to show here. Download it instead.")
     real = attachments.inline_type(data[:64])

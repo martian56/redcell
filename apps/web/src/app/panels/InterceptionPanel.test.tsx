@@ -187,7 +187,7 @@ describe('InterceptionPanel pending calls', () => {
     await user.click(deny);
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledTimes(1);
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
-      'ses-1', 'ev-1', { status: 'approved', decidedBy: 'human' },
+      'ses-1', 'ev-1', { status: 'approved' },
     );
 
     h.api.interceptions.listEvents.mockRejectedValue(new Error('500'));
@@ -254,10 +254,37 @@ describe('InterceptionPanel pending calls', () => {
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
       'ses-1',
       'ev-1',
-      { status: 'approved', decidedBy: 'human', approveToolForRun: true },
+      { status: 'approved', approveToolForRun: true },
     );
     await waitFor(() => expect(screen.queryByText('id')).toBeNull());
     expect(screen.queryByText('whoami')).toBeNull();
     expect(screen.getByText('start_listener')).toBeInTheDocument();
+  });
+});
+
+describe('InterceptionPanel relative times', () => {
+  it('keeps counting while the events do not change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      h.api.interceptions.listEvents.mockResolvedValue([
+        {
+          id: 'ev-1', sessionId: 'ses-1', runId: 'run-1', toolName: 'run_command', status: 'pending',
+          arguments: { command: 'id' }, createdAt: new Date(Date.now() - 5000).toISOString(),
+        },
+      ]);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter>
+            <InterceptionPanel />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText(/^\d+s ago$/)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+      expect(screen.getByText('5m ago')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

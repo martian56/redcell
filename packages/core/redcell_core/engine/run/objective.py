@@ -245,7 +245,7 @@ def normalize_steps(raw: Any) -> list[str]:
     steps = []
     for item in raw:
         line = _clean(item, STEP_MAX)
-        line = re.sub(r"^(?:\d+[.)]|[-*])\s*", "", line)
+        line = re.sub(r"^(?:\d+[.)]|[-*])(?:\s+|$)", "", line)
         if line:
             steps.append(line)
     return steps
