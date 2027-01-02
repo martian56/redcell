@@ -333,10 +333,19 @@ describe('plugins', () => {
 });
 
 describe('runs', () => {
+  it('allows one live run per session and makes the new run the active one', async () => {
+    const first = await client.runs.create('ses-initech', { name: 'first' });
+    await expect(client.runs.create('ses-initech', { name: 'second' })).rejects.toMatchObject({
+      status: 409,
+      detail: 'this session already has a run in progress; stop it or wait for it to finish',
+    });
+    await client.runs.stop(first.id);
+    const second = await client.runs.create('ses-initech', { name: 'second' });
+    expect((await client.sessions.get('ses-initech')).activeRunId).toBe(second.id);
+  });
+
   it('moves a run through pause, resume, and stop', async () => {
-    const [session] = await client.sessions.list();
-    expect(session).toBeTruthy();
-    const run = await client.runs.create(session!.id, { name: 'r', model: 'kimi-k3' });
+    const run = await client.runs.create('ses-initech', { name: 'r', model: 'kimi-k3' });
     expect(run.status).toBe('running');
     expect((await client.runs.pause(run.id)).status).toBe('paused');
     expect((await client.runs.resume(run.id)).status).toBe('running');
@@ -351,8 +360,11 @@ describe('runs', () => {
       targets: ['https://acme.test'],
       brief: 'Retest the fixes',
     });
-    const name = async (input: { name?: string; instruction?: string }) =>
-      (await client.runs.create(session.id, { model: 'kimi-k3', ...input })).name;
+    const name = async (input: { name?: string; instruction?: string }) => {
+      const run = await client.runs.create(session.id, { model: 'kimi-k3', ...input });
+      await client.runs.stop(run.id);
+      return run.name;
+    };
     expect(await name({})).toBe('Retest the fixes');
     expect(await name({})).toMatch(/^Run 2, /);
     expect(await name({ instruction: '...' })).toMatch(/^Run 3, /);
@@ -375,8 +387,10 @@ describe('runs', () => {
   });
 
   it('limits recent runs', async () => {
-    const [session] = await client.sessions.list();
-    for (let i = 0; i < 10; i++) await client.runs.create(session!.id, { name: `r${i}`, model: 'kimi-k3' });
+    for (let i = 0; i < 10; i++) {
+      const run = await client.runs.create('ses-initech', { name: `r${i}`, model: 'kimi-k3' });
+      await client.runs.stop(run.id);
+    }
     expect(await client.runs.recent(8)).toHaveLength(8);
     expect(await client.runs.recent(2)).toHaveLength(2);
   });
