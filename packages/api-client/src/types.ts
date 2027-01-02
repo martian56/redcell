@@ -1238,3 +1238,14 @@ export interface PluginUpdateResult {
   skipped: PluginSkillNote[];
   plugin: PluginDetail;
 }
+
+export type HealthCheckState = 'ok' | 'down';
+
+export interface HealthStatus {
+  status: 'ok' | 'degraded';
+  checks: {
+    db: HealthCheckState;
+    redis: HealthCheckState;
+    storage: HealthCheckState;
+  };
+}

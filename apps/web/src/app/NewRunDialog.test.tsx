@@ -117,11 +117,29 @@ describe('NewRunDialog text', () => {
     const { rerender } = render(at('ses-1'));
     fill();
     fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
-    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('Could not start the run', 'error'));
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('The run could not start. Try again in a moment.', 'error'));
     rerender(at('ses-1', false));
     rerender(at('ses-1'));
     expect(name().value).toBe('Retest');
     expect(instruction().value).toBe('Retest the fixes');
+  });
+});
+
+describe('NewRunDialog refusal', () => {
+  beforeEach(() => {
+    h.session = { data: { id: 'ses-1', provider: 'meta', model: 'meta/muse-ember' }, isPending: false };
+    h.runs = { data: [], isPending: false };
+    vi.mocked(toast).mockClear();
+  });
+
+  it('shows the reason the server gives', async () => {
+    h.create.mutateAsync.mockRejectedValueOnce(
+      Object.assign(new Error('422 Unprocessable Entity on /runs'), { status: 422, detail: 'Choose a model for this run.' }),
+    );
+    render(dialog());
+    fireEvent.click(screen.getByRole('button', { name: 'Start run' }));
+    await vi.waitFor(() => expect(toast).toHaveBeenCalledWith('Choose a model for this run.', 'error'));
+    expect(toast).toHaveBeenCalledTimes(1);
   });
 });
 
