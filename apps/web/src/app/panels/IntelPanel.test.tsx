@@ -70,6 +70,29 @@ describe('IntelPanel', () => {
     fireEvent.click(button);
     await waitFor(() => expect(button.getAttribute('aria-label')).toBe('Copied jane@example.com'));
   });
+
+  it('wraps long values on a phone while keeping truncate on desktop', async () => {
+    const longUrl = 'https://example.com/profiles/very-long-username-value-for-mobile-wrap-check-01234';
+    const prev = h.api.intel.get;
+    h.api.intel.get = async () => ({
+      entities: [
+        { id: 'e-long', type: 'profile', value: longUrl, label: '', source: 'osint', meta: {}, createdAt: '2026-12-01T09:00:00Z' },
+      ],
+      relations: [],
+    });
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <IntelPanel />
+        </QueryClientProvider>,
+      );
+      const value = await screen.findByText(longUrl);
+      expect(value).toHaveClass('truncate', 'phone:whitespace-normal', 'phone:[overflow-wrap:anywhere]');
+    } finally {
+      h.api.intel.get = prev;
+    }
+  });
 });
 
 function renderIntel() {
