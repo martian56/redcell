@@ -6,6 +6,7 @@ frida is reached over an adb-forwarded port."""
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass
 
 FRIDA_PORT = 27042
@@ -33,6 +34,11 @@ def frida_server_url(version: str, abi: str) -> str:
 
 def _q(s: str) -> str:
     return "'" + s.replace("'", "'\\''") + "'"
+
+
+def _device_arg(s: str) -> str:
+    """One argument for a device command, quoted for the local shell and again for the device shell."""
+    return shlex.quote(shlex.quote(s))
 
 
 def adb(rest: str, serial: str = DEVICE_SERIAL) -> str:
@@ -98,7 +104,7 @@ def packages(third_party_only: bool = True) -> str:
 
 
 def launch(package: str) -> str:
-    return adb(f"shell monkey -p {_q(package)} -c android.intent.category.LAUNCHER 1")
+    return adb(f"shell monkey -p {_device_arg(package)} -c android.intent.category.LAUNCHER 1")
 
 
 def device_shell(command: str) -> str:
@@ -106,15 +112,12 @@ def device_shell(command: str) -> str:
 
 
 def input_action(kind: str, value: str) -> str:
-    if kind == "tap":
-        return adb(f"shell input tap {value}")
     if kind == "text":
         # Android's `input text` interprets %s as space and runs inside the device shell.
         encoded = value.replace(" ", "%s")
         return adb(f"shell {_q(f'input text {_q(encoded)}')}")
-    if kind == "key":
-        return adb(f"shell input keyevent {_q(value)}")
-    return adb(f"shell input {kind} {_q(value)}")
+    args = ["keyevent" if kind == "key" else kind, *value.split()]
+    return adb(f"shell input {' '.join(_device_arg(a) for a in args)}")
 
 
 def _adb_b64(rest: str) -> str:

@@ -52,6 +52,19 @@ def test_input_action_variants():
         assert shlex.split(device_cmd) == ["input", "text", expected]
 
 
+@pytest.mark.parametrize("value", ["1 2; echo extra", "1 2 && echo extra", "$(echo extra)", "`echo extra`", "1\necho extra"])
+@pytest.mark.parametrize("kind", ["tap", "key", "swipe", "tap;echo"])
+def test_input_values_cannot_add_a_command(tmp_path, kind, value):
+    out = _run_with_fake_adb(tmp_path, mobile.input_action(kind, value), input='printf "<%s>" "$@"')
+    words = ["keyevent" if kind == "key" else kind, *value.split()]
+    assert out.stdout == "".join(f"<{w}>" for w in words), out.stderr
+
+
+def test_launch_passes_the_package_as_one_word(tmp_path):
+    out = _run_with_fake_adb(tmp_path, mobile.launch("com.x.app; echo $(id) 'a'"), monkey='printf "<%s>" "$@"')
+    assert out.stdout == "<-p><com.x.app; echo $(id) 'a'><-c><android.intent.category.LAUNCHER><1>"
+
+
 def test_frida_run_uses_current_cli_options_and_reports_script_errors():
     cmd = mobile.frida_run_script("com.x.app", "/tmp/h.js", timeout=45)
     assert cmd.startswith("timeout 65 frida -H 127.0.0.1:27042")
@@ -100,10 +113,11 @@ exec sh -c "$*"
 """
 
 
-def _run_with_fake_adb(tmp_path, script, screencap="exit 1"):
+def _run_with_fake_adb(tmp_path, script, screencap="exit 1", input="exit 1", monkey="exit 1"):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in {"adb": _FAKE_ADB, "screencap": f"#!/bin/sh\n{screencap}\n"}.items():
+    device_tools = {"screencap": screencap, "input": input, "monkey": monkey}
+    for name, body in {"adb": _FAKE_ADB, **{k: f"#!/bin/sh\n{v}\n" for k, v in device_tools.items()}}.items():
         stub = bin_dir / name
         stub.write_text(body, encoding="utf-8", newline="\n")
         stub.chmod(0o755)

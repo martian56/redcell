@@ -366,8 +366,8 @@ class ExecutorMixin:
 
     async def _guardrail_refusal(self, agent_name: str, cname: str, cargs: dict[str, Any]) -> str | None:
         """Why the scope or the engagement mode refuses an executor's tool call, or None."""
-        if cname == "run_command":
-            cmd = cargs.get("command", "")
+        if cname == "run_command" or (cname == "mobile" and str(cargs.get("action", "")) == "shell"):
+            cmd = str(cargs.get("command") or "") if cname == "mobile" else cargs.get("command", "")
             if scope.is_destructive(cmd):
                 await self._event(agent_name, "tool", f"blocked destructive command: {cmd[:80]}")
                 return "blocked: the scope guardrail refused a destructive command"
