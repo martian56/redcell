@@ -170,6 +170,15 @@ export function ReportsPage() {
                       <td data-label="Status">
                         {r.status === 'ready' ? (
                           <span className="status ok">Ready</span>
+                        ) : r.status === 'failed' ? (
+                          <>
+                            <span className="status err">Failed</span>
+                            {r.error ? (
+                              <div className="meta" style={{ color: 'var(--crit)', marginTop: 4 }}>
+                                {r.error}
+                              </div>
+                            ) : null}
+                          </>
                         ) : (
                           <span className="meta">{r.status === 'generating' ? 'Generating…' : r.status}</span>
                         )}

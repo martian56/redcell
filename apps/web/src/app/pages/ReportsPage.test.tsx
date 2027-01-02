@@ -222,3 +222,14 @@ it('lists the six most severe findings by severity and then by CVSS', async () =
     'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
   ]);
 });
+
+it('shows Failed and the error reason for a failed report', async () => {
+  const report = await h.client.reports.create('ses-acme', { title: 'Broken report', formats: ['pdf'] });
+  vi.spyOn(h.client.reports, 'list').mockResolvedValue([
+    { ...report, status: 'failed', error: 'Model quota exceeded' },
+  ]);
+  renderReports();
+  const row = (await screen.findByText('Broken report')).closest('tr')!;
+  expect(within(row).getByText('Failed')).toBeInTheDocument();
+  expect(within(row).getByText('Model quota exceeded')).toBeInTheDocument();
+});
