@@ -3,6 +3,7 @@ import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
 import { lastActive } from '@/lib/lastActive';
 import { onActivate } from '@/lib/onActivate';
+import { kindLabel } from '@/lib/sessionKinds';
 import { useDeleteSession, useSettings, useUpdateSession } from '@/features/hooks';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { Icon } from '@/components/ui/Icon';
@@ -86,9 +87,7 @@ function SessionCells({
         </div>
       </td>
       <td data-label="Type">
-        <span className="kind" style={{ textTransform: 'capitalize' }}>
-          {s.kind}
-        </span>
+        <span className="kind">{kindLabel(s.kind)}</span>
       </td>
       <td data-label="Status">
         <span
