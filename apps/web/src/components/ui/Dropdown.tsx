@@ -41,7 +41,7 @@ export function Select<T extends string>({
     <Dropdown
       block
       disabled={disabled}
-      value={value || undefined}
+      value={current?.value}
       options={options}
       onChange={onChange}
       trigger={
@@ -201,12 +201,26 @@ export function Dropdown<T extends string>({
     setOpen(false);
   };
 
-  const leaveOnTab = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== 'Tab') return;
-    const stops = e.currentTarget.querySelectorAll('button');
-    if (e.target !== (e.shiftKey ? stops[0] : stops[stops.length - 1])) return;
-    e.preventDefault();
-    closeToTrigger();
+  const onListKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    const stops = Array.from(e.currentTarget.querySelectorAll('button'));
+    const i = stops.indexOf(e.target as HTMLButtonElement);
+    if (e.key === 'Tab') {
+      if (i !== (e.shiftKey ? 0 : stops.length - 1)) return;
+      e.preventDefault();
+      closeToTrigger();
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      stops[(i + 1) % stops.length]?.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      stops[(i - 1 + stops.length) % stops.length]?.focus();
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      stops[0]?.focus();
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      stops[stops.length - 1]?.focus();
+    }
   };
 
   return (
@@ -232,7 +246,7 @@ export function Dropdown<T extends string>({
               ref={popRef}
               role="listbox"
               data-popover=""
-              onKeyDown={leaveOnTab}
+              onKeyDown={onListKey}
               onFocus={(e) => {
                 lastOption.current = e.target as HTMLElement;
               }}
@@ -250,6 +264,8 @@ export function Dropdown<T extends string>({
               {options.map((o) => (
                 <button
                   type="button"
+                  role="option"
+                  aria-selected={o.value === value}
                   key={o.value}
                   data-current={o.value === value ? '' : undefined}
                   onClick={() => {

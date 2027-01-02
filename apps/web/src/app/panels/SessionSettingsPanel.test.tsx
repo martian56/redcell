@@ -31,7 +31,7 @@ const trigger = (label: string) => screen.getByText(label).closest('button') as 
 
 async function pick(current: string, option: string) {
   fireEvent.click(trigger(current));
-  fireEvent.click(await screen.findByRole('button', { name: option }));
+  fireEvent.click(await screen.findByRole('option', { name: option }));
 }
 
 beforeEach(() => {

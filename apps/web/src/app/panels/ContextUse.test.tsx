@@ -145,7 +145,7 @@ describe('agents with their use', () => {
   it('sorts by cost in one list and keeps the order in the URL', async () => {
     show(<AgentsPanel />);
     fireEvent.click(await screen.findByRole('button', { name: /Sort by status/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Cost' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Cost' }));
     expect(param('agentSort')).toBe('cost');
     expect(screen.queryByRole('region')).not.toBeInTheDocument();
     const names = screen.getAllByText(/^(content-mapper|recon|smtp-check)$/).map((n) => n.textContent);

@@ -102,11 +102,11 @@ describe('planning in the session chat', () => {
     const card = await latestCard();
     fireEvent.click(within(card).getByRole('button', { name: 'Edit egress: VPN vpn-1' }));
     fireEvent.click(await within(card).findByText('HackTheBox EU'));
-    fireEvent.click(await screen.findByRole('button', { name: 'No VPN' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'No VPN' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith('ses-lame', { vpnProfileId: null }));
     await waitFor(() => expect(within(card).getByText('Direct (no proxy)').closest('button')).not.toBeDisabled());
     fireEvent.click(within(card).getByText('Direct (no proxy)'));
-    fireEvent.click(await screen.findByRole('button', { name: 'residential-eu-1' }));
+    fireEvent.click(await screen.findByRole('option', { name: 'residential-eu-1' }));
     await waitFor(() => expect(update).toHaveBeenLastCalledWith('ses-lame', { proxyId: 'px-1', vpnProfileId: null }));
   });
 
