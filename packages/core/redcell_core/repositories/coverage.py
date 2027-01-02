@@ -82,8 +82,3 @@ async def by_host(s: AsyncSession, session_id: str) -> list[dict]:
             "tested": len(hentries) > 0,
         })
     return result
-
-
-async def for_session(s: AsyncSession, session_id: str) -> list[CoverageEntry]:
-    stmt = select(CoverageEntry).where(CoverageEntry.session_id == session_id)
-    return list((await s.scalars(stmt)).all())
