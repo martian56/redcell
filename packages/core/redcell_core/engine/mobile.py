@@ -117,12 +117,18 @@ def input_action(kind: str, value: str) -> str:
     return adb(f"shell input {kind} {_q(value)}")
 
 
+def _adb_b64(rest: str) -> str:
+    tmp = "/tmp/rc-mobile-$$.b64"
+    return (f"{adb(rest)} > {tmp} || {{ rc=$?; rm -f {tmp}; exit $rc; }}; "
+            f"base64 -w0 < {tmp}; rc=$?; rm -f {tmp}; exit $rc")
+
+
 def pull_b64(remote_path: str) -> str:
-    return adb(f"exec-out cat {_q(remote_path)} | base64 -w0")
+    return _adb_b64(f"shell -T {_q(f'cat -- {_q(remote_path)}')}")
 
 
 def screencap_b64() -> str:
-    return adb("exec-out screencap -p | base64 -w0")
+    return _adb_b64("shell -T screencap -p")
 
 
 @dataclass
