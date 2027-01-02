@@ -211,7 +211,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
         <Button
           variant="primary"
           className="h-7 px-3 text-[11px]"
-          disabled={createRule.isPending}
+          disabled={createRule.isPending || !pattern.trim()}
           onClick={handleAdd}
         >
           + Add rule
