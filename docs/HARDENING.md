@@ -155,7 +155,7 @@ on the next such call.
 | Mode | What happens |
 | --- | --- |
 | `autonomous` | Tool calls run without asking. Interception rules are not checked. |
-| `supervised` | A call is blocked when the first rule that matches it is a `deny` rule. Every other call pauses for your approval, even if an `allow` rule matches it. Bookkeeping tools such as `update_plan`, `record_finding` and `finish` are the exception: they only pause when a `pause` rule matches them. |
+| `supervised` | A call is blocked when the first rule that matches it is a `deny` rule. Every other call pauses for your approval, even if an `allow` rule matches it. Bookkeeping tools such as `update_plan`, `record_finding`, `report` and `finish` are the exception: they only pause when a `pause` rule matches them. |
 | `rules` | Only your rules act. A call that matches no rule, or matches an `allow` rule, runs without asking. |
 
 **Rules.** Rules belong to a session and are written in the Interception
@@ -185,16 +185,22 @@ That also approves every other pending call of the same tool in the run, and
 later calls of that tool run without asking until the run ends, even if a
 `pause` rule matches them. They are still blocked when the first rule that
 matches is a `deny` rule. Decided calls stay visible on the History tab. If
-nobody answers within five minutes, the call is approved automatically, so do
-not leave a supervised run unattended if that matters.
+nobody answers within five minutes, the call is denied and does not run. The
+History tab then shows `timeout` under "Decided by". The agent is told and
+carries on without that call, so a supervised run that is left alone gets
+little done.
 
-**Coverage.** Interception currently applies to the orchestrator's tool
-calls, and to the few tools executors share with it, such as `save_file` and
-`record_finding`. The commands, scans, browser actions and device actions
-executors run do not go through it yet, so `supervised` mode does not ask
-about them and `deny` rules do not block them. That gap is tracked in issue
-#514. Until it closes, treat interception as a check on the orchestrator, not
-as a guarantee that every command against the target was approved.
+**Coverage.** Interception applies to the tool calls of the orchestrator and of
+every executor: commands, scans, browser actions, Metasploit, device actions and
+commands on caught shells. The chat card and the run feed name the agent that is
+asking. Up to three executors work at the same time, so more than one approval
+can be waiting. Calls that the scope, the engagement mode or the
+destructive-command denylist refuses are refused without asking you.
+
+Interception looks at the call an agent makes, not at what the command does once
+it runs, so read a script before you approve the command that starts it. Steps
+REDCELL takes by itself, such as connecting the VPN or cleaning up tracked
+changes at the end of a run, are not tool calls and do not ask.
 
 ## Data retention
 

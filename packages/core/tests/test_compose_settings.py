@@ -1,10 +1,10 @@
 from pathlib import Path
 
 import pytest
-import yaml
 from redcell_core.config import Settings
+from test_compose_keys import load_compose_yaml
 
-_COMPOSE = yaml.safe_load((Path(__file__).resolve().parents[3] / "docker-compose.yml").read_text(encoding="utf-8"))
+_COMPOSE = load_compose_yaml(Path(__file__).resolve().parents[3] / "docker-compose.yml")
 _SETTINGS = [
     "worker_max_jobs", "jwt_ttl_hours", "rate_limit_enabled", "llm_num_retries", "llm_timeout_seconds",
     "planning_footprint_calls", "planning_cost_cap_usd",

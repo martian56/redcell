@@ -440,18 +440,35 @@ async def test_fast_decision_published_during_notify_is_not_missed(monkeypatch):
     assert state["timer_events"] == [("pause", "run-1"), ("resume", "run-1")]
 
 
-async def test_a_denial_saved_as_the_wait_times_out_is_kept(monkeypatch):
+@pytest.mark.parametrize(("saved", "expected"), [
+    ("denied", {"error": "tool call 'shell_exec' denied by operator"}),
+    ("approved", None),
+])
+async def test_an_answer_saved_as_the_wait_times_out_is_kept(monkeypatch, saved, expected):
     _setup_fakes(monkeypatch, mode="supervised")
     runner = _FakeRunner(_FakeBus(), mode="supervised")
     runner._interception_timeout = 0.01
 
-    async def already_denied(_s, event_id, status, decided_by, *, only_pending=False):
+    async def already_decided(_s, event_id, status, decided_by, *, only_pending=False):
         assert only_pending
-        return SimpleNamespace(id=event_id, status="denied", decided_by="human")
+        return SimpleNamespace(id=event_id, status=saved, decided_by="human")
 
-    monkeypatch.setattr(gating_mod.interceptions_repo, "decide_event", already_denied)
-    res = await asyncio.wait_for(runner._intercept_tool("shell_exec", {"command": "id"}), 2)
-    assert res == {"error": "tool call 'shell_exec' denied by operator"}
+    monkeypatch.setattr(gating_mod.interceptions_repo, "decide_event", already_decided)
+    assert await asyncio.wait_for(runner._intercept_tool("shell_exec", {"command": "id"}), 2) == expected
+
+
+async def test_a_failure_while_asking_does_not_leave_the_call_pending(monkeypatch):
+    state, _ = _setup_fakes(monkeypatch, mode="supervised")
+    runner = _FakeRunner(_FakeBus())
+
+    async def broken(*_a):
+        raise RuntimeError("no database")
+
+    runner._event = broken
+    with pytest.raises(RuntimeError):
+        await runner._intercept_tool("shell_exec", {"command": "id"})
+    assert state["decided"] == [(state["created"][0].id, "denied", "system")]
+    assert runner._approval_wait_count == 0
 
 
 def test_operator_wait_and_decide_schemas_support_approvals():
