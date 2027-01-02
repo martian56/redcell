@@ -13,7 +13,7 @@ from redcell_core.repositories import notifications as notifications_repo
 from redcell_core.repositories import settings as settings_repo
 from redcell_core.repositories import system_updates as updates_repo
 from redcell_core.repositories.runs import LIVE_STATUSES
-from redcell_core.schemas import Camel
+from redcell_core.schemas import DEFAULT_KALI_IMAGE, DEFAULT_MOBILE_IMAGE, Camel
 from redcell_core.security import User, current_user
 from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -299,7 +299,7 @@ async def update_checks(s: AsyncSession = Depends(db)) -> UpdateChecks:
 @router.get("/system/kali", response_model=ImageInfo)
 async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
-    image = str((cfg.execution or {}).get("docker_image") or "ghcr.io/martian56/redcell-kali:latest")
+    image = str((cfg.execution or {}).get("docker_image") or DEFAULT_KALI_IMAGE)
     top = rel.latest(await rel.refresh())
     return ImageInfo(**await kali_mod.image_status(kali_mod.KALI, image, top.kali_version if top else None))
 
@@ -307,7 +307,7 @@ async def kali(s: AsyncSession = Depends(db)) -> ImageInfo:
 @router.get("/system/mobile", response_model=ImageInfo)
 async def mobile(s: AsyncSession = Depends(db)) -> ImageInfo:
     cfg = await settings_repo.get(s)
-    image = str((cfg.execution or {}).get("mobile_docker_image") or "ghcr.io/martian56/redcell-mobile:latest")
+    image = str((cfg.execution or {}).get("mobile_docker_image") or DEFAULT_MOBILE_IMAGE)
     top = rel.latest(await rel.refresh())
     return ImageInfo(**await kali_mod.image_status(kali_mod.MOBILE, image, top.mobile_version if top else None))
 
@@ -315,13 +315,14 @@ async def mobile(s: AsyncSession = Depends(db)) -> ImageInfo:
 @router.post("/system/update", response_model=UpdateStarted)
 async def start_update(user: User = Depends(current_user), s: AsyncSession = Depends(db)) -> UpdateStarted:
     if user.role != "admin":
-        raise HTTPException(403, "admin only")
+        raise HTTPException(403, "Only an admin can start an update.")
     current = current_version()
     if not updater.compose_dir():
-        raise HTTPException(400, "in-app update is not available on this deployment (REDCELL_COMPOSE_DIR is not set)")
+        raise HTTPException(400, "Updating from the app is not set up on this server. "
+                                 "Use the command on the Updates page instead.")
     await updater.reconcile(s, current)
     if await updates_repo.running(s) is not None:
-        raise HTTPException(409, "an update is already in progress")
+        raise HTTPException(409, "An update is already in progress.")
     cache = await rel.refresh()
     top = rel.latest(cache)
     row = await updates_repo.create(s, from_version=current, to_version=top.version if top else "",

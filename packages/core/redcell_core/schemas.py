@@ -592,6 +592,7 @@ class ChatMessage(Camel):
     playbooks: list[str] | None = None
     card: dict | None = None
     ts: str
+    queued: bool = False
 
 
 class ChatSendInput(Camel):
@@ -599,6 +600,14 @@ class ChatSendInput(Camel):
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
     playbooks: list[str] | None = Field(default=None, max_length=8)
+
+
+class StopReplyInput(Camel):
+    message_id: str | None = None
+
+
+class ReplyInProgress(Camel):
+    message_id: str | None = None
 
 
 class CreateDraftSessionInput(Camel):
@@ -690,10 +699,14 @@ class EmbeddingStatus(Camel):
     options: list[EmbeddingOption] = []
 
 
+DEFAULT_KALI_IMAGE = "ghcr.io/martian56/redcell-kali:latest"
+DEFAULT_MOBILE_IMAGE = "ghcr.io/martian56/redcell-mobile:latest"
+
+
 class ExecutionSettings(Camel):
     backend: str = "local-docker"
-    docker_image: str = "ghcr.io/martian56/redcell-kali:latest"
-    mobile_docker_image: str = "ghcr.io/martian56/redcell-mobile:latest"
+    docker_image: str = DEFAULT_KALI_IMAGE
+    mobile_docker_image: str = DEFAULT_MOBILE_IMAGE
     redroid_image: str = "redroid/redroid:13.0.0_64only-latest"
     redroid_screen: str = "720x1280"
     ssh_host: str | None = ""
@@ -1091,7 +1104,6 @@ class CreateInterceptionRuleInput(Camel):
 
 class DecideInterceptionEventInput(Camel):
     status: str
-    decided_by: str = "human"
     approve_tool_for_run: bool = False
 
 
@@ -1156,7 +1168,7 @@ class EmbeddingIndex(Camel):
 
 class MemorySearchInput(Camel):
     query: str
-    limit: int = 5
+    limit: int = Field(default=5, ge=1, le=500)
     category: str | None = None
 
 

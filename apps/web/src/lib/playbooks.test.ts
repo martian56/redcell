@@ -9,6 +9,7 @@ import {
   stripFrontmatter,
   withFrontmatterName,
 } from './playbooks';
+import { KIND_OPTIONS } from './sessionKinds';
 
 const doc = '---\nname: SQL injection testing\ndescription: Test inputs.\nkinds: [network]\n---\n\n## Steps\n\nProbe it.\n';
 
@@ -26,6 +27,25 @@ describe('playbook frontmatter', () => {
     expect(frontmatterName(renamed)).toBe('Blind SQLi');
     expect(stripFrontmatter(renamed)).toBe(stripFrontmatter(doc));
     expect(frontmatterName(withFrontmatterName('---\ndescription: x\n---\nbody', 'Added'))).toBe('Added');
+  });
+
+  it('reads a file from Windows', () => {
+    const text = '\uFEFF---\r\nname: A\r\n---\r\n\r\nbody';
+    expect(frontmatterName(text)).toBe('A');
+    expect(stripFrontmatter(text)).toBe('body');
+  });
+
+  it('reads a missing name and a name in single quotes', () => {
+    expect(frontmatterName('---\ndescription: x\n---\nbody')).toBeNull();
+    expect(frontmatterName("---\nname: 'Quoted'\n---\nbody")).toBe('Quoted');
+  });
+
+  it('writes the name as typed', () => {
+    expect(frontmatterName(withFrontmatterName(doc, '$& $1'))).toBe('$& $1');
+  });
+
+  it('leaves text without frontmatter alone', () => {
+    expect(withFrontmatterName('body only', 'A')).toBe('body only');
   });
 
   it('builds a starter that carries the name', () => {
@@ -48,6 +68,7 @@ describe('playbook labels', () => {
   it('names kinds and treats an empty list as all kinds', () => {
     expect(kindsLabel(['network', 'osint'])).toBe('Network, OSINT');
     expect(kindsLabel([])).toBe('All kinds');
+    expect(kindsLabel(['code'])).toBe(KIND_OPTIONS.find((k) => k.value === 'code')?.label);
   });
 
   it('picks delete, reset or nothing', () => {

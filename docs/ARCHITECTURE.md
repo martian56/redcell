@@ -26,8 +26,17 @@ flowchart LR
 - **`apps/api`** - FastAPI. REST routers, WebSocket fan-out, cookie/JWT auth. It
   does **not** run agents: it queues a run and relays worker output to the browser.
 - **`apps/worker`** - an `arq` worker. Consumes jobs from Redis and executes them:
-  `run_engagement`, `resume_running` (checkpoint recovery on restart),
-  `operate_shell`, `generate_report`.
+  - `run_engagement` - runs an engagement.
+  - `plan_turn` - runs one turn of a session's planning conversation.
+  - `resume_running` - checkpoint recovery on restart.
+  - `operate_shell` - runs an interactive operator shell.
+  - `generate_report` - generates a report.
+  - `retest_finding` - retests a single finding (notifies if its status changes).
+  - `retest_findings` - retests multiple findings for a session with one summary
+    notification.
+  - `reindex_embeddings` - embeds knowledge entries and run summaries (also a cron
+    job every 10 minutes and at startup).
+  - `compact_run` - compacts an idle run's context.
 - **`packages/core/redcell_core`** - the shared library:
   - `engine/` - the agent loop (`runner.py`, a LangGraph plan/act loop over an
     orchestrator and executor agents), the structured tools (`nmap`, `webscan`,
@@ -75,6 +84,13 @@ flowchart LR
 - **Run control** - the API publishes `pause`/`resume`/`stop`/`interrupt` on a
   control channel; the worker's control watcher cancels in-flight work.
 - **Steer queue** - operator directives the orchestrator drains at each plan step.
+- **Chat queue** - operator messages sent while the planner, or the chat of a
+  finished run, is still answering wait in `queued_messages` and are delivered in
+  order, each after the reply before it. What is still queued when planning ends
+  goes to the first run as steer. Stopping a reply, or sending a queued message
+  now, names the message being answered in Redis, and the process producing that
+  reply cancels its model call. On a live run Stop is the `interrupt` control
+  action: it cancels running commands and the run carries on.
 - **Checkpoints** - a Postgres store (in the same database) so runs survive restarts.
 
 ## Engagement kinds

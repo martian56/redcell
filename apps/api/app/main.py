@@ -61,13 +61,15 @@ async def _health_report() -> dict[str, object]:
 async def lifespan(app: FastAPI):
     configure_logging()
     await bus.connect()
-    defaults = asyncio.create_task(default_plugins.install_defaults())
+    startup = [asyncio.create_task(default_plugins.install_defaults()),
+               asyncio.create_task(resources.resume_waiting_chats())]
     try:
         yield
     finally:
         try:
-            defaults.cancel()
-            await asyncio.gather(defaults, return_exceptions=True)
+            for task in startup:
+                task.cancel()
+            await asyncio.gather(*startup, return_exceptions=True)
             await background.shutdown()
         finally:
             await bus.close()

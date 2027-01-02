@@ -110,3 +110,12 @@ def test_a_custom_endpoint_counts_as_set_up_once_it_has_an_address():
     finally:
         found = asyncio.run(ready(None))
     assert "custom" not in found and "ollama" in found
+
+
+def test_a_key_for_an_unknown_provider_is_refused():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        r = c.post("/api/v1/provider-keys", json={"providerId": "opnrouter", "apiKey": "sk-test"})
+        assert (r.status_code, r.json()["detail"]) == (422, "There is no provider with id opnrouter.")
+        assert "opnrouter" not in [k["providerId"] for k in c.get("/api/v1/provider-keys").json()]

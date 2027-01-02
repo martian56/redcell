@@ -85,6 +85,7 @@ import type {
   SkillDetail,
   User,
   Capabilities,
+  HealthStatus,
   SystemVersion,
   UpdateStarted,
   ReleasesInfo,
@@ -187,6 +188,7 @@ export interface CreateProxyInput {
 }
 
 export interface ApiClient {
+  reconnectLive?(): void;
   auth: {
     firstRun(): Promise<{ needsSetup: boolean; adminPasswordHint?: string }>;
     login(username: string, password: string): Promise<User>;
@@ -330,6 +332,11 @@ export interface ApiClient {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
     sessionHistory(sessionId: string, params?: ListQuery): Promise<ChatMessage[]>;
     send(runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage>;
+    queue(runId: string): Promise<ChatMessage[]>;
+    unqueue(runId: string, messageId: string): Promise<void>;
+    sendQueued(runId: string, messageId: string): Promise<void>;
+    stopReply(runId: string, messageId?: string): Promise<void>;
+    replyInProgress(runId: string): Promise<{ messageId: string | null }>;
     transcribe(runId: string, fileId: string): Promise<Transcription>;
     speech(messageId: string): Promise<Blob>;
     subscribe(runId: string, cb: (m: ChatMessage) => void, onLink?: LinkListener): Unsubscribe;
@@ -356,6 +363,7 @@ export interface ApiClient {
     screenUrl(sessionId: string): string;
   };
   system: {
+    health(): Promise<HealthStatus>;
     version(): Promise<SystemVersion>;
     update(): Promise<UpdateStarted>;
     capabilities(): Promise<Capabilities>;

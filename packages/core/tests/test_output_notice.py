@@ -59,7 +59,7 @@ async def _run_tools(monkeypatch, r, calls):
     monkeypatch.setattr("redcell_core.engine.run.executor.agents_repo.update", _nothing)
     for name in ("_event", "_gate", "_decision_open", "_decision_close", "_command_scope_block",
                  "_record_coverage_for_command", "_record_coverage_for_url", "_track_uploads",
-                 "_capture_traffic", "_governor_acquire", "_foothold_block"):
+                 "_capture_traffic", "_governor_acquire", "_foothold_block", "_intercept_tool"):
         monkeypatch.setattr(r, name, _nothing)
     monkeypatch.setattr(r, "_complete", complete)
     monkeypatch.setattr(r, "_executor_preamble", preamble)
@@ -152,7 +152,7 @@ async def test_long_foothold_output_is_marked_and_keeps_its_exit_code(monkeypatc
         remote_addr, host = "10.0.0.9:51234", ""
 
     class Foothold:
-        def __init__(self, bus, shell_id):
+        def __init__(self, bus, shell_id, *, shell_type):
             pass
 
         async def run(self, command, *, timeout=30.0):

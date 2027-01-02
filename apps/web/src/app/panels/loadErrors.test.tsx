@@ -88,9 +88,9 @@ describe('a panel whose data did not load', () => {
 
   it('covers the other interception tabs', async () => {
     show(InterceptionPanel);
-    fireEvent.click(screen.getByRole('button', { name: 'Rules' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Rules' }));
     expect(await screen.findByText('Could not load the rules.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'History' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'History' }));
     expect(await screen.findByText('Could not load the past decisions.')).toBeInTheDocument();
   });
 
@@ -119,6 +119,7 @@ describe('a panel whose data did not load', () => {
     ['chat', ChatPanel, 'chat', 'sessionHistory'],
     ['activity', LiveFeedPanel, 'events', 'history'],
   ])('keeps the %s error until the retry has settled', async (_name, Panel, area, method) => {
+    h.working.chat = { queue: async () => [] };
     show(Panel);
     const retry = await screen.findByRole('button', { name: 'Try again' });
     let refuse: (err: Error) => void = () => undefined;
@@ -137,6 +138,7 @@ describe('a panel whose data did not load', () => {
   });
 
   it('loads the earlier chat messages after a retry', async () => {
+    h.working.chat = { queue: async () => [] };
     show(ChatPanel);
     const retry = await screen.findByRole('button', { name: 'Try again' });
     h.working.chat = {

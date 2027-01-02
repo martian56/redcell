@@ -5,6 +5,7 @@ import { LIVE_RUN_STATUSES, liveRunOf } from '@/app/useConsoleRun';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
+import { loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { serverNow } from '@redcell/api-client';
@@ -866,45 +867,6 @@ export function useDeleteReport() {
   });
 }
 
-/** Chat/steer history with live assistant replies. */
-export function useChat(runId: string | null) {
-  const api = useApi();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setMessages([]);
-    setLoaded(false);
-    if (!runId) return;
-    api.chat
-      .history(runId)
-      .then((h) => {
-        if (active) setMessages((live) => [...h, ...live.filter((m) => !h.some((x) => x.id === m.id))]);
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        if (active) setLoaded(true);
-      });
-    // Dedupe by id: the operator's own message echoes back over the socket,
-    // and StrictMode can double-fire.
-    const add = (m: ChatMessage) =>
-      setMessages((prev) => (prev.some((x) => x.id === m.id) ? prev : [...prev, m]));
-    const unsub = api.chat.subscribe(runId, add);
-    return () => {
-      active = false;
-      unsub();
-    };
-  }, [api, runId]);
-
-  const send = async (text: string, opts?: ChatSendOptions) => {
-    if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
-    const msg = await api.chat.send(runId, text.trim(), opts);
-    setMessages((prev) => (prev.some((x) => x.id === msg.id) ? prev : [...prev, msg]));
-  };
-
-  return { messages, send, loaded };
-}
-
 function sameAttachments(a: ChatMessage, b: ChatMessage): boolean {
   return JSON.stringify(a.attachments ?? null) === JSON.stringify(b.attachments ?? null);
 }
@@ -950,7 +912,7 @@ function useHistoryRetry() {
 }
 
 function isSpokenReply(m: ChatMessage): boolean {
-  return m.role === 'assistant' && (!m.card || m.card.type === 'retry') && !!m.text.trim();
+  return m.role === 'assistant' && (!m.card || m.card.type === 'retry' || m.card.type === 'stopped') && !!m.text.trim();
 }
 
 export function useSessionChat(sessionId: string | null, runId: string | null) {
@@ -1032,10 +994,86 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const send = async (text: string, opts?: ChatSendOptions) => {
     if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
     const msg = await api.chat.send(runId, text.trim(), opts);
-    if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
+    if (!msg.queued && shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
+    return msg;
   };
 
   return { messages, liveReply, send, loaded, failed, retry };
+}
+
+const QUEUE_POLL_MS = 3000;
+const NOTHING_QUEUED: ChatMessage[] = [];
+
+export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ['chatQueue', runId],
+    queryFn: () => api.chat.queue(runId as string),
+    enabled: !!runId,
+    refetchInterval: QUEUE_POLL_MS,
+  });
+  const { data, refetch: retry } = query;
+  const queued = useMemo(() => {
+    if (!data?.length) return NOTHING_QUEUED;
+    const delivered = new Set(messages.map((m) => m.id));
+    return data.filter((m) => !delivered.has(m.id));
+  }, [data, messages]);
+  const add = useCallback(
+    (msg: ChatMessage) => {
+      const key = ['chatQueue', msg.runId];
+      void qc.cancelQueries({ queryKey: key });
+      qc.setQueryData<ChatMessage[]>(key, (prev = []) =>
+        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
+      );
+    },
+    [qc],
+  );
+  const remove = useMutation({
+    meta: { failure: 'Could not remove the message from the queue.' },
+    mutationFn: (msg: ChatMessage) => api.chat.unqueue(msg.runId, msg.id),
+    onSuccess: (_, msg) =>
+      qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) => prev?.filter((m) => m.id !== msg.id)),
+    onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
+  });
+  const sendNow = useMutation({
+    meta: { failure: 'Could not send the queued message now.' },
+    mutationFn: (msg: ChatMessage) => api.chat.sendQueued(msg.runId, msg.id),
+    onSuccess: (_, msg) =>
+      qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) =>
+        prev?.some((m) => m.id === msg.id) ? [msg, ...prev.filter((m) => m.id !== msg.id)] : prev,
+      ),
+    onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
+  });
+  return { queued, failed: loadFailed(query), retry, add, remove, sendNow };
+}
+
+const REPLY_POLL_MS = 1000;
+export const REPLY_WAIT_MS = 10 * 60_000;
+
+export function useReplyInProgress(runId: string | null, expecting: boolean, last?: ChatMessage): string | null {
+  const api = useApi();
+  const lastMessageId = last?.id;
+  const unanswered = () =>
+    last?.role === 'operator' && last.runId === runId && Date.now() - Date.parse(last.ts) < REPLY_WAIT_MS;
+  const { data, refetch } = useQuery({
+    queryKey: ['replyInProgress', runId],
+    queryFn: () => api.chat.replyInProgress(runId as string),
+    enabled: !!runId,
+    refetchInterval: (q) => (expecting || unanswered() || q.state.data?.messageId ? REPLY_POLL_MS : false),
+  });
+  useEffect(() => {
+    if (runId && lastMessageId) void refetch();
+  }, [runId, lastMessageId, refetch]);
+  return (runId && data?.messageId) || null;
+}
+
+export function useStopReply(runId: string | null) {
+  const api = useApi();
+  return useMutation({
+    meta: { failure: 'Could not stop the reply.' },
+    mutationFn: (messageId?: string) => api.chat.stopReply(runId as string, messageId),
+  });
 }
 
 const eventTime = (e: EventMsg) => {
@@ -1043,40 +1081,111 @@ const eventTime = (e: EventMsg) => {
   return Number.isNaN(t) ? Number.MAX_VALUE : t;
 };
 
-function mergeEvents(live: EventMsg[], history: EventMsg[], max: number): EventMsg[] {
-  const seen = new Set(live.map((e) => e.id));
-  return [...live, ...history.filter((e) => !seen.has(e.id))]
-    .sort((a, b) => eventTime(b) - eventTime(a))
-    .slice(0, max);
+interface EventLogState {
+  events: EventMsg[];
+  hasMore: boolean;
 }
 
-/** Run event stream, newest first, capped. Loads durable history on mount, then merges live events. */
+const EMPTY_LOG: EventLogState = { events: [], hasMore: false };
+
+function mergeEvents(live: EventMsg[], history: EventMsg[], cap?: number): { events: EventMsg[]; cut: boolean } {
+  const seen = new Set(live.map((e) => e.id));
+  const merged = [...live, ...history.filter((e) => !seen.has(e.id))]
+    .sort((a, b) => eventTime(b) - eventTime(a));
+  if (cap === undefined || merged.length <= cap) return { events: merged, cut: false };
+  return { events: merged.slice(0, cap), cut: true };
+}
+
+function leavesGap(shown: EventMsg[], page: EventMsg[], max: number): boolean {
+  const oldest = shown[shown.length - 1];
+  const last = page[page.length - 1];
+  if (!oldest || !last || page.length < max) return false;
+  return eventTime(last) > eventTime(oldest) && !shown.some((e) => e.id === last.id);
+}
+
+/** Run event stream, newest first. Loads durable history on mount, merges live events, and pages older ones. */
 export function useRunEventLog(runId: string | null, max = 60) {
   const api = useApi();
-  const [events, setEvents] = useState<EventMsg[]>([]);
+  const [state, setState] = useState<EventLogState>(EMPTY_LOG);
+  const logRef = useRef<EventLogState>(EMPTY_LOG);
+  const setLog = useCallback((next: EventLogState) => {
+    logRef.current = next;
+    setState(next);
+  }, []);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const { failed, setFailed, attempt, retry, settle, loads } = useHistoryRetry();
+  const expandedRef = useRef(false);
+  const loadingMoreRef = useRef(false);
+  const beforeDropRef = useRef<EventMsg[] | null>(null);
+  const dropsRef = useRef(0);
+  const lateRef = useRef<EventMsg[]>([]);
+  const genRef = useRef(0);
+  const pageRef = useRef(0);
+
   useEffect(() => {
-    setEvents([]);
+    expandedRef.current = false;
+    loadingMoreRef.current = false;
+    beforeDropRef.current = null;
+    lateRef.current = [];
+    setLog(EMPTY_LOG);
+    setLoadingMore(false);
+    setLoadMoreFailed(false);
     setFailed(false);
-  }, [api, runId, max, setFailed]);
+    return () => {
+      genRef.current += 1;
+    };
+  }, [api, runId, max, setFailed, setLog]);
 
   useEffect(() => {
     let active = true;
     if (!runId) return;
-    const load = () =>
-      api.events.history(runId, { limit: max }).then((h) => {
-        if (!active) return;
-        setEvents((live) => mergeEvents(live, h, max));
+    let requested = 0;
+    let applied = 0;
+    const load = () => {
+      const request = (requested += 1);
+      const drops = dropsRef.current;
+      return api.events.history(runId, { limit: max }).then((h) => {
+        if (!active || request < applied) return;
+        applied = request;
+        const { events: shown, hasMore } = logRef.current;
+        const restart = leavesGap(beforeDropRef.current ?? shown, h, max);
+        if (restart) {
+          pageRef.current += 1;
+          expandedRef.current = false;
+          loadingMoreRef.current = false;
+          lateRef.current = [];
+          setLoadingMore(false);
+        }
+        const { events, cut } = mergeEvents(shown, h, expandedRef.current || loadingMoreRef.current ? undefined : max);
+        setLog({ events, hasMore: restart || (expandedRef.current ? hasMore : h.length >= max || cut) });
+        beforeDropRef.current = drops === dropsRef.current ? null : events;
         settle(true);
       });
+    };
     const link = trackLink(`events:${runId}`, load);
     // Subscribe first so no live event is lost while history loads.
     const unsub = api.events.subscribe(
       runId,
       (e) => {
-        setEvents((prev) => (prev.some((x) => x.id === e.id) ? prev : [e, ...prev].slice(0, max)));
+        const { events: shown, hasMore } = logRef.current;
+        if (shown.some((x) => x.id === e.id)) return;
+        const growing = expandedRef.current || loadingMoreRef.current;
+        const oldest = shown[shown.length - 1];
+        if (growing && hasMore && oldest && eventTime(e) < eventTime(oldest)) {
+          if (loadingMoreRef.current) lateRef.current.push(e);
+          return;
+        }
+        const { events, cut } = mergeEvents([e], shown, growing ? undefined : max);
+        setLog({ events, hasMore: hasMore || cut });
       },
-      link.report,
+      (up) => {
+        if (!up) {
+          dropsRef.current += 1;
+          beforeDropRef.current ??= logRef.current.events;
+        }
+        link.report(up);
+      },
     );
     const since = loads.current;
     load().catch(() => {
@@ -1087,8 +1196,48 @@ export function useRunEventLog(runId: string | null, max = 60) {
       unsub();
       link.release();
     };
-  }, [api, runId, max, attempt, settle, loads]);
-  return { events, failed, retry };
+  }, [api, runId, max, attempt, settle, loads, setLog]);
+
+  const loadMore = useCallback(async () => {
+    if (!runId || loadingMoreRef.current || !logRef.current.hasMore) return;
+    const gen = genRef.current;
+    const page = (pageRef.current += 1);
+    const stale = () => gen !== genRef.current || page !== pageRef.current;
+    const offset = logRef.current.events.length;
+    lateRef.current = [];
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+    setLoadMoreFailed(false);
+    try {
+      const older = await api.events.history(runId, { limit: max, offset });
+      if (stale() || leavesGap(logRef.current.events, older, max)) return;
+      if (older.length > 0) expandedRef.current = true;
+      const { events } = mergeEvents(logRef.current.events, older);
+      const hasMore = older.length >= max;
+      const oldest = events[events.length - 1];
+      const late = lateRef.current.filter((e) => !hasMore || !oldest || eventTime(e) >= eventTime(oldest));
+      setLog({ events: mergeEvents(events, late).events, hasMore });
+    } catch {
+      if (stale()) return;
+      setLoadMoreFailed(true);
+    } finally {
+      if (!stale()) {
+        loadingMoreRef.current = false;
+        lateRef.current = [];
+        setLoadingMore(false);
+      }
+    }
+  }, [api, runId, max, setLog]);
+
+  return {
+    events: state.events,
+    failed,
+    retry,
+    hasMore: state.hasMore,
+    loadingMore,
+    loadMoreFailed,
+    loadMore,
+  };
 }
 
 export function useRunEvents(runId: string | null, max = 60): EventMsg[] {
@@ -1154,6 +1303,18 @@ export function usePlan(runId: string | null) {
     queryFn: () => api.runs.plan(runId as string),
     enabled: !!runId,
     refetchInterval: live ? 15_000 : false,
+  });
+}
+
+export function useLiveUpdatesHealth() {
+  const api = useApi();
+  return useQuery({
+    queryKey: ['system', 'health'],
+    queryFn: () => api.system.health(),
+    enabled: typeof api.system?.health === 'function',
+    refetchInterval: (q) => (q.state.data?.checks.redis === 'down' ? 3_000 : 10_000),
+    refetchOnWindowFocus: true,
+    retry: false,
   });
 }
 
