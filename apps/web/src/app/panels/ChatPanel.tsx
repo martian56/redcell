@@ -513,7 +513,7 @@ function ApprovalPromptCard({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
-          className="h-7 px-3 text-[12px]"
+          className="h-7 px-3 text-[12px] phone:h-auto phone:min-h-[var(--rc-tap-min)]"
           disabled={isDeciding}
           aria-busy={isDeciding}
           onClick={() => send('approved')}
@@ -522,7 +522,7 @@ function ApprovalPromptCard({
         </Button>
         <Button
           variant="default"
-          className="h-7 px-3 text-[12px]"
+          className="h-7 px-3 text-[12px] phone:h-auto phone:min-h-[var(--rc-tap-min)]"
           disabled={isDeciding}
           aria-busy={isDeciding}
           data-tip={`Auto-approve ${event.toolName} calls for the rest of this run`}
@@ -532,7 +532,7 @@ function ApprovalPromptCard({
         </Button>
         <Button
           variant="danger"
-          className="h-7 px-3 text-[12px]"
+          className="h-7 px-3 text-[12px] phone:h-auto phone:min-h-[var(--rc-tap-min)]"
           disabled={isDeciding}
           aria-busy={isDeciding}
           onClick={() => send('denied')}
