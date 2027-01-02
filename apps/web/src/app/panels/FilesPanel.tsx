@@ -3,19 +3,13 @@ import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
 import { useDeleteFile, useFiles, useUploadFile } from '@/features/hooks';
 import { errorDetail } from '@/lib/errors';
-import { timeAgo } from '@/lib/format';
+import { formatBytes } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import { Icon } from '@/components/ui/Icon';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
-
-function formatBytes(n: number): string {
-  if (!n) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.min(units.length - 1, Math.floor(Math.log(n) / Math.log(1024)));
-  return `${(n / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
 
 export function FilesPanel() {
   const sessionId = useUI((s) => s.activeSessionId);
@@ -87,7 +81,7 @@ export function FilesPanel() {
                   <span>·</span>
                   <span>{formatBytes(f.size)}</span>
                   <span>·</span>
-                  <span>{timeAgo(f.createdAt)}</span>
+                  <span><TimeAgo iso={f.createdAt} /></span>
                 </div>
               </div>
               <button

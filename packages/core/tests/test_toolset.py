@@ -286,6 +286,44 @@ async def test_run_nmap_records_hosts(monkeypatch):
     assert any("-sV" in c for c in r.backend.commands)
 
 
+async def test_run_nmap_returns_what_the_scripts_found(monkeypatch):
+    r = _runner("""<nmaprun><host><status state="up"/><address addr="10.0.0.5" addrtype="ipv4"/><ports>
+      <port protocol="tcp" portid="8443"><state state="open"/><service name="http" product="nginx"/>
+        <script id="http-title" output="&#xa;Admin login"/><script id="http-headers" output="%s"/></port>
+      <port protocol="tcp" portid="22"><state state="open"/><service name="ssh"/></port>
+    </ports><hostscript><script id="smb-os-discovery" output="Windows 10"/></hostscript></host></nmaprun>""" % ("x" * 900))
+
+    async def fake_host(a, **kw):
+        pass
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    [host] = (await r._run_nmap({"target": "10.0.0.5", "scripts": True}))["hosts"]
+    assert host["scripts"] == [{"id": "smb-os-discovery", "output": "Windows 10"}]
+    web, ssh = host["ports"]
+    assert web["scripts"][0] == {"id": "http-title", "output": "Admin login"}
+    assert web["scripts"][1]["output"] == "x" * 500 + "\n[shortened, 400 more characters]"
+    assert "scripts" not in ssh
+
+
+async def test_run_nmap_keeps_script_results_past_the_summary_limits(monkeypatch):
+    def host(last: int, ports: int, script: str = "") -> str:
+        rows = "".join(f'<port protocol="tcp" portid="{n}"><state state="open"/>{script if n == ports else ""}</port>'
+                       for n in range(1, ports + 1))
+        return f'<host><status state="up"/><address addr="10.0.0.{last}" addrtype="ipv4"/><ports>{rows}</ports></host>'
+
+    found = '<script id="http-title" output="Admin login"/>'
+    r = _runner(f"<nmaprun>{host(1, 25, found)}{''.join(host(n, 1) for n in range(2, 23))}{host(23, 1, found)}</nmaprun>")
+
+    async def fake_host(a, **kw):
+        pass
+
+    monkeypatch.setattr(r, "_record_host", fake_host)
+    hosts = (await r._run_nmap({"target": "10.0.0.0/24", "scripts": True}))["hosts"]
+    assert [h["ip"] for h in hosts] == [f"10.0.0.{n}" for n in [*range(1, 21), 23]]
+    assert [p["port"] for p in hosts[0]["ports"]] == [*range(1, 21), 25]
+    assert hosts[0]["ports"][-1]["scripts"] == hosts[-1]["ports"][0]["scripts"] == [{"id": "http-title", "output": "Admin login"}]
+
+
 async def test_run_nmap_on_a_range_records_only_hosts_that_are_there(monkeypatch):
     r = _runner(f"<nmaprun>{_assumed_up('10.0.0.1', 'filtered')}{_assumed_up('10.0.0.2', 'open')}</nmaprun>")
     recorded: list[dict] = []

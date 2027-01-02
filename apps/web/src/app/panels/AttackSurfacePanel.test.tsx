@@ -155,4 +155,14 @@ describe('AttackSurfacePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hosts' }));
     expect(rowFor('api.acme-corp.io')).toHaveFocus();
   });
+
+  it('shows the matching host count before and after filtering', async () => {
+    renderPanel();
+    await screen.findByText('app.acme-corp.io');
+    expect(within(screen.getByRole('status')).getByText('3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('3 hosts')).toHaveClass('sr-only');
+    fireEvent.change(screen.getByLabelText('Filter hosts'), { target: { value: 'api' } });
+    expect(within(screen.getByRole('status')).getByText('1 of 3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('1 of 3 hosts')).toHaveClass('sr-only');
+  });
 });
