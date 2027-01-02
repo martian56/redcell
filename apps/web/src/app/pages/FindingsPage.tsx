@@ -346,7 +346,7 @@ export function FindingsPage() {
                       disabled={setStatusM.isPending}
                       onClick={() => void act(sel, sel.status === 'dismissed' ? 'candidate' : 'dismissed')}
                     >
-                      {sel.status === 'dismissed' ? 'Restore' : 'Dismiss'}
+                      {sel.status === 'dismissed' ? 'Reopen' : 'Dismiss'}
                     </button>
                   </div>
                   <div className="mt-2.5 flex items-center gap-2" role="group" aria-label="Change status">
