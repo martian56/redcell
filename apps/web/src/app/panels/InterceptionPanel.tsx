@@ -13,6 +13,7 @@ import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import type { InterceptionAction, InterceptionEvent, InterceptionPatternType } from '@redcell/api-client';
 import { CallArguments } from './interceptionArgs';
 
@@ -130,6 +131,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
   const { data, isLoading } = query;
   const createRule = useCreateInterceptionRule();
   const deleteRule = useDeleteInterceptionRule();
+  const [confirm, confirmDialog] = useConfirm();
 
   const [pattern, setPattern] = useState('');
   const [patternType, setPatternType] = useState<InterceptionPatternType>('literal');
@@ -159,6 +161,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
 
   return (
     <div className="flex h-full flex-col">
+      {confirmDialog}
       <div className="flex flex-none flex-wrap items-end gap-2 border-b border-border bg-bg2 px-3 py-2">
         <div className="flex flex-col gap-1">
           <span className="font-mono text-[9px] uppercase text-faint">Pattern</span>
@@ -258,7 +261,16 @@ function RulesTab({ sessionId }: { sessionId: string }) {
                     <Button
                       variant="ghost"
                       className="h-6 px-2 text-[10px] text-faint hover:text-crit"
-                      onClick={() => deleteRule.mutate({ sessionId, ruleId: rule.id })}
+                      disabled={deleteRule.isPending}
+                      aria-busy={(deleteRule.isPending && deleteRule.variables?.ruleId === rule.id) || undefined}
+                      onClick={() =>
+                        confirm({
+                          title: 'Delete rule',
+                          body: `Delete the rule for "${rule.pattern}"? Commands that match it will no longer be paused, allowed or denied by it. This cannot be undone.`,
+                          action: 'Delete',
+                          run: () => deleteRule.mutate({ sessionId, ruleId: rule.id }),
+                        })
+                      }
                     >
                       Delete
                     </Button>
