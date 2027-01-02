@@ -207,6 +207,18 @@ describe('messages sent while the chat is thinking', () => {
     await waitFor(() => expect(status).toHaveTextContent('No messages queued'));
   });
 
+  it('shows a message queued in another tab', async () => {
+    const waiting: ChatMessage = {
+      id: 'q1', runId: h.ui.activeRunId!, role: 'operator', text: 'from the other tab', ts: new Date().toISOString(), queued: true,
+    };
+    const load = vi.spyOn(h.client.chat, 'queue').mockResolvedValue([]);
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    await waitFor(() => expect(load).toHaveBeenCalled());
+    load.mockResolvedValue([waiting]);
+    expect(within(await queue()).getByText('from the other tab')).toBeInTheDocument();
+  });
+
   it('still shows the queue after a refresh', async () => {
     const view = renderPanel();
     await screen.findByText('What are you testing?');

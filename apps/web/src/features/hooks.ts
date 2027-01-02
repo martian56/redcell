@@ -1010,7 +1010,7 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
     queryKey: ['chatQueue', runId],
     queryFn: () => api.chat.queue(runId as string),
     enabled: !!runId,
-    refetchInterval: (q) => (q.state.data?.length ? QUEUE_POLL_MS : false),
+    refetchInterval: QUEUE_POLL_MS,
   });
   const queued = useMemo(() => {
     if (!data?.length) return NOTHING_QUEUED;
