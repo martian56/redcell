@@ -13,6 +13,7 @@ import { Icon } from '@/components/ui/Icon';
 
 const ALL_FORMATS: ReportFormat[] = ['pdf', 'json', 'sarif'];
 const sevRank: Record<Severity, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
+const plural = (count: number, word: string) => `${count} ${count === 1 ? word : `${word}s`}`;
 
 export function ReportsPage() {
   const sessionsQuery = useSessions();
@@ -208,13 +209,15 @@ export function ReportsPage() {
         <div className="doc">
           <h4>{session ? `${session.client} / ${session.name}` : 'Assessment report'}</h4>
           <div className="by">
-            Prepared by REDCELL · {recorded ? `${recorded.length} findings` : '-'}
+            Prepared by REDCELL · {recorded ? plural(recorded.length, 'finding') : '-'}
           </div>
           <h5>Executive summary</h5>
           {!recorded
             ? '-'
             : recorded.length > 0
-              ? `The assessment recorded ${recorded.length} findings across ${session?.targets.length || 'the'} target(s), including ${severe} of critical or high severity that warrant prompt remediation.`
+              ? `The assessment recorded ${plural(recorded.length, 'finding')}${
+                  session?.targets.length ? ` across ${plural(session.targets.length, 'target')}` : ''
+                }, including ${severe} of critical or high severity that warrant prompt remediation.`
               : 'No findings recorded for this session yet.'}
           <h5>Findings by priority</h5>
           {loadFailed(findingsQuery) ? (
