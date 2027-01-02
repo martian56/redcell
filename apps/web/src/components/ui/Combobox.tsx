@@ -156,6 +156,7 @@ export function Combobox<T>({
                         key={`${isTyped ? 'typed' : 'item'}:${getKey(i)}`}
                         onClick={() => {
                           onSelect(i);
+                          triggerRef.current?.focus();
                           setOpen(false);
                         }}
                         className={cn(
