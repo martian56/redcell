@@ -93,6 +93,24 @@ describe('ContextPanel finding detail', () => {
     expect(screen.getByText('Use bound parameters.')).toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toEqual([]);
   });
+
+  it('preserves line breaks in remediation text', async () => {
+    const steps = '1. Rotate keys.\n2. Patch the library.';
+    showWithFinding({
+      id: 'RC-14',
+      sessionId: 'ses-acme',
+      title: 'Outdated dependency',
+      severity: 'medium',
+      cvss: 5.5,
+      location: '/api',
+      status: 'candidate',
+      remediation: steps,
+      createdAt: '2026-12-29T00:00:00Z',
+    });
+    const remediation = await screen.findByText(/1\. Rotate keys\./);
+    expect(remediation.textContent).toBe(steps);
+    expect(remediation).toHaveClass('whitespace-pre-wrap');
+  });
 });
 
 describe('ContextPanel default finding', () => {
