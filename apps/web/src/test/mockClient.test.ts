@@ -217,6 +217,35 @@ describe('knowledge list and count', () => {
   });
 });
 
+describe('playbooks', () => {
+  const BUILTIN = 'Passive OSINT and subdomain enumeration';
+  const doc = (name: string, description = 'Mine.', body = 'My own notes.') =>
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n${body}\n`;
+
+  it.each([
+    ['text without a frontmatter block', 'My own notes.', '422 playbook must start with a frontmatter block'],
+    ['another name in the frontmatter', doc('Other notes'), '422 name in the frontmatter does not match'],
+    ['a missing description', doc('Lab notes', ''), '422 frontmatter is missing a description'],
+    ['an empty body', doc('Lab notes', 'Mine.', ''), '422 playbook body after the frontmatter is empty'],
+  ])('refuses %s', async (_case, body, message) => {
+    await expect(client.skills.save('Lab notes', body)).rejects.toThrow(message);
+    await expect(client.skills.get('Lab notes')).rejects.toThrow('404');
+  });
+
+  it('puts the text of a built-in playbook back when its override is removed', async () => {
+    const before = await client.skills.get(BUILTIN);
+    const body = doc(BUILTIN);
+    expect(await client.skills.save(BUILTIN, body)).toMatchObject({ overridesBuiltin: true, customized: true, body });
+    await client.skills.remove(BUILTIN);
+    expect(await client.skills.get(BUILTIN)).toEqual(before);
+  });
+
+  it('leaves a built-in playbook as it was after switching it off and on', async () => {
+    expect(await client.skills.setEnabled(BUILTIN, false)).toMatchObject({ enabled: false });
+    expect(await client.skills.setEnabled(BUILTIN, true)).toMatchObject({ enabled: true, customized: false });
+  });
+});
+
 describe('plugins', () => {
   it.each([
     ['acme/lab', 'acme/lab'],
@@ -266,6 +295,22 @@ describe('plugins', () => {
     expect(plugin).toMatchObject({ name: 'web-kit', source, entry: 'web-kit', skillCount: 2 });
     await client.plugins.remove(plugin.id);
     await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
+  });
+
+  it('gives a plugin a new id after another one is removed', async () => {
+    const install = async (input: { source: string; plugin?: string }) => {
+      const preview = await client.plugins.preview(input);
+      const names = preview.skills.filter((k) => !k.reason).map((k) => k.name);
+      return (await client.plugins.install(input, preview.commit, names)).plugin;
+    };
+    const web = await install({ source: 'acme/marketplace', plugin: 'web-kit' });
+    const skills = await install({ source: 'martian56/redcell-skills' });
+    await client.plugins.remove(web.id);
+    const network = await install({ source: 'acme/marketplace', plugin: 'network-kit' });
+
+    expect(new Set([web.id, skills.id, network.id]).size).toBe(3);
+    expect((await client.plugins.list()).map((p) => p.name)).toEqual(['redcell-skills', 'network-kit']);
+    expect((await client.plugins.get(skills.id)).skills.map((k) => k.name)).toEqual(['graphql-testing', 'jwt-testing']);
   });
 
   it.each([
@@ -893,5 +938,18 @@ describe('demo proxy history', () => {
       targets: ['https://example.com'],
     });
     expect(await c.proxy.history(created.id)).toEqual([]);
+  });
+});
+
+describe('demo interception rules', () => {
+  it('returns rules only for the requested session', async () => {
+    const c = createMockClient();
+    const rule = await c.interceptions.createRule('ses-acme', { pattern: 'nmap' });
+    const acme = await c.interceptions.listRules('ses-acme');
+    const globex = await c.interceptions.listRules('ses-globex');
+    expect(acme).toHaveLength(1);
+    expect(acme[0]!.id).toBe(rule.id);
+    expect(acme[0]!.sessionId).toBe('ses-acme');
+    expect(globex).toEqual([]);
   });
 });
