@@ -62,8 +62,11 @@ async def set_active_run(s: AsyncSession, sid: str, run_id: str) -> None:
         await s.flush()
 
 
+SEVERITIES = ("critical", "high", "medium", "low", "info")
+
+
 async def severity_counts(s: AsyncSession, sid: str) -> dict[str, int]:
-    base = {"critical": 0, "high": 0, "medium": 0, "low": 0, "info": 0}
+    base = dict.fromkeys(SEVERITIES, 0)
     rows = await s.execute(
         select(Finding.severity, func.count())
         .where(Finding.session_id == sid, Finding.status.not_in(CLOSED_STATUSES)).group_by(Finding.severity))
@@ -77,6 +80,27 @@ async def findings_count(s: AsyncSession, sid: str) -> int:
     return int(await s.scalar(
         select(func.count()).select_from(Finding)
         .where(Finding.session_id == sid, Finding.status.not_in(CLOSED_STATUSES))) or 0)
+
+
+async def open_finding_counts(
+    s: AsyncSession, sids: list[str]
+) -> tuple[dict[str, int], dict[str, dict[str, int]]]:
+    if not sids:
+        return {}, {}
+    rows = await s.execute(
+        select(Finding.session_id, Finding.severity, func.count())
+        .where(Finding.session_id.in_(sids), Finding.status.not_in(CLOSED_STATUSES))
+        .group_by(Finding.session_id, Finding.severity)
+    )
+    totals = dict.fromkeys(sids, 0)
+    severities = {sid: dict.fromkeys(SEVERITIES, 0) for sid in sids}
+    for sid, sev, n in rows.all():
+        count = int(n)
+        totals[sid] = totals.get(sid, 0) + count
+        bucket = severities.setdefault(sid, dict.fromkeys(SEVERITIES, 0))
+        if sev in bucket:
+            bucket[sev] = count
+    return totals, severities
 
 
 async def last_activity(s: AsyncSession, sids: list[str]) -> dict[str, str]:
