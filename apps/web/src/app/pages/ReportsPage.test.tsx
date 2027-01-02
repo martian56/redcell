@@ -222,3 +222,34 @@ it('lists the six most severe findings by severity and then by CVSS', async () =
     'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
   ]);
 });
+
+it('says the preview is loading until the findings arrive', async () => {
+  const [base] = await h.client.sessions.list();
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([{ ...base!, findingsCount: 3 }]);
+  const list = vi.spyOn(h.client.findings, 'list').mockReturnValue(new Promise(() => undefined));
+  renderReports(`/reports?session=${base!.id}`);
+  await waitFor(() => expect(list).toHaveBeenCalled());
+  expect(screen.getByText('Loading...')).toBeInTheDocument();
+  expect(screen.queryByText('Nothing to report.')).toBeNull();
+});
+
+it('says the preview is loading while the sessions load', () => {
+  vi.spyOn(h.client.sessions, 'list').mockReturnValue(new Promise(() => undefined));
+  renderReports();
+  expect(screen.getByText('Loading...')).toBeInTheDocument();
+  expect(screen.queryByText('Nothing to report.')).toBeNull();
+});
+
+it('says there is nothing to report after an empty findings list arrives', async () => {
+  vi.spyOn(h.client.findings, 'list').mockResolvedValue([]);
+  renderReports();
+  expect(await screen.findByText('Nothing to report.')).toBeInTheDocument();
+  expect(screen.queryByText('Loading...')).toBeNull();
+});
+
+it('does not keep loading the preview when there are no sessions', async () => {
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([]);
+  renderReports('/reports');
+  await waitFor(() => expect(screen.queryByText('Loading...')).toBeNull());
+  expect(screen.getByText('Nothing to report.')).toBeInTheDocument();
+});

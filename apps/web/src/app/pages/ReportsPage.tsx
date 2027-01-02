@@ -219,6 +219,8 @@ export function ReportsPage() {
           <h5>Findings by priority</h5>
           {loadFailed(findingsQuery) ? (
             <LoadError what="the findings" onRetry={findingsQuery.refetch} />
+          ) : sessionsQuery.isLoading || (sessionId && !recorded) ? (
+            <div className="meta">Loading...</div>
           ) : top.length === 0 ? (
             <div className="meta">Nothing to report.</div>
           ) : (
