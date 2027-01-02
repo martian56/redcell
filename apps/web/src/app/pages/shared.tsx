@@ -15,7 +15,7 @@ import { useConfirm, type Confirmation } from '@/components/ui/ConfirmDialog';
 
 export { onActivate };
 
-const BAR_SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low'];
+const BAR_SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'info'];
 
 function SevBar({ counts }: { counts: Record<Severity, number> }) {
   const found = BAR_SEVERITIES.filter((s) => counts[s] > 0);

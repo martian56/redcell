@@ -30,7 +30,16 @@ it('says how many findings of each severity a session has', () => {
   expect(screen.getByRole('img', { name: '2 critical, 5 high' })).toHaveAttribute('data-tip', '2 critical, 5 high');
 });
 
+it('shows a bar for info-only findings instead of the empty dot', () => {
+  renderRow({ info: 3 });
+  const bar = screen.getByRole('img', { name: '3 info' });
+  expect(bar).toHaveAttribute('data-tip', '3 info');
+  expect(bar.querySelector('i')?.style.background).toBe('var(--color-info)');
+  expect(screen.queryByText('·')).toBeNull();
+});
+
 it('has no bars without findings', () => {
   renderRow({});
   expect(screen.queryByRole('img')).toBeNull();
+  expect(screen.getByText('·')).toBeInTheDocument();
 });
