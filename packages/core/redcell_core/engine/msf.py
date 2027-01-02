@@ -8,7 +8,11 @@ import re
 import shlex
 
 _MODULE_RE = re.compile(r"\b((?:exploit|auxiliary|post|payload|encoder|nop|evasion)/[\w/\-.]+)")
-_MODULE_OK = re.compile(r"^[\w/\-.]+$")
+_MODULE_OK = re.compile(r"(?:exploit|auxiliary|post|payload|encoder|nop|evasion)(?:/[A-Za-z0-9_-]+)+")
+_OPTION_NAME_OK = re.compile(r"[A-Za-z][A-Za-z0-9_:.-]*")
+_CONSOLE_UNSAFE = re.compile(r"[;\x00-\x1f\x7f]")
+_CONSOLE_PLAIN = re.compile(r"[A-Za-z0-9_./:@%+=,-]+")
+_CONSOLE_FLAG = re.compile(r"--?[A-Za-z][A-Za-z-]*")
 _TOKEN_OK = re.compile(r"^[A-Za-z0-9][A-Za-z0-9/_.\-]*$")
 
 _MSFVENOM_PAYLOADS = frozenset({
@@ -52,15 +56,42 @@ _PAYLOAD_SENTINEL = "REDCELL_PAYLOAD_META"
 _SHA256_RE = re.compile(r"\b([0-9a-f]{64})\b")
 
 
+def _console_arg(value: str, what: str) -> str:
+    """One msfconsole argument. Raises ValueError for characters that can end the console command:
+    some msfconsole versions split on a semicolon even inside quotes, so it cannot be escaped."""
+    if _CONSOLE_UNSAFE.search(value):
+        raise ValueError(f"{what} cannot contain a semicolon, a line break or a control character")
+    if _CONSOLE_PLAIN.fullmatch(value):
+        return value
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def build_msf_search(query: str) -> str:
-    return f"msfconsole -q -x {shlex.quote(f'search {query}; exit')}"
+    try:
+        terms = shlex.split(query)
+    except ValueError:
+        terms = query.split()
+    if any(_CONSOLE_FLAG.fullmatch(t) for t in terms):
+        raise ValueError("the search query cannot contain command flags; pass keywords such as 'type:exploit struts'")
+    _console_arg(query, "the search query")
+    line = " ".join(["search", *(_console_arg(t, "the search query") for t in terms)])
+    return f"msfconsole -q -x {shlex.quote(f'{line}; exit')}"
 
 
 def build_msf_run(module: str, options: dict[str, str] | None = None) -> str:
-    """`use <module>; set K V; ...; run; exit`, shell-quoted as one script."""
+    """`use <module>; set K V; ...; run; exit`, shell-quoted as one script.
+    Raises ValueError when a value cannot be passed to the console safely."""
+    if not valid_module(module):
+        raise ValueError("invalid module path")
     lines = [f"use {module}"]
     for k, v in (options or {}).items():
-        lines.append(f"set {k} {v}")
+        if not _OPTION_NAME_OK.fullmatch(k):
+            raise ValueError(f"invalid option name {k[:60]!r}")
+        what = f"the value of {k}"
+        _console_arg(v, what)
+        parts = v.split() if k.upper() in ("RHOST", "RHOSTS") else [v]
+        lines.append(" ".join(["set", k, *(_console_arg(p, what) for p in parts)]))
     lines += ["run", "exit"]
     return f"msfconsole -q -x {shlex.quote('; '.join(lines))}"
 
@@ -92,7 +123,8 @@ def default_listener_payload(module: str) -> str:
 
 
 def valid_module(module: str) -> bool:
-    return bool(module) and bool(_MODULE_OK.match(module)) and ".." not in module
+    """A full module path with its type, which is what the engagement check looks at."""
+    return bool(_MODULE_OK.fullmatch(module or ""))
 
 
 def valid_msf_token(value: str) -> bool:

@@ -1,7 +1,5 @@
 import type { ReactNode } from 'react';
-import { SEVERITIES, sevVar } from '@/lib/format';
-import { Pill } from '@/components/ui/primitives';
-import type { ProxyHealth, ServerStatus, Session, VpnProfile } from '@redcell/api-client';
+import type { ProxyHealth, ServerStatus, VpnProfile } from '@redcell/api-client';
 
 export function Section({
   title,
@@ -29,50 +27,6 @@ export function Fact({ label, value }: { label: string; value: string }) {
       <span className="font-mono text-[9.5px] uppercase tracking-wider text-faint">{label}</span>
       <span className="break-words font-mono text-[12px] text-text">{value}</span>
     </div>
-  );
-}
-
-export function StatTile({ k, v, children }: { k: string; v: string; children?: ReactNode }) {
-  return (
-    <div className="rounded-[var(--radius)] border border-border bg-panel p-4">
-      <div className="font-mono text-[10px] uppercase tracking-wider text-faint">{k}</div>
-      <div className="mt-1 font-mono text-2xl tabular-nums">{v}</div>
-      {children}
-    </div>
-  );
-}
-
-export function SessionCard({ s, onClick }: { s: Session; onClick: () => void }) {
-  return (
-    <button type="button"
-      onClick={onClick}
-      className="flex flex-col gap-3 rounded-[var(--radius)] border border-border bg-panel p-4 text-left transition hover:border-border2 hover:bg-panel2"
-    >
-      <div className="flex items-start gap-2">
-        <div className="flex min-w-0 flex-col">
-          <span className="truncate text-[13px] font-bold">{s.name}</span>
-          <span className="text-[11px] text-faint">{s.client}</span>
-        </div>
-        <Pill className="ml-auto" tone={s.status === 'active' ? 'live' : 'muted'}>
-          {s.status}
-        </Pill>
-      </div>
-      <div className="truncate font-mono text-[11px] text-muted">
-        {s.targets[0] ?? s.scope[0] ?? '-'}
-      </div>
-      <div className="flex items-center gap-3">
-        <span className="font-mono text-[11px] text-faint">{s.findingsCount} open findings</span>
-        <div className="ml-auto flex items-center gap-2">
-          {SEVERITIES.map((sev) =>
-            s.severityCounts[sev] > 0 ? (
-              <span key={sev} className="font-mono text-[10px] font-bold" style={{ color: sevVar(sev) }}>
-                {s.severityCounts[sev]}
-              </span>
-            ) : null,
-          )}
-        </div>
-      </div>
-    </button>
   );
 }
 

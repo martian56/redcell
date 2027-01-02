@@ -7,6 +7,7 @@ from targets go through the same checks as the operator's uploads.
 
 from __future__ import annotations
 
+import codecs
 import io
 import mimetypes
 import re
@@ -50,6 +51,8 @@ def sniff(head: bytes) -> str | None:
         return "audio/ogg"
     if head.startswith(b"fLaC"):
         return "audio/flac"
+    if head.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return None
     if head.startswith(b"ID3") or (len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0):
         return "audio/mpeg"
     if head.startswith(b"\x1a\x45\xdf\xa3"):
@@ -120,12 +123,31 @@ def is_text(content_type: str, filename: str) -> bool:
 
 
 def decode_text(data: bytes, limit: int = 20000) -> str | None:
-    if b"\x00" in data[:4096]:
+    utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    if not utf16 and b"\x00" in data[:4096]:
         return None
-    text = data.decode("utf-8", errors="replace")
-    if text.count("\ufffd") > max(16, len(text) // 50):
+    encoding = "utf-16" if utf16 else "utf-8"
+    text = data.decode(encoding, errors="replace")
+    if "\x00" in text[:4096]:
+        return None
+    bad = len(text) - len(data.decode(encoding, errors="ignore")) if "\ufffd" in text else 0
+    if bad > max(16, len(text) // 50) or (utf16 and bad * 2 > len(text)):
         return None
     return text[:limit]
+
+
+_XML_REFERENCE = re.compile(r"&(?:#x([0-9A-Fa-f]+)|#([0-9]+)|(amp|lt|gt|quot|apos));")
+_XML_ENTITIES = {"amp": "&", "lt": "<", "gt": ">", "quot": '"', "apos": "'"}
+
+
+def _referenced_character(match: re.Match[str]) -> str:
+    hexadecimal, decimal, name = match.groups()
+    if name:
+        return _XML_ENTITIES[name]
+    digits = (hexadecimal or decimal).lstrip("0")
+    code = int(digits or "0", 16 if hexadecimal else 10) if len(digits) <= 7 else 0
+    allowed = code in (0x9, 0xA, 0xD) or 0x20 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD or 0x10000 <= code <= 0x10FFFF
+    return chr(code) if allowed else "\ufffd"
 
 
 def docx_text(data: bytes, limit: int = 20000) -> str | None:
@@ -142,8 +164,7 @@ def docx_text(data: bytes, limit: int = 20000) -> str | None:
     xml = re.sub(r"</w:p>", "\n", xml)
     xml = re.sub(r"<w:(?:br|cr)\b[^>]*>", "\x0b", xml)
     xml = re.sub(r"<w:tab/>", "\t", xml)
-    text = re.sub(r"<[^>]+>", "", xml)
-    text = re.sub(r"&lt;", "<", re.sub(r"&gt;", ">", re.sub(r"&quot;", '"', text))).replace("&amp;", "&")
+    text = _XML_REFERENCE.sub(_referenced_character, re.sub(r"<[^>]+>", "", xml))
     text = re.sub(r"\n{3,}", "\n\n", text).replace("\x0b", "\n").strip()
     return text[:limit] or None
 

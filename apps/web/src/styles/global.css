@@ -87,26 +87,6 @@
   inset: -3px;
 }
 
-/* Blinking terminal cursor. */
-@keyframes rc-blink {
-  50% {
-    opacity: 0;
-  }
-}
-.rc-cursor {
-  display: inline-block;
-  width: 7px;
-  height: 14px;
-  background: var(--color-accent);
-  vertical-align: -2px;
-  animation: rc-blink 1.05s steps(1) infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rc-cursor {
-    animation: none;
-  }
-}
-
 /* react-mosaic Steel theme */
 .mosaic {
   position: absolute;
@@ -339,14 +319,46 @@
   font-size: 13px;
   line-height: 1.5;
 }
-.thinking-cell {
-  width: 8px;
-  height: 8px;
+.thinking-mark {
   flex: none;
-  border-radius: 2px;
-  background: var(--crit);
-  animation: thinking-pulse 1.2s ease-in-out infinite;
+  display: inline-grid;
+  color: var(--tx-2);
 }
+.thinking-mark svg {
+  grid-area: 1 / 1;
+  display: block;
+  width: 14px;
+  height: 14px;
+  overflow: visible;
+}
+.thinking-mark :is(g, path, rect) { transform-origin: 16px 16px; }
+.thinking-mark-frame {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+.thinking-mark-cell { fill: var(--crit); }
+.thinking-mark-draw .thinking-mark-dim { opacity: 0.22; }
+.thinking-mark-draw .thinking-mark-move {
+  stroke-dasharray: 100 120;
+  animation: thinking-draw 2.4s infinite;
+}
+.thinking-mark-patrol .thinking-mark-move { animation: thinking-patrol 2.4s cubic-bezier(0.6, 0, 0.3, 1) infinite; }
+.thinking-mark-breathe .thinking-mark-move { animation: thinking-swell 2.4s ease-in-out infinite; }
+.thinking-mark-breathe .thinking-mark-frame { animation: thinking-frame-glow 2.4s ease-in-out infinite; }
+.thinking-mark-breathe .thinking-mark-cell { animation: thinking-cell-glow 2.4s ease-in-out infinite; }
+.thinking-mark-turn .thinking-mark-move { animation: thinking-turn 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
+.thinking-mark-scan .thinking-mark-dim { opacity: 0.28; }
+.thinking-mark-scan .thinking-mark-move {
+  -webkit-mask: linear-gradient(transparent, #000 40%, #000 60%, transparent) no-repeat 0 -150% / 100% 60%;
+  mask: linear-gradient(transparent, #000 40%, #000 60%, transparent) no-repeat 0 -150% / 100% 60%;
+  animation: thinking-scan 2s cubic-bezier(0.45, 0.1, 0.55, 0.9) infinite;
+}
+.thinking-mark-lock .thinking-mark-upper { animation: thinking-lock-upper 2s cubic-bezier(0.5, 0, 0.2, 1) infinite; }
+.thinking-mark-lock .thinking-mark-lower { animation: thinking-lock-lower 2s cubic-bezier(0.5, 0, 0.2, 1) infinite; }
+.thinking-mark-lock .thinking-mark-cell { animation: thinking-lock-cell 2s cubic-bezier(0.5, 0, 0.2, 1) infinite; }
 .thinking-label {
   flex: none;
   font-weight: 500;
@@ -366,16 +378,59 @@
   font-family: var(--mono);
   font-size: 12px;
 }
-@keyframes thinking-pulse {
-  0%, 100% { opacity: 0.35; transform: scale(0.8); }
-  50% { opacity: 1; transform: scale(1); }
+@keyframes thinking-draw {
+  0% { stroke-dashoffset: 110; animation-timing-function: cubic-bezier(0.45, 0, 0.2, 1); }
+  45%, 55% { stroke-dashoffset: 0; animation-timing-function: cubic-bezier(0.8, 0, 0.55, 1); }
+  100% { stroke-dashoffset: -110; }
+}
+@keyframes thinking-patrol {
+  0%, 5% { transform: translate(-5px, -5px) scale(0.7); }
+  25%, 30% { transform: translate(5px, -5px) scale(0.7); }
+  50%, 55% { transform: translate(5px, 5px) scale(0.7); }
+  75%, 80% { transform: translate(-5px, 5px) scale(0.7); }
+  100% { transform: translate(-5px, -5px) scale(0.7); }
+}
+@keyframes thinking-swell {
+  0%, 100% { transform: scale(0.92); }
+  50% { transform: scale(1.04); }
+}
+@keyframes thinking-frame-glow {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+@keyframes thinking-cell-glow {
+  0%, 100% { opacity: 0.55; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+@keyframes thinking-turn {
+  0% { transform: rotate(0deg); }
+  85%, 100% { transform: rotate(360deg); }
+}
+@keyframes thinking-scan {
+  from { -webkit-mask-position: 0 -150%; mask-position: 0 -150%; }
+  to { -webkit-mask-position: 0 250%; mask-position: 0 250%; }
+}
+@keyframes thinking-lock-upper {
+  0%, 100% { transform: translate(-4px, -4px); opacity: 0.3; }
+  40%, 65% { transform: none; opacity: 1; }
+}
+@keyframes thinking-lock-lower {
+  0%, 100% { transform: translate(4px, 4px); opacity: 0.3; }
+  40%, 65% { transform: none; opacity: 1; }
+}
+@keyframes thinking-lock-cell {
+  0%, 100% { transform: scale(0.7); }
+  40%, 65% { transform: scale(1); }
 }
 @keyframes thinking-shimmer {
   from { background-position: 110% 0; }
   to { background-position: -110% 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .toast-in, .thinking-cell, .thinking-label { animation: none; }
+  .toast-in, .thinking-label { animation: none; }
+  .thinking-mark * { animation: none !important; }
+  .thinking-mark-draw .thinking-mark-move { stroke-dasharray: none; }
+  .thinking-mark-scan .thinking-mark-move { -webkit-mask: none; mask: none; }
   .thinking-label { color: var(--tx-2); background: none; }
 }
 

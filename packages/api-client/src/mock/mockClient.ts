@@ -625,6 +625,7 @@ function mockPluginPreview(input: PluginInput, rows: SkillRows): PluginPreview {
 type SkillRows = Map<string, { name: string; body: string | null; enabled: boolean; pluginId?: string }>;
 
 function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows): ApiClient['plugins'] {
+  let lastId = 0;
   const find = (id: string): PluginDetail => {
     const plugin = plugins.get(id);
     if (!plugin) throw new Error(`404 plugin ${id} not found`);
@@ -650,7 +651,7 @@ function createPluginsMock(plugins: Map<string, PluginDetail>, rows: SkillRows):
       const chosen = skills.filter((k) => names.includes(k.name) && !k.reason);
       if (!chosen.length) throw new Error('422 none of the chosen skills can be installed');
       const now = new Date().toISOString();
-      const id = `plg-${plugins.size + 1}`;
+      const id = `plg-${++lastId}`;
       for (const k of chosen) rows.set(k.name, { name: k.name, body: k.body, enabled: true, pluginId: id });
       plugins.set(id, {
         ...preview, id, commit, enabled: false, updatable: !preview.source.startsWith('zip:'),
@@ -906,6 +907,29 @@ export function createMockClient(): ApiClient {
     { source: 'orchestrator', type: 'steer', text: 'reprioritizing: focus on auth surface' },
     { source: 'listener', type: 'net', text: 'heartbeat from session #3 (10.0.3.9)' },
   ];
+
+  const seededRuns = new Set(db.runs.map((r) => r.id));
+  const eventLogs = new Map<string, EventMsg[]>();
+
+  const eventLog = (runId: string): EventMsg[] => {
+    const known = eventLogs.get(runId);
+    if (known) return known;
+    const newest = Date.now();
+    const log = Array.from({ length: seededRuns.has(runId) ? 200 : eventTemplates.length }, (_, i): EventMsg => {
+      const tpl = eventTemplates[i % eventTemplates.length]!;
+      return { ...tpl, id: nid('ev'), ts: new Date(newest - i * 5000).toISOString(), runId };
+    });
+    eventLogs.set(runId, log);
+    return log;
+  };
+
+  const eventSubs = new Map<string, Set<(e: EventMsg) => void>>();
+  const eventTimers = new Map<string, ReturnType<typeof setInterval>>();
+
+  const logEvent = (e: EventMsg) => {
+    const log = eventLog(e.runId);
+    if (!log.some((x) => x.id === e.id)) log.unshift(e);
+  };
 
   const requireSession = (id: string): Session => {
     const found = db.sessions.find((e) => e.id === id);
@@ -1423,6 +1447,12 @@ export function createMockClient(): ApiClient {
             detail: 'This session is still planning. Start the run from the chat or Session settings.',
           });
         }
+        if (db.runs.some((r) => r.sessionId === sessionId && LIVE_RUN_STATUSES.includes(r.status))) {
+          throw Object.assign(new Error('409 Conflict'), {
+            status: 409,
+            detail: 'this session already has a run in progress; stop it or wait for it to finish',
+          });
+        }
         const run: Run = {
           id: nid('run'),
           sessionId,
@@ -1441,6 +1471,7 @@ export function createMockClient(): ApiClient {
             settings.llm.model,
         };
         db.runs.unshift(run);
+        session.activeRunId = run.id;
         return structuredClone(run);
       },
       async pause(id) {
@@ -2273,9 +2304,8 @@ export function createMockClient(): ApiClient {
             .filter((e) => !params.agentId || e.agentId === params.agentId)
             .slice(0, params.limit);
         }
-        return eventTemplates.slice(0, 8).map((tpl) => ({
-          id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text,
-        }));
+        const offset = params?.offset ?? 0;
+        return structuredClone(eventLog(runId).slice(offset, offset + (params?.limit ?? 1000)));
       },
       async sessionHistory(sessionId, params) {
         await delay();
@@ -2287,14 +2317,30 @@ export function createMockClient(): ApiClient {
         return events.filter((e) => !params?.type || e.type === params.type);
       },
       subscribe(runId, cb): Unsubscribe {
-        const timer = setInterval(() => {
-          const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
-          cb({ id: nid('ev'), ts: now(), runId, source: tpl.source, type: tpl.type, text: tpl.text });
-        }, 2200);
-        const off = context.onEvent(runId, cb);
+        const subs = eventSubs.get(runId) ?? new Set();
+        eventSubs.set(runId, subs);
+        subs.add(cb);
+        if (!eventTimers.has(runId)) {
+          eventTimers.set(
+            runId,
+            setInterval(() => {
+              const tpl = eventTemplates[Math.floor(Math.random() * eventTemplates.length)]!;
+              const e: EventMsg = { ...tpl, id: nid('ev'), ts: now(), runId };
+              logEvent(e);
+              subs.forEach((fn) => fn(structuredClone(e)));
+            }, 2200),
+          );
+        }
+        const off = context.onEvent(runId, (e) => {
+          logEvent(e);
+          cb(e);
+        });
         return () => {
-          clearInterval(timer);
           off();
+          subs.delete(cb);
+          if (subs.size > 0) return;
+          clearInterval(eventTimers.get(runId));
+          eventTimers.delete(runId);
         };
       },
     },
@@ -2364,6 +2410,7 @@ export function createMockClient(): ApiClient {
       },
     },
     system: createMockSystem(),
+    reconnectLive() {},
     notifications: (() => {
       const iso = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
       let items: Notification[] = [
@@ -2439,9 +2486,9 @@ export function createMockClient(): ApiClient {
       const rules: InterceptionRule[] = [];
       const events: InterceptionEvent[] = [];
       return {
-        async listRules() {
+        async listRules(sessionId: string) {
           await delay(80);
-          return structuredClone(rules);
+          return structuredClone(rules.filter((r) => r.sessionId === sessionId));
         },
         async createRule(_sessionId: string, input: { pattern: string; patternType?: string; toolFilter?: string; action?: string }) {
           await delay(100);
@@ -2471,7 +2518,7 @@ export function createMockClient(): ApiClient {
         async decideEvent(
           _sessionId: string,
           eventId: string,
-          input: { status: string; decidedBy?: string; approveToolForRun?: boolean },
+          input: { status: string; approveToolForRun?: boolean },
         ) {
           await delay(100);
           const ev = events.find((e) => e.id === eventId);
@@ -2484,7 +2531,7 @@ export function createMockClient(): ApiClient {
           }
           const decidedAt = new Date().toISOString();
           ev.status = input.status as InterceptionEvent['status'];
-          ev.decidedBy = (input.decidedBy ?? 'human') as InterceptionEvent['decidedBy'];
+          ev.decidedBy = 'human';
           ev.decidedAt = decidedAt;
           if (input.status === 'approved' && input.approveToolForRun) {
             for (const other of events) {
