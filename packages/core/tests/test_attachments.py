@@ -4,7 +4,14 @@ import io
 import zipfile
 
 import pytest
-from redcell_core.attachments import content_type_for, decode_text, docx_text, resource_policy
+from redcell_core.attachments import (
+    content_type_for,
+    decode_text,
+    docx_text,
+    is_text,
+    kind_of,
+    resource_policy,
+)
 
 
 def test_resource_policy_follows_the_deployment():
@@ -74,6 +81,33 @@ def test_docx_keeps_repeated_line_breaks_but_shortens_blank_paragraphs():
     assert docx_text(breaks) == "one\n\n\ntwo"
     paragraphs = _docx("<w:p><w:r><w:t>one</w:t></w:r></w:p>" + "<w:p></w:p>" * 4 + "<w:p><w:r><w:t>two</w:t></w:r></w:p>")
     assert docx_text(paragraphs) == "one\n\ntwo"
+
+
+@pytest.mark.parametrize(
+    ("content_type", "filename", "expected"),
+    [
+        ("IMAGE/JPEG", "", "image"),
+        ("image/svg+xml", "a.svg", "file"),
+        ("image/x-png", "a.PNG", "image"),
+        ("audio/wav", "", "audio"),
+        ("video/mp4", "", "video"),
+        ("", "", "file"),
+    ],
+)
+def test_kind_of_classifies_content_type_and_filename(content_type, filename, expected):
+    assert kind_of(content_type, filename) == expected
+
+
+@pytest.mark.parametrize(
+    ("content_type", "filename", "expected"),
+    [
+        ("application/json", "x", True),
+        ("application/octet-stream", "scan.NMAP", True),
+        ("application/octet-stream", "a.bin", False),
+    ],
+)
+def test_is_text_matches_mime_and_extension(content_type, filename, expected):
+    assert is_text(content_type, filename) is expected
 
 
 def test_docx_text_reads_every_kind_of_character_reference():
