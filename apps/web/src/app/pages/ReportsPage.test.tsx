@@ -222,3 +222,31 @@ it('lists the six most severe findings by severity and then by CVSS', async () =
     'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
   ]);
 });
+
+it('uses singular finding and target for a count of one', async () => {
+  const [session] = await h.client.sessions.list();
+  const [finding] = await h.client.findings.list('ses-acme');
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([{ ...session!, id: 'ses-acme', targets: ['10.0.0.1'] }]);
+  vi.spyOn(h.client.findings, 'list').mockResolvedValue([{ ...finding!, status: 'verified', severity: 'high' }]);
+  renderReports();
+  expect(await screen.findByText('Prepared by REDCELL · 1 finding')).toBeInTheDocument();
+  expect(
+    screen.getByText('The assessment recorded 1 finding across 1 target, including 1 of critical or high severity that warrant prompt remediation.'),
+  ).toBeInTheDocument();
+});
+
+it('omits the target clause when a session has no targets', async () => {
+  const [session] = await h.client.sessions.list();
+  const [base] = await h.client.findings.list('ses-acme');
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([{ ...session!, id: 'ses-acme', targets: [] }]);
+  vi.spyOn(h.client.findings, 'list').mockResolvedValue([
+    { ...base!, id: 'f1', status: 'verified', severity: 'high' },
+    { ...base!, id: 'f2', status: 'verified', severity: 'medium' },
+    { ...base!, id: 'f3', status: 'verified', severity: 'low' },
+  ]);
+  renderReports();
+  expect(await screen.findByText('Prepared by REDCELL · 3 findings')).toBeInTheDocument();
+  expect(
+    screen.getByText('The assessment recorded 3 findings, including 1 of critical or high severity that warrant prompt remediation.'),
+  ).toBeInTheDocument();
+});
