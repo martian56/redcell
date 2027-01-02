@@ -12,6 +12,7 @@ from redcell_core.schemas import ChatSendInput, StopReplyInput
 
 RUN = "run-1"
 ANSWER_CHAT = resources._answer_chat
+BEGIN_ANSWERING = resources.steer.begin_answering
 
 
 class _Chat:
@@ -305,6 +306,31 @@ async def test_a_reply_settles_its_message_in_the_same_transaction(monkeypatch):
     monkeypatch.setattr(resources.bus, "publish_json", publish)
     await resources._post_assistant_line(RUN, "Here it is.", answers="m1")
     assert done == [("session", "Here it is."), ("session", "m1"), "commit", "shown"]
+
+
+async def test_a_message_sent_during_an_outage_is_queued_and_answered_once_after_it(chat, monkeypatch):
+    back = asyncio.Event()
+
+    class _Down:
+        async def set(self, *a, **k):
+            raise ConnectionError("redis is down")
+
+    async def wait(rid):
+        await back.wait()
+        return await chat.begin(rid)
+
+    monkeypatch.setattr(resources.steer, "_r", _Down())
+    monkeypatch.setattr(resources.steer, "begin_answering", BEGIN_ANSWERING)
+    monkeypatch.setattr(resources.steer, "wait_to_answer", wait)
+    sent = [await _send("one"), await _send("two")]
+    assert all(m.queued for m in sent)
+    await asyncio.sleep(0.05)
+    assert chat.log == []
+    back.set()
+    chat.let_go("one")
+    chat.let_go("two")
+    await asyncio.wait_for(background.drain(), 3)
+    assert chat.log == ["start one", "reply one", "start two", "reply two"]
 
 
 async def test_a_message_taken_back_is_never_answered(chat):

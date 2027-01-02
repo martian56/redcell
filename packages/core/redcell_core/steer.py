@@ -547,17 +547,16 @@ def _answering_key(run_id: str) -> str:
 
 async def begin_answering(run_id: str) -> str | None:
     """Take the chat of a run that is not live, so its messages are answered one at a time. None while
-    another message is being answered. Without Redis nobody can tell, so the answer goes ahead."""
+    another message is being answered, or while Redis cannot record who answers."""
     token = secrets.token_hex(8)
     try:
         return token if await _r.set(_answering_key(run_id), token, nx=True, ex=ANSWER_LOCK_TTL) else None
     except Exception:
-        return token
+        return None
 
 
 async def wait_to_answer(run_id: str) -> str | None:
-    """Like `begin_answering`, but waits while Redis is down instead of going ahead, so that only one worker
-    at a time answers what is queued."""
+    """Like `begin_answering`, but waits while Redis is down."""
     token = secrets.token_hex(8)
     taken = await until_redis_answers(
         lambda: _r.set(_answering_key(run_id), token, nx=True, ex=ANSWER_LOCK_TTL))
@@ -586,7 +585,7 @@ class AnsweringLost(Exception):
 async def keeping_answering(run_id: str, token: str) -> AsyncIterator[None]:
     """Hold the chat taken with `begin_answering` while the block runs, then let it go. The block is cancelled and
     AnsweringLost raised when someone else has the chat, or before they could because Redis did not renew it.
-    A chat nobody holds is taken again, which also covers a token Redis never recorded."""
+    A chat nobody holds, because Redis forgot it, is taken again."""
     try:
         async with _keeping(_answering_key(run_id), token, AnsweringLost(run_id), ttl=ANSWER_LOCK_TTL,
                             every=ANSWER_LOCK_RENEW, margin=ANSWER_LOCK_MARGIN, renewal=_HOLD_UNLESS_TAKEN):

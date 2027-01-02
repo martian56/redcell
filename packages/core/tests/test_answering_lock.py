@@ -101,19 +101,17 @@ async def test_an_answer_stops_once_another_has_the_chat(fake):
     assert fake.values[f"answering:{RUN}"] == "someone else"
 
 
-async def test_an_answer_begun_without_redis_takes_the_chat_once_redis_is_back(fake, monkeypatch):
-    monkeypatch.setattr(steer, "REDIS_RETRY", 0.01)
-    fake.down = True
+async def test_an_answer_takes_the_chat_again_when_redis_forgot_it(fake):
     turn = await steer.begin_answering(RUN)
     async with steer.keeping_answering(RUN, turn):
-        fake.down = False
+        fake.values.clear()
         await asyncio.sleep(0.1)
         assert await steer.begin_answering(RUN) is None
 
 
-async def test_messages_are_still_answered_without_redis(fake):
+async def test_no_answer_begins_until_redis_has_recorded_whose_turn_it_is(fake):
     fake.down = True
-    assert await steer.begin_answering(RUN)
+    assert await steer.begin_answering(RUN) is None
     assert await steer.answering(RUN) is False
 
 
