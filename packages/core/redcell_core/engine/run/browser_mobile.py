@@ -42,10 +42,8 @@ class BrowserMobileMixin:
                 return {"ok": False, "error": err}
         if name == "browser_open":
             url = str(args.get("url", ""))
-            if scope.is_excluded(url, exclusions):
-                await self._event("orchestrator", "steer", f"blocked browser_open on excluded URL: {url[:200]}")
-                return {"ok": False, "error": f"browser_open refused: {url[:200]!r} is excluded "
-                                              f"({', '.join(exclusions)}); do not touch excluded hosts"}
+            if (blocked := await self._browser_open_block(url, exclusions)) is not None:
+                return blocked
             return await self._leave_excluded(await self._browser.open(url))
         if name == "browser_click":
             return await self._leave_excluded(await self._browser.click(args.get("selector", "")))
@@ -94,6 +92,13 @@ class BrowserMobileMixin:
             return res
         return {"error": f"unknown browser tool {name}"}
 
+    async def _browser_open_block(self, url: str, exclusions: list[str]) -> dict[str, Any] | None:
+        if not scope.is_excluded(url, exclusions):
+            return None
+        await self._event("orchestrator", "steer", f"blocked browser_open on excluded URL: {url[:200]}")
+        return {"ok": False, "error": f"browser_open refused: {url[:200]!r} is excluded "
+                                      f"({', '.join(exclusions)}); do not touch excluded hosts"}
+
     async def _leave_excluded(self, res: dict[str, Any]) -> dict[str, Any]:
         if isinstance(res, dict) and res.get("blocked_exclusion"):
             target = str(res.get("excluded_url") or res.get("excluded_host") or "")
@@ -108,6 +113,15 @@ class BrowserMobileMixin:
         await self._event("orchestrator", "steer", f"left an excluded page the browser was sent to: {excluded[:200]}")
         return {"ok": False, "error": f"the browser was sent to {excluded[:200]!r}, which is excluded "
                                       f"({', '.join(exclusions)}); the page was closed. Do not follow that path again"}
+
+    async def _eval_page_block(self) -> dict[str, Any] | None:
+        if getattr(self, "_browser", None) is None:
+            return None
+        self._browser.set_owner(await steer.get_browser_owner(self.session_id))
+        loc = await self._browser.location()
+        if not loc.get("ok"):
+            return None
+        return await self._eval_gate(str(loc.get("url") or ""))
 
     async def _eval_gate(self, url: str) -> dict[str, Any] | None:
         if getattr(self, "_engagement_mode", "full") == "read_only":
@@ -128,6 +142,13 @@ class BrowserMobileMixin:
                                           "in-scope pages"}
         return None
 
+    async def _mobile_block(self, args: dict[str, Any]) -> dict[str, Any] | None:
+        sent = {"shell": str(args.get("command") or ""),
+                "frida_run": str(args.get("script") or "")}.get(str(args.get("action", "")))
+        if sent and (blocked := await self._exclusion_block(sent)):
+            return {"ok": False, **blocked}
+        return None
+
     async def _mobile(self, args: dict[str, Any]) -> dict[str, Any]:
         if getattr(self.backend, "kind", "") not in ("device-host", "local-device-host"):
             return {"ok": False, "error": "no Android device is available for this session; this is a "
@@ -138,9 +159,8 @@ class BrowserMobileMixin:
         pkg = str(args.get("package") or "")
         command = str(args.get("command") or "")
         timeout = max(1, min(int(args.get("timeout") or 30), 300))
-        sent = {"shell": command, "frida_run": str(args.get("script") or "")}.get(action)
-        if sent and (blocked := await self._exclusion_block(sent)):
-            return {"ok": False, **blocked}
+        if (blocked := await self._mobile_block(args)):
+            return blocked
 
         async def run(cmd: str) -> tuple[int, str]:
             res = await self.backend.run(cmd)
