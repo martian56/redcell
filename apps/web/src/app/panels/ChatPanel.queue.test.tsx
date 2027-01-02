@@ -189,6 +189,24 @@ describe('messages sent while the chat is thinking', () => {
     await waitFor(() => expect(screen.queryByText('Thinking')).toBeNull());
   });
 
+  it('announces how many messages are queued, outside the list', async () => {
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    const status = screen.getByTestId('queue-announcer');
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(status).toBeEmptyDOMElement();
+    await say('first');
+    await screen.findByText('first');
+    await say('second');
+    await waitFor(() => expect(status).toHaveTextContent('1 message queued'));
+    expect(await queue()).not.toContainElement(status);
+    await say('third');
+    await waitFor(() => expect(status).toHaveTextContent('2 messages queued'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove from queue: third' }));
+    await waitFor(() => expect(status).toHaveTextContent('1 message queued'));
+    await waitFor(() => expect(status).toHaveTextContent('No messages queued'));
+  });
+
   it('still shows the queue after a refresh', async () => {
     const view = renderPanel();
     await screen.findByText('What are you testing?');

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import type { ChatMessage } from '@redcell/api-client';
 import { Icon } from '@/components/ui/Icon';
 
@@ -7,6 +7,21 @@ function firstLine(m: ChatMessage): string {
   if (line) return line;
   const names = m.attachments?.length ? m.attachments.map((a) => a.filename) : (m.playbooks ?? []);
   return names.join(', ') || 'Message';
+}
+
+function queueCount(n: number): string {
+  if (!n) return 'No messages queued';
+  return n === 1 ? '1 message queued' : `${n} messages queued`;
+}
+
+export function QueueAnnouncer({ count }: { count: number }) {
+  const used = useRef(false);
+  if (count) used.current = true;
+  return (
+    <div className="sr-only" aria-live="polite" data-testid="queue-announcer">
+      {used.current ? queueCount(count) : null}
+    </div>
+  );
 }
 
 export function QueuedMessages({

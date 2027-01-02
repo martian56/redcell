@@ -65,7 +65,7 @@ import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
 import { ChatCompactionRow } from './chat/CompactionNote';
 import { ContextMeter } from './chat/ContextMeter';
-import { QueuedMessages } from './chat/QueuedMessages';
+import { QueueAnnouncer, QueuedMessages } from './chat/QueuedMessages';
 import { useCompactContext, useCompactionNotes, useRunContext } from '@/features/contextHooks';
 import { hasContext } from '@/features/usage';
 import type { KnowledgeUse } from '@/lib/knowledge';
@@ -1665,6 +1665,7 @@ export function ChatPanel() {
         </>
       )}
       <ReplyAnnouncer reply={liveReply} />
+      <QueueAnnouncer key={chatRunId} count={queued.length} />
       <Lightbox att={viewing} onClose={() => setViewing(null)} />
       {dragOver ? (
         <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-2xl border-2 border-dashed border-accent bg-accent-dim/80">
