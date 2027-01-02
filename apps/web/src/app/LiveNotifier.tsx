@@ -128,7 +128,7 @@ export function LiveNotifier() {
   useEffect(() => {
     const st = run?.status ?? null;
     const prev = lastStatus.current;
-    if (st && prev && st !== prev && (st === 'completed' || st === 'failed')) {
+    if (st && prev && st !== prev && lastRunId.current === runId && (st === 'completed' || st === 'failed')) {
       const good = st === 'completed';
       browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
         tag: `st-${runId}`,

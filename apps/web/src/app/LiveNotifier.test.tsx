@@ -221,6 +221,53 @@ describe('LiveNotifier', () => {
     expect(browserNotify).not.toHaveBeenCalled();
   });
 
+  it('does not report an older completed run as newly completed when the live run stops', async () => {
+    useUI.setState({ activeRunId: 'run-1', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      qc.setQueryData<Run[]>(['runs', 'ses-1'], (list) =>
+        (list ?? []).map((r) => (r.id === 'run-2' ? { ...r, status: 'stopped', failureReason: null } : r)),
+      );
+      qc.setQueryData<Run>(['run', 'run-2'], (r) => ({ ...r!, status: 'stopped', failureReason: null }));
+    });
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-1'])?.status).toBe('completed'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(browserNotify).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['completed', 'REDCELL: run completed'],
+    ['failed', 'REDCELL: run failed'],
+  ] as const)('raises a browser notification when the same run becomes %s', async (nextStatus, expectedTitle) => {
+    useUI.setState({ activeRunId: 'run-2', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      qc.setQueryData<Run>(['run', 'run-2'], (r) => ({ ...r!, status: nextStatus }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() =>
+      expect(browserNotify).toHaveBeenCalledWith(expectedTitle, expect.objectContaining({ tag: 'st-run-2' })),
+    );
+  });
+
   function Panels() {
     useIntel('ses-1');
     useFiles('ses-1');
