@@ -104,7 +104,7 @@ describe('voice messages', () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
-    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Recording'));
     act(() => {
       vi.advanceTimersByTime(3200);
     });
@@ -118,14 +118,15 @@ describe('voice messages', () => {
     expect(att).toMatchObject({ fileId: 'f-voice', voice: true, transcript: 'scan the admin panel',
       transcribedBy: 'openai/whisper-1' });
     expect(track.stop).toHaveBeenCalled();
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
   });
 
   it('keeps the running clock out of what a screen reader announces', async () => {
     render(<Harness onSend={vi.fn()} />);
+    const status = screen.getByRole('status');
+    expect(status).toBeEmptyDOMElement();
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
-    const status = await screen.findByRole('status');
-    expect(status.textContent).toBe('Recording');
+    await waitFor(() => expect(status.textContent).toBe('Recording'));
     expect(screen.getByText('0:00')).toBeInTheDocument();
     h.api.chat.transcribe.mockRejectedValueOnce(Object.assign(new Error('502'), { detail: 'Try again.' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -136,7 +137,7 @@ describe('voice messages', () => {
   it('cancels without uploading anything', async () => {
     render(<Harness onSend={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
-    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Recording'));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByText('Recording')).toBeNull());
     expect(h.api.files.attach).not.toHaveBeenCalled();
@@ -145,9 +146,9 @@ describe('voice messages', () => {
   it('drops the recording when the session changes while recording', async () => {
     const view = render(<Harness onSend={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
-    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Recording'));
     view.rerender(<Harness sessionId="ses-2" onSend={vi.fn()} />);
-    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    await waitFor(() => expect(screen.getByRole('status')).toBeEmptyDOMElement());
     expect(track.stop).toHaveBeenCalled();
     expect(h.api.files.attach).not.toHaveBeenCalled();
   });
@@ -157,9 +158,9 @@ describe('voice messages', () => {
     const onSend = vi.fn();
     render(<Harness onSend={onSend} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
-    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Recording'));
     fireEvent.click(screen.getByRole('button', { name: 'Stop and send the voice message' }));
-    await waitFor(() => expect(screen.getByText('whisper-1 could not transcribe the recording. Try again.')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('whisper-1 could not transcribe the recording. Try again.'));
     expect(onSend).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(onSend).toHaveBeenCalled());
@@ -171,11 +172,11 @@ describe('voice messages', () => {
     h.api.files.attach.mockRejectedValueOnce(Object.assign(new Error('413'), { detail: 'too large' }));
     render(<Harness onSend={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Record a voice message' }));
-    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Recording'));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => expect(screen.getByText('too large')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('too large'));
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
   it('records while held and sends on release', async () => {
@@ -184,7 +185,7 @@ describe('voice messages', () => {
     render(<Harness onSend={onSend} />);
     const mic = screen.getByRole('button', { name: 'Record a voice message' });
     fireEvent.pointerDown(mic);
-    await waitFor(() => expect(screen.getByText('Recording')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Recording'));
     act(() => {
       vi.advanceTimersByTime(900);
     });
@@ -260,7 +261,7 @@ describe('while the browser asks for the microphone', () => {
     fireEvent.pointerUp(mic());
     fireEvent.click(mic());
     await answer(answers[0]!.allow);
-    expect(screen.getByText('Recording')).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('Recording');
   });
 
   it('keeps one microphone open when the button is pressed twice', async () => {
