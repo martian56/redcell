@@ -190,14 +190,16 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const jumpToApproval = useJumpToApproval();
   const wait = controlRun && !planning ? (controlRun.waitingForOperator ?? null) : null;
   const waitKind = wait?.kind ?? null;
+  const baseTitle = session?.name ? `${session.name} - REDCELL` : 'Session - REDCELL';
   useEffect(() => {
-    if (!wait) return;
     const prev = document.title;
-    document.title = waitKind === 'approval' ? 'Waiting for approval - REDCELL' : 'Waiting for you - REDCELL';
+    document.title = wait
+      ? (waitKind === 'approval' ? 'Waiting for approval - REDCELL' : 'Waiting for you - REDCELL')
+      : baseTitle;
     return () => {
       document.title = prev;
     };
-  }, [wait, waitKind]);
+  }, [wait, waitKind, baseTitle]);
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
   const popped = useWorkspace((s) => s.popped);
