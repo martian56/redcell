@@ -21,7 +21,7 @@ uv sync --group live
 
 echo "==> database schema and seed data"
 uv run rc db upgrade
-uv run rc seed || echo "    seed skipped (data already present)"
+uv run rc seed
 
 if [ ! -f .env ]; then
   cp .env.example .env

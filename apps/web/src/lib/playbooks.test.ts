@@ -29,6 +29,25 @@ describe('playbook frontmatter', () => {
     expect(frontmatterName(withFrontmatterName('---\ndescription: x\n---\nbody', 'Added'))).toBe('Added');
   });
 
+  it('reads a file from Windows', () => {
+    const text = '\uFEFF---\r\nname: A\r\n---\r\n\r\nbody';
+    expect(frontmatterName(text)).toBe('A');
+    expect(stripFrontmatter(text)).toBe('body');
+  });
+
+  it('reads a missing name and a name in single quotes', () => {
+    expect(frontmatterName('---\ndescription: x\n---\nbody')).toBeNull();
+    expect(frontmatterName("---\nname: 'Quoted'\n---\nbody")).toBe('Quoted');
+  });
+
+  it('writes the name as typed', () => {
+    expect(frontmatterName(withFrontmatterName(doc, '$& $1'))).toBe('$& $1');
+  });
+
+  it('leaves text without frontmatter alone', () => {
+    expect(withFrontmatterName('body only', 'A')).toBe('body only');
+  });
+
   it('builds a starter that carries the name', () => {
     const text = starterPlaybook('Pivoting');
     expect(frontmatterName(text)).toBe('Pivoting');
