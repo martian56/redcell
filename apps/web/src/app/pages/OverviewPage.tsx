@@ -202,11 +202,19 @@ export function OverviewPage() {
               </tr>
             </thead>
             <tbody>
-              {newestActivityFirst(list)
-                .slice(0, 8)
-                .map((s) => (
-                  <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />
-                ))}
+              {sessions !== undefined && list.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                    No sessions yet. Start one with New session.
+                  </td>
+                </tr>
+              ) : (
+                newestActivityFirst(list)
+                  .slice(0, 8)
+                  .map((s) => (
+                    <SessionRow key={s.id} s={s} onOpen={() => nav(sessionHref(s))} />
+                  ))
+              )}
             </tbody>
           </table>
         </div>
