@@ -222,3 +222,15 @@ it('lists the six most severe findings by severity and then by CVSS', async () =
     'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
   ]);
 });
+
+it('shows the unified toast message when generating a report', async () => {
+  renderReports();
+  const generateBtn = await screen.findByRole('button', { name: 'Generate' });
+  await waitFor(() => expect(generateBtn).not.toBeDisabled());
+  fireEvent.click(generateBtn);
+  await waitFor(() =>
+    expect(useToasts.getState().toasts.map((t) => t.title)).toContain(
+      'Report started. It will appear in the list when it is ready.',
+    ),
+  );
+});
