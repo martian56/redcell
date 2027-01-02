@@ -27,8 +27,21 @@ _VERDICT = re.compile(
     re.I,
 )
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\b", re.I)
-_HEDGE = re.compile(r"\b(?:whether|unclear|unknown|if)\b", re.I)
-_DIRECT_NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\s+$", re.I)
+_HEDGE = re.compile(
+    r"\b(?:whether|unclear|unknown|unsure|uncertain|if|may|maybe|might|could|perhaps|likely|unlikely|probably|possibly"
+    r"|presumably|appears?|seems?)\b",
+    re.I,
+)
+_DIRECT_NEGATION = re.compile(
+    r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)(?:\s+(?:yet|been|be))*\s+$", re.I)
+_DISCLAIMER = re.compile(
+    r"[ \t]+(?:is|was|remains)[ \t]+(?:not|un\w+)\b"
+    r"|[ \t,;:()\u2013\u2014-]*(?:(?:but|though|although|because|since|as|and|i|we|it|this|that|which|is|was)[ \t]+)*"
+    r"(?:(?:cannot|can not|can['\u2019]?t|could not|couldn['\u2019]?t|unable to|not able to)[ \t]+(?:be[ \t]+)?(?:\w+ly[ \t]+)?"
+    r"(?:confirm|verif|determin|establish|claim|prove|conclude|assess|say|tell|be sure|sure)"
+    r"|not[ \t]+(?:\w+ly[ \t]+)?(?:confirmed|verified|certain|sure|something i can)|unconfirmed|unverified)",
+    re.I,
+)
 _FENCED_JSON = re.compile(r"\A```(?:json)?\s*(\{.*)\s*```\Z", re.I | re.S)
 _JSON_VERDICT_KEYS = ("verdict", "status", "result")
 
@@ -42,6 +55,8 @@ def _text_verdict(text: str) -> str:
     prefix = unwrapped[:found.start()]
     sentence = re.split(r"[.!?\n]", prefix)[-1]
     if _NEGATION.search(sentence) or _HEDGE.search(sentence) or _DIRECT_NEGATION.search(prefix):
+        return "inconclusive"
+    if _DISCLAIMER.match(unwrapped, found.end()):
         return "inconclusive"
     return found["verdict"].lower()
 
