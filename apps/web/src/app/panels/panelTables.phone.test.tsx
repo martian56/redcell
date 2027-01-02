@@ -218,8 +218,8 @@ describe('session panel tables on a phone', () => {
         'When',
       ]);
       const copyBtn = cells[2]!.querySelector('button') as HTMLElement;
-      expect(copyBtn.textContent).toBeTruthy();
-      expect(copyBtn).toHaveAccessibleName(`Copy admin@acme-corp.io: ${copyBtn.textContent}`);
+      expect(copyBtn.textContent).toBe('Spr1ng2026!');
+      expect(copyBtn).toHaveAccessibleName('Copy admin@acme-corp.io: Spr1ng2026!');
       expect(copyBtn).toHaveClass('phone:max-w-none', 'phone:whitespace-normal', 'phone:break-all');
       expect(copyBtn).toHaveClass('phone:min-h-[var(--rc-tap-min)]');
     });
