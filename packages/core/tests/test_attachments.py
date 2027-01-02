@@ -43,6 +43,19 @@ def test_short_utf16_text_with_a_cut_off_character_is_still_read():
     assert decode_text(b"\xff\xfe" + "open ports".encode("utf-16-le") + b"\x41") == "open ports\ufffd"
 
 
+@pytest.mark.parametrize("encoding,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")])
+def test_utf16_text_whose_bytes_look_like_an_mp4_is_still_text(encoding, bom):
+    data = bom + b"\x00A"[::1 if encoding == "utf-16-be" else -1] + b"ftypmp42"
+    assert content_type_for("scan.txt", "text/plain", data) == "text/plain"
+    assert decode_text(data) == data[2:].decode(encoding)
+
+
+def test_replacement_characters_that_are_really_in_the_file_are_not_errors():
+    assert decode_text(b"\xff\xfe" + "\ufffd".encode("utf-16-le")) == "\ufffd"
+    assert decode_text(("\ufffd" * 40).encode()) == "\ufffd" * 40
+    assert decode_text(b"\xff" * 40) is None
+
+
 def _docx(body: str) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
