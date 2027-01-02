@@ -27,6 +27,7 @@ _VERDICT = re.compile(
     re.I,
 )
 _NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\b", re.I)
+_HEDGE = re.compile(r"\b(?:whether|unclear|unknown|if)\b", re.I)
 _DIRECT_NEGATION = re.compile(r"\b(?:not|no|never|neither|nor|cannot|unable|\w+n['\u2019]t)\s+$", re.I)
 _FENCED_JSON = re.compile(r"\A```(?:json)?\s*(\{.*)\s*```\Z", re.I | re.S)
 _JSON_VERDICT_KEYS = ("verdict", "status", "result")
@@ -34,12 +35,13 @@ _JSON_VERDICT_KEYS = ("verdict", "status", "result")
 
 def _text_verdict(text: str) -> str:
     cleaned = re.sub(r"[*_`]", "", text)
-    found = _VERDICT.search(cleaned)
+    unwrapped = re.sub(r"\r?\n(?=[ \t]*[a-z])", " ", cleaned)
+    found = _VERDICT.search(unwrapped)
     if found is None or found["non"] or found["asked"]:
         return "inconclusive"
-    prefix = cleaned[:found.start()]
+    prefix = unwrapped[:found.start()]
     sentence = re.split(r"[.!?\n]", prefix)[-1]
-    if _NEGATION.search(sentence) or _DIRECT_NEGATION.search(prefix):
+    if _NEGATION.search(sentence) or _HEDGE.search(sentence) or _DIRECT_NEGATION.search(prefix):
         return "inconclusive"
     return found["verdict"].lower()
 
@@ -47,12 +49,14 @@ def _text_verdict(text: str) -> str:
 def _verdict(reply: str) -> str:
     stripped = reply.strip()
     fenced = _FENCED_JSON.match(stripped)
-    candidate = fenced.group(1) if fenced else re.sub(r"^[\s*_`:]+", "", stripped)
+    candidate = fenced.group(1).rstrip() if fenced else re.sub(r"^[\s*_`:]+", "", stripped)
     if candidate.startswith("{"):
         try:
-            data, _ = json.JSONDecoder().raw_decode(candidate)
-        except json.JSONDecodeError:
+            data, end = json.JSONDecoder().raw_decode(candidate)
+        except (ValueError, RecursionError):
             return "inconclusive"
+        if end != len(candidate):
+            return _text_verdict(stripped)
         if isinstance(data, dict):
             lowered = {str(k).lower(): v for k, v in data.items()}
             for key in _JSON_VERDICT_KEYS:
@@ -332,9 +336,10 @@ async def retest_findings(ctx, session_id: str, finding_ids: list[str]) -> None:
     if not outcomes:
         return
     counts = Counter(status for status, _ in outcomes)
-    labels = (("reproducible", "still reproduces" if counts["reproducible"] == 1 else "still reproduce"),
-              ("fixed", "fixed"), ("inconclusive", "inconclusive"))
-    body = ", ".join(f"{counts[status]} {label}" for status, label in labels if counts[status])
+    labels = (("reproducible", "marked reproducible"),
+              ("fixed", "marked fixed"), ("inconclusive", "inconclusive"))
+    summary = ", ".join(f"{counts[status]} {label}" for status, label in labels if counts[status])
+    body = f"{summary} (target not contacted)"
     problem = next((p for _, p in outcomes if p), "")
     if problem:
         body = f"{body}. {problem[:200]}"
