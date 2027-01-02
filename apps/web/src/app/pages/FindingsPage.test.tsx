@@ -446,4 +446,57 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  it('keeps the initial finding selected when a more severe finding arrives during polling', async () => {
+    const highFinding: Finding = {
+      id: 'find-high',
+      sessionId: 's1',
+      title: 'Weak TLS',
+      severity: 'high',
+      cvss: 7.1,
+      location: '10.0.0.5',
+      status: 'candidate',
+      createdAt: '2026-12-01T00:00:00Z',
+    };
+    const criticalFinding: Finding = {
+      id: 'find-crit',
+      sessionId: 's1',
+      title: 'SQL injection',
+      severity: 'critical',
+      cvss: 9.8,
+      location: '10.0.0.5/login',
+      status: 'candidate',
+      createdAt: '2026-12-01T00:01:00Z',
+    };
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [highFinding]);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const { container } = render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+
+      await screen.findAllByText('Weak TLS');
+      const detail = () => container.querySelector('.detail');
+      expect(detail()).toHaveTextContent('Weak TLS');
+
+      h.api.findings.list.mockImplementation(async () => [criticalFinding, highFinding]);
+      await act(() => qc.invalidateQueries());
+
+      await screen.findByText('SQL injection');
+      expect(detail()).toHaveTextContent('Weak TLS');
+      expect(detail()).not.toHaveTextContent('SQL injection');
+
+      fireEvent.click(screen.getByRole('button', { name: /Severity:\s*All/i }));
+      fireEvent.click(screen.getByRole('button', { name: 'Critical' }));
+      expect(detail()).toHaveTextContent('SQL injection');
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
 });
