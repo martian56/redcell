@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, memo, Suspense } from 'react';
 import { cn } from '@/lib/cn';
 import type { MarkdownImage } from './MarkdownBody';
 
@@ -8,7 +8,7 @@ export type { MarkdownImage };
 
 // Renders LLM markdown (GFM). Styling lives under the `.md` scope in global.css.
 // The markdown libraries are code-split; until they load, the raw text is shown.
-export function Markdown({
+export const Markdown = memo(function Markdown({
   children,
   className,
   images,
@@ -24,4 +24,4 @@ export function Markdown({
       </Suspense>
     </div>
   );
-}
+});
