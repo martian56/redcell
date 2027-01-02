@@ -592,6 +592,7 @@ class ChatMessage(Camel):
     playbooks: list[str] | None = None
     card: dict | None = None
     ts: str
+    queued: bool = False
 
 
 class ChatSendInput(Camel):
