@@ -14,7 +14,7 @@ export function ListenersPanel() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-2">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Catchers</span>
+        <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Listeners</span>
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
         {loadFailed(query) ? (
