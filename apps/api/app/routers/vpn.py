@@ -25,12 +25,22 @@ from ..deps import ListParams, db, list_params
 router = APIRouter(tags=["vpn"], dependencies=[Depends(current_user)])
 
 
+async def _schemas(s: AsyncSession, rows: list) -> list[VpnProfile]:
+    vids = [row.id for row in rows]
+    counts = await vpn_repo.session_counts(s, vids)
+    connected = await vpn_repo.connected_sessions(s, vids)
+    profiles = []
+    for row in rows:
+        out = VpnProfile.model_validate(row)
+        out.has_password = bool(row.secret_ref)
+        out.sessions = counts.get(row.id, 0)
+        out.connected_sessions = [VpnConnectedSession(**c) for c in connected.get(row.id, [])]
+        profiles.append(out)
+    return profiles
+
+
 async def _schema(s: AsyncSession, row) -> VpnProfile:
-    out = VpnProfile.model_validate(row)
-    out.has_password = bool(row.secret_ref)
-    out.sessions = await vpn_repo.sessions_using(s, row.id)
-    out.connected_sessions = [VpnConnectedSession(**c) for c in await vpn_repo.connected_sessions(s, row.id)]
-    return out
+    return (await _schemas(s, [row]))[0]
 
 
 async def _get(s: AsyncSession, vid: str):
@@ -51,7 +61,7 @@ def _parse(config: str, kind: str | None, username: str | None, password: str | 
 async def list_profiles(s: AsyncSession = Depends(db), p: ListParams = Depends(list_params),
                         kind: str | None = Query(None), status: str | None = Query(None)) -> list[VpnProfile]:
     rows = await vpn_repo.list_all(s, kind=kind, status=status, q=p.q, limit=p.limit, offset=p.offset)
-    return [await _schema(s, r) for r in rows]
+    return await _schemas(s, rows)
 
 
 @router.get("/vpn-profiles/{vid}", response_model=VpnProfile)

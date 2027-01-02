@@ -9,6 +9,7 @@ from redcell_core.crypto import decrypt
 from redcell_core.db import engine, session_scope
 from redcell_core.engine import vpn as vpn_engine
 from redcell_core.repositories import vpn_profiles as vpn_repo
+from sqlalchemy import event
 
 PASSWORD = secrets.token_hex(12)
 NEW_PASSWORD = secrets.token_hex(12)
@@ -220,6 +221,54 @@ def test_a_profile_names_only_the_sessions_that_hold_its_tunnel_now():
             c.delete(f"/api/v1/sessions/{sid}")
         for pid in (vid, other):
             c.delete(f"/api/v1/vpn-profiles/{pid}")
+
+
+def test_listing_profiles_runs_the_same_number_of_queries_for_any_number_of_profiles():
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+
+        def profile(name):
+            return c.post("/api/v1/vpn-profiles", json={"name": name, "config": WG}).json()["id"]
+
+        def session(name, vid, status, tunnel=None):
+            sid = c.post("/api/v1/sessions", json={"name": name, "client": "C", "scope": ["10.66.0.0/24"],
+                                                   "targets": ["10.66.0.1"], "vpnProfileId": vid}).json()["id"]
+            c.portal.call(_set_vpn_state, sid, {"profile_id": tunnel or vid, "status": status, "tunnel_ip": "10.66.0.2",
+                                                "routes": []})
+            return sid
+
+        def listed():
+            statements = []
+
+            def count(conn, cursor, statement, *args):
+                statements.append(statement)
+
+            event.listen(engine.sync_engine, "before_cursor_execute", count)
+            try:
+                rows = c.get("/api/v1/vpn-profiles").json()
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", count)
+            return {p["id"]: p for p in rows}, len(statements)
+
+        first = profile("first")
+        sids = [session("A", first, "connected")]
+        rows, queries = listed()
+        assert rows[first]["sessions"] == 1
+
+        second, unused = profile("second"), profile("unused")
+        sids += [session("B", second, "connected"), session("C", second, "connected"),
+                 session("D", second, "disconnected"), session("E", first, "connected", tunnel=second)]
+        rows, queries_for_more = listed()
+        assert queries_for_more == queries
+        assert [rows[vid]["sessions"] for vid in (first, second, unused)] == [2, 3, 0]
+        held = {vid: [s["name"] for s in rows[vid]["connectedSessions"]] for vid in (first, second, unused)}
+        assert held == {first: ["A"], second: ["E", "C", "B"], unused: []}
+
+        for sid in sids:
+            c.delete(f"/api/v1/sessions/{sid}")
+        for vid in (first, second, unused):
+            c.delete(f"/api/v1/vpn-profiles/{vid}")
 
 
 def test_disconnect_reconnect_and_release_of_a_kept_tunnel(monkeypatch):
