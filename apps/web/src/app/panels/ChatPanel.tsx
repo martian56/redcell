@@ -35,7 +35,7 @@ import {
 } from '@/lib/slashCommands';
 import { Icon } from '@/components/ui/Icon';
 import { LoadError } from '@/components/ui/LoadError';
-import { Markdown } from '@/components/ui/Markdown';
+import { Markdown, type MarkdownImage } from '@/components/ui/Markdown';
 import { MessageComposer } from '@/components/ui/MessageComposer';
 import { Thinking } from '@/components/ui/Thinking';
 import { SlashMenu, type ChatCommand } from '@/components/ui/SlashMenu';
@@ -484,8 +484,8 @@ function ApprovalPromptCard({
   const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
     decide.mutate(
       approveToolForRun
-        ? { status, decidedBy: 'human', approveToolForRun: true }
-        : { status, decidedBy: 'human' },
+        ? { status, approveToolForRun: true }
+        : { status },
     );
 
   return (
@@ -637,6 +637,22 @@ export function ChatPanel() {
   const menuButton = useRef<HTMLButtonElement>(null);
   const [viewing, setViewing] = useState<ChatAttachment | null>(null);
   const [dragOver, setDragOver] = useState(false);
+  const inlineByMessage = useMemo(() => {
+    const byId = new Map<string, { hidden: Set<string>; images: Record<string, MarkdownImage> }>();
+    for (const m of messages) {
+      if (m.role === 'operator' || !m.attachments?.length) continue;
+      const refs = referencedIds(m.text);
+      const drawn = m.attachments.filter((a) => refs.has(a.fileId) && showsInline(a));
+      if (!drawn.length) continue;
+      byId.set(m.id, {
+        hidden: new Set(drawn.map((a) => a.fileId)),
+        images: Object.fromEntries(
+          drawn.map((a) => [a.fileId, { render: () => <ImageThumb att={a} onOpen={setViewing} large /> }]),
+        ),
+      });
+    }
+    return byId;
+  }, [messages]);
   const [atBottom, setAtBottom] = useState(true);
   const scroller = useRef<HTMLDivElement | null>(null);
   const [scrollerEl, setScrollerEl] = useState<HTMLDivElement | null>(null);
@@ -1415,14 +1431,7 @@ export function ChatPanel() {
                 const prev = thread[i - 1];
                 const newDay = !prev || new Date(prev.ts).toDateString() !== new Date(m.ts).toDateString();
                 const newRun = row.divider;
-                const refs = !isUser && m.attachments?.length ? referencedIds(m.text) : null;
-                const drawn = refs?.size ? (m.attachments ?? []).filter((a) => refs.has(a.fileId) && showsInline(a)) : [];
-                const embedded = drawn.length ? new Set(drawn.map((a) => a.fileId)) : undefined;
-                const inlineImages = drawn.length
-                  ? Object.fromEntries(
-                      drawn.map((a) => [a.fileId, { render: () => <ImageThumb att={a} onOpen={setViewing} large /> }]),
-                    )
-                  : undefined;
+                const inline = inlineByMessage.get(m.id);
                 return (
                   <div key={m.id} className="flex flex-col gap-7" data-msg-id={m.id}>
                     {newRun ? (
@@ -1486,7 +1495,7 @@ export function ChatPanel() {
                         <MessageAttachments
                           attachments={m.attachments}
                           mine={isUser}
-                          hidden={embedded}
+                          hidden={inline?.hidden}
                           onOpen={setViewing}
                         />
                       ) : null}
@@ -1502,7 +1511,7 @@ export function ChatPanel() {
                           {isUser ? (
                             <div className="whitespace-pre-wrap break-words">{m.text}</div>
                           ) : (
-                            <Markdown className="md-chat" images={inlineImages}>{m.text}</Markdown>
+                            <Markdown className="md-chat" images={inline?.images}>{m.text}</Markdown>
                           )}
                         </div>
                       ) : null}

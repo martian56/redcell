@@ -315,13 +315,14 @@ async def mobile(s: AsyncSession = Depends(db)) -> ImageInfo:
 @router.post("/system/update", response_model=UpdateStarted)
 async def start_update(user: User = Depends(current_user), s: AsyncSession = Depends(db)) -> UpdateStarted:
     if user.role != "admin":
-        raise HTTPException(403, "admin only")
+        raise HTTPException(403, "Only an admin can start an update.")
     current = current_version()
     if not updater.compose_dir():
-        raise HTTPException(400, "in-app update is not available on this deployment (REDCELL_COMPOSE_DIR is not set)")
+        raise HTTPException(400, "Updating from the app is not set up on this server. "
+                                 "Use the command on the Updates page instead.")
     await updater.reconcile(s, current)
     if await updates_repo.running(s) is not None:
-        raise HTTPException(409, "an update is already in progress")
+        raise HTTPException(409, "An update is already in progress.")
     cache = await rel.refresh()
     top = rel.latest(cache)
     row = await updates_repo.create(s, from_version=current, to_version=top.version if top else "",
