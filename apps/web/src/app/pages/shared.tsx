@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Session, Severity } from '@redcell/api-client';
 import { sevVar, timeAgo } from '@/lib/format';
 import { lastActive } from '@/lib/lastActive';
@@ -192,17 +192,67 @@ export function FilterMenu({
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const items = () => [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
+
   useEffect(() => {
-    const h = (e: MouseEvent) => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener('mousedown', h);
-    return () => document.removeEventListener('mousedown', h);
-  }, []);
+    document.addEventListener('mousedown', onDown);
+    const target = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0];
+    target?.focus();
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    buttonRef.current?.focus();
+  };
+
+  const onMenuKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const list = items();
+    const at = list.indexOf(document.activeElement as HTMLButtonElement);
+    const next = {
+      ArrowDown: (at + 1) % list.length,
+      ArrowUp: (at - 1 + list.length) % list.length,
+      Home: 0,
+      End: list.length - 1,
+    }[e.key];
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    } else if (e.key === 'Tab') {
+      setOpen(false);
+    } else if (next !== undefined) {
+      e.preventDefault();
+      list[next]?.focus();
+    }
+  };
+
   const active = options.find((o) => o.value === value);
   return (
     <span className="menu-wrap" ref={ref}>
-      <button type="button" className="chip" onClick={() => setOpen((v) => !v)}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className="chip"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' && !open) {
+            e.preventDefault();
+            setOpen(true);
+          } else if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            setOpen(false);
+          }
+        }}
+      >
         {icon && (
           <Icon name="filter" />
         )}
@@ -212,14 +262,24 @@ export function FilterMenu({
         </span>
         <Icon name="chevronDown" className="caret" />
       </button>
-      <div className="menu" style={{ display: open ? 'block' : 'none' }}>
+      <div
+        ref={menuRef}
+        className="menu"
+        role="menu"
+        aria-label={prefix.replace(/:\s*$/, '')}
+        style={{ display: open ? 'block' : 'none' }}
+        onKeyDown={onMenuKey}
+      >
         {options.map((o) => (
           <button type="button"
             key={o.value}
+            role="menuitemradio"
+            aria-checked={o.value === value}
+            tabIndex={-1}
             className={`menu-item${o.value === value ? ' sel' : ''}`}
             onClick={() => {
               onChange(o.value);
-              setOpen(false);
+              close();
             }}
           >
             {o.label}
