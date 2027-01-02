@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { createMockClient, type Agent, type ApiClient, type ChatMessage, type Run } from '@redcell/api-client';
@@ -79,6 +80,28 @@ describe('the context meter', () => {
     expect(box).toContainElement(document.activeElement as HTMLElement);
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(button).toHaveFocus();
+  });
+
+  it('goes on from the meter when Tab leaves it', async () => {
+    const user = userEvent.setup();
+    show(<ChatPanel />);
+    const button = await meter();
+    button.focus();
+    await user.tab();
+    const after = document.activeElement;
+
+    button.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('dialog', { name: 'Context' })).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(button).toHaveFocus();
+    expect(screen.queryByRole('dialog', { name: 'Context' })).not.toBeInTheDocument();
+
+    await user.keyboard('{Enter}');
+    within(screen.getByRole('dialog', { name: 'Context' })).getByRole('button', { name: 'Compact now' }).focus();
+    await user.tab();
+    expect(after).toHaveFocus();
+    expect(screen.queryByRole('dialog', { name: 'Context' })).not.toBeInTheDocument();
   });
 
   it('opens a sub-agent from the details', async () => {
