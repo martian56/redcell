@@ -592,6 +592,7 @@ class ChatMessage(Camel):
     playbooks: list[str] | None = None
     card: dict | None = None
     ts: str
+    queued: bool = False
 
 
 class ChatSendInput(Camel):
@@ -599,6 +600,14 @@ class ChatSendInput(Camel):
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
     playbooks: list[str] | None = Field(default=None, max_length=8)
+
+
+class StopReplyInput(Camel):
+    message_id: str | None = None
+
+
+class ReplyInProgress(Camel):
+    message_id: str | None = None
 
 
 class CreateDraftSessionInput(Camel):
@@ -1095,7 +1104,6 @@ class CreateInterceptionRuleInput(Camel):
 
 class DecideInterceptionEventInput(Camel):
     status: str
-    decided_by: str = "human"
     approve_tool_for_run: bool = False
 
 
@@ -1160,7 +1168,7 @@ class EmbeddingIndex(Camel):
 
 class MemorySearchInput(Camel):
     query: str
-    limit: int = 5
+    limit: int = Field(default=5, ge=1, le=500)
     category: str | None = None
 
 

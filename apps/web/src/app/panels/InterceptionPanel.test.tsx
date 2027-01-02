@@ -38,7 +38,7 @@ async function submitRule() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await user.click(screen.getByRole('button', { name: 'Rules' }));
+  await user.click(screen.getByRole('tab', { name: 'Rules' }));
   await user.type(patternInput(), 'rm -rf');
   await user.type(toolInput(), 'shell');
   await user.click(addButton());
@@ -77,7 +77,7 @@ describe('InterceptionPanel add rule form', () => {
     let refuse: (err: unknown) => void = () => undefined;
     h.api.interceptions.createRule.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject; }));
     const user = await submitRule();
-    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending' }));
 
     await act(async () => refuse(new Error('500')));
     await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
@@ -196,7 +196,7 @@ describe('InterceptionPanel pending calls', () => {
     await user.click(deny);
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledTimes(1);
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
-      'ses-1', 'ev-1', { status: 'approved', decidedBy: 'human' },
+      'ses-1', 'ev-1', { status: 'approved' },
     );
 
     h.api.interceptions.listEvents.mockRejectedValue(new Error('500'));
@@ -212,14 +212,14 @@ describe('InterceptionPanel pending calls', () => {
     const user = renderPending();
 
     await user.click(await screen.findByRole('button', { name: 'Approve' }));
-    await user.click(screen.getByRole('button', { name: 'Rules' }));
-    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    await user.click(screen.getByRole('tab', { name: 'Rules' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
 
-    await user.click(screen.getByRole('button', { name: 'Rules' }));
+    await user.click(screen.getByRole('tab', { name: 'Rules' }));
     h.api.interceptions.listEvents.mockResolvedValue([]);
     await act(async () => decided({ id: 'ev-1' }));
-    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
   });
 
@@ -263,10 +263,49 @@ describe('InterceptionPanel pending calls', () => {
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
       'ses-1',
       'ev-1',
-      { status: 'approved', decidedBy: 'human', approveToolForRun: true },
+      { status: 'approved', approveToolForRun: true },
     );
     await waitFor(() => expect(screen.queryByText('id')).toBeNull());
     expect(screen.queryByText('whoami')).toBeNull();
     expect(screen.getByText('start_listener')).toBeInTheDocument();
+  });
+
+  it('says which tab is selected', async () => {
+    const user = renderPending();
+    expect(screen.getByRole('tablist', { name: 'Interception' })).toBeInTheDocument();
+    const pendingTab = screen.getByRole('tab', { name: 'Pending' });
+    const rulesTab = screen.getByRole('tab', { name: 'Rules' });
+    expect(pendingTab).toHaveAttribute('aria-selected', 'true');
+    expect(rulesTab).toHaveAttribute('aria-selected', 'false');
+    await user.click(rulesTab);
+    expect(pendingTab).toHaveAttribute('aria-selected', 'false');
+    expect(rulesTab).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('InterceptionPanel relative times', () => {
+  it('keeps counting while the events do not change', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      h.api.interceptions.listEvents.mockResolvedValue([
+        {
+          id: 'ev-1', sessionId: 'ses-1', runId: 'run-1', toolName: 'run_command', status: 'pending',
+          arguments: { command: 'id' }, createdAt: new Date(Date.now() - 5000).toISOString(),
+        },
+      ]);
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter>
+            <InterceptionPanel />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      expect(await screen.findByText(/^\d+s ago$/)).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+      expect(screen.getByText('5m ago')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -33,7 +33,7 @@ from redcell_core.security import current_user
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..deps import db
-from ..model_choice import check_models, chosen_models
+from ..model_choice import check_models, check_provider, chosen_models
 
 router = APIRouter(tags=["settings"], dependencies=[Depends(current_user)])
 
@@ -87,6 +87,7 @@ async def list_provider_keys(s: AsyncSession = Depends(db)) -> list[ProviderKeyS
 
 @router.post("/provider-keys", response_model=ProviderKeyStatus)
 async def set_provider_key(body: ProviderKeyInput, s: AsyncSession = Depends(db)) -> ProviderKeyStatus:
+    await check_provider(s, body.provider_id)
     before = await _embedding_state(s)
     row = await creds_repo.set_key(s, body.provider_id, body.api_key, body.api_base)
     await _index_if_changed(s, before)

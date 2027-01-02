@@ -23,6 +23,8 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 _FAILURE_OUTPUT = 1500
 _SUBDOMAIN_RECORD_LIMIT = 100
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
+_TARGET_OPTIONS = frozenset({"RHOSTS", "RHOST", "RHOST_HTTP_URL"})
+_UNCHECKABLE_RHOSTS = ("file:", "cidr:")
 _MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
 
@@ -147,8 +149,11 @@ class ToolsetMixin:
         if (failed := _scan_failure("nmap", res, nmap.scan_problem(output))):
             return {**failed, "partial_hosts": len(hosts)} if hosts else failed
         open_ports = sum(len(h["ports"]) for h in hosts)
-        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": h["ports"][:20],
-                    "timed_out": h["timed_out"]} for h in hosts[:20]]
+        ports_shown = [h["ports"][:20] + [p for p in h["ports"][20:] if "scripts" in p] for h in hosts]
+        summary = [{"ip": h["ip"], "hostnames": h["hostnames"][:2], "ports": ports,
+                    "timed_out": h["timed_out"], **({"scripts": h["scripts"]} if "scripts" in h else {})}
+                   for i, (h, ports) in enumerate(zip(hosts, ports_shown, strict=True))
+                   if i < 20 or "scripts" in h or any("scripts" in p for p in ports)]
         result = {"ok": True, "hosts_up": len(hosts), "open_ports": open_ports, "hosts": summary}
         if timed_out := [h["ip"] or "".join(h["hostnames"][:1]) for h in hosts if h["timed_out"]]:
             more = len(timed_out) - 20
@@ -207,7 +212,11 @@ class ToolsetMixin:
         query = str(args.get("query", "")).strip()
         if not query:
             return {"error": "query required"}
-        res = await self._exec(msf.build_msf_search(query))
+        try:
+            cmd = msf.build_msf_search(query)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
         if (missing := self._msf_missing(res)):
@@ -215,24 +224,34 @@ class ToolsetMixin:
         modules = msf.parse_msf_search(getattr(res, "output", "") or "")
         return {"ok": True, "count": len(modules), "modules": modules[:40]}
 
-    async def _run_msf_run(self, args: dict[str, Any]) -> dict[str, Any]:
-        module = str(args.get("module", "")).strip()
-        if not msf.valid_module(module):
-            return {"error": "invalid module path"}
+    async def _msf_target_block(self, args: dict[str, Any]) -> dict[str, Any] | None:
         options = args.get("options") if isinstance(args.get("options"), dict) else {}
-        rhosts = options.get("RHOSTS") or options.get("RHOST") or options.get("rhosts")
-        if rhosts:
+        for rhosts in [v for k, v in options.items() if str(k).upper() in _TARGET_OPTIONS and v]:
             for tok in str(rhosts).replace(",", " ").split():
+                if tok.lower().startswith(_UNCHECKABLE_RHOSTS):
+                    return {"error": f"{tok[:80]!r} cannot be checked against the scope; "
+                                     "list the target hosts themselves in RHOSTS"}
                 if (blocked := await self._scope_block(tok)):
                     return blocked
         hosts = [str(v) for k, v in options.items()
                  if "HOST" in str(k).upper() and str(k).upper() not in _OWN_HOST_OPTIONS]
-        if (blocked := await self._exclusion_block(" ".join(hosts))):
+        return await self._exclusion_block(" ".join(hosts))
+
+    async def _run_msf_run(self, args: dict[str, Any]) -> dict[str, Any]:
+        module = str(args.get("module", "")).strip()
+        if not msf.valid_module(module):
+            return {"error": "invalid module path; pass the full path with its type, "
+                             "for example auxiliary/scanner/http/http_version"}
+        if (blocked := await self._msf_target_block(args)):
             return blocked
+        options = args.get("options") if isinstance(args.get("options"), dict) else {}
         listener_port = _as_int(args.get("listener_port"))
         use_listener = bool(args.get("use_listener")) or listener_port is not None
         if not use_listener:
-            cmd = msf.build_msf_run(module, {str(k): str(v) for k, v in options.items()})
+            try:
+                cmd = msf.build_msf_run(module, {str(k): str(v) for k, v in options.items()})
+            except ValueError as exc:
+                return {"error": str(exc)}
             res = await self._exec(cmd)
             if self._was_interrupted(res):
                 return {"interrupted": True}
@@ -246,9 +265,12 @@ class ToolsetMixin:
         payload = str(args.get("payload") or "").strip() or msf.default_listener_payload(module)
         if (bad := msf.reject_run_payload(payload)):
             return {"error": bad}
+        try:
+            cmd = msf.build_msf_listener_run(module, {str(k): str(v) for k, v in options.items()},
+                                             payload, lhost, lport)
+        except ValueError as exc:
+            return {"error": str(exc)}
         before = await self._reverse_shell_ids()
-        cmd = msf.build_msf_listener_run(module, {str(k): str(v) for k, v in options.items()},
-                                         payload, lhost, lport)
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}

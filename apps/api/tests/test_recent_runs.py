@@ -5,13 +5,20 @@ import asyncio
 from fastapi.testclient import TestClient
 from redcell_core import seed
 from redcell_core.db import engine, session_scope
+from redcell_core.models import Run
 from redcell_core.repositories import events as events_repo
 from redcell_core.repositories import runs as runs_repo
+from sqlalchemy import update
 
 
 async def _boot():
     await seed.bootstrap()
     await engine.dispose()
+
+
+async def _settle_leftover_runs() -> None:
+    async with session_scope() as s:
+        await s.execute(update(Run).where(Run.status.in_(runs_repo.LIVE_STATUSES)).values(status="stopped"))
 
 
 async def _new_run(sid: str, name: str, status: str, started_at: str) -> str:
@@ -40,6 +47,7 @@ def test_recent_runs_endpoint():
                                              "targets": ["https://t"]}).json()["id"]
         b = c.post("/api/v1/sessions", json={"name": "Recent B", "client": "QA", "scope": ["*.t"],
                                              "targets": ["https://t"]}).json()["id"]
+        c.portal.call(_settle_leftover_runs)
         old_done = c.portal.call(_new_run, a, "old done", "completed", "2099-01-01T00:00:00+00:00")
         new_done = c.portal.call(_new_run, b, "new done", "failed", "2099-01-02T00:00:00+00:00")
         live = c.portal.call(_new_run, a, "live", "paused", "2098-01-01T00:00:00+00:00")

@@ -13,6 +13,11 @@ def safe_filename(name: str | None) -> bool:
     return bool(name) and name not in (".", "..") and "/" not in name and "\\" not in name
 
 
+def is_missing(exc: ClientError) -> bool:
+    """Whether a storage error says that the object does not exist."""
+    return exc.response.get("Error", {}).get("Code") in ("NoSuchKey", "404")
+
+
 _PUBLIC_POLICY = {
     "Version": "2012-10-17",
     "Statement": [{
@@ -28,10 +33,10 @@ class Storage:
     def __init__(self) -> None:
         self._session = aioboto3.Session()
 
-    def _client(self, endpoint: str | None = None):
+    def _client(self):
         return self._session.client(
             "s3",
-            endpoint_url=endpoint or settings.s3_endpoint,
+            endpoint_url=settings.s3_endpoint,
             aws_access_key_id=settings.s3_access_key,
             aws_secret_access_key=settings.s3_secret_key,
             region_name=settings.s3_region,
@@ -77,14 +82,6 @@ class Storage:
             obj = await s3.get_object(Bucket=bucket, Key=key)
             async for chunk in obj["Body"].iter_chunks(chunk_size):
                 yield chunk
-
-    async def presign_get(self, bucket: str, key: str, ttl: int | None = None) -> str:
-        async with self._client(settings.s3_presign_endpoint) as s3:
-            return await s3.generate_presigned_url(
-                "get_object",
-                Params={"Bucket": bucket, "Key": key},
-                ExpiresIn=ttl or settings.presign_ttl_seconds,
-            )
 
     async def delete(self, bucket: str, key: str) -> None:
         async with self._client() as s3:

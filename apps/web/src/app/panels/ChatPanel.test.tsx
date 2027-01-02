@@ -66,6 +66,8 @@ const h = vi.hoisted(() => {
       history: runHistory,
       subscribe: vi.fn(() => () => undefined),
       send,
+      queue: vi.fn(async () => []),
+      replyInProgress: vi.fn(async () => ({ messageId: null })),
     },
     runs: {
       list: vi.fn(async () => runs),
@@ -99,6 +101,17 @@ const h = vi.hoisted(() => {
 });
 
 vi.mock('@/lib/api', () => ({ useApi: () => h.api }));
+const markdownRenders = vi.hoisted(() => ({ count: 0 }));
+vi.mock('@/components/ui/MarkdownBody', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/ui/MarkdownBody')>();
+  return {
+    ...actual,
+    default: (props: Parameters<typeof actual.default>[0]) => {
+      markdownRenders.count += 1;
+      return actual.default(props);
+    },
+  };
+});
 const voiceHook = vi.hoisted(() => ({
   onSend: null as null | ((text: string, att: ChatAttachment) => Promise<void> | void),
 }));
@@ -1307,7 +1320,6 @@ describe('inline approvals in chat', () => {
     await waitFor(() =>
       expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith('ses-1', 'ie-1', {
         status: 'approved',
-        decidedBy: 'human',
         approveToolForRun: true,
       }),
     );
@@ -1472,6 +1484,33 @@ describe('copy without a clipboard', () => {
     renderPanel();
     fireEvent.click((await screen.findAllByRole('button', { name: 'Copy message' }))[0]!);
     await waitFor(() => expect(useToasts.getState().toasts[0]?.title).toBe('Could not copy to clipboard'));
+  });
+});
+
+describe('typing with messages on screen', () => {
+  it('does not render the markdown of the messages again', async () => {
+    Object.assign(h.api.files, { thumbUrl: () => '/thumb', url: () => '/file' });
+    h.sessionHistory.mockResolvedValueOnce([
+      ...h.thread,
+      {
+        id: 'm5', runId: 'run-2', role: 'assistant', text: 'Here it is ![shot](attachment:f1)',
+        ts: '2026-12-02T10:02:00Z',
+        attachments: [{ fileId: 'f1', filename: 'shot.png', contentType: 'image/png', size: 3 }],
+      },
+    ]);
+    const box = await composer();
+    await screen.findByText('Which scope first?');
+    await screen.findByText(/Here it is/);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 100)));
+    const before = markdownRenders.count;
+    expect(before).toBeGreaterThan(0);
+
+    type(box, 'a');
+    type(box, 'ab');
+    type(box, 'abc');
+
+    expect(box).toHaveValue('abc');
+    expect(markdownRenders.count).toBe(before);
   });
 });
 

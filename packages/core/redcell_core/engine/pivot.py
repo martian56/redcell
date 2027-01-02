@@ -28,6 +28,7 @@ callback is not reachable and pivoting does not apply there.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 import secrets
 from dataclasses import dataclass
@@ -54,21 +55,115 @@ class FootholdResult:
     timed_out: bool = False
 
 
+# Cache detected shell dialect per reverse shell id so we only probe once.
+_SHELL_TYPES: dict[str, str] = {}
+_RECHECK: set[str] = set()
+_CMD_RESET = "(call ) & "
+
+
+def _powershell_script(command: str) -> str:
+    """The command as one line that PowerShell evaluates on its own, so a comment or a syntax error in it
+    cannot swallow what follows. `$_ok` holds the status of its last statement."""
+    lines = [*re.split(r"\r\n|\r|\n", command), "$_ok = $?"]
+    quoted = ", ".join("'" + re.sub("(['\u2018-\u201b])", r"\1\1", line) + "'" for line in lines)
+    return f'Invoke-Expression (({quoted}) -join "`n")'
+
+
+def _format_command(command: str, marker: str, shell_type: str) -> str:
+    if shell_type == "cmd":
+        # Put echo on its own line so cmd.exe expands %ERRORLEVEL% after command runs.
+        return f"{_CMD_RESET}{command}\necho {marker}:%ERRORLEVEL%\n"
+    if shell_type == "powershell":
+        return (
+            f"$global:LASTEXITCODE = $null; $_ok = $false; {_powershell_script(command)}; "
+            f"if ($_ok) {{ $_rc = 0 }} "
+            f"elseif ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) {{ $_rc = $LASTEXITCODE }} "
+            f"else {{ $_rc = 1 }}; "
+            f'Write-Output "{marker}:$_rc"\n'
+        )
+    return f"{command}; echo {marker}:$?\n"
+
+
 class FootholdRunner:
     """Run a command on a caught reverse shell and capture its output.
 
     A raw shell only streams bytes, so each command is terminated with a unique
-    sentinel (`echo <marker>:$?`); output is read from `shell:{id}` until the
+    sentinel matching the shell dialect (POSIX `$?`, cmd.exe `%ERRORLEVEL%`, or
+    PowerShell `$LASTEXITCODE`/`$?`); output is read from `shell:{id}` until the
     sentinel appears, and the exit code is parsed from it. Backgrounded commands
     (chisel daemons) return as soon as their trailing `echo` runs.
     """
 
-    def __init__(self, bus: Bus, shell_id: str, *, settle: float = 0.3) -> None:
+    def __init__(
+        self, bus: Bus, shell_id: str, *, settle: float = 0.3, shell_type: str = "posix"
+    ) -> None:
         self.bus = bus
         self.shell_id = shell_id
         self.settle = settle  # give the subscription time to attach before sending
+        self.shell_type = shell_type
+        self._probe: str | None = None
+
+    async def detect_shell(self, *, timeout: float = 5.0) -> str:
+        """Probe the shell once to distinguish POSIX, cmd.exe, and PowerShell. A shell whose last command
+        timed out is probed again, since another shell may have been started inside it."""
+        cached = _SHELL_TYPES.get(self.shell_id)
+        if cached is not None and self.shell_id not in _RECHECK:
+            return cached
+        probe = self._probe = "RC" + secrets.token_hex(6)
+        echo_literal = f"{probe}:$?:%ERRORLEVEL%"
+        cmd_re = re.compile(re.escape(probe) + r":\$\?:(-?\d+)[\r\n]")
+        ps_re = re.compile(re.escape(probe) + r":(?:True|False):%ERRORLEVEL%[\r\n]", re.I)
+        posix_re = re.compile(re.escape(probe) + r":(-?\d+)(?::%ERRORLEVEL%)?[\r\n]")
+        collected: list[str] = []
+
+        async def reader() -> str | None:
+            async for chunk in self.bus.subscribe(shell_channel(self.shell_id)):
+                collected.append(chunk)
+                text = "".join(collected)
+                cleaned = "".join(
+                    line for line in text.splitlines(keepends=True) if echo_literal not in line
+                )
+                if cmd_re.search(cleaned):
+                    return "cmd"
+                if ps_re.search(cleaned):
+                    return "powershell"
+                if posix_re.search(cleaned):
+                    return "posix"
+            return None
+
+        task = asyncio.create_task(reader())
+        try:
+            await asyncio.sleep(self.settle)
+            await self.bus.publish(shell_input_channel(self.shell_id), f"echo {echo_literal}\n")
+            detected = await asyncio.wait_for(task, timeout)
+        except TimeoutError:
+            detected = None
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+        if detected is not None:
+            _SHELL_TYPES[self.shell_id] = detected
+            _RECHECK.discard(self.shell_id)
+            return detected
+        return cached or "posix"
+
+    def _clean(self, text: str, command: str, marker: str, kind: str) -> str:
+        if self._probe:
+            text = "".join(line for line in text.splitlines(keepends=True) if self._probe not in line)
+        if kind == "cmd":
+            sent = _CMD_RESET + command.split("\n", 1)[0].rstrip("\r")
+            first, _, rest = text.lstrip().partition("\n")
+            text = rest if first.rstrip("\r").endswith(sent) else text
+        return _strip_marker(text, marker)
 
     async def run(self, command: str, *, timeout: float = 30.0) -> FootholdResult:
+        kind = (
+            await self.detect_shell(timeout=min(timeout, 5.0))
+            if self.shell_type == "auto"
+            else self.shell_type
+        )
         marker = "RC" + secrets.token_hex(6)
         pattern = re.compile(re.escape(marker) + r":(-?\d+)[\r\n]")
         collected: list[str] = []
@@ -83,13 +178,30 @@ class FootholdRunner:
 
         task = asyncio.create_task(reader())
         await asyncio.sleep(self.settle)
-        await self.bus.publish(shell_input_channel(self.shell_id), f"{command}; echo {marker}:$?\n")
+        await self.bus.publish(
+            shell_input_channel(self.shell_id), _format_command(command, marker, kind)
+        )
         try:
             code = await asyncio.wait_for(task, timeout)
         except TimeoutError:
             task.cancel()
-            return FootholdResult(_strip_marker("".join(collected), marker), None, timed_out=True)
-        return FootholdResult(_strip_marker("".join(collected), marker), code)
+            _RECHECK.add(self.shell_id)
+            return FootholdResult(self._clean("".join(collected), command, marker, kind), None, timed_out=True)
+        return FootholdResult(self._clean("".join(collected), command, marker, kind), code)
+
+
+def _is_echoed_sentinel(line: str, marker_low: str) -> bool:
+    low = line.lower()
+    if marker_low not in low:
+        return False
+    return (
+        f"{marker_low}:$?" in low
+        or f"{marker_low}:%errorlevel%" in low
+        or f"{marker_low}:$lastexitcode" in low
+        or f"{marker_low}:$_rc" in low
+        or f'"{marker_low}:' in low
+        or f"'{marker_low}:" in low
+    )
 
 
 def _strip_marker(text: str, marker: str) -> str:
@@ -100,6 +212,11 @@ def _strip_marker(text: str, marker: str) -> str:
     if echoed >= 0:
         line_end = text.find("\n", echoed)
         text = text[line_end + 1:] if line_end >= 0 else ""
+    marker_low = marker.lower()
+    text = "".join(
+        line for line in text.splitlines(keepends=True)
+        if not _is_echoed_sentinel(line, marker_low)
+    )
     m = re.search(re.escape(marker) + r":-?\d+", text)
     if m:
         return text[:m.start()].rstrip("\r\n ")
