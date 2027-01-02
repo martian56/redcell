@@ -38,7 +38,7 @@ async function submitRule() {
       </MemoryRouter>
     </QueryClientProvider>,
   );
-  await user.click(screen.getByRole('button', { name: 'Rules' }));
+  await user.click(screen.getByRole('tab', { name: 'Rules' }));
   await user.type(patternInput(), 'rm -rf');
   await user.type(toolInput(), 'shell');
   await user.click(addButton());
@@ -68,7 +68,7 @@ describe('InterceptionPanel add rule form', () => {
     let refuse: (err: unknown) => void = () => undefined;
     h.api.interceptions.createRule.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject; }));
     const user = await submitRule();
-    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending' }));
 
     await act(async () => refuse(new Error('500')));
     await waitFor(() => expect(useToasts.getState().toasts).toHaveLength(1));
@@ -203,14 +203,14 @@ describe('InterceptionPanel pending calls', () => {
     const user = renderPending();
 
     await user.click(await screen.findByRole('button', { name: 'Approve' }));
-    await user.click(screen.getByRole('button', { name: 'Rules' }));
-    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    await user.click(screen.getByRole('tab', { name: 'Rules' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
 
-    await user.click(screen.getByRole('button', { name: 'Rules' }));
+    await user.click(screen.getByRole('tab', { name: 'Rules' }));
     h.api.interceptions.listEvents.mockResolvedValue([]);
     await act(async () => decided({ id: 'ev-1' }));
-    await user.click(screen.getByRole('button', { name: 'Pending' }));
+    await user.click(screen.getByRole('tab', { name: 'Pending' }));
     expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
   });
 
@@ -259,6 +259,18 @@ describe('InterceptionPanel pending calls', () => {
     await waitFor(() => expect(screen.queryByText('id')).toBeNull());
     expect(screen.queryByText('whoami')).toBeNull();
     expect(screen.getByText('start_listener')).toBeInTheDocument();
+  });
+
+  it('says which tab is selected', async () => {
+    const user = renderPending();
+    expect(screen.getByRole('tablist', { name: 'Interception' })).toBeInTheDocument();
+    const pendingTab = screen.getByRole('tab', { name: 'Pending' });
+    const rulesTab = screen.getByRole('tab', { name: 'Rules' });
+    expect(pendingTab).toHaveAttribute('aria-selected', 'true');
+    expect(rulesTab).toHaveAttribute('aria-selected', 'false');
+    await user.click(rulesTab);
+    expect(pendingTab).toHaveAttribute('aria-selected', 'false');
+    expect(rulesTab).toHaveAttribute('aria-selected', 'true');
   });
 });
 

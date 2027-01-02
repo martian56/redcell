@@ -23,10 +23,6 @@
 :where(.rc-phone) .mobile-hide {
   display: none !important;
 }
-:where(.rc-phone) .head .cmetric,
-:where(.rc-phone) .head .spend {
-  display: none;
-}
 :where(.rc-phone) .btn-phone-icon {
   display: block;
 }
@@ -191,9 +187,6 @@
 }
 :where(.rc-phone) .prow .pm {
   overflow-wrap: anywhere;
-}
-:where(.rc-phone) .chatcard {
-  height: 420px;
 }
 :where(.rc-phone) .filters {
   flex-wrap: wrap;

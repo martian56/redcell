@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
+import shlex
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from urllib.parse import urlsplit
 
 import jwt
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect, WebSocketException
 from redcell_core import steer
 from redcell_core.bus import (
     agents_channel,
@@ -27,7 +30,30 @@ from redcell_core.repositories import session_servers as session_servers_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.security import COOKIE_NAME
 
-router = APIRouter()
+
+def _origin_allowed(ws: WebSocket) -> bool:
+    origin = ws.headers.get("origin")
+    if origin is None:
+        return True
+    origin = origin.strip().lower()
+    if origin in {o.lower().rstrip("/") for o in settings.origins}:
+        return True
+    try:
+        parts = urlsplit(origin)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return False
+    forwarded = ws.headers.get("x-forwarded-host", "").split(",")[0]
+    return parts.netloc in {ws.headers.get("host", "").strip().lower(), forwarded.strip().lower()}
+
+
+async def _require_known_origin(ws: WebSocket) -> None:
+    if not _origin_allowed(ws):
+        raise WebSocketException(code=4403, reason="origin not allowed")
+
+
+router = APIRouter(dependencies=[Depends(_require_known_origin)])
 
 SUBSCRIBED_FRAME = b'{"type":"subscribed"}'
 
@@ -311,20 +337,46 @@ async def _ssh_connect(host: str, user: str, secret: str | None):
     return await ssh.connect(host, username=user or "root", secret=secret)
 
 
-def _adb_input(action: dict) -> str | None:
-    kind = str(action.get("type") or "")
-    base = f"adb -s {_DEVICE_SERIAL} shell input"
+_MAX_COORDINATE = 32767
+_MAX_INPUT_TEXT = 1000
+_KEY_NAME = re.compile(r"[A-Z0-9_]{1,64}")
+
+
+def _coordinates(action: dict, *names: str) -> str | None:
+    values = [action.get(name) for name in names]
+    if any(type(v) is not int or not 0 <= v <= _MAX_COORDINATE for v in values):
+        return None
+    return " ".join(str(v) for v in values)
+
+
+def _device_input(action: object) -> str | None:
+    if not isinstance(action, dict):
+        return None
+    kind = action.get("type")
     if kind == "tap":
-        return f"{base} tap {int(action['x'])} {int(action['y'])}"
+        point = _coordinates(action, "x", "y")
+        return f"input tap {point}" if point else None
     if kind == "swipe":
-        return f"{base} swipe {int(action['x1'])} {int(action['y1'])} {int(action['x2'])} {int(action['y2'])}"
+        points = _coordinates(action, "x1", "y1", "x2", "y2")
+        return f"input swipe {points}" if points else None
     if kind == "text":
-        text = str(action.get("text") or "").replace("'", "")
-        return f"{base} text '{text}'"
+        text = action.get("text")
+        if not isinstance(text, str) or not 0 < len(text) <= _MAX_INPUT_TEXT or not text.isprintable():
+            return None
+        return f"input text {shlex.quote(text)}"
     if kind == "key":
-        key = str(action.get("key") or "").replace("'", "")
-        return f"{base} keyevent '{key}'"
+        key = action.get("key")
+        if not isinstance(key, str) or not _KEY_NAME.fullmatch(key):
+            return None
+        return f"input keyevent {key}"
     return None
+
+
+def _device_input_argv(container: str, action: object) -> list[str] | None:
+    command = _device_input(action)
+    if command is None:
+        return None
+    return ["docker", "exec", container, "adb", "-s", _DEVICE_SERIAL, "shell", command]
 
 
 async def _local_run(argv: list[str]) -> bytes:
@@ -380,11 +432,11 @@ async def ws_device(ws: WebSocket, session_id: str) -> None:
             return r.stdout or b""
         return await _local_run(["docker", "exec", container, "sh", "-c", cap])
 
-    async def send(cmd: str) -> None:
+    async def send(argv: list[str]) -> None:
         if conn is not None:
-            await conn.run(f"docker exec {container} sh -c {json.dumps(cmd)}", check=False)
+            await conn.run(shlex.join(argv), check=False)
         else:
-            await _local_run(["docker", "exec", container, "sh", "-c", cmd])
+            await _local_run(argv)
 
     await ws.accept()
 
@@ -403,9 +455,9 @@ async def ws_device(ws: WebSocket, session_id: str) -> None:
                     action = json.loads(msg)
                 except json.JSONDecodeError:
                     continue
-                cmd = _adb_input(action)
-                if cmd:
-                    await send(cmd)
+                argv = _device_input_argv(container, action)
+                if argv:
+                    await send(argv)
         except WebSocketDisconnect:
             return
         except Exception:
