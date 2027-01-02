@@ -382,7 +382,7 @@ async def test_a_message_that_loses_an_open_question_to_another_is_still_passed_
 
 @pytest.fixture
 def stops(chat, monkeypatch):
-    record = SimpleNamespace(stopped=[], published=[], lines=[], newest=None)
+    record = SimpleNamespace(stopped=[], published=[], lines=[])
 
     async def stop(rid, message_id):
         record.stopped.append(message_id)
@@ -394,13 +394,9 @@ def stops(chat, monkeypatch):
     async def line(rid, text, card=None):
         record.lines.append((text, card))
 
-    async def newest(s, rid):
-        return record.newest
-
     monkeypatch.setattr(resources.steer, "stop_reply", stop)
     monkeypatch.setattr(resources.bus, "publish_json", publish)
     monkeypatch.setattr(resources, "_post_assistant_line", line)
-    monkeypatch.setattr(resources.chat_repo, "newest", newest)
     return record
 
 
@@ -410,7 +406,7 @@ async def _stop(message_id=None):
 
 async def test_stop_names_the_message_being_answered(chat, stops):
     chat.holder = object()
-    stops.newest = SimpleNamespace(id="m1", role="operator")
+    chat.unanswered = [SimpleNamespace(id="m1")]
     await _stop("m1")
     assert stops.stopped == ["m1"]
     with pytest.raises(HTTPException) as late:
@@ -419,14 +415,14 @@ async def test_stop_names_the_message_being_answered(chat, stops):
 
 
 async def test_stop_without_a_reply_in_progress_is_refused(chat, stops):
-    stops.newest = SimpleNamespace(id="m1", role="operator")
+    chat.unanswered = [SimpleNamespace(id="m1")]
     with pytest.raises(HTTPException) as idle:
         await _stop()
     assert idle.value.status_code == 409 and stops.stopped == []
 
 
 async def test_the_reply_in_progress_is_named_until_it_is_done(chat, stops):
-    stops.newest = SimpleNamespace(id="m1", role="operator")
+    chat.unanswered = [SimpleNamespace(id="m1")]
     assert (await resources.chat_reply_in_progress(RUN, None)).message_id is None
     chat.holder = object()
     assert (await resources.chat_reply_in_progress(RUN, None)).message_id == "m1"
@@ -457,12 +453,23 @@ async def test_stop_on_a_live_run_interrupts_commands_and_keeps_the_run(chat, st
     assert stops.stopped == [] and chat.run.status == "running"
 
 
-async def test_send_now_stops_the_reply_and_goes_ahead_of_the_others(chat, stops, monkeypatch):
-    await _send("one")
+async def test_stop_after_a_resume_ends_the_reply_that_is_still_being_given(chat, stops):
+    chat.run.status = "running"
+    chat.holder = object()
+    chat.unanswered = [SimpleNamespace(id="m1")]
+    await _stop("m2")
+    assert stops.stopped == [] and len(stops.published) == 1
+    await _stop("m1")
+    assert stops.stopped == ["m1"] and len(stops.published) == 2
+
+
+@pytest.mark.parametrize("status", ["completed", "queued", "running", "paused"])
+async def test_send_now_stops_the_reply_and_goes_ahead_of_the_others(chat, stops, monkeypatch, status):
+    first = await _send("one")
     await _until(lambda: chat.log == ["start one"])
     await _send("two")
     third = await _send("three")
-    stops.newest = SimpleNamespace(id="m-one", role="operator")
+    chat.run.status = status
 
     async def to_front(s, rid, mid):
         row = next(r for r in chat.queue if r.id == mid)
@@ -475,7 +482,7 @@ async def test_send_now_stops_the_reply_and_goes_ahead_of_the_others(chat, stops
 
     monkeypatch.setattr(resources.chat_queue, "move_to_front", to_front)
     await resources.chat_send_queued(RUN, third.id, SimpleNamespace(commit=nothing, refresh=nothing))
-    assert stops.stopped == ["m-one"]
+    assert stops.stopped == [first.id]
     for text in ("one", "two", "three"):
         chat.let_go(text)
     await asyncio.wait_for(background.drain(), 3)

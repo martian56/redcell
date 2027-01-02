@@ -1213,14 +1213,15 @@ _NO_REPLY = "There is no reply in progress to stop."
 
 
 async def _message_being_answered(s: AsyncSession, run) -> str | None:
-    """The operator message whose reply can be stopped. A live run has none: it reads messages as it works."""
+    """The operator message whose reply can be stopped. What a run was sent while live has no reply of its own, but
+    one begun before a resume goes on, so the held message counts and not the run's status."""
     if run.kind == runs_repo.PLANNING:
         from .planning import message_being_answered
         return await message_being_answered(s, run)
-    if run.status in _LIVE_STATUSES or run.status == "paused" or not await steer.answering(run.id):
+    if not await steer.answering(run.id):
         return None
-    last = await chat_repo.newest(s, run.id)
-    return last.id if last is not None and last.role == "operator" else None
+    held = await chat_queue.unanswered(s, run.id)
+    return held.id if held is not None else None
 
 
 @router.get("/runs/{rid}/chat/reply", response_model=ReplyInProgress)
@@ -1235,19 +1236,20 @@ async def chat_reply_in_progress(rid: str, s: AsyncSession = Depends(db)) -> Rep
 
 @router.post("/runs/{rid}/chat/stop", status_code=204)
 async def chat_stop(rid: str, body: StopReplyInput, s: AsyncSession = Depends(db)) -> None:
-    """Stop the reply in progress. On a live run this cancels the commands that are running, and the run
+    """Stop the reply in progress. On a running run this also cancels the commands that are running, and the run
     carries on."""
     run = await _get_run(s, rid)
-    if run.kind != runs_repo.PLANNING and run.status == "running":
+    target = await _message_being_answered(s, run)
+    running = run.kind != runs_repo.PLANNING and run.status == "running"
+    if target is not None and body.message_id in (None, target):
+        if not await steer.stop_reply(rid, target):
+            raise HTTPException(503, "The reply could not be stopped. Please try again.")
+    elif not running:
+        raise HTTPException(409, _NO_REPLY)
+    if running:
         await bus.publish_json(control_channel(rid), {"action": "interrupt"})
         await _post_assistant_line(rid, "Any running commands were cancelled. The run continues.",
                                    {"type": "stopped"})
-        return
-    target = await _message_being_answered(s, run)
-    if target is None or body.message_id not in (None, target):
-        raise HTTPException(409, _NO_REPLY)
-    if not await steer.stop_reply(rid, target):
-        raise HTTPException(503, "The reply could not be stopped. Please try again.")
     if run.kind == runs_repo.PLANNING:
         await queue.enqueue("plan_turn", rid)
 
