@@ -106,6 +106,7 @@ def test_method_detection(command, method, body):
     ("curl -G -d q=1 -d '' http://t.lab/search", "http://t.lab/search?q=1&"),
     ("curl -G -d q=2 'http://t.lab/search&'", "http://t.lab/search&?q=2"),
     ("curl -G -d q=2 'http://t.lab/search?a=1&'", "http://t.lab/search?a=1&q=2"),
+    ("curl -G -d b=2 'http://t.lab/search?a=?'", "http://t.lab/search?a=?&b=2"),
 ])
 def test_curl_get_appends_data_to_query(command, expected_url):
     assert _reqs(command) == [("GET", expected_url, None)]

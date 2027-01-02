@@ -153,7 +153,8 @@ def _parse_curl(args: list[str]) -> tuple[str, str, str | None] | None:
         query.pop(0)
     if query:
         base, hash_sep, frag = url.partition("#")
-        sep = "?" if "?" not in base else "" if base.endswith(("?", "&")) else "&"
+        _, mark, existing = base.partition("?")
+        sep = "?" if not mark else "" if not existing or existing.endswith("&") else "&"
         url = f"{base}{sep}{'&'.join(query)}{hash_sep}{frag}"
     return verb, url, None
 
