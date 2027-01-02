@@ -674,7 +674,7 @@ describe('planning sessions', () => {
     await client.chat.send(other.activeRunId!, 'yes');
     expect((await client.sessions.get(other.id)).status).toBe('planning');
     await client.chat.send(other.activeRunId!, 'start it');
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 2200));
     await client.chat.send(other.activeRunId!, 'yes');
     expect((await client.sessions.get(other.id)).status).toBe('active');
   });
@@ -699,6 +699,36 @@ describe('planning retry', () => {
     expect(replies.length).toBeGreaterThan(0);
     await client.sessions.start('ses-lame');
     await expect(client.runs.retryPlanning('run-lame-plan')).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe('messages sent while the chat is busy', () => {
+  it('queues them and answers one after another', async () => {
+    const session = await client.sessions.createDraft({ text: 'hello' });
+    const runId = session.activeRunId!;
+    const two = await client.chat.send(runId, 'two');
+    const three = await client.chat.send(runId, 'three');
+    const four = await client.chat.send(runId, 'four');
+    expect([two.queued, three.queued, four.queued]).toEqual([true, true, true]);
+    expect((await client.chat.queue(runId)).map((m) => m.text)).toEqual(['two', 'three', 'four']);
+    await client.chat.unqueue(runId, three.id);
+    await expect(client.chat.unqueue(runId, three.id)).rejects.toMatchObject({ status: 409 });
+    await new Promise((r) => setTimeout(r, 3000));
+    const thread = await client.chat.history(runId);
+    expect(thread.map((m) => (m.role === 'operator' ? m.text : 'reply'))).toEqual([
+      'hello', 'reply', 'two', 'reply', 'four', 'reply',
+    ]);
+    expect(thread.some((m) => m.queued)).toBe(false);
+    expect(await client.chat.queue(runId)).toEqual([]);
+  });
+
+  it('hands what is still queued to the run when planning ends', async () => {
+    const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
+    await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
+    await client.chat.send(session.activeRunId!, 'skip the blog');
+    const { run } = await client.sessions.start(session.id);
+    expect(await client.chat.queue(session.activeRunId!)).toEqual([]);
+    expect((await client.chat.history(run.id)).map((m) => m.text)).toEqual(['skip the blog']);
   });
 });
 

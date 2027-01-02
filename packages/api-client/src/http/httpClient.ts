@@ -373,6 +373,8 @@ export function createHttpClient(baseUrl: string, rawWsUrl: string, options: Htt
         ...(opts?.priority ? { priority: true } : {}),
         ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
       })),
+      queue: (runId) => req(`/runs/${runId}/chat/queue`),
+      unqueue: (runId, messageId) => req(`/runs/${runId}/chat/queue/${messageId}`, { method: 'DELETE' }),
       transcribe: (runId, fileId) => req(`/runs/${runId}/chat/transcribe`, json({ fileId })),
       speech: async (messageId) => {
         const res = await call(`/chat/${encodeURIComponent(messageId)}/speech`, {
