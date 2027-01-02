@@ -993,10 +993,47 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const send = async (text: string, opts?: ChatSendOptions) => {
     if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
     const msg = await api.chat.send(runId, text.trim(), opts);
-    if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
+    if (!msg.queued && shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
+    return msg;
   };
 
   return { messages, liveReply, send, loaded, failed, retry };
+}
+
+const QUEUE_POLL_MS = 3000;
+
+export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const { data } = useQuery({
+    queryKey: ['chatQueue', runId],
+    queryFn: () => api.chat.queue(runId as string),
+    enabled: !!runId,
+    refetchInterval: (q) => (q.state.data?.length ? QUEUE_POLL_MS : false),
+  });
+  const queued = useMemo(() => {
+    if (!data?.length) return [];
+    const delivered = new Set(messages.map((m) => m.id));
+    return data.filter((m) => !delivered.has(m.id));
+  }, [data, messages]);
+  const add = useCallback(
+    (msg: ChatMessage) => {
+      const key = ['chatQueue', msg.runId];
+      void qc.cancelQueries({ queryKey: key });
+      qc.setQueryData<ChatMessage[]>(key, (prev = []) =>
+        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
+      );
+    },
+    [qc],
+  );
+  const remove = useMutation({
+    meta: { failure: 'Could not remove the message from the queue.' },
+    mutationFn: (msg: ChatMessage) => api.chat.unqueue(msg.runId, msg.id),
+    onSuccess: (_, msg) =>
+      qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) => prev?.filter((m) => m.id !== msg.id)),
+    onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
+  });
+  return { queued, add, remove };
 }
 
 const eventTime = (e: EventMsg) => {

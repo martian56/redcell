@@ -8,6 +8,7 @@ import { useUI } from '@/store/ui';
 import { Button, Spinner } from '@/components/ui/primitives';
 import { draftPlaybooks, readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
+  useChatQueue,
   useDecideInterceptionEvent,
   useFindings,
   useHelpers,
@@ -62,6 +63,7 @@ import { SpeakButton } from './chat/speak';
 import { KnowledgeUsed } from './chat/KnowledgeUsed';
 import { ChatCompactionRow } from './chat/CompactionNote';
 import { ContextMeter } from './chat/ContextMeter';
+import { QueuedMessages } from './chat/QueuedMessages';
 import { useCompactContext, useCompactionNotes, useRunContext } from '@/features/contextHooks';
 import { hasContext } from '@/features/usage';
 import type { KnowledgeUse } from '@/lib/knowledge';
@@ -552,7 +554,12 @@ export function ChatPanel() {
   const liveRun = liveRunOf(runs);
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
-  const { messages, liveReply, send, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
+  const { messages, liveReply, send: sendMessage, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
+  const { queued, add: addQueued, remove: unqueue } = useChatQueue(chatRunId, messages);
+  const send = async (...args: Parameters<typeof sendMessage>) => {
+    const msg = await sendMessage(...args);
+    if (msg?.queued) addQueued(msg);
+  };
   const events = useRunEvents(chatRunId, 12);
   const knowledgeUses = useKnowledgeUses(sessionId, chatRunId);
   const compactionNotes = useCompactionNotes(sessionId, chatRunId);
@@ -672,7 +679,7 @@ export function ChatPanel() {
 
   useEffect(() => {
     if (stick.current) toBottom(true);
-  }, [messages.length, knowledgeUses.length, pendingApprovals.length, pending, toBottom]);
+  }, [messages.length, knowledgeUses.length, pendingApprovals.length, queued.length, pending, toBottom]);
 
   const placedFor = useRef<string | null>(null);
   const revealN = runReveal && runReveal.runId === runId ? runReveal.n : 0;
@@ -765,10 +772,15 @@ export function ChatPanel() {
     return () => clearTimeout(t);
   }, [approvalFlash]);
 
+  const wasQueued = useRef(new Set<string>());
   useEffect(() => {
+    queued.forEach((m) => wasQueued.current.add(m.id));
     const last = messages[messages.length - 1];
-    if (last && last.role === 'assistant') setPending(false);
-  }, [messages]);
+    if (!last) return;
+    if (queued.length) setPending(last.card?.type !== 'retry');
+    else if (last.role === 'assistant') setPending(false);
+    else if (wasQueued.current.has(last.id)) setPending(true);
+  }, [messages, queued]);
 
   const cardCount = messages.filter((m) => m.card).length;
   useEffect(() => {
@@ -779,7 +791,7 @@ export function ChatPanel() {
     if (!pending) return;
     const t = setTimeout(() => setPending(false), 120000);
     return () => clearTimeout(t);
-  }, [pending]);
+  }, [pending, messages.length]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -1178,6 +1190,11 @@ export function ChatPanel() {
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
         </div>
       ) : null}
+      <QueuedMessages
+        messages={queued}
+        removing={unqueue.isPending ? unqueue.variables.id : null}
+        onRemove={(m) => unqueue.mutate(m)}
+      />
       <div ref={composerRef} data-composer className="relative">
         {slashOpen ? (
           <SlashMenu listId={listId} items={slashItems} active={slashActive} onPick={acceptSlash} onHover={setSlashIndex} />
