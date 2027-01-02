@@ -34,6 +34,10 @@ const TITLES: Record<string, [string, string]> = {
   '/updates': ['Updates', '· releases'],
 };
 
+function searchShortcutLabel(): string {
+  return typeof navigator !== 'undefined' && /mac/i.test(navigator.platform) ? '⌘K' : 'Ctrl K';
+}
+
 function useOutside<T extends HTMLElement = HTMLElement>(onClose: () => void) {
   const ref = useRef<T>(null);
   useEffect(() => {
@@ -144,7 +148,7 @@ export function DashboardShell() {
         <button type="button" className="search" onClick={() => setPalette(true)}>
           <Icon name="search" />
           Search
-          <span className="kbd">⌘K</span>
+          <span className="kbd">{searchShortcutLabel()}</span>
         </button>
         <div className="side-scroll">
           {SIDEBAR_GROUPS.map((g, i) => (
