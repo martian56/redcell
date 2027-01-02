@@ -63,13 +63,6 @@ async def test_shell_exec_blocks_destructive():
     assert "error" in res and "destructive" in res["error"]
 
 
-def test_infer_shell_type_from_label():
-    assert pivot.infer_shell_type("windows/shell_reverse_tcp") == "cmd"
-    assert pivot.infer_shell_type("cmd.exe") == "cmd"
-    assert pivot.infer_shell_type("PowerShell reverse") == "powershell"
-    assert pivot.infer_shell_type("linux/x64/shell") is None
-
-
 @pytest.mark.asyncio
 async def test_foothold_runner_detects_cmd_and_parses_errorlevel():
     pivot._SHELL_TYPES.pop("sh-cmd", None)

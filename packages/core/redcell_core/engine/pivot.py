@@ -61,16 +61,6 @@ _RECHECK: set[str] = set()
 _CMD_RESET = "(call ) & "
 
 
-def infer_shell_type(label: str | None) -> str | None:
-    """Guess the shell dialect from a reverse shell label when it is obvious."""
-    low = (label or "").lower()
-    if "powershell" in low or "pwsh" in low:
-        return "powershell"
-    if "cmd.exe" in low or "windows/shell" in low or "windows/x64/shell" in low or low == "cmd":
-        return "cmd"
-    return None
-
-
 def _powershell_script(command: str) -> str:
     """The command as one line that PowerShell evaluates on its own, so a comment or a syntax error in it
     cannot swallow what follows. `$_ok` holds the status of its last statement."""

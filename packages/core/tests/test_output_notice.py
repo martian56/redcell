@@ -149,7 +149,7 @@ async def test_long_foothold_output_is_marked_and_keeps_its_exit_code(monkeypatc
 
     class Shell:
         session_id, kind, status = "ses-output", "reverse", "running"
-        remote_addr, host, label = "10.0.0.9:51234", "", "revsh 10.0.0.9:51234"
+        remote_addr, host = "10.0.0.9:51234", ""
 
     class Foothold:
         def __init__(self, bus, shell_id, *, shell_type):
