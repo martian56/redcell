@@ -7,14 +7,18 @@ import re
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from sqlalchemy import select
 
 from ... import steer
 from ...bus import Bus, chat_channel
+from ...chat_feed import publish_message
 from ...config import settings
 from ...db import session_scope
 from ...logs import get_logger
+from ...models import Run
 from ...repositories import agents as agents_repo
 from ...repositories import chat as chat_repo
+from ...repositories import chat_queue
 from ...repositories import files as files_repo
 from ...repositories import proxies as proxies_repo
 from ...repositories import runs as runs_repo
@@ -190,14 +194,32 @@ class PlanningRunner(LiveRunner):
         self.backend = None
         self._browser = None
         await self._set_agent("running")
+        answered = False
         try:
-            await self._turn()
+            answered = await self._turn()
         finally:
             try:
                 await self._set_agent("idle")
             except Exception:
                 _log.warning("could not mark the planner idle for run %s", self.run_id)
             await self._close_probe()
+        if answered:
+            await self._deliver_next()
+
+    async def _deliver_next(self) -> None:
+        """Put the next queued message in the chat and ask for the turn that answers it."""
+        if not await self._still_planning():
+            return
+        async with session_scope() as s:
+            status = await s.scalar(select(Run.status).where(Run.id == self.run_id).with_for_update())
+            msg = await chat_queue.deliver_next(s, self.run_id) if status == PLANNING_STATUS else None
+        if msg is None:
+            return
+        await steer.mark_planning_dirty(self.run_id)
+        try:
+            await publish_message(self.bus, msg)
+        except Exception:
+            _log.warning("could not show a queued message in run %s", self.run_id, exc_info=True)
 
     async def _has_new_input(self) -> bool:
         async with session_scope() as s:
@@ -205,6 +227,8 @@ class PlanningRunner(LiveRunner):
             state = dict(run.planner or {})
             seen = set(state.get("seen") or [])
             if any(m.role == "operator" and m.id not in seen for m in await chat_repo.list_for_run(s, self.run_id)):
+                return True
+            if await chat_queue.waiting(s, self.run_id):
                 return True
             before = state.get("snapshot")
             if not before:
@@ -256,7 +280,8 @@ class PlanningRunner(LiveRunner):
         self._files = [f.filename for f in files]
         return history, dict(self._state.get("snapshot") or {})
 
-    async def _turn(self) -> None:
+    async def _turn(self) -> bool:
+        """True when every message in the chat has been answered, so the next queued one can follow."""
         history, before = await self._read()
         seen = set(self._state.get("seen") or [])
         fresh = [m for m in history if m.role == "operator" and m.id not in seen]
@@ -265,7 +290,7 @@ class PlanningRunner(LiveRunner):
         self._rebuild_named()
         edited = draft.changed_fields(before or None, self._snap) if before else []
         if not fresh and not edited:
-            return
+            return True
         if fresh:
             async with session_scope() as s:
                 await runs_repo.drop_planner_key(s, self.run_id, "confirm")
@@ -292,7 +317,7 @@ class PlanningRunner(LiveRunner):
                 )
                 await self._post_failure(reason)
                 await self._save(previous, seen)
-                return
+                return False
             else:
                 transcript = await self._converse(transcript)
         except Exception as exc:
@@ -301,9 +326,10 @@ class PlanningRunner(LiveRunner):
             await self._post_failure(f"The model {self.llm.cfg.provider}/{self.llm.cfg.model} failed: "
                                      f"{info.summary() if info.from_provider else exc}"[:600])
             await self._save(previous, seen)
-            return
+            return False
         seen.update(m.id for m in fresh)
         await self._save(transcript, seen)
+        return True
 
     async def _post_failure(self, reason: str) -> None:
         reason = reason.strip().rstrip(".") + "."

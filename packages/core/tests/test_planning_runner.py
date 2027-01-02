@@ -16,6 +16,7 @@ from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.planning.runner import PlanningRunner, run_planning_turn
 from redcell_core.engine.vpn import VpnError
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import chat_queue
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import providers as providers_repo
 from redcell_core.repositories import runs as runs_repo
@@ -894,3 +895,59 @@ async def test_exclusion_saved_mid_turn_blocks_the_next_planner_probe(monkeypatc
     assert blocked.get("blocked") is True
     assert "not named by the operator" in blocked["error"]
     assert probed == ["app.acme.com"]
+
+
+async def _queue(rid, *texts):
+    async with session_scope() as s:
+        return [(await chat_queue.add(s, rid, text)).id for text in texts]
+
+
+async def test_queued_messages_get_one_reply_each_in_order(monkeypatch):
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    asked = []
+
+    async def answer(self, transcript, fresh):
+        asked.append([m.text for m in fresh])
+        await self._post(f"Reply to {fresh[0].text}")
+        return transcript
+
+    monkeypatch.setattr(PlanningRunner, "_simulated", answer)
+    sid, rid = await _draft("one")
+    ids = await _queue(rid, "two", "three")
+    bus = _Bus()
+    await run_planning_turn(bus, rid)
+    _, run, chat, _ = await _state(sid, rid)
+    assert asked == [["one"], ["two"], ["three"]]
+    assert [m.text for m in chat] == ["one", "Reply to one", "two", "Reply to two", "three", "Reply to three"]
+    assert [p["id"] for _, p in bus.sent if p.get("role") == "operator"] == ids
+    assert set(ids) <= set(run.planner["seen"])
+    async with session_scope() as s:
+        assert await chat_queue.list_for_run(s, rid) == []
+
+
+async def test_queued_messages_wait_while_the_one_before_has_no_reply(monkeypatch):
+    sid, rid = await _draft("one")
+    await _queue(rid, "two")
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    monkeypatch.setattr(r, "_has_key", lambda: False)
+    await r.turn()
+    _, _, chat, _ = await _state(sid, rid)
+    assert [m.text for m in chat if m.role == "operator"] == ["one"]
+    assert chat[-1].card == {"type": "retry"}
+    async with session_scope() as s:
+        assert [m.text for m in await chat_queue.list_for_run(s, rid)] == ["two"]
+
+
+async def test_a_queued_message_can_be_taken_back_until_it_is_delivered():
+    _, rid = await _draft("one")
+    two, three = await _queue(rid, "two", "three")
+    async with session_scope() as s:
+        assert await chat_queue.remove(s, rid, two) is True
+        assert await chat_queue.remove(s, rid, two) is False
+        assert await chat_queue.remove(s, "run-other", three) is False
+    async with session_scope() as s:
+        delivered = await chat_queue.deliver_next(s, rid)
+        assert (delivered.id, delivered.role, delivered.text) == (three, "operator", "three")
+        assert await chat_queue.remove(s, rid, three) is False
+        assert await chat_queue.deliver_next(s, rid) is None

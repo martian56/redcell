@@ -265,3 +265,58 @@ def test_yes_after_a_start_card_and_trailing_text_starts_the_run(enqueued, start
         assert after["status"] == "active" and after["activeRunId"] != rid
         assert enqueued[-1] == ("run_engagement", after["activeRunId"])
         c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_messages_sent_while_the_planner_answers_are_queued(enqueued):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "plan it"}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        two, three = (c.post(f"/api/v1/runs/{rid}/chat", json={"text": t}).json() for t in ("two", "three"))
+        assert two["queued"] and three["queued"]
+        assert enqueued[-1] == ("plan_turn", rid)
+        assert [m["text"] for m in c.get(f"/api/v1/runs/{rid}/chat").json()] == ["plan it"]
+        waiting = c.get(f"/api/v1/runs/{rid}/chat/queue").json()
+        assert [(m["id"], m["text"]) for m in waiting] == [(two["id"], "two"), (three["id"], "three")]
+        assert c.delete(f"/api/v1/runs/{rid}/chat/queue/{two['id']}").status_code == 204
+        assert c.delete(f"/api/v1/runs/{rid}/chat/queue/{two['id']}").status_code == 409
+        assert [m["text"] for m in c.get(f"/api/v1/runs/{rid}/chat/queue").json()] == ["three"]
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_a_message_to_an_idle_planner_is_not_queued(enqueued):
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "plan it"}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        c.portal.call(_planner_says, rid, "The model failed.")
+        sent = c.post(f"/api/v1/runs/{rid}/chat", json={"text": "try this"}).json()
+        assert sent["queued"] is False
+        assert c.get(f"/api/v1/runs/{rid}/chat/queue").json() == []
+        c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_queued_messages_go_to_the_run_when_planning_ends(enqueued, startable, monkeypatch):
+    from redcell_core import steer
+    steered = []
+
+    async def keep(run_id, text, **kwargs):
+        steered.append((run_id, text))
+        return True
+
+    monkeypatch.setattr(steer, "push_steer", keep)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "plan it"}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        _ready(c, sid)
+        for text in ("skip the blog", "start with the login"):
+            c.post(f"/api/v1/runs/{rid}/chat", json={"text": text})
+        run_id = c.post(f"/api/v1/sessions/{sid}/start").json()["run"]["id"]
+        assert steered == [(run_id, "skip the blog"), (run_id, "start with the login")]
+        assert c.get(f"/api/v1/runs/{rid}/chat/queue").json() == []
+        assert [m["text"] for m in c.get(f"/api/v1/runs/{run_id}/chat").json()] == [t for _, t in steered]
+        c.delete(f"/api/v1/sessions/{sid}")

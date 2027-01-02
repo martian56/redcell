@@ -183,13 +183,14 @@ async def awaiting_token(run_id: str) -> str | None:
         return None
 
 
-async def clear_awaiting_if(run_id: str, token: str | None) -> None:
+async def clear_awaiting_if(run_id: str, token: str | None) -> bool:
+    """Take the open question this token names. True for the one caller that took it."""
     if token is None:
-        return
+        return False
     try:
-        await _r.eval(_CLEAR_IF_SAME, 1, _awaiting_key(run_id), token)
+        return bool(await _r.eval(_CLEAR_IF_SAME, 1, _awaiting_key(run_id), token))
     except Exception:
-        pass
+        return False
 
 
 def _parse_awaiting(raw: str | None) -> dict | None:
@@ -529,6 +530,56 @@ async def compacting(run_id: str) -> bool:
         return False
 
 
+ANSWER_LOCK_TTL = 60
+ANSWER_LOCK_RENEW = 20
+
+
+def _answering_key(run_id: str) -> str:
+    return f"answering:{run_id}"
+
+
+async def begin_answering(run_id: str) -> str | None:
+    """Take the chat of a run that is not live, so its messages are answered one at a time. None while
+    another message is being answered. Without Redis nobody can tell, so the answer goes ahead."""
+    token = secrets.token_hex(8)
+    try:
+        return token if await _r.set(_answering_key(run_id), token, nx=True, ex=ANSWER_LOCK_TTL) else None
+    except Exception:
+        return token
+
+
+async def end_answering(run_id: str, token: str) -> None:
+    try:
+        await _r.eval(_CLEAR_IF_SAME, 1, _answering_key(run_id), token)
+    except Exception:
+        pass
+
+
+async def answering(run_id: str) -> bool:
+    try:
+        return bool(await _r.exists(_answering_key(run_id)))
+    except Exception:
+        return False
+
+
+@contextlib.asynccontextmanager
+async def keeping_answering(run_id: str, token: str) -> AsyncIterator[None]:
+    """Hold the chat taken with `begin_answering` while the block runs, then let it go."""
+    async def renew() -> None:
+        while True:
+            await asyncio.sleep(ANSWER_LOCK_RENEW)
+            with contextlib.suppress(Exception):
+                await _r.eval(_EXPIRE_IF_SAME, 1, _answering_key(run_id), token, ANSWER_LOCK_TTL)
+
+    task = asyncio.create_task(renew())
+    try:
+        yield
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await end_answering(run_id, token)
+
+
 PLANNING_LOCK_TTL = 60
 PLANNING_LOCK_RENEW = 20
 PLANNING_LOCK_MARGIN = 10
@@ -631,6 +682,13 @@ async def release_planning(run_id: str, token: str) -> None:
             await _r.eval(_RELEASE_PLANNING, 2, _planning_lock_key(run_id), _PENDING_PLANNING_KEY, token, run_id)
     except Exception as exc:
         get_logger("steer").warning("could not release the planning lock of run %s: %s", run_id, exc)
+
+
+async def planning_running(run_id: str) -> bool:
+    try:
+        return bool(await _r.exists(_planning_lock_key(run_id)))
+    except Exception:
+        return False
 
 
 async def pending_planning() -> list[str]:
