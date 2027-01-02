@@ -167,10 +167,19 @@ class BrowserMobileMixin:
             return {"ok": code == 0, "output": out[-3000:]}
         if action == "screencap":
             code, out = await run(f"{mobkit.connect()}; {mobkit.screencap_b64()}")
+            if code != 0:
+                detail = out.strip()[-500:] or f"adb exited {code}"
+                return {"ok": False, "error": f"screencap failed: {detail}"}
             b64 = out.strip().splitlines()[-1] if out.strip() else ""
             try:
+                data = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                return {"ok": False, "error": f"screencap failed: {exc}"[:200]}
+            if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+                return {"ok": False, "error": "screencap failed: device did not return PNG image data"}
+            try:
                 key = f"mobile/{self.run_id}/{ids.new_id('shot')}.png"
-                await storage.put(settings.bucket_loot, key, base64.b64decode(b64), "image/png")
+                await storage.put(settings.bucket_loot, key, data, "image/png")
                 await self._record_loot({"kind": "file", "label": "device screenshot",
                                          "value": key, "source": "mobile"})
             except Exception as exc:
@@ -178,9 +187,17 @@ class BrowserMobileMixin:
             return {"ok": True, "captured": True, "artifact": key}
         if action == "pull":
             code, out = await run(f"{mobkit.connect()}; {mobkit.pull_b64(command)}")
+            if code != 0:
+                detail = out.strip()[-500:] or f"adb exited {code}"
+                return {"ok": False, "error": f"pull failed: {detail}"}
             b64 = out.strip().splitlines()[-1] if out.strip() else ""
             try:
-                data = base64.b64decode(b64)
+                data = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                return {"ok": False, "error": f"pull failed: {exc}"[:200]}
+            if not data:
+                return {"ok": False, "error": "pull failed: no data returned for the file"}
+            try:
                 key = f"mobile/{self.run_id}/{ids.new_id('pull')}"
                 await storage.put(settings.bucket_loot, key, data, "application/octet-stream")
                 await self._record_loot({"kind": "file", "label": f"device file {command}",
