@@ -268,6 +268,64 @@ describe('LiveNotifier', () => {
     );
   });
 
+  it('notifies once for run-2 completing in the runs list before its single-run query updates while run-1 is on screen', async () => {
+    useUI.setState({ activeRunId: 'run-1', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      qc.setQueryData<Run[]>(['runs', 'ses-1'], (list) =>
+        (list ?? []).map((r) => (r.id === 'run-2' ? { ...r, status: 'completed' } : r)),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() =>
+      expect(browserNotify).toHaveBeenCalledWith(
+        'REDCELL: run completed',
+        expect.objectContaining({ tag: 'st-run-2', onClick: expect.any(Function) }),
+      ),
+    );
+    expect(browserNotify).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      qc.setQueryData<Run>(['run', 'run-2'], (r) => ({ ...r!, status: 'completed' }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(browserNotify).toHaveBeenCalledTimes(1);
+  });
+
+  it('notifies for run-2 budget stop in the runs list before its single-run query updates while run-1 is on screen', async () => {
+    useUI.setState({ activeRunId: 'run-1', activeSessionId: 'ses-1' });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <LiveNotifier />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(qc.getQueryData<Run>(['run', 'run-2'])?.status).toBe('running'));
+    await act(async () => {
+      qc.setQueryData<Run[]>(['runs', 'ses-1'], (list) =>
+        (list ?? []).map((r) => (r.id === 'run-2' ? { ...r, status: 'stopped', failureReason: REASON } : r)),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    await waitFor(() =>
+      expect(browserNotify).toHaveBeenCalledWith(
+        'REDCELL: run stopped at the budget limit',
+        expect.objectContaining({ body: REASON, tag: 'st-run-2', onClick: expect.any(Function) }),
+      ),
+    );
+    expect(browserNotify).toHaveBeenCalledTimes(1);
+  });
+
   function Panels() {
     useIntel('ses-1');
     useFiles('ses-1');
