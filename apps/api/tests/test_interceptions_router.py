@@ -110,7 +110,7 @@ def _patch_env(monkeypatch, *, session_exists: bool = True):
         calls["create_rule"].append(dict(data))
         return _rule_row(**data)
 
-    async def fake_delete_rule(_s, rule_id):
+    async def fake_delete_rule(_s, _sid, rule_id):
         calls["delete_rule"].append(rule_id)
         return True
 
@@ -190,7 +190,7 @@ def test_rules_crud_and_session_404s(monkeypatch):
         assert deleted.status_code == 204
         assert calls["delete_rule"] == ["ir-1"]
 
-        async def delete_missing(_s, _rule_id):
+        async def delete_missing(_s, _sid, _rule_id):
             return False
 
         monkeypatch.setattr(interceptions_router.interceptions_repo, "delete_rule", delete_missing)
@@ -288,9 +288,9 @@ def test_decide_event_commits_before_publishing_signed_decision(monkeypatch, sta
         )
         assert resp.status_code == 200
         assert resp.json()["status"] == status
-        assert resp.json()["decidedBy"] == "alice"
+        assert resp.json()["decidedBy"] == "human"
 
-    assert calls["decide_event"] == [("ie-1", status, "alice")]
+    assert calls["decide_event"] == [("ie-1", status, "human")]
     assert calls["approve_tool_for_run"] == []
     assert calls["decide_pending_for_run"] == []
     channel = interception_channel("ie-1")
