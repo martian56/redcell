@@ -769,10 +769,12 @@ describe('messages sent while the chat is busy', () => {
     expect(four.queued).toBe(true);
     await client.chat.sendQueued(run.id, four.id);
     const said = async () =>
-      (await client.chat.history(run.id)).map((m) => (m.role === 'operator' || m.card ? m.text : 'reply'));
+      (await client.chat.history(run.id)).map((m) =>
+        m.role === 'operator' || m.card ? m.text : `reply to ${/toward: (\w+)\./.exec(m.text)?.[1]}`,
+      );
     expect(await said()).toEqual(['two', 'three', 'Stopped.', 'four']);
     await new Promise((r) => setTimeout(r, 2500));
-    expect(await said()).toEqual(['two', 'three', 'Stopped.', 'four', 'reply', 'reply']);
+    expect(await said()).toEqual(['two', 'three', 'Stopped.', 'four', 'reply to four', 'reply to three']);
   });
 });
 
