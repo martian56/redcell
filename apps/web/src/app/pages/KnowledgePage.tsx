@@ -616,6 +616,7 @@ export function KnowledgePage() {
                         {k.tags.length > 0 && (
                           <span style={{ fontSize: 11, color: 'var(--tx-3)' }}>
                             {k.tags.slice(0, 3).join(', ')}
+                            {k.tags.length > 3 && ` +${k.tags.length - 3}`}
                           </span>
                         )}
                       </td>
