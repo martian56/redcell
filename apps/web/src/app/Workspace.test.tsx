@@ -140,7 +140,7 @@ describe('Workspace maximize', () => {
     );
     const id = chatTile();
     fireEvent.click(buttonFor(id, 'Maximize panel'));
-    fireEvent.click(screen.getByRole('button', { name: 'Run details' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Run details: / }));
     expect(screen.getByRole('dialog', { name: 'Run details' })).toBeVisible();
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(useWorkspace.getState().maximized).toBe(id);

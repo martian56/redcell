@@ -2010,7 +2010,7 @@ svg.chart {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--r);
-  background: var(--bg-2);
+  background: var(--bg-sub);
 }
 :where(html:not(.rc-phone)) .interception-pending-cards tbody tr td.panel-card-actions {
   grid-column: 1 / -1;

@@ -4,6 +4,7 @@ import { useAttackSurface } from '@/features/hooks';
 import { useUrlState } from '@/lib/urlState';
 import { filterHosts, hostSources } from '@/features/panelFilters';
 import { Empty, Spinner } from '@/components/ui/primitives';
+import { FilterCount } from '@/components/ui/FilterCount';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Select } from '@/components/ui/Dropdown';
 import { HostDetail } from './HostDetail';
@@ -24,6 +25,7 @@ export function AttackSurfacePanel() {
   const sources = useMemo(() => hostSources(data ?? []), [data]);
   const source = sources.includes(sourceParam) ? sourceParam : '';
   const filtered = useMemo(() => filterHosts(data ?? [], source, q), [data, source, q]);
+  const isFiltered = Boolean(q.trim() || source);
   const open = openId ? (data ?? []).find((h) => h.id === openId) ?? null : null;
 
   useEffect(() => {
@@ -51,7 +53,7 @@ export function AttackSurfacePanel() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5">
+      <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-1.5 phone:flex-wrap">
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -71,6 +73,7 @@ export function AttackSurfacePanel() {
             />
           </div>
         )}
+        <FilterCount shown={filtered.length} total={data.length} filtered={isFiltered} noun="hosts" />
       </div>
       <div className="min-h-0 flex-1 overflow-auto">
       <table className="w-full border-collapse text-xs tbl-cards panel-cards">

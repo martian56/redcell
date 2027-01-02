@@ -65,3 +65,19 @@ def test_kind_of_classifies_content_type_and_filename(content_type, filename, ex
 )
 def test_is_text_matches_mime_and_extension(content_type, filename, expected):
     assert is_text(content_type, filename) is expected
+
+
+def test_docx_text_reads_every_kind_of_character_reference():
+    data = _docx(
+        "<w:p><w:t>Don&apos;t scan &amp; AT&amp;T &lt;b&gt; &quot;x&quot; &#8217;&#x2019;</w:t></w:p>"
+        "<w:p><w:t>write &amp;lt; for a tag</w:t></w:p>")
+    assert docx_text(data) == "Don't scan & AT&T <b> \"x\" \u2019\u2019\nwrite &lt; for a tag"
+
+
+@pytest.mark.parametrize(("reference", "shown"), [
+    ("&#127;", "\x7f"), ("&#128;", "\x80"), ("&#x1F600;", "\U0001f600"), ("&#" + "0" * 4400 + "65;", "A"),
+    ("&#0;", "\ufffd"), ("&#11;", "\ufffd"), ("&#xD800;", "\ufffd"), ("&#" + "9" * 4400 + ";", "\ufffd"),
+    ("&copy;", "&copy;"),
+])
+def test_docx_character_references_follow_the_xml_rules(reference, shown):
+    assert docx_text(_docx(f"<w:p><w:t>a{reference}b</w:t></w:p>")) == f"a{shown}b"
