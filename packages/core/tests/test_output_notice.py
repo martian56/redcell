@@ -59,7 +59,7 @@ async def _run_tools(monkeypatch, r, calls):
     monkeypatch.setattr("redcell_core.engine.run.executor.agents_repo.update", _nothing)
     for name in ("_event", "_gate", "_decision_open", "_decision_close", "_command_scope_block",
                  "_record_coverage_for_command", "_record_coverage_for_url", "_track_uploads",
-                 "_capture_traffic", "_governor_acquire", "_foothold_block"):
+                 "_capture_traffic", "_governor_acquire", "_foothold_block", "_intercept_tool"):
         monkeypatch.setattr(r, name, _nothing)
     monkeypatch.setattr(r, "_complete", complete)
     monkeypatch.setattr(r, "_executor_preamble", preamble)
