@@ -50,6 +50,23 @@ def test_an_upload_over_the_limit_is_refused(client, monkeypatch):
         client.delete(f"sessions/{sid}")
 
 
+def test_the_reports_list_can_be_searched_and_paged(client):
+    sid = client.post("sessions/draft", json={}).json()["id"]
+    try:
+        for title in ("First audit", "Second audit"):
+            assert client.post(f"sessions/{sid}/reports", json={"title": title}).status_code == 200
+
+        def titles(**params):
+            return [r["title"] for r in client.get(f"sessions/{sid}/reports", params=params).json()]
+
+        assert titles() == ["Second audit", "First audit"]
+        assert titles(limit=1) == ["Second audit"]
+        assert titles(limit=1, offset=1) == ["First audit"]
+        assert titles(q="first") == ["First audit"]
+    finally:
+        client.delete(f"sessions/{sid}")
+
+
 def test_an_unknown_session_is_a_404_and_stores_nothing(client):
     answers = [
         client.post("sessions/nope/files", files={"file": ("a.txt", b"a")}),
