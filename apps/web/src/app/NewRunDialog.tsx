@@ -6,7 +6,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { Field, SelectTrigger, TextInput } from '@/components/ui/fields';
 import { Combobox } from '@/components/ui/Combobox';
 import { toast } from '@/components/ui/toast';
-import { runConflictMessage } from '@/lib/errors';
+import { errorDetail, runConflictMessage } from '@/lib/errors';
 import { useOpenRun } from './useConsoleRun';
 import { customModels } from '@/lib/customModel';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
@@ -90,7 +90,7 @@ export function NewRunDialog({
     } catch (err) {
       const msg = runConflictMessage(err);
       if (msg) setConflict(msg);
-      else toast('Could not start the run', 'error');
+      else toast(errorDetail(err) ?? 'The run could not start. Try again in a moment.', 'error');
     }
   };
 

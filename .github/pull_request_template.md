@@ -16,8 +16,8 @@
 
 ## Checklist
 
-- [ ] `uv run pytest` passes
-- [ ] `bun run typecheck` and `bun run build` pass
+- [ ] `uvx ruff@0.15.8 check .` and `uv run pytest` pass
+- [ ] `bun run lint`, `bun run typecheck`, and `bun run build` pass
 - [ ] No em-dashes, smart quotes, or AI-sounding copy in code, UI, docs, or commit messages
 - [ ] The change is focused on a single thing
 - [ ] UI changes include a screenshot

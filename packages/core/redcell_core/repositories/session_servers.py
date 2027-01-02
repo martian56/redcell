@@ -18,6 +18,20 @@ async def list_for_session(s: AsyncSession, session_id: str) -> list[SessionServ
     return list((await s.scalars(stmt)).all())
 
 
+async def list_for_sessions(s: AsyncSession, session_ids: list[str]) -> dict[str, list[SessionServer]]:
+    if not session_ids:
+        return {}
+    stmt = (
+        select(SessionServer)
+        .where(SessionServer.session_id.in_(session_ids))
+        .order_by(SessionServer.session_id, SessionServer.role, SessionServer.created_at)
+    )
+    grouped: dict[str, list[SessionServer]] = {sid: [] for sid in session_ids}
+    for row in (await s.scalars(stmt)).all():
+        grouped.setdefault(row.session_id, []).append(row)
+    return grouped
+
+
 async def get_by_role(s: AsyncSession, session_id: str, role: str) -> SessionServer | None:
     stmt = select(SessionServer).where(
         SessionServer.session_id == session_id, SessionServer.role == role

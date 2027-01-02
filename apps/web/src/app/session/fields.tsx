@@ -350,6 +350,7 @@ export function AdditionalHosts({
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted">{lookups.serverName(es.serverId)}</span>
           <div className="w-36 flex-none">
             <Select
+              label={`Role for ${lookups.serverName(es.serverId)}`}
               value={es.role}
               onChange={(role) => onChange(value.map((x, j) => (j === i ? { ...x, role } : x)))}
               options={[
@@ -371,6 +372,7 @@ export function AdditionalHosts({
       ))}
       <div className="mt-1.5">
         <Select
+          label="Additional host"
           value=""
           placeholder="Add a host…"
           onChange={(id) => {
