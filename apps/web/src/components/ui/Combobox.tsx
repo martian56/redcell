@@ -53,7 +53,8 @@ export function Combobox<T>({
     const w = Math.min(Math.max(block ? r.width : width, minWidth), window.innerWidth - 16);
     const left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8));
     const belowSpace = window.innerHeight - r.bottom;
-    if (belowSpace < 300 && r.top > belowSpace) {
+    const needed = Math.max(300, (popRef.current?.offsetHeight ?? 0) + 12);
+    if (belowSpace < needed && r.top > belowSpace) {
       setPos({ left, width: w, bottom: window.innerHeight - r.top + 4 });
     } else {
       setPos({ left, width: w, top: r.bottom + 4 });
@@ -159,7 +160,7 @@ export function Combobox<T>({
                           setOpen(false);
                         }}
                         className={cn(
-                          'flex w-full flex-col rounded-[4px] px-2.5 py-1.5 text-left',
+                          'flex w-full flex-col rounded-[4px] px-2.5 py-1.5 text-left phone:min-h-[var(--rc-tap-min)] phone:justify-center',
                           active ? 'bg-accent-dim' : 'hover:bg-elev',
                         )}
                       >
@@ -184,7 +185,7 @@ export function Combobox<T>({
                     aria-label="Previous page"
                     disabled={clampPage === 0}
                     onClick={() => setPage((p) => Math.max(0, p - 1))}
-                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
+                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40 phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
                   >
                     <Icon name="chevronLeft" size={14} />
                   </button>
@@ -196,7 +197,7 @@ export function Combobox<T>({
                     aria-label="Next page"
                     disabled={clampPage >= pages - 1}
                     onClick={() => setPage((p) => Math.min(pages - 1, p + 1))}
-                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40"
+                    className="grid h-6 w-6 place-items-center rounded text-faint hover:text-text disabled:opacity-40 phone:min-h-[var(--rc-tap-min)] phone:min-w-[var(--rc-tap-min)]"
                   >
                     <Icon name="chevronRight" size={14} />
                   </button>
