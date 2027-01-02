@@ -222,3 +222,13 @@ it('lists the six most severe findings by severity and then by CVSS', async () =
     'critical', 'high 8', 'high 7', 'medium 6', 'medium 5', 'low',
   ]);
 });
+
+it('shows only the session name in the preview heading when client is empty', async () => {
+  const [base] = await h.client.sessions.list();
+  vi.spyOn(h.client.sessions, 'list').mockResolvedValue([
+    { ...base!, id: 's-no-client', name: 'Internal audit', client: '' },
+  ]);
+  renderReports();
+  const heading = await screen.findByRole('heading', { level: 4, name: 'Internal audit' });
+  expect(heading.textContent).toBe('Internal audit');
+});
