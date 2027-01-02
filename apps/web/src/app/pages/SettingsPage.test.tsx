@@ -16,8 +16,9 @@ const h = vi.hoisted(() => {
   };
   const mutation = { mutateAsync: async () => undefined, isPending: false };
   const removeKey = { mutateAsync: vi.fn(async (_providerId?: string) => undefined), isPending: false };
+  const setNgrok = { mutateAsync: vi.fn(async (_token: string) => undefined), isPending: false };
   const clearNgrok = { mutateAsync: vi.fn(async (_none?: undefined) => undefined), isPending: false };
-  return { settings, mutation, removeKey, clearNgrok, keys: [] as unknown[], ngrok: false };
+  return { settings, mutation, removeKey, setNgrok, clearNgrok, keys: [] as unknown[], ngrok: false };
 });
 
 vi.mock('@/features/hooks', () => ({
@@ -29,7 +30,7 @@ vi.mock('@/features/hooks', () => ({
   useSaveSettings: () => h.mutation,
   useSetProviderKey: () => h.mutation,
   useRemoveProviderKey: () => h.removeKey,
-  useSetNgrokToken: () => h.mutation,
+  useSetNgrokToken: () => h.setNgrok,
   useClearNgrokToken: () => h.clearNgrok,
   useModelCatalog: () => ({ data: [] }),
   useModelFacts: (_: string, model: string) => (model === 'gpt' ? undefined : null),
@@ -38,6 +39,7 @@ vi.mock('@/features/hooks', () => ({
   useEmbeddings: () => ({ data: undefined }),
 }));
 
+import { useToasts } from '@/components/ui/toast';
 import { SettingsPage } from './SettingsPage';
 
 let goBack: () => void = () => {};
@@ -398,5 +400,36 @@ describe('SettingsPage browser notifications', () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('SettingsPage ngrok token save errors', () => {
+  const submit = async (err: unknown) => {
+    useToasts.setState({ toasts: [] });
+    h.setNgrok.mutateAsync.mockRejectedValueOnce(err);
+    renderPage('/settings?tab=integrations');
+    fireEvent.change(screen.getByPlaceholderText('2a…'), { target: { value: 'tok-test' } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save token' }));
+    });
+    return useToasts.getState().toasts.at(-1);
+  };
+
+  it('blames the token when the API returns 422', async () => {
+    const t = await submit(Object.assign(new Error('422'), { status: 422 }));
+    expect(t?.title).toBe('That does not look like an ngrok auth token');
+    expect(t?.tone).toBe('error');
+  });
+
+  it('does not blame the token on a network error', async () => {
+    const t = await submit(new TypeError('Failed to fetch'));
+    expect(t?.title).toBe('Could not save the ngrok token');
+    expect(t?.tone).toBe('error');
+  });
+
+  it('shows the server detail on other HTTP errors', async () => {
+    const t = await submit(Object.assign(new Error('500'), { status: 500, detail: 'Database unavailable' }));
+    expect(t?.title).toBe('Database unavailable');
+    expect(t?.tone).toBe('error');
   });
 });
