@@ -484,8 +484,8 @@ function ApprovalPromptCard({
   const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
     decide.mutate(
       approveToolForRun
-        ? { status, decidedBy: 'human', approveToolForRun: true }
-        : { status, decidedBy: 'human' },
+        ? { status, approveToolForRun: true }
+        : { status },
     );
 
   return (

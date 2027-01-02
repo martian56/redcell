@@ -65,7 +65,8 @@ class PivotMixin:
             timeout = float(args.get("timeout", 30) or 30)
         except (TypeError, ValueError):
             timeout = 30.0
-        result = await pivot.FootholdRunner(self.bus, shell_id).run(command, timeout=min(timeout, 300))
+        runner = pivot.FootholdRunner(self.bus, shell_id, shell_type="auto")
+        result = await runner.run(command, timeout=min(timeout, 300))
         await self._advance_phase("Post-Exploitation")
         output, note = await self._clip_output(result.output)
         out = {"output": output, "exitCode": result.exit_code, "timedOut": result.timed_out}
