@@ -81,6 +81,7 @@ export function ReportsPanel() {
         </div>
         <div className="mt-4 grid gap-2.5">
           <input
+            aria-label="Report title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={defaultTitle}
