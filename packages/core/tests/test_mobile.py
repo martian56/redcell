@@ -1,4 +1,5 @@
 import base64
+import shlex
 import subprocess
 
 import pytest
@@ -39,6 +40,15 @@ def test_input_action_variants():
     assert mobile.input_action("tap", "200 400").endswith("input tap 200 400")
     assert "input text" in mobile.input_action("text", "hello")
     assert "input keyevent" in mobile.input_action("key", "KEYCODE_HOME")
+
+    for raw, expected in [
+        ("hello world", "hello%sworld"),
+        ("it's $1 \"a b\"", "it's%s$1%s\"a%sb\""),
+    ]:
+        local_tokens = shlex.split(mobile.input_action("text", raw))
+        shell_idx = local_tokens.index("shell")
+        device_cmd = " ".join(local_tokens[shell_idx + 1:])
+        assert shlex.split(device_cmd) == ["input", "text", expected]
 
 
 def test_frida_run_uses_current_cli_options_and_reports_script_errors():
