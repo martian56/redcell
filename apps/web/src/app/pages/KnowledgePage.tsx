@@ -138,14 +138,15 @@ function KnowledgeDialog({
             type="button"
             className="btn pri"
             disabled={saving || !content.trim()}
-            onClick={() =>
+            onClick={() => {
+              const parsed = parseFloat(confidence);
               onSave({
                 content: content.trim(),
                 category,
                 tags: tags.split(',').map((t) => t.trim()).filter(Boolean),
-                confidence: Math.min(1, Math.max(0, parseFloat(confidence) || 1.0)),
-              })
-            }
+                confidence: Math.min(1, Math.max(0, Number.isNaN(parsed) ? 1.0 : parsed)),
+              });
+            }}
           >
             {initial ? 'Update' : 'Add'}
           </button>
