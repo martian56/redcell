@@ -30,7 +30,7 @@ import { ContextLimits } from './ContextLimits';
 import { ReadAloudCard } from '../panels/chat/ReadAloudControls';
 import { ModelFactsLine } from '@/features/ModelFacts';
 import { customModelId } from '@/lib/customModel';
-import { errorDetail } from '@/lib/errors';
+import { errorDetail, errorStatus } from '@/lib/errors';
 import { followUntouched } from '@/lib/followUntouched';
 import { NOT_IN_CATALOG, modelMetaText } from '@/lib/modelMeta';
 
@@ -172,8 +172,12 @@ export function SettingsPage() {
       await setNgrok.mutateAsync(token);
       setNgrokInput('');
       toast('ngrok token saved', 'success');
-    } catch {
-      toast('That does not look like an ngrok auth token', 'error');
+    } catch (err) {
+      if (errorStatus(err) === 422) {
+        toast('That does not look like an ngrok auth token', 'error');
+      } else {
+        toast(errorDetail(err) ?? 'Could not save the ngrok token', 'error');
+      }
     }
   };
 
