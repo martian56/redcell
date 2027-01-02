@@ -166,4 +166,21 @@ describe('DevicePanel', () => {
     typeKey();
     expect(socket(1).sent).toEqual([]);
   });
+
+  it('announces connection and control state changes via role="status"', () => {
+    render(<DevicePanel />);
+    const status = screen.getByRole('status');
+
+    act(() => socket(0).onopen?.());
+    expect(status).toHaveTextContent('live');
+
+    fireEvent.click(screen.getByRole('button', { name: /take control/i }));
+    expect(status).toHaveTextContent(/live\s*·\s*you have control/);
+
+    act(() => {
+      socket(0).close();
+      socket(0).onclose?.();
+    });
+    expect(status).toHaveTextContent(/device not up yet/);
+  });
 });

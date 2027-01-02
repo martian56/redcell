@@ -269,7 +269,7 @@ export function BrowserPanel() {
     <div className="flex h-full flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-2">
         <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Browser</span>
-        <span className="min-w-0 truncate font-mono text-[10px] text-muted">
+        <span role="status" className="min-w-0 truncate font-mono text-[10px] text-muted">
           {status}
           {operator ? ' · you have control' : serverOwner ? ` · ${serverOwner} has control` : ''}
           {controlFailed ? ' · could not change control, try again' : ''}
