@@ -211,7 +211,7 @@ export function FilterMenu({
     if (focused !== buttonRef.current && focused !== document.body) return;
     const target = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]') ?? items()[0];
     target?.focus();
-  }, [open, options.length]);
+  }, [open, options]);
 
   const close = () => {
     setOpen(false);

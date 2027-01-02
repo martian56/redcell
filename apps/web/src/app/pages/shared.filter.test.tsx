@@ -96,4 +96,7 @@ it('moves the focus to an option when the options arrive in an open menu', async
 
   rerender(menu([a, b, { value: 'c', label: 'Gamma' }]));
   expect(option('Alpha')).toHaveFocus();
+
+  rerender(menu([b, { value: 'c', label: 'Gamma' }, { value: 'd', label: 'Delta' }]));
+  expect(option('Beta')).toHaveFocus();
 });
