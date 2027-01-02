@@ -23,6 +23,8 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 _FAILURE_OUTPUT = 1500
 _SUBDOMAIN_RECORD_LIMIT = 100
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
+_TARGET_OPTIONS = frozenset({"RHOSTS", "RHOST", "RHOST_HTTP_URL"})
+_UNCHECKABLE_RHOSTS = ("file:", "cidr:")
 _MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
 
@@ -210,7 +212,11 @@ class ToolsetMixin:
         query = str(args.get("query", "")).strip()
         if not query:
             return {"error": "query required"}
-        res = await self._exec(msf.build_msf_search(query))
+        try:
+            cmd = msf.build_msf_search(query)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
         if (missing := self._msf_missing(res)):
@@ -220,9 +226,11 @@ class ToolsetMixin:
 
     async def _msf_target_block(self, args: dict[str, Any]) -> dict[str, Any] | None:
         options = args.get("options") if isinstance(args.get("options"), dict) else {}
-        rhosts = options.get("RHOSTS") or options.get("RHOST") or options.get("rhosts")
-        if rhosts:
+        for rhosts in [v for k, v in options.items() if str(k).upper() in _TARGET_OPTIONS and v]:
             for tok in str(rhosts).replace(",", " ").split():
+                if tok.lower().startswith(_UNCHECKABLE_RHOSTS):
+                    return {"error": f"{tok[:80]!r} cannot be checked against the scope; "
+                                     "list the target hosts themselves in RHOSTS"}
                 if (blocked := await self._scope_block(tok)):
                     return blocked
         hosts = [str(v) for k, v in options.items()
@@ -232,14 +240,18 @@ class ToolsetMixin:
     async def _run_msf_run(self, args: dict[str, Any]) -> dict[str, Any]:
         module = str(args.get("module", "")).strip()
         if not msf.valid_module(module):
-            return {"error": "invalid module path"}
+            return {"error": "invalid module path; pass the full path with its type, "
+                             "for example auxiliary/scanner/http/http_version"}
         if (blocked := await self._msf_target_block(args)):
             return blocked
         options = args.get("options") if isinstance(args.get("options"), dict) else {}
         listener_port = _as_int(args.get("listener_port"))
         use_listener = bool(args.get("use_listener")) or listener_port is not None
         if not use_listener:
-            cmd = msf.build_msf_run(module, {str(k): str(v) for k, v in options.items()})
+            try:
+                cmd = msf.build_msf_run(module, {str(k): str(v) for k, v in options.items()})
+            except ValueError as exc:
+                return {"error": str(exc)}
             res = await self._exec(cmd)
             if self._was_interrupted(res):
                 return {"interrupted": True}
@@ -253,9 +265,12 @@ class ToolsetMixin:
         payload = str(args.get("payload") or "").strip() or msf.default_listener_payload(module)
         if (bad := msf.reject_run_payload(payload)):
             return {"error": bad}
+        try:
+            cmd = msf.build_msf_listener_run(module, {str(k): str(v) for k, v in options.items()},
+                                             payload, lhost, lport)
+        except ValueError as exc:
+            return {"error": str(exc)}
         before = await self._reverse_shell_ids()
-        cmd = msf.build_msf_listener_run(module, {str(k): str(v) for k, v in options.items()},
-                                         payload, lhost, lport)
         res = await self._exec(cmd)
         if self._was_interrupted(res):
             return {"interrupted": True}
