@@ -1552,6 +1552,7 @@ export function createMockClient(): ApiClient {
         if (!planningSession(runId)) {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session has already started.' });
         }
+        if (answering.has(runId)) return;
         const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
         planReply(runId, last);
       },

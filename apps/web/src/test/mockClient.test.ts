@@ -703,6 +703,13 @@ describe('planning retry', () => {
 });
 
 describe('messages sent while the chat is busy', () => {
+  it('does not start a second reply when asked to try again during one', async () => {
+    const session = await client.sessions.createDraft({ text: 'hello' });
+    await client.runs.retryPlanning(session.activeRunId!);
+    await new Promise((r) => setTimeout(r, 2200));
+    expect((await client.chat.history(session.activeRunId!)).filter((m) => m.role === 'assistant')).toHaveLength(1);
+  });
+
   it('queues them and answers one after another', async () => {
     const session = await client.sessions.createDraft({ text: 'hello' });
     const runId = session.activeRunId!;
