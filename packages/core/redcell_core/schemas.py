@@ -1095,7 +1095,6 @@ class CreateInterceptionRuleInput(Camel):
 
 class DecideInterceptionEventInput(Camel):
     status: str
-    decided_by: str = "human"
     approve_tool_for_run: bool = False
 
 

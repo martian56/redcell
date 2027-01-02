@@ -187,7 +187,7 @@ describe('InterceptionPanel pending calls', () => {
     await user.click(deny);
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledTimes(1);
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
-      'ses-1', 'ev-1', { status: 'approved', decidedBy: 'human' },
+      'ses-1', 'ev-1', { status: 'approved' },
     );
 
     h.api.interceptions.listEvents.mockRejectedValue(new Error('500'));
@@ -254,7 +254,7 @@ describe('InterceptionPanel pending calls', () => {
     expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith(
       'ses-1',
       'ev-1',
-      { status: 'approved', decidedBy: 'human', approveToolForRun: true },
+      { status: 'approved', approveToolForRun: true },
     );
     await waitFor(() => expect(screen.queryByText('id')).toBeNull());
     expect(screen.queryByText('whoami')).toBeNull();

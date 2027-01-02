@@ -1318,7 +1318,6 @@ describe('inline approvals in chat', () => {
     await waitFor(() =>
       expect(h.api.interceptions.decideEvent).toHaveBeenCalledWith('ses-1', 'ie-1', {
         status: 'approved',
-        decidedBy: 'human',
         approveToolForRun: true,
       }),
     );
