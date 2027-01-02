@@ -76,9 +76,11 @@ function FeedRow({ e, sameSource }: { e: EventMsg; sameSource: boolean }) {
   );
 }
 
+const EVENTS_PAGE = 80;
+
 export function LiveFeedPanel() {
   const runId = useUI((s) => s.activeRunId);
-  const log = useRunEventLog(runId, 80);
+  const log = useRunEventLog(runId, EVENTS_PAGE);
   const events = log.events.filter(isFeedEvent);
 
   if (!runId) return <Empty>No active run.</Empty>;
@@ -92,6 +94,26 @@ export function LiveFeedPanel() {
         {events.map((e, i) => (
           <FeedRow key={e.id} e={e} sameSource={events[i - 1]?.source === e.source} />
         ))}
+        {!log.failed && (log.hasMore || log.loadMoreFailed) ? (
+          <div className={cn('flex flex-col items-center gap-1 px-3 py-2', events.length > 0 && 'border-t border-border')}>
+            {log.loadMoreFailed ? (
+              <span role="alert" className="text-[11px] text-faint">
+                Could not load earlier activity.
+              </span>
+            ) : null}
+            {log.hasMore ? (
+              <button
+                type="button"
+                disabled={log.loadingMore}
+                aria-busy={log.loadingMore}
+                onClick={() => void log.loadMore()}
+                className="rounded-[var(--radius)] px-3 py-1 text-[12px] text-faint hover:bg-panel2 hover:text-text disabled:opacity-50 phone:min-h-[var(--rc-tap-min)]"
+              >
+                {log.loadingMore ? 'Loading...' : 'Show earlier'}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </div>
   );
