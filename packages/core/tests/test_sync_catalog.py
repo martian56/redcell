@@ -68,6 +68,7 @@ def test_specialist_prices_keep_the_source_unit():
     assert sync.specialist_price("speech", {"prompt": "0.0000005", "completion": "0.00001"}) == {
         "per_million_tokens": [0.5, 10.0]}
     assert sync.specialist_price("transcription", {"prompt": "0.0001", "completion": "0"}) == {"per_minute": 0.006}
+    assert sync.specialist_price("transcription", {"prompt": "0.36", "completion": "0"}) == {}
     assert sync.specialist_price("transcription", {"prompt": "0.00000125", "completion": "0.000005"}) == {
         "per_million_tokens": [1.25, 5.0]}
     assert sync.specialist_price("image", {"image": "0.003", "image_output": "0.000004"}) == {
