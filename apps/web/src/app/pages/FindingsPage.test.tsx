@@ -446,4 +446,34 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  describe('empty states', () => {
+    const renderEmpty = (url = '/findings') => {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      return render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={[url]}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    };
+
+    it('says there are no sessions yet when the session list is empty', async () => {
+      h.api.sessions.list.mockResolvedValueOnce([]);
+      renderEmpty();
+      expect(await screen.findByText('No sessions yet.')).toBeInTheDocument();
+    });
+
+    it('says the session has no findings yet when the list is empty', async () => {
+      h.api.findings.list.mockResolvedValueOnce([]);
+      renderEmpty();
+      expect(await screen.findByText('No findings in this session yet.')).toBeInTheDocument();
+    });
+
+    it('says no findings match these filters when filters hide them all', async () => {
+      renderEmpty('/findings?severity=critical');
+      expect(await screen.findByText('No findings match these filters.')).toBeInTheDocument();
+    });
+  });
 });
