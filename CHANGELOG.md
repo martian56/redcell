@@ -3,6 +3,76 @@
 All notable changes to REDCELL are documented here. This file is compiled from
 GitHub releases.
 
+## [0.24.0] - 2027-01-02
+
+This release fixes five security reports. Update when you can.
+
+**Before you update**
+- From 0.23.0, updating with the Update button, or in a shell with `git pull`, `docker compose pull` and `docker compose up -d`, needs nothing else. Four database migrations run on start.
+- From 0.22.2 or older, if the Update button shows "Refresh the install files" as skipped, if you pinned a version or checked out a tag, or if you start the stack with extra compose files, follow `docs/UPDATING.md`.
+- Supervised mode now asks before a command that a delegated agent wants to run, not only before the orchestrator's own calls. Expect more approval cards than before. "Approve all of this kind for this run" settles a whole kind at once.
+- A Metasploit module has to be given by its full path, and an option value that contains `;` is refused.
+- `REDCELL_CORS_ORIGINS=*` does not apply to live connections. They are accepted from the console's own address and from the origins you list by name.
+
+**Security**
+- Device input sent from the console is checked and passed to adb as plain arguments, so text or a key name can no longer run commands on an attached mobile host (#1591, GHSA-ppx6-h7wj-gqmr)
+- The mobile tool applies the destructive-command and engagement mode checks to device shell commands and quotes its launch and input values (#1590, GHSA-mmgq-gcgc-43vg)
+- The scope check reads its verdict strictly. A refusal that happens to contain the word ALLOW no longer lets a command through (#1590, GHSA-2c6m-mg28-hg3g)
+- Values passed to the Metasploit tools are validated and quoted, so one tool call cannot run extra console or shell commands (#1589, GHSA-j4wr-8f95-gw4g)
+- Live connections are accepted only from the console's own origins (#1592, GHSA-6p49-36gx-999m)
+- Interception covers tool calls made by delegated agents, and a call nobody answers is denied (#1514). A rule or evidence entry is matched to its session, and the server records who decided (#1584)
+- Excluded hosts are blocked in the agent browser at request level, also when traffic goes through a proxy (#861, #873)
+
+**Chat**
+- A message sent while a reply is in progress waits in a queue above the input. The queue can be collapsed, a queued message can be removed or sent now, and the send button stops the reply in progress. On a live run it stops the current step and the run carries on (#1602)
+- The working indicator is the logo mark, in six motions (#1601)
+- The full tool call is shown before it is approved, and the approval state shows in the chat (#826, #863)
+- Chat messages from earlier days show their time, new replies are announced to screen readers, and typing no longer redraws the whole thread (#1283, #1273, #1344)
+
+**Runs**
+- Sessions have an exclusions setting that the planner fills in and the run enforces (#822, #857)
+- A run that breaks while loading or loses its worker is marked failed, one worker owns a run at a time, and a stopped run gets a closing message (#678, #862, #675)
+- Operator messages and agent reports are kept until they are used (#703)
+- Post-exploitation starts when a shell is caught, not when a listener opens, and a listener that fails to start is reported as an error (#697, #1445)
+- Footholds on Windows work through cmd.exe and PowerShell (#1479)
+- A dropped SSH connection is reconnected, a dead OpenVPN tunnel is noticed, and WireGuard routing rules are removed on stop (#836, #841, #844)
+- nmap: IPv6 targets, hosts that ran out of time, script results and TLS services are reported correctly (#1349, #1253, #1383, #1366)
+- nuclei: the request and response of a match are kept as evidence (#1382). A failed subfinder run is an error, and requests to one host are spaced out (#1254, #1252)
+- Different weaknesses on one host stay separate findings, and new ports and tech are merged into a host already recorded (#686, #683)
+- Mobile: screenshots and file pulls fail clearly when adb errors (#1580). Helper models set by hand are used over the main model (#1581)
+- Attachments: UTF-16 text and Word files are read correctly (#1355, #1376, #1343)
+- A retest reads its verdict more strictly and knows the session it belongs to (#1453)
+
+**Reports**
+- PDF: Unicode text prints correctly, long evidence stays whole and in its box, open ports are listed per host, and a wide logo fits the cover (#1338, #1231, #1237, #1475)
+- Sections the model leaves out are filled in, the most severe findings go to the model first, and each session type has its own fallback overview (#1249, #1233, #1279)
+- SARIF: fixed and accepted findings are marked, and a shared rule takes the highest level of its findings (#1239, #1238)
+- Open shells and listeners are listed as left on the target (#700)
+- Deleting a report deletes its files (#658)
+
+**Interface**
+- Findings can be managed by the operator: sorted by severity, exported as CSV, moved through with the arrow keys, and linked to their run, CWE and references (#846, #1340, #1361, #1303, #1295, #1359, #1341)
+- Sessions page: search and sort (#1339, #1364). Reports page: delete (#1362)
+- Panels: copy buttons in Intel and Traffic, a status filter in Traffic, a text filter in Loot, "Show earlier" in Activity, "Save output" in the terminal (#1357, #1456, #1304, #1287, #1365, #1305)
+- Live chat, activity and terminals reconnect and load what was missed, and a notice shows when live updates fall back (#699, #1406)
+- Panel filters are kept in the address (#702)
+- A failed action says so, a failed sign in says why, and an expired login goes to the login screen (#664, #656, #659)
+- Deleting saved items or merging findings asks first (#674). A session with a run in progress, or a server or proxy still in use, cannot be deleted (#866, #865)
+- Keyboard and screen readers: rows work from the keyboard, focus is kept inside the command palette and the drawer, and many buttons and fields have proper names (#677, #831)
+- Phones: 44 px tap areas, tables shown as cards, Pause and Stop stay on screen, dialogs scroll in one area, the run status is shown (#854, #816, #805, #810, #1412)
+
+**Install and updates**
+- `REDCELL_VERSION` pins the images (#819)
+- The example env file is safe to copy, the dev admin password is refused in production, and the settings documented for `.env` reach the containers (#687, #689)
+- The installer states the disk space a server needs and checks it (#698)
+- A saved provider key that can no longer be read is explained in the planner, in live runs and in Settings (#815, #872)
+
+**Project**
+- Model catalog refreshed. Docker base images updated.
+- More than 50 new test files from contributors.
+
+Thanks to @omarkhan2217, @rickyjohndeluna-sys, @KasenDing, @kamalbuilds, @Arbab1308, @TuanChill, @saurabhbhoir456, @Soham1660, @drdixit, @Sumit95233, @Gwsq, @SujailXD, @jayanth478, @sar-kaar, @adityajoshi18vk-art, @Torch4084, @saswatdutta1310, @lschiaffino, @devkappiushon, @yowanda, @weiyijie24, @webdryk, @therajchhetri, @sanika-kulkarni, @rxmna8502, @qwist1233-cpu, @peakaton, @otavioturatti, @neuropathogens, @moulik-byte, @marcusvinicius-io, @ksrinivasarao2012, @juliosuas, @fasyaziyan, @farhan9545, @dj20014920, @diversfn, @blueNinja00, @bh00t, @bfrontend, @battlecodex, @YashYS04, @VoxDroid, @SushilB2402, @SplexArtss, @Param-10, @MengW9, @MarcoBraanco, @KDrop25, @Harsh-Codes-77, @GrampHoang, @Fernando-Roque-Original, @Dhanu2007-G, @CandiceLuo123 and @AndrewDisco for the pull requests.
+
 ## [0.23.0] - 2026-12-29
 
 This release fixes five security reports. Update when you can.
