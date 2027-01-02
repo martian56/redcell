@@ -188,7 +188,7 @@ async def test_pause_rule_waits_for_operator_denial(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_supervised_timeout_auto_approves(monkeypatch):
+async def test_supervised_timeout_denies_the_call(monkeypatch):
     state = _install_fakes(monkeypatch, mode="supervised")
     gate = _StubGate(mode="supervised", timeout=0.01)
 
@@ -200,8 +200,20 @@ async def test_supervised_timeout_auto_approves(monkeypatch):
 
     monkeypatch.setattr(gate, "_await_interception_decision", stall)
     result = await gate._intercept_tool("shell_exec", {"command": "id"})
-    assert result is None
-    assert state["decided"] == [("ie-1", "approved", "timeout", True)]
+    assert result == {"error": "tool call 'shell_exec' was not approved in time and did not run"}
+    assert state["decided"] == [("ie-1", "denied", "timeout", True)]
+    assert gate.logged[-1] == ("orchestrator", "steer",
+                               "no answer in time for shell_exec; the call was denied and did not run")
+
+
+@pytest.mark.asyncio
+async def test_a_wait_that_ends_without_a_decision_denies_the_call(monkeypatch):
+    state = _install_fakes(monkeypatch, mode="supervised")
+    gate = _StubGate(mode="supervised", timeout=5, messages=[])
+
+    result = await gate._intercept_tool("shell_exec", {"command": "id"})
+    assert result == {"error": "tool call 'shell_exec' was not approved in time and did not run"}
+    assert state["decided"] == [("ie-1", "denied", "timeout", True)]
 
 
 @pytest.mark.asyncio
