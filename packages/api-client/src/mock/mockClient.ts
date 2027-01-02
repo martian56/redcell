@@ -2511,7 +2511,7 @@ export function createMockClient(): ApiClient {
         async decideEvent(
           _sessionId: string,
           eventId: string,
-          input: { status: string; decidedBy?: string; approveToolForRun?: boolean },
+          input: { status: string; approveToolForRun?: boolean },
         ) {
           await delay(100);
           const ev = events.find((e) => e.id === eventId);
@@ -2524,7 +2524,7 @@ export function createMockClient(): ApiClient {
           }
           const decidedAt = new Date().toISOString();
           ev.status = input.status as InterceptionEvent['status'];
-          ev.decidedBy = (input.decidedBy ?? 'human') as InterceptionEvent['decidedBy'];
+          ev.decidedBy = 'human';
           ev.decidedAt = decidedAt;
           if (input.status === 'approved' && input.approveToolForRun) {
             for (const other of events) {

@@ -26,11 +26,11 @@ async def create_full(s: AsyncSession, sid: str, data: dict) -> ProxyEntry:
     return row
 
 
-async def bind_to_finding(s: AsyncSession, entry_ids: list[str], finding_id: str) -> int:
+async def bind_to_finding(s: AsyncSession, session_id: str, entry_ids: list[str], finding_id: str) -> int:
     count = 0
     for eid in entry_ids:
         row = await s.get(ProxyEntry, eid)
-        if row is not None:
+        if row is not None and row.session_id == session_id:
             row.finding_id = finding_id
             count += 1
     await s.flush()
