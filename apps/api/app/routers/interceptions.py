@@ -53,7 +53,7 @@ async def create_rule(
 @router.delete("/sessions/{sid}/interception-rules/{rule_id}", status_code=204)
 async def delete_rule(sid: str, rule_id: str, s: AsyncSession = Depends(db)) -> None:
     await _get_session(s, sid)
-    if not await interceptions_repo.delete_rule(s, rule_id):
+    if not await interceptions_repo.delete_rule(s, sid, rule_id):
         raise HTTPException(404, "rule not found")
 
 
@@ -93,7 +93,7 @@ async def decide_event(
         raise HTTPException(404, "event not found")
     if row.status != "pending":
         raise HTTPException(409, f"This call was already {row.status}.")
-    row = await interceptions_repo.decide_event(s, event_id, body.status, body.decided_by)
+    row = await interceptions_repo.decide_event(s, event_id, body.status, "human")
     extra_rows = []
     if body.approve_tool_for_run:
         await steer.approve_tool_for_run(row.run_id, row.tool_name)
@@ -101,7 +101,7 @@ async def decide_event(
             s,
             row.run_id,
             "approved",
-            body.decided_by,
+            "human",
             tool_name=row.tool_name,
             exclude_event_id=row.id,
         )

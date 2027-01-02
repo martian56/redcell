@@ -973,7 +973,7 @@ async def proxy_history(sid: str, s: AsyncSession = Depends(db), p: ListParams =
 async def finding_evidence(sid: str, fid: str, s: AsyncSession = Depends(db)) -> list[EvidenceEntry]:
     await _get_session(s, sid)
     row = await findings_repo.get(s, fid)
-    if row is None:
+    if row is None or row.session_id != sid:
         raise HTTPException(404, "finding not found")
     entries = await proxy_repo.for_finding(s, fid)
     return [EvidenceEntry(
@@ -990,9 +990,9 @@ async def bind_evidence(sid: str, fid: str, body: BindEvidenceInput,
                         s: AsyncSession = Depends(db)) -> list[EvidenceEntry]:
     await _get_session(s, sid)
     row = await findings_repo.get(s, fid)
-    if row is None:
+    if row is None or row.session_id != sid:
         raise HTTPException(404, "finding not found")
-    await proxy_repo.bind_to_finding(s, body.entry_ids, fid)
+    await proxy_repo.bind_to_finding(s, sid, body.entry_ids, fid)
     entries = await proxy_repo.for_finding(s, fid)
     return [EvidenceEntry(
         id=e.id, method=e.method, url=e.url, status=e.status,

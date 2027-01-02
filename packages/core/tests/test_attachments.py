@@ -4,7 +4,14 @@ import io
 import zipfile
 
 import pytest
-from redcell_core.attachments import docx_text, is_text, kind_of, resource_policy
+from redcell_core.attachments import (
+    content_type_for,
+    decode_text,
+    docx_text,
+    is_text,
+    kind_of,
+    resource_policy,
+)
 
 
 def test_resource_policy_follows_the_deployment():
@@ -18,6 +25,42 @@ def test_resource_policy_follows_the_deployment():
     assert resource_policy("http://10.0.0.5:8080", ["http://10.0.0.5:5183"]) == "same-site"
     assert resource_policy("https://redcell.acme.io", []) == "same-origin"
     assert resource_policy("https://redcell.acme.io", ["not a url"]) == "same-origin"
+
+
+@pytest.mark.parametrize("encoding,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")])
+def test_utf16_text_is_read_as_text(encoding, bom):
+    data = bom + "open ports".encode(encoding)
+    assert content_type_for("scan.txt", "text/plain", data) == "text/plain"
+    assert decode_text(data) == "open ports"
+
+
+def test_mp3_and_binary_data_are_unchanged():
+    assert content_type_for("a.mp3", None, b"\xff\xfb\x90") == "audio/mpeg"
+    assert decode_text(b"\x01\x00\x02\x00") is None
+
+
+def test_binary_data_that_starts_like_utf16_is_not_text():
+    assert decode_text(b"\xff\xfe" + b"\x00" * 64) is None
+    assert decode_text(b"\xff\xfe\x00\x00" + "open ports".encode("utf-32-le")) is None
+    assert decode_text(b"\xff\xfe" + b"\x00\xd8" * 64) is None
+    assert decode_text(b"\xff\xfe" + b"\x00\xd8" * 16) is None
+
+
+def test_short_utf16_text_with_a_cut_off_character_is_still_read():
+    assert decode_text(b"\xff\xfe" + "open ports".encode("utf-16-le") + b"\x41") == "open ports\ufffd"
+
+
+@pytest.mark.parametrize("encoding,bom", [("utf-16-le", b"\xff\xfe"), ("utf-16-be", b"\xfe\xff")])
+def test_utf16_text_whose_bytes_look_like_an_mp4_is_still_text(encoding, bom):
+    data = bom + b"\x00A"[::1 if encoding == "utf-16-be" else -1] + b"ftypmp42"
+    assert content_type_for("scan.txt", "text/plain", data) == "text/plain"
+    assert decode_text(data) == data[2:].decode(encoding)
+
+
+def test_replacement_characters_that_are_really_in_the_file_are_not_errors():
+    assert decode_text(b"\xff\xfe" + "\ufffd".encode("utf-16-le")) == "\ufffd"
+    assert decode_text(("\ufffd" * 40).encode()) == "\ufffd" * 40
+    assert decode_text(b"\xff" * 40) is None
 
 
 def _docx(body: str) -> bytes:
