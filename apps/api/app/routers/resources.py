@@ -18,6 +18,7 @@ from redcell_core.bus import (
     shell_input_channel,
     vpn_control_channel,
 )
+from redcell_core.chat_feed import publish_message
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
@@ -32,6 +33,7 @@ from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import chat_queue
 from redcell_core.repositories import compactions as compactions_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
@@ -1136,8 +1138,35 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
     att_dicts = await chat_attachments(s, run.session_id, body.attachments)
     answering = await steer.awaiting_token(rid)
     awaiting = answering is not None
+    live = run.status in _LIVE_STATUSES or run.status == "paused"
+    turn = None if awaiting or live else await steer.begin_answering(rid)
+    try:
+        if not awaiting and not (live and body.priority):
+            busy = await steer.answering(rid) if live else turn is None
+            if busy or await chat_queue.waiting(s, rid):
+                waiting = await chat_queue.add(s, rid, body.text, attachments=att_dicts,
+                                               priority=body.priority, playbooks=playbooks)
+                await s.commit()
+                background.spawn(_answer_waiting(rid))
+                return chat_queue.as_message(waiting)
+        schema, reply = await _send_now(s, run, body, att_dicts, playbooks, answering, live)
+        if reply is not None:
+            background.spawn(_in_turn(rid, turn, reply) if turn else reply)
+            turn = None
+        return schema
+    finally:
+        if turn:
+            await steer.end_answering(rid, turn)
+
+
+async def _send_now(s: AsyncSession, run, body: ChatSendInput, att_dicts: list[dict] | None,
+                    playbooks: list[str], answering: str | None, live: bool):
+    """Save and show an operator message. Returns it with the work that answers it, or None when it
+    was the answer to an open question."""
+    rid = run.id
+    awaiting = answering is not None
     reopening = bool(playbooks) and not runs_repo.over_budget(run.tokens, run.budget_tokens)
-    queued = not awaiting and (run.status in _LIVE_STATUSES or run.status == "paused" or reopening)
+    queued = not awaiting and (live or reopening)
     msg = await chat_repo.create(s, rid, "operator", body.text,
                                  attachments=att_dicts, priority=body.priority,
                                  playbooks=playbooks)
@@ -1147,6 +1176,7 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                                              message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
     await s.commit()
+    answered = awaiting and await steer.clear_awaiting_if(rid, answering)
     channel = chat_channel(rid)
     await bus.publish_json(channel, signed(channel, {
         "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
@@ -1154,13 +1184,77 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
         "playbooks": playbooks or None, "ts": msg.ts,
     }))
 
-    if awaiting:
-        await steer.clear_awaiting_if(rid, answering)
-        return schema
-    background.spawn(_answer_chat(rid, body.text, attachments=att_dicts,
-                                  priority=body.priority, playbooks=playbooks, queued=queued,
-                                  message_id=msg.id))
-    return schema
+    if answered:
+        return schema, None
+    return schema, _answer_chat(rid, body.text, attachments=att_dicts,
+                                priority=body.priority, playbooks=playbooks, queued=queued,
+                                message_id=msg.id)
+
+
+@router.get("/runs/{rid}/chat/queue", response_model=list[ChatMessage])
+async def chat_waiting(rid: str, s: AsyncSession = Depends(db)) -> list[ChatMessage]:
+    await _get_run(s, rid)
+    return [chat_queue.as_message(row) for row in await chat_queue.list_for_run(s, rid)]
+
+
+@router.delete("/runs/{rid}/chat/queue/{mid}", status_code=204)
+async def chat_unqueue(rid: str, mid: str, s: AsyncSession = Depends(db)) -> None:
+    await _get_run(s, rid)
+    if not await chat_queue.remove(s, rid, mid):
+        raise HTTPException(409, "This message is no longer in the queue.")
+    await s.commit()
+
+
+QUEUE_POLL = 0.5
+QUEUE_RETRY = 5
+
+
+async def _in_turn(rid: str, turn: str, reply) -> None:
+    async with steer.keeping_answering(rid, turn):
+        await reply
+
+
+async def _answer_next(rid: str) -> bool:
+    """Deliver the oldest queued message and answer it. False when none is left."""
+    async with session_scope() as s:
+        msg = await chat_queue.deliver_next(s, rid)
+    if msg is None:
+        return False
+    try:
+        await publish_message(bus, msg)
+    except Exception:
+        get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
+    await _answer_chat(rid, msg.text, attachments=msg.attachments, priority=msg.priority,
+                       playbooks=msg.playbooks, message_id=msg.id)
+    return True
+
+
+async def _answer_waiting(rid: str) -> None:
+    """Answer the queued messages of a run one after another, each once the reply before it is done."""
+    while True:
+        turn = await steer.begin_answering(rid)
+        if turn is None:
+            await asyncio.sleep(QUEUE_POLL)
+            continue
+        try:
+            async with steer.keeping_answering(rid, turn):
+                if not await _answer_next(rid):
+                    return
+        except Exception:
+            get_logger("api.chat").exception("could not deliver a queued message in run %s", rid)
+            await asyncio.sleep(QUEUE_RETRY)
+
+
+async def resume_waiting_chats() -> None:
+    """Pick up the messages that were still queued when the API stopped."""
+    try:
+        async with session_scope() as s:
+            waiting = await chat_queue.runs_waiting(s)
+    except Exception:
+        get_logger("api.chat").warning("could not look for queued messages", exc_info=True)
+        return
+    for rid in waiting:
+        background.spawn(_answer_waiting(rid))
 
 
 async def chat_attachments(s: AsyncSession, session_id: str, items) -> list[dict] | None:
