@@ -1476,6 +1476,16 @@ describe('replies for screen readers', () => {
   });
 });
 
+describe('actions under a message', () => {
+  it('shows them on every message on a phone, in a row of their own', async () => {
+    renderPanel();
+    const rows = (await screen.findAllByRole('button', { name: 'Copy message' })).map((b) => b.closest('.transition-opacity')!);
+    const hidden = rows.filter((row) => row.classList.contains('opacity-0'));
+    expect(hidden.length).toBeGreaterThan(0);
+    for (const row of hidden) expect(row).toHaveClass('phone:static', 'phone:mt-1', 'phone:opacity-100');
+  });
+});
+
 describe('copy without a clipboard', () => {
   it('says so when the message could not be copied', async () => {
     Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
