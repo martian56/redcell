@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProxies, useServers, useSessions, useVpnProfiles } from '@/features/hooks';
 import { keepTabInside, useRestoreFocusOnClose } from '@/components/ui/Dialog';
@@ -48,6 +48,7 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   const { data: vpnProfiles } = useVpnProfiles();
   const [q, setQ] = useState('');
   const [active, setActive] = useState(0);
+  const listId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -83,6 +84,19 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
     return [...ACTIONS, ...PAGES, ...entities].filter(hit).slice(0, 50);
   }, [q, entities]);
 
+  const safeActive = items.length > 0 ? Math.min(active, items.length - 1) : -1;
+  const activeOptionId = safeActive >= 0 ? `${listId}-opt-${safeActive}` : undefined;
+
+  const groups = useMemo(() => {
+    const out: { group: Group; rows: { item: Item; index: number }[] }[] = [];
+    items.forEach((item, index) => {
+      const last = out[out.length - 1];
+      if (last && last.group === item.group) last.rows.push({ item, index });
+      else out.push({ group: item.group, rows: [{ item, index }] });
+    });
+    return out;
+  }, [items]);
+
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
@@ -98,12 +112,13 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   useEffect(() => setActive(0), [q]);
 
   useEffect(() => {
-    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`);
+    if (safeActive < 0) return;
+    const row = listRef.current?.querySelector<HTMLElement>(`[data-index="${safeActive}"]`);
     row?.scrollIntoView?.({ block: 'nearest' });
-  }, [active, q]);
+  }, [safeActive, q]);
 
   const choose = (it?: Item) => {
-    const target = it ?? items[active] ?? items[0];
+    const target = it ?? (safeActive >= 0 ? items[safeActive] : undefined) ?? items[0];
     if (target) {
       navigate(target.to);
       onClose();
@@ -133,6 +148,12 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
           <Icon name="search" />
           <input
             ref={inputRef}
+            role="combobox"
+            aria-label="Search sessions, servers, proxies, or go to a page"
+            aria-autocomplete="list"
+            aria-expanded={items.length > 0}
+            aria-controls={listId}
+            aria-activedescendant={activeOptionId}
             value={q}
             placeholder="Search sessions, servers, proxies, or go to a page…"
             onChange={(e) => setQ(e.target.value)}
@@ -149,22 +170,27 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
-        <div ref={listRef} className="palette-list">
+        <div ref={listRef} id={listId} role="listbox" aria-label="Search results" className="palette-list">
           {items.length === 0 ? (
             <div className="meta" style={{ padding: '14px' }}>
               No matches.
             </div>
           ) : (
-            items.map((c, i) => {
-              const header = i === 0 || items[i - 1]!.group !== c.group;
-              return (
-                <Fragment key={c.id}>
-                  {header ? <div className="palette-group">{c.group}</div> : null}
+            groups.map((g) => (
+              <div key={g.group} role="group" aria-labelledby={`${listId}-grp-${g.group}`}>
+                <div id={`${listId}-grp-${g.group}`} className="palette-group">
+                  {g.group}
+                </div>
+                {g.rows.map(({ item: c, index }) => (
                   <button
+                    key={c.id}
+                    id={`${listId}-opt-${index}`}
                     type="button"
-                    data-index={i}
-                    className={`palette-item${i === active ? ' act' : ''}`}
-                    onMouseEnter={() => setActive(i)}
+                    role="option"
+                    aria-selected={index === safeActive}
+                    data-index={index}
+                    className={`palette-item${index === safeActive ? ' act' : ''}`}
+                    onMouseEnter={() => setActive(index)}
                     onClick={() => choose(c)}
                   >
                     <Icon name={c.icon} />
@@ -173,9 +199,9 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
                       {c.sub ? <span className="sub">{c.sub}</span> : null}
                     </span>
                   </button>
-                </Fragment>
-              );
-            })
+                ))}
+              </div>
+            ))
           )}
         </div>
       </div>

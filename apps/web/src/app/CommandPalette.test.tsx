@@ -57,7 +57,7 @@ describe('CommandPalette', () => {
       scrollIntoView.mockClear();
 
       fireEvent.keyDown(input, { key: 'ArrowDown' });
-      const second = screen.getByRole('button', { name: /Overview/ });
+      const second = screen.getByRole('option', { name: /Overview/ });
       expect(second).toHaveClass('act');
       expect(scrollIntoView).toHaveBeenCalledTimes(1);
       expect(scrollIntoView.mock.contexts[0]).toBe(second);
@@ -65,7 +65,7 @@ describe('CommandPalette', () => {
       scrollIntoView.mockClear();
       fireEvent.keyDown(input, { key: 'ArrowUp' });
       fireEvent.keyDown(input, { key: 'ArrowUp' });
-      const last = screen.getByRole('button', { name: /Updates/ });
+      const last = screen.getByRole('option', { name: /Updates/ });
       expect(last).toHaveClass('act');
       expect(scrollIntoView).toHaveBeenCalledTimes(2);
       expect(scrollIntoView.mock.contexts[1]).toBe(last);
@@ -118,5 +118,27 @@ describe('CommandPalette', () => {
     expect(mousedown.defaultPrevented).toBe(true);
     expect(screen.queryByRole('dialog', { name: 'Command palette' })).toBeNull();
     expect(trigger).toHaveFocus();
+  });
+
+  it('exposes combobox, listbox, option, and aria-activedescendant semantics', () => {
+    render(<CommandPalette open onClose={() => {}} />);
+    const input = screen.getByRole('combobox', { name: /search sessions/i });
+    const listbox = screen.getByRole('listbox', { name: 'Search results' });
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    expect(input).toHaveAttribute('aria-controls', listbox.id);
+
+    const options = screen.getAllByRole('option');
+    expect(options[0]).toHaveAttribute('aria-selected', 'true');
+    expect(options[1]).toHaveAttribute('aria-selected', 'false');
+    expect(input).toHaveAttribute('aria-activedescendant', options[0]!.id);
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(options[0]).toHaveAttribute('aria-selected', 'false');
+    expect(options[1]).toHaveAttribute('aria-selected', 'true');
+    expect(input).toHaveAttribute('aria-activedescendant', options[1]!.id);
+
+    fireEvent.change(input, { target: { value: 'zzzz-no-match' } });
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(input).not.toHaveAttribute('aria-activedescendant');
   });
 });
