@@ -70,4 +70,26 @@ describe('NotificationsBell', () => {
     fireEvent.click(screen.getByText('Mark all read'));
     expect(markAll).toHaveBeenCalled();
   });
+
+  it('moves focus into the popup on open and returns it to the bell on Escape', () => {
+    render(
+      <MemoryRouter>
+        <NotificationsBell />
+      </MemoryRouter>,
+    );
+    const bell = screen.getByRole('button', { name: /unread notifications/i });
+    bell.focus();
+    fireEvent.click(bell);
+
+    const dialog = screen.getByRole('dialog', { name: 'Notifications' });
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    const markAllBtn = screen.getByRole('button', { name: 'Mark all read' });
+    markAllBtn.focus();
+    expect(document.activeElement).toBe(markAllBtn);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Notifications' })).toBeNull();
+    expect(document.activeElement).toBe(bell);
+  });
 });
