@@ -758,6 +758,26 @@ describe('messages sent while the chat is busy', () => {
     expect((await client.chat.queue(runId)).map((m) => m.text)).toEqual(['two', 'three']);
   });
 
+  it('queues behind a reply that is still being given after the run resumed', async () => {
+    const runId = 'run-acme-1';
+    await client.runs.stop(runId);
+    const one = await client.chat.send(runId, 'one');
+    await client.runs.resume(runId);
+    const two = await client.chat.send(runId, 'two');
+    expect(two.queued).toBe(true);
+    expect((await client.chat.queue(runId)).map((m) => m.text)).toEqual(['two']);
+    await client.chat.sendQueued(runId, two.id);
+    await new Promise((r) => setTimeout(r, 2200));
+    const thread = (await client.chat.history(runId)).map((m) => m.text);
+    expect(thread.slice(thread.indexOf('one'), thread.indexOf('two'))).toContain('Stopped.');
+    expect(thread.some((text) => text.includes('toward: one.'))).toBe(false);
+  });
+
+  it('does not queue messages to a live run behind its own reply', async () => {
+    expect((await client.chat.send('run-acme-1', 'one')).queued).toBeUndefined();
+    expect((await client.chat.send('run-acme-1', 'two')).queued).toBeUndefined();
+  });
+
   it('answers a message sent now before the ones handed to the run', async () => {
     const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
     await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });
