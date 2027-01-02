@@ -62,7 +62,7 @@ export function ReportsPanel() {
       return;
     }
     setTitle('');
-    toast('Generating report…', 'success');
+    toast('Report started. It will appear in the list when it is ready.', 'success');
   };
 
   return (

@@ -66,7 +66,7 @@ export function ReportsPage() {
     if (!sessionId) return;
     try {
       await create.mutateAsync({ title: `Assessment of ${session?.name ?? 'the session'}`, formats: ALL_FORMATS });
-      toast('Report queued', 'success');
+      toast('Report started. It will appear in the list when it is ready.', 'success');
     } catch {
       return;
     }
