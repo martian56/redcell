@@ -75,6 +75,7 @@ describe('add proxy form', () => {
     click(form, 'Add');
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]![0]).toMatchObject({ auth: 'credentials', username: 'operator', password: 'example' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('sends no username or password after going back to Open', async () => {
@@ -88,5 +89,6 @@ describe('add proxy form', () => {
     click(form, 'Add');
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     expect(create.mock.calls[0]![0]).toMatchObject({ auth: 'open', username: undefined, password: undefined });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
