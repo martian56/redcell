@@ -8,7 +8,7 @@ GitHub releases.
 This release fixes five security reports. Update when you can.
 
 **Before you update**
-- Updating with the Update button, or in a shell with `git pull` and `docker compose up -d`, needs nothing else. Four database migrations run on start. See `docs/UPDATING.md`.
+- Updating with the Update button, or in a shell with `git pull`, `docker compose pull` and `docker compose up -d`, needs nothing else. Four database migrations run on start. See `docs/UPDATING.md`.
 - Supervised mode now asks before a command that a delegated agent wants to run, not only before the orchestrator's own calls. Expect more approval cards than before. "Approve all of this kind for this run" settles a whole kind at once.
 - A Metasploit module has to be given by its full path, and an option value that contains `;` is refused.
 - `REDCELL_CORS_ORIGINS=*` does not apply to live connections. They are accepted from the console's own address and from the origins you list by name.
