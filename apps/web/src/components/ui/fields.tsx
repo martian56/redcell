@@ -21,6 +21,16 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
   );
 }
 
+export function GroupField({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-col gap-1.5">
+      <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-faint">{label}</span>
+      {children}
+      {hint ? <span className="text-[11px] text-faint">{hint}</span> : null}
+    </div>
+  );
+}
+
 export function FormError({ message }: { message: string | null }) {
   if (!message) return null;
   return (
