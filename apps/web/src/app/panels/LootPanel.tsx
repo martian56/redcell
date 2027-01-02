@@ -9,7 +9,7 @@ import { toast } from '@/components/ui/toast';
 import { copyText } from '@/lib/clipboard';
 import { LOOT_KIND_TONE as KIND_TONE } from '@/lib/loot';
 
-const LOOT_KINDS = ['credential', 'token', 'hash', 'file'];
+const LOOT_KINDS = ['credential', 'token', 'hash', 'key', 'file', 'other'];
 
 async function copyValue(value: string) {
   if (!value) return;
