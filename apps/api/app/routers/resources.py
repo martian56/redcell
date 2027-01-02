@@ -1307,8 +1307,9 @@ async def _answer_next(rid: str) -> bool:
     if cut_off is None:
         question = await steer.awaiting_token(rid)
         try:
+            claimed = await steer.clear_awaiting_if(rid, question)
             await publish_message(bus, msg)
-            answered = await steer.clear_awaiting_if(rid, question)
+            answered = claimed
         except Exception:
             get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
     if not answered:

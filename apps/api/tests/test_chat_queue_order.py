@@ -285,7 +285,7 @@ async def test_a_queued_message_that_answers_an_open_question_is_not_passed_on_t
     await resources.chat_queue.add(None, RUN, "the first host")
     await resources.chat_queue.add(None, RUN, "and be quiet")
     await asyncio.wait_for(resources._answer_waiting(RUN), 3)
-    assert shown == [("the first host", "question"), ("and be quiet", None)]
+    assert shown == [("the first host", None), ("and be quiet", None)]
     assert broken_answer.steered == ["and be quiet"] and chat.unanswered == []
 
 
@@ -300,7 +300,7 @@ async def test_a_queued_message_nobody_was_shown_does_not_count_as_an_answer(cha
     monkeypatch.setattr(resources, "publish_message", lost)
     await resources.chat_queue.add(None, RUN, "the first host")
     await asyncio.wait_for(resources._answer_waiting(RUN), 3)
-    assert broken_answer.steered == ["the first host"] and chat.awaiting == "question"
+    assert broken_answer.steered == ["the first host"] and chat.awaiting is None
 
 
 async def test_a_message_the_run_already_has_is_not_passed_on_again(chat, broken_answer):
