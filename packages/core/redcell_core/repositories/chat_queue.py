@@ -41,9 +41,16 @@ async def remove(s: AsyncSession, run_id: str, message_id: str) -> bool:
     return (result.rowcount or 0) > 0
 
 
+async def _lock(s: AsyncSession, run_id: str) -> None:
+    """Hold the run's queue until the transaction ends. A statement of its own, since one that waits for a row
+    lock keeps the order it read before the wait."""
+    await s.execute(select(Run.id).where(Run.id == run_id).with_for_update())
+
+
 async def move_to_front(s: AsyncSession, run_id: str, message_id: str) -> bool:
     """Make a waiting message the next one. The queue stays locked until the transaction ends, so nothing is
     delivered from it meanwhile. False when the message no longer waits."""
+    await _lock(s, run_id)
     stmt = (select(QueuedMessage).where(QueuedMessage.run_id == run_id)
             .order_by(QueuedMessage.ts, QueuedMessage.id).with_for_update())
     rows = list((await s.scalars(stmt)).all())
@@ -62,6 +69,7 @@ def before(ts: str) -> str:
 
 async def deliver_next(s: AsyncSession, run_id: str, to_run: str | None = None) -> ChatMessage | None:
     """Move the oldest waiting message into the chat of its run, or of `to_run`."""
+    await _lock(s, run_id)
     stmt = (select(QueuedMessage).where(QueuedMessage.run_id == run_id)
             .order_by(QueuedMessage.ts, QueuedMessage.id).limit(1).with_for_update())
     row = (await s.scalars(stmt)).first()

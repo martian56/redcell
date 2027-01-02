@@ -953,6 +953,22 @@ async def test_a_queued_message_can_be_taken_back_until_it_is_delivered():
         assert await chat_queue.deliver_next(s, rid) is None
 
 
+async def test_a_message_sent_now_is_delivered_first_when_a_delivery_was_already_waiting():
+    _, rid = await _draft("one")
+    _, three = await _queue(rid, "two", "three")
+
+    async def deliver():
+        async with session_scope() as s:
+            return (await chat_queue.deliver_next(s, rid)).id
+
+    async with session_scope() as s:
+        assert await chat_queue.move_to_front(s, rid, three) is True
+        delivery = asyncio.create_task(deliver())
+        await asyncio.sleep(0.3)
+        assert not delivery.done()
+    assert await asyncio.wait_for(delivery, 5) == three
+
+
 async def test_a_stopped_reply_is_not_tried_again_and_the_queue_goes_on(monkeypatch):
     sid, rid = await _draft("one")
     await _queue(rid, "two")
