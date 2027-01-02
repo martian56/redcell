@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useUI } from '@/store/ui';
 import { useApi } from '@/lib/api';
+import { cn } from '@/lib/cn';
 import { Button, Empty } from '@/components/ui/primitives';
 
 type Status = 'connecting' | 'live' | 'disconnected' | 'error';
@@ -101,12 +102,14 @@ export function DevicePanel() {
 
   if (!sessionId) return <Empty>No active session.</Empty>;
 
+  const showNotice = status === 'disconnected' || status === 'error';
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-none items-center gap-2 border-b border-border bg-bg2 px-3 py-2">
-        <span className="font-mono text-[10px] uppercase tracking-wider text-faint">Device</span>
-        <span className="min-w-0 truncate font-mono text-[10px] text-muted">
-          {status === 'disconnected' || status === 'error'
+        <span className="flex-none font-mono text-[10px] uppercase tracking-wider text-faint">Device</span>
+        <span className={cn('min-w-0 font-mono text-[10px] text-muted', showNotice ? 'whitespace-normal break-words' : 'truncate')}>
+          {showNotice
             ? 'device not up yet (it boots on the first mobile run; Reconnect to retry)'
             : status}
           {operator ? ' · you have control' : ''}

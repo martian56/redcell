@@ -528,4 +528,19 @@ describe('BrowserPanel', () => {
     act(() => h.emit('ses-1', { owner: 'agent', claim: null, rev: 4 }));
     expect(screen.getByText(/agent has control/)).toBeInTheDocument();
   });
+
+  it('wraps error text instead of truncating it, and truncates normal status', async () => {
+    h.start.mockResolvedValueOnce({ ok: false });
+    render(<BrowserPanel />);
+    const errorText = await screen.findByText(/could not start the browser \(is a run active\?\)/);
+    expect(errorText).toHaveClass('whitespace-normal', 'break-words');
+    expect(errorText).not.toHaveClass('truncate');
+    expect(screen.getByRole('button', { name: /^connect$/i })).toHaveClass('flex-none');
+
+    h.start.mockResolvedValueOnce({ ok: true, owner: 'agent' });
+    fireEvent.click(screen.getByRole('button', { name: /^connect$/i }));
+    const connected = await screen.findByText(/^connected/);
+    expect(connected).toHaveClass('truncate');
+    expect(connected).not.toHaveClass('whitespace-normal');
+  });
 });

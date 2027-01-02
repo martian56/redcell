@@ -166,4 +166,19 @@ describe('DevicePanel', () => {
     typeKey();
     expect(socket(1).sent).toEqual([]);
   });
+
+  it('wraps the disconnected hint instead of truncating it, and truncates live status', () => {
+    render(<DevicePanel />);
+    act(() => socket(0).onclose?.());
+    const hint = screen.getByText(/device not up yet/);
+    expect(hint).toHaveClass('whitespace-normal', 'break-words');
+    expect(hint).not.toHaveClass('truncate');
+    expect(screen.getByRole('button', { name: /reconnect/i })).toHaveClass('flex-none');
+
+    fireEvent.click(screen.getByRole('button', { name: /reconnect/i }));
+    act(() => socket(1).onopen?.());
+    const live = screen.getByText('live');
+    expect(live).toHaveClass('truncate');
+    expect(live).not.toHaveClass('whitespace-normal');
+  });
 });
