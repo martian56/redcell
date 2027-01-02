@@ -5,6 +5,7 @@ import { LIVE_RUN_STATUSES, liveRunOf } from '@/app/useConsoleRun';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
+import { loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { serverNow } from '@redcell/api-client';
@@ -1006,12 +1007,13 @@ const NOTHING_QUEUED: ChatMessage[] = [];
 export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
   const api = useApi();
   const qc = useQueryClient();
-  const { data } = useQuery({
+  const query = useQuery({
     queryKey: ['chatQueue', runId],
     queryFn: () => api.chat.queue(runId as string),
     enabled: !!runId,
     refetchInterval: QUEUE_POLL_MS,
   });
+  const { data, refetch: retry } = query;
   const queued = useMemo(() => {
     if (!data?.length) return NOTHING_QUEUED;
     const delivered = new Set(messages.map((m) => m.id));
@@ -1043,7 +1045,7 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
       ),
     onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
   });
-  return { queued, add, remove, sendNow };
+  return { queued, failed: loadFailed(query), retry, add, remove, sendNow };
 }
 
 const REPLY_POLL_MS = 1000;

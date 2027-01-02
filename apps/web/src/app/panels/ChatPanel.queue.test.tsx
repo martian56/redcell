@@ -219,6 +219,15 @@ describe('messages sent while the chat is thinking', () => {
     expect(within(await queue()).getByText('from the other tab')).toBeInTheDocument();
   });
 
+  it('says when the queue could not be loaded and tries again', async () => {
+    const load = vi.spyOn(h.client.chat, 'queue').mockRejectedValue(new Error('500'));
+    renderPanel();
+    const alert = await screen.findByText('Could not load the queued messages.');
+    load.mockResolvedValue([]);
+    fireEvent.click(within(alert.parentElement!).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText('Could not load the queued messages.')).toBeNull());
+  });
+
   it('still shows the queue after a refresh', async () => {
     const view = renderPanel();
     await screen.findByText('What are you testing?');

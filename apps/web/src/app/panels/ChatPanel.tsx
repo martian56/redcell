@@ -559,7 +559,14 @@ export function ChatPanel() {
   const otherLive = liveRun && liveRun.id !== runId && run?.kind !== 'planning' ? liveRun : null;
   const chatRunId = otherLive?.id ?? runId;
   const { messages, liveReply, send: sendMessage, loaded, failed, retry: reload } = useSessionChat(sessionId, chatRunId);
-  const { queued, add: addQueued, remove: unqueue, sendNow } = useChatQueue(chatRunId, messages);
+  const {
+    queued,
+    failed: queueFailed,
+    retry: reloadQueue,
+    add: addQueued,
+    remove: unqueue,
+    sendNow,
+  } = useChatQueue(chatRunId, messages);
   const send = async (...args: Parameters<typeof sendMessage>) => {
     const msg = await sendMessage(...args);
     if (msg?.queued) addQueued(msg);
@@ -1224,6 +1231,11 @@ export function ChatPanel() {
       {otherLive ? (
         <div className="mb-2 text-center text-[12px] text-faint" data-testid="viewing-older-run">
           You are viewing an earlier run. Messages and run controls go to the live run, {otherLive.name}.
+        </div>
+      ) : null}
+      {queueFailed && !failed ? (
+        <div className="mb-2 rounded-xl border border-border bg-panel2">
+          <LoadError what="the queued messages" onRetry={reloadQueue} />
         </div>
       ) : null}
       <QueuedMessages

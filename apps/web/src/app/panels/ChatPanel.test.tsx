@@ -66,6 +66,8 @@ const h = vi.hoisted(() => {
       history: runHistory,
       subscribe: vi.fn(() => () => undefined),
       send,
+      queue: vi.fn(async () => []),
+      replyInProgress: vi.fn(async () => ({ messageId: null })),
     },
     runs: {
       list: vi.fn(async () => runs),
