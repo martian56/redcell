@@ -45,6 +45,30 @@ describe('Combobox in a dialog', () => {
     expect(trigger).toHaveFocus();
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it('returns focus to its trigger when choosing an item', async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <Dialog open onClose={() => undefined} title="Settings">
+        <Combobox
+          items={['alpha']}
+          getKey={(m) => m}
+          getLabel={(m) => m}
+          onSelect={onSelect}
+          trigger="Model"
+          placeholder="Search models"
+        />
+      </Dialog>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Model' });
+    await user.click(trigger);
+    await user.tab();
+    await user.keyboard('{Enter}');
+    expect(onSelect).toHaveBeenCalledWith('alpha');
+    expect(screen.queryByPlaceholderText('Search models')).toBeNull();
+    expect(trigger).toHaveFocus();
+  });
 });
 
 describe('Combobox with more than one page', () => {
