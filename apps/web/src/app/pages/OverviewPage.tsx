@@ -33,6 +33,7 @@ export function OverviewPage() {
   const { data: sessions } = sessionsQuery;
   const { data: setup } = useSetupStatus();
   const dismissAction = useDismissSetupAction();
+  const loading = sessions === undefined;
   const list = sessions ?? [];
 
   if (loadFailed(sessionsQuery)) {
@@ -111,36 +112,38 @@ export function OverviewPage() {
         <div className="kpi">
           <span className="k">Active sessions</span>
           <div className="vrow">
-            <span className="v">{activeCount}</span>
+            <span className="v">{loading ? '-' : activeCount}</span>
           </div>
-          <span className="delta flat">{list.length} total</span>
+          {!loading && <span className="delta flat">{list.length} total</span>}
         </div>
         <div className="kpi">
           <span className="k">Open findings</span>
           <div className="vrow">
-            <span className="v">{totalFindings}</span>
+            <span className="v">{loading ? '-' : totalFindings}</span>
           </div>
-          <div className="sevmini">
-            {SEVERITIES.filter((s) => sevTotals[s] > 0).map((s) => (
-              <i key={s} style={{ background: sevVar(s), width: `${Math.max(8, (sevTotals[s] / totalFindings) * 120)}px` }} />
-            ))}
-          </div>
+          {!loading && (
+            <div className="sevmini">
+              {SEVERITIES.filter((s) => sevTotals[s] > 0).map((s) => (
+                <i key={s} style={{ background: sevVar(s), width: `${Math.max(8, (sevTotals[s] / totalFindings) * 120)}px` }} />
+              ))}
+            </div>
+          )}
         </div>
         <div className="kpi">
           <span className="k">Critical &amp; high</span>
           <div className="vrow">
             <span className="v" style={{ color: 'var(--crit)' }}>
-              {critHigh}
+              {loading ? '-' : critHigh}
             </span>
           </div>
-          <span className="delta warn">needs triage</span>
+          {!loading && <span className="delta warn">needs triage</span>}
         </div>
         <div className="kpi">
           <span className="k">Sessions</span>
           <div className="vrow">
-            <span className="v">{list.length}</span>
+            <span className="v">{loading ? '-' : list.length}</span>
           </div>
-          <span className="delta flat">{list.filter((s) => sessionGroup(s) === 'archived').length} archived</span>
+          {!loading && <span className="delta flat">{list.filter((s) => sessionGroup(s) === 'archived').length} archived</span>}
         </div>
       </div>
 
@@ -149,16 +152,16 @@ export function OverviewPage() {
           <div className="card-h">
             <h3>Findings discovered</h3>
             <span className="cs">· cumulative</span>
-            <span className="rt">{totalFindings} total</span>
+            <span className="rt">{loading ? '-' : `${totalFindings} total`}</span>
           </div>
           <div className="card-b">
-            <AreaChart data={series} />
+            {loading ? <div style={{ height: 200 }} /> : <AreaChart data={series} />}
           </div>
         </div>
         <div className="card">
           <div className="card-h">
             <h3>By severity</h3>
-            <span className="cs">· {totalFindings} open</span>
+            <span className="cs">{loading ? '· -' : `· ${totalFindings} open`}</span>
           </div>
           <div className="card-b">
             <div className="sevlist">
@@ -169,9 +172,9 @@ export function OverviewPage() {
                     {SEVERITY_LABEL[s]}
                   </span>
                   <div className="track">
-                    <i style={{ width: `${(sevTotals[s] / sevMax) * 100}%`, background: sevVar(s) }} />
+                    <i style={{ width: `${loading ? 0 : (sevTotals[s] / sevMax) * 100}%`, background: sevVar(s) }} />
                   </div>
-                  <span className="sc">{sevTotals[s]}</span>
+                  <span className="sc">{loading ? '-' : sevTotals[s]}</span>
                 </div>
               ))}
             </div>
@@ -182,7 +185,7 @@ export function OverviewPage() {
       <div className="card">
         <div className="card-h">
           <h3>Recent sessions</h3>
-          <span className="cs">· {list.length}</span>
+          <span className="cs">{loading ? '· -' : `· ${list.length}`}</span>
           <button type="button" className="btn sm" style={{ marginLeft: 'auto' }} onClick={() => nav('/sessions')}>
             View all
           </button>
