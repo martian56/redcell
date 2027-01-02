@@ -600,6 +600,12 @@ class ChatSendInput(Camel):
     priority: bool = False
     playbooks: list[str] | None = Field(default=None, max_length=8)
 
+    @model_validator(mode="after")
+    def _has_content(self) -> ChatSendInput:
+        if not (self.text.strip() or self.attachments or self.playbooks):
+            raise ValueError("Write a message or attach a file.")
+        return self
+
 
 class CreateDraftSessionInput(Camel):
     text: str = Field(default="", max_length=20000)
