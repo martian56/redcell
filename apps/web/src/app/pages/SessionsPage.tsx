@@ -104,7 +104,9 @@ export function SessionsPage() {
               ) : rows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
-                    No sessions match.
+                    {(sessions ?? []).length === 0
+                      ? 'No sessions yet. Start one with New session.'
+                      : 'No sessions match.'}
                   </td>
                 </tr>
               ) : (
