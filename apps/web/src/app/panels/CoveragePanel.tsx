@@ -82,10 +82,14 @@ export function CoveragePanel() {
               {hosts.map((h) => (
                 <tr key={h.hostId} className="border-b border-border align-top hover:bg-panel2">
                   <td className="px-3 py-2">
-                    <span
-                      className="inline-block h-2.5 w-2.5 rounded-full"
-                      style={{ background: h.tested ? 'var(--green)' : 'var(--red)' }}
-                    />
+                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ background: h.tested ? 'var(--green)' : 'var(--red)' }}
+                      />
+                      <span>{h.tested ? 'Tested' : 'Not tested'}</span>
+                    </span>
                   </td>
                   <td className="px-3 py-2 font-mono text-text">{h.host}</td>
                   <td className="px-3 py-2 font-mono text-faint">{h.ip ?? ''}</td>
