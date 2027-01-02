@@ -44,15 +44,18 @@ CODE = Kind(
             "secrets/keys/tokens, weak or misused crypto, XSS, CSRF, unsafe file uploads, SSTI, and risky "
             "dependencies. For every real issue call record_finding with a PRECISE location (file path and line, "
             "e.g. src/api/users.py:214), a severity, a realistic cvss score (0-10), the CWE, and a concrete "
-            "remediation. Record any secret/key you find with record_loot. This is a read-only review: never "
+            "remediation. Pass the affected source lines with their line numbers (for example from 'nl -ba', "
+            "'rg -n', or 'grep -n') as evidence, not a prose summary. Record any secret/key you find with "
+            "record_loot. This is a read-only review: never "
             "modify, delete, or exfiltrate the code. Keep the phase current with set_phase (Mapping while you learn "
             "the layout, Review once you look for issues, then Reporting).\n")),
         executor("code_role", _executor_role),
         executor("code_read_only", (
             "Use run_command to explore and read code READ-ONLY: 'rg -n <pattern> /src' (or grep -rn), "
-            "'sed -n <a,b>p <file>', 'cat', 'find /src -name ...', 'ls', and 'semgrep --config auto /src' if it "
-            "is installed. Never modify files. Read enough surrounding code to confirm a real issue before "
-            "reporting. When done, call report with a concise summary and, for any confirmed vulnerability, a "
-            "finding with a precise file:line location, severity, and cvss.")),
+            "'nl -ba <file> | sed -n <a,b>p', 'sed -n <a,b>p <file>', 'cat', 'find /src -name ...', 'ls', and "
+            "'semgrep --config auto /src' if it is installed. Never modify files. Read enough surrounding code to "
+            "confirm a real issue before reporting. When done, call report with a concise summary and, for any "
+            "confirmed vulnerability, a finding with a precise file:line location, severity, cvss, and the affected "
+            "source lines with their line numbers as evidence (not a prose summary).")),
     ),
 )

@@ -143,6 +143,9 @@ export function createMockSystem(): ApiClient['system'] {
   });
 
   return {
+    async health() {
+      return { status: 'ok', checks: { db: 'ok', redis: 'ok', storage: 'ok' } };
+    },
     async version() {
       await delay();
       offline();
