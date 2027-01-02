@@ -57,6 +57,8 @@ class FootholdResult:
 
 # Cache detected shell dialect per reverse shell id so we only probe once.
 _SHELL_TYPES: dict[str, str] = {}
+_RECHECK: set[str] = set()
+_CMD_RESET = "(call ) & "
 
 
 def infer_shell_type(label: str | None) -> str | None:
@@ -69,13 +71,21 @@ def infer_shell_type(label: str | None) -> str | None:
     return None
 
 
+def _powershell_script(command: str) -> str:
+    """The command as one line that PowerShell evaluates on its own, so a comment or a syntax error in it
+    cannot swallow what follows. `$_ok` holds the status of its last statement."""
+    lines = [*re.split(r"\r\n|\r|\n", command), "$_ok = $?"]
+    quoted = ", ".join("'" + re.sub("(['\u2018-\u201b])", r"\1\1", line) + "'" for line in lines)
+    return f'Invoke-Expression (({quoted}) -join "`n")'
+
+
 def _format_command(command: str, marker: str, shell_type: str) -> str:
     if shell_type == "cmd":
         # Put echo on its own line so cmd.exe expands %ERRORLEVEL% after command runs.
-        return f"{command}\necho {marker}:%ERRORLEVEL%\n"
+        return f"{_CMD_RESET}{command}\necho {marker}:%ERRORLEVEL%\n"
     if shell_type == "powershell":
         return (
-            f"$global:LASTEXITCODE = $null; {command}; $_ok = $?; "
+            f"$global:LASTEXITCODE = $null; $_ok = $false; {_powershell_script(command)}; "
             f"if ($_ok) {{ $_rc = 0 }} "
             f"elseif ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) {{ $_rc = $LASTEXITCODE }} "
             f"else {{ $_rc = 1 }}; "
@@ -101,13 +111,15 @@ class FootholdRunner:
         self.shell_id = shell_id
         self.settle = settle  # give the subscription time to attach before sending
         self.shell_type = shell_type
+        self._probe: str | None = None
 
     async def detect_shell(self, *, timeout: float = 5.0) -> str:
-        """Probe the shell once to distinguish POSIX, cmd.exe, and PowerShell."""
+        """Probe the shell once to distinguish POSIX, cmd.exe, and PowerShell. A shell whose last command
+        timed out is probed again, since another shell may have been started inside it."""
         cached = _SHELL_TYPES.get(self.shell_id)
-        if cached is not None:
+        if cached is not None and self.shell_id not in _RECHECK:
             return cached
-        probe = "RC" + secrets.token_hex(6)
+        probe = self._probe = "RC" + secrets.token_hex(6)
         echo_literal = f"{probe}:$?:%ERRORLEVEL%"
         cmd_re = re.compile(re.escape(probe) + r":\$\?:(-?\d+)[\r\n]")
         ps_re = re.compile(re.escape(probe) + r":(?:True|False):%ERRORLEVEL%[\r\n]", re.I)
@@ -143,8 +155,17 @@ class FootholdRunner:
                     await task
         if detected is not None:
             _SHELL_TYPES[self.shell_id] = detected
+            _RECHECK.discard(self.shell_id)
             return detected
-        return "posix"
+        return cached or "posix"
+
+    def _clean(self, text: str, command: str, marker: str, kind: str) -> str:
+        if self._probe:
+            text = "".join(line for line in text.splitlines(keepends=True) if self._probe not in line)
+        if kind == "cmd":
+            sent = re.escape(_CMD_RESET + command.split("\n", 1)[0].rstrip("\r"))
+            text = re.sub(rf"\A.*?{sent}\r*\n", "", text, count=1, flags=re.S)
+        return _strip_marker(text, marker)
 
     async def run(self, command: str, *, timeout: float = 30.0) -> FootholdResult:
         kind = (
@@ -173,8 +194,9 @@ class FootholdRunner:
             code = await asyncio.wait_for(task, timeout)
         except TimeoutError:
             task.cancel()
-            return FootholdResult(_strip_marker("".join(collected), marker), None, timed_out=True)
-        return FootholdResult(_strip_marker("".join(collected), marker), code)
+            _RECHECK.add(self.shell_id)
+            return FootholdResult(self._clean("".join(collected), command, marker, kind), None, timed_out=True)
+        return FootholdResult(self._clean("".join(collected), command, marker, kind), code)
 
 
 def _is_echoed_sentinel(line: str, marker_low: str) -> bool:

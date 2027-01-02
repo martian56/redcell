@@ -79,14 +79,15 @@ async def test_foothold_runner_detects_cmd_and_parses_errorlevel():
             probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
             return f"C:\\>echo {probe}:$?:%ERRORLEVEL%\r\n{probe}:$?:0\r\nC:\\>"
         marker = re.search(r"echo (RC[0-9a-f]+):%ERRORLEVEL%", data).group(1)
-        return f"whoami\r\ndesktop\\alice\r\nC:\\>echo {marker}:%ERRORLEVEL%\r\n{marker}:2\r\nC:\\>"
+        return (f"C:\\>(call ) & whoami\ndesktop\\alice\r\n\r\nC:\\>echo {marker}:%ERRORLEVEL%\n"
+                f"{marker}:2\r\n\r\nC:\\>")
 
     bus = _FakeBus(handle)
     runner = pivot.FootholdRunner(bus, "sh-cmd", settle=0.01, shell_type="auto")
     res = await runner.run("whoami", timeout=2)
     assert res.timed_out is False
     assert res.exit_code == 2
-    assert res.output == "whoami\r\ndesktop\\alice"
+    assert res.output == "desktop\\alice"
     assert "%ERRORLEVEL%" in bus.sent[1]
     assert ";" not in bus.sent[1]
 
@@ -205,3 +206,49 @@ def test_format_command_powershell_prioritizes_final_cmdlet_status():
     assert "$_ok = $?" in cmd
     assert "if ($_ok)" in cmd
     assert cmd.index("$_ok = $?") < cmd.index("elseif ($LASTEXITCODE")
+
+
+def test_format_command_cmd_resets_the_status_before_the_command():
+    assert pivot._format_command("echo hi", "RC1", "cmd") == "(call ) & echo hi\necho RC1:%ERRORLEVEL%\n"
+
+
+def test_format_command_powershell_keeps_the_sentinel_out_of_a_comment():
+    cmd = pivot._format_command("Write-Output 'it\u2019s ok' # note\nGet-Date", "RC1", "powershell")
+    assert cmd.count("\n") == 1 and cmd.endswith('Write-Output "RC1:$_rc"\n')
+    assert "('Write-Output ''it\u2019\u2019s ok'' # note', 'Get-Date', '$_ok = $?') -join \"`n\"" in cmd
+
+
+@pytest.mark.asyncio
+async def test_a_late_probe_answer_is_not_shown_as_command_output():
+    pivot._SHELL_TYPES.pop("sh-late", None)
+    probe = ""
+
+    def handle(data: str) -> str | None:
+        nonlocal probe
+        if ":$?:%ERRORLEVEL%" in data:
+            probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
+            return None
+        marker = re.search(r"echo (RC[0-9a-f]+):\$\?", data).group(1)
+        return f"{probe}:0:%ERRORLEVEL%\nroot\n{marker}:0\n"
+
+    runner = pivot.FootholdRunner(_FakeBus(handle), "sh-late", settle=0.01, shell_type="auto")
+    res = await runner.run("whoami", timeout=0.3)
+    assert (res.output, res.exit_code) == ("root", 0)
+
+
+@pytest.mark.asyncio
+async def test_a_shell_that_timed_out_is_probed_again(monkeypatch):
+    monkeypatch.setitem(pivot._SHELL_TYPES, "sh-nested", "cmd")
+
+    def handle(data: str) -> str | None:
+        if ":$?:%ERRORLEVEL%" in data:
+            probe = re.search(r"echo (RC[0-9a-f]+):", data).group(1)
+            return f"{probe}:True:%ERRORLEVEL%\r\n"
+        found = re.search(r'Write-Output "(RC[0-9a-f]+):\$_rc"', data)
+        return f"ok\r\n{found.group(1)}:0\r\n" if found else None
+
+    runner = pivot.FootholdRunner(_FakeBus(handle), "sh-nested", settle=0.01, shell_type="auto")
+    assert (await runner.run("powershell", timeout=0.05)).timed_out
+    res = await runner.run("whoami", timeout=2)
+    assert (res.output, res.exit_code) == ("ok", 0)
+    assert pivot._SHELL_TYPES["sh-nested"] == "powershell" and "sh-nested" not in pivot._RECHECK
