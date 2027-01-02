@@ -167,7 +167,13 @@ function RunDetails({ summary, rows, model }: { summary: string; rows: [string, 
   );
 }
 
-export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
+export function ConsoleHeader({
+  sessionId,
+  onWaitingTitleChange,
+}: {
+  sessionId: string | null;
+  onWaitingTitleChange?: (title: string | null) => void;
+}) {
   const nav = useNavigate();
   const { data: session } = useSession(sessionId);
   const { data: runs } = useRuns(sessionId);
@@ -190,14 +196,25 @@ export function ConsoleHeader({ sessionId }: { sessionId: string | null }) {
   const jumpToApproval = useJumpToApproval();
   const wait = controlRun && !planning ? (controlRun.waitingForOperator ?? null) : null;
   const waitKind = wait?.kind ?? null;
+  const waitTitle = wait
+    ? waitKind === 'approval'
+      ? 'Waiting for approval - REDCELL'
+      : 'Waiting for you - REDCELL'
+    : null;
   useEffect(() => {
-    if (!wait) return;
+    if (onWaitingTitleChange) {
+      onWaitingTitleChange(waitTitle);
+      return () => {
+        onWaitingTitleChange(null);
+      };
+    }
+    if (!waitTitle) return;
     const prev = document.title;
-    document.title = waitKind === 'approval' ? 'Waiting for approval - REDCELL' : 'Waiting for you - REDCELL';
+    document.title = waitTitle;
     return () => {
       document.title = prev;
     };
-  }, [wait, waitKind]);
+  }, [waitTitle, onWaitingTitleChange]);
   const { data: coverage } = useCoverageStats(sessionId);
   const tiles = useWorkspace((s) => s.tiles);
   const popped = useWorkspace((s) => s.popped);
