@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render as baseRender, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render as baseRender, screen, waitFor, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { Shell } from '@redcell/api-client';
@@ -45,6 +45,7 @@ function shell(id: string, over: Partial<Shell>): Shell {
 }
 
 beforeEach(() => {
+  h.close.mockClear();
   h.ui.activeSessionId = 'ses-1';
   useShells.setState({ active: {} });
   h.state.shells = [];
@@ -128,7 +129,38 @@ it('gives each terminal its own labelled close button', () => {
   expect(close).not.toHaveAttribute('tabindex', '-1');
   expect(close.parentElement!.closest('button')).toBeNull();
   fireEvent.click(close);
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
   expect(h.close).toHaveBeenCalledWith('sh-2');
+});
+
+it.each(['running', 'idle'] as const)('asks before closing a shell that is %s', (status) => {
+  h.state.shells = [shell('rev-1', { status })];
+  render(<TerminalsPanel />);
+  const close = screen.getByRole('button', { name: 'Close rev-1' });
+
+  fireEvent.click(close);
+  const dialog = screen.getByRole('dialog', { name: 'Close terminal' });
+  expect(dialog).toHaveTextContent(
+    'Close "rev-1"? It is removed from this session and its output is deleted. This cannot be undone.',
+  );
+  expect(h.close).not.toHaveBeenCalled();
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(h.close).not.toHaveBeenCalled();
+
+  fireEvent.click(close);
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
+  expect(h.close).toHaveBeenCalledTimes(1);
+  expect(h.close).toHaveBeenCalledWith('rev-1');
+});
+
+it('closes a shell that has already ended without a question', () => {
+  h.state.shells = [shell('rev-old', { status: 'closed' })];
+  render(<TerminalsPanel />);
+  fireEvent.click(screen.getByRole('button', { name: 'Close rev-old' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(h.close).toHaveBeenCalledWith('rev-old');
 });
 
 it('keeps the picked terminal in the URL and restores it from there', () => {
@@ -184,7 +216,8 @@ it('moves to a running terminal after you close the selected one', async () => {
     h.state.shells = [shell('sh-1', {}), shell('sh-2', { status: 'closed' })];
     return undefined;
   });
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' })));
+  fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' }));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Close terminal' })));
   view.rerender(<TerminalsPanel />);
 
   expect(screen.getByTestId('terminal')).toHaveAttribute('data-shell', 'sh-1');
@@ -200,6 +233,7 @@ it('keeps the terminal picked while another one is closing', async () => {
   let closed: () => void = () => undefined;
   h.close.mockImplementationOnce(() => new Promise<undefined>((resolve) => { closed = () => resolve(undefined); }));
   fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
   fireEvent.click(screen.getByRole('button', { name: 'sh-3' }));
   h.state.shells = [shell('sh-1', {}), shell('sh-2', { status: 'closed' }), shell('sh-3', {})];
   await act(async () => closed());
@@ -216,6 +250,7 @@ it('leaves a terminal that was picked while it was closing', async () => {
   let closed: () => void = () => undefined;
   h.close.mockImplementationOnce(() => new Promise<undefined>((resolve) => { closed = () => resolve(undefined); }));
   fireEvent.click(screen.getByRole('button', { name: 'Close sh-2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Close terminal' }));
   fireEvent.click(screen.getByRole('button', { name: 'sh-2' }));
   h.state.shells = [shell('sh-1', {}), shell('sh-2', { status: 'closed' })];
   await act(async () => closed());

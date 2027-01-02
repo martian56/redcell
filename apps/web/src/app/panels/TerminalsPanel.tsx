@@ -8,11 +8,12 @@ import { useUrlState } from '@/lib/urlState';
 import { disposeTerminal, readTerminalText, reapTerminals } from '@/lib/terminals';
 import { defaultShell, isShellClosed, orderShells } from '@/lib/shells';
 import { Terminal } from './Terminal';
+import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Icon } from '@/components/ui/Icon';
 import { Reconnecting } from '@/components/ui/Reconnecting';
-import type { ShellKind } from '@redcell/api-client';
+import type { Shell, ShellKind } from '@redcell/api-client';
 
 const KIND_TONE: Record<ShellKind, string> = {
   reverse: 'var(--color-accent)',
@@ -34,6 +35,7 @@ export function TerminalsPanel() {
   const remember = useShells((s) => s.setActive);
   const openShell = useOpenShell(sid);
   const closeShell = useCloseShell(sid);
+  const [confirm, confirmDialog] = useConfirm();
   const ordered = useMemo(() => orderShells(shells ?? []), [shells]);
   const fallback = defaultShell(ordered);
   const current = ordered.find((s) => s.id === (urlShell || remembered)) ?? fallback;
@@ -105,6 +107,19 @@ export function TerminalsPanel() {
     if (shownSession.current === sid) setUrlShell('');
   };
 
+  const askToClose = (shell: Shell) => {
+    if (isShellClosed(shell)) {
+      void closeTab(shell.id);
+      return;
+    }
+    confirm({
+      title: 'Close terminal',
+      body: `Close "${shell.label}"? It is removed from this session and its output is deleted. This cannot be undone.`,
+      action: 'Close terminal',
+      run: () => void closeTab(shell.id),
+    });
+  };
+
   const tabBar = (
     <div className="flex flex-none items-center gap-1 overflow-x-auto border-b border-border bg-bg2 px-2 py-1.5">
       {ordered.map((s) => {
@@ -133,7 +148,7 @@ export function TerminalsPanel() {
               type="button"
               data-tip="Close terminal"
               aria-label={`Close ${s.label}`}
-              onClick={() => void closeTab(s.id)}
+              onClick={() => askToClose(s)}
               className="mr-2 rounded p-0.5 text-faint opacity-0 hover:text-accent hover:bg-panel focus-visible:opacity-100 group-hover:opacity-100"
             >
               <Icon name="close" size={12} />
@@ -192,6 +207,7 @@ export function TerminalsPanel() {
           <Empty>No shells open. Start one with New, or the agent opens them during a run.</Empty>
         )}
       </div>
+      {confirmDialog}
     </div>
   );
 }
