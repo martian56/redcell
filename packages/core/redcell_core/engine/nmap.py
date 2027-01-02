@@ -82,6 +82,20 @@ def scan_problem(output: str) -> str | None:
     return None
 
 
+MAX_SCRIPT_OUTPUT = 500
+
+
+def _scripts(parent: ET.Element | None) -> list[dict[str, str]]:
+    """The NSE scripts reported directly under a port or a hostscript element, with their output."""
+    out: list[dict[str, str]] = []
+    for script in parent.findall("script") if parent is not None else []:
+        text = script.get("output", "").strip()
+        if len(text) > MAX_SCRIPT_OUTPUT:
+            text = f"{text[:MAX_SCRIPT_OUTPUT]}\n[shortened, {len(text) - MAX_SCRIPT_OUTPUT} more characters]"
+        out.append({"id": script.get("id", ""), "output": text})
+    return out
+
+
 def _service_name(service: ET.Element) -> str:
     name = service.get("name", "")
     if service.get("tunnel") != "ssl":
@@ -93,7 +107,8 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
     """Return up hosts with their open ports/services from nmap -oX output. Lines around the XML are ignored.
 
     With -Pn nmap marks every address as up for the reason "user-set". In a scan of several addresses, such a
-    host counts only when it has an open port or ran out of time."""
+    host counts only when it has an open port or ran out of time. A port or host has "scripts" only when NSE
+    scripts reported something for it."""
     hosts: list[dict[str, Any]] = []
     root = _report(xml)
     if root is None:
@@ -118,14 +133,20 @@ def parse_nmap_xml(xml: str) -> list[dict[str, Any]]:
             product = svc.get("product", "") if svc is not None else ""
             version = svc.get("version", "") if svc is not None else ""
             ver = " ".join(x for x in (product, version) if x)
-            ports.append({
+            port = {
                 "port": int(p.get("portid", 0) or 0),
                 "protocol": p.get("protocol", "tcp"),
                 "service": service,
                 "version": ver,
-            })
+            }
+            if scripts := _scripts(p):
+                port["scripts"] = scripts
+            ports.append(port)
         if len(scanned) > 1 and not ports and _is_assumed_up(host) and not _timed_out(host):
             continue
         if addr or hostnames or ports:
-            hosts.append({"ip": addr, "hostnames": hostnames, "ports": ports, "timed_out": _timed_out(host)})
+            found = {"ip": addr, "hostnames": hostnames, "ports": ports, "timed_out": _timed_out(host)}
+            if scripts := _scripts(host.find("hostscript")):
+                found["scripts"] = scripts
+            hosts.append(found)
     return hosts

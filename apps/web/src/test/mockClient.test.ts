@@ -268,6 +268,22 @@ describe('plugins', () => {
     await expect(client.plugins.preview({ source, plugin: 'cloud-kit' })).rejects.toThrow('422');
   });
 
+  it('gives a plugin a new id after another one is removed', async () => {
+    const install = async (input: { source: string; plugin?: string }) => {
+      const preview = await client.plugins.preview(input);
+      const names = preview.skills.filter((k) => !k.reason).map((k) => k.name);
+      return (await client.plugins.install(input, preview.commit, names)).plugin;
+    };
+    const web = await install({ source: 'acme/marketplace', plugin: 'web-kit' });
+    const skills = await install({ source: 'martian56/redcell-skills' });
+    await client.plugins.remove(web.id);
+    const network = await install({ source: 'acme/marketplace', plugin: 'network-kit' });
+
+    expect(new Set([web.id, skills.id, network.id]).size).toBe(3);
+    expect((await client.plugins.list()).map((p) => p.name)).toEqual(['redcell-skills', 'network-kit']);
+    expect((await client.plugins.get(skills.id)).skills.map((k) => k.name)).toEqual(['graphql-testing', 'jwt-testing']);
+  });
+
   it.each([
     'github.com/acme/..',
     'acme/.git',
@@ -879,5 +895,18 @@ describe('demo proxy history', () => {
       targets: ['https://example.com'],
     });
     expect(await c.proxy.history(created.id)).toEqual([]);
+  });
+});
+
+describe('demo interception rules', () => {
+  it('returns rules only for the requested session', async () => {
+    const c = createMockClient();
+    const rule = await c.interceptions.createRule('ses-acme', { pattern: 'nmap' });
+    const acme = await c.interceptions.listRules('ses-acme');
+    const globex = await c.interceptions.listRules('ses-globex');
+    expect(acme).toHaveLength(1);
+    expect(acme[0]!.id).toBe(rule.id);
+    expect(acme[0]!.sessionId).toBe('ses-acme');
+    expect(globex).toEqual([]);
   });
 });
