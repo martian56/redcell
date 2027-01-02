@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import type { LootItem, ProxyEntry } from '@redcell/api-client';
@@ -37,6 +37,7 @@ vi.mock('@/store/ui', () => ({
 
 import { ProxyPanel } from './ProxyPanel';
 import { LootPanel } from './LootPanel';
+import { useToasts } from '@/components/ui/toast';
 
 function renderPanel() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -85,11 +86,16 @@ describe('ProxyPanel filters', () => {
   it('filters by url text and shows an empty state when nothing matches', async () => {
     renderPanel();
     await screen.findByText('http://localhost:8081/rest/products');
+    expect(within(screen.getByRole('status')).getByText('3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('3 requests')).toHaveClass('sr-only');
     const input = screen.getByLabelText('Filter by URL');
     fireEvent.change(input, { target: { value: 'user' } });
+    expect(within(screen.getByRole('status')).getByText('2 of 3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('2 of 3 requests')).toHaveClass('sr-only');
     expect(screen.queryByText('http://localhost:8081/rest/products')).not.toBeInTheDocument();
     expect(screen.getByText('http://localhost:8081/rest/user/login')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: 'nothing-here' } });
+    expect(within(screen.getByRole('status')).getByText('0 of 3')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByText('No requests match the filter.')).toBeInTheDocument();
   });
 
@@ -104,6 +110,20 @@ describe('ProxyPanel filters', () => {
     pickStatus('No status');
     expect(screen.getByText('http://localhost:8081/rest/user/whoami')).toBeInTheDocument();
     expect(screen.queryByText('http://localhost:8081/rest/user/login')).not.toBeInTheDocument();
+  });
+
+  it('counts the rows left by the status, method and url filters together', async () => {
+    renderPanel();
+    await screen.findByText('http://localhost:8081/rest/products');
+    pickStatus('5xx');
+    expect(within(screen.getByRole('status')).getByText('1 of 3')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText('1 of 3 requests')).toHaveClass('sr-only');
+
+    fireEvent.change(screen.getByLabelText('Filter by URL'), { target: { value: 'user' } });
+    expect(within(screen.getByRole('status')).getByText('1 of 3')).toHaveAttribute('aria-hidden', 'true');
+
+    pickMethod('GET');
+    expect(within(screen.getByRole('status')).getByText('0 of 3')).toHaveAttribute('aria-hidden', 'true');
   });
 });
 
@@ -124,6 +144,75 @@ describe('ProxyPanel rows', () => {
     const row = (await screen.findByText('http://localhost:8081/rest/products')).closest('tr')!;
     const when = within(row).getByText(/ago$|^just now$/, { selector: 'td[data-label="When"]' });
     expect(when).toHaveAttribute('data-tip', new Date('2026-12-01T09:00:00Z').toLocaleString());
+  });
+});
+
+describe('ProxyPanel copy buttons', () => {
+  const writeText = vi.fn();
+  const boxes = {
+    requestHeaders: 'Host: localhost:8081\r\nContent-Type: application/json',
+    requestBody: `{"q":"${'a'.repeat(5000)}"}`,
+    responseHeaders: 'Content-Type: text/html\nSet-Cookie: sid=1',
+    responseBody: '  <html>\n\t<body></body>\n</html>\n',
+  };
+  const names = ['request headers', 'request body', 'response headers', 'response body'];
+
+  beforeEach(() => {
+    writeText.mockReset().mockResolvedValue(undefined);
+    useToasts.setState({ toasts: [] });
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText } }));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  async function openRow(detail: Partial<ProxyEntry>) {
+    vi.spyOn(h.api.proxy, 'history').mockResolvedValue([
+      { id: '1', method: 'POST', url: 'http://localhost:8081/login', status: 200, length: '120', ts: '2026-12-01T09:00:00Z', ...detail },
+    ]);
+    renderPanel();
+    fireEvent.click((await screen.findByText('http://localhost:8081/login')).closest('tr')!);
+  }
+
+  const press = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })));
+
+  it('copies the full text of the box it belongs to', async () => {
+    await openRow(boxes);
+    for (const [i, text] of Object.values(boxes).entries()) {
+      const button = screen.getByRole('button', { name: `Copy ${names[i]}` });
+      expect(button).toHaveClass('phone:min-h-[var(--rc-tap-min)]', 'phone:min-w-[var(--rc-tap-min)]');
+      await press(`Copy ${names[i]}`);
+      expect(writeText).toHaveBeenLastCalledWith(text);
+    }
+    expect(writeText).toHaveBeenCalledTimes(4);
+  });
+
+  it('has no button for a box that is not shown', async () => {
+    await openRow({ requestHeaders: 'Host: a', requestBody: '', responseBody: null as unknown as string });
+    expect(screen.getAllByRole('button', { name: /^Copy / })).toHaveLength(1);
+  });
+
+  it('shows the check for 1.5 s after the latest click', async () => {
+    await openRow({ requestHeaders: 'Host: a' });
+    vi.useFakeTimers();
+    await press('Copy request headers');
+    act(() => vi.advanceTimersByTime(1000));
+    await press('Copied request headers');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByRole('button', { name: 'Copied request headers' })).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(600));
+    expect(screen.getByRole('button', { name: 'Copy request headers' })).toBeInTheDocument();
+  });
+
+  it('says so when the browser refuses', async () => {
+    await openRow({ requestHeaders: 'Host: a' });
+    await press('Copy request headers');
+    writeText.mockRejectedValue(new Error('denied'));
+    await press('Copied request headers');
+    expect(useToasts.getState().toasts).toMatchObject([{ title: 'Could not copy to clipboard', tone: 'error' }]);
+    expect(screen.getByRole('button', { name: 'Copy request headers' })).toBeInTheDocument();
   });
 });
 

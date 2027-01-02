@@ -698,3 +698,25 @@ def test_add_values_normalizes_bracketed_ipv6_with_port():
     n.add_values(["[2001:db8::1]:8443", "[10.0.0.5]:8443"])
     assert n.hosts == {"2001:db8::1"}
     assert _ok(check("port_check", {"host": "2001:db8::1"}, n, Budget())).target == "2001:db8::1"
+
+
+@pytest.mark.parametrize(("value", "host"), [
+    ("Example.COM.", "example.com"),
+    ("[::1]", "::1"),
+    ("a b", None),
+    ("-x.com", None),
+    ("", None),
+])
+def test_normalize_host(value, host):
+    assert gate.normalize_host(value) == host
+
+
+@pytest.mark.parametrize(("value", "url"), [
+    ("HTTPS://Example.com", "https://example.com/"),
+    ("http://[::1]:8080/a?b=1#c", "http://[::1]:8080/a?b=1"),
+    ("http://x.com:99999/", None),
+    ("ftp://x.com", None),
+    ("x.com", None),
+])
+def test_normalize_url(value, url):
+    assert gate.normalize_url(value) == url

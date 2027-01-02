@@ -47,10 +47,6 @@ async def delete(s: AsyncSession, shell_id: str) -> bool:
     return True
 
 
-async def list_running(s: AsyncSession) -> list[Shell]:
-    return list((await s.scalars(select(Shell).where(Shell.status == "running"))).all())
-
-
 async def close_stale_reverse(s: AsyncSession, live_ids: set[str]) -> list[str]:
     rows = (await s.scalars(
         select(Shell).where(Shell.kind == "reverse", Shell.status == "running"))).all()
