@@ -39,7 +39,15 @@ function FieldName({ children }: { children: string }) {
   return <span className="sr-only phone:hidden">{children}: </span>;
 }
 
-function PendingRow({ sessionId, event }: { sessionId: string; event: InterceptionEvent }) {
+function PendingRow({
+  sessionId,
+  event,
+  ruleLabel,
+}: {
+  sessionId: string;
+  event: InterceptionEvent;
+  ruleLabel: string;
+}) {
   const { decide, isDeciding } = useDecideInterceptionEvent(sessionId, event.id);
   const send = (status: 'approved' | 'denied', approveToolForRun = false) =>
     decide.mutate(
@@ -57,7 +65,7 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
       </td>
       <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Rule">
         <FieldName>Rule</FieldName>
-        {event.ruleId ? event.ruleId.slice(0, 12) : 'supervised'}
+        {ruleLabel}
       </td>
       <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
         <FieldName>When</FieldName>
@@ -101,11 +109,19 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
 
 function PendingTab({ sessionId }: { sessionId: string }) {
   const query = useInterceptionEvents(sessionId, 'pending');
+  const rulesQuery = useInterceptionRules(sessionId);
   const { data, isLoading } = query;
+  const rulePatterns = new Map(rulesQuery.data?.map((r) => [r.id, r.pattern]) ?? []);
+  const rulesLoaded = rulesQuery.data !== undefined;
 
   if (loadFailed(query)) return <LoadError what="the pending interceptions" onRetry={query.refetch} />;
   if (isLoading) return <div className="grid h-full place-items-center"><Spinner /></div>;
   if (!data || data.length === 0) return <Empty>No pending interceptions.</Empty>;
+
+  const ruleLabel = (ruleId?: string) => {
+    if (!ruleId) return 'Supervised mode';
+    return rulePatterns.get(ruleId) ?? (rulesLoaded ? 'Deleted rule' : ruleId.slice(0, 12));
+  };
 
   return (
     <table className="w-full border-collapse text-xs tbl-cards panel-cards interception-pending-cards">
@@ -119,7 +135,9 @@ function PendingTab({ sessionId }: { sessionId: string }) {
         </tr>
       </thead>
       <tbody>
-        {data.map((ev) => <PendingRow key={ev.id} sessionId={sessionId} event={ev} />)}
+        {data.map((ev) => (
+          <PendingRow key={ev.id} sessionId={sessionId} event={ev} ruleLabel={ruleLabel(ev.ruleId)} />
+        ))}
       </tbody>
     </table>
   );

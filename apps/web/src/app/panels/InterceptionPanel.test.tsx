@@ -9,7 +9,7 @@ const h = vi.hoisted(() => ({
   ui: { activeSessionId: 'ses-1' },
   api: {
     interceptions: {
-      listRules: vi.fn(async () => []),
+      listRules: vi.fn(async (): Promise<unknown[]> => []),
       listEvents: vi.fn(async (): Promise<unknown[]> => []),
       createRule: vi.fn(),
       decideEvent: vi.fn(),
@@ -49,6 +49,7 @@ beforeEach(() => {
   act(() => useToasts.setState({ toasts: [] }));
   h.api.interceptions.createRule.mockReset();
   h.api.interceptions.decideEvent.mockReset();
+  h.api.interceptions.listRules.mockReset().mockResolvedValue([]);
   h.api.interceptions.listEvents.mockReset().mockResolvedValue([]);
 });
 
@@ -259,6 +260,31 @@ describe('InterceptionPanel pending calls', () => {
     await waitFor(() => expect(screen.queryByText('id')).toBeNull());
     expect(screen.queryByText('whoami')).toBeNull();
     expect(screen.getByText('start_listener')).toBeInTheDocument();
+  });
+
+  it('shows the matching rule pattern, Deleted rule, or Supervised mode', async () => {
+    h.api.interceptions.listRules.mockResolvedValue([
+      {
+        id: 'rule-1234567890abcdef',
+        sessionId: 'ses-1',
+        pattern: 'rm -rf',
+        patternType: 'literal',
+        action: 'pause',
+        createdAt: new Date().toISOString(),
+      },
+    ]);
+    h.api.interceptions.listEvents.mockResolvedValue([
+      { ...pending('ev-1', { command: 'rm -rf /tmp/x' }), ruleId: 'rule-1234567890abcdef' },
+      { ...pending('ev-2', { command: 'nmap localhost' }), ruleId: 'rule-deleted-id-999' },
+      pending('ev-3', { command: 'id' }),
+    ]);
+    renderPending();
+
+    expect(await screen.findByText('rm -rf')).toBeInTheDocument();
+    expect(await screen.findByText('Deleted rule')).toBeInTheDocument();
+    expect(screen.getByText('Supervised mode')).toBeInTheDocument();
+    expect(screen.queryByText('rule-1234567')).toBeNull();
+    expect(screen.queryByText('rule-deleted')).toBeNull();
   });
 });
 
