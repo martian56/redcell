@@ -225,6 +225,40 @@ async def test_a_host_excluded_during_the_wait_is_not_touched(monkeypatch):
     assert x.ran == [] and "excluded host" in x.answers["recon"][0]
 
 
+async def test_a_script_for_a_page_outside_the_scope_is_never_put_to_the_operator(monkeypatch):
+    from redcell_core.engine.run import browser_mobile as browser_mod
+
+    state, _ = _setup_fakes(monkeypatch)
+    x = _Executors(monkeypatch, {"recon": [_call("browser_eval", expression="document.title")]})
+    owners = []
+
+    async def location():
+        return {"ok": True, "url": "https://elsewhere.test/"}
+
+    async def owner(_sid):
+        return "agent"
+
+    monkeypatch.setattr(browser_mod.steer, "get_browser_owner", owner)
+    x.runner.scope = "t"
+    x.runner._browser = SimpleNamespace(set_owner=owners.append, location=location)
+    await x.finish()
+    assert x.ran == [] and state["created"] == []
+    assert owners == ["agent"] and "outside the session scope" in x.answers["recon"][0]
+
+
+async def test_a_tool_approved_for_the_run_does_not_start_once_the_objective_is_met(monkeypatch):
+    _setup_fakes(monkeypatch)
+    x = _Executors(monkeypatch, {"recon": [_call("run_command", command="id")]})
+
+    async def approved_while_the_run_ends(*_a, **_k):
+        x.runner._objective_met = True
+        return None
+
+    monkeypatch.setattr(x.runner, "_intercept_tool", approved_while_the_run_ends)
+    await x.finish()
+    assert x.ran == [] and x.answers["recon"][0] == executor_mod._OBJECTIVE_MET_NOTE
+
+
 def _two(monkeypatch):
     return _Executors(monkeypatch, {"recon": [_call("run_command", command="id")],
                                     "web": [_call("run_command", command="whoami"),

@@ -114,6 +114,15 @@ class BrowserMobileMixin:
         return {"ok": False, "error": f"the browser was sent to {excluded[:200]!r}, which is excluded "
                                       f"({', '.join(exclusions)}); the page was closed. Do not follow that path again"}
 
+    async def _eval_page_block(self) -> dict[str, Any] | None:
+        if getattr(self, "_browser", None) is None:
+            return None
+        self._browser.set_owner(await steer.get_browser_owner(self.session_id))
+        loc = await self._browser.location()
+        if not loc.get("ok"):
+            return None
+        return await self._eval_gate(str(loc.get("url") or ""))
+
     async def _eval_gate(self, url: str) -> dict[str, Any] | None:
         if getattr(self, "_engagement_mode", "full") == "read_only":
             return {"ok": False, "error": await self._engagement_refuse(

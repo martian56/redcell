@@ -402,6 +402,8 @@ class ExecutorMixin:
         if cname == "browser_eval":
             if self._engagement_mode == READ_ONLY:
                 return {"error": await self._engagement_refuse(agent_name, cname, "running scripts in the page")}
+            if (blocked := await self._eval_page_block()) is not None:
+                return blocked
             return await self._exclusion_block(str(cargs.get("expression") or ""))
         return None
 
@@ -416,10 +418,12 @@ class ExecutorMixin:
 
         blocked = await self._intercept_tool(cname, cargs, agent_id=agent_id, source=agent_name,
                                              before_asking=before_asking)
-        if blocked is not None or not asked:
+        if blocked is not None:
             return blocked
         if getattr(self, "_objective_met", False) and cname not in _WIND_DOWN_TOOLS:
             return {"error": _OBJECTIVE_MET_NOTE}
+        if not asked:
+            return None
         return await self._exclusion_block(cargs.get("command", "")) if cname == "run_command" else None
 
     async def _delegate(self, agent_name: str, objective: str, budget: int = MAX_EXEC_STEPS,
