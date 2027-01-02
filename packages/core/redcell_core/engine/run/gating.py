@@ -264,9 +264,11 @@ class GatingMixin:
         approved_tools = self.__dict__.setdefault("_approved_tools_for_run", set())
         if tool_name in approved_tools or await steer.is_tool_approved_for_run(self.run_id, tool_name):
             approved_tools.add(tool_name)
-            return None
+            return stopped if getattr(self, "_stop_requested", False) else None
         if before_asking is not None and (refused := await before_asking()) is not None:
             return refused
+        if getattr(self, "_stop_requested", False):
+            return stopped
         event_id = repo_ids.new_id("ie")
         ready = asyncio.Event()
         wait_task = asyncio.ensure_future(self._await_interception_decision(event_id, ready=ready))
@@ -295,32 +297,33 @@ class GatingMixin:
                 if row is not None and row.status == "denied":
                     return {"error": f"tool call '{tool_name}' denied by operator"}
                 approved_tools.add(tool_name)
-                return None
-            await self._event(source, "steer", f"awaiting operator approval for {tool_name}")
-            from ... import events as events_bus
-            await events_bus.emit(self.bus, self.run_id, "interception", "pending",
-                                  json.dumps({"eventId": event_id, "toolName": tool_name}))
-            await self._notify_approval(tool_name, arguments, event_id)
-            done, _ = await asyncio.wait(
-                {wait_task, stop_task},
-                timeout=self._interception_timeout,
-                return_when=asyncio.FIRST_COMPLETED,
-            )
-            decision = wait_task.result() if wait_task in done else None
-            if decision is None and stop_task in done:
-                async with session_scope() as s:
-                    await interceptions_repo.decide_event(s, event_id, "denied", "system", only_pending=True)
-                return stopped
-            if decision is None:
-                async with session_scope() as s:
-                    row = await interceptions_repo.decide_event(
-                        s, event_id, "denied", "timeout", only_pending=True)
-                if row is not None and row.decided_by != "timeout":
-                    decision = row.status
-                else:
-                    await self._event(source, "steer",
-                                      f"no answer in time for {tool_name}; the call was denied and did not run")
-                    return {"error": f"tool call '{tool_name}' was not approved in time and did not run"}
+                decision = "approved"
+            else:
+                await self._event(source, "steer", f"awaiting operator approval for {tool_name}")
+                from ... import events as events_bus
+                await events_bus.emit(self.bus, self.run_id, "interception", "pending",
+                                      json.dumps({"eventId": event_id, "toolName": tool_name}))
+                await self._notify_approval(tool_name, arguments, event_id)
+                done, _ = await asyncio.wait(
+                    {wait_task, stop_task},
+                    timeout=self._interception_timeout,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                decision = wait_task.result() if wait_task in done else None
+                if decision is None and stop_task in done:
+                    async with session_scope() as s:
+                        await interceptions_repo.decide_event(s, event_id, "denied", "system", only_pending=True)
+                    return stopped
+                if decision is None:
+                    async with session_scope() as s:
+                        row = await interceptions_repo.decide_event(
+                            s, event_id, "denied", "timeout", only_pending=True)
+                    if row is not None and row.decided_by != "timeout":
+                        decision = row.status
+                    else:
+                        await self._event(source, "steer",
+                                          f"no answer in time for {tool_name}; the call was denied and did not run")
+                        return {"error": f"tool call '{tool_name}' was not approved in time and did not run"}
         except (asyncio.CancelledError, Exception):
             if created:
                 with contextlib.suppress(Exception):
