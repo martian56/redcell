@@ -791,6 +791,30 @@ describe('messages sent while the chat is busy', () => {
     expect((await client.chat.replyInProgress(run.id)).messageId).toBe(three.id);
   });
 
+  it('lets a queued message answer the question the run asked meanwhile', async () => {
+    vi.useFakeTimers();
+    const settle = async <T,>(work: Promise<T>) => {
+      await vi.advanceTimersByTimeAsync(150);
+      return work;
+    };
+    const runId = 'run-acme-1';
+    const unsub = client.chat.subscribe(runId, () => undefined);
+    try {
+      await vi.advanceTimersByTimeAsync(5300);
+      await settle(client.runs.stop(runId));
+      await settle(client.chat.send(runId, 'one'));
+      expect((await settle(client.chat.send(runId, 'two'))).queued).toBe(true);
+      await settle(client.runs.resume(runId));
+      await vi.advanceTimersByTimeAsync(200);
+      expect((await settle(client.runs.get(runId))).waitingForOperator).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(800);
+      expect((await settle(client.runs.get(runId))).waitingForOperator).toBeNull();
+    } finally {
+      unsub();
+      vi.useRealTimers();
+    }
+  });
+
   it('answers a message sent now before the ones handed to the run', async () => {
     const session = await client.sessions.createDraft({ text: 'Pentest https://shop.acme.io' });
     await client.sessions.update(session.id, { kind: 'network', scope: ['acme.io'], targets: ['https://acme.io'] });

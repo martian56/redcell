@@ -1106,6 +1106,7 @@ export function createMockClient(): ApiClient {
     const { queued: _queued, ...waiting } = waitingMessages.splice(at, 1)[0]!;
     const msg: ChatMessage = { ...waiting, runId: toRun, ts: now() };
     db.chat.push(msg);
+    clearWaiting(toRun);
     chatSubs.get(toRun)?.forEach((cb) => cb(structuredClone(msg)));
     if (planningSession(toRun)) planReply(toRun, msg);
     else runReply(msg);
