@@ -15,6 +15,7 @@ import { liveRunOf, runPath, sessionPath } from './useConsoleRun';
 // The notification is sent just before the finding is committed.
 const FINDING_SAVED_MS = 1000;
 const BUDGET_STOP_TITLE = 'Run stopped at the budget limit';
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'stopped']);
 
 function severityFromText(text: string): string | null {
   const m = text.match(/^\[(critical|high|medium|low|info)\]/i);
@@ -29,12 +30,12 @@ export function LiveNotifier() {
   const runId = liveRunOf(runs)?.id ?? shownRunId;
   const { data: run } = useRun(runId);
   const navigate = useNavigate();
-  const lastStatus = useRef<string | null>(null);
-  const lastRunId = useRef<string | null>(null);
+  const seenStatus = useRef<Map<string, string>>(new Map());
 
-  const focusSession = () => {
-    if (sessionId) navigate(runId ? runPath(sessionId, runId) : sessionPath(sessionId));
+  const focusRun = (targetRunId?: string | null) => {
+    if (sessionId) navigate(targetRunId ? runPath(sessionId, targetRunId) : sessionPath(sessionId));
   };
+  const focusSession = () => focusRun(runId);
 
   const qc = useQueryClient();
 
@@ -126,27 +127,42 @@ export function LiveNotifier() {
 
   // Run status transitions -> completed / failed / stopped by a limit.
   useEffect(() => {
-    const st = run?.status ?? null;
-    const prev = lastStatus.current;
-    if (st && prev && st !== prev && (st === 'completed' || st === 'failed')) {
-      const good = st === 'completed';
-      browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
-        tag: `st-${runId}`,
-        onClick: focusSession,
-      });
+    const candidates = new Map<string, { id: string; status: string; failureReason?: string | null }>();
+    for (const r of runs ?? []) {
+      candidates.set(r.id, r);
     }
-    const reason = run?.failureReason?.trim();
-    if (st === 'stopped' && reason && prev && st !== prev && lastRunId.current === runId) {
-      browserNotify('REDCELL: run stopped at the budget limit', {
-        body: reason,
-        tag: `st-${runId}`,
-        onClick: focusSession,
-      });
+    if (run) {
+      const existing = candidates.get(run.id);
+      if (!existing || TERMINAL_STATUSES.has(run.status) || !TERMINAL_STATUSES.has(existing.status)) {
+        candidates.set(run.id, run);
+      }
     }
-    lastStatus.current = st;
-    lastRunId.current = runId;
+    for (const r of candidates.values()) {
+      const prev = seenStatus.current.get(r.id);
+      if (prev && TERMINAL_STATUSES.has(prev) && !TERMINAL_STATUSES.has(r.status)) {
+        continue;
+      }
+      seenStatus.current.set(r.id, r.status);
+      if (!prev || prev === r.status) continue;
+      if (r.status === 'completed' || r.status === 'failed') {
+        const good = r.status === 'completed';
+        browserNotify(good ? 'REDCELL: run completed' : 'REDCELL: run failed', {
+          tag: `st-${r.id}`,
+          onClick: () => focusRun(r.id),
+        });
+      } else if (r.status === 'stopped') {
+        const reason = r.failureReason?.trim();
+        if (reason) {
+          browserNotify('REDCELL: run stopped at the budget limit', {
+            body: reason,
+            tag: `st-${r.id}`,
+            onClick: () => focusRun(r.id),
+          });
+        }
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [run?.status, runId]);
+  }, [runs, run, runId, sessionId]);
 
   return null;
 }
