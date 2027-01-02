@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -9,9 +9,10 @@ const h = vi.hoisted(() => ({
   ui: { activeSessionId: 'ses-1' },
   api: {
     interceptions: {
-      listRules: vi.fn(async () => []),
+      listRules: vi.fn(async (): Promise<unknown[]> => []),
       listEvents: vi.fn(async (): Promise<unknown[]> => []),
       createRule: vi.fn(),
+      deleteRule: vi.fn(),
       decideEvent: vi.fn(),
     },
   },
@@ -47,7 +48,9 @@ async function submitRule() {
 
 beforeEach(() => {
   act(() => useToasts.setState({ toasts: [] }));
+  h.api.interceptions.listRules.mockReset().mockResolvedValue([]);
   h.api.interceptions.createRule.mockReset();
+  h.api.interceptions.deleteRule.mockReset();
   h.api.interceptions.decideEvent.mockReset();
   h.api.interceptions.listEvents.mockReset().mockResolvedValue([]);
 });
@@ -286,5 +289,61 @@ describe('InterceptionPanel relative times', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('InterceptionPanel delete rule', () => {
+  it('asks for confirmation before deleting a rule and disables Delete while running', async () => {
+    const rule = {
+      id: 'rule-1',
+      sessionId: 'ses-1',
+      pattern: 'nmap',
+      patternType: 'literal',
+      toolFilter: null,
+      action: 'deny',
+      createdAt: new Date().toISOString(),
+    };
+    h.api.interceptions.listRules.mockResolvedValue([rule]);
+    let finish: () => void = () => undefined;
+    h.api.interceptions.deleteRule.mockReturnValue(new Promise<void>((resolve) => { finish = resolve; }));
+
+    const user = userEvent.setup();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <InterceptionPanel />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Rules' }));
+    const rowDelete = await screen.findByRole('button', { name: 'Delete' });
+
+    await user.click(rowDelete);
+    const dialog = await screen.findByRole('dialog', { name: 'Delete rule' });
+    expect(dialog).toHaveTextContent(
+      'Delete the rule for "nmap"? Commands that match it will no longer be paused, allowed or denied by it. This cannot be undone.',
+    );
+    expect(h.api.interceptions.deleteRule).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog', { name: 'Delete rule' })).toBeNull();
+    expect(h.api.interceptions.deleteRule).not.toHaveBeenCalled();
+
+    await user.click(rowDelete);
+    const reopen = await screen.findByRole('dialog', { name: 'Delete rule' });
+    await user.click(within(reopen).getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => expect(h.api.interceptions.deleteRule).toHaveBeenCalledTimes(1));
+    expect(h.api.interceptions.deleteRule).toHaveBeenCalledWith('ses-1', 'rule-1');
+    await waitFor(() => expect(rowDelete).toBeDisabled());
+    expect(rowDelete).toHaveAttribute('aria-busy', 'true');
+    await user.click(rowDelete);
+    expect(h.api.interceptions.deleteRule).toHaveBeenCalledTimes(1);
+
+    h.api.interceptions.listRules.mockResolvedValue([]);
+    await act(async () => finish());
+    await waitFor(() => expect(screen.queryByText('nmap')).toBeNull());
   });
 });
