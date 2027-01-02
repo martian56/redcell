@@ -446,4 +446,37 @@ describe('FindingsPage', () => {
       }
     },
   );
+
+  it('labels the action on a dismissed finding as Reopen', async () => {
+    h.api.findings.setStatus.mockClear();
+    const dismissed: Finding = {
+      id: 'find-dismissed',
+      sessionId: 's1',
+      title: 'Dismissed header note',
+      severity: 'low',
+      cvss: 2.0,
+      location: '/robots.txt',
+      status: 'dismissed',
+      createdAt: '2026-12-29T00:00:00Z',
+    };
+    const origList = h.api.findings.list.getMockImplementation();
+    h.api.findings.list.mockImplementation(async () => [dismissed]);
+
+    try {
+      const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={qc}>
+          <MemoryRouter initialEntries={['/findings?session=s1&finding=find-dismissed']}>
+            <FindingsPage />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const reopen = await screen.findByRole('button', { name: 'Reopen' });
+      expect(screen.queryByRole('button', { name: 'Restore' })).not.toBeInTheDocument();
+      fireEvent.click(reopen);
+      await vi.waitFor(() => expect(h.api.findings.setStatus).toHaveBeenCalledWith('find-dismissed', 'candidate'));
+    } finally {
+      if (origList) h.api.findings.list.mockImplementation(origList);
+    }
+  });
 });
