@@ -166,4 +166,26 @@ describe('SessionsPage', () => {
     expect(screen.getAllByTestId('filter')[2]).toHaveAttribute('data-value', 'default');
     expect(names()).toEqual(['Acme web', 'Umbrella done', 'Globex osint', 'Hooli live', 'Initech draft']);
   });
+
+  it('says there are no sessions yet when the list is empty', () => {
+    const original = h.sessions;
+    h.sessions = [];
+    try {
+      renderPage();
+      expect(screen.getByText('No sessions yet. Start one with New session.')).toBeInTheDocument();
+    } finally {
+      h.sessions = original;
+    }
+  });
+
+  it('says no sessions match when filters hide existing sessions', () => {
+    const original = h.sessions;
+    h.sessions = [original[0]!];
+    try {
+      renderPage('/sessions?status=archived');
+      expect(screen.getByText('No sessions match.')).toBeInTheDocument();
+    } finally {
+      h.sessions = original;
+    }
+  });
 });
