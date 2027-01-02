@@ -245,3 +245,9 @@ async def test_a_shell_that_timed_out_is_probed_again(monkeypatch):
     res = await runner.run("whoami", timeout=2)
     assert (res.output, res.exit_code) == ("ok", 0)
     assert pivot._SHELL_TYPES["sh-nested"] == "powershell" and "sh-nested" not in pivot._RECHECK
+
+
+def test_cmd_output_that_contains_the_sent_line_is_kept():
+    runner = pivot.FootholdRunner(_FakeBus(lambda _data: None), "sh-quiet")
+    text = "header\r\n(call ) & type x.bat\r\nfooter\r\nRCabc:0\r\n"
+    assert runner._clean(text, "type x.bat", "RCabc", "cmd") == "header\r\n(call ) & type x.bat\r\nfooter"

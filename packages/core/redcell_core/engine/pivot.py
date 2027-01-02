@@ -153,8 +153,9 @@ class FootholdRunner:
         if self._probe:
             text = "".join(line for line in text.splitlines(keepends=True) if self._probe not in line)
         if kind == "cmd":
-            sent = re.escape(_CMD_RESET + command.split("\n", 1)[0].rstrip("\r"))
-            text = re.sub(rf"\A.*?{sent}\r*\n", "", text, count=1, flags=re.S)
+            sent = _CMD_RESET + command.split("\n", 1)[0].rstrip("\r")
+            first, _, rest = text.lstrip().partition("\n")
+            text = rest if first.rstrip("\r").endswith(sent) else text
         return _strip_marker(text, marker)
 
     async def run(self, command: str, *, timeout: float = 30.0) -> FootholdResult:
