@@ -7,8 +7,8 @@ export function pluginSourceLabel(source: string): string {
 }
 
 const LEFT_OUT: Record<PluginLeftOut['kind'], [string, string]> = {
-  hooks: ['hook', 'hooks'],
-  mcp: ['MCP server', 'MCP servers'],
+  hooks: ['hook file', 'hook files'],
+  mcp: ['MCP server file', 'MCP server files'],
   agents: ['agent definition', 'agent definitions'],
   scripts: ['script', 'scripts'],
   binaries: ['binary', 'binaries'],

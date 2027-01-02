@@ -36,13 +36,13 @@ describe('plugin labels', () => {
 
   it('describes files that were not imported', () => {
     expect(leftOutText([])).toBe('');
-    expect(leftOutText([{ kind: 'hooks', count: 1 }])).toBe('1 file not imported: 1 hook');
+    expect(leftOutText([{ kind: 'hooks', count: 1 }])).toBe('1 file not imported: 1 hook file');
     expect(
       leftOutText([
         { kind: 'hooks', count: 3 },
         { kind: 'mcp', count: 1 },
       ]),
-    ).toBe('4 files not imported: 3 hooks, 1 MCP server');
+    ).toBe('4 files not imported: 3 hook files, 1 MCP server file');
     expect(
       leftOutText([
         { kind: 'agents', count: 2 },

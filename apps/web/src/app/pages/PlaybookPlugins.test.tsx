@@ -276,7 +276,7 @@ describe('plugins on the playbooks page', () => {
       fireEvent.click(screen.getByRole('button', { name: /^web-kit/ }));
       expect(await screen.findByText('Format: Codex plugin')).toBeInTheDocument();
       expect(url().get('pick')).toBe('web-kit');
-      expect(screen.getByText('6 files not imported: 3 hooks, 2 MCP servers, 1 script')).toBeInTheDocument();
+      expect(screen.getByText('6 files not imported: 3 hook files, 2 MCP server files, 1 script')).toBeInTheDocument();
       expect(screen.getByText('Slash command, 2 KB')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Install 2 playbooks' }));
       await waitFor(() =>
