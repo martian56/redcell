@@ -15,7 +15,7 @@ async def list_for_session(s: AsyncSession, sid: str, *, q: str | None = None,
     if source:
         stmt = stmt.where(Host.source == source)
     stmt = search(stmt, q, [Host.host, Host.ip])
-    stmt = paginate(stmt, limit, offset)
+    stmt = paginate(stmt.order_by(Host.host, Host.id), limit, offset)
     return list((await s.scalars(stmt)).all())
 
 
