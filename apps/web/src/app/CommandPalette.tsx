@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useProxies, useServers, useSessions, useVpnProfiles } from '@/features/hooks';
 import { keepTabInside, useRestoreFocusOnClose } from '@/components/ui/Dialog';
@@ -47,10 +47,11 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
   const { data: proxies } = useProxies();
   const { data: vpnProfiles } = useVpnProfiles();
   const [q, setQ] = useState('');
-  const [active, setActive] = useState(0);
+  const [highlighted, setActive] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
   useRestoreFocusOnClose(panelRef);
 
   const entities = useMemo<Item[]>(
@@ -82,6 +83,8 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
     const hit = (it: Item) => `${it.label} ${it.sub ?? ''} ${it.keywords ?? ''}`.toLowerCase().includes(query);
     return [...ACTIONS, ...PAGES, ...entities].filter(hit).slice(0, 50);
   }, [q, entities]);
+  // A refresh can leave fewer results than before
+  const active = Math.min(highlighted, Math.max(items.length - 1, 0));
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -134,6 +137,12 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
           <input
             ref={inputRef}
             value={q}
+            role="combobox"
+            aria-label="Search"
+            aria-autocomplete="list"
+            aria-expanded={items.length > 0}
+            aria-controls={listId}
+            aria-activedescendant={items.length > 0 ? `${listId}-${active}` : undefined}
             placeholder="Search sessions, servers, proxies, or go to a page…"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
@@ -141,15 +150,21 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
               else if (e.key === 'Escape') onClose();
               else if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setActive((a) => (a + 1) % Math.max(items.length, 1));
+                setActive((active + 1) % Math.max(items.length, 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setActive((a) => (a - 1 + items.length) % Math.max(items.length, 1));
+                setActive((active - 1 + items.length) % Math.max(items.length, 1));
               }
             }}
           />
         </div>
-        <div ref={listRef} className="palette-list">
+        <div
+          ref={listRef}
+          id={listId}
+          role={items.length > 0 ? 'listbox' : undefined}
+          aria-label={items.length > 0 ? 'Results' : undefined}
+          className="palette-list"
+        >
           {items.length === 0 ? (
             <div className="meta" style={{ padding: '14px' }}>
               No matches.
@@ -159,9 +174,13 @@ function CommandPalettePanel({ onClose }: { onClose: () => void }) {
               const header = i === 0 || items[i - 1]!.group !== c.group;
               return (
                 <Fragment key={c.id}>
-                  {header ? <div className="palette-group">{c.group}</div> : null}
+                  {header ? <div role="presentation" className="palette-group">{c.group}</div> : null}
                   <button
                     type="button"
+                    id={`${listId}-${i}`}
+                    role="option"
+                    tabIndex={-1}
+                    aria-selected={i === active}
                     data-index={i}
                     className={`palette-item${i === active ? ' act' : ''}`}
                     onMouseEnter={() => setActive(i)}
