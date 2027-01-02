@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 from app import background
 from app.routers import resources
-from redcell_core.schemas import ChatSendInput
+from fastapi import HTTPException
+from redcell_core.schemas import ChatSendInput, StopReplyInput
 
 RUN = "run-1"
 
@@ -180,3 +181,112 @@ async def test_a_message_that_loses_an_open_question_to_another_is_still_passed_
     await _send("and be quiet")
     await asyncio.wait_for(background.drain(), 3)
     assert chat.log == ["start and be quiet", "reply and be quiet"]
+
+
+@pytest.fixture
+def stops(chat, monkeypatch):
+    record = SimpleNamespace(stopped=[], published=[], lines=[], newest=None)
+
+    async def stop(rid, message_id):
+        record.stopped.append(message_id)
+        return True
+
+    async def publish(channel, payload):
+        record.published.append(payload)
+
+    async def line(rid, text, card=None):
+        record.lines.append((text, card))
+
+    async def newest(s, rid):
+        return record.newest
+
+    monkeypatch.setattr(resources.steer, "stop_reply", stop)
+    monkeypatch.setattr(resources.bus, "publish_json", publish)
+    monkeypatch.setattr(resources, "_post_assistant_line", line)
+    monkeypatch.setattr(resources.chat_repo, "newest", newest)
+    return record
+
+
+async def _stop(message_id=None):
+    await resources.chat_stop(RUN, StopReplyInput(message_id=message_id), None)
+
+
+async def test_stop_names_the_message_being_answered(chat, stops):
+    chat.holder = object()
+    stops.newest = SimpleNamespace(id="m1", role="operator")
+    await _stop("m1")
+    assert stops.stopped == ["m1"]
+    with pytest.raises(HTTPException) as late:
+        await _stop("m0")
+    assert late.value.status_code == 409 and stops.stopped == ["m1"]
+
+
+async def test_stop_without_a_reply_in_progress_is_refused(chat, stops):
+    stops.newest = SimpleNamespace(id="m1", role="operator")
+    with pytest.raises(HTTPException) as idle:
+        await _stop()
+    assert idle.value.status_code == 409 and stops.stopped == []
+
+
+async def test_stop_on_a_live_run_interrupts_commands_and_keeps_the_run(chat, stops):
+    chat.run.status = "running"
+    await _stop()
+    assert stops.published == [{"action": "interrupt"}]
+    assert stops.lines == [("Any running commands were cancelled. The run continues.", {"type": "stopped"})]
+    assert stops.stopped == [] and chat.run.status == "running"
+
+
+async def test_send_now_stops_the_reply_and_goes_ahead_of_the_others(chat, stops, monkeypatch):
+    await _send("one")
+    await _until(lambda: chat.log == ["start one"])
+    await _send("two")
+    third = await _send("three")
+    stops.newest = SimpleNamespace(id="m-one", role="operator")
+
+    async def to_front(s, rid, mid):
+        row = next(r for r in chat.queue if r.id == mid)
+        chat.queue.remove(row)
+        chat.queue.insert(0, row)
+        return True
+
+    async def nothing(*a):
+        return None
+
+    monkeypatch.setattr(resources.chat_queue, "move_to_front", to_front)
+    await resources.chat_send_queued(RUN, third.id, SimpleNamespace(commit=nothing, refresh=nothing))
+    assert stops.stopped == ["m-one"]
+    for text in ("one", "two", "three"):
+        chat.let_go(text)
+    await asyncio.wait_for(background.drain(), 3)
+    assert [line for line in chat.log if line.startswith("start")] == ["start one", "start three", "start two"]
+
+
+async def test_a_stopped_answer_posts_a_note_instead_of_the_reply(monkeypatch):
+    lines = []
+
+    class _Scope:
+        async def __aenter__(self):
+            return None
+
+        async def __aexit__(self, *exc):
+            return False
+
+    async def run(s, rid):
+        return SimpleNamespace(id=rid, status="completed", tokens=0, budget_tokens=0)
+
+    async def line(rid, text, card=None):
+        lines.append((text, card))
+
+    async def stopped(rid, message_ids):
+        return message_ids == {"m1"}
+
+    async def answer(rid, text):
+        return {"kind": "continue", "instruction": text, "text": "On it."}
+
+    monkeypatch.setattr(resources, "session_scope", _Scope)
+    monkeypatch.setattr(resources.runs_repo, "get", run)
+    monkeypatch.setattr(resources, "_post_assistant_line", line)
+    monkeypatch.setattr(resources.steer, "reply_stopped", stopped)
+    monkeypatch.setattr("redcell_core.engine.assistant.answer_run", answer)
+    await resources._answer_chat(RUN, "dig deeper", message_id="m1")
+    assert lines == [("Stopped.", {"type": "stopped"})]

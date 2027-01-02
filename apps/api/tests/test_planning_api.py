@@ -320,3 +320,29 @@ def test_queued_messages_go_to_the_run_when_planning_ends(enqueued, startable, m
         assert c.get(f"/api/v1/runs/{rid}/chat/queue").json() == []
         assert [m["text"] for m in c.get(f"/api/v1/runs/{run_id}/chat").json()] == [t for _, t in steered]
         c.delete(f"/api/v1/sessions/{sid}")
+
+
+def test_send_now_reorders_the_queue_and_stops_the_current_reply(enqueued, monkeypatch):
+    from redcell_core import steer
+    stopped = []
+
+    async def stop(run_id, message_id):
+        stopped.append(message_id)
+        return True
+
+    monkeypatch.setattr(steer, "stop_reply", stop)
+    asyncio.run(_boot())
+    with TestClient(app) as c:
+        _login(c)
+        session = c.post("/api/v1/sessions/draft", json={"text": "plan it"}).json()
+        sid, rid = session["id"], session["activeRunId"]
+        first = c.get(f"/api/v1/runs/{rid}/chat").json()[0]["id"]
+        ids = {t: c.post(f"/api/v1/runs/{rid}/chat", json={"text": t}).json()["id"] for t in ("two", "three", "four")}
+        assert c.post(f"/api/v1/runs/{rid}/chat/queue/{ids['four']}/send").status_code == 204
+        assert stopped == [first] and enqueued[-1] == ("plan_turn", rid)
+        assert [m["text"] for m in c.get(f"/api/v1/runs/{rid}/chat/queue").json()] == ["four", "two", "three"]
+        assert c.post(f"/api/v1/runs/{rid}/chat/queue/msg-gone/send").status_code == 409
+        assert c.post(f"/api/v1/runs/{rid}/chat/stop", json={"messageId": ids["two"]}).status_code == 409
+        assert c.post(f"/api/v1/runs/{rid}/chat/stop", json={"messageId": first}).status_code == 204
+        assert stopped == [first, first]
+        c.delete(f"/api/v1/sessions/{sid}")

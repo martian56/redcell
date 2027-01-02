@@ -146,6 +146,15 @@ async def _planner_busy(s: AsyncSession, run) -> bool:
     return last is not None and last.role == "operator" and last.id not in ((run.planner or {}).get("seen") or [])
 
 
+async def message_being_answered(s: AsyncSession, run) -> str | None:
+    """The newest operator message the planner has not finished with."""
+    session = await sessions_repo.get(s, run.session_id)
+    if session is None or session.status != PLANNING or run.status != PLANNING:
+        return None
+    last = await chat_repo.last_for_run(s, run.id, "operator")
+    return last.id if last is not None and last.id not in ((run.planner or {}).get("seen") or []) else None
+
+
 async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessage:
     if body.playbooks:
         raise HTTPException(422, "Playbooks apply once the run starts. Start the run, then attach them.")
