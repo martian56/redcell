@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { useUI } from '@/store/ui';
 
 const h = vi.hoisted(() => ({
-  session: { data: undefined as unknown, isLoading: false, isError: false },
+  session: { data: undefined as unknown, error: null as unknown, isLoading: false, isError: false, refetch: vi.fn() },
   leave: vi.fn(),
   stop: vi.fn(),
   start: vi.fn(),
@@ -36,7 +36,7 @@ function renderAt(url: string) {
 const SESSION = { id: 'ses-1', name: 'Acme external', kind: 'network', activeRunId: 'run-9' };
 
 beforeEach(() => {
-  h.session = { data: SESSION, isLoading: false, isError: false };
+  h.session = { data: SESSION, error: null, isLoading: false, isError: false, refetch: vi.fn() };
   h.leave.mockReset();
   h.stop.mockReset();
   h.start.mockReset();
@@ -75,7 +75,7 @@ describe('PanelWindowPage', () => {
     const showRun = h.start.mock.calls[0]![3] as (runId: string) => void;
     act(() => showRun('run-9'));
     expect(useUI.getState().activeRunId).toBe('run-9');
-    h.session = { data: { ...SESSION }, isLoading: false, isError: false };
+    h.session = { data: { ...SESSION }, error: null, isLoading: false, isError: false, refetch: vi.fn() };
     view.rerender(
       <MemoryRouter>
         <Routes>
@@ -136,10 +136,10 @@ describe('PanelWindowPage', () => {
   });
 
   it('waits for the session before announcing', () => {
-    h.session = { data: undefined, isLoading: true, isError: false };
+    h.session = { data: undefined, error: null, isLoading: true, isError: false, refetch: vi.fn() };
     const view = renderAt('/sessions/ses-1/panel/chat');
     expect(h.start).not.toHaveBeenCalled();
-    h.session = { data: SESSION, isLoading: false, isError: false };
+    h.session = { data: SESSION, error: null, isLoading: false, isError: false, refetch: vi.fn() };
     view.rerender(
       <MemoryRouter initialEntries={['/sessions/ses-1/panel/chat']}>
         <Routes>
@@ -150,10 +150,42 @@ describe('PanelWindowPage', () => {
     expect(h.start).toHaveBeenCalledWith('ses-1', 'chat', undefined, expect.any(Function));
   });
 
-  it('says so when the session cannot be loaded', () => {
-    h.session = { data: undefined, isLoading: false, isError: true };
+  it('offers a retry when the session cannot be loaded', async () => {
+    const refetch = vi.fn().mockResolvedValue(undefined);
+    h.session = {
+      data: undefined,
+      error: Object.assign(new Error('500'), { status: 500 }),
+      isLoading: false,
+      isError: true,
+      refetch,
+    };
     renderAt('/sessions/ses-1/panel/chat');
-    expect(screen.getByText('This session could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load the session.');
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    });
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows not found without retry when the session request returns 404', () => {
+    h.session = {
+      data: undefined,
+      error: Object.assign(new Error('404'), { status: 404 }),
+      isLoading: false,
+      isError: true,
+      refetch: vi.fn(),
+    };
+    renderAt('/sessions/ses-1/panel/chat');
+    expect(screen.getByText('This session was not found.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  it('says when the session was not found without showing a retry button', () => {
+    h.session = { data: undefined, error: null, isLoading: false, isError: false, refetch: vi.fn() };
+    renderAt('/sessions/ses-1/panel/chat');
+    expect(screen.getByText('This session was not found.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 });
 
