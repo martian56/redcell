@@ -45,7 +45,7 @@ function statusBadge(status: ServerStatus) {
 export function ServersPage() {
   const nav = useNavigate();
   const query = useServers();
-  const { data: servers } = query;
+  const { data: servers, isLoading } = query;
   const create = useCreateServer();
   const test = useTestServer();
 
@@ -144,6 +144,12 @@ export function ServersPage() {
                 <tr>
                   <td colSpan={6}>
                     <LoadError what="the servers" onRetry={query.refetch} />
+                  </td>
+                </tr>
+              ) : isLoading ? (
+                <tr>
+                  <td colSpan={6} className="meta" style={{ padding: '22px', textAlign: 'center' }}>
+                    Loading servers…
                   </td>
                 </tr>
               ) : list.length === 0 ? (
