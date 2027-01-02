@@ -1049,14 +1049,18 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
 }
 
 const REPLY_POLL_MS = 1000;
+export const REPLY_WAIT_MS = 10 * 60_000;
 
-export function useReplyInProgress(runId: string | null, expecting: boolean, lastMessageId?: string): boolean {
+export function useReplyInProgress(runId: string | null, expecting: boolean, last?: ChatMessage): boolean {
   const api = useApi();
+  const lastMessageId = last?.id;
+  const unanswered = () =>
+    last?.role === 'operator' && last.runId === runId && Date.now() - Date.parse(last.ts) < REPLY_WAIT_MS;
   const { data, refetch } = useQuery({
     queryKey: ['replyInProgress', runId],
     queryFn: () => api.chat.replyInProgress(runId as string),
     enabled: !!runId,
-    refetchInterval: (q) => (expecting || q.state.data?.messageId ? REPLY_POLL_MS : false),
+    refetchInterval: (q) => (expecting || unanswered() || q.state.data?.messageId ? REPLY_POLL_MS : false),
   });
   useEffect(() => {
     if (runId && lastMessageId) void refetch();

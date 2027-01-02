@@ -8,6 +8,7 @@ import { useUI } from '@/store/ui';
 import { Button, Spinner } from '@/components/ui/primitives';
 import { draftPlaybooks, readDraft, useChatDrafts } from '@/store/chatDrafts';
 import {
+  REPLY_WAIT_MS,
   useChatQueue,
   useDecideInterceptionEvent,
   useFindings,
@@ -77,7 +78,6 @@ import { Reconnecting } from '@/components/ui/Reconnecting';
 import { MicButton, VoiceBar, canRecord, useVoiceMessage } from './chat/voice';
 
 const MAX_FOCUS = 1000;
-const REPLY_WAIT_MS = 10 * 60_000;
 const LIVE_WAIT_MS = 2 * 60_000;
 
 const STATUS_LABELS: Partial<Record<EventMsg['type'], string>> = {
@@ -651,7 +651,7 @@ export function ChatPanel() {
   const chatStatus = otherLive ? otherLive.status : run?.status;
   const runIsLive = chatStatus === 'running' || chatStatus === 'queued' || chatStatus === 'paused';
   const [expecting, setPending] = useState(false);
-  const replying = useReplyInProgress(runIsLive ? null : chatRunId, expecting, messages[messages.length - 1]?.id);
+  const replying = useReplyInProgress(runIsLive ? null : chatRunId, expecting, messages[messages.length - 1]);
   const pending = expecting || replying;
   const [retrying, setRetrying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);

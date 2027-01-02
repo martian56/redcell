@@ -166,6 +166,28 @@ describe('messages sent while the chat is thinking', () => {
     expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
   });
 
+  it('offers Stop for a message from another tab once the planner gets to it', async () => {
+    const show = new Set<(m: ChatMessage) => void>();
+    const subscribe = h.client.chat.subscribe;
+    vi.spyOn(h.client.chat, 'subscribe').mockImplementation((runId, cb, onLink) => {
+      show.add(cb);
+      return subscribe(runId, cb, onLink);
+    });
+    const inProgress = vi.spyOn(h.client.chat, 'replyInProgress').mockResolvedValue({ messageId: null });
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    const other: ChatMessage = {
+      id: 'm1', runId: h.ui.activeRunId!, role: 'operator', text: 'from the other tab', ts: new Date().toISOString(),
+    };
+    inProgress.mockClear();
+    act(() => show.forEach((cb) => cb(other)));
+    await waitFor(() => expect(inProgress).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
+    inProgress.mockResolvedValue({ messageId: 'm1' });
+    expect(await screen.findByRole('button', { name: 'Stop reply' })).toBeInTheDocument();
+  });
+
   it('stops only the current step of a live run', async () => {
     h.ui.activeSessionId = 'ses-acme';
     h.ui.activeRunId = 'run-acme-1';
