@@ -27,6 +27,7 @@ from .models import (
     ProviderCredential,
     Proxy,
     ProxyEntry,
+    QueuedMessage,
     Report,
     Run,
     Server,
@@ -215,7 +216,7 @@ async def demo() -> None:
             s.add(px)
 
 
-_ALL_MODELS = [ProxyEntry, AgentEdge, Agent, FindingHistory, Finding, Host, Loot, ChatMessage, Shell, Listener,
+_ALL_MODELS = [ProxyEntry, AgentEdge, Agent, FindingHistory, Finding, Host, Loot, ChatMessage, QueuedMessage, Shell, Listener,
                Report, File, Run, Session, Server, Proxy, Provider, ProviderCredential,
                AppSettings, User]
 

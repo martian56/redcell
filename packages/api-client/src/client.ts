@@ -332,6 +332,11 @@ export interface ApiClient {
     history(runId: string, params?: ListQuery): Promise<ChatMessage[]>;
     sessionHistory(sessionId: string, params?: ListQuery): Promise<ChatMessage[]>;
     send(runId: string, text: string, opts?: ChatSendOptions): Promise<ChatMessage>;
+    queue(runId: string): Promise<ChatMessage[]>;
+    unqueue(runId: string, messageId: string): Promise<void>;
+    sendQueued(runId: string, messageId: string): Promise<void>;
+    stopReply(runId: string, messageId?: string): Promise<void>;
+    replyInProgress(runId: string): Promise<{ messageId: string | null }>;
     transcribe(runId: string, fileId: string): Promise<Transcription>;
     speech(messageId: string): Promise<Blob>;
     subscribe(runId: string, cb: (m: ChatMessage) => void, onLink?: LinkListener): Unsubscribe;

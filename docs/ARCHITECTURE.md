@@ -84,6 +84,13 @@ flowchart LR
 - **Run control** - the API publishes `pause`/`resume`/`stop`/`interrupt` on a
   control channel; the worker's control watcher cancels in-flight work.
 - **Steer queue** - operator directives the orchestrator drains at each plan step.
+- **Chat queue** - operator messages sent while the planner, or the chat of a
+  finished run, is still answering wait in `queued_messages` and are delivered in
+  order, each after the reply before it. What is still queued when planning ends
+  goes to the first run as steer. Stopping a reply, or sending a queued message
+  now, names the message being answered in Redis, and the process producing that
+  reply cancels its model call. On a live run Stop is the `interrupt` control
+  action: it cancels running commands and the run carries on.
 - **Checkpoints** - a Postgres store (in the same database) so runs survive restarts.
 
 ## Engagement kinds

@@ -592,6 +592,7 @@ class ChatMessage(Camel):
     playbooks: list[str] | None = None
     card: dict | None = None
     ts: str
+    queued: bool = False
 
 
 class ChatSendInput(Camel):
@@ -599,6 +600,14 @@ class ChatSendInput(Camel):
     attachments: list[ChatAttachment] | None = None
     priority: bool = False
     playbooks: list[str] | None = Field(default=None, max_length=8)
+
+
+class StopReplyInput(Camel):
+    message_id: str | None = None
+
+
+class ReplyInProgress(Camel):
+    message_id: str | None = None
 
 
 class CreateDraftSessionInput(Camel):

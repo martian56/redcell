@@ -18,6 +18,7 @@ from redcell_core.bus import (
     shell_input_channel,
     vpn_control_channel,
 )
+from redcell_core.chat_feed import publish_message
 from redcell_core.config import settings
 from redcell_core.db import session_scope
 from redcell_core.engine import checkpoint
@@ -32,6 +33,7 @@ from redcell_core.logs import get_logger
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import chat_queue
 from redcell_core.repositories import compactions as compactions_repo
 from redcell_core.repositories import coverage as coverage_repo
 from redcell_core.repositories import decisions as decisions_repo
@@ -91,6 +93,7 @@ from redcell_core.schemas import (
     PlanTask,
     ProxyEntry,
     RecentRun,
+    ReplyInProgress,
     Run,
     RunContext,
     Session,
@@ -99,6 +102,7 @@ from redcell_core.schemas import (
     SetFindingStatusInput,
     Shell,
     ShellWriteInput,
+    StopReplyInput,
     UpdateFindingInput,
     UpdateSessionInput,
     User,
@@ -1136,8 +1140,35 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
     att_dicts = await chat_attachments(s, run.session_id, body.attachments)
     answering = await steer.awaiting_token(rid)
     awaiting = answering is not None
+    live = run.status in _LIVE_STATUSES or run.status == "paused"
+    turn = None if awaiting or live else await steer.begin_answering(rid)
+    try:
+        if not awaiting and not (live and body.priority):
+            busy = await steer.answering(rid) if live else turn is None
+            if busy or await chat_queue.waiting(s, rid):
+                waiting = await chat_queue.add(s, rid, body.text, attachments=att_dicts,
+                                               priority=body.priority, playbooks=playbooks)
+                await s.commit()
+                background.spawn(_answer_waiting(rid))
+                return chat_queue.as_message(waiting)
+        schema, reply = await _send_now(s, run, body, att_dicts, playbooks, answering, live)
+        if reply is not None:
+            background.spawn(_in_turn(rid, turn, reply, schema.id) if turn else reply)
+            turn = None
+        return schema
+    finally:
+        if turn:
+            await steer.end_answering(rid, turn)
+
+
+async def _send_now(s: AsyncSession, run, body: ChatSendInput, att_dicts: list[dict] | None,
+                    playbooks: list[str], answering: str | None, live: bool):
+    """Save and show an operator message. Returns it with the work that answers it, or None when it
+    was the answer to an open question."""
+    rid = run.id
+    awaiting = answering is not None
     reopening = bool(playbooks) and not runs_repo.over_budget(run.tokens, run.budget_tokens)
-    queued = not awaiting and (run.status in _LIVE_STATUSES or run.status == "paused" or reopening)
+    queued = not awaiting and (live or reopening)
     msg = await chat_repo.create(s, rid, "operator", body.text,
                                  attachments=att_dicts, priority=body.priority,
                                  playbooks=playbooks)
@@ -1146,7 +1177,10 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
                                              priority=body.priority, playbooks=playbooks,
                                              message_id=msg.id):
         raise HTTPException(503, _STEER_LOST)
+    if not awaiting and not queued:
+        await chat_queue.hold(s, msg)
     await s.commit()
+    answered = awaiting and await steer.clear_awaiting_if(rid, answering)
     channel = chat_channel(rid)
     await bus.publish_json(channel, signed(channel, {
         "id": msg.id, "runId": rid, "role": "operator", "text": body.text,
@@ -1154,13 +1188,163 @@ async def chat_send(rid: str, body: ChatSendInput, s: AsyncSession = Depends(db)
         "playbooks": playbooks or None, "ts": msg.ts,
     }))
 
-    if awaiting:
-        await steer.clear_awaiting_if(rid, answering)
-        return schema
-    background.spawn(_answer_chat(rid, body.text, attachments=att_dicts,
-                                  priority=body.priority, playbooks=playbooks, queued=queued,
-                                  message_id=msg.id))
-    return schema
+    if answered:
+        return schema, None
+    return schema, _answer_chat(rid, body.text, attachments=att_dicts,
+                                priority=body.priority, playbooks=playbooks, queued=queued,
+                                message_id=msg.id)
+
+
+@router.get("/runs/{rid}/chat/queue", response_model=list[ChatMessage])
+async def chat_waiting(rid: str, s: AsyncSession = Depends(db)) -> list[ChatMessage]:
+    await _get_run(s, rid)
+    return [chat_queue.as_message(row) for row in await chat_queue.list_for_run(s, rid)]
+
+
+@router.delete("/runs/{rid}/chat/queue/{mid}", status_code=204)
+async def chat_unqueue(rid: str, mid: str, s: AsyncSession = Depends(db)) -> None:
+    await _get_run(s, rid)
+    if not await chat_queue.remove(s, rid, mid):
+        raise HTTPException(409, "This message is no longer in the queue.")
+    await s.commit()
+
+
+_NO_REPLY = "There is no reply in progress to stop."
+
+
+async def _message_being_answered(s: AsyncSession, run) -> str | None:
+    """The operator message whose reply can be stopped. What a run was sent while live has no reply of its own, but
+    one begun before a resume goes on, so the held message counts and not the run's status."""
+    if run.kind == runs_repo.PLANNING:
+        from .planning import message_being_answered
+        return await message_being_answered(s, run)
+    if not await steer.answering(run.id):
+        return None
+    held = await chat_queue.unanswered(s, run.id)
+    return held.id if held is not None else None
+
+
+@router.get("/runs/{rid}/chat/reply", response_model=ReplyInProgress)
+async def chat_reply_in_progress(rid: str, s: AsyncSession = Depends(db)) -> ReplyInProgress:
+    """The operator message being answered, until its whole turn is over. What the planner says between two steps
+    does not end it."""
+    run = await _get_run(s, rid)
+    if run.kind == runs_repo.PLANNING and not await steer.planning_running(rid):
+        return ReplyInProgress()
+    return ReplyInProgress(message_id=await _message_being_answered(s, run))
+
+
+@router.post("/runs/{rid}/chat/stop", status_code=204)
+async def chat_stop(rid: str, body: StopReplyInput, s: AsyncSession = Depends(db)) -> None:
+    """Stop the reply in progress. On a running run this also cancels the commands that are running, and the run
+    carries on."""
+    run = await _get_run(s, rid)
+    target = await _message_being_answered(s, run)
+    running = run.kind != runs_repo.PLANNING and run.status == "running"
+    if target is not None and body.message_id in (None, target):
+        if not await steer.stop_reply(rid, target):
+            raise HTTPException(503, "The reply could not be stopped. Please try again.")
+    elif not running:
+        raise HTTPException(409, _NO_REPLY)
+    if running:
+        await bus.publish_json(control_channel(rid), {"action": "interrupt"})
+        await _post_assistant_line(rid, "Any running commands were cancelled. The run continues.",
+                                   {"type": "stopped"})
+    if run.kind == runs_repo.PLANNING:
+        await queue.enqueue("plan_turn", rid)
+
+
+@router.post("/runs/{rid}/chat/queue/{mid}/send", status_code=204)
+async def chat_send_queued(rid: str, mid: str, s: AsyncSession = Depends(db)) -> None:
+    """Deliver a queued message now: it goes ahead of the others and the reply in progress is stopped."""
+    run = await _get_run(s, rid)
+    if not await chat_queue.move_to_front(s, rid, mid):
+        raise HTTPException(409, "This message is no longer in the queue.")
+    await s.refresh(run)
+    target = await _message_being_answered(s, run)
+    await s.commit()
+    if target is not None and not await steer.stop_reply(rid, target):
+        raise HTTPException(503, "The reply could not be stopped. The message is next in the queue.")
+    if run.kind == runs_repo.PLANNING:
+        await queue.enqueue("plan_turn", rid)
+    else:
+        background.spawn(_answer_waiting(rid))
+
+
+QUEUE_POLL = 0.5
+QUEUE_RETRY = 5
+
+
+async def _in_turn(rid: str, turn: str, reply, message_id: str) -> None:
+    try:
+        async with steer.keeping_answering(rid, turn):
+            await reply
+            await _settle(message_id)
+        return
+    except steer.AnsweringLost:
+        get_logger("api.chat").warning("lost the chat of run %s during a reply, which will be given again", rid)
+    except Exception:
+        get_logger("api.chat").exception("could not finish a reply in run %s, which will be given again", rid)
+        await asyncio.sleep(QUEUE_RETRY)
+    await _answer_waiting(rid)
+
+
+async def _settle(message_id: str) -> None:
+    async with session_scope() as s:
+        await chat_queue.answered(s, message_id)
+
+
+async def _answer_next(rid: str) -> bool:
+    """Answer the message whose reply was cut off, or deliver the oldest queued one and answer that. False when
+    none is left."""
+    async with session_scope() as s:
+        msg = cut_off = await chat_queue.unanswered(s, rid)
+        if msg is None:
+            msg = await chat_queue.deliver_next(s, rid, keep=True)
+    if msg is None:
+        return False
+    answered = False
+    if cut_off is None:
+        question = await steer.awaiting_token(rid)
+        try:
+            claimed = await steer.clear_awaiting_if(rid, question)
+            await publish_message(bus, msg)
+            answered = claimed
+        except Exception:
+            get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
+    if not answered:
+        await _answer_chat(rid, msg.text, attachments=msg.attachments, priority=msg.priority,
+                           playbooks=msg.playbooks, message_id=msg.id)
+    await _settle(msg.id)
+    return True
+
+
+async def _answer_waiting(rid: str) -> None:
+    """Answer the queued messages of a run one after another, each once the reply before it is done."""
+    while True:
+        turn = await steer.wait_to_answer(rid)
+        if turn is None:
+            await asyncio.sleep(QUEUE_POLL)
+            continue
+        try:
+            async with steer.keeping_answering(rid, turn):
+                if not await _answer_next(rid):
+                    return
+        except Exception:
+            get_logger("api.chat").exception("could not deliver a queued message in run %s", rid)
+            await asyncio.sleep(QUEUE_RETRY)
+
+
+async def resume_waiting_chats() -> None:
+    """Pick up the messages that were still queued or being answered when the API stopped."""
+    try:
+        async with session_scope() as s:
+            waiting = await chat_queue.runs_waiting(s)
+    except Exception:
+        get_logger("api.chat").warning("could not look for queued messages", exc_info=True)
+        return
+    for rid in waiting:
+        background.spawn(_answer_waiting(rid))
 
 
 async def chat_attachments(s: AsyncSession, session_id: str, items) -> list[dict] | None:
@@ -1174,11 +1358,16 @@ async def chat_attachments(s: AsyncSession, session_id: str, items) -> list[dict
         raise HTTPException(422, str(exc)) from None
 
 
-async def _post_assistant_line(rid: str, text: str) -> None:
+async def _post_assistant_line(rid: str, text: str, card: dict | None = None, *,
+                               answers: str | None = None) -> None:
+    """Post a line in the chat. `answers` names the operator message it replies to, which is settled in the same
+    transaction, so a restart neither drops the reply nor repeats it."""
     async with session_scope() as s:
-        m = await chat_repo.create(s, rid, "assistant", text)
+        m = await chat_repo.create(s, rid, "assistant", text, card=card)
+        if answers:
+            await chat_queue.answered(s, answers)
         payload = {"id": m.id, "runId": rid, "role": "assistant", "text": text,
-                   "options": None, "attachments": None, "priority": False, "ts": m.ts}
+                   "options": None, "attachments": None, "priority": False, "card": card, "ts": m.ts}
     await bus.publish_json(chat_channel(rid), payload)
 
 
@@ -1212,8 +1401,10 @@ async def _answer_chat(rid: str, text: str, *,
     keeps the steer for resume; a run that is not live is answered from the orchestrator's
     own saved conversation. Attached playbooks always reopen a finished run, since they only
     mean something when the next executor loads them. `queued` means the send already kept
-    the directive; otherwise a directive Redis did not keep is reported and nothing starts."""
+    the directive; otherwise a directive Redis did not keep is reported and nothing starts.
+    Raises when neither a reply was saved nor the run has the message, so it can be answered again."""
     from redcell_core.engine.assistant import answer_run
+    handed_over = queued
     try:
         async with session_scope() as s:
             run = await runs_repo.get(s, rid)
@@ -1222,12 +1413,14 @@ async def _answer_chat(rid: str, text: str, *,
         status = run.status
 
         async def keep(directive: str) -> bool:
+            nonlocal handed_over
             if queued:
                 return True
             if await _queue_directive(rid, directive, attachments=attachments,
                                       priority=priority, playbooks=playbooks, message_id=message_id):
+                handed_over = True
                 return True
-            await _post_assistant_line(rid, _STEER_LOST)
+            await _post_assistant_line(rid, _STEER_LOST, answers=message_id)
             return False
 
         if status in _LIVE_STATUSES:
@@ -1238,7 +1431,8 @@ async def _answer_chat(rid: str, text: str, *,
         if status == "paused":
             if await keep(text):
                 await _post_assistant_line(
-                    rid, "The run is paused. I will pick up your message when it resumes.")
+                    rid, "The run is paused. I will pick up your message when it resumes.",
+                    answers=message_id)
             return
 
         if playbooks:
@@ -1246,14 +1440,19 @@ async def _answer_chat(rid: str, text: str, *,
         elif queued:
             result = {"kind": "continue", "instruction": text, "text": "Reopening the run to carry that out."}
         else:
-            result = await answer_run(rid, text)
+            try:
+                result = await steer.unless_stopped(rid, {message_id} if message_id else set(),
+                                                    lambda: answer_run(rid, text))
+            except steer.ReplyStopped:
+                await _post_assistant_line(rid, "Stopped.", {"type": "stopped"}, answers=message_id)
+                return
         continuing = result.get("kind") == "continue"
         if continuing and runs_repo.over_budget(run.tokens, run.budget_tokens):
-            await _post_assistant_line(rid, _OUT_OF_TOKENS)
+            await _post_assistant_line(rid, _OUT_OF_TOKENS, answers=message_id)
             return
         if continuing and not await keep(result.get("instruction") or text):
             return
-        await _post_assistant_line(rid, result.get("text") or "(no response)")
+        await _post_assistant_line(rid, result.get("text") or "(no response)", answers=message_id)
         if continuing:
             async with session_scope() as s:
                 transitioned = await runs_repo.start_if_not_running(s, rid)
@@ -1267,6 +1466,7 @@ async def _answer_chat(rid: str, text: str, *,
         get_logger("api.chat").exception("chat answer failed for run %s", rid)
         try:
             await _post_assistant_line(
-                rid, "Sorry, I could not process that message. Please try again.")
+                rid, "Sorry, I could not process that message. Please try again.", answers=message_id)
         except Exception:
-            pass
+            if not handed_over:
+                raise

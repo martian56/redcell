@@ -5,6 +5,7 @@ import { LIVE_RUN_STATUSES, liveRunOf } from '@/app/useConsoleRun';
 import { useApi } from '@/lib/api';
 import { readyProviders, type ProviderRef } from '@/lib/customModel';
 import { errorDetail } from '@/lib/errors';
+import { loadFailed } from '@/components/ui/LoadError';
 import { toast } from '@/components/ui/toast';
 import type { ChatMessage, ChatSendOptions, CreateFindingInput, CreateKnowledgeInput, EventMsg, FindingStatus, InterceptionEvent, NotificationFeed, PluginInput, Run, Settings, UpdateFindingInput, UpdateKnowledgeInput } from '@redcell/api-client';
 import { serverNow } from '@redcell/api-client';
@@ -911,7 +912,7 @@ function useHistoryRetry() {
 }
 
 function isSpokenReply(m: ChatMessage): boolean {
-  return m.role === 'assistant' && (!m.card || m.card.type === 'retry') && !!m.text.trim();
+  return m.role === 'assistant' && (!m.card || m.card.type === 'retry' || m.card.type === 'stopped') && !!m.text.trim();
 }
 
 export function useSessionChat(sessionId: string | null, runId: string | null) {
@@ -993,10 +994,86 @@ export function useSessionChat(sessionId: string | null, runId: string | null) {
   const send = async (text: string, opts?: ChatSendOptions) => {
     if (!runId || (!text.trim() && !opts?.attachments?.length && !opts?.playbooks?.length)) return;
     const msg = await api.chat.send(runId, text.trim(), opts);
-    if (shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
+    if (!msg.queued && shownSession.current === sessionId) setMessages((prev) => mergeChat(prev, [msg]));
+    return msg;
   };
 
   return { messages, liveReply, send, loaded, failed, retry };
+}
+
+const QUEUE_POLL_MS = 3000;
+const NOTHING_QUEUED: ChatMessage[] = [];
+
+export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
+  const api = useApi();
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ['chatQueue', runId],
+    queryFn: () => api.chat.queue(runId as string),
+    enabled: !!runId,
+    refetchInterval: QUEUE_POLL_MS,
+  });
+  const { data, refetch: retry } = query;
+  const queued = useMemo(() => {
+    if (!data?.length) return NOTHING_QUEUED;
+    const delivered = new Set(messages.map((m) => m.id));
+    return data.filter((m) => !delivered.has(m.id));
+  }, [data, messages]);
+  const add = useCallback(
+    (msg: ChatMessage) => {
+      const key = ['chatQueue', msg.runId];
+      void qc.cancelQueries({ queryKey: key });
+      qc.setQueryData<ChatMessage[]>(key, (prev = []) =>
+        prev.some((m) => m.id === msg.id) ? prev : [...prev, msg],
+      );
+    },
+    [qc],
+  );
+  const remove = useMutation({
+    meta: { failure: 'Could not remove the message from the queue.' },
+    mutationFn: (msg: ChatMessage) => api.chat.unqueue(msg.runId, msg.id),
+    onSuccess: (_, msg) =>
+      qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) => prev?.filter((m) => m.id !== msg.id)),
+    onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
+  });
+  const sendNow = useMutation({
+    meta: { failure: 'Could not send the queued message now.' },
+    mutationFn: (msg: ChatMessage) => api.chat.sendQueued(msg.runId, msg.id),
+    onSuccess: (_, msg) =>
+      qc.setQueryData<ChatMessage[]>(['chatQueue', msg.runId], (prev) =>
+        prev?.some((m) => m.id === msg.id) ? [msg, ...prev.filter((m) => m.id !== msg.id)] : prev,
+      ),
+    onSettled: (_, __, msg) => qc.invalidateQueries({ queryKey: ['chatQueue', msg.runId] }),
+  });
+  return { queued, failed: loadFailed(query), retry, add, remove, sendNow };
+}
+
+const REPLY_POLL_MS = 1000;
+export const REPLY_WAIT_MS = 10 * 60_000;
+
+export function useReplyInProgress(runId: string | null, expecting: boolean, last?: ChatMessage): string | null {
+  const api = useApi();
+  const lastMessageId = last?.id;
+  const unanswered = () =>
+    last?.role === 'operator' && last.runId === runId && Date.now() - Date.parse(last.ts) < REPLY_WAIT_MS;
+  const { data, refetch } = useQuery({
+    queryKey: ['replyInProgress', runId],
+    queryFn: () => api.chat.replyInProgress(runId as string),
+    enabled: !!runId,
+    refetchInterval: (q) => (expecting || unanswered() || q.state.data?.messageId ? REPLY_POLL_MS : false),
+  });
+  useEffect(() => {
+    if (runId && lastMessageId) void refetch();
+  }, [runId, lastMessageId, refetch]);
+  return (runId && data?.messageId) || null;
+}
+
+export function useStopReply(runId: string | null) {
+  const api = useApi();
+  return useMutation({
+    meta: { failure: 'Could not stop the reply.' },
+    mutationFn: (messageId?: string) => api.chat.stopReply(runId as string, messageId),
+  });
 }
 
 const eventTime = (e: EventMsg) => {

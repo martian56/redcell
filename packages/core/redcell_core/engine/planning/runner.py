@@ -4,17 +4,23 @@ restricted tools, and keep the conversation for the next turn and for the run th
 from __future__ import annotations
 
 import re
+from collections.abc import Awaitable, Callable
+from functools import partial
 from typing import Any
 
 from cryptography.fernet import InvalidToken
+from sqlalchemy import select
 
 from ... import steer
 from ...bus import Bus, chat_channel
+from ...chat_feed import publish_message
 from ...config import settings
 from ...db import session_scope
 from ...logs import get_logger
+from ...models import Run
 from ...repositories import agents as agents_repo
 from ...repositories import chat as chat_repo
+from ...repositories import chat_queue
 from ...repositories import files as files_repo
 from ...repositories import proxies as proxies_repo
 from ...repositories import runs as runs_repo
@@ -38,6 +44,8 @@ from .heuristics import enrich_proposal
 _log = get_logger("engine.planning")
 
 MAX_STEPS = 8
+STOPPED_NOTE = ("[REDCELL] The operator stopped your reply here. Do not continue it on your own. Wait for what the "
+                "operator says next.")
 TRANSCRIPT_KEEP = 48
 TOOL_RESULT_KEEP = 3000
 PLANNING_STATUS = "planning"
@@ -124,6 +132,8 @@ class PlanningRunner(LiveRunner):
         self._budget = gate.Budget()
         self._catalog = draft.Catalog()
         self._files: list[str] = []
+        self._answering: set[str] = set()
+        self._progress: list[dict[str, Any]] = []
 
     async def _ensure_orchestrator(self, s) -> str:
         agent = await agents_repo.root(s, self.run_id)
@@ -190,14 +200,50 @@ class PlanningRunner(LiveRunner):
         self.backend = None
         self._browser = None
         await self._set_agent("running")
+        answered = False
         try:
-            await self._turn()
+            try:
+                answered = await self._turn()
+            except steer.ReplyStopped:
+                answered = await self._end_stopped()
         finally:
             try:
                 await self._set_agent("idle")
             except Exception:
                 _log.warning("could not mark the planner idle for run %s", self.run_id)
             await self._close_probe()
+        if answered:
+            await self._deliver_next()
+
+    async def _unless_stopped[T](self, work: Callable[[], Awaitable[T]]) -> T:
+        return await steer.unless_stopped(self.run_id, self._answering, work)
+
+    async def _check_stopped(self) -> None:
+        if await steer.reply_stopped(self.run_id, self._answering):
+            raise steer.ReplyStopped(self.run_id)
+
+    async def _end_stopped(self) -> bool:
+        if self.backend is not None:
+            self._probe_ready = True
+        seen = set(self._state.get("seen") or []) | self._answering
+        await self._save([*self._progress, {"role": "user", "content": STOPPED_NOTE}], seen)
+        await self._post("Stopped.", {"type": "stopped"})
+        return True
+
+    async def _deliver_next(self) -> None:
+        """Put the next queued message in the chat and ask for the turn that answers it."""
+        if not await self._still_planning():
+            return
+        async with session_scope() as s:
+            status = await s.scalar(select(Run.status).where(Run.id == self.run_id).with_for_update())
+            msg = await chat_queue.deliver_next(s, self.run_id) if status == PLANNING_STATUS else None
+        if msg is None:
+            return
+        await steer.mark_planning_dirty(self.run_id)
+        try:
+            await publish_message(self.bus, msg)
+        except Exception:
+            _log.warning("could not show a queued message in run %s", self.run_id, exc_info=True)
 
     async def _has_new_input(self) -> bool:
         async with session_scope() as s:
@@ -205,6 +251,8 @@ class PlanningRunner(LiveRunner):
             state = dict(run.planner or {})
             seen = set(state.get("seen") or [])
             if any(m.role == "operator" and m.id not in seen for m in await chat_repo.list_for_run(s, self.run_id)):
+                return True
+            if await chat_queue.waiting(s, self.run_id):
                 return True
             before = state.get("snapshot")
             if not before:
@@ -256,7 +304,8 @@ class PlanningRunner(LiveRunner):
         self._files = [f.filename for f in files]
         return history, dict(self._state.get("snapshot") or {})
 
-    async def _turn(self) -> None:
+    async def _turn(self) -> bool:
+        """True when every message in the chat has been answered, so the next queued one can follow."""
         history, before = await self._read()
         seen = set(self._state.get("seen") or [])
         fresh = [m for m in history if m.role == "operator" and m.id not in seen]
@@ -265,11 +314,14 @@ class PlanningRunner(LiveRunner):
         self._rebuild_named()
         edited = draft.changed_fields(before or None, self._snap) if before else []
         if not fresh and not edited:
-            return
+            return True
         if fresh:
             async with session_scope() as s:
                 await runs_repo.drop_planner_key(s, self.run_id, "confirm")
             self._state.pop("confirm", None)
+        previous = list(self._state.get("messages") or [])
+        self._answering = {m.id for m in fresh}
+        self._progress = [*previous, *({"role": "user", "content": f"[Operator] {m.text}".rstrip()} for m in fresh)]
         new_input: list[dict[str, Any]] = []
         if edited:
             new_input.append({"role": "user", "content": _edit_line(before, self._snap, edited)})
@@ -277,10 +329,12 @@ class PlanningRunner(LiveRunner):
             line = f"[Operator] {m.text}".rstrip()
             if prompt.is_confirmation(m.text):
                 line += "\n" + prompt.NOT_STARTED_NOTE
-            prepared = await self._read_operator_attachments(m.attachments, m.id, stage=False)
+            prepared = await self._unless_stopped(
+                partial(self._read_operator_attachments, m.attachments, m.id, stage=False))
             new_input.append(media.message(line, prepared))
-        previous = list(self._state.get("messages") or [])
         transcript = previous + new_input
+        self._progress = transcript
+        await self._check_stopped()
         try:
             if settings.run_mode != "live":
                 transcript = await self._simulated(transcript, fresh)
@@ -292,18 +346,21 @@ class PlanningRunner(LiveRunner):
                 )
                 await self._post_failure(reason)
                 await self._save(previous, seen)
-                return
+                return False
             else:
                 transcript = await self._converse(transcript)
+        except steer.ReplyStopped:
+            raise
         except Exception as exc:
             info = describe_provider_error(exc, secrets=self._llm_secrets())
             await self._event("planner", "steer", info.activity_line() if info.from_provider else f"planner error: {exc}")
             await self._post_failure(f"The model {self.llm.cfg.provider}/{self.llm.cfg.model} failed: "
                                      f"{info.summary() if info.from_provider else exc}"[:600])
             await self._save(previous, seen)
-            return
+            return False
         seen.update(m.id for m in fresh)
         await self._save(transcript, seen)
+        return True
 
     async def _post_failure(self, reason: str) -> None:
         reason = reason.strip().rstrip(".") + "."
@@ -357,12 +414,14 @@ class PlanningRunner(LiveRunner):
 
     async def _converse(self, transcript: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for step in range(MAX_STEPS + 1):
+            self._progress = transcript
             if not await self._still_planning():
                 return transcript
             last = step == MAX_STEPS
             await self._refresh_files()
-            out, transcript = await self._complete_in_context(
-                transcript, None if last else prompt.TOOLS, source="planner", before=self._preamble())
+            out, transcript = await self._unless_stopped(partial(
+                self._complete_in_context, transcript, None if last else prompt.TOOLS, source="planner",
+                before=self._preamble()))
             calls = [] if last else (out.get("tool_calls") or [])
             text = str(out.get("content") or "").strip()
             transcript = transcript + [self._assistant_msg({**out, "tool_calls": calls})]
@@ -372,10 +431,13 @@ class PlanningRunner(LiveRunner):
                 return transcript
             self._unseen_fields, self._unseen_edits = set(), []
             for call in calls:
+                await self._check_stopped()
                 name = call["name"]
                 args, problem = parse_tool_args(call["arguments"])
                 try:
                     result = not_run_result(name, problem) if problem else await self.dispatch(name, args)
+                except steer.ReplyStopped:
+                    raise
                 except Exception as exc:
                     result = bad_call_result(name, exc)
                     if result is None:
@@ -420,7 +482,7 @@ class PlanningRunner(LiveRunner):
                 self._state["budget_note"] = True
                 await self._post(self._budget_line())
             return verdict
-        return await self._probe(verdict)
+        return await self._unless_stopped(lambda: self._probe(verdict))
 
     def _budget_line(self) -> str:
         return (f"I have used the footprinting budget for planning ({self._budget.calls_used} lookups). I will "

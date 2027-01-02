@@ -8,6 +8,6 @@ import { useChatDrafts } from '@/store/chatDrafts';
 afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
-  useChatDrafts.setState({ drafts: {}, playbooks: {}, priority: {} });
+  useChatDrafts.setState({ drafts: {}, playbooks: {}, priority: {}, queueCollapsed: {} });
   useDraftFiles.setState({ files: {} });
 });

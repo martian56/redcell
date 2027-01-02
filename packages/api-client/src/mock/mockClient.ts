@@ -1090,11 +1090,73 @@ export function createMockClient(): ApiClient {
     db.runs.unshift(run);
     session.status = 'active';
     session.activeRunId = run.id;
+    if (planning) {
+      while (deliverQueued(planning.id, run.id)) continue;
+    }
     return { session, run };
   };
 
-  const planReply = (runId: string, text: string) => {
-    setTimeout(() => {
+  const waitingMessages: ChatMessage[] = [];
+  const answering = new Map<string, { timer: ReturnType<typeof setTimeout>; messageId?: string; begunLive: boolean }>();
+  const unanswered = new Map<string, ChatMessage[]>();
+
+  const deliverQueued = (runId: string, toRun = runId): boolean => {
+    const at = waitingMessages.findIndex((m) => m.runId === runId);
+    if (at < 0) return false;
+    const { queued: _queued, ...waiting } = waitingMessages.splice(at, 1)[0]!;
+    const msg: ChatMessage = { ...waiting, runId: toRun, ts: now() };
+    db.chat.push(msg);
+    clearWaiting(toRun);
+    chatSubs.get(toRun)?.forEach((cb) => cb(structuredClone(msg)));
+    if (planningSession(toRun)) planReply(toRun, msg);
+    else runReply(msg);
+    return true;
+  };
+
+  const answerLater = (runId: string, messageId: string | undefined, ms: number, answer: () => void) => {
+    const timer = setTimeout(() => {
+      answer();
+      answering.delete(runId);
+      answerNext(runId);
+    }, ms);
+    answering.set(runId, { timer, messageId, begunLive: isLive(runId) });
+  };
+
+  const answerNext = (runId: string) => {
+    const msg = unanswered.get(runId)?.shift();
+    if (msg) runReply(msg);
+    else deliverQueued(runId);
+  };
+
+  const isLive = (runId: string) => {
+    const status = db.runs.find((r) => r.id === runId)?.status;
+    return status === 'running' || status === 'queued' || status === 'paused';
+  };
+
+  const replyInProgress = (runId: string) => {
+    const reply = answering.get(runId);
+    return reply && !(reply.begunLive && isLive(runId)) ? reply : undefined;
+  };
+
+  const stopAnswer = (runId: string, next: (runId: string) => void = answerNext): boolean => {
+    const reply = replyInProgress(runId);
+    if (!reply) return false;
+    clearTimeout(reply.timer);
+    answering.delete(runId);
+    postAssistant(runId, 'Stopped.', { type: 'stopped' });
+    next(runId);
+    return true;
+  };
+
+  const runReply = (msg: ChatMessage) => {
+    const { runId } = msg;
+    if (answering.has(runId)) unanswered.set(runId, [...(unanswered.get(runId) ?? []), msg]);
+    else answerLater(runId, msg.id, 950, () => void postAssistant(runId, assistantReply(msg.text)));
+  };
+
+  const planReply = (runId: string, msg?: ChatMessage) => {
+    const text = msg?.text ?? '';
+    answerLater(runId, msg?.id, 900, () => {
       const session = planningSession(runId);
       if (!session) return;
       if (/\bstart\b/i.test(text) && !startProblem(session)) {
@@ -1120,7 +1182,7 @@ export function createMockClient(): ApiClient {
       const hadCard = db.chat.some((m) => m.runId === runId && m.card?.type === 'settings');
       postAssistant(runId, 'I looked at the target and drafted the settings. Change anything below, or start the run when it looks right.');
       postAssistant(runId, '', { type: 'settings', values: after, changed: hadCard ? changed : [] });
-    }, 900);
+    });
   };
 
   return {
@@ -1238,8 +1300,9 @@ export function createMockClient(): ApiClient {
         db.sessions.unshift(session);
         db.runs.unshift(run);
         if (text) {
-          db.chat.push({ id: nid('msg'), runId: run.id, role: 'operator', text, ts: now(), ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
-          planReply(run.id, text);
+          const first: ChatMessage = { id: nid('msg'), runId: run.id, role: 'operator', text, ts: now(), ...(input.attachments?.length ? { attachments: input.attachments } : {}) };
+          db.chat.push(first);
+          planReply(run.id, first);
         }
         return sessionView(session);
       },
@@ -1489,8 +1552,9 @@ export function createMockClient(): ApiClient {
         if (!planningSession(runId)) {
           throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This session has already started.' });
         }
+        if (answering.has(runId)) return;
         const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
-        planReply(runId, last?.text ?? '');
+        planReply(runId, last);
       },
       async plan(runId) {
         await delay();
@@ -2216,34 +2280,73 @@ export function createMockClient(): ApiClient {
           ...(opts?.priority ? { priority: true } : {}),
           ...(opts?.playbooks?.length ? { playbooks: opts.playbooks } : {}),
         };
+        const planning = planningSession(runId);
+        if (planning && opts?.playbooks?.length) {
+          throw unprocessable('Playbooks apply once the run starts. Start the run, then attach them.');
+        }
+        const pending = pendingStart.delete(runId);
+        const lastSaid = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'assistant');
+        const starting = !!planning && pending && lastSaid?.card?.type === 'start' && CONFIRM.test(text);
+        const live = isLive(runId);
+        const asked = !!db.runs.find((r) => r.id === runId)?.waitingForOperator;
+        const direct = starting || asked || (live && !!opts?.priority);
+        const busy = waitingMessages.some((m) => m.runId === runId) || !!replyInProgress(runId);
+        if (busy && !direct) {
+          const waiting: ChatMessage = { ...msg, queued: true };
+          waitingMessages.push(waiting);
+          return structuredClone(waiting);
+        }
         db.chat.push(msg);
         clearWaiting(runId);
-        const planning = planningSession(runId);
         if (planning) {
-          if (opts?.playbooks?.length) throw unprocessable('Playbooks apply once the run starts. Start the run, then attach them.');
-          const pending = pendingStart.delete(runId);
-          const lastSaid = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'assistant');
-          if (pending && lastSaid?.card?.type === 'start' && CONFIRM.test(text)) {
+          if (starting) {
             const problem = startProblem(planning);
             if (problem) postAssistant(runId, `The run cannot start yet. ${problem}`);
             else beginRun(planning);
           } else {
-            planReply(runId, text);
+            planReply(runId, msg);
           }
           return structuredClone(msg);
         }
-        setTimeout(() => {
-          const reply: ChatMessage = {
-            id: nid('msg'),
-            runId,
-            role: 'assistant',
-            text: assistantReply(text),
-            ts: now(),
-          };
-          db.chat.push(reply);
-          chatSubs.get(runId)?.forEach((cb) => cb(structuredClone(reply)));
-        }, 950);
+        runReply(msg);
         return structuredClone(msg);
+      },
+      async queue(runId) {
+        await delay();
+        return structuredClone(waitingMessages.filter((m) => m.runId === runId));
+      },
+      async unqueue(runId, messageId) {
+        await delay();
+        const at = waitingMessages.findIndex((m) => m.runId === runId && m.id === messageId);
+        if (at < 0) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This message is no longer in the queue.' });
+        }
+        waitingMessages.splice(at, 1);
+      },
+      async sendQueued(runId, messageId) {
+        await delay();
+        const at = waitingMessages.findIndex((m) => m.runId === runId && m.id === messageId);
+        if (at < 0) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'This message is no longer in the queue.' });
+        }
+        waitingMessages.unshift(...waitingMessages.splice(at, 1));
+        if (!stopAnswer(runId, deliverQueued)) deliverQueued(runId);
+      },
+      async replyInProgress(runId) {
+        await delay();
+        return { messageId: replyInProgress(runId)?.messageId ?? null };
+      },
+      async stopReply(runId, messageId) {
+        await delay();
+        const reply = replyInProgress(runId);
+        const stopped = !!reply && (!messageId || messageId === reply.messageId) && stopAnswer(runId);
+        if (db.runs.find((r) => r.id === runId)?.status === 'running') {
+          postAssistant(runId, 'Any running commands were cancelled. The run continues.', { type: 'stopped' });
+          return;
+        }
+        if (!stopped) {
+          throw Object.assign(new Error('409 Conflict'), { status: 409, detail: 'There is no reply in progress to stop.' });
+        }
       },
       async transcribe(runId) {
         await delay(400);

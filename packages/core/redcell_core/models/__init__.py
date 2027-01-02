@@ -6,7 +6,7 @@ class Base(DeclarativeBase):
 
 
 from .agent import Agent, AgentEdge  # noqa: E402
-from .chat import ChatMessage  # noqa: E402
+from .chat import ChatMessage, QueuedMessage  # noqa: E402
 from .compaction import ContextCompaction  # noqa: E402
 from .coverage import CoverageEntry  # noqa: E402
 from .decision import Decision  # noqa: E402
@@ -43,7 +43,7 @@ from .vpn_profile import VpnProfile  # noqa: E402
 __all__ = [
     "Base", "User", "Provider", "AppSettings", "Session", "Run", "Agent",
     "AgentEdge", "Finding", "FindingHistory", "Shell", "Listener", "ProxyEntry", "Host", "Loot",
-    "ChatMessage", "CoverageEntry", "Event", "Server", "Proxy", "File", "Report",
+    "ChatMessage", "QueuedMessage", "CoverageEntry", "Event", "Server", "Proxy", "File", "Report",
     "ProviderCredential", "Notification", "Secret", "SessionServer", "IntelEntity",
     "IntelRelation", "InterceptionRule", "InterceptionEvent",
     "EngagementMemory", "KnowledgeEntry", "Decision", "SkillRecord", "VpnProfile", "TargetArtifact",

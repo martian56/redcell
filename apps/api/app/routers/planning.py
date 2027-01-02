@@ -6,16 +6,19 @@ confirms a start card the planner showed. Nothing the planner reads or says can 
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
-from redcell_core import queue
-from redcell_core.bus import bus, chat_channel
+from redcell_core import queue, steer
+from redcell_core.bus import bus
+from redcell_core.chat_feed import publish_message
 from redcell_core.db import session_scope
 from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.planning.heuristics import provisional_name
 from redcell_core.engine.planning.prompt import is_confirmation
 from redcell_core.logs import get_logger
+from redcell_core.models import Run as RunRow
 from redcell_core.models import Session as SessionRow
 from redcell_core.repositories import agents as agents_repo
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import chat_queue
 from redcell_core.repositories import runs as runs_repo
 from redcell_core.repositories import sessions as sessions_repo
 from redcell_core.repositories import settings as settings_repo
@@ -29,7 +32,6 @@ from redcell_core.schemas import (
     StartSessionOutput,
 )
 from redcell_core.security import current_user
-from redcell_core.signing import signed
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,13 +51,7 @@ async def _default_model(s: AsyncSession) -> tuple[str, str]:
 
 
 async def _publish(row) -> None:
-    channel = chat_channel(row.run_id)
-    payload = {
-        "id": row.id, "runId": row.run_id, "role": row.role, "text": row.text, "options": row.options,
-        "attachments": row.attachments, "priority": row.priority, "playbooks": row.playbooks,
-        "card": row.card, "ts": row.ts,
-    }
-    await bus.publish_json(channel, signed(channel, payload) if row.role == "operator" else payload)
+    await publish_message(bus, row)
 
 
 @router.post("/sessions/draft", response_model=Session,
@@ -121,7 +117,17 @@ async def begin_run(s: AsyncSession, sid: str):
     await sessions_repo.set_active_run(s, sid, run.id)
     await agents_repo.add(s, {"run_id": run.id, "name": "orchestrator", "role": "root", "status": "running",
                              "action": "planning the engagement", "calls": 0})
+    if planning is not None:
+        await _hand_over_queued(s, planning.id, run.id)
     return session, run
+
+
+async def _hand_over_queued(s: AsyncSession, planning_id: str, run_id: str) -> None:
+    """Messages the planner had not reached go to the run, which reads them at its first step."""
+    while (msg := await chat_queue.deliver_next(s, planning_id, to_run=run_id)) is not None:
+        if not await steer.push_steer(run_id, msg.text, attachments=msg.attachments, priority=msg.priority,
+                                      message_id=msg.id):
+            raise HTTPException(503, "The queued messages could not be passed to the run. Please try again.")
 
 
 @router.post("/sessions/{sid}/start", response_model=StartSessionOutput)
@@ -133,23 +139,48 @@ async def start_session(sid: str, s: AsyncSession = Depends(db)) -> StartSession
     return out
 
 
+async def _planner_busy(s: AsyncSession, run) -> bool:
+    if await chat_queue.waiting(s, run.id) or await steer.planning_running(run.id):
+        return True
+    last = await chat_repo.newest(s, run.id)
+    return last is not None and last.role == "operator" and last.id not in ((run.planner or {}).get("seen") or [])
+
+
+async def message_being_answered(s: AsyncSession, run) -> str | None:
+    """The newest operator message the planner has not finished with."""
+    session = await sessions_repo.get(s, run.session_id)
+    if session is None or session.status != PLANNING or run.status != PLANNING:
+        return None
+    last = await chat_repo.last_for_run(s, run.id, "operator")
+    return last.id if last is not None and last.id not in ((run.planner or {}).get("seen") or []) else None
+
+
 async def planning_chat(s: AsyncSession, run, body: ChatSendInput) -> ChatMessage:
     if body.playbooks:
         raise HTTPException(422, "Playbooks apply once the run starts. Start the run, then attach them.")
     rid, sid = run.id, run.session_id
     text = body.text.strip()
     attachments = await chat_attachments(s, sid, body.attachments)
-    msg = await chat_repo.create(s, rid, "operator", text, attachments=attachments)
-    schema = ChatMessage.model_validate(msg)
+    await s.execute(select(RunRow.id).where(RunRow.id == rid).with_for_update())
+    await s.refresh(run)
     session = await sessions_repo.get(s, sid)
     planning = session is not None and session.status == PLANNING and run.status == PLANNING
+    busy = planning and await _planner_busy(s, run)
     claimed = planning and await runs_repo.drop_planner_key(s, rid, "confirm")
+    files = [a for a in attachments or [] if not a.get("voice")]
+    starting = claimed and not files and is_confirmation(text)
+    if busy and not starting:
+        waiting = await chat_queue.add(s, rid, text, attachments=attachments)
+        await s.commit()
+        await queue.enqueue("plan_turn", rid)
+        return chat_queue.as_message(waiting)
+    msg = await chat_repo.create(s, rid, "operator", text, attachments=attachments)
+    schema = ChatMessage.model_validate(msg)
     await s.commit()
     await _publish(msg)
     if not planning:
         return schema
-    files = [a for a in attachments or [] if not a.get("voice")]
-    if claimed and not files and is_confirmation(text):
+    if starting:
         try:
             _, started = await begin_run(s, sid)
             started_id = started.id

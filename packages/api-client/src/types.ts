@@ -567,6 +567,8 @@ export interface ChatMessage {
   playbooks?: string[] | null;
   card?: ChatCard | null;
   ts: ISODate;
+  /** The chat was busy, so the message waits for the reply before it. */
+  queued?: boolean;
 }
 
 export interface SessionSettingsValues {
@@ -594,7 +596,8 @@ export type SettingsField = keyof SessionSettingsValues;
 export type ChatCard =
   | { type: 'settings'; values: SessionSettingsValues; changed: SettingsField[] }
   | { type: 'start'; summary: string; values: SessionSettingsValues }
-  | { type: 'retry' };
+  | { type: 'retry' }
+  | { type: 'stopped' };
 
 export interface StartSessionResult {
   session: Session;

@@ -194,6 +194,7 @@ async def test_planning_runner_turn_posts_message_when_provider_key_is_unreadabl
 
     monkeypatch.setattr(planning_runner_mod.chat_repo, "list_for_run",
                         AsyncMock(return_value=[SimpleNamespace(id="op-1", role="operator")]))
+    monkeypatch.setattr(planning_runner_mod.chat_queue, "waiting", AsyncMock(return_value=False))
 
     bus = _Bus()
     await planning_runner_mod.PlanningRunner(bus, "run-plan-1").turn()

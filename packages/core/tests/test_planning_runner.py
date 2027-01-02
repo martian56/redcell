@@ -16,6 +16,7 @@ from redcell_core.engine.planning import settings as draft
 from redcell_core.engine.planning.runner import PlanningRunner, run_planning_turn
 from redcell_core.engine.vpn import VpnError
 from redcell_core.repositories import chat as chat_repo
+from redcell_core.repositories import chat_queue
 from redcell_core.repositories import provider_credentials as creds_repo
 from redcell_core.repositories import providers as providers_repo
 from redcell_core.repositories import runs as runs_repo
@@ -894,3 +895,108 @@ async def test_exclusion_saved_mid_turn_blocks_the_next_planner_probe(monkeypatc
     assert blocked.get("blocked") is True
     assert "not named by the operator" in blocked["error"]
     assert probed == ["app.acme.com"]
+
+
+async def _queue(rid, *texts):
+    async with session_scope() as s:
+        return [(await chat_queue.add(s, rid, text)).id for text in texts]
+
+
+async def test_queued_messages_get_one_reply_each_in_order(monkeypatch):
+    monkeypatch.setattr(settings, "run_mode", "sim")
+    asked = []
+
+    async def answer(self, transcript, fresh):
+        asked.append([m.text for m in fresh])
+        await self._post(f"Reply to {fresh[0].text}")
+        return transcript
+
+    monkeypatch.setattr(PlanningRunner, "_simulated", answer)
+    sid, rid = await _draft("one")
+    ids = await _queue(rid, "two", "three")
+    bus = _Bus()
+    await run_planning_turn(bus, rid)
+    _, run, chat, _ = await _state(sid, rid)
+    assert asked == [["one"], ["two"], ["three"]]
+    assert [m.text for m in chat] == ["one", "Reply to one", "two", "Reply to two", "three", "Reply to three"]
+    assert [p["id"] for _, p in bus.sent if p.get("role") == "operator"] == ids
+    assert set(ids) <= set(run.planner["seen"])
+    async with session_scope() as s:
+        assert await chat_queue.list_for_run(s, rid) == []
+
+
+async def test_queued_messages_wait_while_the_one_before_has_no_reply(monkeypatch):
+    sid, rid = await _draft("one")
+    await _queue(rid, "two")
+    monkeypatch.setattr(settings, "run_mode", "live")
+    r = PlanningRunner(_Bus(), rid)
+    monkeypatch.setattr(r, "_has_key", lambda: False)
+    await r.turn()
+    _, _, chat, _ = await _state(sid, rid)
+    assert [m.text for m in chat if m.role == "operator"] == ["one"]
+    assert chat[-1].card == {"type": "retry"}
+    async with session_scope() as s:
+        assert [m.text for m in await chat_queue.list_for_run(s, rid)] == ["two"]
+
+
+async def test_a_queued_message_can_be_taken_back_until_it_is_delivered():
+    _, rid = await _draft("one")
+    two, three = await _queue(rid, "two", "three")
+    async with session_scope() as s:
+        assert await chat_queue.remove(s, rid, two) is True
+        assert await chat_queue.remove(s, rid, two) is False
+        assert await chat_queue.remove(s, "run-other", three) is False
+    async with session_scope() as s:
+        delivered = await chat_queue.deliver_next(s, rid)
+        assert (delivered.id, delivered.role, delivered.text) == (three, "operator", "three")
+        assert await chat_queue.remove(s, rid, three) is False
+        assert await chat_queue.deliver_next(s, rid) is None
+
+
+async def test_a_delivered_message_is_kept_until_it_is_answered():
+    _, rid = await _draft("one")
+    two, three = await _queue(rid, "two", "three")
+    async with session_scope() as s:
+        assert (await chat_queue.deliver_next(s, rid, keep=True)).id == two
+    async with session_scope() as s:
+        assert (await chat_queue.unanswered(s, rid)).id == two
+        assert [m.id for m in await chat_queue.list_for_run(s, rid)] == [three]
+        assert await chat_queue.remove(s, rid, two) is False
+        assert await chat_queue.move_to_front(s, rid, two) is False
+        await chat_queue.answered(s, three)
+        await chat_queue.answered(s, two)
+    async with session_scope() as s:
+        assert await chat_queue.unanswered(s, rid) is None
+        assert (await chat_queue.deliver_next(s, rid)).id == three
+        assert await chat_queue.waiting(s, rid) is False
+
+
+async def test_a_message_sent_now_is_delivered_first_when_a_delivery_was_already_waiting():
+    _, rid = await _draft("one")
+    _, three = await _queue(rid, "two", "three")
+
+    async def deliver():
+        async with session_scope() as s:
+            return (await chat_queue.deliver_next(s, rid)).id
+
+    async with session_scope() as s:
+        assert await chat_queue.move_to_front(s, rid, three) is True
+        delivery = asyncio.create_task(deliver())
+        await asyncio.sleep(0.3)
+        assert not delivery.done()
+    assert await asyncio.wait_for(delivery, 5) == three
+
+
+async def test_a_stopped_reply_is_not_tried_again_and_the_queue_goes_on(monkeypatch):
+    sid, rid = await _draft("one")
+    await _queue(rid, "two")
+    _, _, chat, _ = await _state(sid, rid)
+    assert await steer.stop_reply(rid, chat[0].id)
+    r, _ = await _turn(rid, [_call("request_start", summary="Go"), _say("should not be said")], monkeypatch)
+    _, run, chat, _ = await _state(sid, rid)
+    assert r.llm.seen == []
+    assert [(m.role, m.text) for m in chat] == [("operator", "one"), ("assistant", "Stopped."), ("operator", "two")]
+    assert chat[1].card == {"type": "stopped"} and not run.planner.get("confirm")
+    await _turn(rid, [_say("Reply to two")], monkeypatch)
+    _, _, chat, _ = await _state(sid, rid)
+    assert chat[-1].text == "Reply to two"
