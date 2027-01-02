@@ -768,7 +768,7 @@ describe('messages sent while the chat is busy', () => {
   it('queues behind a reply that is still being given after the run resumed', async () => {
     const runId = 'run-acme-1';
     await client.runs.stop(runId);
-    const one = await client.chat.send(runId, 'one');
+    await client.chat.send(runId, 'one');
     await client.runs.resume(runId);
     const two = await client.chat.send(runId, 'two');
     expect(two.queued).toBe(true);
