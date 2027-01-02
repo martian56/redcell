@@ -28,7 +28,7 @@ describe('ConsoleHeader while planning', () => {
         <ConsoleHeader sessionId="ses-1" />
       </MemoryRouter>,
     );
-    expect(screen.getByRole('button', { name: 'Run details' })).toHaveTextContent(/^\$0\.04$/);
+    expect(screen.getByRole('button', { name: 'Run details: $0.04' })).toHaveTextContent(/^\$0\.04$/);
     expect(screen.queryByText(/00:00:00/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Start run' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New run' })).toBeNull();
@@ -41,7 +41,7 @@ describe('ConsoleHeader while planning', () => {
         <ConsoleHeader sessionId="ses-1" />
       </MemoryRouter>,
     );
-    const details = screen.getByRole('button', { name: 'Run details' });
+    const details = screen.getByRole('button', { name: /^Run details: / });
     expect(details).toHaveTextContent(/^Cost unknown$/);
     fireEvent.click(details);
     expect(screen.getByText('Unknown')).toBeInTheDocument();

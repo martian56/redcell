@@ -5,7 +5,7 @@ import { useCreateServer, useServers, useTestServer } from '@/features/hooks';
 import { Button } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
 import { Dialog } from '@/components/ui/Dialog';
-import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, GroupField, Segmented, TextInput } from '@/components/ui/fields';
 import { toast } from '@/components/ui/toast';
 import { errorDetail } from '@/lib/errors';
 import { useFormError } from '@/lib/useFormError';
@@ -231,7 +231,7 @@ export function ServersPage() {
           <Field label="SSH username">
             <TextInput value={form.username} onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))} />
           </Field>
-          <Field label="Auth method">
+          <GroupField label="Auth method">
             <Segmented
               value={form.authMethod}
               options={[
@@ -240,7 +240,7 @@ export function ServersPage() {
               ]}
               onChange={(v) => setForm((f) => ({ ...f, authMethod: v }))}
             />
-          </Field>
+          </GroupField>
           {form.authMethod === 'password' ? (
             <Field label="Password">
               <TextInput

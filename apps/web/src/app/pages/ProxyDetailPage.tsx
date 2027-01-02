@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useProxyById, useRemoveProxy, useTestProxy, useUpdateProxy } from '@/features/hooks';
 import { Button, Empty, Spinner, StatusDot } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
-import { Field, FormError, Segmented, TextInput } from '@/components/ui/fields';
+import { Field, FormError, GroupField, Segmented, TextInput } from '@/components/ui/fields';
 import { useConfirm } from '@/components/ui/ConfirmDialog';
 import { Icon } from '@/components/ui/Icon';
 import { toast } from '@/components/ui/toast';
@@ -189,7 +189,7 @@ export function ProxyDetailPage() {
               <Field label="URL" hint="http://host:8080 or socks5://host:1080">
                 <TextInput value={form.url} onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))} />
               </Field>
-              <Field label="Kind">
+              <GroupField label="Kind">
                 <Segmented
                   value={form.kind}
                   options={[
@@ -199,8 +199,8 @@ export function ProxyDetailPage() {
                   ]}
                   onChange={(v) => setForm((f) => ({ ...f, kind: v }))}
                 />
-              </Field>
-              <Field label="Auth">
+              </GroupField>
+              <GroupField label="Auth">
                 <Segmented
                   value={form.auth}
                   options={[
@@ -209,7 +209,7 @@ export function ProxyDetailPage() {
                   ]}
                   onChange={(v) => setForm((f) => ({ ...f, auth: v }))}
                 />
-              </Field>
+              </GroupField>
               {form.auth === 'credentials' ? (
                 <div className="grid grid-cols-2 gap-3.5">
                   <Field label="Username">

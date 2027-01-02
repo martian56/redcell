@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 import pytest
 from redcell_core.engine.tools import EXECUTOR_TOOLS
@@ -71,6 +72,41 @@ def test_parse_frontmatter_bracket_list(tmp_path):
     assert skill.keywords == ["one", "two", "three"]
     assert skill.tools == ["nmap_scan", "record_finding"]
     assert skill.kinds == []
+
+
+def test_comment_after_a_frontmatter_value_is_dropped():
+    skill = parse_skill_text(
+        "---\n"
+        "name: Gamma # the short name\n"
+        "description: \"Covers issue #4 # and more\" # one line\n"
+        "kinds: [network, general] # comment\n"
+        "keywords: # one on each line\n"
+        "  - c#  # the language\n"
+        "  - 'a # b' # quoted\n"
+        "  # not a keyword\n"
+        "tools: nmap_scan, record_finding # both\n"
+        "public_targets_only: true # reason\n"
+        "---\n"
+        "Gamma body.\n"
+    )
+    assert skill.name == "Gamma"
+    assert skill.description == "Covers issue #4 # and more"
+    assert skill.kinds == ["network", "general"]
+    assert skill.keywords == ["c#", "a # b"]
+    assert skill.tools == ["nmap_scan", "record_finding"]
+    assert skill.public_targets_only is True
+
+
+@pytest.mark.parametrize("raw,shown", [
+    ("Don't touch C# code # note", "Don't touch C# code"),
+    ("'It''s # one' # note", "It's # one"),
+    ('"a \\" # b" # note', 'a " # b'),
+    ('"first # line\n  second # line" # note', "first # line second # line"),
+    ("first # note\n  second # note", "first second"),
+    (">-\n  folded # text", "folded # text"),
+])
+def test_comment_in_a_description(raw, shown):
+    assert parse_skill_text(f"---\nname: Delta\ndescription: {raw}\n---\nBody.\n").description == shown
 
 
 @pytest.mark.parametrize(("raw", "expected"), [
@@ -411,6 +447,20 @@ def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog, monkeypatch):
 
 
 
+@pytest.mark.parametrize("front, field, value", [
+    ('keywords: ["first\n  second # line"]', "keywords", ["first second # line"]),
+    ('keywords: ["first\n  # second", b] # both', "keywords", ["first # second", "b"]),
+    ("keywords: [a, # one\n  b # two\n  ]", "keywords", ["a", "b"]),
+    ('description:\n  "first # line\n  second # line" # note', "description", "first # line second # line"),
+    ('description: "first\n  # second"', "description", "first # second"),
+    ("description: it is\n  plain # note\n  text", "description", "it is plain text"),
+])
+def test_frontmatter_quotes_stay_open_over_several_lines(front, field, value):
+    extra = "" if field == "description" else "description: d\n"
+    skill = parse_skill_text(f"---\nname: n\n{extra}{front}\n---\nBody")
+    assert getattr(skill, field) == value
+
+
 @pytest.mark.parametrize("term,haystack,found", [
     (".env", "look for .env files", True),
     (".git", "is .git exposed", True),
@@ -421,3 +471,12 @@ def test_parse_skill_warns_on_unknown_kind(tmp_path, caplog, monkeypatch):
 ])
 def test_keywords_match_whole_words(term, haystack, found):
     assert _matches(term, haystack) is found
+
+
+def test_an_open_bracket_before_many_hash_signs_is_read_in_linear_time():
+    hashes = "#" * (1 << 20)
+    started = time.perf_counter()
+    text = f"---\nname: x\ndescription: [{hashes}\n---\nbody"
+    assert parse_skill_text(text).description == f"[{hashes}"
+    # The scan took over 30 seconds here when each # searched the rest of the value.
+    assert time.perf_counter() - started < 5
