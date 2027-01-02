@@ -46,6 +46,11 @@ const NOTHING_FROM: Record<KnowledgeOrigin | 'all', string> = {
 
 const CATEGORIES = ['technique', 'pitfall', 'vulnerability', 'configuration', 'credential', 'general'];
 
+function preview(text: string) {
+  const chars = Array.from(text);
+  return chars.length > 200 ? `${chars.slice(0, 200).join('').trimEnd()}...` : text;
+}
+
 function ConfidenceBar({ value }: { value: number }) {
   const pct = Math.round(value * 100);
   return (
@@ -376,6 +381,13 @@ export function KnowledgePage() {
     }
   };
 
+  const openEntry = (entry: KnowledgeEntry) => {
+    setTab('knowledge');
+    if (origin !== 'all' && knowledgeOrigin(entry.source) !== origin) setOrigin('all');
+    setSelected(entry.id);
+    if (entry.id === selected) selectedRow.current?.scrollIntoView?.({ block: 'nearest' });
+  };
+
   const askDelete = (entry: { id: string; content: string }) =>
     confirm({
       title: 'Delete knowledge entry',
@@ -456,14 +468,21 @@ export function KnowledgePage() {
               searchResults.map((item, i) => {
                 const isMemory = 'summary' in item;
                 return (
-                  <div key={`sr-${i}`} className="fitem" style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }}>
+                  <button
+                    key={`sr-${i}`}
+                    type="button"
+                    aria-haspopup={isMemory ? 'dialog' : undefined}
+                    className="fitem w-full text-left"
+                    style={{ padding: '10px 14px', borderBottom: '1px solid var(--line)' }}
+                    onClick={() => (isMemory ? setOpenMemory(item as EngagementMemory) : openEntry(item as KnowledgeEntry))}
+                  >
                     <span className="tagpill" style={{ fontSize: 10, padding: '1px 6px', marginRight: 8 }}>
                       {isMemory ? 'engagement' : 'knowledge'}
                     </span>
                     <span className="ftt">
-                      {isMemory ? (item as EngagementMemory).summary.slice(0, 200) : (item as KnowledgeEntry).content.slice(0, 200)}
+                      {preview(isMemory ? (item as EngagementMemory).summary : (item as KnowledgeEntry).content)}
                     </span>
-                  </div>
+                  </button>
                 );
               })
             )}
