@@ -96,3 +96,40 @@ it('reports the first connection of a terminal before its first output', () => {
   expect(seen).toEqual([true, 'plain output']);
   stop();
 });
+
+it('reconnects open sockets on demand without reporting a drop and catches up once subscribed', () => {
+  const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
+  const link: boolean[] = [];
+  const stop = api.chat.subscribe('run-1', () => undefined, (up) => link.push(up));
+  last().onopen?.();
+  last().onmessage?.(SUBSCRIBED);
+  expect(link).toEqual([]);
+
+  api.reconnectLive?.();
+  expect(FakeSocket.all).toHaveLength(2);
+  expect(link).toEqual([]);
+
+  last().onopen?.();
+  last().onmessage?.(SUBSCRIBED);
+  expect(link).toEqual([true]);
+
+  stop();
+  api.reconnectLive?.();
+  expect(FakeSocket.all).toHaveLength(2);
+});
+
+it('reconnects immediately when a socket is waiting to retry', () => {
+  const api = createHttpClient('http://x/api/v1', 'ws://x/ws');
+  const link: boolean[] = [];
+  const stop = api.chat.subscribe('run-1', () => undefined, (up) => link.push(up));
+  last().onclose?.();
+  expect(link).toEqual([false]);
+
+  api.reconnectLive?.();
+  expect(FakeSocket.all).toHaveLength(2);
+
+  last().onopen?.();
+  last().onmessage?.(SUBSCRIBED);
+  expect(link).toEqual([false, true]);
+  stop();
+});

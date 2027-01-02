@@ -235,6 +235,8 @@ async def create_session(body: CreateSessionInput, s: AsyncSession = Depends(db)
         await _check_server(s, body.server_id)
     for sv in body.servers:
         await _check_server(s, sv.server_id)
+        if sv.role not in session_servers_repo.VALID_ROLES:
+            raise HTTPException(422, f"invalid server role: {sv.role}")
     if problem := source_problem(body.kind, body.source):
         raise HTTPException(422, problem)
     exclusions = [e.strip() for e in body.exclusions if e.strip()]

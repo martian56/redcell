@@ -14,6 +14,7 @@ import { MobileDrawer } from './MobileDrawer';
 import { NotificationsBell } from './NotificationsBell';
 import { RecentRuns } from './RecentRuns';
 import { PullToRefresh } from './PullToRefresh';
+import { LiveUpdatesNotice } from '@/components/ui/LiveUpdatesNotice';
 import { SIDEBAR_GROUPS } from './nav';
 import { Icon } from '@/components/ui/Icon';
 
@@ -294,6 +295,7 @@ export function DashboardShell() {
             <Icon name="theme" />
           </button>
         </header>
+        <LiveUpdatesNotice />
         {consoleId ? (
           <div className="console-body">
             <Suspense fallback={<div className="route-loading" />}>

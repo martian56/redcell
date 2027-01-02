@@ -8,7 +8,7 @@ import {
   useDeleteInterceptionRule,
   useDecideInterceptionEvent,
 } from '@/features/hooks';
-import { timeAgo } from '@/lib/format';
+import { TimeAgo } from '@/components/ui/TimeAgo';
 import { cn } from '@/lib/cn';
 import { Button, Empty, Spinner } from '@/components/ui/primitives';
 import { LoadError, loadFailed } from '@/components/ui/LoadError';
@@ -61,7 +61,7 @@ function PendingRow({ sessionId, event }: { sessionId: string; event: Intercepti
       </td>
       <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
         <FieldName>When</FieldName>
-        {timeAgo(event.createdAt)}
+        <TimeAgo iso={event.createdAt} />
       </td>
       <td className="px-3 py-2 panel-card-actions">
         <span className="flex flex-wrap items-center gap-1.5">
@@ -253,7 +253,7 @@ function RulesTab({ sessionId }: { sessionId: string }) {
                       {rule.action}
                     </span>
                   </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Created">{timeAgo(rule.createdAt)}</td>
+                  <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="Created"><TimeAgo iso={rule.createdAt} /></td>
                   <td className="px-3 py-2 panel-card-actions">
                     <Button
                       variant="ghost"
@@ -310,7 +310,7 @@ function HistoryTab({ sessionId }: { sessionId: string }) {
             </td>
             <td className="px-3 py-2 font-mono text-[11px] text-muted" data-label="Decided by">{ev.decidedBy || '-'}</td>
             <td className="px-3 py-2 font-mono text-[11px] text-faint" data-label="When">
-              {ev.decidedAt ? timeAgo(ev.decidedAt) : '-'}
+              {ev.decidedAt ? <TimeAgo iso={ev.decidedAt} /> : '-'}
             </td>
           </tr>
         ))}

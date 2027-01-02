@@ -43,12 +43,6 @@ async def last_for_run(s: AsyncSession, run_id: str, role: str) -> ChatMessage |
     return (await s.scalars(stmt)).first()
 
 
-async def operator_count(s: AsyncSession, run_id: str) -> int:
-    stmt = select(func.count()).select_from(ChatMessage).where(
-        ChatMessage.run_id == run_id, ChatMessage.role == "operator")
-    return int(await s.scalar(stmt) or 0)
-
-
 async def counts_by_run(s: AsyncSession, run_ids: list[str]) -> dict[str, int]:
     if not run_ids:
         return {}
