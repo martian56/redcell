@@ -82,6 +82,7 @@ export function Dropdown<T extends string>({
   block = false,
   disabled = false,
   label,
+  className,
 }: {
   value?: T;
   options: DropdownOption<T>[];
@@ -92,6 +93,7 @@ export function Dropdown<T extends string>({
   width?: number;
   block?: boolean;
   disabled?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -208,7 +210,7 @@ export function Dropdown<T extends string>({
   };
 
   return (
-    <div ref={ref} className={cn('relative', block && 'w-full')}>
+    <div ref={ref} className={cn('relative', block && 'w-full', className)}>
       <button
         ref={triggerRef}
         type="button"

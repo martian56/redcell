@@ -140,7 +140,7 @@ describe('Workspace maximize', () => {
     );
     const id = chatTile();
     fireEvent.click(buttonFor(id, 'Maximize panel'));
-    fireEvent.click(screen.getByRole('button', { name: 'Run details' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Run details: / }));
     expect(screen.getByRole('dialog', { name: 'Run details' })).toBeVisible();
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(useWorkspace.getState().maximized).toBe(id);
@@ -338,4 +338,19 @@ it('names the add and close buttons of a panel header', () => {
   render(<Workspace />);
   expect(screen.getAllByRole('button', { name: 'Add a tab to this panel' }).length).toBeGreaterThan(0);
   expect(screen.getAllByRole('button', { name: 'Close panel' }).length).toBeGreaterThan(0);
+});
+
+it('marks the active panel tab button with aria-pressed', () => {
+  const id = chatTile();
+  useWorkspace.getState().addTab(id, 'reports');
+  useWorkspace.getState().setActive(id, 'chat');
+  render(<Workspace />);
+  const chatTab = screen.getByRole('button', { name: 'Chat' });
+  const reportsTab = screen.getByRole('button', { name: 'Reports' });
+  expect(chatTab).toHaveAttribute('aria-pressed', 'true');
+  expect(reportsTab).toHaveAttribute('aria-pressed', 'false');
+
+  fireEvent.click(reportsTab);
+  expect(chatTab).toHaveAttribute('aria-pressed', 'false');
+  expect(reportsTab).toHaveAttribute('aria-pressed', 'true');
 });

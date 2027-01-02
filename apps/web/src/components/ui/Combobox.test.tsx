@@ -47,6 +47,21 @@ describe('Combobox in a dialog', () => {
   });
 });
 
+describe('Combobox with more than one page', () => {
+  it('names the arrows and turns the page with them', () => {
+    open(Array.from({ length: 8 }, (_, i) => `model-${i + 1}`));
+    const previous = screen.getByRole('button', { name: 'Previous page' });
+    const next = screen.getByRole('button', { name: 'Next page' });
+    expect(previous).toBeDisabled();
+    expect(screen.queryByText('model-7')).toBeNull();
+    fireEvent.click(next);
+    expect(screen.getByText('model-7')).toBeInTheDocument();
+    expect(next).toBeDisabled();
+    fireEvent.click(previous);
+    expect(screen.getByText('model-1')).toBeInTheDocument();
+  });
+});
+
 describe('Combobox with typed values', () => {
   it('offers the typed text and selects it', () => {
     const onSelect = open();
@@ -72,5 +87,21 @@ describe('Combobox with typed values', () => {
     open(['alpha'], vi.fn(), false);
     type('beta');
     expect(screen.getByText('No matches')).toBeInTheDocument();
+  });
+});
+
+describe('Combobox accessible label', () => {
+  it('prepends the label to the trigger button name', () => {
+    render(
+      <Combobox
+        label="Images"
+        items={['alpha']}
+        getKey={(m) => m}
+        getLabel={(m) => m}
+        onSelect={() => undefined}
+        trigger={<span>Automatic</span>}
+      />,
+    );
+    expect(screen.getByRole('button', { name: 'Images: Automatic' })).toBeInTheDocument();
   });
 });

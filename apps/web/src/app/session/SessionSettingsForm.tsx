@@ -4,7 +4,6 @@ import {
   AdditionalHosts,
   EgressNote,
   INTERCEPTION_OPTIONS,
-  KIND_OPTIONS,
   MobileDeviceHint,
   ModelSelect,
   NOISE_OPTIONS,
@@ -13,6 +12,7 @@ import {
   noiseHint,
   type SettingsLookups,
 } from './fields';
+import { KIND_OPTIONS } from '@/lib/sessionKinds';
 import { Select } from '@/components/ui/Dropdown';
 
 function ListField({
