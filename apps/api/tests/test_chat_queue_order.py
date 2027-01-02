@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 from app import background
-from app.routers import resources
+from app.routers import planning, resources
 from fastapi import HTTPException
 from redcell_core.schemas import ChatSendInput, StopReplyInput
 
@@ -341,6 +341,30 @@ async def test_stop_without_a_reply_in_progress_is_refused(chat, stops):
     with pytest.raises(HTTPException) as idle:
         await _stop()
     assert idle.value.status_code == 409 and stops.stopped == []
+
+
+async def test_the_reply_in_progress_is_named_until_it_is_done(chat, stops):
+    stops.newest = SimpleNamespace(id="m1", role="operator")
+    assert (await resources.chat_reply_in_progress(RUN, None)).message_id is None
+    chat.holder = object()
+    assert (await resources.chat_reply_in_progress(RUN, None)).message_id == "m1"
+
+
+async def test_a_planning_reply_is_in_progress_until_the_turn_ends(chat, monkeypatch):
+    chat.run.kind = "planning"
+    turn = [True]
+
+    async def message(s, run):
+        return "m1"
+
+    async def running(rid):
+        return turn[0]
+
+    monkeypatch.setattr(planning, "message_being_answered", message)
+    monkeypatch.setattr(planning.steer, "planning_running", running)
+    assert (await resources.chat_reply_in_progress(RUN, None)).message_id == "m1"
+    turn[0] = False
+    assert (await resources.chat_reply_in_progress(RUN, None)).message_id is None
 
 
 async def test_stop_on_a_live_run_interrupts_commands_and_keeps_the_run(chat, stops):

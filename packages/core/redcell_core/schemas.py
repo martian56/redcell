@@ -606,6 +606,10 @@ class StopReplyInput(Camel):
     message_id: str | None = None
 
 
+class ReplyInProgress(Camel):
+    message_id: str | None = None
+
+
 class CreateDraftSessionInput(Camel):
     text: str = Field(default="", max_length=20000)
     attachments: list[ChatAttachment] | None = None

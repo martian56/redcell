@@ -1,8 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
-import { createMockClient, type ApiClient } from '@redcell/api-client';
+import { createMockClient, type ApiClient, type ChatMessage } from '@redcell/api-client';
 import { useToasts } from '@/components/ui/toast';
 import { useWorkspace } from '@/store/workspace';
 
@@ -136,6 +136,34 @@ describe('messages sent while the chat is thinking', () => {
     expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 1200));
     expect(await thread()).toEqual(['first', 'Stopped.']);
+  });
+
+  it('keeps Stop until the turn is over, also after the planner has said something', async () => {
+    const show = new Set<(m: ChatMessage) => void>();
+    const subscribe = h.client.chat.subscribe;
+    vi.spyOn(h.client.chat, 'subscribe').mockImplementation((runId, cb, onLink) => {
+      show.add(cb);
+      return subscribe(runId, cb, onLink);
+    });
+    const sent: ChatMessage = { id: 'm1', runId: h.ui.activeRunId!, role: 'operator', text: 'first', ts: new Date().toISOString() };
+    vi.spyOn(h.client.chat, 'send').mockResolvedValue(sent);
+    const inProgress = vi.spyOn(h.client.chat, 'replyInProgress').mockResolvedValue({ messageId: null });
+    const stop = vi.spyOn(h.client.chat, 'stopReply').mockResolvedValue(undefined);
+    renderPanel();
+    await screen.findByText('What are you testing?');
+    inProgress.mockResolvedValue({ messageId: 'm1' });
+    await say('first');
+    await screen.findByRole('button', { name: 'Stop reply' });
+    const interim: ChatMessage = { ...sent, id: 'a1', role: 'assistant', text: 'Checking the ports first.', ts: new Date().toISOString() };
+    act(() => show.forEach((cb) => cb(interim)));
+    expect((await screen.findAllByText('Checking the ports first.')).length).toBeGreaterThan(0);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.getByRole('status')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop reply' }));
+    await waitFor(() => expect(stop).toHaveBeenCalledWith(h.ui.activeRunId, 'm1'));
+    inProgress.mockResolvedValue({ messageId: null });
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Stop reply' })).toBeNull();
   });
 
   it('stops only the current step of a live run', async () => {

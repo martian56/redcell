@@ -93,6 +93,7 @@ from redcell_core.schemas import (
     PlanTask,
     ProxyEntry,
     RecentRun,
+    ReplyInProgress,
     Run,
     RunContext,
     Session,
@@ -1220,6 +1221,16 @@ async def _message_being_answered(s: AsyncSession, run) -> str | None:
         return None
     last = await chat_repo.newest(s, run.id)
     return last.id if last is not None and last.role == "operator" else None
+
+
+@router.get("/runs/{rid}/chat/reply", response_model=ReplyInProgress)
+async def chat_reply_in_progress(rid: str, s: AsyncSession = Depends(db)) -> ReplyInProgress:
+    """The operator message being answered, until its whole turn is over. What the planner says between two steps
+    does not end it."""
+    run = await _get_run(s, rid)
+    if run.kind == runs_repo.PLANNING and not await steer.planning_running(rid):
+        return ReplyInProgress()
+    return ReplyInProgress(message_id=await _message_being_answered(s, run))
 
 
 @router.post("/runs/{rid}/chat/stop", status_code=204)

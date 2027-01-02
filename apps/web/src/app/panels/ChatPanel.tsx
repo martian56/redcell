@@ -15,6 +15,7 @@ import {
   useInterceptionEvents,
   useKnowledgeUses,
   useLoot,
+  useReplyInProgress,
   useRun,
   useRunControls,
   useRunEvents,
@@ -640,7 +641,11 @@ export function ChatPanel() {
   const composerRef = useRef<HTMLDivElement>(null);
   const listId = useId();
   const nextCaret = useRef<number | null>(null);
-  const [pending, setPending] = useState(false);
+  const chatStatus = otherLive ? otherLive.status : run?.status;
+  const runIsLive = chatStatus === 'running' || chatStatus === 'queued' || chatStatus === 'paused';
+  const [expecting, setPending] = useState(false);
+  const replying = useReplyInProgress(runIsLive ? null : chatRunId, expecting, messages[messages.length - 1]?.id);
+  const pending = expecting || replying;
   const [retrying, setRetrying] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuWrap = useRef<HTMLDivElement>(null);
@@ -775,8 +780,6 @@ export function ChatPanel() {
     return () => clearTimeout(t);
   }, [approvalFlash]);
 
-  const chatStatus = otherLive ? otherLive.status : run?.status;
-  const runIsLive = chatStatus === 'running' || chatStatus === 'queued' || chatStatus === 'paused';
   const resumedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!loaded || !chatRunId || !chatStatus || resumedFor.current === chatRunId) return;

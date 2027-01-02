@@ -2318,6 +2318,11 @@ export function createMockClient(): ApiClient {
         waitingMessages.unshift(...waitingMessages.splice(at, 1));
         if (!stopAnswer(runId)) deliverQueued(runId);
       },
+      async replyInProgress(runId) {
+        await delay();
+        const last = [...db.chat].reverse().find((m) => m.runId === runId && m.role === 'operator');
+        return { messageId: (answering.has(runId) && !isLive(runId) && last?.id) || null };
+      },
       async stopReply(runId, messageId) {
         await delay();
         if (db.runs.find((r) => r.id === runId)?.status === 'running') {

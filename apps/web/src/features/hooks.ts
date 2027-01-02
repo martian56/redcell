@@ -1046,6 +1046,22 @@ export function useChatQueue(runId: string | null, messages: ChatMessage[]) {
   return { queued, add, remove, sendNow };
 }
 
+const REPLY_POLL_MS = 1000;
+
+export function useReplyInProgress(runId: string | null, expecting: boolean, lastMessageId?: string): boolean {
+  const api = useApi();
+  const { data, refetch } = useQuery({
+    queryKey: ['replyInProgress', runId],
+    queryFn: () => api.chat.replyInProgress(runId as string),
+    enabled: !!runId,
+    refetchInterval: (q) => (expecting || q.state.data?.messageId ? REPLY_POLL_MS : false),
+  });
+  useEffect(() => {
+    if (runId && lastMessageId) void refetch();
+  }, [runId, lastMessageId, refetch]);
+  return !!runId && !!data?.messageId;
+}
+
 export function useStopReply(runId: string | null) {
   const api = useApi();
   return useMutation({
