@@ -90,6 +90,6 @@ it('can clear a source filter when only one source is left', async () => {
 
 it('keeps the interception tab', async () => {
   show(<InterceptionPanel />, '?interception=rules');
-  fireEvent.click(screen.getByRole('button', { name: 'History' }));
+  fireEvent.click(screen.getByRole('tab', { name: 'History' }));
   expect(where().get('interception')).toBe('history');
 });

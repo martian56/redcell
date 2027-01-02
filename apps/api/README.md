@@ -68,7 +68,7 @@ Open http://localhost:5183 and sign in with `admin` / `admin`. Health check:
 | `REDCELL_SECRET_KEY` | dev Fernet key | encrypts stored SSH/proxy creds; set a real one in prod |
 | `REDCELL_JWT_SECRET` | dev value | set 32+ bytes in prod |
 | `REDCELL_ADMIN_USERNAME` / `_PASSWORD` | admin / admin | seeded admin |
-| `REDCELL_CORS_ORIGINS` | `http://localhost:5183` | comma-separated |
+| `REDCELL_CORS_ORIGINS` | `http://localhost:5183` | comma-separated; these origins and the API's own may also open WebSockets |
 | `REDCELL_DEFAULT_PLUGINS` | `martian56/redcell-skills` | comma-separated `owner/repo[@ref]`, installed once on first start; empty installs none |
 | `REDCELL_GITHUB_TOKEN` | empty | optional; raises GitHub's rate limit for plugin lookups that need its API |
 

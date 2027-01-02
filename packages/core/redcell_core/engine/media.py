@@ -1,9 +1,10 @@
 """Operator attachments on their way to the main model, and the helper calls that read them.
 
-The main model gets an image, PDF, audio or video file natively when it accepts that modality. When
-it does not, the helper model for the task reads it and its reading goes in as text, labelled as a
-helper's reading. Native media is kept out of saved transcripts: a message carries references
-under MEDIA_KEY and `hydrate` turns the newest of them into content parts just before a call.
+An explicit helper choice in Settings takes precedence for images, PDFs and video; otherwise the
+main model gets them natively when it accepts that modality, and a helper model reads them as text,
+labelled as a helper's reading, when it does not. Audio is transcribed by the audio helper. Native
+media is kept out of saved transcripts: a message carries references under MEDIA_KEY and `hydrate`
+turns the newest of them into content parts just before a call.
 """
 
 from __future__ import annotations
@@ -339,11 +340,23 @@ async def prepare(atts: list[dict] | None, *, main: tuple[str, str], resolver: R
     wrap = wrap or (lambda text: text)
     staged = staged or set()
 
-    async def resolve(task: str) -> helper_models.Resolution:
-        if resolver is not None:
-            return await resolver(task)
-        async with session_scope() as s:
-            return await helper_models.resolve(s, task, main)
+    resolved: dict[str, helper_models.Resolution | None] = {}
+
+    async def resolve(task: str) -> helper_models.Resolution | None:
+        if task in resolved:
+            return resolved[task]
+        try:
+            if resolver is not None:
+                result = await resolver(task)
+            else:
+                async with session_scope() as s:
+                    result = await helper_models.resolve(s, task, main)
+        except Exception as exc:
+            _log.warning("could not resolve helper for %s (%s)", task, type(exc).__name__)
+            resolved[task] = None
+            return None
+        resolved[task] = result
+        return result
 
     for i, att in enumerate(atts):
         name = str(att_mod.get(att, "filename", "filename", "") or "file")
@@ -379,9 +392,13 @@ async def prepare(atts: list[dict] | None, *, main: tuple[str, str], resolver: R
     return out
 
 
-async def _helper(out: Prepared, i: int, name: str, task: str, what: str, resolve: Resolver, wrap: Wrap,
-                  where: str, call: Callable[[helper_models.Resolution], Awaitable[HelperOut]]) -> None:
-    resolution = await resolve(task)
+async def _helper(out: Prepared, i: int, name: str, task: str, what: str,
+                  resolution: helper_models.Resolution | None, wrap: Wrap, where: str,
+                  call: Callable[[helper_models.Resolution], Awaitable[HelperOut]]) -> None:
+    if resolution is None:
+        out.lines.append(f"[Operator attached the {what} {name}, but helper settings could not be loaded.]{where}")
+        out.notices.append(f"I could not read {name}: helper settings could not be loaded.")
+        return
     if not resolution.available:
         out.lines.append(f"[Operator attached the {what} {name}, but no available model can read it.]{where}")
         out.notices.append(missing(task, resolution, name))
@@ -409,37 +426,47 @@ def _native(out: Prepared, fid: str, ct: str, name: str, kind: str, noun: str, w
 
 
 async def _one(out: Prepared, i: int, name: str, fid: str, ct: str, kind: str, data: bytes, att: dict,
-               main_caps: model_caps.ModelCaps, resolve: Resolver, wrap: Wrap, where: str) -> None:
-    async def route(task: str, modality: str) -> bool:
-        if main_caps.takes(modality):
-            return True
+               main_caps: model_caps.ModelCaps,
+               resolve: Callable[[str], Awaitable[helper_models.Resolution | None]],
+               wrap: Wrap, where: str) -> None:
+    async def route(task: str, modality: str) -> tuple[bool, helper_models.Resolution | None]:
         resolution = await resolve(task)
-        return resolution.native and resolution.source == "explicit"
+        if resolution is None:
+            if main_caps.takes(modality):
+                out.notices.append(f"Could not check helper settings for {name}; prepared it as native media.")
+                return True, None
+            return False, None
+        if resolution.source == "explicit":
+            return resolution.native, resolution
+        return main_caps.takes(modality), resolution
 
     if kind == "image":
-        if await route("see_image", "image"):
+        use_native, resolution = await route("see_image", "image")
+        if use_native:
             _native(out, fid, ct, name, "image", "image", where, not main_caps.takes("image"))
             return
-        await _helper(out, i, name, "see_image", "image", resolve, wrap, where,
+        await _helper(out, i, name, "see_image", "image", resolution, wrap, where,
                       lambda r: describe_image(r, data, ct))
         return
     if ct == "application/pdf":
-        if await route("read_file", "file"):
+        use_native, resolution = await route("read_file", "file")
+        if use_native:
             _native(out, fid, ct, name, "file", "PDF", where, not main_caps.takes("file"))
             return
-        await _helper(out, i, name, "read_file", "document", resolve, wrap, where,
+        await _helper(out, i, name, "read_file", "document", resolution, wrap, where,
                       lambda r: read_document(r, data, ct, name))
         return
     if kind == "audio":
         duration = att_mod.get(att, "durationMs", "duration_ms")
-        await _helper(out, i, name, "hear_audio", "audio file", resolve, wrap, where,
+        await _helper(out, i, name, "hear_audio", "audio file", await resolve("hear_audio"), wrap, where,
                       lambda r: transcribe(r, data, ct, name, duration if isinstance(duration, int) else None))
         return
     if kind == "video":
-        if await route("watch_video", "video"):
+        use_native, resolution = await route("watch_video", "video")
+        if use_native:
             _native(out, fid, ct, name, "file", "video", where, not main_caps.takes("video"))
             return
-        await _helper(out, i, name, "watch_video", "video", resolve, wrap, where,
+        await _helper(out, i, name, "watch_video", "video", resolution, wrap, where,
                       lambda r: watch_video(r, data, ct, name))
         return
     text = None

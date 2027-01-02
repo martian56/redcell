@@ -30,9 +30,24 @@ describe('normalizeHostName', () => {
     expect(normalizeHostName('[::1]')).toBe('localhost');
     expect(normalizeHostName('10.0.0.1')).toBe('10.0.0.1');
   });
+
+  it('accepts every loopback address and a dot at the end', () => {
+    expect(normalizeHostName('127.0.0.53')).toBe('localhost');
+    expect(normalizeHostName('App.io.')).toBe('app.io');
+  });
 });
 
 describe('parseAddress', () => {
+  it('reads IPv6 addresses', () => {
+    expect(parseAddress('[2001:db8::1]:22')).toEqual({ name: '2001:db8::1', port: 22 });
+    expect(parseAddress('[::1]:8080')).toEqual({ name: 'localhost', port: 8080 });
+  });
+
+  it('knows the default port of some schemes only', () => {
+    expect(parseAddress('wss://a.io')).toEqual({ name: 'a.io', port: 443 });
+    expect(parseAddress('gopher://a.io')).toEqual({ name: 'a.io', port: null });
+  });
+
   it('reads host and port from urls and bare host:port', () => {
     expect(parseAddress('https://App.acme-corp.io/login?x=1')).toEqual({ name: 'app.acme-corp.io', port: 443 });
     expect(parseAddress('http://127.0.0.1:8081/search')).toEqual({ name: 'localhost', port: 8081 });
