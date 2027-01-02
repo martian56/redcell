@@ -55,7 +55,9 @@ class TestDecisionOutcome:
     def test_scope_errors_are_blocked(self):
         assert _decision_outcome({"error": "target 'x.com' is out of scope (a.com); pick one"}) == "blocked"
         assert _decision_outcome("command targets out-of-scope host(s) 8.8.8.8 (scope: a.com)") == "blocked"
-        assert _decision_outcome({"error": "tool call 'delegate' denied by interception rule"}) == "blocked"
+        for reason in ("denied by interception rule", "denied by operator",
+                       "was not approved in time and did not run", "cancelled because the run stopped"):
+            assert _decision_outcome({"error": f"tool call 'delegate' {reason}"}) == "blocked"
 
     def test_framed_json_error_is_error(self):
         assert _decision_outcome(_frame(json.dumps({"error": "nmap failed"}))) == "error"

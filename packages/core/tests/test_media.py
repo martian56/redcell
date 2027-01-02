@@ -217,6 +217,182 @@ async def test_forced_main_model_gets_the_image_natively(fakes):
     assert sent[0]["content"][1]["type"] == "image_url"
 
 
+@pytest.mark.parametrize(
+    ("task", "filename", "content_type", "payload", "main"),
+    [
+        ("see_image", "login.png", "image/png", PNG, ("anthropic", "claude-opus-5-5")),
+        ("read_file", "scope.pdf", "application/pdf", PDF, ("openai", "gpt-5.5")),
+        ("watch_video", "clip.mp4", "video/mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32, ("google", "gemini-3.6-pro")),
+    ],
+)
+async def test_explicit_helper_overrides_multimodal_main_model(fakes, task, filename, content_type, payload, main):
+    fakes["f1"] = payload
+    calls = []
+
+    async def explicit(requested_task):
+        calls.append(requested_task)
+        return hm.Resolution(
+            requested_task,
+            "google",
+            "gemini-3.6-flash",
+            kind="chat",
+            native=False,
+            source="explicit",
+        )
+
+    out = await media.prepare([att("f1", filename, content_type)], main=main, resolver=explicit)
+    assert calls == [task]
+    assert not out.media
+    assert FakeClient.calls[0][:2] == ("google", "gemini-3.6-flash")
+    assert out.updates[0] == {
+        "derivedText": "reading by gemini-3.6-flash",
+        "derivedBy": "google/gemini-3.6-flash",
+    }
+
+
+async def test_default_resolver_reuses_lookup_and_handles_missing_key_or_config(fakes, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from redcell_core.repositories import provider_credentials as creds_repo
+    from redcell_core.repositories import providers as providers_repo
+    from redcell_core.repositories import settings as settings_repo
+
+    fakes["f1"] = PNG
+    fakes["f2"] = PNG
+    fakes["f3"] = PNG
+    state = {
+        "sessions": 0,
+        "keyed": ["anthropic", "google"],
+        "llm": {
+            "provider": "anthropic",
+            "model": "claude-opus-5-5",
+            "helpers": {"see_image": {"provider": "google", "model": "gemini-3.6-flash"}},
+        },
+    }
+
+    @asynccontextmanager
+    async def fake_scope():
+        state["sessions"] += 1
+        yield object()
+
+    async def fake_providers(_s):
+        return [
+            types.SimpleNamespace(id="anthropic", label="Anthropic", models=["claude-opus-5-5"], needs_key=True),
+            types.SimpleNamespace(id="google", label="Google Gemini", models=["gemini-3.6-flash"], needs_key=True),
+        ]
+
+    async def fake_keyed(_s):
+        return list(state["keyed"])
+
+    async def fake_settings(_s):
+        return types.SimpleNamespace(llm=state["llm"])
+
+    monkeypatch.setattr(media, "session_scope", fake_scope)
+    monkeypatch.setattr(providers_repo, "list_all", fake_providers)
+    monkeypatch.setattr(creds_repo, "keyed_ids", fake_keyed)
+    monkeypatch.setattr(settings_repo, "get", fake_settings)
+
+    atts = [att("f1", "a.png", "image/png"), att("f2", "b.png", "image/png"), att("f3", "c.png", "image/png")]
+    out = await media.prepare(atts, main=("anthropic", "claude-opus-5-5"))
+    assert state["sessions"] == 1
+    assert not out.media
+    assert len(FakeClient.calls) == 3
+    assert all(call[:2] == ("google", "gemini-3.6-flash") for call in FakeClient.calls)
+
+    FakeClient.calls = []
+    state["sessions"] = 0
+    state["keyed"] = ["anthropic"]
+    no_key = await media.prepare([att("f1", "a.png", "image/png")], main=("anthropic", "claude-opus-5-5"))
+    assert state["sessions"] == 1
+    assert len(no_key.media) == 1 and no_key.media[0]["kind"] == "image"
+    assert not FakeClient.calls
+
+    state["sessions"] = 0
+    state["llm"] = None
+    no_cfg = await media.prepare([att("f1", "a.png", "image/png")], main=("anthropic", "claude-opus-5-5"))
+    assert state["sessions"] == 1
+    assert len(no_cfg.media) == 1 and no_cfg.media[0]["kind"] == "image"
+    assert not FakeClient.calls
+
+
+async def test_resolver_failure_preserves_native_media_with_sanitized_notice(fakes, monkeypatch):
+    import logging
+    from contextlib import asynccontextmanager
+
+    from redcell_core.logs import JsonFormatter
+
+    fakes["f1"] = PNG
+    fakes["f2"] = PNG
+    secret_marker = "db://internal-dsn-secret"
+    attempts = 0
+    logged: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            logged.append(JsonFormatter().format(record))
+
+    handler = _Capture(level=logging.WARNING)
+    media._log.addHandler(handler)
+    try:
+        @asynccontextmanager
+        async def broken_scope():
+            nonlocal attempts
+            attempts += 1
+            raise RuntimeError(f"{secret_marker} connection refused")
+            yield object()
+
+        monkeypatch.setattr(media, "session_scope", broken_scope)
+        out = await media.prepare(
+            [att("f1", "a.png", "image/png"), att("f2", "b.png", "image/png")],
+            main=("anthropic", "claude-opus-5-5"),
+        )
+    finally:
+        media._log.removeHandler(handler)
+
+    assert attempts == 1
+    assert [m["fileId"] for m in out.media] == ["f1", "f2"]
+    assert not FakeClient.calls
+    assert len(out.notices) == 2
+    assert all("Could not check helper settings" in n and "prepared it as native media" in n for n in out.notices)
+    assert all(secret_marker not in text for text in (*out.notices, *out.lines, *logged))
+    assert len(logged) == 1 and "RuntimeError" in logged[0]
+
+
+async def test_resolver_failure_for_text_only_main_uses_sanitized_notice(fakes):
+    import logging
+
+    from redcell_core.logs import JsonFormatter
+
+    fakes["f1"] = PNG
+    secret_marker = "db://internal-dsn-secret"
+    logged: list[str] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record):
+            logged.append(JsonFormatter().format(record))
+
+    async def broken(_task):
+        raise RuntimeError(f"{secret_marker} connection refused")
+
+    handler = _Capture(level=logging.WARNING)
+    media._log.addHandler(handler)
+    try:
+        out = await media.prepare(
+            [att("f1", "a.png", "image/png")],
+            main=("deepseek", "deepseek-v4-pro"),
+            resolver=broken,
+        )
+    finally:
+        media._log.removeHandler(handler)
+
+    assert not out.media
+    assert not FakeClient.calls
+    assert out.updates == {}
+    assert out.notices == ["I could not read a.png: helper settings could not be loaded."]
+    assert all(secret_marker not in text for text in (*out.notices, *out.lines, *logged))
+    assert len(logged) == 1 and "RuntimeError" in logged[0]
+
+
 class _Resp:
     def __init__(self, status=200, payload=None, content=b"", ctype="audio/mpeg"):
         self.status_code = status
@@ -359,3 +535,30 @@ async def test_a_custom_endpoint_without_an_address_is_never_called(monkeypatch,
     await run()
     assert called[0]["api_base"] == base
     assert task != "speak" or called[0]["voice"] == "alloy"
+
+
+@pytest.mark.parametrize(
+    ("caps", "expected"),
+    [
+        (None, "mp3"),
+        (types.SimpleNamespace(formats=["wav", "pcm"]), "wav"),
+        (types.SimpleNamespace(formats=["pcm", "opus"]), "pcm"),
+        (types.SimpleNamespace(formats=["opus", "aac"]), "opus"),
+    ],
+)
+def test_pick_format_prefers_mp3_then_wav_then_pcm_then_first(caps, expected):
+    assert media.pick_format(caps) == expected
+
+
+@pytest.mark.parametrize(
+    ("caps", "expected"),
+    [
+        (types.SimpleNamespace(price={"per_million_chars": 15}), 0.045),
+        (types.SimpleNamespace(price={"per_second": 0.0002}), 0.04),
+        (types.SimpleNamespace(price={"per_million_tokens": [0.6, 12]}), 0.06045),
+        (None, 0.0),
+        (types.SimpleNamespace(price={"per_million_tokens": [1]}), 0.0),
+    ],
+)
+def test_speech_cost_by_pricing_model(caps, expected):
+    assert media.speech_cost(caps, "a" * 3000) == expected

@@ -1311,77 +1311,6 @@ svg.chart {
   gap: 16px;
   align-items: start;
 }
-.chatcard {
-  display: flex;
-  flex-direction: column;
-  height: 540px;
-}
-.cscroll {
-  flex: 1;
-  overflow: auto;
-  padding: 14px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.msg {
-  max-width: 90%;
-}
-.msg .who {
-  font-size: 10.5px;
-  color: var(--tx-4);
-  margin-bottom: 3px;
-  font-weight: 500;
-}
-.msg .bub {
-  padding: 8px 11px;
-  border-radius: 10px;
-  font-size: 12.5px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
-.msg.op {
-  align-self: flex-end;
-}
-.msg.op .who {
-  text-align: right;
-}
-.msg.op .bub {
-  background: var(--acc);
-  color: var(--acc-fg);
-  border-bottom-right-radius: 3px;
-}
-.msg.as .bub {
-  background: var(--bg-hover);
-  color: var(--tx);
-  border-bottom-left-radius: 3px;
-}
-.composer {
-  flex: none;
-  border-top: 1px solid var(--line-soft);
-  padding: 10px;
-  display: flex;
-  gap: 8px;
-  align-items: flex-end;
-}
-.csend {
-  width: 34px;
-  height: 34px;
-  border-radius: 8px;
-  background: var(--acc);
-  color: #fff;
-  border: none;
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.csend svg {
-  width: 16px;
-  height: 16px;
-  stroke: currentcolor;
-  fill: none;
-  stroke-width: 1.8;
-}
 
 .tri {
   display: grid;
@@ -1933,7 +1862,7 @@ svg.chart {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: var(--r);
-  background: var(--bg-2);
+  background: var(--bg-sub);
 }
 :where(html:not(.rc-phone)) .interception-pending-cards tbody tr td.panel-card-actions {
   grid-column: 1 / -1;

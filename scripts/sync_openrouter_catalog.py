@@ -237,6 +237,9 @@ def _per(value) -> float:
         return 0.0
 
 
+MAX_PER_SECOND = 0.01
+
+
 def specialist_price(kind: str, pricing: dict) -> dict:
     """The price of a model that is not a chat model, in the unit the source bills it in. Speech is
     billed per input character, per generated second, or per token; transcription per second of
@@ -255,6 +258,8 @@ def specialist_price(kind: str, pricing: dict) -> dict:
     if kind == "transcription":
         if completion:
             return {"per_million_tokens": [round(prompt * 1e6, 6), round(completion * 1e6, 6)]}
+        if prompt > MAX_PER_SECOND:
+            return {}
         if prompt:
             return {"per_minute": round(prompt * 60, 6)}
         return {"free": True}

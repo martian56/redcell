@@ -90,6 +90,8 @@ def _printed(monkeypatch, ctx):
     shown = []
     paragraph = pdf_mod._p
     monkeypatch.setattr(pdf_mod, "_p", lambda text, style: shown.append(text) or paragraph(text, style))
+    verbatim = pdf_mod._verbatim
+    monkeypatch.setattr(pdf_mod, "_verbatim", lambda text, style: shown.append(text) or verbatim(text, style))
     pdf_mod.build_pdf(ctx)
     return shown
 

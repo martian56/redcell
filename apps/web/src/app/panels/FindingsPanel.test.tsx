@@ -176,6 +176,23 @@ describe('FindingsPanel', () => {
     expect(useUI.getState().selection).toBeNull();
   });
 
+  it('shows the matching finding count before and after filtering', async () => {
+    show();
+    await screen.findByText('RC-001');
+    const status = screen.getByRole('status');
+    const total = (await h.client.findings.list('ses-acme')).length;
+    expect(total).toBeGreaterThan(1);
+    expect(within(status).getByText(String(total))).toHaveAttribute('aria-hidden', 'true');
+    expect(within(status).getByText(`${total} findings`)).toHaveClass('sr-only');
+
+    fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: 'RC-001' } });
+    expect(within(screen.getByRole('status')).getByText(`1 of ${total}`)).toHaveAttribute('aria-hidden', 'true');
+    expect(within(screen.getByRole('status')).getByText(`1 of ${total} findings`)).toHaveClass('sr-only');
+
+    fireEvent.change(screen.getByPlaceholderText('Filter findings...'), { target: { value: '   ' } });
+    expect(within(screen.getByRole('status')).getByText(`0 of ${total}`)).toHaveAttribute('aria-hidden', 'true');
+  });
+
   it('sorts newest first by default and by severity then CVSS when Most severe first is selected', async () => {
     const base = createMockClient();
     h.client = {

@@ -83,4 +83,11 @@ describe('SessionSettingsForm exclusions', () => {
     renderForm({ ...base, kind });
     expect(screen.getByLabelText(/^Exclusions/)).toBeInTheDocument();
   });
+
+  it('includes field labels in the accessible names of server, proxy and VPN dropdowns', () => {
+    renderForm(base);
+    expect(screen.getByRole('button', { name: 'Execution server: Local (this host)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Egress proxy: Direct (no proxy)' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'VPN: No VPN' })).toBeInTheDocument();
+  });
 });
