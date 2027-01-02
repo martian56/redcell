@@ -124,11 +124,11 @@ def _adb_b64(rest: str) -> str:
 
 
 def pull_b64(remote_path: str) -> str:
-    return _adb_b64(f"exec-out cat {_q(remote_path)}")
+    return _adb_b64(f"shell -T {_q(f'cat -- {_q(remote_path)}')}")
 
 
 def screencap_b64() -> str:
-    return _adb_b64("exec-out screencap -p")
+    return _adb_b64("shell -T screencap -p")
 
 
 @dataclass

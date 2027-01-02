@@ -1,4 +1,5 @@
 import base64
+import os
 import shlex
 import subprocess
 
@@ -84,6 +85,52 @@ def test_pick_apk_skips_an_aab_that_sorts_first(tmp_path):
     script = mobile.pick_apk('.') + '; echo "$apk"'
     out = subprocess.run(["sh", "-c", script], cwd=tmp_path, capture_output=True, text=True, check=True).stdout
     assert out.strip().endswith("/app.apk")
+
+
+_FAKE_ADB = """#!/bin/sh
+shift 2
+mode=$1
+shift
+[ "$1" = "-T" ] && shift
+if [ "$mode" = "exec-out" ]; then
+  sh -c "$*" 2>&1
+  exit 0
+fi
+exec sh -c "$*"
+"""
+
+
+def _run_with_fake_adb(tmp_path, script, screencap="exit 1"):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, body in {"adb": _FAKE_ADB, "screencap": f"#!/bin/sh\n{screencap}\n"}.items():
+        stub = bin_dir / name
+        stub.write_text(body, encoding="utf-8", newline="\n")
+        stub.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    return subprocess.run(["sh", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+
+
+def test_pull_reports_a_file_the_device_cannot_read(tmp_path):
+    out = _run_with_fake_adb(tmp_path, mobile.pull_b64("missing.db"))
+    assert out.returncode != 0
+    assert out.stdout == ""
+    assert "No such file" in out.stderr
+
+
+def test_pull_returns_binary_files_unchanged_and_quotes_the_path(tmp_path):
+    data = bytes(range(256)) + b"\r\n\x00\n"
+    (tmp_path / "it's a $HOME file.db").write_bytes(data)
+    out = _run_with_fake_adb(tmp_path, mobile.pull_b64("it's a $HOME file.db"))
+    assert out.returncode == 0, out.stderr
+    assert base64.b64decode(out.stdout, validate=True) == data
+
+
+def test_screencap_reports_a_failed_device_command(tmp_path):
+    out = _run_with_fake_adb(tmp_path, mobile.screencap_b64(), screencap="echo 'no display' >&2; exit 3")
+    assert out.returncode == 3
+    assert out.stdout == ""
+    assert "no display" in out.stderr
 
 
 class _Backend:
