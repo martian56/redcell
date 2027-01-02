@@ -9,7 +9,7 @@ This release fixes five security reports. Update when you can.
 
 **Before you update**
 - From 0.23.0, updating with the Update button, or in a shell with `git pull`, `docker compose pull` and `docker compose up -d`, needs nothing else. Four database migrations run on start.
-- From 0.22.2 or older, if the Update button shows "Refresh the install files" as skipped, or if you start the stack with extra compose files, follow `docs/UPDATING.md`.
+- From 0.22.2 or older, if the Update button shows "Refresh the install files" as skipped, if you pinned a version or checked out a tag, or if you start the stack with extra compose files, follow `docs/UPDATING.md`.
 - Supervised mode now asks before a command that a delegated agent wants to run, not only before the orchestrator's own calls. Expect more approval cards than before. "Approve all of this kind for this run" settles a whole kind at once.
 - A Metasploit module has to be given by its full path, and an option value that contains `;` is refused.
 - `REDCELL_CORS_ORIGINS=*` does not apply to live connections. They are accepted from the console's own address and from the origins you list by name.
