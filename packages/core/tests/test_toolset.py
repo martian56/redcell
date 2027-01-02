@@ -459,3 +459,117 @@ def test_osint_subdomains_tool_description_names_limit():
     tool = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "osint_subdomains")
     assert "100" in tool["description"]
     assert "records each" not in tool["description"]
+
+
+def test_scan_secrets_tool_description_names_limit():
+    tool = next(t["function"] for t in EXECUTOR_TOOLS if t["function"]["name"] == "scan_secrets")
+    assert "30 hits" in tool["description"]
+    assert "each hit" not in tool["description"]
+
+
+async def test_run_secret_scan_reports_omitted_hits(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(45)]
+    r = _runner("\n".join(lines), exit_code=0)
+    recorded: list[dict] = []
+
+    async def fake_finding(f, **kw):
+        recorded.append(f)
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["ok"] is True
+    assert out["secrets"] == 45
+    assert out["recorded"] == 30
+    assert out["not_recorded"] == 15
+    assert len(recorded) == 30
+    assert len(out["omitted"]) == 15
+    assert out["omitted"][0] == "/src/f30.py:31"
+    assert out["omitted"][-1] == "/src/f44.py:45"
+    assert "30 of 45" in out["note"]
+    assert "15 were not recorded" in out["note"]
+
+
+async def test_run_secret_scan_lists_every_hit_the_scan_returned(monkeypatch):
+    r = _runner("\n".join(f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(150)), exit_code=0)
+
+    async def fake_finding(f, **kw):
+        return {"recorded": True}
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert (out["secrets"], out["recorded"], out["not_recorded"]) == (150, 30, 120)
+    assert out["omitted"][-1] == "/src/f149.py:150"
+
+
+async def test_run_secret_scan_within_limit_has_no_omitted_note(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(30)]
+    r = _runner("\n".join(lines), exit_code=0)
+    recorded: list[dict] = []
+
+    async def fake_finding(f, **kw):
+        recorded.append(f)
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["secrets"] == 30
+    assert out["recorded"] == 30
+    assert len(recorded) == 30
+    assert "not_recorded" not in out
+    assert "omitted" not in out
+    assert "note" not in out
+
+
+async def test_run_secret_scan_counts_accepted_findings_when_rejected(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(2)]
+    r = _runner("\n".join(lines), exit_code=0)
+    calls = 0
+
+    async def fake_partial(f, **kw):
+        nonlocal calls
+        calls += 1
+        return {"recorded": False, "duplicate": True} if calls == 2 else {"recorded": True}
+
+    monkeypatch.setattr(r, "_record_finding", fake_partial)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["secrets"] == 2
+    assert out["recorded"] == 1
+    assert out["not_recorded"] == 1
+    assert "omitted" not in out
+    assert "1 was skipped" in out["note"]
+
+    many = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(35)]
+    r2 = _runner("\n".join(many), exit_code=0)
+    calls = 0
+
+    async def fake_capped(f, **kw):
+        nonlocal calls
+        calls += 1
+        return {"recorded": False, "rollup": True} if calls in (2, 5) else {"recorded": True}
+
+    monkeypatch.setattr(r2, "_record_finding", fake_capped)
+    out2 = await r2._run_secret_scan({"path": "/src"})
+    assert out2["secrets"] == 35
+    assert out2["recorded"] == 28
+    assert out2["not_recorded"] == 7
+    assert len(out2["omitted"]) == 5
+    assert "2 skipped" in out2["note"]
+    assert "5 omitted" in out2["note"]
+
+
+async def test_run_secret_scan_reports_when_scan_limit_is_truncated(monkeypatch):
+    lines = [f"/src/f{i}.py:{i + 1}:match_{i:04d}" for i in range(201)]
+    r = _runner("\n".join(lines), exit_code=0)
+
+    async def fake_finding(f, **kw):
+        return {"recorded": True}
+
+    monkeypatch.setattr(r, "_record_finding", fake_finding)
+    out = await r._run_secret_scan({"path": "/src"})
+    assert out["ok"] is True
+    assert out["secrets"] == 200
+    assert out["recorded"] == 30
+    assert out["not_recorded"] == 170
+    assert out["truncated"] is True
+    assert len(out["omitted"]) == 170
+    assert "lower bounds" in out["note"]
+    assert "narrower path" in out["note"]

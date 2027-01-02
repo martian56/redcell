@@ -702,7 +702,7 @@ EXECUTOR_TOOLS = [
         "type": "function",
         "function": {
             "name": "scan_secrets",
-            "description": "Scan the source tree for hard-coded secrets (API keys, private keys, tokens, assigned passwords). Records each hit as a finding (CWE-798) and returns a structured sample. Use this on code-review engagements; the cloned or mounted source is at /src.",
+            "description": "Scan the source tree for hard-coded secrets (API keys, private keys, tokens, assigned passwords). Records up to 30 hits as findings (CWE-798), returns a structured sample, and lists the file and line of any hit it left out. Use this on code-review engagements; the cloned or mounted source is at /src.",
             "parameters": {
                 "type": "object",
                 "properties": {

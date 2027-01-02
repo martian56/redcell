@@ -22,6 +22,8 @@ _NO_LISTENER = ("no REDCELL listener is open. Executors cannot open listeners: a
 
 _FAILURE_OUTPUT = 1500
 _SUBDOMAIN_RECORD_LIMIT = 100
+_SECRET_RECORD_LIMIT = 30
+_SECRET_SCAN_LIMIT = 200
 _OWN_HOST_OPTIONS = frozenset({"LHOST", "SRVHOST", "REVERSELISTENERBINDHOST"})
 _MSF_NOT_FOUND = re.compile(r"\bmsf(?:console|venom): (?:command )?not found")
 
@@ -36,6 +38,25 @@ def _as_int(value: Any) -> int | None:
 def _subdomain_limit_note(total: int, recorded: int, not_recorded: int) -> str:
     return (f"Only the first {recorded} of {total} subdomains were recorded on the attack surface; "
             f"{not_recorded} were not recorded.")
+
+
+def _secret_limit_note(total: int, recorded: int, omitted: int, rejected: int = 0) -> str:
+    if rejected == 0:
+        return (
+            f"Only the first {recorded} of {total} secrets were recorded as findings; "
+            f"{omitted} were not recorded."
+        )
+    if omitted == 0:
+        verb = "was" if rejected == 1 else "were"
+        return (
+            f"Recorded {recorded} of {total} secrets as findings; "
+            f"{rejected} {verb} skipped as already dismissed or covered."
+        )
+    return (
+        f"Recorded {recorded} of {total} secrets as findings "
+        f"({rejected} skipped as already dismissed or covered; "
+        f"{omitted} omitted by the {_SECRET_RECORD_LIMIT}-finding cap)."
+    )
 
 
 def _scan_failure(tool: str, res: Any, problem: str | None = None) -> dict[str, Any] | None:
@@ -100,12 +121,18 @@ class ToolsetMixin:
     async def _run_secret_scan(self, args: dict[str, Any]) -> dict[str, Any]:
         from .. import secrets_scan
         path = str(args.get("path") or "/src").strip() or "/src"
-        res = await self._exec(secrets_scan.build_grep_command(path))
+        res = await self._exec(secrets_scan.build_grep_command(path, max_hits=_SECRET_SCAN_LIMIT + 1))
         if self._was_interrupted(res):
             return {"interrupted": True}
-        hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "")
-        for h in hits[:30]:
-            await self._record_finding({
+        raw_hits = secrets_scan.parse_grep_hits(getattr(res, "output", "") or "", max_hits=_SECRET_SCAN_LIMIT + 1)
+        scan_truncated = len(raw_hits) > _SECRET_SCAN_LIMIT
+        hits = raw_hits[:_SECRET_SCAN_LIMIT]
+        attempted = hits[:_SECRET_RECORD_LIMIT]
+        omitted = hits[_SECRET_RECORD_LIMIT:]
+        recorded_count = 0
+        rejected = 0
+        for h in attempted:
+            rec = await self._record_finding({
                 "title": f"Hard-coded {h['kind'].lower()} in {h['file']}",
                 "severity": "high",
                 "location": f"{h['file']}:{h['line']}",
@@ -113,7 +140,39 @@ class ToolsetMixin:
                 "remediation": ("Remove the secret from source control, rotate it, and load it at "
                                 "runtime from an environment variable or secret store."),
             })
-        return {"ok": True, "secrets": len(hits), "sample": hits[:20]}
+            if isinstance(rec, dict) and rec.get("recorded") is False:
+                rejected += 1
+            else:
+                recorded_count += 1
+        not_recorded = len(omitted) + rejected
+        limit_info: dict[str, Any] = {}
+        if not_recorded:
+            limit_info["not_recorded"] = not_recorded
+            if omitted:
+                limit_info["omitted"] = [f"{h['file']}:{h['line']}" for h in omitted]
+            note = _secret_limit_note(
+                len(hits), recorded_count, len(omitted), rejected
+            )
+            if scan_truncated:
+                limit_info["truncated"] = True
+                note += (
+                    f" The scan hit the {_SECRET_SCAN_LIMIT}-match limit, so totals are lower bounds; "
+                    "scan narrower path values to inspect remaining matches."
+                )
+            limit_info["note"] = note
+        elif scan_truncated:
+            limit_info["truncated"] = True
+            limit_info["note"] = (
+                f"The scan hit the {_SECRET_SCAN_LIMIT}-match limit, so totals are lower bounds; "
+                "scan narrower path values to inspect remaining matches."
+            )
+        return {
+            "ok": True,
+            "secrets": len(hits),
+            "recorded": recorded_count,
+            "sample": hits[:20],
+            **limit_info,
+        }
 
     async def _run_nmap(self, args: dict[str, Any]) -> dict[str, Any]:
         target = str(args.get("target", "")).strip()
