@@ -23,7 +23,6 @@ from .heuristics import CIDR_RE, URL_RE, domains_in
 COMMON_WEB_PORTS = (80, 443, 8000, 8080, 8443, 8888)
 PROBE_PATHS = ("", "/", "/robots.txt", "/sitemap.xml", "/.well-known/security.txt", "/favicon.ico")
 FOOTPRINT_TOOLS = frozenset({"dns_lookup", "whois_lookup", "ct_lookup", "http_probe", "port_check"})
-PLANNING_TOOLS = FOOTPRINT_TOOLS | {"propose_settings", "request_start"}
 DEFAULT_CALL_CAP = 20
 DEFAULT_COST_CAP = 0.5
 OUTPUT_CAP = 6000
@@ -559,17 +558,6 @@ def _extract_target_spans(text: str) -> list[_TargetSpan]:
     return spans
 
 
-def _extract_targets(text: str) -> tuple[set[str], set[str], set[str]]:
-    hosts: set[str] = set()
-    urls: set[str] = set()
-    networks: set[str] = set()
-    for span in _extract_target_spans(text or ""):
-        hosts.update(span.hosts)
-        urls.update(span.urls)
-        networks.update(span.networks)
-    return hosts, urls, networks
-
-
 def _mask_targets(text: str) -> tuple[str, list[_TargetSpan]]:
     spans = _extract_target_spans(text)
     if not spans:
@@ -775,18 +763,6 @@ def _parse_clauses(text: str) -> tuple[list[tuple[str, bool]], list[_TargetSpan]
                 listing = carried = loose = filled = state and trailing
                 siblings = bulleted = False
     return _split_ruled_out(out, spans), spans
-
-
-def _clauses(text: str) -> list[tuple[str, bool]]:
-    normalized = _normalize_text(text)
-    clauses, spans = _parse_clauses(normalized)
-    out: list[tuple[str, bool]] = []
-    for clause, negative in clauses:
-        restored = _PLACEHOLDER_RE.sub(
-            lambda match: normalized[spans[int(match.group(1))].start:spans[int(match.group(1))].end],
-            clause)
-        out.append((restored, negative))
-    return out
 
 
 @dataclass

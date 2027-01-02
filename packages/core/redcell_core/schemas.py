@@ -1160,7 +1160,7 @@ class EmbeddingIndex(Camel):
 
 class MemorySearchInput(Camel):
     query: str
-    limit: int = 5
+    limit: int = Field(default=5, ge=1, le=500)
     category: str | None = None
 
 
