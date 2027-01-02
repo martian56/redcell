@@ -131,6 +131,7 @@ export function ReportsPanel() {
                     </div>
                   </div>
                   <button type="button"
+                    aria-label={`Delete ${r.title}`}
                     onClick={() =>
                       confirm({
                         title: 'Delete report',
