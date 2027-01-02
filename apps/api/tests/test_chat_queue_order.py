@@ -272,6 +272,37 @@ async def test_a_reply_that_could_not_be_saved_is_given_once_it_can_be(chat, bro
     assert broken_answer.lines == ["Reply to one"] and chat.unanswered == []
 
 
+async def test_a_queued_message_that_answers_an_open_question_is_not_passed_on_too(chat, broken_answer, monkeypatch):
+    chat.run.status = "running"
+    chat.awaiting = "question"
+    broken_answer.down = False
+    shown = []
+
+    async def show(bus, msg):
+        shown.append((msg.text, chat.awaiting))
+
+    monkeypatch.setattr(resources, "publish_message", show)
+    await resources.chat_queue.add(None, RUN, "the first host")
+    await resources.chat_queue.add(None, RUN, "and be quiet")
+    await asyncio.wait_for(resources._answer_waiting(RUN), 3)
+    assert shown == [("the first host", "question"), ("and be quiet", None)]
+    assert broken_answer.steered == ["and be quiet"] and chat.unanswered == []
+
+
+async def test_a_queued_message_nobody_was_shown_does_not_count_as_an_answer(chat, broken_answer, monkeypatch):
+    chat.run.status = "running"
+    chat.awaiting = "question"
+    broken_answer.down = False
+
+    async def lost(bus, msg):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(resources, "publish_message", lost)
+    await resources.chat_queue.add(None, RUN, "the first host")
+    await asyncio.wait_for(resources._answer_waiting(RUN), 3)
+    assert broken_answer.steered == ["the first host"] and chat.awaiting == "question"
+
+
 async def test_a_message_the_run_already_has_is_not_passed_on_again(chat, broken_answer):
     chat.run.status = "running"
     await resources.chat_queue.add(None, RUN, "one")

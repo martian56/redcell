@@ -1303,13 +1303,17 @@ async def _answer_next(rid: str) -> bool:
             msg = await chat_queue.deliver_next(s, rid, keep=True)
     if msg is None:
         return False
+    answered = False
     if cut_off is None:
+        question = await steer.awaiting_token(rid)
         try:
             await publish_message(bus, msg)
+            answered = await steer.clear_awaiting_if(rid, question)
         except Exception:
             get_logger("api.chat").warning("could not show a queued message in run %s", rid, exc_info=True)
-    await _answer_chat(rid, msg.text, attachments=msg.attachments, priority=msg.priority,
-                       playbooks=msg.playbooks, message_id=msg.id)
+    if not answered:
+        await _answer_chat(rid, msg.text, attachments=msg.attachments, priority=msg.priority,
+                           playbooks=msg.playbooks, message_id=msg.id)
     await _settle(msg.id)
     return True
 
