@@ -43,6 +43,10 @@ def connect(serial: str = DEVICE_SERIAL) -> str:
     return f"adb connect {serial} >/dev/null 2>&1"
 
 
+def _must(command: str, step: str) -> str:
+    return f"{command} || {{ echo 'frida_setup failed: {step}'; exit 1; }}"
+
+
 def frida_setup_script(version: str, abi: str, serial: str = DEVICE_SERIAL) -> str:
     url = frida_server_url(version, abi)
     return "; ".join([
@@ -50,14 +54,15 @@ def frida_setup_script(version: str, abi: str, serial: str = DEVICE_SERIAL) -> s
         f"adb -s {serial} root >/dev/null 2>&1 || true",
         "sleep 2",
         connect(serial),
-        f"curl -fsSL {_q(url)} -o /tmp/fs.xz",
-        "xz -d -f /tmp/fs.xz",
-        f"adb -s {serial} push /tmp/fs /data/local/tmp/frida-server >/dev/null 2>&1",
-        f"adb -s {serial} shell chmod 755 /data/local/tmp/frida-server",
+        _must(f"curl -fsSL {_q(url)} -o /tmp/fs.xz", "download"),
+        _must("xz -d -f /tmp/fs.xz", "unpack"),
+        _must(f"adb -s {serial} push /tmp/fs /data/local/tmp/frida-server >/dev/null", "push"),
+        _must(f"adb -s {serial} shell chmod 755 /data/local/tmp/frida-server", "chmod"),
         f"adb -s {serial} shell 'pkill -f frida-server >/dev/null 2>&1 || true'",
         f"adb -s {serial} shell 'nohup /data/local/tmp/frida-server >/dev/null 2>&1 &'",
         "sleep 3",
-        f"adb -s {serial} forward tcp:{FRIDA_PORT} tcp:{FRIDA_PORT} >/dev/null 2>&1",
+        _must(f"adb -s {serial} forward tcp:{FRIDA_PORT} tcp:{FRIDA_PORT} >/dev/null", "forward"),
+        _must(f"timeout 15 {frida_ps()} >/dev/null", "server check"),
         f"echo frida-server {version} started",
     ])
 

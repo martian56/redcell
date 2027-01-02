@@ -8,6 +8,8 @@ from redcell_core.engine import mobile
 from redcell_core.engine.execution import ExecResult
 from redcell_core.engine.run import browser_mobile
 from redcell_core.engine.run.browser_mobile import BrowserMobileMixin
+from redcell_core.engine.runner import LiveRunner
+from redcell_core.repositories import ids
 
 
 def test_frida_arch_maps_android_abis():
@@ -209,3 +211,62 @@ async def test_pull_stores_file_data(monkeypatch):
     assert out["ok"] is True and out["bytes"] == len(data)
     assert [(data, content_type) for _, data, content_type in stored] == [(data, "application/octet-stream")]
     assert len(runner.looted) == 1
+
+
+_STUBS = {
+    "adb": """case "$*" in
+  *" push "*) step=push ;;
+  *" shell chmod "*) step=chmod ;;
+  *" forward "*) step=forward ;;
+  *) exit 0 ;;
+esac""",
+    "curl": "step=download",
+    "xz": "step=unpack",
+    "frida-ps": 'step="server check"',
+    "timeout": 'shift; exec "$@"',
+    "sleep": "exit 0",
+}
+
+
+class _FridaDevice:
+    kind = "device-host"
+
+    def __init__(self, stub_dir, failing_step):
+        for name, body in _STUBS.items():
+            stub = stub_dir / name
+            stub.write_text(
+                f'#!/bin/sh\n{body}\n[ "$step" != "$FAILING_STEP" ] || {{ echo "$step broke" >&2; exit 1; }}\n'
+            )
+            stub.chmod(0o755)
+        self.env = {**os.environ, "PATH": f"{stub_dir}{os.pathsep}{os.environ['PATH']}", "FAILING_STEP": failing_step}
+
+    async def run(self, command, on_output=None):
+        if command == "frida --version":
+            return ExecResult(exit_code=0, output="17.32.3\n")
+        if "getprop" in command:
+            return ExecResult(exit_code=0, output="x86_64\n")
+        done = subprocess.run(
+            ["sh", "-c", command], env=self.env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+        )
+        return ExecResult(exit_code=done.returncode, output=done.stdout)
+
+
+async def _frida_setup(stub_dir, failing_step=""):
+    runner = LiveRunner(None, ids.new_id("run-frida"))
+    runner.backend = _FridaDevice(stub_dir, failing_step)
+    return await runner._mobile({"action": "frida_setup"})
+
+
+@pytest.mark.parametrize("step", ["download", "unpack", "push", "chmod", "forward", "server check"])
+async def test_frida_setup_reports_the_failed_step(tmp_path, step):
+    result = await _frida_setup(tmp_path, step)
+    assert not result["ok"]
+    assert f"{step} broke" in result["output"]
+    assert f"frida_setup failed: {step}" in result["output"]
+    assert "started" not in result["output"]
+
+
+async def test_frida_setup_succeeds_when_the_server_answers(tmp_path):
+    result = await _frida_setup(tmp_path)
+    assert result["ok"]
+    assert "frida-server 17.32.3 started" in result["output"]

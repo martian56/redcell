@@ -233,7 +233,7 @@ class BrowserMobileMixin:
             if not version or not abi_v:
                 return {"ok": False, "error": "could not detect frida version or device abi"}
             code, out = await run(mobkit.frida_setup_script(version, abi_v))
-            return {"ok": "started" in out, "output": out[-1500:]}
+            return {"ok": code == 0, "output": out[-1500:]}
         if action == "frida_run":
             script = str(args.get("script") or "")
             if not pkg or not script:
